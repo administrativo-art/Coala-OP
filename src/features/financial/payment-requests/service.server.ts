@@ -28,7 +28,7 @@ import {
   planInboxPixCopyPastePreparation,
 } from "./inbox-pix-copy-paste";
 import { assertSalaryPaymentTarget } from "./salary-payment";
-import { assertArchivedBoletoUnused, assertExpenseSupplierPixTarget, assertSupplierPixBankClosed, assertSupplierPixBeneficiary, hasConflictingSupplierPixHistory, supplierPixDestinationUnchanged, SUPPLIER_PIX_HISTORY_LIMIT } from "./expense-supplier-pix.server";
+import { assertArchivedBoletoUnused, assertExpenseSupplierPixTarget, assertSupplierPixInstallmentHistory, assertSupplierPixBankClosed, assertSupplierPixBeneficiary, hasConflictingSupplierPixHistory, supplierPixDestinationUnchanged, supplierPixSourceFingerprint, SUPPLIER_PIX_HISTORY_LIMIT } from "./expense-supplier-pix.server";
 import { assertPurchasePixIndication, assertPurchasePixSource, loadPurchasePixSource } from "./purchase-supplier-pix.server";
 import { assertExpenseComplementPaymentTarget } from "./expense-complement";
 import { assertConsultancyActualPaymentTarget } from "./consultancy-provision-payment";
@@ -117,7 +117,10 @@ export async function createPaymentRequest(input: {
     const expense = input.expenseId ? await financialDbAdmin.collection("expenses").doc(input.expenseId).get() : null;
     assertGeneratedReceiptPaymentTarget(input, expense?.data());
   }
-  if (input.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(input.expenseId).get(); if (target.exists) assertExpenseAllowsNewPayment(target.data()!); }
+  if (input.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(input.expenseId).get(); if (target.exists) {
+    assertExpenseAllowsNewPayment(target.data()!);
+    if (target.get("supplierPixInstallmentLock")) throw paymentRequestError("Despesa reservada para Pix parcelado.");
+  } }
   const existing = await findPaymentRequestBySource(input.sourceType, input.sourceId, WORKSPACE_ID);
   if (existing) {
     await onExistingFound?.();
@@ -144,6 +147,7 @@ export async function createPaymentRequest(input: {
       if (expenseRef) {
         if (!expense?.exists) throw paymentRequestError("A despesa vinculada à solicitação não foi encontrada.");
         assertExpenseAllowsNewPayment(expense.data()!);
+        if (expense.get("supplierPixInstallmentLock")) throw paymentRequestError("Despesa reservada para Pix parcelado.");
         if (current.sourceType === "generated_receipt") assertGeneratedReceiptPaymentTarget(input, expense.data());
         const linkedRequestId = String(expense.get("paymentRequestId") || "").trim();
         if (linkedRequestId && linkedRequestId !== current.id) throw paymentRequestError("A despesa já possui outra solicitação bancária.");
@@ -235,6 +239,7 @@ export async function createPaymentRequest(input: {
       const expense = await transaction.get(expenseRef);
       if (!expense.exists) throw paymentRequestError("A despesa vinculada à solicitação não foi encontrada.");
       assertExpenseAllowsNewPayment(expense.data()!);
+      if (expense.get("supplierPixInstallmentLock")) throw paymentRequestError("Despesa reservada para Pix parcelado.");
       if (input.sourceType === "generated_receipt") assertGeneratedReceiptPaymentTarget(input, expense.data());
       if (input.sourceType === "consultancy_provision") {
         const [payments, otherRequests] = await Promise.all([
@@ -402,6 +407,7 @@ export async function createInboxBarcodePaymentRequest(input: {
   if (!linkedExpenseSnapshot.exists || linkedExpenseSnapshot.get("workspaceId") !== input.workspaceId) {
     throw new Error("A despesa vinculada não pertence ao mesmo ambiente da cobrança.");
   }
+  assertExpenseAllowsNewPayment(linkedExpenseSnapshot.data()!);
   const code = normalizePaymentBarcode(String(preparation.barcode || message.classification?.barcode || ""));
   if (!code) throw new Error("A cobrança não possui uma linha digitável válida com 44, 46, 47 ou 48 dígitos.");
   const dueDate = String(message.classification?.dueDate || "");
@@ -523,6 +529,9 @@ export async function createInboxPixCopyPastePaymentRequest(input: {
     pixCopyPaste: preparation.pixCopyPaste,
     today: todayInBelem(),
   });
+  const linkedExpense = await financialDbAdmin.collection("expenses").doc(plan.expenseId).get();
+  if (!linkedExpense.exists) throw new InboxPixPaymentPreparationError("Despesa vinculada não encontrada.");
+  assertExpenseAllowsNewPayment(linkedExpense.data()!);
   const ref = paymentRequestRef(`inbox_${input.inboxMessageId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 170)}`);
   const matchesExisting = (existing: BankPaymentRequest) => {
     if (existing.workspaceId !== input.workspaceId
@@ -741,6 +750,7 @@ export async function createCorrectedInboxBarcodePaymentRequest(id: string, acto
       || currentExpense.get("paymentRequestId") !== current.id) {
       throw new PaymentRequestRecoveryError("O vínculo entre cobrança, despesa e solicitação mudou durante a revisão.");
     }
+    assertExpenseAllowsNewPayment(currentExpense.data()!);
     if (existingReplacement.exists) return { id: existingReplacement.id, ...existingReplacement.data() } as BankPaymentRequest;
     transaction.create(replacementRef, Object.fromEntries(Object.entries(replacement).filter(([key, value]) => key !== "id" && value !== undefined)));
     transaction.set(paymentRequestRef(initial.id), { supersededByPaymentRequestId: replacement.id, updatedAt: now }, { merge: true });
@@ -1112,8 +1122,14 @@ async function supplierPixActorScope(actor: PaymentActor | "system"): Promise<Su
 function assertSupplierPixActorScope(request: BankPaymentRequest, expense: FirebaseFirestore.DocumentData | undefined, scope: SupplierPixActorScope) {
   if (request.sourceType !== "expense_supplier_pix" || request.workspaceId !== WORKSPACE_ID
     || !expense || expense.workspaceId !== WORKSPACE_ID || request.sourceId !== request.expenseId
-    || expense.paymentRequestId !== request.id
+    || ((request.installmentNumber != null && expense.paymentMethod === "installments" && expense.installments?.length > 1)
+      ? expense.installments.find((item: FirebaseFirestore.DocumentData) => item.number === request.installmentNumber)?.paymentRequestId !== request.id
+      : expense.paymentRequestId !== request.id)
     || expense.status !== "pending" || expense.paidAt || expense.paymentState === "paid"
+    || (request.installmentNumber != null && (!request.supplierPixSourceFingerprint
+      || supplierPixSourceFingerprint(expense) !== request.supplierPixSourceFingerprint
+      || expense.supplierPixInstallmentLock?.version !== 1
+      || expense.supplierPixInstallmentLock.sourceFingerprint !== request.supplierPixSourceFingerprint))
     || !canAccessUnit(scope.user, String(expense.unitId ?? ""), { isDefaultAdmin: scope.isDefaultAdmin })) {
     throw new Error("Operador sem acesso à unidade ou vínculo da despesa Pix.");
   }
@@ -1129,16 +1145,23 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor) {
     && !supplierPixDestinationUnchanged(pending.beneficiarySnapshot, supplierPixBeneficiary)) {
     throw new Error("O favorecido Pix mudou após o preparo.");
   }
-  if (pending.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(pending.expenseId).get(); if (target.exists) assertExpenseAllowsNewPayment(target.data()!); }
+  if (pending.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(pending.expenseId).get(); if (target.exists) assertExpenseAllowsNewPayment(target.data()!, pending.sourceType === "expense_supplier_pix" && pending.installmentNumber != null ? "supplier_installment_pix" : undefined); }
   const supplierPixScope = pending.sourceType === "expense_supplier_pix" ? await supplierPixActorScope(actor) : null;
   const now = new Date().toISOString();
   const request = await transitionPaymentRequest(id, ["awaiting_financial_authorization"], "ready_to_submit", { authorizedAt: now, authorizedBy: actor.uid },
     async (transaction, current) => {
-      if (current.sourceType !== "expense_supplier_pix") return;
+      if (current.sourceType !== "expense_supplier_pix") {
+        if (current.expenseId) {
+          const otherExpense = await transaction.get(financialDbAdmin.collection("expenses").doc(current.expenseId));
+          if (!otherExpense.exists) throw new Error("A despesa vinculada não foi encontrada.");
+          assertExpenseAllowsNewPayment(otherExpense.data()!);
+        }
+        return;
+      }
       if (!supplierPixScope) throw new Error("Escopo do Pix de fornecedor indisponível.");
       const expense = await transaction.get(financialDbAdmin.collection("expenses").doc(current.sourceId));
       assertSupplierPixActorScope(current, expense.data(), supplierPixScope);
-      assertExpenseAllowsNewPayment(expense.data()!);
+      assertExpenseAllowsNewPayment(expense.data()!, current.installmentNumber != null ? "supplier_installment_pix" : undefined);
       if (current.purchasePixSource) {
         if (!purchaseSource) throw new Error("A compra mudou após o preparo.");
         assertPurchasePixSource(current.sourceId, expense.data(), current.purchasePixSource, purchaseSource);
@@ -1149,7 +1172,8 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor) {
       }
       assertExpenseSupplierPixTarget(expense.data(), WORKSPACE_ID, current.beneficiaryReference.sourceId,
         supplierPixBeneficiary ? assertSupplierPixBeneficiary(supplierPixBeneficiary) : "",
-        Math.round(current.amount * 100), current.supplierPixConfirmation, current.purchasePixIndication);
+        Math.round(current.amount * 100), current.supplierPixConfirmation, current.purchasePixIndication,
+        current.installmentNumber ?? undefined, current.id);
     });
   await addPaymentEvent(id, "FINANCIAL_AUTHORIZATION_GRANTED", actor);
   if (request.sourceType === "aso" || request.sourceType === "termination" || request.sourceType === "vacation") {
@@ -1214,6 +1238,7 @@ export async function reviseAndAuthorizeOverdueBarcodePaymentRequest(
       transaction.get(expenseRef),
     ]);
     if (!requestSnapshot.exists || !messageSnapshot.exists || !expenseSnapshot.exists) throw new Error("Solicitação, cobrança ou despesa vinculada não encontrada.");
+    assertExpenseAllowsNewPayment(expenseSnapshot.data()!);
     const current = { id: requestSnapshot.id, ...requestSnapshot.data() } as BankPaymentRequest;
     const message = { id: messageSnapshot.id, ...messageSnapshot.data() };
     const expense = { id: expenseSnapshot.id, ...expenseSnapshot.data() };
@@ -1363,7 +1388,7 @@ export async function submitPaymentRequest(
     ? await loadPurchasePixSource(preflightRequest.purchasePixSource.purchaseOrderId) : null;
   let supplierPixDocument: string | null = null;
   const supplierPixScope = preflightRequest.sourceType === "expense_supplier_pix" ? await supplierPixActorScope(actor) : null;
-  if (preflightRequest.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(preflightRequest.expenseId).get(); if (target.exists) assertExpenseAllowsNewPayment(target.data()!); }
+  if (preflightRequest.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(preflightRequest.expenseId).get(); if (target.exists) assertExpenseAllowsNewPayment(target.data()!, preflightRequest.sourceType === "expense_supplier_pix" && preflightRequest.installmentNumber != null ? "supplier_installment_pix" : undefined); }
   if (preflightRequest.sourceType === "consultancy_provision") {
     if (preflightRequest.beneficiaryReference?.sourceType !== "employee" || !preflightRequest.scheduledFor) throw new Error("A consultoria perdeu favorecido ou data programada.");
     const forecast = await financialDbAdmin.collection("expenses").doc(preflightRequest.sourceId).get();
@@ -1393,7 +1418,7 @@ export async function submitPaymentRequest(
       throw new Error("A aprovação Pix no aplicativo Inter não foi confirmada para esta origem.");
     }
     const target = current.expenseId ? await transaction.get(financialDbAdmin.collection("expenses").doc(current.expenseId)) : null;
-    if (target?.exists) assertExpenseAllowsNewPayment(target.data()!);
+    if (target?.exists) assertExpenseAllowsNewPayment(target.data()!, current.sourceType === "expense_supplier_pix" && current.installmentNumber != null ? "supplier_installment_pix" : undefined);
     if (current.sourceType === "generated_receipt") {
       if (current.workspaceId !== WORKSPACE_ID) throw new Error("A solicitação do recibo pertence a outro ambiente financeiro.");
       if (current.paymentRail && String(current.paymentRail) !== "pix") {
@@ -1410,8 +1435,8 @@ export async function submitPaymentRequest(
       const expenseId = current.sourceId;
       const [expense, payment, relatedRequests] = await Promise.all([
         transaction.get(financialDbAdmin.collection("expenses").doc(expenseId)),
-        transaction.get(financialDbAdmin.collection("payments").where("expenseId", "==", expenseId).limit(1)),
-        transaction.get(financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", expenseId).limit(SUPPLIER_PIX_HISTORY_LIMIT)),
+        transaction.get(financialDbAdmin.collection("payments").where("expenseId", "==", expenseId).limit(current.installmentNumber != null ? 101 : 1)),
+        transaction.get(financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", expenseId).limit(current.installmentNumber != null ? 101 : SUPPLIER_PIX_HISTORY_LIMIT)),
       ]);
       assertSupplierPixActorScope(current, expense.data(), supplierPixScope);
       if (current.purchasePixSource) {
@@ -1426,10 +1451,14 @@ export async function submitPaymentRequest(
       const description = assertExpenseSupplierPixTarget(
         expense.data(), WORKSPACE_ID, current.beneficiaryReference.sourceId,
         normalizeBrazilianDocument(document), Math.round(current.amount * 100), current.supplierPixConfirmation, current.purchasePixIndication,
+        current.installmentNumber ?? undefined, current.id,
       );
-      if (current.workspaceId !== WORKSPACE_ID || expense.get("paymentRequestId") !== current.id
-        || current.description !== description || !payment.empty
-        || hasConflictingSupplierPixHistory(relatedRequests.docs, current.id, current.supersedesPaymentRequestId ?? undefined)) {
+      const multiple = expense.get("paymentMethod") === "installments" && expense.get("installments")?.length > 1;
+      if (multiple) assertSupplierPixInstallmentHistory(expense.get("installments"), relatedRequests.docs, payment.docs, WORKSPACE_ID,
+        current.installmentNumber!, current.id, current.supersedesPaymentRequestId ?? undefined);
+      if (current.workspaceId !== WORKSPACE_ID || current.description !== description
+        || (!multiple && (expense.get("paymentRequestId") !== current.id || !payment.empty
+          || hasConflictingSupplierPixHistory(relatedRequests.docs, current.id, current.supersedesPaymentRequestId ?? undefined)))) {
         throw new Error("O vínculo, os dados da despesa ou os pagamentos mudaram após o preparo.");
       }
     }
@@ -1626,7 +1655,7 @@ export async function submitPaymentRequest(
       lastError: null,
       submissionStartedAt,
       submissionAttemptCount: paymentSubmissionAttemptCount(current) + 1,
-      ...(current.sourceType === "generated_receipt" ? { submissionReservationId: submissionEventId } : {}),
+      ...(["generated_receipt", "expense_supplier_pix"].includes(current.sourceType) ? { submissionReservationId: submissionEventId } : {}),
       ...(current.sourceType === "financial_inbox" ? {
         duplicateCheck: {
           checkedAt: submissionStartedAt,
@@ -1662,7 +1691,7 @@ export async function submitPaymentRequest(
   const { pending, prior } = reserved;
   let bankCallStarted = false;
   try {
-    if (pending.sourceType === "generated_receipt") await onReserved?.();
+    if (pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") await onReserved?.();
     if (pending.paymentRail === "barcode") {
       if (!pending.barcodeSnapshot) throw new Error("Os dados da linha digitável não estão disponíveis.");
       const bankCandidates = (await findInterBarcodePaymentsByCode(pending.barcodeSnapshot.code))
@@ -1850,10 +1879,12 @@ export async function submitPaymentRequest(
     }
     if (pending.sourceType === "expense_supplier_pix") {
       const document = assertSupplierPixBeneficiary(beneficiary);
+      const scope = await supplierPixActorScope(actor);
       if (!supplierPixDestinationUnchanged(pending.beneficiarySnapshot, beneficiary)) {
         throw new Error("A chave Pix ou a identidade fiscal mudou após o preparo. Confirme novamente o favorecido.");
       }
       const expense = await financialDbAdmin.collection("expenses").doc(pending.sourceId).get();
+      assertSupplierPixActorScope(pending, expense.data(), scope);
       if (pending.purchasePixSource) {
         const latestPurchase = await loadPurchasePixSource(pending.purchasePixSource.purchaseOrderId);
         assertPurchasePixSource(pending.sourceId, expense.data(), pending.purchasePixSource, latestPurchase);
@@ -1865,9 +1896,21 @@ export async function submitPaymentRequest(
       const description = assertExpenseSupplierPixTarget(
         expense.data(), WORKSPACE_ID, pending.beneficiaryReference.sourceId,
         document, Math.round(pending.amount * 100), pending.supplierPixConfirmation, pending.purchasePixIndication,
+        pending.installmentNumber ?? undefined, pending.id,
       );
-      if (expense.get("paymentRequestId") !== pending.id || pending.description !== description) {
+      const linkedId = pending.installmentNumber != null && expense.get("paymentMethod") === "installments"
+        ? expense.get("installments")?.find((item: FirebaseFirestore.DocumentData) => item.number === pending.installmentNumber)?.paymentRequestId
+        : expense.get("paymentRequestId");
+      if (linkedId !== pending.id || pending.description !== description) {
         throw new Error("A despesa mudou após a autorização.");
+      }
+      if (pending.installmentNumber != null) {
+        const [payments, requests] = await Promise.all([
+          financialDbAdmin.collection("payments").where("expenseId", "==", pending.sourceId).limit(101).get(),
+          financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", pending.sourceId).limit(101).get(),
+        ]);
+        assertSupplierPixInstallmentHistory(expense.get("installments"), requests.docs, payments.docs,
+          WORKSPACE_ID, pending.installmentNumber, pending.id, pending.supersedesPaymentRequestId ?? undefined);
       }
       await assertArchivedBoletoUnused(expense.data(), pending.supplierPixConfirmation?.replacedBoletoHash);
     }
@@ -1887,8 +1930,8 @@ export async function submitPaymentRequest(
         await paymentRequestRef(id).set({ beneficiarySnapshot: pending.beneficiarySnapshot }, { merge: true });
       }
     }
-    if (pending.sourceType === "generated_receipt") bankCallStarted = true;
-    const result = await (pending.sourceType === "generated_receipt" ? sendGeneratedReceiptPix : submitInterPix)({
+    if (pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") bankCallStarted = true;
+    const result = await (["generated_receipt", "expense_supplier_pix"].includes(pending.sourceType) ? sendGeneratedReceiptPix : submitInterPix)({
       idempotencyKey: pending.idempotencyKey,
       amount: pending.amount,
       description: pending.description,
@@ -1938,7 +1981,7 @@ export async function submitPaymentRequest(
     });
     return request;
   } catch (error) {
-    if (pending.sourceType === "generated_receipt" && !bankCallStarted) {
+    if ((pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") && !bankCallStarted) {
       const at = new Date().toISOString();
       await financialDbAdmin.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(requestRef);
@@ -1948,7 +1991,7 @@ export async function submitPaymentRequest(
           || snapshot.get("updatedAt") !== submissionStartedAt
           || snapshot.get("submissionAttemptCount") !== paymentSubmissionAttemptCount(prior) + 1
           || snapshot.get("interRequestId")) {
-          throw new Error("A reserva do recibo mudou; confira o estado antes de tentar novamente.");
+          throw new Error("A reserva do pagamento mudou; confira o estado antes de tentar novamente.");
         }
         transaction.set(requestRef, {
           status: prior.status,
@@ -1959,7 +2002,9 @@ export async function submitPaymentRequest(
           updatedAt: at,
         }, { merge: true });
         transaction.create(requestRef.collection("events").doc(), {
-          type: "LOCAL_RECEIPT_VALIDATION_BLOCKED_BEFORE_INTER",
+          type: pending.sourceType === "expense_supplier_pix"
+            ? "LOCAL_SUPPLIER_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
+            : "LOCAL_RECEIPT_VALIDATION_BLOCKED_BEFORE_INTER",
           at,
           actorId: actor === "system" ? "system" : actor.uid,
           actorEmail: actor === "system" ? null : actor.email ?? null,
@@ -2071,25 +2116,66 @@ async function completeSource(request: BankPaymentRequest) {
     const paymentMethodLabel = request.paymentRail === "barcode" ? "Boleto Banco Inter" : "Pix Banco Inter";
     const expenseRef = financialDbAdmin.collection("expenses").doc(request.expenseId);
     const paymentRef = financialDbAdmin.collection("payments").doc(`inter_${request.id}`);
+    const transactionRef = financialDbAdmin.collection("transactions").doc(`inter_${request.id}`);
     await financialDbAdmin.runTransaction(async (transaction) => {
-      const expense = await transaction.get(expenseRef);
+      const [expense, priorPayment, priorTransaction] = await Promise.all([
+        transaction.get(expenseRef), transaction.get(paymentRef), transaction.get(transactionRef),
+      ]);
       if (!expense.exists) throw paymentRequestError("A despesa vinculada à solicitação não foi encontrada.");
-      assertExpenseAllowsNewPayment(expense.data()!);
+      assertExpenseAllowsNewPayment(expense.data()!, request.sourceType === "expense_supplier_pix" && request.installmentNumber != null ? "supplier_installment_pix" : undefined);
+      const expenseData = expense.data()!;
+      const installments = Array.isArray(expenseData.installments) ? expenseData.installments : [];
+      const multiPix = request.sourceType === "expense_supplier_pix" && request.installmentNumber != null;
+      if (multiPix) {
+        const numbers = installments.map((item: Record<string, unknown>) => item.number);
+        const target = installments.find((item: Record<string, unknown>) => item.number === request.installmentNumber);
+        const cents = (value: unknown) => Math.round(Number(value) * 100);
+        if (expenseData.workspaceId !== request.workspaceId || expenseData.paymentMethod !== "installments"
+          || installments.length < 2
+          || !request.supplierPixSourceFingerprint
+          || supplierPixSourceFingerprint(expenseData) !== request.supplierPixSourceFingerprint
+          || expenseData.supplierPixInstallmentLock?.version !== 1
+          || expenseData.supplierPixInstallmentLock.sourceFingerprint !== request.supplierPixSourceFingerprint
+          || expenseData.paymentRequestId || expenseData.linkedBankTransactionId
+          || !Number.isSafeInteger(request.installmentNumber) || numbers.length !== new Set(numbers).size
+          || !target || target.paymentRequestId !== request.id || cents(target.value) !== cents(request.amount)
+          || installments.some((item: Record<string, unknown>) => !Number.isSafeInteger(item.number)
+            || !Number.isFinite(cents(item.value)) || cents(item.value) <= 0)
+          || installments.reduce((sum: number, item: Record<string, unknown>) => sum + cents(item.value), 0) !== cents(expenseData.totalValue)) {
+          throw paymentRequestError("A parcela ou a despesa mudou antes da baixa Pix.");
+        }
+        if (priorPayment.exists || priorTransaction.exists) {
+          if (!priorPayment.exists || !priorTransaction.exists || target.status !== "paid"
+            || priorPayment.get("paymentRequestId") !== request.id || priorTransaction.get("paymentRequestId") !== request.id
+            || priorPayment.get("installmentNumber") !== request.installmentNumber
+            || priorTransaction.get("installmentNumber") !== request.installmentNumber
+            || priorPayment.get("expenseId") !== request.expenseId || priorTransaction.get("expenseId") !== request.expenseId
+            || cents(priorPayment.get("totalPaid")) !== cents(request.amount)
+            || cents(priorTransaction.get("amount")) !== cents(request.amount)) {
+            throw paymentRequestError("A baixa Pix anterior está incompleta ou diverge da parcela.");
+          }
+          return;
+        }
+        if (expenseData.paidAt || expenseData.status !== "pending" || target.status !== "pending" || target.paidAt || target.linkedBankTransactionId
+          || installments.some((item: Record<string, unknown>) => item.number !== request.installmentNumber
+            && item.status === "paid" && !item.paidAt)) {
+          throw paymentRequestError("A parcela Pix já foi liquidada ou diverge da despesa.");
+        }
+      }
       transaction.set(paymentRef, {
         workspaceId: request.workspaceId ?? WORKSPACE_ID,
         expenseId: request.expenseId, installmentNumber: request.installmentNumber ?? null, paymentRequestId: request.id, paidAt: request.paidAt,
         totalPaid: request.amount, paymentMethodLabel, proofStoragePath: request.proofStoragePath,
         createdAt: now, createdBy: "bank-reconciliation",
       }, { merge: false });
-      const expenseData = expense.data()!;
-      const installments = Array.isArray(expenseData.installments) ? expenseData.installments : [];
-      const isInstallmentBoleto = request.sourceType === "expense_boleto" && installments.length > 1 && request.installmentNumber != null;
+      const isInstallmentBoleto = (request.sourceType === "expense_boleto" || request.sourceType === "expense_supplier_pix")
+        && installments.length > 1 && request.installmentNumber != null;
       const supplierPixNote = request.sourceType === "expense_supplier_pix" && request.proofStoragePath && request.interRequestId
         ? `Pix Banco Inter confirmado em ${String(request.paidAt).slice(0, 10)}${request.supplierPixConfirmation ? ` (competência ${request.supplierPixConfirmation.competenceMonth})` : ""}. Referência ${request.interRequestId}. Comprovante anexado.`
         : null;
       const notes = typeof expenseData.notes === "string" ? expenseData.notes : "";
       const supplierPixProof = supplierPixNote ? {
-        paymentProofStoragePath: request.proofStoragePath,
+        ...(isInstallmentBoleto ? {} : { paymentProofStoragePath: request.proofStoragePath }),
         notes: notes.includes(supplierPixNote) ? notes : [notes, supplierPixNote].filter(Boolean).join("\n"),
       } : {};
       const isSingleInstallmentPix = installments.length === 1
@@ -2109,7 +2195,7 @@ async function completeSource(request: BankPaymentRequest) {
       } else {
         transaction.set(expenseRef, { status: "paid", paidAt: request.paidAt, paymentRequestId: request.id, paymentProofStoragePath: request.proofStoragePath, ...supplierPixProof, updatedAt: now }, { merge: true });
       }
-      transaction.set(financialDbAdmin.collection("transactions").doc(`inter_${request.id}`), {
+      transaction.set(transactionRef, {
         type: "expense", expenseId: request.expenseId, installmentNumber: request.installmentNumber ?? null, paymentRequestId: request.id,
         description: request.description, amount: request.amount, date: request.paidAt,
         paymentMethodLabel, createdAt: now, createdBy: "bank-reconciliation",
@@ -2127,17 +2213,24 @@ async function completeSource(request: BankPaymentRequest) {
 async function attachFinancialInboxProof(request: BankPaymentRequest) {
   if ((request.paymentRail !== "barcode" && request.paymentRail !== "pix_copy_paste") || !request.proofStoragePath) return;
   const now = new Date().toISOString();
+  if (request.expenseId && !(request.sourceType === "expense_boleto" && request.installmentNumber != null)) {
+    const expenseRef = financialDbAdmin.collection("expenses").doc(request.expenseId);
+    await financialDbAdmin.runTransaction(async transaction => {
+      const expense = await transaction.get(expenseRef);
+      if (!expense.exists) throw paymentRequestError("Despesa do comprovante indisponível.");
+      assertExpenseAllowsNewPayment(expense.data()!);
+      if (request.sourceType === "financial_inbox") transaction.set(financialDbAdmin.collection("financialInboxMessages").doc(request.sourceId), {
+        paymentProofStoragePath: request.proofStoragePath, updatedAt: now,
+      }, { merge: true });
+      transaction.set(expenseRef, { paymentProofStoragePath: request.proofStoragePath, updatedAt: now }, { merge: true });
+    });
+    return;
+  }
   const batch = financialDbAdmin.batch();
   if (request.sourceType === "financial_inbox") batch.set(financialDbAdmin.collection("financialInboxMessages").doc(request.sourceId), {
     paymentProofStoragePath: request.proofStoragePath,
     updatedAt: now,
   }, { merge: true });
-  if (request.expenseId && !(request.sourceType === "expense_boleto" && request.installmentNumber != null)) {
-    batch.set(financialDbAdmin.collection("expenses").doc(request.expenseId), {
-      paymentProofStoragePath: request.proofStoragePath,
-      updatedAt: now,
-    }, { merge: true });
-  }
   await batch.commit();
 }
 

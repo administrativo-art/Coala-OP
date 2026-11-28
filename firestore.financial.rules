@@ -255,6 +255,15 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['notes', 'attachments', 'attachmentUrls', 'updatedAt', 'updatedBy']));
     }
 
+    function preservesSupplierPixInstallmentLock() {
+      return (!resource.data.keys().hasAny(['supplierPixInstallmentLock'])
+          && !request.resource.data.keys().hasAny(['supplierPixInstallmentLock']))
+        || (resource.data.keys().hasAny(['supplierPixInstallmentLock'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'notes', 'attachments', 'attachmentUrls', 'updatedAt', 'updatedBy'
+          ]));
+    }
+
     function isCardStatementAuditUpdate() {
       return resource.data.get('importedFrom', null) == 'card_statement'
         && request.resource.data.get('importedFrom', null) == 'card_statement'
@@ -378,7 +387,7 @@ service cloud.firestore {
     match /expenses/{expenseId} {
       allow read: if canViewExpenses() || canViewDashboard() || canViewFinancialFlow() || canViewDre()
         || canViewAudits() || canViewCardStatements() || canViewPersonnelCosts();
-      allow create: if !request.resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication']) && (isCardStatementImportCreate(request.resource.data)
+      allow create: if !request.resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock']) && (isCardStatementImportCreate(request.resource.data)
         || (canCreateExpenses()
           && hasValidExpenseAccount(request.resource.data)
           && (request.resource.data.get('hasPersonAllocations', false) != true || canEditPersonnelCosts())
@@ -388,10 +397,16 @@ service cloud.firestore {
         && !request.resource.data.keys().hasAny(['budgetMigration'])
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['purchasePixIndication'])
         && preservesSourceSettlement()
+        && preservesSupplierPixInstallmentLock()
         && (isCardStatementAuditUpdate() || (canEditExpenses()
           && (!expenseAccountChanged() || hasValidExpenseAccount(request.resource.data))
           && (!expenseIndividualizationChanged() || (canEditPersonnelCosts() && hasValidExpenseIndividualization(request.resource.data)))));
-      allow delete: if canDeleteExpenses() && !resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication']);
+      allow delete: if canDeleteExpenses() && !resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock']);
+    }
+
+    // Server transaction claim for manual CLI expense creation. No SDK access.
+    match /expenseCliBusinessClaims/{claimId} {
+      allow read, write: if false;
     }
 
     match /payments/{paymentId} {
@@ -428,8 +443,9 @@ service cloud.firestore {
     match /transactions/{transactionId} {
       allow read: if canViewCashFlow() || canViewFinancialFlow() || canViewDre() || canViewDashboard()
         || canViewAudits() || canReconcileCardStatements();
-      allow create: if canCreateCashFlow() || canEffectuateAudits() || canPayExpenses();
-      allow update: if isBankStatementAuditUpdate();
+      allow create: if !transactionId.matches('^inter_(expense_supplier_pix_|supplier_pix_retry_).*')
+        && (canCreateCashFlow() || canEffectuateAudits() || canPayExpenses());
+      allow update: if !transactionId.matches('^inter_(expense_supplier_pix_|supplier_pix_retry_).*') && isBankStatementAuditUpdate();
       allow delete: if false;
     }
 

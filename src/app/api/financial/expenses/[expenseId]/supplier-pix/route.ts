@@ -21,6 +21,7 @@ const idSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,150}$/);
 const inputSchema = z.object({
   supplierEntityId: idSchema,
   amountCents: z.number().int().positive().max(100_000_000),
+  installmentNumber: z.number().int().positive().max(1000).optional(),
   replacementOf: idSchema.optional(),
   purchaseBeneficiaryIndication: z.object({
     confirmed: z.literal(true),
@@ -95,6 +96,6 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
   const { actor, input, resource } = security;
   const result = await prepareExpenseSupplierPix(resource.expenseId, input.supplierEntityId, input.amountCents, WORKSPACE_ID,
     { uid: actor.decoded.uid, email: actor.decoded.email, name: actor.userDoc.username }, input.confirmation, input.replacementOf,
-    undefined, undefined, input.purchaseBeneficiaryIndication);
+    undefined, undefined, input.purchaseBeneficiaryIndication, input.installmentNumber);
   return NextResponse.json({ request: result }, { headers: { "Cache-Control": "private, no-store" } });
 });
