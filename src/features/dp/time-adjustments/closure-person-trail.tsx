@@ -12,7 +12,9 @@ import { cn } from "@/lib/utils";
 
 import type { PayrollPersonStatus } from "../time-bank/payroll-readiness";
 import type { ClosurePerson } from "./closure-core";
+import { BankReviewStep } from "./bank-review-step";
 import { ClosurePersonRecord } from "./closure-person-record";
+import { useOvertimeMonth } from "./overtime-decision-card";
 import type { PersonServerAlerts } from "./closure-person-record-model";
 import { pendingOfPerson } from "./closure-year-overview";
 
@@ -59,6 +61,11 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   const [chosen, setChosen] = useState<number | null>(null);
   const onSummary = useCallback((value: TimeRecordingMonthSummary) => setSummary(value), []);
   const onBank = useCallback((value: TimeBankStatementResponse) => setBank(value), []);
+  // Uma só leitura da hora extra do mês serve ao registro (etapa 1) e à revisão (etapa 2).
+  const [dataKey, setDataKey] = useState(0);
+  const dataChanged = useCallback(() => setDataKey((value) => value + 1), []);
+  const overtime = useOvertimeMonth(firebaseUser, competence, person.uid, dataKey);
+  const review = !closed && overtime.view?.review ? overtime.view.review : null;
 
   const pending = pendingOfPerson(person);
   const lines = (bank?.statement?.lines ?? []).filter((item) => item.competence === competence);
@@ -113,7 +120,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
 
       {/* As duas primeiras etapas ficam montadas para alimentar a situação da trilha; só a ativa aparece. */}
       <section className={cn("space-y-4", active !== 0 && "hidden")}>
-        <ClosurePersonRecord firebaseUser={firebaseUser} competence={competence} person={person} alerts={alerts} onSummary={onSummary} onDecided={onDecided} />
+        <ClosurePersonRecord firebaseUser={firebaseUser} competence={competence} person={person} alerts={alerts} onSummary={onSummary} onDecided={onDecided}
+          overtime={overtime} dataKey={dataKey} onDataChanged={dataChanged} />
         <div className="space-y-1">
           <h4 className="text-sm font-black text-ds-ink">Solicitações do mês</h4>
           <p className="text-xs text-ds-ink-muted">Pedidos a tratar e já finalizados; revise também os finalizados.</p>
@@ -122,7 +130,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
       </section>
 
       <section className={cn("space-y-4", active !== 1 && "hidden")}>
-        <div className="rounded-ds-card border border-ds-border bg-ds-surface">
+        {review ? <BankReviewStep overtime={overtime} review={review} employeeUid={person.uid} employeeName={person.name ?? "a pessoa"} competence={competence}
+          firebaseUser={firebaseUser} onSaved={dataChanged} /> : <div className="rounded-ds-card border border-ds-border bg-ds-surface">
           <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ds-divider px-4 py-3">
             <div>
               <h4 className="text-sm font-black text-ds-ink">Horas extras e lançamentos do mês</h4>
@@ -145,8 +154,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
               })}
             </ul>
           ) : <p className="px-4 py-6 text-center text-sm text-ds-ink-muted">{bank ? "Nenhum lançamento de banco ou hora extra neste mês." : "Lendo o extrato…"}</p>}
-        </div>
-        <TimeBankCard firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />
+        </div>}
+        <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />
       </section>
 
       {active === 2 ? (
