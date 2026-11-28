@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -64,6 +65,89 @@ test("vínculo automático só usa sugestão única de despesa", () => {
   assert.equal(existingExpenseLinkInput({
     provisionSuggestion: { status: "suggested", expenseId: "expense_vivo_123" },
   }), undefined);
+});
+
+test("Pix de fornecedor sem substituição autoriza a primeira ordem e recusa origem substituta divergente", () => {
+  const expenseId = "expense_demo_installments";
+  const supplierEntityId = "supplier_demo_person";
+  const document = "52998224725";
+  const requestId = `expense_supplier_pix_${expenseId}_1`;
+  const expense = {
+    id: expenseId, workspaceId: "coala", status: "pending", provisionType: "actual",
+    paymentMethod: "installments", supplierId: supplierEntityId, billingIdentity: { supplierTaxId: document },
+    unitId: "unit_demo", dueDate: "2026-11-28", accountPlan: "account_demo",
+    referenceResultCenterId: "center_demo", competenceMonth: "2026-11", totalValue: 530,
+    installments: [
+      { number: 1, value: 265, status: "pending", paymentRequestId: requestId },
+      { number: 2, value: 265, status: "pending" },
+    ],
+  };
+  const request = {
+    id: requestId, status: "awaiting_financial_authorization", sourceType: "expense_supplier_pix",
+    sourceId: expenseId, expenseId, installmentNumber: 1, amount: 265,
+    beneficiarySnapshot: { sourceId: supplierEntityId,
+      documentHash: createHash("sha256").update(document).digest("hex"), destinationHash: "fictitious-destination-hash" },
+    submissionAttemptCount: 0,
+  };
+  for (const supersedesPaymentRequestId of [undefined, "different_prior_request"] as const) {
+    const source = `
+      import assert from 'node:assert/strict';
+      import childProcess from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      import { pathToFileURL } from 'node:url';
+      const expense = ${JSON.stringify(expense)};
+      const request = { ...${JSON.stringify(request)},
+        ...( ${JSON.stringify(supersedesPaymentRequestId)} ? { supersedesPaymentRequestId: ${JSON.stringify(supersedesPaymentRequestId)} } : {} ) };
+      let posts = 0;
+      childProcess.spawnSync = (bin, args) => {
+        assert.equal(bin, '/usr/bin/swift');
+        assert.equal(args.at(-2), 'read');
+        assert.equal(args.at(-1), 'demo@example.invalid');
+        return { status: 0, stdout: 'REFRESH_FICTICIO', stderr: '' };
+      };
+      syncBuiltinESMExports();
+      globalThis.fetch = async (url, init) => {
+        const target = new URL(url);
+        if (target.hostname === 'securetoken.googleapis.com') {
+          return Response.json({ id_token: 'ID_TOKEN_FICTICIO', refresh_token: 'REFRESH_FICTICIO', user_id: 'demo' });
+        }
+        if (target.hostname === 'identitytoolkit.googleapis.com' && target.pathname.endsWith('/accounts:lookup')) {
+          return Response.json({ users: [{ email: 'demo@example.invalid' }] });
+        }
+        assert.equal(target.hostname, 'op.coalashakes.com');
+        assert.equal(init.headers.Authorization, 'Bearer ID_TOKEN_FICTICIO');
+        if (target.pathname === '/api/financial/data') {
+          assert.equal(target.searchParams.get('path'), 'expenses/' + expense.id);
+          return Response.json({ doc: expense });
+        }
+        if (target.pathname === '/api/financial/payment-requests' && !init.method) {
+          return Response.json({ requests: [request] });
+        }
+        assert.equal(init.method, 'POST');
+        assert.equal(target.pathname, '/api/financial/payment-requests/' + request.id + '/authorize');
+        posts++;
+        return Response.json({ request: { ...request, status: 'ready_to_submit' } });
+      };
+      process.on('exit', () => assert.equal(posts, ${supersedesPaymentRequestId ? 0 : 1}));
+      process.argv = [process.execPath, ${JSON.stringify(cli)}, 'supplier-pix-authorize', '--email', 'demo@example.invalid',
+        '--expense-id', expense.id, '--installment-number', '1', '--supplier-entity-id', ${JSON.stringify(supplierEntityId)},
+        '--beneficiary-document', ${JSON.stringify(document)}, '--competence-month', '2026-11', '--amount-cents', '26500',
+        '--confirm-financial-actions'];
+      await import(pathToFileURL(${JSON.stringify(cli)}).href);
+    `;
+    const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", source], {
+      encoding: "utf8", timeout: 15_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.doesNotMatch(`${result.stdout}${result.stderr}`, /REFRESH_FICTICIO|ID_TOKEN_FICTICIO/);
+    if (supersedesPaymentRequestId) {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /A solicitação diverge/);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /"status":"ready_to_submit"/);
+    }
+  }
 });
 
 test("dispatcher usa sessão temporária sem consultar o Chaves", () => {

@@ -863,7 +863,7 @@ async function main() {
     const savedIndication = request?.purchasePixIndication as Record<string, unknown> | undefined;
     const expectedStatus = command === "supplier-pix-authorize" ? "awaiting_financial_authorization" : "ready_to_submit";
     if (!request || request.status !== expectedStatus || request.sourceType !== "expense_supplier_pix"
-      || (request.supersedesPaymentRequestId ?? undefined) !== replacementOf
+      || (request.supersedesPaymentRequestId ?? "") !== replacementOf
       || request.sourceId !== expenseId || request.expenseId !== expenseId
       || (installmentExpense ? targetInstallment?.paymentRequestId !== id : expense.paymentRequestId !== id)
       || (request.installmentNumber ?? undefined) !== installmentNumber
