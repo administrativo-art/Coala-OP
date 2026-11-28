@@ -88,9 +88,14 @@ export const overtimeDecisionSchema = z.object({ action: z.literal('decideOverti
   parts: z.array(z.object({ destination: z.enum(['payroll', 'time_bank']), categoryId: z.string().trim().min(1).max(180), minutes: z.number().int().positive().max(1440) }).strict()).min(1).max(8),
   reason: z.string().trim().min(10, 'O motivo precisa ter ao menos 10 caracteres.').max(1000) }).strict();
 export const overtimeRevokeSchema = z.object({ action: z.literal('revokeOvertime'), ...overtimeAct }).strict();
+const bankReviewAct = { employeeUid: overtimeTarget, competence, operationId: z.string().uuid(), expectedRevision: z.number().int().min(0) };
+export const bankReviewConfirmSchema = z.object({ action: z.literal('confirmBankReview'), ...bankReviewAct,
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+export const bankReviewReopenSchema = z.object({ action: z.literal('reopenBankReview'), ...bankReviewAct }).strict();
+export type BankReviewInput = z.infer<typeof bankReviewConfirmSchema> | z.infer<typeof bankReviewReopenSchema>;
 export type OvertimeDecisionInput = z.infer<typeof overtimeDecisionSchema>;
 export type OvertimeRevokeInput = z.infer<typeof overtimeRevokeSchema>;
-export const closureSubmitSchema = z.union([closureCloseSchema, closureAlertReviewSchema, overtimeDecisionSchema, overtimeRevokeSchema]);
+export const closureSubmitSchema = z.union([closureCloseSchema, closureAlertReviewSchema, overtimeDecisionSchema, overtimeRevokeSchema, bankReviewConfirmSchema, bankReviewReopenSchema]);
 export type ClosureAlertReviewInput = z.infer<typeof closureAlertReviewSchema>;
 export const closureRouteSchema = z.object({ competence }).strict();
 export const closureActionSchema = z.object({ action: z.literal('reopen'), expectedVersion: z.number().int().positive(),

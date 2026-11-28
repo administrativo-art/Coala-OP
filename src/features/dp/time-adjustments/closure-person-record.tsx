@@ -26,7 +26,7 @@ import {
   type ClosureDayKind, type ClosureDayRow, type ClosureDayTone, type PersonServerAlerts,
 } from "./closure-person-record-model";
 import { DayCorrectionBatch } from "./day-corrections-panel";
-import { OvertimeDaysList, useOvertimeMonth } from "./overtime-decision-card";
+import { OvertimeDaysList, type OvertimeMonthState } from "./overtime-decision-card";
 import type { AdjustmentView, TreatmentView } from "./types";
 
 type EmployeeMonth = {
@@ -87,7 +87,12 @@ function Collapsible({ title, summary, children }: { title: string; summary: Rea
  * Registro do mês de uma pessoa no saneamento (tela aprovada em 25/11/2026). O ponto é de uso exclusivo do
  * colaborador: aqui o DP só consulta, pede que a pessoa regularize e decide os pedidos feitos por ela.
  */
-export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, onSummary, onDecided }: {
+export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, onSummary, onDecided, overtime, dataKey, onDataChanged }: {
+  /** Hora extra por dia, lida por quem embute o registro. */
+  overtime: OvertimeMonthState;
+  /** Muda quando algo do mês foi alterado em qualquer etapa. */
+  dataKey: number;
+  onDataChanged: () => void;
   firebaseUser: FirebaseUser | null;
   competence: string;
   person: ClosurePerson;
@@ -114,7 +119,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
     }).then((value) => { if (!cancelled) setPayload(value); })
       .catch((cause) => { if (!cancelled) setLoadError(errorMessageOf(cause, "Não foi possível carregar o ponto do colaborador.")); });
     return () => { cancelled = true; };
-  }, [firebaseUser, person.uid, competence, reloadKey]);
+  }, [firebaseUser, person.uid, competence, reloadKey, dataKey]);
 
   // Extrato do ciclo que contém o fim do mês: política aplicada em cada dia e saldo. Uma leitura por pessoa e a cada decisão.
   useEffect(() => {
@@ -128,18 +133,17 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
       .then((value) => { if (!cancelled) setBank(value); })
       .catch(() => { if (!cancelled) { setBank(null); setBankUnavailable(true); } });
     return () => { cancelled = true; };
-  }, [firebaseUser, person.uid, competence, reloadKey]);
+  }, [firebaseUser, person.uid, competence, reloadKey, dataKey]);
 
-  const overtime = useOvertimeMonth(firebaseUser, competence, person.uid, reloadKey);
   // A hora extra não muda alerta nem pendência: só o registro, o banco e a própria escolha são relidos.
-  const overtimeSaved = useCallback(() => setReloadKey((value) => value + 1), []);
+  const overtimeSaved = onDataChanged;
 
   // Os alertas do servidor releem a equipe toda: são atualizados uma vez, ao sair do modal, e não a cada decisão.
   const decided = useRef(false);
   // Depois de uma decisão, o que trava só volta a ser afirmado quando o servidor for relido.
   const [alertsOutdated, setAlertsOutdated] = useState(false);
-  const changedInDay = useCallback(() => { decided.current = true; setAlertsOutdated(true); setReloadKey((value) => value + 1); }, []);
-  const returned = useCallback(() => { setReloadKey((value) => value + 1); onDecided(); }, [onDecided]);
+  const changedInDay = useCallback(() => { decided.current = true; setAlertsOutdated(true); onDataChanged(); }, [onDataChanged]);
+  const returned = useCallback(() => { onDataChanged(); onDecided(); }, [onDataChanged, onDecided]);
   // Só volta a afirmar quando a releitura começa (os alertas ficam vazios até a resposta nova); se ela falhar, continua calado.
   useEffect(() => { if (alerts === null) setAlertsOutdated(false); }, [alerts]);
   const focusChanged = (next: boolean) => {

@@ -31,6 +31,10 @@ env:
     value: "true"
     availability:
       - RUNTIME
+  - variable: DP_TIME_BANK_REVIEW_CONFIRM_ENABLED
+    value: "false"
+    availability:
+      - RUNTIME
   - variable: NODE_OPTIONS
     value: "--max-old-space-size=4096"
     availability:

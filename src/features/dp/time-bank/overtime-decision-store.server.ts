@@ -9,14 +9,17 @@ import type { OvertimeDecision, OvertimeDecisions } from './overtime-decision';
 /** Um documento por pessoa e competência: leitura por id, sem índice composto, e cópia direta para a versão fechada. */
 
 export type OvertimeDecisionAct = {
-  operationId: string; requestHash: string; action: 'decided' | 'revoked'; date: string; by: string; at: string;
+  operationId: string; requestHash: string; action: 'decided' | 'revoked' | 'confirmed' | 'unconfirmed'; date: string; by: string; at: string;
   decision: OvertimeDecision | null;
+  /** Na confirmação, as extras aprovadas de uma vez: um ato só no histórico. */
+  approved?: OvertimeDecision[];
 };
 export type OvertimeDecisionDocument = {
   schemaVersion: 1; workspaceId: string; competence: string; employeeUid: string;
   /** Unidades dos dias decididos e quem decidiu: base da consulta por pessoa. */
   unitIds: string[]; actorUids: string[];
   revision: number; days: OvertimeDecisions; history: OvertimeDecisionAct[]; updatedAt: string;
+  confirmation?: { by: string; at: string; fingerprint: string; policies: string[] } | null;
 };
 
 export const overtimeDecisionRef = (db: Firestore, workspaceId: string, competence: string, employeeUid: string) =>

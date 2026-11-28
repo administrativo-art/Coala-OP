@@ -3,7 +3,7 @@
  * política compatíveis com o tipo do dia, mais o banco quando a política permite; sem faixa compatível, o dia continua
  * em conferência. Puro: usado pela prévia, pela apuração oficial, pela rota e pela tela.
  */
-import type { DPOvertimeCategory } from '@/types';
+import type { DPOvertimeCategory, DPOvertimePolicy } from '@/types';
 
 import { categoryFor, type BankDay, type BankLine, type BankLineReason, type BankPolicy } from './core';
 
@@ -23,7 +23,21 @@ export type OvertimeDayView = {
   outdated: string | null;
   blockedReason: string | null;
 };
-export type OvertimeMonthView = { enabled: boolean; competence: string; closed: boolean; closureVersion: number; revision: number; canDecide: boolean; days: OvertimeDayView[] };
+export type ReviewPolicy = {
+  id: string; version: number; name: string; validFrom: string; categories: DPOvertimeCategory[];
+  timeBank: DPOvertimePolicy['timeBank']; dailyLimitMinutes: number | null; weeklyLimitMinutes: number | null;
+};
+/** Confirmação "banco e extras" da pessoa no mês. `current` é falso quando os lançamentos mudaram depois dela. */
+export type BankReviewConfirmation = { by: string; at: string; current: boolean };
+/** Etapa 2: os lançamentos do mês já com as escolhas, como o fechamento os calcularia agora. */
+export type MonthReview = {
+  lines: Array<{ date: string; line: BankLine }>; policies: ReviewPolicy[]; fingerprint: string;
+  confirmation: BankReviewConfirmation | null; confirmEnabled: boolean;
+  /** Dias cujas extras a confirmação aprovaria pela sugestão da política, o total deles e o que seguiria em conferência. */
+  toApprove: number; toApproveMinutes: number; openMinutesAfter: number; confirmBlockers: string[];
+};
+export type OvertimeMonthView = { enabled: boolean; competence: string; closed: boolean; closureVersion: number; revision: number; canDecide: boolean;
+  days: OvertimeDayView[]; review?: MonthReview | null };
 
 // O excedente de limite diário ou semanal continua em conferência: a escolha não passa por cima do teto.
 const DECIDABLE = new Set<BankLineReason>(['worked_more', 'rest_day_work', 'sunday_work', 'holiday_work', 'unplanned_work', 'pending_approval', 'needs_review']);

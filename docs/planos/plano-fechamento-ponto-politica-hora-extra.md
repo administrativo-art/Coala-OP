@@ -245,3 +245,7 @@ Ficam para a parte que grava, ainda não programada: escolha da hora extra por d
 ### 8.5 Fase 2, parte que grava: hora extra por dia (28/11/2026)
 
 Decisão de 27/11: **opção B** (resolve a pendência “faixa livre ou restrita” da seção 6). Pedido do programador em 28/11: implantar e ligar (substitui “nasce desligada” só nesta parte). Regras, contrato e chave em `docs/engineering/flows/dp-time-recording.md`, seção “Escolha da hora extra por dia”. Pendente: valor no banco da hora de domingo/feriado sem faixa de banco; etapa 2 (confirmação por pessoa), “aviso conferido”, liberação dentro do modal e “não descontar”.
+
+### 8.6 Fase 3: etapa 2 (28/11/2026)
+
+Autorizada em 28/11 (“pode finalizar as outras fases”). Revisão entregue no ar; “Confirmar banco e extras” nasce desligado e sem bloqueio de fechamento. Detalhes em `docs/engineering/flows/dp-time-recording.md`, seção “Etapa 2”. Ordem seguinte: fase 5 sobre o fechamento atual; fase 4 depende das decisões do programador sobre trava por organização, AEJ, quem muda de organização, pessoas sem unidade financeira, publicação de escala, confirmação ao fechar e reabertura por organização.
