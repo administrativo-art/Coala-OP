@@ -15,14 +15,16 @@ import { paymentRequestRef } from "./repository.server";
 import type { PaymentActor, PixBankPaymentRequest } from "./types";
 import { loadPurchasePixSource, assertPurchasePixIndication, assertPurchasePixSource, purchasePixSourceSnapshot, type PurchasePixIndicationInput, type PurchasePixIndication } from "./purchase-supplier-pix.server";
 
-function attachedBoletoCode(data: FirebaseFirestore.DocumentData) {
+function attachedBoletoCode(data: FirebaseFirestore.DocumentData, installmentNumber?: number) {
   const installments = Array.isArray(data.installments) ? data.installments : [];
+  const installment = installmentNumber == null ? installments[0]
+    : installments.find((item: FirebaseFirestore.DocumentData) => item?.number === installmentNumber);
   const candidates = [
-    data.boletoAttachment?.barcode, data.documentIdentity?.barcode, installments[0]?.boletoAttachment?.barcode,
-    installments[0]?.documentIdentity?.barcode,
+    data.boletoAttachment?.barcode, data.documentIdentity?.barcode, installment?.boletoAttachment?.barcode,
+    installment?.documentIdentity?.barcode,
   ].filter(Boolean).map((value) => String(value).replace(/[^0-9]/g, ""));
   const distinct = [...new Set(candidates)];
-  if (!distinct.length && !data.boletoAttachment && !installments[0]?.boletoAttachment) return null;
+  if (!distinct.length && !data.boletoAttachment && !installment?.boletoAttachment) return null;
   if (distinct.length !== 1 || !/^\d{47}$/.test(distinct[0])) conflict("A linha digitável do boleto arquivado é inconclusiva.");
   return distinct[0];
 }
@@ -57,6 +59,17 @@ export function supplierPixDestinationUnchanged(snapshot: BeneficiarySnapshot, b
     && normalizeBrazilianDocument(beneficiary.pixKey) === normalizeBrazilianDocument(beneficiary.document);
 }
 
+export function supplierPixSourceFingerprint(data: FirebaseFirestore.DocumentData | undefined) {
+  if (!data) return "";
+  return createHash("sha256").update(JSON.stringify({
+    supplierId: data.supplierId ?? null,
+    document: normalizeBrazilianDocument(data.billingIdentity?.supplierTaxId),
+    unitId: data.unitId ?? null,
+    competenceMonth: financialExpenseCompetenceMonth(data),
+    totalCents: Math.round(Number(data.totalValue) * 100),
+  })).digest("hex");
+}
+
 export function assertExpenseSupplierPixTarget(
   data: FirebaseFirestore.DocumentData | undefined,
   workspaceId: string,
@@ -65,24 +78,33 @@ export function assertExpenseSupplierPixTarget(
   amountCents: number,
   confirmation?: PixBankPaymentRequest["supplierPixConfirmation"],
   indication?: PurchasePixIndication,
+  installmentNumber?: number,
+  expectedRequestId?: string,
 ) {
   if (!data || data.workspaceId !== workspaceId) conflict("Despesa indisponível no ambiente financeiro.");
-  assertExpenseAllowsNewPayment(data);
+  const installments = data.installments ?? [];
+  const multiple = data.paymentMethod === "installments" && Array.isArray(installments) && installments.length > 1;
+  assertExpenseAllowsNewPayment(data, multiple ? "supplier_installment_pix" : undefined);
   if (document.length === 11 && (data.provisionType === "forecast" || !data.supplierId
     || !data.unitId || !data.dueDate || !financialExpenseCompetenceMonth(data)
     || !(data.accountPlan || data.accountId)
     || !(data.referenceResultCenterId || data.resultCenterId))) {
     conflict("A despesa da pessoa física precisa ser efetiva, vinculada e ter vencimento e classificação contábil.");
   }
-  const installments = data.installments ?? [];
-  const boletoCode = attachedBoletoCode(data);
+  if (multiple && (data.boletoAttachment || data.documentIdentity?.barcode
+    || installments.some((item: FirebaseFirestore.DocumentData) => item?.boletoAttachment || item?.documentIdentity?.barcode
+      || item?.financialInboxMessageId))) {
+    conflict("Despesa com Pix parcelado não pode conter cobrança da caixa ou boleto em nenhuma parcela.");
+  }
+  const boletoCode = attachedBoletoCode(data, installmentNumber);
   const boletoHash = boletoCode ? paymentBarcodeHash(boletoCode) : undefined;
   if (boletoHash !== confirmation?.replacedBoletoHash
     || (confirmation && financialExpenseCompetenceMonth(data) !== confirmation.competenceMonth)) {
     conflict("O boleto ou a competência da despesa diverge da confirmação do Pix.");
   }
   if (boletoHash) {
-    const installment = Array.isArray(installments) ? installments[0] : undefined;
+    const installment = installmentNumber == null ? installments[0]
+      : installments.find((item: FirebaseFirestore.DocumentData) => item?.number === installmentNumber);
     const attachment = data.boletoAttachment ?? installment?.boletoAttachment;
     if (!attachment?.storagePath || normalizeBrazilianDocument(attachment.beneficiaryDocument) !== document
       || attachment.amountCents !== amountCents || attachment.competenceMonth !== confirmation?.competenceMonth) {
@@ -91,23 +113,47 @@ export function assertExpenseSupplierPixTarget(
   }
   const purchaseSingle = data.originModule === "purchasing" && data.purchaseOrderId
     && ["goods", "combined"].includes(data.purchaseExpenseRole);
-  if (data.provisionType === "forecast" || data.status !== "pending" || data.paymentMethod !== "single"
+  if (data.paymentMethod === "single" && Array.isArray(installments) && installments.length > 1) {
+    conflict("Despesa de pagamento único possui parcelas incompatíveis.");
+  }
+  if (multiple && (confirmation || indication || data.originModule === "purchasing")) {
+    conflict("Pix por parcela exige despesa manual sem indicação ou confirmação histórica.");
+  }
+  const target = multiple ? installments.find((item: FirebaseFirestore.DocumentData) => item?.number === installmentNumber) : null;
+  const numbers = Array.isArray(installments) ? installments.map((item: FirebaseFirestore.DocumentData) => item?.number) : [];
+  const cents = (value: unknown) => {
+    const scaled = Number(value) * 100;
+    return Number.isFinite(scaled) && Math.abs(Math.round(scaled) - scaled) < 1e-6
+      ? Math.round(scaled) : NaN;
+  };
+  if (multiple && (!Number.isSafeInteger(installmentNumber) || !target || numbers.length !== new Set(numbers).size
+    || numbers.some((number: unknown) => !Number.isSafeInteger(number) || Number(number) < 1)
+    || installments.some((item: FirebaseFirestore.DocumentData) => !Number.isSafeInteger(cents(item?.value)) || cents(item.value) <= 0)
+    || installments.reduce((sum: number, item: FirebaseFirestore.DocumentData) => sum + cents(item.value), 0) !== cents(data.totalValue)
+    || data.paymentRequestId || data.linkedBankTransactionId)) {
+    conflict("As parcelas da despesa ou o vínculo global são inválidos.");
+  }
+  if (!multiple && installmentNumber != null) conflict("A despesa não possui a parcela informada.");
+  if (data.provisionType === "forecast" || data.status !== "pending" || (!multiple && data.paymentMethod !== "single")
     || data.paidAt || data.paymentState === "paid" || data.linkedBankTransactionId
     || data.financialInboxMessageId
-    || (!Array.isArray(installments) && !purchaseSingle) || (Array.isArray(installments) && installments.length > 1)
-    || installments.some((item: FirebaseFirestore.DocumentData) => !item ||
-      item.paidAt || item.status !== "pending" || item.linkedBankTransactionId
-      || item.financialInboxMessageId || item.paymentRequestId
-      || Math.round(Number(item.value) * 100) !== amountCents)) {
-    conflict("A despesa precisa estar em aberto e ter pagamento único disponível.");
+    || (!Array.isArray(installments) && !purchaseSingle)
+    || (multiple ? (!target || target.paidAt || target.status !== "pending" || target.linkedBankTransactionId
+      || target.financialInboxMessageId || (target.paymentRequestId && target.paymentRequestId !== expectedRequestId)
+      || cents(target.value) !== amountCents)
+      : installments.some((item: FirebaseFirestore.DocumentData) => !item ||
+        item.paidAt || item.status !== "pending" || item.linkedBankTransactionId
+        || item.financialInboxMessageId || (item.paymentRequestId && item.paymentRequestId !== expectedRequestId)
+        || cents(item.value) !== amountCents))) {
+    conflict("A parcela precisa estar em aberto e corresponder ao valor do Pix.");
   }
   const description = String(data.description ?? "").trim().slice(0, 140);
   if (data.netPayableValue !== undefined && data.netPayableValue !== null
     && (!Number.isFinite(Number(data.netPayableValue))
-      || Math.round(Number(data.netPayableValue) * 100) !== amountCents)) {
+      || cents(data.netPayableValue) !== (multiple ? cents(data.totalValue) : amountCents))) {
     conflict("O valor líquido da despesa diverge do Pix. Confira descontos antes de preparar ou enviar.");
   }
-  if (!description || Math.round(Number(data.totalValue) * 100) !== amountCents
+  if (!description || (multiple ? cents(target.value) : cents(data.totalValue)) !== amountCents
     || normalizeBrazilianDocument(data.billingIdentity?.supplierTaxId) !== (indication?.supplierTaxId ?? document)
     || (indication
       ? data.supplierId !== indication.supplierEntityId || indication.beneficiaryEntityId !== supplierEntityId
@@ -144,6 +190,41 @@ export function hasConflictingSupplierPixHistory(
   return rows.some(row => !seen.has(row.id));
 }
 
+/** A whole-expense legacy order or an unlinked payment owns the entire obligation. */
+export function assertSupplierPixInstallmentHistory(
+  installments: FirebaseFirestore.DocumentData[],
+  requestRows: FirebaseFirestore.QueryDocumentSnapshot[],
+  paymentRows: FirebaseFirestore.QueryDocumentSnapshot[],
+  workspaceId: string,
+  installmentNumber: number,
+  headId: string,
+  previousId?: string,
+) {
+  if (requestRows.length >= 101 || paymentRows.length >= 101) conflict("Histórico de pagamentos extenso; confira a despesa manualmente.");
+  const selected = requestRows.filter(row => row.get("installmentNumber") === installmentNumber);
+  const cents = (value: unknown) => Math.round(Number(value) * 100);
+  if (requestRows.some(row => {
+    const number = row.get("installmentNumber");
+    const item = installments.find(entry => entry.number === number);
+    return !item || row.get("workspaceId") !== workspaceId || cents(row.get("amount")) !== cents(item.value)
+      || row.get("sourceType") !== "expense_supplier_pix"
+      || row.get("sourceId") !== row.get("expenseId")
+      || (row.get("sourceType") === "expense_boleto" && item.paymentRequestId !== row.id)
+      || (row.get("sourceType") === "expense_supplier_pix" && item.paymentRequestId !== row.id
+        && !row.get("supersededByPaymentRequestId"));
+  })) conflict("Existe ordem global ou solicitação incompatível para a despesa.");
+  if (paymentRows.some(row => {
+    const number = row.get("installmentNumber");
+    const item = installments.find(entry => entry.number === number);
+    const source = requestRows.find(request => request.id === row.get("paymentRequestId"));
+    return !item || number === installmentNumber || row.get("workspaceId") !== workspaceId
+      || cents(row.get("totalPaid")) !== cents(item.value) || !source
+      || item.paymentRequestId !== row.get("paymentRequestId")
+      || item.status !== "paid" || !item.paidAt;
+  })) conflict("Existe pagamento global, duplicado ou divergente na despesa.");
+  if (hasConflictingSupplierPixHistory(selected, headId, previousId)) conflict("A parcela já possui outra solicitação Pix.");
+}
+
 export async function assertSupplierPixBankClosed(
   previous: PixBankPaymentRequest,
   readBank = getInterPixStatus,
@@ -171,6 +252,7 @@ export async function prepareExpenseSupplierPix(
   readBank = getInterPixStatus,
   onBeforeTransaction?: () => Promise<void>,
   indicationInput?: PurchasePixIndicationInput,
+  installmentNumber?: number,
 ) {
   const sourceExpenseId = expenseId;
   const user = await dbAdmin.collection("users").doc(actor.uid).get();
@@ -230,19 +312,20 @@ export async function prepareExpenseSupplierPix(
   }
   const requestRef = paymentRequestRef(replacementOf
     ? `supplier_pix_retry_${createHash("sha256").update(replacementOf).digest("hex")}`
-    : `expense_supplier_pix_${expenseId}`);
+    : `expense_supplier_pix_${expenseId}${installmentNumber == null ? "" : `_${installmentNumber}`}`);
   if (replacementOf && (!previous || previous.workspaceId !== workspaceId || previous.expenseId !== expenseId
     || previous.sourceId !== expenseId || previous.beneficiaryReference?.sourceType !== "entity"
     || previous.beneficiaryReference.sourceId !== supplierEntityId
     || !previous.beneficiarySnapshot
     || previous.beneficiarySnapshot.documentHash !== createBeneficiarySnapshot(beneficiary).documentHash
     || Math.round(previous.amount * 100) !== amountCents
+    || (previous.installmentNumber ?? undefined) !== installmentNumber
     || (previous.supersededByPaymentRequestId && previous.supersededByPaymentRequestId !== requestRef.id))) {
     conflict("A solicitação anterior diverge da despesa ou do favorecido.");
   }
   if (previous && !previous.supersededByPaymentRequestId) await assertSupplierPixBankClosed(previous, readBank);
   const before = confirmation || previous ? initialExpense.data() : undefined;
-  const code = before ? attachedBoletoCode(before) : null;
+  const code = before ? attachedBoletoCode(before, installmentNumber) : null;
   if (confirmation && Boolean(code) !== confirmation.allowExistingBoleto) {
     conflict("A confirmação para preservar o boleto diverge dos anexos atuais.");
   }
@@ -286,7 +369,7 @@ export async function prepareExpenseSupplierPix(
         purchaseInvoiceNumber: purchaseSource.order.invoiceNumber ?? purchaseSource.order.fiscal?.number ?? null,
       } : {}),
     } : {};
-    const target = data ? { ...data, ...billingPatch,
+    const target: FirebaseFirestore.DocumentData | undefined = data ? { ...data, ...billingPatch,
       ...(purchasePixIndication ? { purchasePixIndication } : {}) } : undefined;
     if (purchasePixSource && purchaseSource) assertPurchasePixSource(expenseId, target, purchasePixSource, purchaseSource);
     if (purchasePixIndication && purchaseSource) {
@@ -295,15 +378,33 @@ export async function prepareExpenseSupplierPix(
       }
       assertPurchasePixIndication(expenseId, target, purchasePixIndication, purchaseSource);
     }
-    const description = assertExpenseSupplierPixTarget(target, workspaceId, supplierEntityId, document, amountCents, supplierPixConfirmation, purchasePixIndication);
+    const description = assertExpenseSupplierPixTarget(target, workspaceId, supplierEntityId, document, amountCents, supplierPixConfirmation, purchasePixIndication, installmentNumber, existing.exists ? requestRef.id : previous?.id ?? requestRef.id);
+    const sourceFingerprint = supplierPixSourceFingerprint(target);
+    const multiple = target?.paymentMethod === "installments" && target.installments.length > 1;
+    if (multiple && target.supplierPixInstallmentLock
+      && (target.supplierPixInstallmentLock.version !== 1
+        || target.supplierPixInstallmentLock.sourceFingerprint !== sourceFingerprint)) {
+      conflict("A trava da despesa parcelada diverge da origem Pix.");
+    }
+    const linkedRequestId = multiple
+      ? target.installments.find((item: FirebaseFirestore.DocumentData) => item.number === installmentNumber)?.paymentRequestId
+      : data?.paymentRequestId;
+    const [payments, requests] = await Promise.all([
+      transaction.get(financialDbAdmin.collection("payments").where("expenseId", "==", expenseId).limit(multiple ? 101 : 1)),
+      transaction.get(financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", expenseId).limit(multiple ? 101 : SUPPLIER_PIX_HISTORY_LIMIT)),
+    ]);
+    if (multiple) assertSupplierPixInstallmentHistory(target.installments, requests.docs, payments.docs,
+      workspaceId, installmentNumber!, requestRef.id, previous?.id);
     if (existing.exists) {
       const prior = { ...existing.data(), id: existing.id } as PixBankPaymentRequest;
-      if (data?.paymentRequestId !== prior.id || prior.workspaceId !== workspaceId
+      if ((multiple && !target.supplierPixInstallmentLock) || linkedRequestId !== prior.id || prior.workspaceId !== workspaceId
         || prior.sourceType !== "expense_supplier_pix" || prior.expenseId !== expenseId
         || (prior.supersedesPaymentRequestId ?? undefined) !== replacementOf
         || prior.beneficiaryReference.sourceId !== supplierEntityId
         || !supplierPixDestinationUnchanged(prior.beneficiarySnapshot, beneficiary)
         || Math.round(prior.amount * 100) !== amountCents || prior.description !== description
+        || (prior.installmentNumber ?? undefined) !== installmentNumber
+        || ((multiple || prior.supplierPixSourceFingerprint) && prior.supplierPixSourceFingerprint !== sourceFingerprint)
         || prior.supplierPixConfirmation?.competenceMonth !== supplierPixConfirmation?.competenceMonth
         || prior.supplierPixConfirmation?.previousPaidRequestId !== supplierPixConfirmation?.previousPaidRequestId
         || prior.supplierPixConfirmation?.replacedBoletoHash !== supplierPixConfirmation?.replacedBoletoHash
@@ -318,14 +419,10 @@ export async function prepareExpenseSupplierPix(
       return { id: prior.id, status: prior.status, ...(confirmation ? { expenseId } : {}) };
     }
 
-    const [payments, requests] = await Promise.all([
-      transaction.get(financialDbAdmin.collection("payments").where("expenseId", "==", expenseId).limit(1)),
-      transaction.get(financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", expenseId).limit(SUPPLIER_PIX_HISTORY_LIMIT)),
-    ]);
     const prior = previous && requests.docs.find(row => row.id === previous.id);
-    if ((previous && data?.paymentRequestId !== previous.id)
-      || (!previous && data?.paymentRequestId) || !payments.empty
-      || hasConflictingSupplierPixHistory(requests.docs, requestRef.id, previous?.id)
+    if ((previous && linkedRequestId !== previous.id)
+      || (!previous && linkedRequestId) || (!multiple && !payments.empty)
+      || (!multiple && hasConflictingSupplierPixHistory(requests.docs, requestRef.id, previous?.id))
       || (previous && (!prior || prior.get("interRequestId") !== previous.interRequestId
         || prior.get("status") !== previous.status || prior.get("supersededByPaymentRequestId")
         || prior.get("description") !== description))) {
@@ -334,8 +431,10 @@ export async function prepareExpenseSupplierPix(
 
     const request: Omit<PixBankPaymentRequest, "id"> = {
       workspaceId, sourceType: "expense_supplier_pix", sourceId: expenseId, expenseId,
+      ...(installmentNumber == null ? {} : { installmentNumber }),
       beneficiaryReference, beneficiarySnapshot: createBeneficiarySnapshot(beneficiary, now),
       amount: amountCents / 100, description, status: "awaiting_financial_authorization",
+      supplierPixSourceFingerprint: sourceFingerprint,
       idempotencyKey, createdAt: now, updatedAt: now, createdBy: actor.uid,
       ...(supplierPixConfirmation ? { supplierPixConfirmation } : {}),
       ...(purchasePixIndication ? { purchasePixIndication } : {}),
@@ -351,7 +450,12 @@ export async function prepareExpenseSupplierPix(
     }
     transaction.update(expenseRef, { ...billingPatch,
       ...(purchasePixIndication ? { purchasePixIndication } : {}),
-      paymentRequestId: requestRef.id, updatedAt: now, updatedBy: actor.uid });
+      ...(multiple ? { installments: target.installments.map((item: FirebaseFirestore.DocumentData) =>
+        item.number === installmentNumber ? { ...item, paymentRequestId: requestRef.id } : item),
+        supplierPixInstallmentLock: target.supplierPixInstallmentLock ?? {
+          version: 1, sourceFingerprint, firstPaymentRequestId: requestRef.id,
+        } }
+        : { paymentRequestId: requestRef.id }), updatedAt: now, updatedBy: actor.uid });
     transaction.create(requestRef.collection("events").doc(), {
       type: "PAYMENT_REQUEST_CREATED", at: now, actorId: actor.uid,
       status: request.status, sourceType: request.sourceType, sourceId: expenseId, amount: request.amount,

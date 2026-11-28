@@ -77,7 +77,7 @@ const child = spawn(
     "firebase.test.json",
     "--only",
     "firestore,storage",
-    "node --test tests/security/rules.test.mjs tests/security/firestore.rules.test.mjs",
+    "node --import ./tests/helpers/server-only-node-hook.mjs --import tsx --test tests/security/rules.test.mjs tests/security/firestore.rules.test.mjs",
   ],
   {
     env,

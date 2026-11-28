@@ -1,5 +1,7 @@
 # Financeiro
 
+28/11/2026 — A CLI autenticada usa `expenses/cli-create` para despesa manual efetiva e `expenses/[expenseId]/supplier-pix` com parcela explícita. Permissões, centavos e conciliação estão em [despesas](../flows/expenses.md) e [solicitações](../flows/payment-requests.md).
+
 Os caminhos abaixo apontam o primeiro fluxo a inspecionar. Operações financeiras têm escrita e integrações em rotas e serviços diferentes; siga a ação específica antes de modificar dados.
 
 | Assunto | Interface → processamento | Dados, dependências e referência |
