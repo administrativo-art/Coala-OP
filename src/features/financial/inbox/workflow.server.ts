@@ -6,6 +6,7 @@ import { CnpjValidator } from "@/lib/company/cnpj-validator";
 import { calculateFinancialObligationSummary } from "@/features/financial/obligations/calculations";
 import { financialExpenseAccountingFields } from "@/features/financial/lib/expense-accounting-contract";
 import { inheritExpenseReferenceCenter } from "@/features/financial/lib/expense-reference-center";
+import { assertExpenseAllowsNewPayment } from "@/features/financial/lib/source-settlement";
 import type { PaymentActor } from "@/features/financial/payment-requests/types";
 import { classifyFinancialEmail, compareFiscalIdentities, extractBillingIdentity, mergeBillingIdentities } from "./parser";
 import { chooseExistingExpenseSuggestion, existingPayment, type InboxExpenseCandidate } from "./expense-suggestions";
@@ -177,7 +178,11 @@ async function validateInboxAccountAllocations(input: InboxAccountAllocationInpu
   });
 }
 
-export async function analyzeFinancialInboxMessage(id: string, expectedWorkspaceId?: string) {
+export async function analyzeFinancialInboxMessage(
+  id: string,
+  expectedWorkspaceId?: string,
+  testHooks?: { beforeCommit?: () => Promise<void> },
+) {
   const message = await getFinancialInboxMessage(id);
   if (expectedWorkspaceId && message.workspaceId !== expectedWorkspaceId) {
     throw new Error("Cobrança recebida não encontrada.");
@@ -253,6 +258,7 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
   });
 
   let expenseCandidates: InboxExpenseCandidate[] = [];
+  let protectedExpenseCandidates: InboxExpenseCandidate[] = [];
   let expenseScanTruncated = false;
   if (triage.kind === "candidate" && classification.financeLikely && (
     Boolean(classification.barcode)
@@ -348,18 +354,31 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
         .filter((expenseId) => !openById.has(expenseId))
         .map((expenseId) => financialDbAdmin.collection("expenses").doc(expenseId));
       const paidSnapshots = missingPaidRefs.length ? await financialDbAdmin.getAll(...missingPaidRefs) : [];
-      expenseCandidates = [...openSnapshot.docs, ...paidSnapshots.filter((document) => (
+      const candidateDocuments = [...openSnapshot.docs, ...paidSnapshots.filter((document) => (
         document.exists && document.get("workspaceId") === message.workspaceId
-      ))]
-        .map((document) => ({
-          id: document.id,
-          ...document.data(),
-          settlementEvidence: evidenceByExpenseId.get(document.id) ?? null,
-          bankPaymentEvidence: barcodeEvidenceByExpenseId.get(document.id) ?? null,
-        }));
+      ))];
+      const candidateFromDocument = (document: (typeof candidateDocuments)[number]): InboxExpenseCandidate => ({
+        id: document.id,
+        ...document.data(),
+        settlementEvidence: evidenceByExpenseId.get(document.id) ?? null,
+        bankPaymentEvidence: barcodeEvidenceByExpenseId.get(document.id) ?? null,
+      });
+      protectedExpenseCandidates = candidateDocuments
+        .filter((document) => Boolean(document.get("supplierPixInstallmentLock")))
+        .map(candidateFromDocument);
+      expenseCandidates = candidateDocuments
+        .filter((document) => !document.get("supplierPixInstallmentLock"))
+        .map(candidateFromDocument);
     }
   }
   const existingExpenseSuggestion = chooseExistingExpenseSuggestion(classification, expenseCandidates);
+  const protectedExpenseSuggestion = chooseExistingExpenseSuggestion(classification, protectedExpenseCandidates);
+  const protectedExpenseMatch = protectedExpenseSuggestion.status !== "not_found";
+  if (protectedExpenseMatch) {
+    existingExpenseSuggestion.status = "ambiguous";
+    existingExpenseSuggestion.automaticLinkEligible = false;
+    existingExpenseSuggestion.reasons = ["despesa com Pix parcelado exige revisão manual da cobrança recebida"];
+  }
   if (expenseScanTruncated) {
     existingExpenseSuggestion.status = "ambiguous";
     existingExpenseSuggestion.reasons = ["há mais despesas abertas do que o limite seguro da análise"];
@@ -420,6 +439,7 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
         : resolutionForDisplay(message));
   const nextStatus = triage.kind === "noise"
     ? "ignored"
+    : protectedExpenseMatch ? "pending_review"
     : automaticReminder
       ? automaticReminderArchive ? "archived" : automaticReminder.status
     : triage.kind === "candidate" && (existingExpenseSuggestion.status === "suggested"
@@ -439,6 +459,8 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
   const primaryMessageId = targetExpense
     ? String((targetExpense as Record<string, unknown>).financialInboxMessageId || id)
     : id;
+  await testHooks?.beforeCommit?.();
+  let protectedAtCommitResult = false;
   const committed = await financialDbAdmin.runTransaction(async (transaction) => {
     const current = await transaction.get(messageRef);
     if (!current.exists || current.get("documentAnalysisOperation")?.id !== analysisId || current.get("rawArchiveOperation") || !canCommitFinancialInboxAnalysis(message, {
@@ -449,19 +471,23 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     const targetExpenseSnapshot = targetExpense
       ? await transaction.get(financialDbAdmin.collection("expenses").doc(targetExpense.id))
       : null;
+    const protectedAtCommit = Boolean(targetExpenseSnapshot?.get("supplierPixInstallmentLock"));
+    protectedAtCommitResult = protectedAtCommit;
     if (automaticReminder && !targetExpense) return false;
     if (targetExpense && (!targetExpenseSnapshot?.exists
       || targetExpenseSnapshot.get("workspaceId") !== message.workspaceId
-      || String(targetExpenseSnapshot.get("updatedAt") ?? "") !== String((targetExpense as Record<string, unknown>).updatedAt ?? "")
-      || targetExpenseSnapshot.get("status") !== targetExpense.status
-      || String(targetExpenseSnapshot.get("financialInboxMessageId") ?? "")
-        !== String((targetExpense as Record<string, unknown>).financialInboxMessageId ?? ""))) return false;
-    const primaryMessageSnapshot = targetExpense && primaryMessageId !== id
+      || (!protectedAtCommit && (
+        String(targetExpenseSnapshot.get("updatedAt") ?? "") !== String((targetExpense as Record<string, unknown>).updatedAt ?? "")
+        || targetExpenseSnapshot.get("status") !== targetExpense.status
+        || String(targetExpenseSnapshot.get("financialInboxMessageId") ?? "")
+          !== String((targetExpense as Record<string, unknown>).financialInboxMessageId ?? "")
+      )))) return false;
+    const primaryMessageSnapshot = targetExpense && !protectedAtCommit && primaryMessageId !== id
       ? await transaction.get(financialDbAdmin.collection("financialInboxMessages").doc(primaryMessageId))
       : null;
     if (primaryMessageSnapshot?.exists && (primaryMessageSnapshot.get("workspaceId") !== message.workspaceId
       || primaryMessageSnapshot.get("status") === "ignored")) return false;
-    const automaticArchivePlan = automaticReminderArchive
+    const automaticArchivePlan = automaticReminderArchive && !protectedAtCommit
       ? financialInboxManualArchivePlan(message, new Date(checkedAt))
       : null;
     transaction.set(messageRef, {
@@ -473,13 +499,18 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     attachments: documents.attachments,
     archiveWarnings: [...new Set([...(message.archiveWarnings ?? []), ...documents.warnings])],
     linkResolution: documents.linkResolution,
-    existingExpenseSuggestion,
+    existingExpenseSuggestion: protectedAtCommit ? {
+      ...existingExpenseSuggestion,
+      status: "ambiguous",
+      automaticLinkEligible: false,
+      reasons: ["despesa com Pix parcelado exige revisão manual da cobrança recebida"],
+    } : existingExpenseSuggestion,
     provisionSuggestion: suggestion,
     creationSuggestion,
-    status: persistedStatus,
-    resolution: nextResolution,
+    status: protectedAtCommit ? "pending_review" : persistedStatus,
+    resolution: protectedAtCommit ? pendingFinancialInboxResolution() : nextResolution,
     resolutionContractVersion: FINANCIAL_INBOX_RESOLUTION_VERSION,
-    ...(automaticReminder ? {
+    ...(automaticReminder && !protectedAtCommit ? {
       bankState: automaticReminder.bankState,
       bankTransactionId: existingExpenseSuggestion.existingBankPayment?.transactionId
         ?? existingExpenseSuggestion.existingSettlement?.transactionId
@@ -504,7 +535,7 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
       reasonCode: triage.reasonCode,
     }, { merge: true });
   }
-  if (automaticReminder) {
+  if (automaticReminder && !protectedAtCommit) {
     if (targetExpense) {
       const obligationId = String((targetExpense as Record<string, unknown>).obligationId || `obl_${targetExpense.id}`);
       const billingIdentity = mergeBillingIdentities(
@@ -612,6 +643,7 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     return true;
   });
   if (!committed) return getFinancialInboxMessage(id);
+  if (protectedAtCommitResult) return getFinancialInboxMessage(id);
   return {
     ...message,
     classification,
@@ -977,6 +1009,7 @@ export async function linkInboxChargeToExistingExpense(
     if (message.workspaceId !== expectedWorkspaceId) throw new Error("Cobrança recebida não encontrada.");
     const expense = expenseSnapshot.data() || {};
     if (expense.workspaceId !== expectedWorkspaceId) throw new Error("Despesa não encontrada.");
+    assertExpenseAllowsNewPayment(expense);
     if (documentConfirmation && message.linkedExpenseId === expenseId
       && message.linkedExpenseInstallmentNumber == null) {
       confirmFinancialInboxDocument(message.classification, documentConfirmation);

@@ -76,6 +76,8 @@ A lista pede 25 mensagens por página; “Selecionar todos desta página” incl
 
 Cada ação operacional no painel traz ajuda acionável por clique, toque ou teclado. “Corrigir leitura” altera só a evidência extraída; “Revisar despesa” abre o cadastro apenas quando o lançamento ainda é editável; “Vincular” registra a relação; “Tratar como nova cobrança” cria outro lançamento pré-preenchido e não substitui uma despesa paga/agendada; “Reprocessar documento” repete a análise; “Arquivar” e “Descartar” preservam os originais. Não existe ação de substituir boleto. Boleto também não é requisito da conciliação: uma despesa paga por outro caminho pode ser conciliada pela movimentação do extrato.
 
+Despesa com `supplierPixInstallmentLock` fica fora da identificação automática de lembrete/boleto. A análise relê a trava dentro da transação antes de atualizar despesa, obrigação, mensagem principal ou thread; se a trava aparecer após a busca, a cobrança permanece em `pending_review`, sem vínculo automático ou evento de identificação. O operador deve tratar o documento em revisão manual, sem preparar outro rail para essa despesa.
+
 ## Descarte, arquivamento e restauração
 
 [`bulk-review`](../../../src/app/api/financial/inbox/bulk-review/route.ts) aceita de 1 a 50 IDs selecionados e `status=ignored` ou `status=archived`, exigindo `financial.view`, `inbox.view` e `inbox.discard` por `secureRoute`. [`reviewFinancialInboxMessages`](../../../src/features/financial/inbox/repository.server.ts) relê os documentos selecionados dentro de transação para descarte. Mensagem vinculada ou com pedido pode tornar a seleção inteira conflitante. Reabrir como `pending_review` exige estado anterior `ignored`.

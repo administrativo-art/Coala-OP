@@ -122,11 +122,13 @@ export async function queueMatchedBankPayment(params: {
   chargeExpenseId?: string | null;
   settlePaymentRequest?: boolean;
 }): Promise<MatchedBankPaymentResult> {
+  if (params.expense.supplierPixInstallmentLock) throw new Error("EXPENSE_SUPPLIER_PIX_INSTALLMENT_LOCKED");
   assertExpenseAllowsNewPayment(params.expense);
   // This legacy writer uses a batch, not a transaction. Protect its later
   // commit against a concurrent source settlement after this fresh read.
   const targetExpense = await financialDbAdmin.collection("expenses").doc(params.expenseId).get();
   if (targetExpense.exists) {
+    if (targetExpense.get("supplierPixInstallmentLock")) throw new Error("EXPENSE_SUPPLIER_PIX_INSTALLMENT_LOCKED");
     assertExpenseAllowsNewPayment(targetExpense.data() ?? {});
     params.batch.update(targetExpense.ref, { updatedAt: Timestamp.now() }, { lastUpdateTime: targetExpense.updateTime! });
   }
@@ -619,7 +621,6 @@ export async function registerReportedPayment(
     const expenseSnapshot = await transaction.get(expenseRef);
     if (!expenseSnapshot.exists) throw new Error("Despesa não encontrada.");
     const expense = expenseSnapshot.data() ?? {};
-    assertExpenseAllowsNewPayment(expense);
     const linkedRequestId = String(expense.paymentRequestId ?? "").trim();
     if (linkedRequestId) {
       const linked = await transaction.get(financialDbAdmin.collection("bankPaymentRequests").doc(linkedRequestId));
@@ -634,6 +635,15 @@ export async function registerReportedPayment(
         }
       }
     }
+    const installmentRequestIds = [...new Set((Array.isArray(expense.installments) ? expense.installments : [])
+      .map((item: RawRecord) => String(item?.paymentRequestId ?? "").trim()).filter(Boolean))];
+    if (installmentRequestIds.length > 100) throw new Error("Há solicitações demais nas parcelas; confira a despesa.");
+    const installmentRequests = await Promise.all(installmentRequestIds.map(id =>
+      transaction.get(financialDbAdmin.collection("bankPaymentRequests").doc(id))));
+    if (installmentRequests.some(snapshot => !snapshot.exists || snapshot.get("sourceType") === "expense_supplier_pix")) {
+      throw new Error("A despesa parcelada possui Pix bancário vinculado; confira a baixa pelo fluxo do Inter.");
+    }
+    assertExpenseAllowsNewPayment(expense);
     if (["draft", "cancelled", "reconciled"].includes(String(expense.status))) {
       throw new Error("Esta despesa não pode receber um pagamento manual.");
     }
