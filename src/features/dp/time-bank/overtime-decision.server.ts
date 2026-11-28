@@ -163,11 +163,14 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   const after = reviewLines(raw, { ...decisions, ...Object.fromEntries(approved.map((decision) => [decision.date, decision])) });
   const confirmation = document?.confirmation ?? null;
   const review: MonthReview = {
-    lines: lines.filter((item) => seen.has(item.date)), policies: await reviewPolicies(deps, raw), fingerprint,
-    confirmation: confirmation ? { by: confirmation.by, at: confirmation.at, current: confirmation.fingerprint === fingerprint } : null,
+    lines: lines.filter((item) => seen.has(item.date)),
+    // Acesso parcial: só a política dos dias visíveis; nada calculado sobre os outros (carimbo, confirmação, totais).
+    policies: await reviewPolicies(deps, new Map([...raw].filter(([date]) => seen.has(date)))),
+    fingerprint: partial ? '' : fingerprint,
+    confirmation: confirmation && !partial ? { by: confirmation.by, at: confirmation.at, current: confirmation.fingerprint === fingerprint } : null,
     confirmEnabled: bankReviewConfirmEnabled(), toApprove: approvals.length,
     toApproveMinutes: approvals.reduce((total, item) => total + item.sourceMinutes, 0),
-    openMinutesAfter: openMinutes(after.filter((item) => seen.has(item.date))), confirmBlockers: plan.blockers,
+    openMinutesAfter: partial ? 0 : openMinutes(after), confirmBlockers: plan.blockers,
   };
   return { ...base, revision: document?.revision ?? 0, canDecide: allowedToDecide(context, query.employeeUid), days, review };
 }

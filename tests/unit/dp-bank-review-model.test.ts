@@ -34,7 +34,7 @@ test('destino em palavras, com a aprovação pendente separada da conferência',
 test('o pedido de confirmação separa dias de tempo e avisa o que segue sem destino', () => {
   const duration = (minutes: number) => `${minutes} min`;
   assert.equal(confirmationMessage({ toApprove: 1, toApproveMinutes: 90, openMinutesAfter: 0 }, duration),
-    'Ao confirmar, as extras pendentes de 1 dia (total 90 min) ficam aprovadas em seu nome, na faixa sugerida pela política.');
-  assert.match(confirmationMessage({ toApprove: 2, toApproveMinutes: 120, openMinutesAfter: 30 }, duration), /2 dias \(total 120 min\).*30 min continuam em conferência/);
+    'Ao confirmar, as extras pendentes de 1 dia (90 min apuradas) ficam aprovadas em seu nome, na faixa sugerida pela política. O que passar de um limite vai para conferência.');
+  assert.match(confirmationMessage({ toApprove: 2, toApproveMinutes: 120, openMinutesAfter: 30 }, duration), /2 dias \(120 min apuradas\).*30 min continuam em conferência/);
   assert.match(confirmationMessage({ toApprove: 0, toApproveMinutes: 0, openMinutesAfter: 0 }, duration), /^Registrar que/);
 });

@@ -41,7 +41,7 @@ export function bankSplit(review: Pick<MonthReview, "lines" | "policies">): Bank
 /** Texto do pedido de confirmação: quantos dias, quanto tempo e o que continua sem destino. */
 export function confirmationMessage(review: Pick<MonthReview, "toApprove" | "toApproveMinutes" | "openMinutesAfter">, duration: (minutes: number) => string) {
   const approval = review.toApprove
-    ? `Ao confirmar, as extras pendentes de ${review.toApprove} ${review.toApprove === 1 ? "dia" : "dias"} (total ${duration(review.toApproveMinutes)}) ficam aprovadas em seu nome, na faixa sugerida pela política.`
+    ? `Ao confirmar, as extras pendentes de ${review.toApprove} ${review.toApprove === 1 ? "dia" : "dias"} (${duration(review.toApproveMinutes)} apuradas) ficam aprovadas em seu nome, na faixa sugerida pela política. O que passar de um limite vai para conferência.`
     : "Registrar que o banco e as extras deste mês foram revisados?";
   return review.openMinutesAfter ? `${approval} Atenção: ${duration(review.openMinutesAfter)} continuam em conferência, sem destino na folha ou no banco.` : approval;
 }

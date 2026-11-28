@@ -800,6 +800,20 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
     [`${tuesday}:review:90:pending_approval`, `${sunday}:payroll_overtime:60:worked_more`]);
   assert.deepEqual([off.confirmEnabled, off.toApprove, off.toApproveMinutes, off.openMinutesAfter, off.confirmBlockers, off.confirmation, off.policies.map((item) => item.name)],
     [false, 1, 90, 0, [], null, ['Ensaio da extra']]);
+  // Quem não acessa a unidade de um dos dias não recebe o dia, o carimbo, a confirmação nem totais calculados com ele.
+  const restricted = { ...guest, userDoc: { id: guest.userDoc.id, unitIds: [unitId] },
+    permissions: (() => { const value = structuredClone(defaultGuestPermissions); value.dp.timeClosure = { close: true, reopen: false }; value.dp.requests.review = true; return value; })() };
+  await punch('d', sunday, '13:00', 4);
+  await hrDbAdmin.collection('repP_receipts').doc(`${prefix}-d`).update({ 'snapshot.executionUnitId': `${prefix}-other-unit` });
+  const partial = (await readOvertimeMonth(restricted, query, deps)).review;
+  assert.deepEqual(partial.lines.map((item) => item.date), [tuesday]);
+  assert.deepEqual([partial.fingerprint, partial.confirmation, partial.toApprove, partial.toApproveMinutes, partial.openMinutesAfter, partial.confirmBlockers],
+    ['', null, 0, 0, 0, ['Há dias de unidades que você não acessa.']]);
+  process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = 'true';
+  await assert.rejects(actOnBankReview(restricted, { action: 'confirmBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 2, fingerprint: off.fingerprint }, deps),
+    { code: 'PTRP_BANK_REVIEW_FORBIDDEN' });
+  delete process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED;
+  await punch('d', sunday, '13:00', 4);
   const confirm = (overrides = {}) => ({ action: 'confirmBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 2, fingerprint: off.fingerprint, ...overrides });
   await assert.rejects(actOnBankReview(admin, confirm(), deps), { code: 'PTRP_BANK_REVIEW_PENDING' });
   process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = 'true';
