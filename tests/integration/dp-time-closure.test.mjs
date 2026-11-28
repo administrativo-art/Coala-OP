@@ -788,4 +788,51 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
   assert.equal((await actOnOvertimeDecision(admin, { action: 'revokeOvertime', employeeUid: uid, date: tuesday, operationId: randomUUID(), expectedRevision: 1 }, deps)).revision, 2);
   assert.deepEqual(summary(await preview())[0], [tuesday, ['review:90:pending_approval']]);
   assert.deepEqual((await stored[0].ref.get()).get('history').map((act) => act.action), ['decided', 'revoked']);
+
+  // Etapa 2: a revisão mostra os lançamentos; confirmar nasce desligado.
+  const { actOnBankReview } = await import('../../src/features/dp/time-bank/overtime-decision.server.ts');
+  const previousReview = process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED;
+  t.after(() => { if (previousReview === undefined) delete process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED; else process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = previousReview; });
+  delete process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED;
+  const reviewOf = async () => (await readOvertimeMonth(admin, query, deps)).review;
+  const off = await reviewOf();
+  assert.deepEqual(off.lines.map((item) => `${item.date}:${item.line.nature}:${item.line.minutes}:${item.line.reason}`),
+    [`${tuesday}:review:90:pending_approval`, `${sunday}:payroll_overtime:60:worked_more`]);
+  assert.deepEqual([off.confirmEnabled, off.toApprove, off.toApproveMinutes, off.openMinutesAfter, off.confirmBlockers, off.confirmation, off.policies.map((item) => item.name)],
+    [false, 1, 90, 0, [], null, ['Ensaio da extra']]);
+  // Quem não acessa a unidade de um dos dias não recebe o dia, o carimbo, a confirmação nem totais calculados com ele.
+  const restricted = { ...guest, userDoc: { id: guest.userDoc.id, unitIds: [unitId] },
+    permissions: (() => { const value = structuredClone(defaultGuestPermissions); value.dp.timeClosure = { close: true, reopen: false }; value.dp.requests.review = true; return value; })() };
+  await punch('d', sunday, '13:00', 4);
+  await hrDbAdmin.collection('repP_receipts').doc(`${prefix}-d`).update({ 'snapshot.executionUnitId': `${prefix}-other-unit` });
+  const partial = (await readOvertimeMonth(restricted, query, deps)).review;
+  assert.deepEqual(partial.lines.map((item) => item.date), [tuesday]);
+  assert.deepEqual([partial.fingerprint, partial.confirmation, partial.toApprove, partial.toApproveMinutes, partial.openMinutesAfter, partial.confirmBlockers],
+    ['', null, 0, 0, 0, ['Há dias de unidades que você não acessa.']]);
+  process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = 'true';
+  await assert.rejects(actOnBankReview(restricted, { action: 'confirmBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 2, fingerprint: off.fingerprint }, deps),
+    { code: 'PTRP_BANK_REVIEW_FORBIDDEN' });
+  delete process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED;
+  await punch('d', sunday, '13:00', 4);
+  const confirm = (overrides = {}) => ({ action: 'confirmBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 2, fingerprint: off.fingerprint, ...overrides });
+  await assert.rejects(actOnBankReview(admin, confirm(), deps), { code: 'PTRP_BANK_REVIEW_PENDING' });
+  process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = 'true';
+  await assert.rejects(actOnBankReview(guest, confirm(), deps), { code: 'PTRP_CLOSURE_FORBIDDEN' });
+  await assert.rejects(actOnBankReview({ ...admin, decoded: { uid } }, confirm(), deps), { code: 'PTRP_BANK_REVIEW_FORBIDDEN' });
+  await assert.rejects(actOnBankReview(admin, confirm({ fingerprint: 'f'.repeat(64) }), deps), { code: 'PTRP_BANK_REVIEW_CHANGED' });
+  await assert.rejects(actOnBankReview(admin, confirm(), { ...deps, now: () => new Date('2026-04-20T12:00:00.000Z') }), { code: 'PTRP_BANK_REVIEW_BLOCKED' }, 'mês em andamento');
+  const confirmed = confirm();
+  assert.deepEqual(await actOnBankReview(admin, confirmed, deps), { revision: 3, approved: 1 });
+  assert.deepEqual(await actOnBankReview(admin, confirmed, deps), { revision: 3, approved: 1 }, 'repetição não aprova duas vezes');
+  const done = await reviewOf();
+  assert.deepEqual(done.lines.map((item) => `${item.line.nature}:${item.line.minutes}`), ['payroll_overtime:90', 'payroll_overtime:60']);
+  assert.deepEqual([done.confirmation.current, done.confirmation.by, done.toApprove], [true, admin.decoded.uid, 0]);
+  const act = (await stored[0].ref.get()).get('history').at(-1);
+  assert.deepEqual([act.action, act.approved.length, act.approved[0].decidedBy], ['confirmed', 1, admin.decoded.uid]);
+  // Mudar uma escolha deixa a confirmação desatualizada; reabrir a retira e mantém as escolhas.
+  await actOnOvertimeDecision(admin, request({ expectedRevision: 3, sourceMinutes: 90, parts: [{ destination: 'time_bank', categoryId: 'he1', minutes: 90 }] }), deps);
+  assert.equal((await reviewOf()).confirmation.current, false);
+  assert.equal((await actOnBankReview(admin, { action: 'reopenBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 4 }, deps)).revision, 5);
+  const reopenedReview = await reviewOf();
+  assert.deepEqual([reopenedReview.confirmation, reopenedReview.lines[0].line.nature], [null, 'bank_credit']);
 });
