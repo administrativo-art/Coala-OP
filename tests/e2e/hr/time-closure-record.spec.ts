@@ -32,7 +32,12 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
     days: uid !== 'closure-bia-e2e' ? [] : [{ date: date(5), sourceMinutes: 27, suggestion: overtimeOption, blockedReason: null, outdated: null,
       options: [overtimeOption, { ...overtimeOption, destination: 'time_bank', factor: 1 }],
       decision: overtimeSaved.length ? { date: date(5), sourceMinutes: 27, policy: { id: 'p', version: 1 }, parts: overtimeSaved[0].parts, reason: overtimeSaved[0].reason,
-        decidedBy: E2E_USER.uid, decidedAt: `${date(8)}T12:00:00.000Z` } : null }] });
+        decidedBy: E2E_USER.uid, decidedAt: `${date(8)}T12:00:00.000Z` } : null }],
+    review: { fingerprint: 'a'.repeat(64), confirmation: null, confirmEnabled: false, toApprove: 0, confirmBlockers: [],
+      policies: [{ id: 'p', version: 1, name: 'Política E2E', validFrom: `${openMonth}-01`, timeBank: { enabled: true }, dailyLimitMinutes: null, weeklyLimitMinutes: null,
+        categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true }] }],
+      lines: [{ date: date(5), line: overtimeSaved.length ? { nature: 'payroll_overtime', minutes: 27, reason: 'worked_more', categoryId: 'he1', ratePercent: 50, decided: true }
+        : { nature: 'review', minutes: 27, reason: 'pending_approval', categoryId: 'he1', ratePercent: 50 } }] } });
 
   // A lista de meses volta sempre para o ano atual; o mês do ensaio pode estar no ano anterior.
   const openCard = async (competence: string) => {
@@ -146,6 +151,13 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
 
   await page.getByRole('button', { name: 'Anterior' }).click();
   await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toBeVisible();
+  // Etapa 2 (abre para quem não tem pendência): revisão do mês; a confirmação está desligada e não aparece.
+  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Banco de horas e extras/ }).click();
+  await expect(page.getByRole('region', { name: 'Divisão das horas do mês' }).getByRole('row').filter({ hasText: 'HE1 · 50%' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Lançamentos do mês' }).getByText('Folha · 50%')).toBeVisible();
+  await expect(page.getByText(/Política de hora extra aplicada · Política E2E/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirmar banco e extras' })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('etapa2-revisao.png'), fullPage: true });
   await page.getByRole('button', { name: 'Visão da organização' }).click();
   await expect(page.getByRole('button', { name: 'Conferir e fechar competência' })).toBeVisible();
   await expect(page.getByText('1 dia com alerta que trava nesta organização')).toBeVisible();

@@ -27,6 +27,11 @@ export function overtimeDecisionEnabled() {
   return process.env.DP_TIME_OVERTIME_DECISION_ENABLED?.trim() === 'true';
 }
 
+/** "Confirmar banco e extras": aprova de uma vez as extras pendentes do mês. Depende da escolha por dia. */
+export function bankReviewConfirmEnabled() {
+  return overtimeDecisionEnabled() && process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED?.trim() === 'true';
+}
+
 export function activeOvertimePolicy(policy: DPOvertimePolicy): DPOvertimePolicy {
   if (policyRulesEnabled()) return policy;
   const legacy = { ...policy };

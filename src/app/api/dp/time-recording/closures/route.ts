@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertClosureAccess, closeCompetence, justifyClosureAlert, previewClosureAlerts, readCompetenceClosure } from '@/features/dp/time-adjustments/closure.server';
-import { closureSubmitSchema, closureQuerySchema, type ClosureAlertReviewInput, type ClosureCloseInput, type OvertimeDecisionInput, type OvertimeRevokeInput } from '@/features/dp/time-adjustments/schemas';
-import { actOnOvertimeDecision, readOvertimeMonth } from '@/features/dp/time-bank/overtime-decision.server';
+import { closureSubmitSchema, closureQuerySchema, type ClosureAlertReviewInput, type ClosureCloseInput, type OvertimeDecisionInput, type OvertimeRevokeInput, type BankReviewInput } from '@/features/dp/time-adjustments/schemas';
+import { actOnBankReview, actOnOvertimeDecision, readOvertimeMonth } from '@/features/dp/time-bank/overtime-decision.server';
 import { generateBankClosedCompetence, readPayrollReadiness } from '@/features/dp/time-bank/service.server';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
@@ -43,7 +43,7 @@ const postContract = defineSecurityContract({
   input: { kind: 'schema', schema: 'dp.time-closure.close', unknownFields: 'reject' },
   effects: { mode: 'write', audit: 'server-authoritative' }, errorExposure: 'sanitized',
 });
-const postEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, ClosureCloseInput | ClosureAlertReviewInput | OvertimeDecisionInput | OvertimeRevokeInput, Resource>({
+const postEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, ClosureCloseInput | ClosureAlertReviewInput | OvertimeDecisionInput | OvertimeRevokeInput | BankReviewInput, Resource>({
   id: 'dp-time-closure-close-v1',
   guarantees: ['authenticated-user', 'active-user', 'permission-checked', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
@@ -61,7 +61,9 @@ export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer },
     : security.input.payroll ? await readPayrollReadiness(security.actor, security.input.competence) : security.input.alerts ? await previewClosureAlerts(security.actor, security.input.competence) : await readCompetenceClosure(security.actor, security.input.competence), { headers: { 'Cache-Control': 'private, no-store' } }));
 export const POST = secureRoute({ contract: postContract, enforcer: postEnforcer }, async ({ security }) => {
   if ('action' in security.input) return NextResponse.json(security.input.action === 'justifyAlert'
-    ? await justifyClosureAlert(security.actor, security.input) : await actOnOvertimeDecision(security.actor, security.input),
+    ? await justifyClosureAlert(security.actor, security.input)
+    : security.input.action === 'confirmBankReview' || security.input.action === 'reopenBankReview' ? await actOnBankReview(security.actor, security.input)
+      : await actOnOvertimeDecision(security.actor, security.input),
   { headers: { 'Cache-Control': 'private, no-store' } });
   const closure = await closeCompetence(security.actor, security.input);
   const timeBank = await generateBankClosedCompetence(security.actor, closure.competence, closure.version);
