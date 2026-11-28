@@ -50,6 +50,7 @@ export function validateExpenseBoleto(input: ExpenseBoletoInput) {
 }
 export function assertExpenseBoletoTarget(expense: Record<string, any>, input: ExpenseBoletoInput, workspaceId: string) {
   assertExpenseAllowsNewPayment(expense);
+  if (expense.supplierPixInstallmentLock) throw paymentRequestError("Despesa reservada para Pix parcelado; boleto exige revisão manual.");
   if (expense.workspaceId !== workspaceId) throw paymentRequestError("Despesa fora do workspace.");
   if (!["pending", "provisioned"].includes(expense.status) || expense.paymentState === "paid" || expense.paidAt || expense.linkedBankTransactionId) throw paymentRequestError("A despesa não está disponível para pagamento.");
   if (expense.financialInboxMessageId) throw paymentRequestError("Use o fluxo original para cobrança recebida.");
