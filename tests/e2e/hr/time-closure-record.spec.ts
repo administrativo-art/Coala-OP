@@ -26,6 +26,7 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   const counts = { adjustments: 0, absences: 0, shiftSwaps: 0 };
   const alertCalls: string[] = [];
   const overtimeSaved: Array<Record<string, unknown>> = [];
+  const released: Array<Record<string, unknown>> = [];
   const overtimeOption = { destination: 'payroll', categoryId: 'he1', name: 'HE1', ratePercent: 50 };
   // Respostas simuladas do servidor: o cálculo e as recusas são cobertos no teste de integração do fechamento.
   const overtimeView = (uid: string) => ({ enabled: true, competence: openMonth, closed: false, closureVersion: 0, canDecide: true, revision: overtimeSaved.length,
@@ -59,6 +60,10 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
       if (route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'decideOvertime') {
         overtimeSaved.push(route.request().postDataJSON());
         return json({ revision: 1, decision: null });
+      }
+      if (route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'justifyAlert') {
+        released.push(route.request().postDataJSON());
+        return json({ by: E2E_USER.uid, at: `${date(8)}T12:00:00.000Z`, reason: 'ok' });
       }
       if (url.searchParams.get('overtimeOf')) return json(overtimeView(url.searchParams.get('overtimeOf')!));
       if (url.searchParams.get('alerts')) {
@@ -121,6 +126,20 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(dialog.getByRole('navigation', { name: 'Dias a tratar' }).getByRole('button')).toHaveCount(1);
   await expect(dialog.getByRole('img', { name: 'Batidas às 09:57, 13:02, 13:18' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Devolver dia ao colaborador' })).toBeVisible();
+  // Liberar fica recolhido, exige motivo e justificativa, e envia a impressão e a versão que o servidor devolveu.
+  const releaseCard = dialog.getByRole('region', { name: 'Liberar o dia' });
+  await releaseCard.getByRole('button', { name: 'Liberar o dia sem correção' }).click();
+  await releaseCard.getByRole('button', { name: 'Liberar este dia' }).click();
+  await expect(releaseCard.getByRole('alert')).toContainText('motivo');
+  await releaseCard.getByRole('combobox', { name: 'Motivo da liberação' }).click();
+  await page.getByRole('option', { name: 'Conferido com a liderança' }).click();
+  await releaseCard.getByRole('textbox', { name: 'Justificativa do RH' }).fill('Conferido com a responsável da unidade.');
+  await page.screenshot({ path: testInfo.outputPath('liberar-o-dia.png') });
+  await releaseCard.getByRole('button', { name: 'Liberar este dia' }).click();
+  await expect(releaseCard.getByText('Alerta liberado')).toBeVisible();
+  expect(released).toHaveLength(1);
+  expect(released[0]).toMatchObject({ competence: openMonth, expectedVersion: 0, employeeUid: 'closure-bia-e2e', fingerprint: 'f',
+    reason: 'Conferido com a liderança. Conferido com a responsável da unidade.' });
   await page.screenshot({ path: testInfo.outputPath('modal-do-dia.png') });
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
 

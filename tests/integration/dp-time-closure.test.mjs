@@ -832,6 +832,12 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
   // Mudar uma escolha deixa a confirmação desatualizada; reabrir a retira e mantém as escolhas.
   await actOnOvertimeDecision(admin, request({ expectedRevision: 3, sourceMinutes: 90, parts: [{ destination: 'time_bank', categoryId: 'he1', minutes: 90 }] }), deps);
   assert.equal((await reviewOf()).confirmation.current, false);
+  const back = (await readOvertimeMonth(admin, query, deps)).days.find((item) => item.date === tuesday);
+  assert.deepEqual(back.previous.parts, [{ destination: 'payroll', categoryId: 'he1', minutes: 90 }], 'volta à aprovada na confirmação');
+  const beforeConfirm = (await readOvertimeMonth(admin, query, deps)).days.find((item) => item.date === tuesday);
+  assert.equal(beforeConfirm.previous.parts.length, 1, 'a escolha removida antes não é oferecida de novo');
+  assert.equal(beforeConfirm.previous.parts[0].minutes, 90);
+  assert.equal((await reviewOf()).nightMinutes, 0);
   assert.equal((await actOnBankReview(admin, { action: 'reopenBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 4 }, deps)).revision, 5);
   const reopenedReview = await reviewOf();
   assert.deepEqual([reopenedReview.confirmation, reopenedReview.lines[0].line.nature], [null, 'bank_credit']);
