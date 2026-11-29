@@ -8,6 +8,7 @@ import { errorMessageOf } from "@/components/patterns/panel-form";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
+import { AccountantReleaseCard } from "./accountant-release-card";
 import { PayslipReconciliationPanel } from "./payslip-reconciliation-panel";
 
 type PackageState = {
@@ -40,6 +41,8 @@ function ClosingPackageCardContent({ firebaseUser, competence, employeeUid, onCh
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  /** Muda a cada liberação ao contador: a conferência do retorno relê as entregas. */
+  const [releases, setReleases] = useState(0);
   const request = useCallback(<T,>(input: string, init: { method?: string; json?: unknown; fallbackError: string }) =>
     authenticatedApiRequest<T>(input, { ...init, getIdToken: () => firebaseUser?.getIdToken() ?? Promise.resolve(null) }), [firebaseUser]);
   const load = useCallback(async () => {
@@ -95,7 +98,8 @@ function ClosingPackageCardContent({ firebaseUser, competence, employeeUid, onCh
       </div>
       {confirming ? <InlineConfirm message="Enviar o espelho e o contracheque num único documento para a pessoa assinar na Autentique? O envio fica registrado e não é desfeito."
         confirmLabel="Enviar" loadingLabel="Enviando…" loading={busy} onConfirm={() => void send()} onCancel={() => setConfirming(false)} /> : null}
-      {state.reconciliation?.status !== "restricted" ? <PayslipReconciliationPanel firebaseUser={firebaseUser} competence={competence} employeeUid={employeeUid} onChanged={() => { void load(); onChanged?.(); }} /> : null}
+      {state.reconciliation?.status !== "restricted" && !["sending", "sent", "signed"].includes(state.package?.status ?? "") ? <AccountantReleaseCard firebaseUser={firebaseUser} competence={competence} employeeUid={employeeUid} onReleased={() => { setReleases((value) => value + 1); onChanged?.(); }} /> : null}
+      {state.reconciliation?.status !== "restricted" ? <PayslipReconciliationPanel key={releases} firebaseUser={firebaseUser} competence={competence} employeeUid={employeeUid} onChanged={() => { void load(); onChanged?.(); }} /> : null}
     </div>
   );
 }

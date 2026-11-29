@@ -7,7 +7,7 @@ import { InlineConfirm } from "@/components/patterns/inline-confirm";
 import { StatusPill } from "@/components/ui/status-pill";
 import { authenticatedApiRequest, type AuthenticatedApiRequestInit } from "@/lib/authenticated-api-client";
 import { saveFile } from "@/features/dp/rep-p/marking-ui";
-import type { PayslipComparison, ReconciliationKind, ReconciliationLine, ReconciliationPreviewInput } from "./payslip-reconciliation";
+import { reconciliationRows, type PayslipComparison, type ReconciliationKind, type ReconciliationLine, type ReconciliationPreviewInput } from "./payslip-reconciliation";
 import type { readPayslipReconciliation, previewPayslipReconciliation } from "./payslip-reconciliation.server";
 
 type State = Awaited<ReturnType<typeof readPayslipReconciliation>>;
@@ -16,14 +16,26 @@ const endpoint = "/api/dp/time-recording/payslip-reconciliation";
 const kinds: ReconciliationKind[] = ["overtime", "discount", "expired_credit", "bank_payroll"];
 const label: Record<ReconciliationKind, string> = { overtime: "Horas extras na folha", discount: "Tempo para desconto", expired_credit: "Créditos vencidos para folha", bank_payroll: "Banco encaminhado à folha" };
 const field = "h-10 w-full rounded-md border border-ds-border bg-ds-surface px-3 text-sm";
-function lineText(line: ReconciliationLine | null) {
-  return line ? `${label[line.kind]}${line.kind === "overtime" ? ` · ${line.ratePercent.toLocaleString("pt-BR")}%` : ""} · ${line.quantity} min` : "Não consta";
-}
+const hours = (minutes: number) => `${Math.floor(minutes / 60)}h${minutes % 60 ? String(minutes % 60).padStart(2, "0") : ""}`;
+/** Quantidade como se lê no contracheque, com os minutos que o formulário recebe. */
+const amount = (minutes: number | null) => minutes === null ? "Não consta" : `${hours(minutes)} (${minutes} min)`;
+// A comparação guarda como zero a rubrica declarada ausente: no contracheque não dá para afirmar qual dos dois foi.
+const payslipAmount = (minutes: number | null) => minutes === 0 ? "Zero ou não consta" : amount(minutes);
+const REASONS = { rate: "Percentual diferente", quantity: "Quantidade diferente", missing: "Rubrica ausente", unexpected: "Rubrica inesperada" } as const;
 function Comparison({ value }: { value: PayslipComparison }) {
   return <div className="space-y-3">
     <StatusPill variant={value.status === "match" ? "ok" : "danger"}>{value.status === "match" ? "Quantidades conferidas" : "Divergência no retorno"}</StatusPill>
-    <div className="grid gap-3 sm:grid-cols-2">{([['Esperado na entrega', value.expected], ['Informado no retorno', value.actual]] as const).map(([title, lines]) => <div key={title} className="space-y-1 text-sm"><h4 className="font-bold">{title}</h4>{lines.length ? lines.map((line, index) => <p key={index}>{lineText(line)}</p>) : <p>Sem rubrica neste escopo.</p>}</div>)}</div>
-    {value.differences.length ? <ul className="space-y-2 text-sm text-ds-danger">{value.differences.map((difference, index) => <li key={index}>{difference.code === "rate" ? "Percentual diferente" : difference.code === "quantity" ? "Quantidade diferente" : difference.code === "missing" ? "Rubrica ausente" : "Rubrica inesperada"}: {lineText(difference.expected)} → {lineText(difference.actual)}</li>)}</ul> : null}
+    <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-sm">
+      <thead><tr className="border-b border-ds-divider text-left text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-ds-ink-faint">
+        {["Item", "Enviado ao contador", "No contracheque", "Resultado"].map((title) => <th key={title} scope="col" className="py-2 pr-3">{title}</th>)}
+      </tr></thead>
+      <tbody>{reconciliationRows(value).map((row) => <tr key={row.key} className="border-b border-ds-divider last:border-0">
+        <th scope="row" className="py-2 pr-3 text-left font-bold text-ds-ink">{label[row.kind]}{row.ratePercent === null ? "" : ` · ${row.ratePercent.toLocaleString("pt-BR")}%`}</th>
+        <td className="py-2 pr-3 font-ds-mono">{amount(row.sent)}</td>
+        <td className="py-2 pr-3 font-ds-mono">{payslipAmount(row.payslip)}</td>
+        <td className="py-2"><StatusPill variant={row.result === "equal" ? "ok" : "danger"}>{row.result === "equal" ? "Igual" : "Diferente"}</StatusPill>{row.reason ? <span className="block text-xs text-ds-ink-muted">{REASONS[row.reason]}</span> : null}</td>
+      </tr>)}</tbody>
+    </table></div>
     <p className="text-xs text-ds-ink-muted">Referências do ponto: {value.references.unjustifiedAbsenceDates.length} dias de falta injustificada; {value.references.nightMinutes} minutos noturnos. A conversão dessas referências e a conferência de valores permanecem com o RH e o contador.</p>
   </div>;
 }
@@ -105,7 +117,7 @@ function ReconciliationForm({ firebaseUser, competence, employeeUid, onChanged }
       {busy ? <p role="status" className="text-sm">Conferindo…</p> : null}
       {state ? <>
         {state.current ? <div className="space-y-2 rounded-ds-md border border-ds-border bg-ds-surface p-3"><p className="text-sm font-bold">Última conferência · {new Date(state.current.createdAt).toLocaleString("pt-BR")}</p>{state.current.status === "stale" ? <p className="text-sm text-ds-danger">A fonte mudou. Registre uma nova conferência.</p> : <Comparison value={state.current.comparison} />}</div> : null}
-        {!state.releases.length ? <p className="text-sm">Disponibilize primeiro o fechamento deste colaborador em Prestadores de serviço.</p> : null}
+        {!state.releases.length ? <p className="text-sm">Use primeiro “Liberar ao contador” para esta pessoa.</p> : null}
         {!state.documents.length ? <p className="text-sm">Cadastre o contracheque retornado nos documentos da pessoa, com a competência correta.</p> : null}
         <label className="block space-y-1 text-sm">Entrega enviada ao contador<span className="relative block"><select aria-label="Entrega enviada ao contador" className={`${field} appearance-none pr-9`} disabled={busy} value={releaseId} onChange={(event) => { invalidate(); setReleaseId(event.target.value); }}><option value="">Selecione a entrega</option>{[...state.releases].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((release) => <option key={release.id} value={release.id}>{release.employerName} · versão {release.closureVersion} · {new Date(release.createdAt).toLocaleString("pt-BR")}</option>)}</select><ChevronDown aria-hidden className="pointer-events-none absolute right-3 top-3 h-4 w-4" /></span></label>
         <p className="text-sm">Contracheque ativo mais recente: <strong>{document ? `${document.name} · revisão ${document.version}` : "Indisponível"}</strong></p>

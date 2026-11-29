@@ -92,3 +92,23 @@ export function comparePayslipQuantities(content: ProviderClosureContent, lines:
     references: { unjustifiedAbsenceDates: [...content.payroll.unjustifiedAbsenceDates], nightMinutes: content.payroll.nightMinutes } };
 }
 export type PayslipReconciliationStamp = { id: string; inputHash: string; releaseId: string; documentId: string; documentHash: string; documentVersion: number };
+
+export type ReconciliationRow = { key: string; kind: ReconciliationKind; ratePercent: number | null; sent: number | null; payslip: number | null; result: 'equal' | 'different';
+  /** Motivo apontado pela comparação para a linha diferente. */
+  reason?: ReconciliationDifference['code'] };
+/** A conferência em uma tabela: o enviado ao contador ao lado do que consta no contracheque, linha a linha. */
+export function reconciliationRows(comparison: Pick<PayslipComparison, 'expected' | 'actual'> & { differences?: ReconciliationDifference[] }): ReconciliationRow[] {
+  const reasons = new Map((comparison.differences ?? []).flatMap((item) => [item.expected, item.actual]
+    .flatMap((line) => line ? [[key(line), item.code] as const] : [])));
+  const rows = new Map<string, ReconciliationRow>();
+  for (const side of ['expected', 'actual'] as const) {
+    for (const line of comparison[side]) {
+      const rate = line.kind === 'overtime' ? line.ratePercent : null;
+      const row = rows.get(key(line)) ?? { key: key(line), kind: line.kind, ratePercent: rate, sent: null, payslip: null, result: 'different' as const };
+      rows.set(row.key, { ...row, [side === 'expected' ? 'sent' : 'payslip']: line.quantity });
+    }
+  }
+  return [...rows.values()].map((row) => row.sent === row.payslip ? { ...row, result: 'equal' as const }
+    : { ...row, result: 'different' as const, ...(reasons.has(row.key) ? { reason: reasons.get(row.key) } : {}) })
+    .sort((left, right) => RECONCILIATION_KINDS.indexOf(left.kind) - RECONCILIATION_KINDS.indexOf(right.kind) || (left.ratePercent ?? 0) - (right.ratePercent ?? 0));
+}

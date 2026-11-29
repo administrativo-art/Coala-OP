@@ -100,7 +100,8 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
     }
     if (url.pathname.endsWith('/closing-progress')) return json({ closure: { status: 'closed', version: 1 }, counts: { total: 2, closed: 1, pending: 1, overdue: 0 }, overdue: [], finalization: null,
       people: [{ uid: 'closure-ana-e2e', name: 'Ana Fechamento E2E', status: 'closed', packageStatus: 'signed', phase: 'signed', sentAt: null, closedAt: null, overdue: false },
-        { uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', status: 'pending', packageStatus: 'not_sent', phase: 'awaiting_payslip', sentAt: null, closedAt: null, overdue: false }] });
+        { uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', status: 'pending', packageStatus: 'not_sent', phase: 'awaiting_payslip', released: false, sentAt: null, closedAt: null, overdue: false }] });
+    if (url.pathname.endsWith('/closing-packages')) return json({ closure: { status: 'closed', version: 1 }, payslip: null, email: true, reconciliation: { status: 'missing' }, package: null });
     if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: null, closures: {}, previewCompetences: [] });
     if (url.pathname.endsWith('/day-corrections')) return json({ items: [] });
     // O botão de ponto do topo consulta as opções em qualquer página.
@@ -225,11 +226,28 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByRole('heading', { name: /Fechamento E2E/ })).toHaveCount(0);
   // Mês fechado: a lateral agrupa as pessoas pela etapa de cada uma.
   const sidebar = page.locator('aside').filter({ hasText: 'Concluídas' });
-  await expect(sidebar.getByText('Contador e retorno')).toBeVisible();
+  await expect(sidebar.getByText('Liberar ao contador')).toBeVisible();
   await expect(sidebar.getByRole('button', { name: /Bia Fechamento E2E.*Aguardando contracheque/ })).toBeVisible();
   await expect(sidebar.getByText('1 de 2 assinadas')).toBeVisible();
   await sidebar.getByRole('button', { name: /Bia Fechamento E2E/ }).click();
-  await expect(page.getByText('Etapas 4 e 5 de 7 · Aguardando contracheque')).toBeVisible();
+  await expect(page.getByText('Etapa 4 de 7 · Aguardando contracheque')).toBeVisible();
+  // Liberar ao contador usa os acessos de Prestadores e a prévia de sempre, com a pessoa já escolhida.
+  await page.route('**/api/dp/service-providers**', (route) => {
+    const body = new URL(route.request().url()).pathname.endsWith('/closures')
+      ? { competence: closedMonth, closureVersion: 1, people: [{ uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', releaseId: null }] }
+      : { offices: [{ id: 'o', name: 'Escritório E2E', active: true }], members: [{ id: 'm', name: 'Contadora E2E', active: true, status: 'active', profile: 'accounting', accountType: 'service_provider' }], employers: [{ id: 'u', name: 'Empresa E2E' }],
+        grants: [{ id: 'g', memberId: 'm', officeId: 'o', employerUnitId: 'u', competence: closedMonth, revokedAt: null, expiresAt: '2099-01-01T00:00:00.000Z' }] };
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Fechamento da folha/ }).click();
+  const accountant = page.getByRole('region', { name: 'Liberar ao contador' });
+  await accountant.getByRole('button', { name: 'Liberar ao contador' }).click();
+  await expect(accountant.getByRole('combobox', { name: 'Acesso do contador' })).toHaveValue('g');
+  await accountant.getByRole('button', { name: 'Preparar a liberação por este acesso' }).click();
+  await expect(accountant.getByRole('button', { name: 'Conferir informações para liberação' })).toBeEnabled();
+  await expect(accountant.getByRole('combobox', { name: 'Colaborador' })).toHaveCount(0);
+  await accountant.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('liberar-ao-contador.png') });
   await page.screenshot({ path: testInfo.outputPath('mes-fechado-por-etapa.png'), fullPage: true });
   expect(alertCalls).not.toContain(closedMonth);
 });

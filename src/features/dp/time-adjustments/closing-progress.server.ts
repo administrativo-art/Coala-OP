@@ -9,6 +9,7 @@ import { readClosingSummary } from './closing-package.server';
 import { sha256 } from './closure-core';
 import { closingPhase } from './closing-progress';
 
+const RELEASE_LIMIT = 2000;
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; now: () => Date; summary: typeof readClosingSummary };
 async function batchRead(db: Firestore, refs: DocumentReference[], fields?: string[]) {
   const result: DocumentSnapshot[] = [];
@@ -31,6 +32,10 @@ export async function readClosingProgress(context: ServerUserContext, competence
     phase: closingPhase({ packageStatus: person.packageStatus, overdue: person.overdue, document: false, contact: false, review: 'restricted' }) })) };
   if (summary.people.length > 450) throw new AppError({ code: 'PTRP_PROGRESS_LIMIT', kind: 'CONFLICT', safeMessage: 'O acompanhamento admite até 450 pessoas por competência.' });
   const uids = summary.people.map((person) => person.uid);
+  // Há entrega ao contador nesta versão? Consulta única do mês; acima do limite, a informação é omitida em vez de errada.
+  const delivered = await deps.hrDb.collection('providerClosureReleases').where('workspaceId', '==', context.workspace_id)
+    .where('competence', '==', competence).where('closureVersion', '==', summary.closure?.version ?? 0).select('employeeUid').limit(RELEASE_LIMIT + 1).get();
+  const releasedUids = delivered.size > RELEASE_LIMIT ? null : new Set(delivered.docs.map((doc) => String(doc.get('employeeUid'))));
   const [users, states] = await Promise.all([
     batchRead(deps.mainDb, uids.map((uid) => deps.mainDb.collection('users').doc(uid)), ['hrEmployeeId', 'email', 'username']),
     batchRead(deps.hrDb, uids.map((uid) => deps.hrDb.collection('ptrp_payslipReconciliationState').doc(sha256([context.workspace_id, competence, uid])))),
@@ -73,6 +78,6 @@ export async function readClosingProgress(context: ServerUserContext, competence
       || !release?.exists || release.get('workspaceId') !== context.workspace_id || release.get('employeeUid') !== person.uid || release.get('competence') !== competence
       || release.get('closureVersion') !== summary.closure?.version || release.get('contentHash') !== revision.get('releaseContentHash')
       || pointer?.get('workspaceId') !== context.workspace_id || pointer.get('employeeUid') !== person.uid || pointer.get('releaseId') !== release.id)) review = 'stale';
-    return { ...person, phase: closingPhase({ packageStatus: person.packageStatus, overdue: person.overdue, identity: Boolean(linked), document: Boolean(linked && latest?.get('storagePath')), contact: typeof user.get('email') === 'string' && Boolean(user.get('email').trim()) && typeof user.get('username') === 'string' && Boolean(user.get('username').trim()), review }) };
+    return { ...person, ...(releasedUids ? { released: releasedUids.has(person.uid) } : {}), phase: closingPhase({ packageStatus: person.packageStatus, overdue: person.overdue, identity: Boolean(linked), document: Boolean(linked && latest?.get('storagePath')), contact: typeof user.get('email') === 'string' && Boolean(user.get('email').trim()) && typeof user.get('username') === 'string' && Boolean(user.get('username').trim()), review }) };
   }) };
 }
