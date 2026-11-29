@@ -19,6 +19,8 @@ export type OvertimeDecisions = Record<string, OvertimeDecision>;
 export type OvertimeDayView = {
   date: string; sourceMinutes: number; options: OvertimeOption[]; suggestion: OvertimeOption | null;
   decision: OvertimeDecision | null;
+  /** Última escolha diferente da atual que ainda vale para o dia: permite voltar a ela. */
+  previous?: OvertimeDecision | null;
   /** A escolha gravada deixou de valer para o dia calculado agora. */
   outdated: string | null;
   blockedReason: string | null;
@@ -32,6 +34,10 @@ export type BankReviewConfirmation = { by: string; at: string; current: boolean 
 /** Etapa 2: os lançamentos do mês já com as escolhas, como o fechamento os calcularia agora. */
 export type MonthReview = {
   lines: Array<{ date: string; line: BankLine }>; policies: ReviewPolicy[]; fingerprint: string;
+  /** Minutos entre 22h e 5h nos dias visíveis, já descontada a tolerância do turno das 22h; sem hora reduzida nem adicional. */
+  nightMinutes?: number;
+  /** Há dias de unidades que quem consulta não acessa. */
+  partialAccess?: boolean;
   confirmation: BankReviewConfirmation | null; confirmEnabled: boolean;
   /** Dias cujas extras a confirmação aprovaria pela sugestão da política, o total deles e o que seguiria em conferência. */
   toApprove: number; toApproveMinutes: number; openMinutesAfter: number; confirmBlockers: string[];

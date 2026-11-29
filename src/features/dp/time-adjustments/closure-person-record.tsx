@@ -140,6 +140,8 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
 
   // Os alertas do servidor releem a equipe toda: são atualizados uma vez, ao sair do modal, e não a cada decisão.
   const decided = useRef(false);
+  // Liberados nesta abertura do modal: os alertas são relidos ao sair; até lá o dia mostra a liberação feita.
+  const [releasedNow, setReleasedNow] = useState<ReadonlySet<string>>(new Set());
   // Depois de uma decisão, o que trava só volta a ser afirmado quando o servidor for relido.
   const [alertsOutdated, setAlertsOutdated] = useState(false);
   const changedInDay = useCallback(() => { decided.current = true; setAlertsOutdated(true); onDataChanged(); }, [onDataChanged]);
@@ -366,6 +368,11 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
         days={days} today={today} adjustments={adjustments} unitNames={unitNames} employeeName={name} employeeUid={person.uid} firebaseUser={firebaseUser}
         bank={bank ? { policyName: bank.policy?.name ?? null, lines: bank.statement?.lines ?? [] } : null}
         overtime={overtime} onOvertimeSaved={overtimeSaved}
+        release={{ competence, of: (date) => {
+          const item = alerts?.find((alert) => alert.date === date)?.release;
+          // Pela impressão: um alerta novo no mesmo dia volta a pedir liberação.
+          return item && !alertsOutdated ? { ...item, done: releasedNow.has(item.fingerprint) } : null;
+        }, onReleased: (fingerprint) => { decided.current = true; setReleasedNow((current) => new Set(current).add(fingerprint)); } }}
         onChanged={changedInDay} />
     </div>
   );
