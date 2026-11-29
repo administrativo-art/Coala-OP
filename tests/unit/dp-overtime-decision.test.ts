@@ -105,3 +105,43 @@ test('banco desligado: o fator da faixa não infla o tempo escolhível', () => {
   assert.equal(decidableOvertimeMinutes(raw, off), 60);
   assert.deepEqual(overtimeOptions(raw, off).options, []);
 });
+
+test('pagamento obrigatório: o dia não oferece banco e a regra automática paga, em qualquer ordem da lista', () => {
+  const bankFirst = { ...policy, categories: [
+    { id: 'banco-dom', name: 'Domingo no banco', trigger: 'sunday' as const, ratePercent: 100, destination: 'time_bank' as const, bankCreditFactor: 2, requiresApproval: false },
+    ...policy.categories] };
+  assert.deepEqual(keys(SUNDAY, { policy: bankFirst }, bankFirst), ['time_bank:banco-dom', 'payroll:domingo']);
+  assert.deepEqual(lines(day(SUNDAY, { policy: bankFirst })), ['bank_credit:120:worked_more'], 'sem a marca, vale a primeira da lista');
+  const mandatory = { ...bankFirst, categories: bankFirst.categories.map((item) => item.id === 'domingo' ? { ...item, mandatoryPayroll: true } : item) };
+  assert.deepEqual(keys(SUNDAY, { policy: mandatory }, mandatory), ['payroll:domingo']);
+  const raw = day(SUNDAY, { policy: mandatory });
+  assert.deepEqual(lines(raw), ['payroll_overtime:60:worked_more']);
+  assert.notEqual(decisionProblem(raw, mandatory, decide([{ destination: 'time_bank', categoryId: 'banco-dom', minutes: 60 }])), null);
+});
+
+test('pagamento obrigatório em dia útil tira também o banco derivado da faixa', () => {
+  const mandatory = { ...policy, categories: policy.categories.map((item) => item.id === 'he1' ? { ...item, mandatoryPayroll: true } : item) };
+  assert.deepEqual(keys(TUESDAY, { policy: mandatory }, mandatory), ['payroll:he1']);
+  assert.deepEqual(lines(day(TUESDAY, { policy: mandatory })), ['review:60:pending_approval'], 'a aprovação continua exigida');
+  const specific = { ...mandatory, categories: [{ id: 'terca', name: 'Terça no banco', trigger: 'specific_weekdays' as const, weekdays: [2], ratePercent: 50, destination: 'time_bank' as const, bankCreditFactor: 1, requiresApproval: false }, ...mandatory.categories] };
+  assert.deepEqual(keys(TUESDAY, { policy: specific }, specific), ['payroll:he1']);
+});
+
+test('feriado no domingo: a faixa de domingo obrigatória impede o banco da faixa de feriado', () => {
+  const rules = { ...policy, categories: [
+    { id: 'feriado-banco', name: 'Feriado no banco', trigger: 'holiday' as const, ratePercent: 100, destination: 'time_bank' as const, bankCreditFactor: 2, requiresApproval: false },
+    ...policy.categories.map((item) => item.id === 'domingo' ? { ...item, mandatoryPayroll: true } : item).filter((item) => item.id !== 'feriado')] };
+  const input = { shift: { ...shift, type: 'day_off' as const }, holiday: true, policy: rules };
+  const raw = day(SUNDAY, input);
+  assert.deepEqual(raw.lines.map((line) => [line.nature, line.categoryId]), [['payroll_overtime', 'domingo']]);
+  assert.deepEqual(overtimeOptions(raw, rules).options.map((item) => `${item.destination}:${item.categoryId}`), ['payroll:domingo']);
+});
+
+test('faixa própria que já paga em folha é mantida com o percentual dela; só o banco sai', () => {
+  const rules = { ...policy, categories: [
+    { id: 'terca100', name: 'Terça 100%', trigger: 'specific_weekdays' as const, weekdays: [2], ratePercent: 100, destination: 'payroll' as const, requiresApproval: false },
+    ...policy.categories.map((item) => item.id === 'he1' ? { ...item, mandatoryPayroll: true } : item)] };
+  const raw = day(TUESDAY, { policy: rules });
+  assert.deepEqual(raw.lines.map((line) => [line.nature, line.categoryId, line.ratePercent]), [['payroll_overtime', 'terca100', 100]]);
+  assert.ok(overtimeOptions(raw, rules).options.every((item) => item.destination === 'payroll'));
+});
