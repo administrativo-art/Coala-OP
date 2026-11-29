@@ -79,7 +79,9 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
           : [5, 6, 7].flatMap((day) => [marking(day, '10:00', day * 10 + 1), marking(day, '13:00', day * 10 + 2), marking(day, '13:15', day * 10 + 3), marking(day, '16:15', day * 10 + 4)]) },
         absences: [], adjustments: [], treatments: [], unitNames: { 'unit-e2e': 'Unidade E2E' } });
     }
-    if (url.pathname.endsWith('/closing-progress')) return json({ counts: { total: 2, closed: 0, pending: 2, overdue: 0 }, people: [], overdue: [], finalization: null });
+    if (url.pathname.endsWith('/closing-progress')) return json({ closure: { status: 'closed', version: 1 }, counts: { total: 2, closed: 1, pending: 1, overdue: 0 }, overdue: [], finalization: null,
+      people: [{ uid: 'closure-ana-e2e', name: 'Ana Fechamento E2E', status: 'closed', packageStatus: 'signed', phase: 'signed', sentAt: null, closedAt: null, overdue: false },
+        { uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', status: 'pending', packageStatus: 'not_sent', phase: 'awaiting_payslip', sentAt: null, closedAt: null, overdue: false }] });
     if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: null, closures: {}, previewCompetences: [] });
     if (url.pathname.endsWith('/day-corrections')) return json({ items: [] });
     // O botão de ponto do topo consulta as opções em qualquer página.
@@ -171,5 +173,13 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByText('Fechada · versão 1').first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Consultar justificativas do fechamento' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Fechamento E2E/ })).toHaveCount(0);
+  // Mês fechado: a lateral agrupa as pessoas pela etapa de cada uma.
+  const sidebar = page.locator('aside').filter({ hasText: 'Concluídas' });
+  await expect(sidebar.getByText('Contador e retorno')).toBeVisible();
+  await expect(sidebar.getByRole('button', { name: /Bia Fechamento E2E.*Aguardando contracheque/ })).toBeVisible();
+  await expect(sidebar.getByText('1 de 2 assinadas')).toBeVisible();
+  await sidebar.getByRole('button', { name: /Bia Fechamento E2E/ }).click();
+  await expect(page.getByText('Etapas 4 e 5 de 7 · Aguardando contracheque')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('mes-fechado-por-etapa.png'), fullPage: true });
   expect(alertCalls).not.toContain(closedMonth);
 });
