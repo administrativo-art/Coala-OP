@@ -19,6 +19,8 @@ export type OvertimeMonthState = { view: OvertimeMonthView | null; error: string
 const REASONS = ["Extensão combinada com a liderança", "Cobertura de colega", "Fechamento do caixa"];
 const OTHER = "other";
 const dateBR = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
+// Instante gravado em UTC: a data mostrada é a do fuso do negócio.
+const businessDate = (instant: string) => new Date(instant).toLocaleDateString("pt-BR", { timeZone: "America/Fortaleza" });
 const keyOf = (item: { destination: string; categoryId: string }) => `${item.destination}:${item.categoryId}`;
 const optionLabel = (option: OvertimeOption) => option.destination === "payroll"
   ? `${option.name} · ${option.ratePercent}% · pagar na folha`
@@ -93,6 +95,7 @@ function OvertimeForm({ date, employeeUid, firebaseUser, onSaved, view, item }: 
   const [otherReason, setOtherReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  const [confirmingPrevious, setConfirmingPrevious] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // O mesmo envio repetido usa o mesmo identificador; mudar qualquer campo gera outro.
   const attempt = useRef<{ body: string; id: string } | null>(null);
@@ -103,14 +106,16 @@ function OvertimeForm({ date, employeeUid, firebaseUser, onSaved, view, item }: 
   const valid = parts.every((part) => part.option && Number.isInteger(minutesOf(part)) && minutesOf(part) > 0) && total === item.sourceMinutes;
   const showForm = item.sourceMinutes > 0 && !item.blockedReason && view.canDecide && (!item.decision || editing || Boolean(item.outdated));
 
-  async function send(action: "decideOvertime" | "revokeOvertime") {
+  async function send(action: "decideOvertime" | "revokeOvertime", restore?: NonNullable<OvertimeDayView["previous"]>) {
     if (!firebaseUser) return;
-    if (action === "decideOvertime") {
+    if (action === "decideOvertime" && !restore) {
       if (!valid) { setError(`Escolha o destino e feche a soma em ${durationLabel(item.sourceMinutes)}.`); return; }
       if (finalReason.length < 10) { setError("Informe o motivo com ao menos 10 caracteres."); return; }
     }
     const payload = { action, employeeUid, date, expectedRevision: view.revision,
-      ...(action === "decideOvertime" ? { sourceMinutes: item.sourceMinutes, reason: finalReason,
+      // O motivo diz que é uma volta, para não parecer escrito agora por quem voltou.
+      ...(restore ? { sourceMinutes: item.sourceMinutes, reason: `Volta à escolha de ${businessDate(restore.decidedAt)}: ${restore.reason}`.slice(0, 1000), parts: restore.parts }
+        : action === "decideOvertime" ? { sourceMinutes: item.sourceMinutes, reason: finalReason,
         parts: parts.map((part) => { const [destination, ...rest] = part.option.split(":"); return { destination, categoryId: rest.join(":"), minutes: minutesOf(part) }; }) } : {}) };
     const body = JSON.stringify(payload);
     if (attempt.current?.body !== body) attempt.current = { body, id: crypto.randomUUID() };
@@ -123,7 +128,7 @@ function OvertimeForm({ date, employeeUid, firebaseUser, onSaved, view, item }: 
     } catch (cause) {
       setError(errorMessageOf(cause, "Não foi possível registrar a hora extra."));
     } finally {
-      setBusy(false); setConfirmingRevoke(false);
+      setBusy(false); setConfirmingRevoke(false); setConfirmingPrevious(false);
     }
   }
   const change = (index: number, patch: Partial<DraftPart>) => { setError(null); setParts((current) => current.map((part, position) => position === index ? { ...part, ...patch } : part)); };
@@ -174,6 +179,9 @@ function OvertimeForm({ date, employeeUid, firebaseUser, onSaved, view, item }: 
           {item.decision && item.sourceMinutes && !item.outdated && !editing && view.canDecide && !item.blockedReason ? <Button variant="ds-secondary" size="sm" onClick={() => setEditing(true)}>Mudar escolha</Button> : null}
           {item.decision && view.canDecide && !confirmingRevoke ? <Button variant="ds-ghost" size="sm" disabled={busy} onClick={() => setConfirmingRevoke(true)}>Voltar à regra da política</Button> : null}
         </div>
+        {item.previous && view.canDecide && !item.blockedReason && !confirmingPrevious && !confirmingRevoke ? <Button variant="ds-ghost" size="sm" disabled={busy} onClick={() => setConfirmingPrevious(true)}>Voltar à escolha anterior</Button> : null}
+        {confirmingPrevious && item.previous ? <InlineConfirm message={`Voltar a: ${item.previous.parts.map((part) => partLabel(part, item.options)).join(" + ")}. O registro dirá que é uma volta à escolha de ${businessDate(item.previous.decidedAt)}, com o motivo dela, e ficará no seu nome.`}
+          confirmLabel="Voltar" loadingLabel="Registrando…" loading={busy} onConfirm={() => void send("decideOvertime", item.previous!)} onCancel={() => setConfirmingPrevious(false)} /> : null}
         {confirmingRevoke ? <InlineConfirm message="A escolha sai e o dia volta a seguir a política. O histórico fica guardado." confirmLabel="Remover escolha" loadingLabel="Removendo…" loading={busy}
           onConfirm={() => void send("revokeOvertime")} onCancel={() => setConfirmingRevoke(false)} /> : null}
         <p className="text-xs text-ds-ink-muted">Ao definir, você aprova esta hora extra. O lançamento oficial sai no fechamento do mês.</p>
