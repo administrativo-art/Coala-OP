@@ -26,7 +26,8 @@ import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from '
 import { belongsToTimeClosureRoster } from '@/lib/hr/employment-relationship';
 
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
-import { overtimeDecisionEnabled } from '../time-config/rollout.server';
+import { overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
+import { participatesInCompetence, participatesOn } from '../time-config/participation';
 import { checkPersonAlerts, readPersonAlertSources, type AlertSources } from './closure-alert-check.server';
 import type { ClosureAlertDecision, ReviewableAlert } from './closure-alerts';
 import { canAccessUnit } from '@/lib/unit-access';
@@ -39,6 +40,7 @@ const ABSENCES = 'dp_absenceRequests';
 const ITEM_LIMIT = 2000;
 /** Escritas por transação (limite do Firestore 500): documento, versão e uma por pessoa. */
 const PEOPLE_LIMIT = 450;
+const CLASSIFICATION_LIMIT = 200;
 
 type Clock = { read(): Promise<{ instant: Date }> };
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; clock: Clock;
@@ -79,6 +81,8 @@ export type ClosureRecord = {
   workspaceId: string; competence: string; status: 'open' | 'closed'; version: number;
   closedAt: string | null; closedBy: string | null; clockSource: 'hora_legal' | 'server' | null; manifestHash: string | null;
   peopleCount: number; counts: { adjustments: number; absences: number; shiftSwaps: number }; changes: ClosureChanges | null;
+  /** Presente quando a participação no ponto restringiu a equipe desta versão. */
+  participation?: { rule: string; excludedCount: number } | null;
   reopenings: ClosureReopening[]; updatedAt: string;
 };
 
@@ -210,15 +214,27 @@ async function readDeclaration(get: (query: Query<DocumentData>) => Promise<{ do
   const approvedAbsences = absenceItems.filter((item) => item.status === 'approved');
   const approvedAdjustmentDays = new Set(adjustmentItems.filter(adjustmentRestoresAutomaticAbsence).map((item) => `${item.employeeUid}|${item.workDate}`));
   const automaticItems = automaticAbsences.docs.slice(0, ITEM_LIMIT).map((doc) => doc.data() as AutomaticAbsenceRecord)
-    .filter((record) => record.status === 'active')
+    .filter((record) => record.status === 'active' && participatesOn(timeParticipation(), record.employeeUid, record.workDate))
     .filter((record) => !automaticAbsenceSuperseded(record.workDate,
       new Set([...approvedAdjustmentDays].filter((key) => key.startsWith(`${record.employeeUid}|`)).map((key) => key.slice(record.employeeUid.length + 1))),
       approvedAbsences.filter((item) => item.beneficiaryUid === record.employeeUid)))
     .map(automaticAbsenceItem);
   const people = buildDeclaration(adjustmentItems, [...absenceItems, ...automaticItems]);
+  const participation = timeParticipation();
   const pendingAutomaticSchedule = automaticAbsences.docs.some((doc) =>
-    ['pending_removal', 'pending_restoration', 'review_required'].includes(String(doc.data().scheduleSyncStatus ?? '')));
-  return { people, truncated, pendingAutomaticSchedule };
+    participatesOn(participation, String(doc.data().employeeUid), String(doc.data().workDate))
+    && ['pending_removal', 'pending_restoration', 'review_required'].includes(String(doc.data().scheduleSyncStatus ?? '')));
+  // Quem só tinha falta automática fora da participação não aparece na declaração, mas conta como deixado de fora.
+  const excludedUids = automaticAbsences.docs.map((doc) => String(doc.data().employeeUid))
+    .filter((uid, index) => !participatesOn(participation, uid, String(automaticAbsences.docs[index].data().workDate)));
+  return { people, truncated, pendingAutomaticSchedule, excludedUids };
+}
+
+/** A equipe do fechamento: só quem participa do ponto até o fim da competência; o resto não entra nem trava. */
+function closureTeam(declared: ClosurePerson[], swaps: ClosureShiftSwap[], roster: ClosureRosterPerson[], competence: string) {
+  const participation = timeParticipation();
+  const { end } = competenceRange(competence);
+  return includeClosureRoster(withShiftSwaps(declared, swaps), roster).filter((person) => participatesInCompetence(participation, person.uid, end));
 }
 
 async function readShiftSwaps(mainDb: Firestore, workspaceId: string, competence: string) {
@@ -350,7 +366,7 @@ export async function readCompetenceClosure(context: ServerUserContext, competen
       readShiftSwaps(deps.mainDb, context.workspace_id, competence),
       deps.readRoster(deps.mainDb, context.workspace_id, competence),
     ]).then(([declaration, swaps, roster]) => {
-      const people = includeClosureRoster(withShiftSwaps(declaration.people, swaps.items), roster);
+      const people = closureTeam(declaration.people, swaps.items, roster, competence);
       return { people, truncated: declaration.truncated || swaps.truncated || people.length > PEOPLE_LIMIT };
     });
   return { competence, closure, people, pending: pendingOf(people), counts: counts(people), truncated, can: permissions(context) };
@@ -372,7 +388,7 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
   const ref = competenceRef(deps.hrDb, context.workspace_id, input.competence);
   const classificationPendingQuery = deps.hrDb.collection('ptrp_markingClassificationRequests')
     .where('workspaceId', '==', context.workspace_id).where('status', '==', 'in_review')
-    .where('workDate', '>=', `${input.competence}-01`).where('workDate', '<=', `${input.competence}-31`).limit(1);
+    .where('workDate', '>=', `${input.competence}-01`).where('workDate', '<=', `${input.competence}-31`).limit(CLASSIFICATION_LIMIT + 1);
   const fenceToken = randomUUID();
   await acquireRepPClosureFence(deps, context.workspace_id, input.competence, fenceToken, at);
   try {
@@ -386,7 +402,7 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
     // A trava fiscal já impede publicação da escala e novas batidas retroativas. As
     // classificações, decisões e tratamentos do RH ainda são relidos na transação abaixo.
     const initial = await readDeclaration((query) => query.get(), deps.hrDb, context.workspace_id, input.competence);
-    const subjects = includeClosureRoster(withShiftSwaps(initial.people, swaps.items), roster);
+    const subjects = closureTeam(initial.people, swaps.items, roster, input.competence);
     if (initial.truncated || swaps.truncated || subjects.length > PEOPLE_LIMIT) throw fail('PTRP_CLOSURE_TOO_LARGE', 'A lista do fechamento excede o limite.', 'CONFLICT');
     const sources = new Map<string, AlertSources>();
     for (let offset = 0; offset < subjects.length; offset += 8) {
@@ -403,12 +419,16 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
     const declaration = await readDeclaration((query) => tx.get(query), deps.hrDb, context.workspace_id, input.competence);
     if (declaration.pendingAutomaticSchedule) throw fail('PTRP_AUTOMATIC_ABSENCE_SCHEDULE_PENDING',
       'Há falta automática ainda não reconciliada com a escala. Resolva a pendência antes de fechar o ponto.', 'CONFLICT');
-    const people = includeClosureRoster(withShiftSwaps(declaration.people, swaps.items), roster);
+    const people = closureTeam(declaration.people, swaps.items, roster, input.competence);
+    // Equipe vazia fecharia o mês sem ninguém e travaria batidas e pedidos antigos de todos.
+    if (!people.length && timeParticipation()) throw fail('PTRP_CLOSURE_NO_PARTICIPANTS', 'Ninguém participa do ponto nesta competência. Confira a configuração de participação antes de fechar.', 'CONFLICT');
     const truncated = declaration.truncated || swaps.truncated;
     if (truncated || people.length > PEOPLE_LIMIT) throw fail('PTRP_CLOSURE_TOO_LARGE', 'O mês tem mais pedidos do que o fechamento comporta numa vez. Fale com o desenvolvimento.', 'CONFLICT');
     const pending = pendingOf(people);
-    if (pending.adjustments || pending.absences || pending.shiftSwaps || !classificationPending.empty) {
-      throw fail('PTRP_CLOSURE_PENDING', `Há pedidos sem decisão (${pending.adjustments} de ajuste, ${pending.absences} de ausência, ${pending.shiftSwaps} de troca de turno${classificationPending.empty ? '' : ', classificação de batida pendente'}). Decida-os antes de fechar.`, 'CONFLICT');
+    const classificationOpen = classificationPending.docs.length > CLASSIFICATION_LIMIT || classificationPending.docs.some((doc) =>
+      participatesOn(timeParticipation(), String(doc.get('employeeId')), String(doc.get('workDate'))));
+    if (pending.adjustments || pending.absences || pending.shiftSwaps || classificationOpen) {
+      throw fail('PTRP_CLOSURE_PENDING', `Há pedidos sem decisão (${pending.adjustments} de ajuste, ${pending.absences} de ausência, ${pending.shiftSwaps} de troca de turno${classificationOpen ? ', classificação de batida pendente' : ''}). Decida-os antes de fechar.`, 'CONFLICT');
     }
     const reviewed = await reviewDays(deps, context, input.competence, input.expectedVersion, people, tx, sources);
     const blocked = reviewed.filter((item) => !item.decision);
@@ -420,14 +440,18 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
       const days = (decisionDocs[index]?.data() as OvertimeDecisionDocument | undefined)?.days;
       return days && Object.keys(days).length ? { ...person, overtimeDecisions: days } : person;
     });
+    // A versão registra que a equipe foi restrita, por qual regra e quantas pessoas ficaram de fora (sem identificá-las).
+    const excludedCount = new Set([...roster.map((person) => person.uid), ...withShiftSwaps(declaration.people, swaps.items).map((person) => person.uid),
+      ...declaration.excludedUids]).size - people.length;
+    const participation = timeParticipation() ? { participation: { rule: String(process.env.DP_TIME_PARTICIPANTS).trim(), excludedCount } } : {};
     const version = (current?.version ?? 0) + 1;
     const digests = itemDigests(people);
     const previous = current?.version ? (await tx.get(ref.collection('versions').doc(String(current.version)))).get('itemDigests') as Record<string, string> | undefined : undefined;
     const changes = diffDigests(previous ?? null, digests);
-    const manifestHash = sha256({ competence: input.competence, workspaceId: context.workspace_id, version, people: frozen, ...(reviewed.length ? { releases: reviewed.map((item) => item.decision) } : {}) });
+    const manifestHash = sha256({ competence: input.competence, workspaceId: context.workspace_id, version, people: frozen, ...participation, ...(reviewed.length ? { releases: reviewed.map((item) => item.decision) } : {}) });
     const record: ClosureRecord = {
       workspaceId: context.workspace_id, competence: input.competence, status: 'closed', version, closedAt: at, closedBy: context.decoded.uid, clockSource,
-      manifestHash, peopleCount: people.length, counts: counts(people), changes, reopenings: current?.reopenings ?? [], updatedAt: at,
+      manifestHash, peopleCount: people.length, ...participation, counts: counts(people), changes, reopenings: current?.reopenings ?? [], updatedAt: at,
     };
     const versionRef = ref.collection('versions').doc(String(version));
     tx.set(ref, record);

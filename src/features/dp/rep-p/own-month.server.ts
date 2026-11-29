@@ -14,7 +14,8 @@ import { AUTOMATIC_ABSENCES } from '@/features/dp/time-adjustments/automatic-abs
 import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from '@/features/dp/time-adjustments/automatic-absence-core';
 
 import { policyDayRulesFor } from '@/features/dp/time-config/policy-tolerance.server';
-import { nightShiftEnabled, nightToleranceEnabled } from '@/features/dp/time-config/rollout.server';
+import { nightShiftEnabled, nightToleranceEnabled, timeParticipation } from '@/features/dp/time-config/rollout.server';
+import { participatesOn } from '@/features/dp/time-config/participation';
 import { crossesMidnight } from '@/features/dp/time-bank/work-date';
 import { repPOwnMonthSchema } from './schemas';
 import { isBrazilTimeZone } from './time-zones';
@@ -272,7 +273,9 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
       ...(doc.get('journeyResolution.coverage.applies') === true ? { coverage: true } : {}),
     };
   });
-  const automaticDates = new Set(automaticAbsences?.docs.filter((doc) => doc.get('status') === 'active').map((doc) => String(doc.get('workDate'))) ?? []);
+  const participation = timeParticipation();
+  const automaticDates = new Set(automaticAbsences?.docs.filter((doc) => doc.get('status') === 'active'
+    && participatesOn(participation, options.automaticAbsence!.uid, String(doc.get('workDate')))).map((doc) => String(doc.get('workDate'))) ?? []);
   let effectiveAutomaticDates = [...automaticDates];
   if (options.automaticAbsence && automaticDates.size) {
     const [approvedAbsences, approvedAdjustments] = await Promise.all([

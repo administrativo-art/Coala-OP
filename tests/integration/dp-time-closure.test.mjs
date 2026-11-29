@@ -836,3 +836,36 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
   const reopenedReview = await reviewOf();
   assert.deepEqual([reopenedReview.confirmation, reopenedReview.lines[0].line.nature], [null, 'bank_credit']);
 });
+
+test('participação no ponto: o fechamento leva só quem participa, e faltas e pedidos de fora não travam', async (t) => {
+  const previous = process.env.DP_TIME_PARTICIPANTS;
+  t.after(() => { if (previous === undefined) delete process.env.DP_TIME_PARTICIPANTS; else process.env.DP_TIME_PARTICIPANTS = previous; });
+  const prefix = `team-${randomUUID().slice(0, 6)}`;
+  const workspaceId = `${prefix}-ws`; const inside = `${prefix}-inside`; const outside = `${prefix}-outside`;
+  const competence = '2026-03';
+  const clock = { async read() { return { instant: new Date('2026-05-10T12:00:00.000Z') }; } };
+  const admin = { decoded: { uid: `${prefix}-admin` }, userDoc: { id: `${prefix}-admin`, unitIds: [] }, profileId: null,
+    permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, clock,
+    readRoster: async () => [inside, outside].map((uid) => ({ uid, name: uid, rosterReason: 'registered' })) };
+  await Promise.all([
+    hrDbAdmin.collection('ptrp_automaticAbsences').doc(`${prefix}-old`).set({ id: `${prefix}-old`, workspaceId, employeeUid: outside, employeeName: 'Fora', workDate: '2026-03-05',
+      status: 'active', scheduleSyncStatus: 'review_required', createdAt: '2026-03-06T12:00:00.000Z' }),
+    hrDbAdmin.collection('ptrp_adjustmentRequests').doc(`${prefix}-request`).set({ id: `${prefix}-request`, workspaceId, employeeUid: outside, employeeName: 'Fora', workDate: '2026-03-06',
+      status: 'in_review', kind: 'include', target: null, inclusion: { markedAt: '2026-03-06T08:00:00-0300', executionUnitId: 'u' }, acts: [], reason: 'Pedido de quem está fora.', createdAt: '2026-03-07T12:00:00.000Z' }),
+    hrDbAdmin.collection('ptrp_markingClassificationRequests').doc(`${prefix}-classification`).set({ workspaceId, employeeId: outside, status: 'in_review', workDate: '2026-03-06' }),
+  ]);
+  delete process.env.DP_TIME_PARTICIPANTS;
+  const everyone = await readCompetenceClosure(admin, competence, deps);
+  assert.deepEqual(everyone.people.map((person) => person.uid).sort(), [inside, outside].sort());
+  await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), { code: 'PTRP_AUTOMATIC_ABSENCE_SCHEDULE_PENDING' });
+  process.env.DP_TIME_PARTICIPANTS = 'someone-else@2026-04-01';
+  await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), { code: 'PTRP_CLOSURE_NO_PARTICIPANTS' });
+  process.env.DP_TIME_PARTICIPANTS = `${inside}@2026-03-01`;
+  const team = await readCompetenceClosure(admin, competence, deps);
+  assert.deepEqual([team.people.map((person) => person.uid), team.pending], [[inside], { adjustments: 0, absences: 0, shiftSwaps: 0 }]);
+  const record = await closeCompetence(admin, { competence, expectedVersion: 0 }, deps);
+  assert.equal(record.peopleCount, 1);
+  assert.deepEqual(record.participation, { rule: `${inside}@2026-03-01`, excludedCount: 1 }, 'a versão registra a restrição da equipe');
+  assert.equal((await hrDbAdmin.collection('ptrp_automaticAbsences').doc(`${prefix}-old`).get()).get('scheduleSyncStatus'), 'review_required');
+});
