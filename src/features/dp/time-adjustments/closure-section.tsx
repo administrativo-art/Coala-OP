@@ -38,7 +38,7 @@ type ClosingSummary = {
   /** Versão do fechamento a que o acompanhamento se refere. */
   closure?: { status: string; version: number } | null;
   counts: { total: number; closed: number; pending: number; overdue: number };
-  people: Array<{ uid: string; name: string | null; phase?: ClosingPhase; status: "closed" | "pending"; packageStatus: string; sentAt: string | null; closedAt: string | null; overdue: boolean }>;
+  people: Array<{ uid: string; name: string | null; phase?: ClosingPhase; released?: boolean; status: "closed" | "pending"; packageStatus: string; sentAt: string | null; closedAt: string | null; overdue: boolean }>;
   overdue: Array<{ uid: string; name: string | null; status: string; sentAt: string | null }>;
   finalization: { at: string; by: string; people?: number; signed?: number } | null;
 };
@@ -274,7 +274,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     if (!members.length) return [];
     // Mês fechado: a lista segue a etapa de cada pessoa. Sem resposta do acompanhamento, continua por organização.
     if (stagedSummary) {
-      return groupByClosingStage(members, (member) => individualByUid.get(member.key)?.phase).map((group) => ({
+      return groupByClosingStage(members, (member) => individualByUid.get(member.key)?.phase, (member) => individualByUid.get(member.key)?.released).map((group) => ({
         organization: group.stage.title,
         people: group.people.map((member) => {
           const phase = individualByUid.get(member.key)?.phase;
@@ -459,7 +459,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
                 <h2 className="text-xl font-black text-ds-ink">{person.name ?? nameOf(person.uid)}</h2>
                 {pending ? <StatusPill variant="warn">{pending} pendente{pending > 1 ? "s" : ""}</StatusPill> : null}
                 {stagedSummary && individualByUid.get(person.uid)?.phase ? <StatusPill variant={individualByUid.get(person.uid)!.phase === "signed" ? "ok" : "neutral"}>
-                  {[closingStageStep(individualByUid.get(person.uid)!.phase!, Boolean(stagedSummary.finalization)), CLOSING_PHASES[individualByUid.get(person.uid)!.phase!]].filter(Boolean).join(" · ")}</StatusPill> : null}
+                  {[closingStageStep(individualByUid.get(person.uid)!.phase!, Boolean(stagedSummary.finalization), individualByUid.get(person.uid)!.released), CLOSING_PHASES[individualByUid.get(person.uid)!.phase!]].filter(Boolean).join(" · ")}</StatusPill> : null}
               </span>
               <span className="block text-sm text-ds-ink-muted">{[people.find((item) => item.id === person.uid)?.jobRoleName, activeOrg].filter(Boolean).join(" · ")}</span>
             </div>
