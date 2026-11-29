@@ -5,7 +5,8 @@ import { FieldPath, type Firestore, type Transaction } from 'firebase-admin/fire
 
 import { readRepPMonthOfPerson } from '@/features/dp/rep-p/own-month.server';
 import { policyTargetOf } from '@/features/dp/time-config/policy-tolerance.server';
-import { activeOvertimePolicy, nightShiftEnabled, overtimeDecisionEnabled } from '@/features/dp/time-config/rollout.server';
+import { activeOvertimePolicy, nightShiftEnabled, overtimeDecisionEnabled, timeParticipation } from '@/features/dp/time-config/rollout.server';
+import { participatesOn } from '@/features/dp/time-config/participation';
 import { readRepPMarkingsForMirror, readRepPPilotMarkingsForBank } from '@/features/dp/rep-p/service.server';
 import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workflow-types';
 import { competenceRange, OPEN_ABSENCE_STATUSES, sha256, type ClosureAdjustment, type ClosurePerson } from '@/features/dp/time-adjustments/closure-core';
@@ -143,7 +144,8 @@ async function liveDeclaration(deps: Dependencies, workspaceId: string, competen
   const approvedAdjustmentDays = new Set(adjustmentItems.filter(adjustmentRestoresAutomaticAbsence).map((item) => item.workDate));
   const approvedAbsences = absenceItems.filter((item) => item.status === 'approved');
   const effectiveAutomaticAbsences = automaticAbsences.docs.map((doc) => doc.data() as AutomaticAbsenceRecord)
-    .filter((item) => item.status === 'active' && !automaticAbsenceSuperseded(item.workDate, approvedAdjustmentDays, approvedAbsences));
+    .filter((item) => item.status === 'active' && participatesOn(timeParticipation(), uid, item.workDate)
+      && !automaticAbsenceSuperseded(item.workDate, approvedAdjustmentDays, approvedAbsences));
   return {
     uid, name: null,
     adjustments: adjustmentItems.filter((item) => item.status === 'approved').map((item) => ({
