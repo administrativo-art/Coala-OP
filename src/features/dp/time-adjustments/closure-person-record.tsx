@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import type { ClosurePerson } from "./closure-core";
 import { queueTag } from "./closure-day-view";
 import { ClosureFocusMode } from "./closure-focus-mode";
+import { dayCheckState, MonthCheckedControl, useClosureMarks } from "./closure-marks-cards";
 import { competenceLabel } from "./closure-year-overview";
 import {
   applyAutomaticAbsences, automaticAbsenceDates, closureDayRow, closureRecordHours, closureRecordIndicators, closureTrailProblemDays,
@@ -109,6 +110,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   const [bankUnavailable, setBankUnavailable] = useState(false);
   const [filter, setFilter] = useState<DayFilter>("all");
   const [focus, setFocus] = useState<{ open: boolean; date: string | null }>({ open: false, date: null });
+  const marks = useClosureMarks(firebaseUser, competence, person.uid, dataKey);
 
   useEffect(() => {
     if (!firebaseUser) return;
@@ -202,6 +204,13 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
     to_review: (row) => reviewDates.has(row.day.date), warnings: (row) => row.kind === "warning" || row.kind === "overnight",
   };
   const visible = rows.filter(matches[filter]);
+  const checkOf = (date: string) => {
+    const row = rows.find((item) => item.day.date === date);
+    return date < today ? dayCheckState(marks.view, date, row ? { kind: row.kind, incidents: row.day.incidents } : null) : null;
+  };
+  const checks = rows.flatMap((row) => { const state = checkOf(row.day.date); return state ? [state] : []; });
+  const checkedWarnings = checks.filter((item) => item.kind === "warning" && item.checked).length;
+  const abonos = checks.filter((item) => item.kind === "absence" && item.abono).length;
   const queue = rows.filter((row) => row.needsTreatment && row.kind !== "future" && row.kind !== "today").map((row) => row.day.date);
   const extraFilters = ([["warnings", "Com aviso"], ["marks", "Com batida"], ["absence", "Com ausência ou falta"], ["adjustment", "Ajuste em análise"]] as const)
     .map(([value, label]) => ({ value, label, count: rows.filter(matches[value]).length })).filter((item) => item.count);
@@ -216,9 +225,9 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   const cards: Array<{ value: number; label: string; hint: string; tone: string; filter: DayFilter | null }> = [
     { value: indicators.clearDays, label: "Dias sem ocorrência", hint: `de ${indicators.scheduledDays} escalados ${until}`, tone: "text-ds-ok", filter: "clear" },
     { value: indicators.alertDays, label: "Dias com alerta grave", hint: alerts === null ? "a conferir" : `${indicators.blockingDays} ${indicators.blockingDays === 1 ? "trava" : "travam"} o fechamento`, tone: "text-ds-danger", filter: "to_treat" },
-    { value: indicators.automaticAbsences, label: "Faltas automáticas", hint: "lançadas pelo sistema", tone: "text-ds-ink", filter: null },
+    { value: indicators.automaticAbsences, label: "Faltas automáticas", hint: abonos ? `${abonos} ${abonos === 1 ? "abonada" : "abonadas"}` : "lançadas pelo sistema", tone: "text-ds-ink", filter: null },
     { value: indicators.openRequests, label: "Pedidos sem decisão", hint: "travam o fechamento", tone: "text-ds-warn", filter: "to_treat" },
-    { value: indicators.warningDays, label: "Dias com aviso", hint: "para conferir", tone: "text-ds-caution", filter: "warnings" },
+    { value: indicators.warningDays, label: "Dias com aviso", hint: checkedWarnings ? `${checkedWarnings} ${checkedWarnings === 1 ? "conferido" : "conferidos"}` : "para conferir", tone: "text-ds-caution", filter: "warnings" },
     { value: indicators.approvedAbsences, label: "Ausências aprovadas", hint: "no mês", tone: "text-ds-info", filter: null },
   ];
   const signed = (minutes: number | null) => minutes === null ? "—" : durationLabel(minutes, true);
@@ -247,7 +256,8 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
         <Collapsible title="Mês em um olhar" summary={<>
           <StatusPill variant="ok">{indicators.clearDays} ok</StatusPill>
           {indicators.alertDays ? <StatusPill variant="danger">{indicators.alertDays} {indicators.alertDays === 1 ? "alerta" : "alertas"}</StatusPill> : null}
-          {indicators.automaticAbsences ? <StatusPill variant="neutral">{indicators.automaticAbsences} {indicators.automaticAbsences === 1 ? "falta" : "faltas"}</StatusPill> : null}
+          {indicators.automaticAbsences - abonos > 0 ? <StatusPill variant="neutral">{indicators.automaticAbsences - abonos} {indicators.automaticAbsences - abonos === 1 ? "falta" : "faltas"}</StatusPill> : null}
+          {abonos ? <StatusPill variant="ok">{abonos} {abonos === 1 ? "abonada" : "abonadas"}</StatusPill> : null}
         </>}>
           <p className="mb-2 text-xs text-ds-ink-muted">Clique num dia para abrir.</p>
           <div className="grid grid-cols-7 gap-1">
@@ -310,7 +320,10 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
             <tbody>
               {visible.map((row, index) => {
                 const { day } = row;
-                const situation = situationOf(row);
+                const check = checkOf(day.date);
+                const base = situationOf(row);
+                const situation = check?.kind === "absence" && check.abono ? { ...base, label: "Falta abonada", tone: "ok" as const }
+                  : check?.kind === "warning" && check.checked ? { ...base, label: `${base.label} · conferido` } : base;
                 const work = day.shift?.type === "work" ? day.shift : null;
                 const action = row.kind === "future" || row.kind === "today" ? null : ROW_ACTION[row.kind] ?? null;
                 const odd = day.markings.length % 2 === 1;
@@ -354,6 +367,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
           </Button>
         </div>
         <DayCorrectionBatch key={person.uid + competence} firebaseUser={firebaseUser} employeeUid={person.uid} dates={returnable} onChanged={returned} />
+        {marks.view ? <MonthCheckedControl view={marks.view} act={marks.act} ended={competence < today.slice(0, 7)} /> : null}
       </section>
 
       <ClosureFocusMode open={focus.open} onOpenChange={focusChanged} startDate={focus.date} queueDates={queue}
@@ -368,6 +382,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
         days={days} today={today} adjustments={adjustments} unitNames={unitNames} employeeName={name} employeeUid={person.uid} firebaseUser={firebaseUser}
         bank={bank ? { policyName: bank.policy?.name ?? null, lines: bank.statement?.lines ?? [] } : null}
         overtime={overtime} onOvertimeSaved={overtimeSaved}
+        checks={{ of: checkOf, act: marks.act, onAbonoChanged: changedInDay }}
         release={{ competence, of: (date) => {
           const item = alerts?.find((alert) => alert.date === date)?.release;
           // Pela impressão: um alerta novo no mesmo dia volta a pedir liberação.
