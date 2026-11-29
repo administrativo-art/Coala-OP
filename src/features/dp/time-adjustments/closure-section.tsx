@@ -248,7 +248,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const flagsOf = (uid: string): ClosurePersonFlags => {
     const record = recordOf(uid);
     return { requests: record ? pendingOfPerson(record) : 0, alerts: alertsOf(uid)?.filter((item) => !item.released).length ?? null,
-      automaticAbsences: record?.absences.filter((item) => item.automatic).length ?? 0 };
+      automaticAbsences: record?.absences.filter((item) => item.automatic && item.effect !== "excused_absence").length ?? 0 };
   };
   const openPerson = (uid: string) => setSelected(recordOf(uid) ?? emptyPerson(uid, orgTeam.find((item) => item.id === uid)?.username ?? null));
   const orgPeople = (data?.people ?? []).filter((person) => organizationOf(person.uid) === activeOrg);

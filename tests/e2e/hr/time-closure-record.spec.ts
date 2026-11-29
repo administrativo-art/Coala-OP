@@ -27,6 +27,15 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   const alertCalls: string[] = [];
   const overtimeSaved: Array<Record<string, unknown>> = [];
   const released: Array<Record<string, unknown>> = [];
+  const marked: Array<Record<string, unknown>> = [];
+  const marksView = (uid: string) => {
+    const stamp = { by: E2E_USER.uid, at: `${date(8)}T12:00:00.000Z` };
+    const mine = marked.filter((item) => item.employeeUid === uid);
+    const abono = [...mine].reverse().find((item) => item.action === 'markAbono');
+    return { competence: openMonth, closed: false, revision: mine.length, canMark: true, canAbonar: true,
+      monthChecked: mine.some((item) => item.action === 'markMonth') ? stamp : null, warnings: {},
+      abonos: abono?.checked ? { [String(abono.date)]: { ...stamp, reason: abono.reason } } : {} };
+  };
   const overtimeOption = { destination: 'payroll', categoryId: 'he1', name: 'HE1', ratePercent: 50 };
   // Respostas simuladas do servidor: o cálculo e as recusas são cobertos no teste de integração do fechamento.
   const overtimeView = (uid: string) => ({ enabled: true, competence: openMonth, closed: false, closureVersion: 0, canDecide: true, revision: overtimeSaved.length,
@@ -65,6 +74,11 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
         released.push(route.request().postDataJSON());
         return json({ by: E2E_USER.uid, at: `${date(8)}T12:00:00.000Z`, reason: 'ok' });
       }
+      if (route.request().method() === 'POST' && String(route.request().postDataJSON()?.action).startsWith('mark')) {
+        marked.push(route.request().postDataJSON());
+        return json({ revision: marked.length });
+      }
+      if (url.searchParams.get('marksOf')) return json(marksView(url.searchParams.get('marksOf')!));
       if (url.searchParams.get('overtimeOf')) return json(overtimeView(url.searchParams.get('overtimeOf')!));
       if (url.searchParams.get('alerts')) {
         alertCalls.push(competence);
@@ -149,6 +163,23 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
   expect(alertCalls.length).toBe(before);
+
+  // Falta automática: abonar exige motivo, envia a revisão lida e a linha passa a "Falta abonada".
+  await page.getByRole('button', { name: new RegExp(`^Ver falta 06/${openMonth.slice(5, 7)}`) }).click();
+  const absenceDialog = page.getByRole('dialog');
+  await absenceDialog.getByRole('button', { name: 'Não descontar (abonar)' }).click();
+  await expect(absenceDialog.getByRole('button', { name: 'Abonar este dia' })).toBeDisabled();
+  await absenceDialog.getByRole('textbox', { name: 'Motivo do abono' }).fill('Falha do equipamento comprovada.');
+  await absenceDialog.getByRole('button', { name: 'Abonar este dia' }).click();
+  await expect(absenceDialog.getByText(/Falta abonada em .* não desconta/)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('falta-abonada.png') });
+  await absenceDialog.getByRole('button', { name: 'Fechar' }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Falta abonada' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Marcar mês como conferido' }).click();
+  await expect(page.getByText(/^Mês conferido em /)).toBeVisible();
+  expect(marked).toHaveLength(2);
+  expect(marked[0]).toMatchObject({ action: 'markAbono', employeeUid: 'closure-bia-e2e', date: date(6), checked: true, expectedRevision: 0, reason: 'Falha do equipamento comprovada.' });
+  expect(marked[1]).toMatchObject({ action: 'markMonth', competence: openMonth, checked: true, expectedRevision: 1 });
 
   // Hora extra do dia: a escolha é enviada com o tempo e a revisão lidos, sem reler os alertas da equipe.
   const overtimeList = page.getByRole('region', { name: 'Hora extra por dia' });
