@@ -434,3 +434,11 @@ Cada faixa com destino na folha pode ser marcada com `mandatoryPayroll` no edito
 - Um pedido de ausência ou ajuste aprovado depois continua substituindo a falta automática; o abono fica sem efeito.
 - Limites conhecidos: o Coala Go continua mostrando "Falta registrada" no dia abonado (o texto não afirma desconto). O abono é ligado à data: se um pedido aprovado substituir a falta automática e depois deixar de valer, a falta volta já abonada, até o DP desfazer.
 - Custo: uma consulta a mais por leitura da declaração (no máximo um documento por pessoa do mês), uma leitura por apuração ao vivo de pessoa, uma por pessoa no fechamento e duas por abertura da ficha.
+
+## Liberar ao contador e retorno no fechamento (29/11/2026)
+
+Com o mês fechado, o cartão do pacote tem **Liberar ao contador**: lista os acessos do mês que valem agora (`GET /api/dp/service-providers`; profissional e escritório ativos, acesso não revogado nem vencido) e abre a mesma prévia e liberação de Prestadores de serviço (`/api/dp/service-providers/closures`), com a pessoa fixa. Permissões e conferências do servidor são as mesmas; criar ou revogar acesso continua em Prestadores. Liberação é por pessoa; em lote não existe. O cartão some com o pacote em envio, enviado ou assinado. Cada abertura faz as leituras da tela de Prestadores (até 101 escritórios, 501 profissionais, 1001 acessos e 201 unidades) e, ao preparar, a lista de candidatos do acesso.
+
+`GET /api/dp/time-recording/closing-progress` informa `released` por pessoa (há entrega na versão fechada, qualquer acesso) a quem pode conferir o retorno. É uma consulta a `providerClosureReleases` por workspace, competência e versão fechada, só com o titular, limitada a 2000; acima disso o campo é omitido e a lista volta a juntar "Contador e retorno". `released` não afirma que o contador abriu nem que a entrega continua utilizável após mudança de vínculo.
+
+A conferência do retorno mostra uma tabela (Item, Enviado ao contador, No contracheque, Resultado). A digitação, a comparação e o registro não mudaram; o valor enviado só aparece depois de comparar. Rubrica com zero no contracheque aparece como "Zero ou não consta", porque a comparação guarda a ausência declarada como zero.
