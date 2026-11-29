@@ -30,6 +30,8 @@ import {
 } from './core';
 import { applyOvertimeDecision, type OvertimeDecisions } from './overtime-decision';
 import { readOvertimeDecisionDays } from './overtime-decision-store.server';
+import { applyAbono } from '@/features/dp/time-adjustments/closure-marks';
+import { readAbonos } from '@/features/dp/time-adjustments/closure-marks-store.server';
 import { payrollReviewReason, type PayrollPersonStatus, type PayrollReadiness } from './payroll-readiness';
 import { cycleOf } from './cycle';
 import type { TimeBankActionInput } from './schemas';
@@ -133,6 +135,7 @@ export async function pendingRequestDates(hrDb: Firestore, workspaceId: string, 
 /** Apuração da pessoa no mês fechado, a partir da escala, da versão da jornada, das batidas tratadas e da declaração congelada. */
 async function liveDeclaration(deps: Dependencies, workspaceId: string, competence: string, uid: string): Promise<ClosurePerson> {
   const { start, end } = competenceRange(competence);
+  const abonos = await readAbonos(deps.hrDb, workspaceId, competence, uid);
   const [adjustments, absences, automaticAbsences] = await Promise.all([
     ...monthRequests(deps.hrDb, workspaceId, uid, start, end),
     deps.hrDb.collection(AUTOMATIC_ABSENCES).where('workspaceId', '==', workspaceId).where('employeeUid', '==', uid)
@@ -167,7 +170,7 @@ async function liveDeclaration(deps: Dependencies, workspaceId: string, competen
       })), ...effectiveAutomaticAbsences.map((item) => ({ id: item.id, typeName: 'Falta injustificada automática',
         startDate: item.workDate, endDate: item.workDate, startTime: null, endTime: null, quantity: 1, unit: 'day' as const,
         status: 'approved', approval: 'automatic_timeout' as const, decidedBy: null, decidedAt: item.createdAt,
-        attachmentCount: 0, effect: 'unexcused_absence' as const, automatic: true }))],
+        attachmentCount: 0, effect: 'unexcused_absence' as const, automatic: true })).map((item) => applyAbono(item, abonos))],
     shiftSwaps: [],
   };
 }

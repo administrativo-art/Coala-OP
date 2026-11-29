@@ -28,6 +28,8 @@ import { belongsToTimeClosureRoster } from '@/lib/hr/employment-relationship';
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
 import { overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
 import { participatesInCompetence, participatesOn } from '../time-config/participation';
+import { applyAbono, type ClosureMarksDocument } from './closure-marks';
+import { closureMarksRef, monthMarksQuery } from './closure-marks-store.server';
 import { checkPersonAlerts, readPersonAlertSources, type AlertSources } from './closure-alert-check.server';
 import type { ClosureAlertDecision, ReviewableAlert } from './closure-alerts';
 import { canAccessUnit } from '@/lib/unit-access';
@@ -202,12 +204,14 @@ function monthQueries(hrDb: Firestore, workspaceId: string, competence: string) 
       .orderBy('startDate', 'desc').limit(ITEM_LIMIT + 1),
     automaticAbsences: hrDb.collection(AUTOMATIC_ABSENCES).where('workspaceId', '==', workspaceId)
       .where('workDate', '>=', start).where('workDate', '<=', end).orderBy('workDate').limit(ITEM_LIMIT + 1),
+    marks: monthMarksQuery(hrDb, workspaceId, competence, ITEM_LIMIT + 1),
   };
 }
 async function readDeclaration(get: (query: Query<DocumentData>) => Promise<{ docs: Array<{ data(): DocumentData }>; size: number }>, hrDb: Firestore, workspaceId: string, competence: string) {
   const queries = monthQueries(hrDb, workspaceId, competence);
-  const [adjustments, absences, automaticAbsences] = await Promise.all([get(queries.adjustments), get(queries.absences), get(queries.automaticAbsences)]);
-  const truncated = adjustments.size > ITEM_LIMIT || absences.size > ITEM_LIMIT || automaticAbsences.size > ITEM_LIMIT;
+  const [adjustments, absences, automaticAbsences, marks] = await Promise.all([get(queries.adjustments), get(queries.absences), get(queries.automaticAbsences), get(queries.marks)]);
+  const abonosByUid = new Map(marks.docs.map((doc) => doc.data() as unknown as ClosureMarksDocument).map((item) => [item.employeeUid, item.abonos]));
+  const truncated = adjustments.size > ITEM_LIMIT || absences.size > ITEM_LIMIT || automaticAbsences.size > ITEM_LIMIT || marks.size > ITEM_LIMIT;
   const adjustmentItems = adjustments.docs.slice(0, ITEM_LIMIT).map((doc) => adjustmentItem(doc.data() as AdjustmentRecord));
   const absenceItems = absences.docs.slice(0, ITEM_LIMIT).map((doc) => doc.data() as AbsenceRequestRecord)
     .filter((record) => record.status !== 'draft' && overlapsCompetence(record, competence)).map(absenceItem);
@@ -218,7 +222,7 @@ async function readDeclaration(get: (query: Query<DocumentData>) => Promise<{ do
     .filter((record) => !automaticAbsenceSuperseded(record.workDate,
       new Set([...approvedAdjustmentDays].filter((key) => key.startsWith(`${record.employeeUid}|`)).map((key) => key.slice(record.employeeUid.length + 1))),
       approvedAbsences.filter((item) => item.beneficiaryUid === record.employeeUid)))
-    .map(automaticAbsenceItem);
+    .map(automaticAbsenceItem).map((item) => applyAbono(item, abonosByUid.get(item.beneficiaryUid)));
   const people = buildDeclaration(adjustmentItems, [...absenceItems, ...automaticItems]);
   const participation = timeParticipation();
   const pendingAutomaticSchedule = automaticAbsences.docs.some((doc) =>
@@ -259,7 +263,8 @@ function counts(people: ClosurePerson[]) {
   };
 }
 
-const competenceRef = (db: Firestore, workspaceId: string, competence: string) => db.collection(CLOSURES).doc(closureKey(workspaceId, competence));
+export const competenceRecordRef = (db: Firestore, workspaceId: string, competence: string) => db.collection(CLOSURES).doc(closureKey(workspaceId, competence));
+const competenceRef = competenceRecordRef;
 const alertReviewRef = (db: Firestore, fingerprint: string) => db.collection('dp_timeClosureAlertReviews').doc(fingerprint);
 
 async function reviewDays(deps: Dependencies, actor: ServerUserContext, competence: string, version: number,
@@ -433,6 +438,9 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
     const reviewed = await reviewDays(deps, context, input.competence, input.expectedVersion, people, tx, sources);
     const blocked = reviewed.filter((item) => !item.decision);
     if (blocked.length) throw fail('PTRP_CLOSURE_CRITICAL_ALERT', `Há ${blocked.length} dia(s) com alerta grave sem justificativa. Confira os alertas antes de fechar.`, 'CONFLICT');
+    // Trava as conferências de cada pessoa, mesmo as que ainda não existem: um abono feito neste instante ou entra
+    // na leitura acima ou espera o fechamento e é recusado por mês fechado.
+    if (people.length) await tx.getAll(...people.map((person) => closureMarksRef(deps.hrDb, context.workspace_id, input.competence, person.uid)));
     // Escolhas da hora extra entram na versão e no carimbo; a apuração oficial usa só o que foi congelado aqui.
     const decisionDocs = overtimeDecisionEnabled() && people.length
       ? await tx.getAll(...people.map((person) => overtimeDecisionRef(deps.hrDb, context.workspace_id, input.competence, person.uid))) : [];
