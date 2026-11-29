@@ -15,7 +15,8 @@ export type ClosureDayKind = "future" | "today" | "request" | "automatic_absence
 export type ClosureDayTone = "ok" | "warn" | "danger" | "neutral" | "info";
 
 /** Alerta devolvido pelo servidor para a pessoa: trava enquanto não tiver decisão. */
-export type ServerDayAlert = { date: string; released: boolean };
+export type ServerDayRelease = { fingerprint: string; expectedVersion: number; canRelease: boolean };
+export type ServerDayAlert = { date: string; released: boolean; release?: ServerDayRelease };
 /** `null` = o servidor não informou (mês em andamento, falha ou alerta fora do escopo de quem consulta). */
 export type PersonServerAlerts = ServerDayAlert[] | null;
 
@@ -128,10 +129,13 @@ export function firstPersonToOpen(people: Array<{ uid: string; flags: ClosurePer
   return (people.find((item) => hasSomethingToTreat(item.flags)) ?? people[0])?.uid ?? null;
 }
 
-export type ServerAlertsResponse = { alerts: Array<{ employeeUid: string; date: string; decision: unknown }>; pendingOutsideScope: number };
+export type ServerAlertsResponse = { expectedVersion?: number; alerts: Array<{ employeeUid: string; date: string; decision: unknown; fingerprint?: string; canJustify?: boolean }>; pendingOutsideScope: number };
 
 /** Com alerta fora do escopo, não dá para saber de quem é: ninguém recebe contagem do servidor. */
 export function alertsByPerson(response: ServerAlertsResponse | null): ((uid: string) => PersonServerAlerts) {
   if (!response || response.pendingOutsideScope > 0) return () => null;
-  return (uid) => response.alerts.filter((item) => item.employeeUid === uid).map((item) => ({ date: item.date, released: Boolean(item.decision) }));
+  return (uid) => response.alerts.filter((item) => item.employeeUid === uid).map((item) => ({ date: item.date, released: Boolean(item.decision),
+    // Só o que ainda trava pode ser liberado, com a impressão e a versão que o servidor devolveu.
+    ...(!item.decision && item.fingerprint && response.expectedVersion !== undefined
+      ? { release: { fingerprint: item.fingerprint, expectedVersion: response.expectedVersion, canRelease: item.canJustify === true } } : {}) }));
 }

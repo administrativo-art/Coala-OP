@@ -92,6 +92,9 @@ test('alerta fora do escopo de quem consulta deixa todos sem contagem do servido
   assert.deepEqual(alertsByPerson({ alerts, pendingOutsideScope: 0 })('b'), []);
   assert.equal(alertsByPerson({ alerts, pendingOutsideScope: 1 })('a'), null);
   assert.equal(alertsByPerson(null)('a'), null);
+  const full = [{ employeeUid: 'a', date: '2026-10-07', decision: null, fingerprint: 'abc', canJustify: true }, { employeeUid: 'a', date: '2026-10-08', decision: { by: 'x' }, fingerprint: 'def', canJustify: false }];
+  assert.deepEqual(alertsByPerson({ expectedVersion: 2, alerts: full, pendingOutsideScope: 0 })('a'),
+    [{ date: '2026-10-07', released: false, release: { fingerprint: 'abc', expectedVersion: 2, canRelease: true } }, { date: '2026-10-08', released: true }]);
 });
 
 // Forma real dos dois dados: o dia do colaborador chega sem a falta (`absence: null`, alerta "missing"); a declaração traz a data.

@@ -100,6 +100,21 @@ const approvalOf = (item: RawDay, sourceMinutes: number, option: OvertimeOption,
   parts: [{ destination: option.destination, categoryId: option.categoryId, minutes: sourceMinutes }],
   reason: 'Aprovada na confirmação do banco e extras do mês.', decidedBy: by, decidedAt: at });
 
+const sameParts = (left: OvertimeDecision | null, right: OvertimeDecision) => Boolean(left) && sha256(left!.parts) === sha256(right.parts);
+
+/**
+ * A escolha a que se pode voltar: a mais recente diferente da atual e ainda válida, sem atravessar uma remoção.
+ * Depois de "Voltar à regra da política" não há o que reaplicar: a escolha removida saiu de propósito.
+ */
+function previousDecision(document: OvertimeDecisionDocument | undefined, date: string, item: RawDay, current: OvertimeDecision | null) {
+  if (!current) return null;
+  const history = document?.history ?? [];
+  const since = history.map((act) => act.action === 'revoked' && act.date === date).lastIndexOf(true) + 1;
+  const trail = history.slice(since).flatMap((act) => [...(act.decision ? [act.decision] : []), ...(act.approved ?? [])])
+    .filter((decision) => decision.date === date);
+  return trail.reverse().find((decision) => !sameParts(current, decision) && !decisionProblem(item.day, item.policy, decision)) ?? null;
+}
+
 /** O mesmo cálculo da prévia, só com batidas oficiais e antes de qualquer escolha. */
 async function rawMonth(deps: Dependencies, workspaceId: string, competence: string, employeeUid: string) {
   const days = new Map<string, RawDay>();
@@ -145,6 +160,7 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
     if ((!sourceMinutes && !decision) || !reachesDay(context, dayUnits(item, employee))) return [];
     const { options, suggestion } = overtimeOptions(item.day, item.policy);
     return [{ date, sourceMinutes, options, suggestion, decision,
+      previous: sourceMinutes ? previousDecision(document, date, item, decision) : null,
       outdated: decision && sourceMinutes ? decisionProblem(item.day, item.policy, decision) : null,
       blockedReason: sourceMinutes ? blockedReason(date, today, pending(date), pilot.has(date), options) : null }];
   });
@@ -164,6 +180,7 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   const confirmation = document?.confirmation ?? null;
   const review: MonthReview = {
     lines: lines.filter((item) => seen.has(item.date)),
+    nightMinutes: visible.reduce((total, item) => total + item.day.nightMinutes, 0), partialAccess: partial,
     // Acesso parcial: só a política dos dias visíveis; nada calculado sobre os outros (carimbo, confirmação, totais).
     policies: await reviewPolicies(deps, new Map([...raw].filter(([date]) => seen.has(date)))),
     fingerprint: partial ? '' : fingerprint,
