@@ -185,7 +185,8 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
     readRepPMarkingsForMirror(workspaceId, uid, start, end, { repDb: deps.repDb, mainDb: deps.mainDb, hrDb: deps.hrDb }),
     closure || options.officialOnly ? Promise.resolve({ markings: [], truncated: false })
       : readRepPPilotMarkingsForBank(workspaceId, uid, start, end, { repDb: deps.repDb }),
-    readRepPMonthOfPerson([uid, text(user.get('hrEmployeeId'))], competence, { db: deps.mainDb }, { holidays: true }),
+    readRepPMonthOfPerson([uid, text(user.get('hrEmployeeId'))], competence, { db: deps.mainDb, hrDb: deps.hrDb },
+      { holidays: true, contractShifts: { workspaceId, uid } }),
   ]);
   if (arp.truncated || pilot.truncated || month.truncated) throw fail('PTRP_BANK_MONTH_TRUNCATED', 'O mês tem batidas ou turnos demais para apurar com segurança. Fale com o desenvolvimento.', 'CONFLICT');
   // Ajustes aprovados da declaração: desconsideram originais e incluem batidas, como no espelho.
@@ -283,6 +284,10 @@ async function bankMonthFor(deps: Dependencies, workspaceId: string, competence:
       throw fail('PTRP_BANK_ALGORITHM_OUTDATED', 'A apuração foi feita por uma regra anterior. Reabra e feche novamente a competência.', 'CONFLICT');
     }
     return existing;
+  }
+  // Equipe restrita pela participação: apurar alguém de fora gravaria, na versão fechada, um mês sem os pedidos dele.
+  if (closure.participation && !(await frozenPeople(competenceRef(deps, workspaceId, competence).collection('versions').doc(String(closure.version))).doc(uid).get()).exists) {
+    throw fail('PTRP_BANK_OUTSIDE_CLOSURE_TEAM', 'Há pessoa com registro no período que não entrou na equipe deste fechamento (participação no ponto restrita). Confira antes de apurar ou gerar o AEJ.', 'CONFLICT');
   }
   const computed = await computeBankMonth(deps, workspaceId, competence, closure, uid);
   const record: BankMonthDocument = { schemaVersion: 1, algorithmVersion: TIME_BANK_ALGORITHM_VERSION, uid, competence, closureVersion: closure.version,
