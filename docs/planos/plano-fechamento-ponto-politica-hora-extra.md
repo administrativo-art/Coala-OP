@@ -249,3 +249,7 @@ Decisão de 27/11: **opção B** (resolve a pendência “faixa livre ou restrit
 ### 8.6 Fase 3: etapa 2 (28/11/2026)
 
 Autorizada em 28/11 (“pode finalizar as outras fases”). Revisão entregue no ar; “Confirmar banco e extras” foi preparado desligado e, no mesmo dia, ligado a pedido do programador (“pode ligar”), sem bloqueio de fechamento. Detalhes em `docs/engineering/flows/dp-time-recording.md`, seção “Etapa 2”. Ordem seguinte: fase 5 sobre o fechamento atual; fase 4 depende das decisões do programador sobre trava por organização, AEJ, quem muda de organização, pessoas sem unidade financeira, publicação de escala, confirmação ao fechar e reabertura por organização.
+
+### 8.7 Fase 5, parte de tela (28/11/2026)
+
+Entregue o agrupamento por etapa sobre o fechamento atual. O restante da tela I2 depende de mudança no servidor (liberação ao contador no fechamento) e da fase 4. O programador indicou que o fechamento por organização deve valer já para o fechamento de novembro (a confirmar o prazo).
