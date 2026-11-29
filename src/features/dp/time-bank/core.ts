@@ -23,12 +23,12 @@ import type { DPAbsenceType, DPOvertimeCategory, DPOvertimePolicy, DPPolicyToler
 
 import { absorbedEdgeMinutes, assessBreak } from '../time-config/policy-rules';
 
-// v5: minutos noturnos do turno que termina às 22h. v6: escolha da hora extra por dia.
-export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v6' as const;
-export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | typeof TIME_BANK_ALGORITHM_VERSION;
+// v5: minutos noturnos do turno das 22h. v6: escolha da hora extra por dia. v7: o turno retirado pela falta automática fica no cálculo.
+export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v7' as const;
+export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | typeof TIME_BANK_ALGORITHM_VERSION;
 /** Saved calculations remain immutable and readable after an implementation update. */
 export function isReadableTimeBankAlgorithmVersion(value: unknown): value is TimeBankAlgorithmVersion {
-  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === TIME_BANK_ALGORITHM_VERSION;
+  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === TIME_BANK_ALGORITHM_VERSION;
 }
 export const MARKING_TOLERANCE_LIMIT = 5;
 
