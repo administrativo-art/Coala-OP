@@ -5,7 +5,7 @@
  */
 import type { DPOvertimeCategory, DPOvertimePolicy } from '@/types';
 
-import { categoryFor, type BankDay, type BankLine, type BankLineReason, type BankPolicy } from './core';
+import { categoriesOfDay, categoryFor, type BankDay, type BankLine, type BankLineReason, type BankPolicy } from './core';
 
 export type OvertimeDestination = 'payroll' | 'time_bank';
 export type OvertimeOption = { destination: OvertimeDestination; categoryId: string; name: string; ratePercent: number; factor?: number };
@@ -73,22 +73,16 @@ function suggestedCategory(day: BankDay, policy: BankPolicy) {
 }
 
 function compatibleCategories(day: BankDay, policy: BankPolicy): DPOvertimeCategory[] {
-  const weekday = weekdayOf(day.date);
-  const matches = (category: DPOvertimeCategory) => {
-    if (day.holiday || day.sunday) return (day.holiday && category.trigger === 'holiday') || (day.sunday && category.trigger === 'sunday');
-    if (day.kind === 'rest_day') return category.trigger === 'rest_day';
-    if (day.kind === 'no_schedule') return category.trigger === 'unplanned_work' || category.trigger === 'rest_day';
-    return category.trigger === 'workday' || (category.trigger === 'specific_weekdays' && Boolean(category.weekdays?.includes(weekday)));
-  };
   const suggestion = suggestedCategory(day, policy);
-  const list = policy.categories.filter(matches);
+  const list = categoriesOfDay(policy.categories, { kind: day.kind, holiday: day.holiday, sunday: day.sunday, weekday: weekdayOf(day.date) });
   return suggestion && !list.some((item) => item.id === suggestion.id) ? [suggestion, ...list] : list;
 }
 
 export function overtimeOptions(day: BankDay, policy: BankPolicy | null): { options: OvertimeOption[]; suggestion: OvertimeOption | null } {
   if (!policy) return { options: [], suggestion: null };
   const compatible = compatibleCategories(day, policy);
-  const bankEnabled = policy.timeBank.enabled;
+  // Com pagamento obrigatório em alguma faixa do dia, nenhuma opção de banco é oferecida nem aceita.
+  const bankEnabled = policy.timeBank.enabled && !compatible.some((category) => category.mandatoryPayroll && category.destination === 'payroll');
   const options: OvertimeOption[] = compatible.flatMap((category): OvertimeOption[] => {
     if (category.destination === 'review') return [];
     if (category.destination === 'time_bank' && !bankEnabled) return [];

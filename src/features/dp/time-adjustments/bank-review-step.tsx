@@ -43,7 +43,7 @@ function PolicyDetails({ policy }: { policy: ReviewPolicy }) {
           <thead><tr className="border-b border-ds-divider">{["Faixa", "Quando vale", "Adicional", "Para onde vai", "Aprovação"].map((title) => <th key={title} scope="col" className={TH}>{title}</th>)}</tr></thead>
           <tbody>{policy.categories.map((category) => <tr key={category.id} className="border-b border-ds-divider last:border-0">
             <td className="px-3 py-2 font-bold text-ds-ink">{category.name}</td><td className="px-3 py-2 text-ds-ink-2">{TRIGGERS[category.trigger]}</td>
-            <td className="px-3 py-2 font-ds-mono">{category.ratePercent}%</td><td className="px-3 py-2">{DESTINATIONS[category.destination]}</td>
+            <td className="px-3 py-2 font-ds-mono">{category.ratePercent}%</td><td className="px-3 py-2">{DESTINATIONS[category.destination]}{category.mandatoryPayroll ? " · pagamento obrigatório" : ""}</td>
             <td className="px-3 py-2">{category.requiresApproval ? "Pede aprovação" : "Não pede"}</td>
           </tr>)}</tbody>
         </table>
