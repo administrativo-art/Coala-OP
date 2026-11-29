@@ -95,7 +95,11 @@ test('acompanhamento e conferência financeira preservam títulos e segregam sal
   const delivery=await releaseClosureToProvider(context,{...selection,requestId:randomUUID(),expectedSourceHash:preview.sourceHash,expectedEmploymentProofHash:preview.employmentProofHash},deps);
   const reconciliationDeps={mainDb:dbAdmin,hrDb:hrDbAdmin,now,randomId:randomUUID,readStorage:async()=>pdf,releaseDependencies:deps};
   const progressDeps={mainDb:dbAdmin,hrDb:hrDbAdmin,now};
-  assert.equal((await readClosingProgress(context,competence,progressDeps)).people[0].phase,'awaiting_review');
+  const delivered=(await readClosingProgress(context,competence,progressDeps)).people[0];
+  assert.equal(delivered.phase,'awaiting_review');
+  assert.equal(delivered.released,true,'a entrega desta versão aparece no acompanhamento');
+  const releaseRef=hrDbAdmin.collection('providerClosureReleases').doc(delivery.releaseId),originalRelease=(await releaseRef.get()).data();
+  await releaseRef.update({closureVersion:originalRelease.closureVersion+1});assert.equal((await readClosingProgress(context,competence,progressDeps)).people[0].released,false,'entrega de outra versão não conta');await releaseRef.set(originalRelease);
   const payslipRef=hrDbAdmin.collection('employeeDocuments').doc(documentId),originalPayslip=(await payslipRef.get()).data();
   await payslipRef.delete();assert.equal((await readClosingProgress(context,competence,progressDeps)).people[0].phase,'awaiting_payslip');await payslipRef.set(originalPayslip);
   const review=await submitPayslipReconciliation(context,{competence,employeeUid:uid,releaseId:delivery.releaseId,documentId,documentHash:pdfHash,lines:[{kind:'overtime',unit:'minutes',quantity:60,ratePercent:50}],absentKinds:['discount','expired_credit','bank_payroll'],acknowledgment:true,expectedVersion:0,requestId:randomUUID()},reconciliationDeps);
