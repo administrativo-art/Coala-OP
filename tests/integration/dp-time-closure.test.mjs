@@ -868,4 +868,9 @@ test('participação no ponto: o fechamento leva só quem participa, e faltas e 
   assert.equal(record.peopleCount, 1);
   assert.deepEqual(record.participation, { rule: `${inside}@2026-03-01`, excludedCount: 1 }, 'a versão registra a restrição da equipe');
   assert.equal((await hrDbAdmin.collection('ptrp_automaticAbsences').doc(`${prefix}-old`).get()).get('scheduleSyncStatus'), 'review_required');
+  // Com a equipe restrita, ninguém de fora ganha apuração na versão fechada (o AEJ para aqui em vez de sair sem os pedidos).
+  const bankDeps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, now: () => new Date('2026-05-10T12:00:00.000Z') };
+  await dbAdmin.collection('users').doc(outside).set({ isActive: true });
+  await assert.rejects(generateBankMonth(admin, { action: 'generate', competence, expectedVersion: 1, employeeUid: outside }, bankDeps), { code: 'PTRP_BANK_OUTSIDE_CLOSURE_TEAM' });
+  assert.equal((await hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_${competence}`).collection('versions').doc('1').collection('timeBank').doc(outside).get()).exists, false);
 });

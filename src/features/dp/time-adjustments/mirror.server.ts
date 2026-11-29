@@ -72,7 +72,8 @@ async function buildSnapshot(deps: Dependencies, workspaceId: string, competence
   const user = await deps.mainDb.collection('users').doc(uid).get();
   const [arp, month, reference] = await Promise.all([
     readRepPMarkingsForMirror(workspaceId, uid, start, end, { repDb: deps.repDb, mainDb: deps.mainDb, hrDb: deps.hrDb }),
-    readRepPMonthOfPerson([uid, text(user.get('hrEmployeeId'))], competence, { db: deps.mainDb }),
+    readRepPMonthOfPerson([uid, text(user.get('hrEmployeeId'))], competence, { db: deps.mainDb, hrDb: deps.hrDb },
+      { contractShifts: { workspaceId, uid } }),
     resolveEmploymentReferenceForSystem({ workspaceId, userId: uid, date: end, database: deps.mainDb }),
   ]);
   const actorIds = [...new Set((declaration?.adjustments ?? []).flatMap((item) => [item.requestedBy, item.decidedBy])
