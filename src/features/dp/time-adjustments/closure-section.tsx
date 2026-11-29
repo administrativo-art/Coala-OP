@@ -15,6 +15,7 @@ import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 import type { PayrollReadiness } from "../time-bank/payroll-readiness";
 import { PayrollFinancePanel } from "./payroll-finance-panel";
 import { CLOSING_PHASES, type ClosingPhase } from "./closing-progress";
+import { closingStageStep, groupByClosingStage } from "./closing-stages";
 import type { ClosurePerson } from "./closure-core";
 import { rosterReasons } from "./closure-roster";
 import { ClosureAlertsPanel } from "./closure-alerts-panel";
@@ -34,6 +35,8 @@ type ClosureView = {
 };
 type ClosingSummary = {
   canReadFinance?: boolean; canWriteFinance?: boolean;
+  /** Versão do fechamento a que o acompanhamento se refere. */
+  closure?: { status: string; version: number } | null;
   counts: { total: number; closed: number; pending: number; overdue: number };
   people: Array<{ uid: string; name: string | null; phase?: ClosingPhase; status: "closed" | "pending"; packageStatus: string; sentAt: string | null; closedAt: string | null; overdue: boolean }>;
   overdue: Array<{ uid: string; name: string | null; status: string; sentAt: string | null }>;
@@ -250,6 +253,8 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const openPerson = (uid: string) => setSelected(recordOf(uid) ?? emptyPerson(uid, orgTeam.find((item) => item.id === uid)?.username ?? null));
   const orgPeople = (data?.people ?? []).filter((person) => organizationOf(person.uid) === activeOrg);
   const orgPending = orgPeople.reduce((sum, person) => sum + pendingOfPerson(person), 0);
+  // Só agrupa com o acompanhamento da mesma versão do fechamento que está na tela.
+  const stagedSummary = data?.closure?.status === "closed" && summary?.closure?.version === data.closure.version ? summary : null;
   const sidebarGroups: ClosureSidebarGroup[] = (() => {
     if (!detailOpen) {
       return [{ organization: "", people: orgOptions.map(([name, count]) => ({
@@ -266,7 +271,18 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
         detail: record ? `${record.adjustments.length} ajustes · ${record.absences.length} ausências · ${record.shiftSwaps.length} trocas` : "Sem pedidos no mês",
         onClick: () => setSelected(record ?? emptyPerson(member.id, name)) };
     });
-    return members.length ? [{ organization: activeOrg ?? NO_ORGANIZATION, people: members }] : [];
+    if (!members.length) return [];
+    // Mês fechado: a lista segue a etapa de cada pessoa. Sem resposta do acompanhamento, continua por organização.
+    if (stagedSummary) {
+      return groupByClosingStage(members, (member) => individualByUid.get(member.key)?.phase).map((group) => ({
+        organization: group.stage.title,
+        people: group.people.map((member) => {
+          const phase = individualByUid.get(member.key)?.phase;
+          return { ...member, pending: phase === "signed" ? 0 : 1, meta: phase === "signed" ? "ok" : "", detail: phase ? CLOSING_PHASES[phase] : "Situação não informada" };
+        }),
+      }));
+    }
+    return [{ organization: activeOrg ?? NO_ORGANIZATION, people: members }];
   })();
   const sidebarTotal = sidebarGroups.reduce((sum, group) => sum + group.people.length, 0);
   const sidebarClear = sidebarGroups.reduce((sum, group) => sum + group.people.filter((person) => person.flags ? !hasSomethingToTreat(person.flags) : !person.pending).length, 0);
@@ -292,7 +308,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     <ClosureSidebar mode={detailOpen ? "people" : "organizations"} title={detailOpen ? activeOrg ?? "Fechamento" : "Fechamento · DP"} subtitle={detailOpen ? competenceLabel(competence) : "Organizações"}
       groups={sidebarGroups} query={sidebarQuery} onQueryChange={setSidebarQuery} showBack={detailOpen}
       onBack={() => { setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}
-      doneCount={sidebarClear} totalCount={sidebarTotal} doneLabel={!openCompetence ? "sem pendência" : alertsKnown ? "sem pedido nem alerta que trave" : "sem pedido"}
+      doneCount={sidebarClear} totalCount={sidebarTotal} doneLabel={stagedSummary ? "assinadas" : !openCompetence ? "sem pendência" : alertsKnown ? "sem pedido nem alerta que trave" : "sem pedido"}
       organizationSwitch={detailOpen && activeOrg ? { value: activeOrg, options: orgOptions.map(([name]) => name), onChange: (value) => { setOrgName(value); setSelected(null); } } : undefined} />
     <div className="min-w-0 flex-1 space-y-3">
       {!detailOpen ? <ClosureYearOverview firebaseUser={firebaseUser} people={people} organization={activeOrg} onOpen={(value) => { setOrgName(activeOrg); setCompetence(value); setDetailOpen(true); }} /> : null}
@@ -442,6 +458,8 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
               <span className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xl font-black text-ds-ink">{person.name ?? nameOf(person.uid)}</h2>
                 {pending ? <StatusPill variant="warn">{pending} pendente{pending > 1 ? "s" : ""}</StatusPill> : null}
+                {stagedSummary && individualByUid.get(person.uid)?.phase ? <StatusPill variant={individualByUid.get(person.uid)!.phase === "signed" ? "ok" : "neutral"}>
+                  {[closingStageStep(individualByUid.get(person.uid)!.phase!, Boolean(stagedSummary.finalization)), CLOSING_PHASES[individualByUid.get(person.uid)!.phase!]].filter(Boolean).join(" · ")}</StatusPill> : null}
               </span>
               <span className="block text-sm text-ds-ink-muted">{[people.find((item) => item.id === person.uid)?.jobRoleName, activeOrg].filter(Boolean).join(" · ")}</span>
             </div>
