@@ -120,7 +120,8 @@ export async function exportAej(context: ServerUserContext, input: AejExportInpu
   const users = persons.length ? await deps.mainDb.getAll(...persons.map((person) => deps.mainDb.collection('users').doc(person.uid))) : [];
   const employees: AejEmployee[] = await Promise.all(persons.map(async (person, index) => {
     const ids = [person.uid, typeof users[index]?.get('hrEmployeeId') === 'string' ? String(users[index].get('hrEmployeeId')) : null];
-    const months = await Promise.all(competences.map((competence) => readRepPMonthOfPerson(ids, competence, { db: deps.mainDb })));
+    const months = await Promise.all(competences.map((competence) => readRepPMonthOfPerson(ids, competence, { db: deps.mainDb, hrDb: deps.hrDb },
+      { contractShifts: { workspaceId: context.workspace_id, uid: person.uid } })));
     const { schedules: shifts, unresolved } = aejContractSchedules(months.flatMap((month) => month.shifts)
       .filter((shift) => shift.date >= input.startDate && shift.date <= input.endDate));
     const pendingContract = unresolved[0];

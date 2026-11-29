@@ -135,11 +135,44 @@ export async function readDisplacedShifts(hrDb: Firestore, workspaceId: string, 
   return { shifts, truncated: snapshot.size > MAX_DISPLACED_RECORDS };
 }
 
+type ShiftView = { get(field: string): unknown };
+const slotOf = (shift: ShiftView) => ['date', 'startTime', 'endTime', 'unitId'].map((field) => String(shift.get(field) ?? '')).join('|');
+
+/**
+ * Turnos contratados que a falta automática tirou da escala e não voltaram a ela. Sem eles o dia da falta fica sem
+ * jornada: o banco não desconta e o espelho e o AEJ perdem o horário. A escala atual prevalece: com qualquer turno ou
+ * folga no dia (republicação, troca, restauração pela metade), nada é recolocado, para não somar horários nem
+ * descontar em folga. Vale só para quem participa do ponto.
+ */
+async function displacedContractShifts(hrDb: Firestore, subject: { workspaceId: string; uid: string }, start: string, end: string, scheduled: ShiftView[]) {
+  const snapshot = await automaticAbsencesOfPerson(hrDb, subject.workspaceId, subject.uid, start, end).limit(MAX_DISPLACED_RECORDS + 1).get();
+  if (snapshot.size > MAX_DISPLACED_RECORDS) throw new AppError({ code: 'REP_P_DISPLACED_SHIFT_LIMIT', kind: 'DATA_INTEGRITY', safeMessage: 'Há faltas automáticas demais para conferir a escala contratada.' });
+  const participation = timeParticipation();
+  const scheduledDates = new Set(scheduled.map((shift) => String(shift.get('date'))));
+  const taken = new Set<string>();
+  const restored: ShiftView[] = [];
+  for (const doc of snapshot.docs) {
+    if (doc.get('status') !== 'active' || doc.get('scheduleSyncStatus') === 'restored'
+      || !participatesOn(participation, subject.uid, String(doc.get('workDate')))) continue;
+    for (const { shift } of (doc.get('displacedShifts') as Array<{ shift?: Record<string, unknown> }> | undefined) ?? []) {
+      if (!shift || typeof shift.date !== 'string' || shift.date < start || shift.date > end || shift.type !== 'work') continue;
+      const view = revisionShiftView(shift as OfficialShift);
+      // A cópia pode repetir o mesmo turno quando a rotina o encontrou de novo numa revisão posterior.
+      if (scheduledDates.has(shift.date) || taken.has(slotOf(view))) continue;
+      taken.add(slotOf(view));
+      restored.push(view);
+    }
+  }
+  return restored;
+}
+
 /**
  * Escala do mês de uma pessoa pelos identificadores dela (uid e cadastro do RH). Usada pela tela própria e pelo
  * espelho do fechamento, que confere a permissão antes de chamar.
  */
-export async function readRepPMonthOfPerson(ids: Array<string | null | undefined>, competence: string, injected: Partial<Dependencies> = {}, options: { holidays?: boolean; automaticAbsence?: { workspaceId: string; uid: string } } = {}): Promise<RepPOwnMonth> {
+export async function readRepPMonthOfPerson(ids: Array<string | null | undefined>, competence: string, injected: Partial<Dependencies> = {}, options: { holidays?: boolean; automaticAbsence?: { workspaceId: string; uid: string };
+  /** Banco, espelho e AEJ: recoloca o turno que a falta automática retirou. As telas do dia e os alertas não usam. */
+  contractShifts?: { workspaceId: string; uid: string } } = {}): Promise<RepPOwnMonth> {
   const { db, hrDb } = { ...defaults, ...injected };
   const [year, month] = competence.split('-').map(Number);
   const start = `${competence}-01`;
@@ -179,7 +212,9 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
   }
   const legacy = (shifts?.docs ?? []).filter((doc) => official.has(doc.ref.parent.parent?.id ?? '') && !pointerIds.has(doc.ref.parent.parent?.id ?? ''));
   const revision = revisionRows.flat().filter((shift) => pointerIds.has(shift.scheduleId));
-  const ownShifts = [...legacy, ...revision.map(revisionShiftView)];
+  const scheduled = [...legacy, ...revision.map(revisionShiftView)];
+  const ownShifts = options.contractShifts
+    ? [...scheduled, ...await displacedContractShifts(hrDb, options.contractShifts, start, end, scheduled)] : scheduled;
 
   const definitionIds = [...new Set(ownShifts.map((doc) => text(doc.get('shiftDefinitionId'))).filter((value): value is string => Boolean(value)))];
   const unitIds = [...new Set(ownShifts.map((doc) => text(doc.get('unitId'))).filter((value): value is string => Boolean(value)))];

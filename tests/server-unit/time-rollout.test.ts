@@ -70,11 +70,12 @@ test('deployed daily scheduler stays inert without release and does not read its
   assert.equal(effects, 0);
 }));
 
-test('stored v3 to v6 calculations are readable while unknown algorithms fail closed', () => {
+test('stored v3 to v7 calculations are readable while unknown algorithms fail closed', () => {
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v3'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v4'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v5'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v6'), true);
+  assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v7'), true);
   for (const value of ['time-bank-v2', 'time-bank-v999', null, undefined]) assert.equal(isReadableTimeBankAlgorithmVersion(value), false);
 });
 

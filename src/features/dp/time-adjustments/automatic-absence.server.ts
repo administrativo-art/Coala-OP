@@ -100,7 +100,9 @@ async function reconcilePublishedShifts(record: AutomaticAbsenceRecord, deps: De
     const scheduleRef = deps.mainDb.collection('dp_schedules').doc(item.scheduleId);
     await deps.mainDb.runTransaction(async (tx) => {
       const schedule = await tx.get(scheduleRef);
-      if (!schedule.exists || schedule.get('workspaceId') !== record.workspaceId) conflict();
+      // Escalas antigas não têm `workspaceId` (instalação de um só ambiente), como nos demais leitores de escala.
+      // O turno retirado continua no banco, no espelho e no AEJ pela cópia guardada na falta.
+      if (!schedule.exists || schedule.get('workspaceId') && schedule.get('workspaceId') !== record.workspaceId) conflict();
       if ((schedule.get('activeRevisionId') ?? null) !== item.revisionId) {
         if (!shouldRestore && shifts.some((candidate) => candidate.scheduleId === item.scheduleId
           && candidate.revisionId === (schedule.get('activeRevisionId') ?? null))) return;
