@@ -169,7 +169,11 @@ const overtimeCategoryFieldsSchema = z.object({
   destination: z.enum(['payroll', 'time_bank', 'review']),
   bankCreditFactor: z.number().positive().max(10).optional(),
   requiresApproval: z.boolean(),
+  mandatoryPayroll: z.boolean().optional(),
 }).strict().superRefine((value, context) => {
+  if (value.mandatoryPayroll && value.destination !== 'payroll') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['mandatoryPayroll'], message: 'Pagamento obrigatório só vale em faixa com destino na folha.' });
+  }
   if (value.trigger === 'specific_weekdays' && !value.weekdays?.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['weekdays'], message: 'Selecione ao menos um dia da semana.' });
   }

@@ -3913,6 +3913,8 @@ export type DPOvertimeCategory = {
   destination: 'payroll' | 'time_bank' | 'review';
   bankCreditFactor?: number;
   requiresApproval: boolean;
+  /** As horas desta faixa têm de ser pagas: o dia em que ela vale não vai para o banco. */
+  mandatoryPayroll?: boolean;
 };
 
 export type DPTimeBankCycle = {

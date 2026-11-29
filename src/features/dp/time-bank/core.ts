@@ -164,14 +164,38 @@ export function pairedMinutes(markings: string[]) {
   return total;
 }
 
-/** Faixa da política para o dia: feriado > domingo > folga/fora da escala > dias específicos > dias comuns. */
-export function categoryFor(categories: DPOvertimeCategory[], day: { kind: BankDay['kind']; holiday: boolean; sunday: boolean; weekday: number }) {
-  const by = (trigger: DPOvertimeCategory['trigger']) => categories.find((category) => category.trigger === trigger);
+type CategoryDay = { kind: BankDay['kind']; holiday: boolean; sunday: boolean; weekday: number };
+
+/** A faixa da situação do dia: feriado > domingo > folga/fora da escala > dias específicos > dias comuns. */
+function situationCategory(categories: DPOvertimeCategory[], day: CategoryDay) {
+  // Entre faixas da mesma situação, a de pagamento obrigatório vale antes, seja qual for a ordem da lista.
+  const ordered = [...categories].sort((left, right) => Number(Boolean(right.mandatoryPayroll)) - Number(Boolean(left.mandatoryPayroll)));
+  const by = (trigger: DPOvertimeCategory['trigger']) => ordered.find((category) => category.trigger === trigger);
   if (day.holiday && by('holiday')) return by('holiday')!;
   if (day.sunday && by('sunday')) return by('sunday')!;
   if (day.kind === 'rest_day') return by('rest_day') ?? null;
   if (day.kind === 'no_schedule') return by('unplanned_work') ?? by('rest_day') ?? null;
-  return categories.find((category) => category.trigger === 'specific_weekdays' && category.weekdays?.includes(day.weekday)) ?? by('workday') ?? null;
+  return ordered.find((category) => category.trigger === 'specific_weekdays' && category.weekdays?.includes(day.weekday)) ?? by('workday') ?? null;
+}
+
+/** Todas as faixas que servem ao tipo do dia. */
+export function categoriesOfDay(categories: DPOvertimeCategory[], day: CategoryDay) {
+  return categories.filter((category) => {
+    if (day.holiday || day.sunday) return (day.holiday && category.trigger === 'holiday') || (day.sunday && category.trigger === 'sunday');
+    if (day.kind === 'rest_day') return category.trigger === 'rest_day';
+    if (day.kind === 'no_schedule') return category.trigger === 'unplanned_work' || category.trigger === 'rest_day';
+    return category.trigger === 'workday' || (category.trigger === 'specific_weekdays' && Boolean(category.weekdays?.includes(day.weekday)));
+  });
+}
+
+/**
+ * Faixa que a política aplica sozinha. Com pagamento obrigatório em faixa do dia, o destino é a folha: a faixa da
+ * situação é mantida (com o percentual dela) quando já paga em folha; se manda ao banco ou à conferência, vale a marcada.
+ */
+export function categoryFor(categories: DPOvertimeCategory[], day: CategoryDay) {
+  const base = situationCategory(categories, day);
+  if (base?.destination === 'payroll') return base;
+  return categoriesOfDay(categories, day).find((category) => category.mandatoryPayroll && category.destination === 'payroll') ?? base;
 }
 
 function overtimeLines(minutes: number, category: DPOvertimeCategory | null, reason: BankLineReason, limit: number | undefined): BankLine[] {
