@@ -35,6 +35,12 @@ env:
     value: "true"
     availability:
       - RUNTIME
+  # Quem participa do ponto (conta de main.users@início). Para incluir todos, acrescente "*@AAAA-MM-DD" com data futura e
+  # publique antes dela, mantendo as contas atuais. NUNCA esvazie: as faltas antigas de quem estava fora voltariam a valer.
+  - variable: DP_TIME_PARTICIPANTS
+    value: "fvrLOh1JOIOtU5QhZQZydN3UBf22@2026-11-01"
+    availability:
+      - RUNTIME
   - variable: NODE_OPTIONS
     value: "--max-old-space-size=4096"
     availability:

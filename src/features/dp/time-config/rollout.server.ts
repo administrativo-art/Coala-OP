@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { DPOvertimePolicy } from '@/types';
+import { parseTimeParticipation } from './participation';
 import { AppError } from '@/lib/observability/app-error';
 
 /** Activation requires a separate, reviewed rollout; drafts do not enable it. */
@@ -31,6 +32,9 @@ export function overtimeDecisionEnabled() {
 export function bankReviewConfirmEnabled() {
   return overtimeDecisionEnabled() && process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED?.trim() === 'true';
 }
+
+/** Quem participa do ponto (teste ou implantação por etapas). */
+export const timeParticipation = () => parseTimeParticipation(process.env.DP_TIME_PARTICIPANTS);
 
 export function activeOvertimePolicy(policy: DPOvertimePolicy): DPOvertimePolicy {
   if (policyRulesEnabled()) return policy;
