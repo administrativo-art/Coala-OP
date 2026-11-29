@@ -195,6 +195,7 @@ function buildPayload(form: OvertimeForm) {
       destination: category.destination,
       ...(category.destination === 'time_bank' ? { bankCreditFactor } : {}),
       requiresApproval: category.requiresApproval,
+      ...(category.destination === 'payroll' && category.mandatoryPayroll ? { mandatoryPayroll: true } : {}),
     };
   });
   if (!form.timeBank.enabled && categories.some((category) => category.destination === 'time_bank')) throw new Error('Ative o banco de horas para usar uma faixa com esse destino.');
@@ -421,6 +422,7 @@ export function DPSettingsOvertime() {
                     {triggerLabels[category.trigger]}
                     {category.trigger === 'specific_weekdays' && category.weekdays?.length ? ` (${category.weekdays.map((day) => WEEKDAY_LABELS[day]).join(', ')})` : ''}
                     {' · '}{destinationLabels[category.destination]}
+                    {category.mandatoryPayroll ? ' · pagamento obrigatório' : ''}
                   </p>
                 </div>
               ))}
@@ -509,6 +511,7 @@ export function DPSettingsOvertime() {
                       <Field label="Destino" htmlFor={`overtime-category-destination-${index}`}><OvertimeSelect id={`overtime-category-destination-${index}`} value={category.destination} onChange={(event) => updateCategory(index, { destination: event.target.value as DPOvertimeCategory['destination'], bankCreditFactor: event.target.value === 'time_bank' ? (category.bankCreditFactor || '1') : '' })}>{Object.entries(destinationLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</OvertimeSelect></Field>
                       {category.destination === 'time_bank' ? <Field label="Fator de crédito" htmlFor={`overtime-category-factor-${index}`} hint="1,5 credita 1h30 para cada hora apurada."><Input id={`overtime-category-factor-${index}`} type="number" min={0.01} step="0.01" className={fieldInputClass} value={category.bankCreditFactor} onChange={(event) => updateCategory(index, { bankCreditFactor: event.target.value })} /></Field> : null}
                     </div>
+                    {category.destination === 'payroll' ? <label className="flex items-center justify-between gap-3 text-xs font-bold text-ds-ink-2"><span>Pagamento obrigatório: o dia desta faixa não vai para o banco</span><Switch aria-label={`Pagamento obrigatório na faixa ${index + 1}`} checked={Boolean(category.mandatoryPayroll)} onCheckedChange={(mandatoryPayroll) => updateCategory(index, { mandatoryPayroll })} /></label> : null}
                     <label className="flex items-center justify-between gap-3 text-xs font-bold text-ds-ink-2"><span>Exigir autorização antes do destino</span><Switch aria-label={`Exigir autorização na faixa ${index + 1}`} checked={category.requiresApproval} onCheckedChange={(requiresApproval) => updateCategory(index, { requiresApproval })} /></label>
                   </div>
                 ))}
