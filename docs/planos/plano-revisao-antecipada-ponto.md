@@ -1,6 +1,6 @@
 # Plano — Revisão antecipada das batidas (saneamento do ponto antes do fechamento)
 
-**Estado:** proposta de 25/11/2026. Serviço, rotina e telas web publicados com a chave `DP_TIME_REVIEW_ENABLED` desligada (26/11). Em 30/11 foram preparados o filtro de participação, o critério igual ao do fechamento e o push só em dia com turno (ver o guia `dp-time-recording.md`). O Coala Go (item 5 da seção 6) não foi programado.
+**Estado:** proposta de 25/11/2026. Serviço, rotina e telas web publicados com a chave `DP_TIME_REVIEW_ENABLED` desligada (26/11). Em 30/11 foram preparados o filtro de participação, o critério igual ao do fechamento e o push só em dia com turno (ver o guia `dp-time-recording.md`). O Coala Go (item 5 da seção 6) não foi programado. Ainda em 30/11 o responsável pelo produto mandou ligar a revisão, junto com as regras da política.
 **Área:** Ponto e DP. Toda mudança nesta área passa por revisão de Doc Brown antes do commit (AGENTS.md, "Revisão obrigatória das normas de ponto eletrônico").
 
 ## 1. Problema
@@ -47,7 +47,7 @@ Unidade: **pedido de revisão** por pessoa e dia, com ID determinístico (pessoa
 2. Criar "Saída antes do previsto" e "Entrada após o previsto" (leves; a saída antecipada é grave para quem está na política de cobertura).
 3. Jurídico (Doc Brown): a revisão/confirmação "Está correto" tem efeito fiscal ou apenas organizacional? Proposta: apenas organizacional, sem tocar batida, NSR, AFD ou espelho.
 
-**Pendência jurídica (Doc Brown, 25/11/2026):** aviso e push em dia de folga, férias ou afastamento podem ser lidos como tempo à disposição (art. 4º da CLT) ou sobreaviso (Súmula 428 do TST). Hoje os textos são informativos, sem imperativo nem prazo ("a revisão pode ser feita em horário de trabalho"), e o dia 1º não tem prazo nem bloqueio. Pergunta ao advogado: (a) manter como está, (b) só sino em dia sem turno, ou (c) enviar só no horário do turno. **Condição de rollout:** não ativar `timeReviewDailyJob` em produção antes da resposta. Recomendação do especialista: (b) ou (c).
+**Pendência jurídica (Doc Brown, 25/11/2026):** aviso e push em dia de folga, férias ou afastamento podem ser lidos como tempo à disposição (art. 4º da CLT) ou sobreaviso (Súmula 428 do TST). Hoje os textos são informativos, sem imperativo nem prazo ("a revisão pode ser feita em horário de trabalho"), e o dia 1º não tem prazo nem bloqueio. Pergunta ao advogado: (a) manter como está, (b) só sino em dia sem turno, ou (c) enviar só no horário do turno. Recomendação do especialista: (b) ou (c). **Decisão de 30/11/2026:** a condição anterior (não ativar `timeReviewDailyJob` antes da resposta) foi dispensada pelo responsável pelo produto, informado de que a pergunta segue sem resposta. Aplicada a opção (b): sino sempre e push só em dia com turno publicado. Participam apenas as contas de `DP_TIME_PARTICIPANTS`.
 
 ## 6. Ordem de execução
 

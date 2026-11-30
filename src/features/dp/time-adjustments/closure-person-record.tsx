@@ -195,7 +195,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   const first = name.split(" ")[0];
   const open = (date: string) => setFocus({ open: true, date });
   const returnable = rows.filter((row) => row.needsTreatment && row.kind === "alert" && !row.released).map((row) => row.day.date);
-  // Revisão antecipada: pedidos abertos do mês (a rotina fica desligada até a ativação).
+  // Revisão antecipada: pedidos abertos do mês (vazio com a chave DP_TIME_REVIEW_ENABLED desligada).
   const reviewDates = new Set((payload.reviewRequests ?? []).filter((item) => item.status === "open").map((item) => item.date));
   const adjustmentDates = new Set(adjustments.filter((item) => item.status === "in_review").map((item) => item.workDate));
   const matches: Record<DayFilter, (row: ClosureDayRow) => boolean> = {
