@@ -23,16 +23,18 @@
 import type { DPAbsenceType, DPOvertimeCategory, DPOvertimePolicy, DPPolicyTolerances } from '@/types';
 
 import { absorbedEdgeMinutes, assessBreak } from '../time-config/policy-rules';
+import { consideredMarkings, reducedNightMinutes, splitNight, type NightSplit } from './night-hour';
 import { walkBankLots, type BankOrigin } from './bank-lots';
 import { workSpanOf, type RestReview, type WorkSpan } from './rest';
 
 // v5: minutos noturnos do turno das 22h. v6: escolha da hora extra por dia. v7: o turno retirado pela falta automática fica no cálculo.
 // v8: guarda a primeira e a última batida do dia e apura o descanso de 11h entre jornadas.
-export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v8' as const;
-export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | typeof TIME_BANK_ALGORITHM_VERSION;
+// v9: hora noturna reduzida, quando a data de início está configurada.
+export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v9' as const;
+export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | 'time-bank-v8' | typeof TIME_BANK_ALGORITHM_VERSION;
 /** Saved calculations remain immutable and readable after an implementation update. */
 export function isReadableTimeBankAlgorithmVersion(value: unknown): value is TimeBankAlgorithmVersion {
-  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === TIME_BANK_ALGORITHM_VERSION;
+  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === 'time-bank-v8' || value === TIME_BANK_ALGORITHM_VERSION;
 }
 export const MARKING_TOLERANCE_LIMIT = 5;
 
@@ -59,7 +61,8 @@ export type BankShift = {
 export const COVERAGE_BREAK_MINUTES = 60;
 export type BankAbsence = { id: string; typeName: string; effect: DPAbsenceType['workdayEffect']; unit: 'day' | 'hour'; startDate: string; endDate: string; minutes: number | null };
 export type BankPolicy = Pick<DPOvertimePolicy, 'id' | 'version' | 'categories' | 'timeBank' | 'dailyOvertimeLimitMinutes' | 'weeklyOvertimeLimitMinutes' | 'tolerances' | 'intrajornada'>;
-export type BankDayInput = { date: string; shift: BankShift | null; markings: string[]; absences: BankAbsence[]; holiday: boolean; policy: BankPolicy | null };
+export type BankDayInput = { date: string; shift: BankShift | null; markings: string[]; absences: BankAbsence[]; holiday: boolean; policy: BankPolicy | null;
+  /** O dia já está na vigência da hora noturna reduzida. */ reducedNight?: boolean };
 
 export type BankLineNature = 'bank_credit' | 'bank_debit' | 'payroll_overtime' | 'payroll_discount' | 'payroll_indemnity' | 'review';
 export type BankLineReason = 'worked_less' | 'worked_more' | 'missing_day' | 'absence_debit' | 'absence_unexcused' | 'absence_review'
@@ -86,6 +89,10 @@ export type BankDay = {
   lines: BankLine[]; issues: BankIssue[];
   /** Batidas que abrem e fecham o dia (v8). Nulo ou ausente: dia sem batida, ou apuração anterior à v8. */
   workSpan?: WorkSpan | null;
+  /** Só com a hora noturna reduzida: minutos que a conversão acrescentou ao saldo e à extra. `workedMinutes` segue real. */
+  nightBonusMinutes?: number;
+  /** Só com a hora noturna reduzida: o noturno convertido, separado entre jornada e hora extra. */
+  nightSplit?: NightSplit;
   /** Intervalo previsto e pausas registradas: só informa o DP na hora de decidir. Opcional, sem mudar o cálculo:
    *  há apurações v8 sem ele. */
   breakInfo?: { plannedMinutes: number | null; pauses: number[] };
@@ -285,6 +292,11 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
       ...(input.policy.weeklyOvertimeLimitMinutes ? { weeklyOvertimeLimitMinutes: input.policy.weeklyOvertimeLimitMinutes } : {}) } : null, lines: [], issues: [] };
   const issue = (value: BankIssue) => { if (!day.issues.includes(value)) day.issues.push(value); };
   if (day.nightMinutes) issue('NIGHT_SHIFT');
+  // Converte antes de comparar com a jornada: o acréscimo entra no saldo, na extra, no banco e nos limites.
+  const nightBonus = input.reducedNight ? reducedNightMinutes(day.nightMinutes) - day.nightMinutes : 0;
+  if (input.reducedNight) { day.nightBonusMinutes = nightBonus; day.nightSplit = splitNight(markings, day.nightMinutes, 0); }
+  // Com tolerância aplicada, o noturno que conta é o das batidas como ela as considera (ajustado abaixo).
+  let countedNight = { markings, minutes: day.nightMinutes, bonus: nightBonus };
   const policy = input.policy;
   if (markings.length % 2) issue('ODD_MARKINGS');
   if (!policy) issue('NO_POLICY');
@@ -296,12 +308,14 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
   if (kind !== 'workday') {
     // Folga ou dia sem escala: só há o que lançar se houve trabalho; ausência em dia sem trabalho previsto não muda nada.
     if (!worked || day.issues.some((value) => ['ODD_MARKINGS', 'NO_POLICY'].includes(value))) return finish(day);
-    day.consideredMinutes = worked;
-    day.deltaMinutes = worked;
+    day.consideredMinutes = worked + nightBonus;
+    day.deltaMinutes = worked + nightBonus;
+    // Folga, feriado e fora da escala: todo o noturno é trabalho a mais.
+    if (input.reducedNight) day.nightSplit = splitNight(markings, day.nightMinutes, worked + nightBonus);
     const reason: BankLineReason = input.holiday ? 'holiday_work' : sunday ? 'sunday_work' : kind === 'rest_day' ? 'rest_day_work' : 'unplanned_work';
     // Dia sem turno na escala oficial (rascunho, férias, cobertura não lançada): o DP confere antes de qualquer lançamento.
-    if (kind === 'no_schedule') { day.lines = [{ nature: 'review', minutes: worked, reason }]; return finish(day); }
-    day.lines = overtimeLines(worked, categoryFor(policy!.categories, { kind, holiday: input.holiday, sunday, weekday: weekday(input.date) }), reason, undefined);
+    if (kind === 'no_schedule') { day.lines = [{ nature: 'review', minutes: worked + nightBonus, reason }]; return finish(day); }
+    day.lines = overtimeLines(worked + nightBonus, categoryFor(policy!.categories, { kind, holiday: input.holiday, sunday, weekday: weekday(input.date) }), reason, undefined);
     return finish(day);
   }
 
@@ -351,6 +365,14 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
     const absorbed = edgeTolerance(early, late, shift!.toleranceMinutes, policyTolerances);
     considered = worked - absorbed.minutes;
     day.toleranceApplied = absorbed.applied;
+    if (input.reducedNight && absorbed.applied) {
+      // Com as duas pontas absorvidas a soma é a das duas; senão, só o que faltou (negativo) foi absorvido.
+      const both = absorbed.minutes === early + late;
+      const adjusted = consideredMarkings(markings, { ...(both || early < 0 ? { early } : {}), ...(both || late < 0 ? { late } : {}) });
+      const minutes = pairedNightMinutes(adjusted);
+      countedNight = { markings: adjusted, minutes, bonus: reducedNightMinutes(minutes) - minutes };
+      day.nightBonusMinutes = countedNight.bonus;
+    }
   }
   // Ausência em horas: a justificada ou com crédito soma ao considerado; a com débito deixa a falta aparecer.
   // Ausência em horas: justificada ou crédito somam ao considerado; injustificada soma e vai à folha como desconto;
@@ -360,8 +382,10 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
     if (absence.effect === 'excused_absence' || absence.effect === 'worked_credit') { day.abonoMinutes += absence.minutes ?? 0; considered += absence.minutes ?? 0; }
     if (absence.effect === 'unexcused_absence' && absence.minutes) { considered += absence.minutes; discounts.push({ nature: 'payroll_discount', minutes: absence.minutes, reason: 'absence_unexcused' }); }
   }
+  if (input.reducedNight) considered += countedNight.bonus;
   day.consideredMinutes = considered;
   day.deltaMinutes = considered - reference;
+  if (input.reducedNight) day.nightSplit = splitNight(countedNight.markings, countedNight.minutes, day.deltaMinutes);
   if (day.deltaMinutes < 0) day.lines = [...discounts, { nature: 'bank_debit', minutes: -day.deltaMinutes, reason: 'worked_less' }];
   else day.lines = [...discounts, ...overtimeLines(day.deltaMinutes, categoryFor(policy!.categories, { kind, holiday: false, sunday, weekday: weekday(input.date) }), 'worked_more', policy!.dailyOvertimeLimitMinutes)];
   return finish(day);
@@ -436,6 +460,8 @@ export type BankStatementLine = { date: string; competence: string; closureVersi
 export type BankStatement = {
   cycle: { start: string; end: string; index: number } | null;
   openingMinutes: number; balanceMinutes: number; credit: number; debit: number; payroll: number; discount: number; review: number; nightMinutes: number;
+  /** Algum dia do período já foi apurado com a hora noturna reduzida. */
+  reducedNight?: boolean;
   lines: BankStatementLine[]; reviewDays: Array<{ date: string; issues: BankIssue[] }>;
   /** Dias em que o descanso de 11h ficou para o DP conferir (aviso que não bloqueia). */
   restReviews?: Array<{ date: string } & RestReview>;
@@ -569,6 +595,7 @@ export function buildStatement(input: {
   return {
     cycle: input.period, openingMinutes, balanceMinutes: balance, credit, debit, payroll: sum('payroll_overtime'), discount: sum('payroll_discount'), review: sum('review'),
     nightMinutes: input.months.flatMap((month) => month.days).filter((day) => inPeriod(day.date)).reduce((total, day) => total + day.nightMinutes, 0),
+    ...(input.months.some((month) => month.days.some((day) => day.nightSplit && day.nightMinutes && inPeriod(day.date))) ? { reducedNight: true } : {}),
     lines, ...(restReviews.length ? { restReviews } : {}), reviewDays, dayBases, missing: input.missing, ended, settlement: input.settlement ?? null, movements: input.movements ?? [],
     settlementOutdated: Boolean(input.settlement && (input.settlement.minutes !== balanceBeforeSettlement
       || input.months.some((month) => month.competence in input.settlement!.closureVersions && input.settlement!.closureVersions[month.competence] !== month.closureVersion))),

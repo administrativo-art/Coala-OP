@@ -488,7 +488,7 @@ function PolicySection({ day, today, bank, difference, toleranceApplied }: {
           <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-ds-md border border-ds-border bg-ds-surface px-3 py-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-ds-sm bg-ds-modal-soft text-ds-modal-ink"><Moon className="h-3.5 w-3.5" aria-hidden /></span>
             <span className="min-w-0"><span className="block text-[13px] font-bold text-ds-ink">Hora noturna (22h–5h)</span>
-              <span className="block text-[11.5px] text-ds-ink-muted">Tempo físico contado. Hora reduzida e adicional noturno são tratados na folha pelo DP.</span></span>
+              <span className="block text-[11.5px] text-ds-ink-muted">Tempo de relógio. Onde a hora reduzida vale, o saldo e os lançamentos já a incluem; o adicional noturno é da folha.</span></span>
             <span className="font-ds-mono text-[15px] font-extrabold text-ds-ink">{durationLabel(day.nightMinutes)}</span>
           </div>
         ) : null}

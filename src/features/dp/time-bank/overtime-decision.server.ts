@@ -189,6 +189,7 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   const review: MonthReview = {
     lines: lines.filter((item) => seen.has(item.date)),
     nightMinutes: visible.reduce((total, item) => total + item.day.nightMinutes, 0), partialAccess: partial,
+    ...(visible.some((item) => item.day.nightSplit) ? { nightBonusMinutes: visible.reduce((total, item) => total + (item.day.nightBonusMinutes ?? 0), 0) } : {}),
     restReviews: visible.flatMap((item) => item.day.restReview ? [{ date: item.day.date, ...item.day.restReview }] : [])
       .sort((left, right) => left.date.localeCompare(right.date)),
     // Acesso parcial: só a política dos dias visíveis; nada calculado sobre os outros (carimbo, confirmação, totais).
