@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { serverModuleLoader } from '../helpers/load-server-module';
 import { computeBankDay, isReadableTimeBankAlgorithmVersion, type BankDayInput } from '../../src/features/dp/time-bank/core';
@@ -70,14 +71,47 @@ test('deployed daily scheduler stays inert without release and does not read its
   assert.equal(effects, 0);
 }));
 
-test('stored v3 to v7 calculations are readable while unknown algorithms fail closed', () => {
+test('stored v3 to v8 calculations are readable while unknown algorithms fail closed', () => {
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v3'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v4'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v5'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v6'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v7'), true);
+  assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v8'), true);
   for (const value of ['time-bank-v2', 'time-bank-v999', null, undefined]) assert.equal(isReadableTimeBankAlgorithmVersion(value), false);
 });
+
+test('the 11h rest rule is off unless a valid start date is configured, and a bad date never turns it off silently', async () => disabled(() => {
+  const gates = serverModuleLoader({})('src/features/dp/time-config/rollout.server.ts') as typeof import('../../src/features/dp/time-config/rollout.server');
+  const previous = process.env.DP_TIME_INTERJORNADA_FROM;
+  try {
+    for (const value of [undefined, '', '  ']) {
+      if (value === undefined) delete process.env.DP_TIME_INTERJORNADA_FROM; else process.env.DP_TIME_INTERJORNADA_FROM = value;
+      assert.equal(gates.restRuleFrom(), null);
+    }
+    process.env.DP_TIME_INTERJORNADA_FROM = '2026-12-01';
+    assert.equal(gates.restRuleFrom(), '2026-12-01');
+    for (const value of ['true', '01/12/2026', '2026-13-01', '2026-02-30']) {
+      process.env.DP_TIME_INTERJORNADA_FROM = value;
+      assert.throws(() => gates.restRuleFrom(), (error: { code?: string }) => error.code === 'DP_TIME_REST_RULE_DATE_INVALID');
+    }
+  } finally {
+    if (previous === undefined) delete process.env.DP_TIME_INTERJORNADA_FROM; else process.env.DP_TIME_INTERJORNADA_FROM = previous;
+  }
+}));
+
+test('the published 11h rest start date is readable by the server, so a typo cannot break the monthly calculations', async () => disabled(() => {
+  const gates = serverModuleLoader({})('src/features/dp/time-config/rollout.server.ts') as typeof import('../../src/features/dp/time-config/rollout.server');
+  const published = /- variable: DP_TIME_INTERJORNADA_FROM\n\s+value: "([^"]*)"/.exec(readFileSync('apphosting.yaml', 'utf8'))?.[1];
+  const previous = process.env.DP_TIME_INTERJORNADA_FROM;
+  try {
+    assert.notEqual(published, undefined);
+    process.env.DP_TIME_INTERJORNADA_FROM = published;
+    assert.doesNotThrow(() => gates.restRuleFrom());
+  } finally {
+    if (previous === undefined) delete process.env.DP_TIME_INTERJORNADA_FROM; else process.env.DP_TIME_INTERJORNADA_FROM = previous;
+  }
+}));
 
 test('coverage keeps the separately approved extension limit with policy rules disabled', async () => disabled(() => {
   const gates = serverModuleLoader({})('src/features/dp/time-config/rollout.server.ts') as typeof import('../../src/features/dp/time-config/rollout.server');
