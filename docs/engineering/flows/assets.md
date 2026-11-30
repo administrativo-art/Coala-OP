@@ -164,8 +164,10 @@ as ações próprias de movimentação/transferência.
 `assetHistoryCorrections.actor.userId` tem namespace `main.users` e fonte pessoal
 `asset-history-correction-actors`, papel ator, retenção da origem, escopo exato e
 permissões de histórico. Não copia titularidade do original. Regras negam leitura
-e escrita diretas inclusive para administradores. Índices cobrem alvo/workspace/
-ativo/data e consulta pessoal. O leitor dinâmico do original tem uma allowlist
+e escrita diretas inclusive para administradores. O índice composto cobre alvo/workspace/
+ativo/data; a consulta pessoal usa o índice automático de campo simples em
+`actor.userId`, confirmado `READY` em produção. Não declara composto redundante
+com `__name__`, rejeitado pela API do Firestore como desnecessário. O leitor dinâmico do original tem uma allowlist
 fechada e hash de função revisado em `person-source-classification.json`; não é
 um produtor dinâmico nem autorização para novas coleções.
 

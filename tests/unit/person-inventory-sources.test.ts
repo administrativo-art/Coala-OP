@@ -23,7 +23,7 @@ test('retificações patrimoniais identificam apenas o ator no namespace e works
   assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'outra', actor: { userId: 'ana', namespace: 'main.users' } }), false);
   assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', actor: { userId: 'ana' } }), false);
   assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', actor: { userId: 'ana', namespace: 'hr.employees' } }), false);
-  assert.equal(canViewPersonSource({ ...actor, permissions: { assets: { view: true, viewHistory: false } } }, source), false);
+  assert.equal(canViewPersonSource({ ...actor, permissions: { ...actor.permissions, assets: { ...actor.permissions.assets, viewHistory: false } } }, source), false);
 });
 
 test('every registered source declares an exact namespace, field, role and honest coverage', () => {
