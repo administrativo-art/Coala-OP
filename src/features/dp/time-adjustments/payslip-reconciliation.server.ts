@@ -227,6 +227,11 @@ async function validateRevision(deps: PayslipReconciliationDependencies, context
   if (expectedHash !== revision.inputHash) throw failure('A conferência falhou na verificação de integridade.');
   return source;
 }
+/** O formulário precisa saber se a entrega foi em quantidade a lançar e se traz intervalo não concedido. */
+function launchView(schemaVersion: unknown, rubrics: unknown) {
+  return { launchQuantities: schemaVersion === 2,
+    hasBreakIndemnity: Array.isArray(rubrics) && rubrics.some((item: { item?: unknown }) => item?.item === 'break_indemnity') };
+}
 export type ReconciliationCurrentView = {
   id: string; status: 'match' | 'divergent' | 'stale'; comparison: PayslipComparison;
   releaseId: string; documentId: string; documentHash: string; documentVersion: number; inputHash: string;
@@ -244,7 +249,7 @@ export async function readPayslipReconciliation(context: ServerUserContext, raw:
   const employeeId = await employeeIdFor(deps, context, query);
   const [releaseDocs, documents, stateDoc] = await Promise.all([
     deps.hrDb.collection('providerClosureReleases').where('workspaceId', '==', context.workspace_id).where('competence', '==', query.competence)
-      .where('employeeUid', '==', query.employeeUid).select('id', 'closureVersion', 'createdAt', 'content.employer.name').limit(51).get(),
+      .where('employeeUid', '==', query.employeeUid).select('id', 'closureVersion', 'createdAt', 'content.employer.name', 'content.schemaVersion', 'content.payroll.rubrics').limit(51).get(),
     documentCandidates(deps, employeeId, query.competence), stateRef(deps.hrDb, context.workspace_id, query).get(),
   ]);
   if (releaseDocs.size > 50) throw failure('Há mais entregas que a consulta comporta. Solicite a paginação deste histórico.');
@@ -263,7 +268,8 @@ export async function readPayslipReconciliation(context: ServerUserContext, raw:
   }
   return { version: state?.version ?? 0, scope: PAYSLIP_RECONCILIATION_SCOPE,
     releases: releaseDocs.docs.map((doc) => ({ id: doc.id, closureVersion: Number(doc.get('closureVersion')), createdAt: String(doc.get('createdAt')),
-      employerName: typeof doc.get('content.employer.name') === 'string' ? doc.get('content.employer.name') as string : 'Empregador' })),
+      employerName: typeof doc.get('content.employer.name') === 'string' ? doc.get('content.employer.name') as string : 'Empregador',
+      ...launchView(doc.get('content.schemaVersion'), doc.get('content.payroll.rubrics')) })),
     documents: documents.map((doc) => ({ id: doc.id, name: doc.name, version: doc.version, sha256: doc.sha256 })), current };
 }
 export async function readReconciliationPayslip(context: ServerUserContext, raw: Query & { documentId: string; documentHash: string }, injected: Partial<PayslipReconciliationDependencies> = {}) {

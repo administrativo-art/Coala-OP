@@ -308,7 +308,7 @@ No cartão de fechamento individual, **Conferir retorno do contador** seleciona 
 
 `GET/POST /api/dp/time-recording/payslip-reconciliation` usa revisão e fechamento RH, sem view-as e com todas as unidades. O servidor prova o workspace e a participação da pessoa na versão, o vínculo `main.users.hrEmployeeId` recíproco em `hr.employees`, o empregador da entrega, sua concessão e ponteiro vigentes, as fontes do fechamento e a integridade do documento. GET não grava; preview também não persiste. Download por POST gera auditoria e não entrega caminho público.
 
-O contrato `point-quantities-v1` compara minutos de extras por percentual, desconto, créditos vencidos para folha e banco encaminhado à folha. Parcelas iguais são somadas; quantidade, percentual, ausência e rubrica inesperada geram divergência. Faltas em dias e minutos noturnos são referências informativas: sua conversão remuneratória depende do contrato com o contador. Salários, tributos, bases e líquido permanecem fora desta conferência.
+O contrato `point-quantities-v1` compara minutos de extras por percentual (na entrega versão 2, a quantidade a lançar; ver “Linhas por rubrica na entrega ao contador”), desconto, créditos vencidos para folha e banco encaminhado à folha. Parcelas iguais são somadas; quantidade, percentual, ausência e rubrica inesperada geram divergência. Faltas em dias e minutos noturnos são referências informativas: sua conversão remuneratória depende do contrato com o contador. Salários, tributos, bases e líquido permanecem fora desta conferência.
 
 As revisões imutáveis ficam em `ptrp_payslipReconciliations`; `ptrp_payslipReconciliationState` guarda o ponteiro e sua versão concorrente. Sujeito (`employeeUid`, `main.users`; `employeeId`, `hr.employees`) é separado do responsável (`createdBy`/`updatedBy`). `ptrp_payslipReconciliationAudit` registra download com `actorUid`. As três coleções negam acesso Firebase direto. Cadastro no inventário live e índice de entregas por workspace/competência/pessoa acompanham o código. Consultas limitadas a51 entregas e21 documentos, com erro se ultrapassar50/20, sem polling.
 
@@ -348,7 +348,7 @@ Com `tolerances`, `own-month.server.ts` coloca no turno do dia as tolerâncias d
 
 Com `intrajornada`, prévia e apuração usam `assessBreak`: até 4h sem intervalo; até 6h (aceitando 10 min) 15 min; acima, 1h. Acima da tolerância total, gera `payroll_indemnity` (`break_suppressed`) com todo o suprimido, separada da hora extra e fora do banco. Sem pausa, pausas divididas (sem fracionamento no turno, ou pausa menor que o mínimo), turno de até 6h que passou de 6h, intervalo cadastrado de 30 a 59 min, turno manual ou noturno, e dia já mandado para conferência: **nada é pago**; o dia ganha `BREAK_REVIEW` na apuração e `short_break` (grave, trava o fechamento até o RH liberar) no Registro. Apuração `time-bank-v4`.
 
-Lacunas: não há ação para o DP decidir o valor de um dia `BREAK_REVIEW` (a apuração fica "a conferir"); a prévia não conhece feriado; trabalho em folga não é avaliado; sem limite de habitualidade da tolerância; a entrega ao contador **recusa** apuração com `payroll_indemnity`; o AEJ não tem registro para a parcela (a supressão está nas marcações); conferência do contracheque, Coala Go e a tela de análise de ajuste não conhecem a tolerância do intervalo. Sem política com tolerâncias, entrada e saída seguem a jornada, inclusive quando ela é zero.
+Lacunas: não há ação para o DP decidir o valor de um dia `BREAK_REVIEW` (a apuração fica "a conferir"); a prévia não conhece feriado; trabalho em folga não é avaliado; sem limite de habitualidade da tolerância; a entrega ao contador sabe montar a linha de `payroll_indemnity`, mas o dia com alerta de intervalo continua bloqueado (ver “Linhas por rubrica na entrega ao contador”); o AEJ não tem registro para a parcela (a supressão está nas marcações); Coala Go e a tela de análise de ajuste não conhecem a tolerância do intervalo. Sem política com tolerâncias, entrada e saída seguem a jornada, inclusive quando ela é zero.
 
 Custo: cada leitura do mês passa a consultar `dp_overtimePolicies` publicadas e arquivadas (limite 500); com alguma política com tolerâncias, mais até 3 leituras por pessoa (usuário, unidade, grupo).
 
@@ -442,3 +442,25 @@ Com o mês fechado, o cartão do pacote tem **Liberar ao contador**: lista os ac
 `GET /api/dp/time-recording/closing-progress` informa `released` por pessoa (há entrega na versão fechada, qualquer acesso) a quem pode conferir o retorno. É uma consulta a `providerClosureReleases` por workspace, competência e versão fechada, só com o titular, limitada a 2000; acima disso o campo é omitido e a lista volta a juntar "Contador e retorno". `released` não afirma que o contador abriu nem que a entrega continua utilizável após mudança de vínculo.
 
 A conferência do retorno mostra uma tabela (Item, Enviado ao contador, No contracheque, Resultado). A digitação, a comparação e o registro não mudaram; o valor enviado só aparece depois de comparar. Rubrica com zero no contracheque aparece como "Zero ou não consta", porque a comparação guarda a ausência declarada como zero.
+
+## Linhas por rubrica na entrega ao contador (29/11/2026)
+
+Decisões do programador: cada item vai em linha própria, com a natureza de rubrica do eSocial (Tabela 03, S-1.3); hora extra segue com o adicional **já incluído** na quantidade e a explicação em campo separado; o código interno da rubrica de cada empresa não é cadastrado nem enviado.
+
+`buildPayrollRubrics` (`src/features/service-portal/payroll-rubrics.ts`) gera `content.payroll.rubrics` e a entrega passa a `schemaVersion: 2`. As linhas ficam congeladas na entrega. Intrajornada e interjornada usam a natureza 1006, mas **sempre em linhas separadas** (decisão do programador, 29/11), cada uma com sua conferência; a linha da interjornada entra com o cálculo dela. Entregas versão 1 não são regravadas, são exibidas como antes e conferidas em horas apuradas.
+
+| Item | Natureza | Quantidade a lançar |
+|---|---|---|
+| Hora extra paga na folha, por percentual | 1003 | apurada × (1 + percentual) |
+| Intervalo intrajornada não concedido | 1006 | apurada × (1 + percentual) |
+| Crédito vencido; banco pago sem percentual | 1004 | saldo como creditado no banco (pode já conter o fator da política; o contador confere antes de aplicar percentual) |
+| Tempo noturno (minutos de relógio, sem hora reduzida) | 1205 | apurada, sem adicional |
+| Falta de dia inteiro sem abono | 9207 | horas a descontar |
+| Falta parcial ou atraso sem abono (o cálculo não separa os dois) | 9209 | horas a descontar |
+| Saldo negativo do banco para desconto | sem natureza definida | horas a descontar |
+
+A fração de minuto sobe uma vez por linha. Crédito no banco não vira lançamento de folha. O reflexo no descanso semanal não é calculado, e a tela informa isso. Incidências (INSS, FGTS, IRRF) pertencem ao cadastro de rubricas da empresa e não são enviadas.
+
+Conferência do contracheque: na versão 2, hora extra e intervalo esperam a quantidade a lançar; o intervalo é o tipo `break_indemnity`, pedido no formulário só quando a entrega o traz, e a falta dele aparece como divergência. O identificador `point-quantities-v1` foi mantido para não invalidar conferências já gravadas. AEJ, cálculo do banco e chaves de ativação não mudam: a entrega levar a parcela do intervalo não liga o cálculo dela. Sem leitura nova no Firestore; a consulta de entregas da conferência passa a projetar também as linhas.
+
+**Limite verificado na revisão de 29/11:** a linha da intrajornada não chega ao contador no fluxo normal. O dia com pagamento automático recebe `short_break` (grave); fechar exige justificativa, que grava `breakReviewDates`, e esse campo bloqueia a liberação e a prontidão da pessoa. O bloqueio foi mantido: depende da ação do DP para decidir o intervalo. A soma das linhas é conferida contra os totais da apuração antes da entrega. Outros limites: o crédito vencido ou pago não separa o fator; a conferência exige o minuto exato enviado e soma os três tipos de desconto; o noturno não traz hora reduzida.

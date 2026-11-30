@@ -237,8 +237,15 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
       ? { competence: closedMonth, closureVersion: 1, people: [{ uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', releaseId: null }] }
       : { offices: [{ id: 'o', name: 'Escritório E2E', active: true }], members: [{ id: 'm', name: 'Contadora E2E', active: true, status: 'active', profile: 'accounting', accountType: 'service_provider' }], employers: [{ id: 'u', name: 'Empresa E2E' }],
         grants: [{ id: 'g', memberId: 'm', officeId: 'o', employerUnitId: 'u', competence: closedMonth, revokedAt: null, expiresAt: '2099-01-01T00:00:00.000Z' }] };
+    if (route.request().postData()?.includes('"preview"')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(releasePreview) });
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
+  const rubric = { natureName: 'Horas extraordinárias', dates: [`${closedMonth}-05`] };
+  const releasePreview = { sourceHash: 'a'.repeat(64), employmentProofHash: 'b'.repeat(64), content: { schemaVersion: 2, competence: closedMonth, closureVersion: 1,
+    employee: { uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E' }, employer: { unitId: 'u', name: 'Empresa E2E', cnpj: '12345678000195' }, mirror: { days: [] }, documents: [],
+    payroll: { rubrics: [{ ...rubric, item: 'overtime', label: 'Hora extra', nature: '1003', minutes: 60, ratePercent: 50, additional: 'included', launchMinutes: 90, explanation: 'O adicional já está incluído na quantidade.' }],
+      overtime: [], absenceEffects: [], unjustifiedAbsenceDates: [], scheduledDays: 1, workedDays: 1, creditMinutes: 0, debitMinutes: 0, monthBalanceMinutes: 0,
+      discountMinutes: 0, nightMinutes: 0, expiredCreditMinutes: 0, bankPayrollMinutes: 0, payrollOvertimeMinutes: 60 } } };
   await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Fechamento da folha/ }).click();
   const accountant = page.getByRole('region', { name: 'Liberar ao contador' });
   await accountant.getByRole('button', { name: 'Liberar ao contador' }).click();
@@ -247,6 +254,13 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(accountant.getByRole('button', { name: 'Conferir informações para liberação' })).toBeEnabled();
   await expect(accountant.getByRole('combobox', { name: 'Colaborador' })).toHaveCount(0);
   await accountant.scrollIntoViewIfNeeded();
+  // A prévia mostra o que o contador vai lançar: natureza do eSocial e quantidade já com o adicional.
+  await accountant.getByRole('button', { name: 'Conferir informações para liberação' }).click();
+  const entries = accountant.getByRole('region', { name: 'Lançamentos para a folha' });
+  await expect(entries.getByText('1003 · Horas extraordinárias')).toBeVisible();
+  await expect(entries.getByText('1h30', { exact: true })).toBeVisible();
+  await expect(entries.getByText('50% · já incluído')).toBeVisible();
+  await entries.screenshot({ path: testInfo.outputPath('lancamentos-para-a-folha.png') });
   await page.screenshot({ path: testInfo.outputPath('liberar-ao-contador.png') });
   await page.screenshot({ path: testInfo.outputPath('mes-fechado-por-etapa.png'), fullPage: true });
   expect(alertCalls).not.toContain(closedMonth);

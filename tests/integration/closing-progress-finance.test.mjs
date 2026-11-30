@@ -102,7 +102,7 @@ test('acompanhamento e conferência financeira preservam títulos e segregam sal
   await releaseRef.update({closureVersion:originalRelease.closureVersion+1});assert.equal((await readClosingProgress(context,competence,progressDeps)).people[0].released,false,'entrega de outra versão não conta');await releaseRef.set(originalRelease);
   const payslipRef=hrDbAdmin.collection('employeeDocuments').doc(documentId),originalPayslip=(await payslipRef.get()).data();
   await payslipRef.delete();assert.equal((await readClosingProgress(context,competence,progressDeps)).people[0].phase,'awaiting_payslip');await payslipRef.set(originalPayslip);
-  const review=await submitPayslipReconciliation(context,{competence,employeeUid:uid,releaseId:delivery.releaseId,documentId,documentHash:pdfHash,lines:[{kind:'overtime',unit:'minutes',quantity:60,ratePercent:50}],absentKinds:['discount','expired_credit','bank_payroll'],acknowledgment:true,expectedVersion:0,requestId:randomUUID()},reconciliationDeps);
+  const review=await submitPayslipReconciliation(context,{competence,employeeUid:uid,releaseId:delivery.releaseId,documentId,documentHash:pdfHash,lines:[{kind:'overtime',unit:'minutes',quantity:90,ratePercent:50}],absentKinds:['discount','expired_credit','bank_payroll'],acknowledgment:true,expectedVersion:0,requestId:randomUUID()},reconciliationDeps);
   assert.equal((await readClosingProgress(context,competence,progressDeps)).people[0].phase,'ready');
   await payslipRef.update({contentHash:'b'.repeat(64)});assert.equal((await readClosingProgress(context,competence,progressDeps)).people[0].phase,'stale');await payslipRef.update({contentHash:pdfHash});
   const packageRef=frozen.collection('packages').doc(uid);

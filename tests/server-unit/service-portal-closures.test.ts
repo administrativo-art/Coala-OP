@@ -146,6 +146,20 @@ test('projection preserves accounting quantities and omits HR reasons, third par
   assert.throws(() => buildProviderClosureContent({ mirror: { ...f.mirror, days: [...f.mirror.days].reverse() }, month: f.month, movements: [], employer: content.employer }));
 });
 
+test('a entrega nova traz as linhas por rubrica e leva o intervalo não concedido sem misturar com a hora extra', () => {
+  const f = fixture();
+  f.month.days[0].lines.push({ nature: 'payroll_indemnity', minutes: 20, reason: 'break_suppressed', categoryId: 'HEI - 50%', ratePercent: 50 });
+  const employer = { unitId: 'employer-a', name: 'Empresa A', cnpj };
+  const content = buildProviderClosureContent({ mirror: f.mirror, month: f.month, movements: [], employer });
+  assert.equal(content.schemaVersion, 2);
+  assert.equal(content.payroll.payrollOvertimeMinutes, 60);
+  assert.deepEqual(content.payroll.rubrics!.map((item) => [item.item, item.nature, item.minutes, item.launchMinutes]),
+    [['overtime', '1003', 60, 90], ['break_indemnity', '1006', 20, 30]]);
+  assert.equal(JSON.stringify(content).includes('HEI - 50%'), false);
+  f.month.days[0].lines[1] = { nature: 'payroll_indemnity', minutes: 20, reason: 'break_suppressed' };
+  assert.throws(() => buildProviderClosureContent({ mirror: f.mirror, month: f.month, movements: [], employer }));
+});
+
 test('preview and release require explicit source confirmation and repeat without creating another release', async () => {
   const f = fixture();
   assert.equal((await listClosureReleaseCandidates(f.context, f.grantId, f.deps)).people.length, 1);
