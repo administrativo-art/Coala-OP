@@ -6,7 +6,7 @@ import type { ServerUserContext } from '../../src/lib/auth-server';
 import { defaultAdminPermissions } from '../../src/types';
 import { sha256 } from '../../src/features/dp/time-adjustments/closure-core';
 import type { ProviderClosureContent, ProviderClosureRelease } from '../../src/features/service-portal/closure-types';
-import { comparePayslipQuantities, normalizeReconciliationLines, payslipReconciliationPreviewSchema,
+import { comparePayslipQuantities, normalizeReconciliationLines, payslipReconciliationPreviewSchema, reconciliationRows,
   payslipReconciliationSubmitSchema, type ReconciliationLine, type ReconciliationSubmitInput } from '../../src/features/dp/time-adjustments/payslip-reconciliation';
 import { assertCurrentPayslipReconciliation, assertReconciliationPackageLease, previewPayslipReconciliation,
   readPayslipReconciliation, readReconciliationPayslip, reserveReconciliationForPackage, releaseReconciliationPackageLease,
@@ -130,6 +130,21 @@ test('point quantities distinguish six hours, another percentage, absent and une
   assert.equal(extra.differences[0].code, 'unexpected');
   assert.equal(comparePayslipQuantities(content(), [...actual(240), ...actual(240)], [...absentKinds]).status, 'match');
   assert.equal(normalizeReconciliationLines([...actual(240), ...actual(240)])[0].quantity, 480);
+});
+
+test('versão 2 confere a quantidade lançada, já com o adicional, e o intervalo em linha própria', () => {
+  const value = content();
+  const rubric = { label: '', nature: '1003' as const, natureName: '', additional: 'included' as const, dates: [], explanation: '' };
+  value.schemaVersion = 2;
+  value.payroll.rubrics = [{ ...rubric, item: 'overtime', minutes: 480, ratePercent: 50, launchMinutes: 720 },
+    { ...rubric, item: 'break_indemnity', nature: '1006', minutes: 60, ratePercent: 50, launchMinutes: 90 }];
+  const indemnity: ReconciliationLine = { kind: 'break_indemnity', unit: 'minutes', quantity: 90, ratePercent: 50 };
+  assert.equal(comparePayslipQuantities(value, [...actual(720), indemnity], [...absentKinds]).status, 'match');
+  assert.equal(comparePayslipQuantities(value, [...actual(480), indemnity], [...absentKinds]).differences[0].code, 'quantity');
+  assert.deepEqual(comparePayslipQuantities(value, actual(720), [...absentKinds]).differences.map((item) => [item.code, item.expected?.kind]), [['missing', 'break_indemnity']]);
+  assert.equal(reconciliationRows(comparePayslipQuantities(value, [...actual(720), indemnity], [...absentKinds])).filter((row) => row.kind === 'break_indemnity')[0].ratePercent, 50);
+  delete value.payroll.rubrics;
+  assert.throws(() => comparePayslipQuantities(value, actual(720), [...absentKinds]));
 });
 
 test('strict schemas reject omitted quantities, null, foreign units and incomplete declarations', () => {
