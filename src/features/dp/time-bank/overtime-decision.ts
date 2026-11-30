@@ -37,6 +37,8 @@ export type MonthReview = {
   lines: Array<{ date: string; line: BankLine }>; policies: ReviewPolicy[]; fingerprint: string;
   /** Minutos entre 22h e 5h nos dias visíveis, já descontada a tolerância do turno das 22h; sem hora reduzida nem adicional. */
   nightMinutes?: number;
+  /** Minutos que a hora noturna reduzida acrescentou nos dias visíveis; ausente = ainda sem a conversão. */
+  nightBonusMinutes?: number;
   /** Dias visíveis em que o descanso de 11h não deu para calcular. */
   restReviews?: Array<{ date: string } & RestReview>;
   /** Há dias de unidades que quem consulta não acessa. */

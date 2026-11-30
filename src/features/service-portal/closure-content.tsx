@@ -12,16 +12,17 @@ const effects: Record<string, string> = {
   worked_credit: 'Crédito de jornada', time_bank_debit: 'Débito no banco de horas', manual_review: 'Conferência manual',
 };
 const additionalLabel = (rubric: PayrollRubric) => rubric.additional === 'included' ? `${rubric.ratePercent!.toLocaleString('pt-BR')}% · já incluído`
-  : rubric.additional === 'discount' ? 'Desconto' : rubric.additional === 'check' ? 'Conferir a origem' : 'Não incluído';
+  : rubric.additional === 'discount' ? 'Desconto' : rubric.additional === 'check' ? rubric.nature === '1205' ? 'Conferir a base' : 'Conferir a origem'
+    : rubric.nature === '1205' ? `20% não incluído${rubric.baseRatePercent === undefined ? '' : ` · base com ${rubric.baseRatePercent.toLocaleString('pt-BR')}% de extra`}` : 'Não incluído';
 /** Uma linha por rubrica: o que digitar na folha, com a explicação em campo próprio. */
 function PayrollRubrics({ rubrics }: { rubrics: PayrollRubric[] }) {
   return <section className="space-y-3" aria-label="Lançamentos para a folha"><h4 className="font-bold">Lançamentos para a folha</h4>
     {!rubrics.length ? <p className="text-sm text-ds-ink-muted">Nada a lançar nesta entrega.</p> : <ul className="space-y-3">
-      {rubrics.map((rubric) => <li key={rubric.item + ':' + rubric.ratePercent} className="space-y-3 rounded-ds-md border border-ds-border p-3 text-sm">
+      {rubrics.map((rubric, index) => <li key={index} className="space-y-3 rounded-ds-md border border-ds-border p-3 text-sm">
         <p className="font-bold">{rubric.label}{rubric.ratePercent === null ? '' : ` · ${rubric.ratePercent.toLocaleString('pt-BR')}%`}</p>
         <dl className="grid gap-3 sm:grid-cols-4">
           <div><dt className="text-ds-ink-muted">Natureza no eSocial</dt><dd className="font-semibold">{rubric.nature ? `${rubric.nature} · ${rubric.natureName}` : 'A critério do contador'}</dd></div>
-          <div><dt className="text-ds-ink-muted">{rubric.additional === 'check' || rubric.item === 'expired_credit' || rubric.item === 'bank_payroll' ? 'Creditado no banco' : 'Horas apuradas'}</dt><dd className="font-semibold">{closureMinutes(rubric.minutes)}</dd></div>
+          <div><dt className="text-ds-ink-muted">{rubric.additional === 'check' || rubric.item === 'expired_credit' || rubric.item === 'bank_payroll' ? 'Creditado no banco' : rubric.label.includes('hora reduzida') || rubric.item === 'night_overtime' ? 'Horas convertidas' : 'Horas apuradas'}</dt><dd className="font-semibold">{closureMinutes(rubric.minutes)}</dd></div>
           <div><dt className="text-ds-ink-muted">Adicional</dt><dd className="font-semibold">{additionalLabel(rubric)}</dd></div>
           <div><dt className="text-ds-ink-muted">Quantidade a lançar</dt><dd className="text-lg font-bold">{closureMinutes(rubric.launchMinutes)}</dd></div>
         </dl>
@@ -44,7 +45,7 @@ export function ProviderClosureContentView({ content }: { content: ProviderClosu
     <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Resumo do colaborador">
       {[
         ['Dias escalados', payroll.scheduledDays], ['Dias com trabalho', payroll.workedDays],
-        ['Faltas injustificadas', payroll.unjustifiedAbsenceDates.length], ['Tempo noturno', closureMinutes(payroll.nightMinutes)],
+        ['Faltas injustificadas', payroll.unjustifiedAbsenceDates.length], ['Tempo noturno (relógio)', closureMinutes(payroll.nightMinutes)],
       ].map(([label, value]) => <div key={label} className="rounded-ds-md border border-ds-border p-3"><p className="text-sm text-ds-ink-muted">{label}</p><p className="mt-1 text-lg font-bold">{value}</p></div>)}
     </section>
     {payroll.rubrics ? <PayrollRubrics rubrics={payroll.rubrics} /> :

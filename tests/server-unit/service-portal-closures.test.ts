@@ -151,7 +151,7 @@ test('a entrega nova traz as linhas por rubrica e leva o intervalo não concedid
   f.month.days[0].lines.push({ nature: 'payroll_indemnity', minutes: 20, reason: 'break_suppressed', categoryId: 'HEI - 50%', ratePercent: 50 });
   const employer = { unitId: 'employer-a', name: 'Empresa A', cnpj };
   const content = buildProviderClosureContent({ mirror: f.mirror, month: f.month, movements: [], employer });
-  assert.equal(content.schemaVersion, 3);
+  assert.equal(content.schemaVersion, 4);
   assert.equal(content.payroll.payrollOvertimeMinutes, 60);
   assert.deepEqual(content.payroll.rubrics!.map((item) => [item.item, item.nature, item.minutes, item.launchMinutes]),
     [['overtime', '1003', 60, 90], ['break_indemnity', '1006', 20, 30]]);

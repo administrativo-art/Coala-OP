@@ -202,7 +202,7 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
       {detailed && confirming && statement.residual ? <InlineConfirm message={`Registrar o encerramento com ${hm(statement.residual.minutes, true)} · ${RESIDUAL_LABELS[statement.residual.destination]}? O registro fica com data e autor e não é desfeito.`}
         confirmLabel="Registrar encerramento" loadingLabel="Registrando…" loading={busy} onConfirm={() => void settle()} onCancel={() => setConfirming(false)} /> : null}
       {detailed && statement.reviewDays.some((item) => item.issues.includes("MISSING_DAY")) ? <StatusPill variant="warn">{statement.reviewDays.filter((item) => item.issues.includes("MISSING_DAY")).length} dia(s) escalado(s) sem batida a tratar pelo DP</StatusPill> : null}
-      {detailed && statement.reviewDays.some((item) => item.issues.includes("NIGHT_SHIFT")) ? <StatusPill variant="warn">Faixa noturna exige cálculo da hora reduzida e do adicional na folha</StatusPill> : null}
+      {detailed && statement.reviewDays.some((item) => item.issues.includes("NIGHT_SHIFT")) ? <StatusPill variant="warn">{statement.reducedNight ? "Faixa noturna: a hora reduzida entra no cálculo nos dias em que vale; o adicional de 20% é da folha" : "Faixa noturna exige cálculo da hora reduzida e do adicional na folha"}</StatusPill> : null}
       {detailed && employeeUid && canManage && statement.restReviews?.length ? <ul aria-label="Descanso de 11h a conferir" className="space-y-1 text-xs text-ds-caution">
         {statement.restReviews.map((item) => <li key={item.date}><strong>{dateBR(item.date).slice(0, 5)}</strong> · {restReviewText(item)}</li>)}
       </ul> : null}

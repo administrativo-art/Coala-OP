@@ -180,3 +180,32 @@ test('hora do banco paga com mês anterior faltando sai sem faixa; mês anterior
   assert.deepEqual(await paidOrigin(`${uid}@2026-11-01`), [null]);
   assert.deepEqual(await paidOrigin(`${uid}@2026-12-01`), [50]);
 });
+
+test('hora noturna reduzida só vale a partir da data configurada e fica registrada na apuração', async (t) => {
+  const previous = process.env.DP_TIME_NIGHT_REDUCED_FROM;
+  t.after(() => { if (previous === undefined) delete process.env.DP_TIME_NIGHT_REDUCED_FROM; else process.env.DP_TIME_NIGHT_REDUCED_FROM = previous; });
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, now: () => new Date('2027-01-05T12:00:00.000Z') };
+  async function december(from) {
+    if (from) process.env.DP_TIME_NIGHT_REDUCED_FROM = from; else delete process.env.DP_TIME_NIGHT_REDUCED_FROM;
+    const workspaceId = `night-${randomUUID().slice(0, 8)}-ws`;
+    const uid = `${workspaceId}-employee`;
+    const admin = { decoded: { uid: `${workspaceId}-admin` }, userDoc: { id: `${workspaceId}-admin`, unitIds: [] }, profileId: null,
+      permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
+    await dbAdmin.collection('users').doc(uid).set({ isActive: true });
+    const closure = hrDbAdmin.collection(CLOSURES).doc(closureKey(workspaceId, '2026-12'));
+    await closure.set({ workspaceId, competence: '2026-12', status: 'closed', version: 1, peopleCount: 1 });
+    await closure.collection('versions').doc('1').collection('people').doc(uid).set({ uid, name: null, absences: [], shiftSwaps: [],
+      adjustments: ['01', '02'].flatMap((day) => ['21:00', '23:00'].map((time, index) => ({ id: `${day}-${index}`, workDate: `2026-12-${day}`, kind: 'include', status: 'approved',
+        original: null, inclusion: { markedAt: `2026-12-${day}T${time}:00-0300` }, operations: [] }))) });
+    const month = await generateBankMonth(admin, { action: 'generate', competence: '2026-12', expectedVersion: 1, employeeUid: uid }, deps);
+    return { month, days: ['2026-12-01', '2026-12-02'].map((date) => { const day = month.days.find((item) => item.date === date); return [day.workedMinutes, day.nightMinutes, day.nightSplit ?? null]; }) };
+  }
+  const off = await december(null);
+  assert.deepEqual(off.days, [[120, 60, null], [120, 60, null]]);
+  assert.equal(off.month.nightFrom, undefined);
+  const on = await december('2026-12-02');
+  assert.deepEqual(on.days[0], [120, 60, null]);
+  assert.deepEqual(on.days[1].slice(0, 2), [120, 60]);
+  assert.equal(on.days[1][2].normal + on.days[1][2].overtime, 69);
+  assert.equal(on.month.nightFrom, '2026-12-02');
+});

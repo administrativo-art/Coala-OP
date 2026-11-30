@@ -129,6 +129,12 @@ class TimeRulesTest {
         assertEquals("credit", TimeRules.bankGroup("bank_credit"))
         assertEquals("payroll", TimeRules.bankGroup("payroll_discount"))
         assertEquals("review", TimeRules.bankGroup("review_required"))
+        assertEquals("payroll", TimeRules.bankGroup("payroll_indemnity"))
+        assertEquals("Intervalo ou descanso para a folha", TimeRules.bankNatureText("payroll_indemnity"))
+        assertEquals("Descanso de 11 horas entre jornadas não concedido", TimeRules.bankReasonText("rest_suppressed"))
+        assertEquals("Intervalo de descanso e refeição não concedido", TimeRules.bankReasonText("break_suppressed"))
+        assertEquals(true, TimeRules.nightNotice(60, true).contains("entra no cálculo"))
+        assertEquals(true, TimeRules.nightNotice(60, false).contains("seguem para conferência"))
     }
     @Test fun localPreservationOnlyCoversAnExplicitHlbOutage() {
         val hlbOutage = options.copy(officialClock = OfficialClock(false, issue = "REP_P_TIME_UNAVAILABLE"), mode = "pilot")

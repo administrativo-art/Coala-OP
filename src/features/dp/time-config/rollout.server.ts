@@ -23,20 +23,28 @@ export function nightToleranceEnabled() {
   return process.env.DP_TIME_NIGHT_TOLERANCE_ENABLED?.trim() === 'true';
 }
 
+function ruleStartDate(variable: string, code: string, label: string) {
+  const value = process.env[variable]?.trim();
+  if (!value) return null;
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;
+  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    // Data inválida não desliga em silêncio: a apuração para até a configuração ser corrigida.
+    throw new AppError({ code, kind: 'CONFLICT', safeMessage: `A data de início ${label} está inválida. Fale com o desenvolvimento.` });
+  }
+  return value;
+}
+
 /**
  * Descanso de 11h entre jornadas: data (AAAA-MM-DD) do primeiro dia em que a apuração passa a pagar o que faltar.
  * Vazia ou ausente = desligado. Independe de `DP_TIME_POLICY_RULES_ENABLED` e não exige publicar política.
  */
 export function restRuleFrom() {
-  const value = process.env.DP_TIME_INTERJORNADA_FROM?.trim();
-  if (!value) return null;
-  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;
-  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
-    // Data inválida não desliga em silêncio: a apuração para até a configuração ser corrigida.
-    throw new AppError({ code: 'DP_TIME_REST_RULE_DATE_INVALID', kind: 'CONFLICT',
-      safeMessage: 'A data de início do descanso de 11 horas está inválida. Fale com o desenvolvimento.' });
-  }
-  return value;
+  return ruleStartDate('DP_TIME_INTERJORNADA_FROM', 'DP_TIME_REST_RULE_DATE_INVALID', 'do descanso de 11 horas');
+}
+
+/** Hora noturna reduzida (52min30s): primeiro dia em que a apuração converte. Vazia ou ausente = desligada. */
+export function reducedNightFrom() {
+  return ruleStartDate('DP_TIME_NIGHT_REDUCED_FROM', 'DP_TIME_NIGHT_REDUCED_DATE_INVALID', 'da hora noturna reduzida');
 }
 
 /** Escolha da hora extra de cada dia: muda o que vai para a folha e para o banco. Desligada, não grava nem aplica na prévia. */
