@@ -13,6 +13,25 @@ import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-saf
 const projectId = "demo-coala-rules";
 const rules = await readFile(new URL("../../firestore.rules", import.meta.url), "utf8");
 
+test('retificações patrimoniais negam leitura e escrita diretas inclusive a administradores', async () => {
+  assertFirestoreEmulatorSafety({ projectId });
+  const environment = await initializeTestEnvironment({ projectId, firestore: { rules } });
+  try {
+    await environment.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), 'assetHistoryCorrections/original'), {
+        workspaceId: 'coala', assetId: 'asset', correction: 'Informação', actor: { userId: 'operator', namespace: 'main.users' },
+      });
+    });
+    for (const context of [environment.unauthenticatedContext(), environment.authenticatedContext('operator'), environment.authenticatedContext('admin', { isDefaultAdmin: true })]) {
+      const db = context.firestore();
+      await assertFails(getDoc(doc(db, 'assetHistoryCorrections/original')));
+      await assertFails(setDoc(doc(db, 'assetHistoryCorrections/forged'), { correction: 'Forjada' }));
+      await assertFails(updateDoc(doc(db, 'assetHistoryCorrections/original'), { correction: 'Alterada' }));
+      await assertFails(deleteDoc(doc(db, 'assetHistoryCorrections/original')));
+    }
+  } finally { await environment.cleanup(); }
+});
+
 test("política de reposição só muda pelo servidor; normalização, custo e código de barras continuam permitidos", async () => {
   assertFirestoreEmulatorSafety({ projectId });
   const environment = await initializeTestEnvironment({ projectId, firestore: { rules } });

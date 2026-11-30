@@ -431,6 +431,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Retificações imutáveis: autorização e escopo validados somente pelas APIs.
+    match /assetHistoryCorrections/{correctionId} {
+      allow read, write: if false;
+    }
+
     match /assetCategories/{categoryId} {
       allow read: if isAuth() && (isAdmin() || getPerms().assets.view == true);
       allow write: if false;

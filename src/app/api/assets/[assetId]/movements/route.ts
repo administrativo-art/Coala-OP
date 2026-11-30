@@ -65,7 +65,7 @@ export const POST = secureRoute({ contract: postContract, enforcer: postEnforcer
   const movementReference = dbAdmin.collection("assetMovements").doc();
   const migrationReference = dbAdmin.collection("assetMovements").doc();
   const now = new Date().toISOString();
-  const occurredAt = input.occurredAt ?? now;
+  const occurredAt = input.occurredAt ? new Date(input.occurredAt).toISOString() : now;
   const resolvedPerformer = await resolveRegisteredPerformer(actor.workspace_id, input.performedBy);
   const resolvedLocation = await resolveAssetLocation(actor.workspace_id, input.location);
   await dbAdmin.runTransaction(async (transaction) => {
@@ -82,7 +82,7 @@ export const POST = secureRoute({ contract: postContract, enforcer: postEnforcer
     else { update.currentKioskId = null; update.currentKioskName = null; }
     transaction.update(assetReference, update);
     if (lifecycle.lifecycleImportedFromLegacy) transaction.set(migrationReference, { workspaceId: actor.workspace_id, assetId: resource.id, assetCode: current.code, assetName: current.name, type: "MIGRACAO_BASE", actor: { userId: actor.userDoc.id, nameSnapshot: actor.userDoc.username }, userId: actor.userDoc.id, username: actor.userDoc.username, occurredAt: now, notes: "Estrutura de ciclo de vida materializada a partir do cadastro legado; datas históricas não foram inferidas.", source: { type: "system", id: resource.id }, lifecycleVersion: lifecycle.lifecycleVersion });
-    transaction.set(movementReference, { workspaceId: actor.workspace_id, assetId: resource.id, assetCode: current.code, assetName: current.name, type: "MOVIMENTACAO", actor: { userId: actor.userDoc.id, nameSnapshot: actor.userDoc.username }, performedBy: resolvedPerformer, locationFrom: lifecycle.currentLocation, locationTo: nextLocation, fromKioskId: lifecycle.currentLocation.refId ?? null, fromKioskName: lifecycle.currentLocation.nameSnapshot, toKioskId: resolvedLocation.refId ?? null, toKioskName: resolvedLocation.nameSnapshot, userId: actor.userDoc.id, username: actor.userDoc.username, occurredAt, notes: input.notes ?? null, lifecycleVersion: nextVersion });
+    transaction.set(movementReference, { workspaceId: actor.workspace_id, assetId: resource.id, assetCode: current.code, assetName: current.name, type: "MOVIMENTACAO", createdAt: now, actor: { userId: actor.userDoc.id, nameSnapshot: actor.userDoc.username }, performedBy: resolvedPerformer, locationFrom: lifecycle.currentLocation, locationTo: nextLocation, fromKioskId: lifecycle.currentLocation.refId ?? null, fromKioskName: lifecycle.currentLocation.nameSnapshot, toKioskId: resolvedLocation.refId ?? null, toKioskName: resolvedLocation.nameSnapshot, userId: actor.userDoc.id, username: actor.userDoc.username, occurredAt, notes: input.notes ?? null, lifecycleVersion: nextVersion });
   });
   return NextResponse.json({ ok: true, movementId: movementReference.id, lifecycleVersion: input.expectedVersion + 1 }, { status: 201 });
 });

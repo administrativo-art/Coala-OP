@@ -53,7 +53,7 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
   const movementReference = dbAdmin.collection("assetMovements").doc();
   const migrationReference = dbAdmin.collection("assetMovements").doc();
   const now = new Date().toISOString();
-  const effectiveAt = input.effectiveAt ?? now;
+  const effectiveAt = input.effectiveAt ? new Date(input.effectiveAt).toISOString() : now;
   const status = input.generateTerm ? "term_generation_pending" : "recorded";
   const resolvedPerformer = await resolveRegisteredPerformer(actor.workspace_id, input.performedBy);
   const employee = input.toHolder.holderType === "employee" ? await resolveActiveEmployee(actor.workspace_id, input.toHolder.holderId!) : null;
