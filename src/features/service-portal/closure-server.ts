@@ -253,14 +253,15 @@ export function buildProviderClosureContent(input: {
     effects.set(day.date + ':' + absence.effect, { date: day.date, effect: absence.effect });
   }
   const rubrics = buildPayrollRubrics({ lines: effective,
-    days: month.days.map((day) => ({ date: day.date, unjustifiedAbsence: day.unjustifiedAbsence, nightMinutes: minutes(day.nightMinutes) })) });
+    days: month.days.map((day) => ({ date: day.date, unjustifiedAbsence: day.unjustifiedAbsence, nightMinutes: minutes(day.nightMinutes),
+      ...(day.nightSplit ? { nightSplit: { normal: minutes(day.nightSplit.normal), overtime: minutes(day.nightSplit.overtime) } } : {}) })) });
   const sum = (...items: string[]) => rubrics.filter((rubric) => items.includes(rubric.item)).reduce((total, rubric) => total + rubric.minutes, 0);
   // As linhas que o contador lança têm de fechar com os totais da apuração; divergência bloqueia a entrega.
   if (sum('overtime', 'expired_credit', 'bank_payroll') !== payrollOvertimeMinutes
     || sum('absence_day', 'absence_hours', 'settlement_discount') !== discountMinutes) throw fail('As linhas por rubrica não fecham com os totais da apuração.');
   const cpf = digits(mirror.employee.cpf);
   return {
-    schemaVersion: 3, employee: { uid: mirror.employee.uid, name: mirror.employee.name,
+    schemaVersion: 4, employee: { uid: mirror.employee.uid, name: mirror.employee.name,
       ...(cpf.length === 11 ? { cpfMasked: '***.***.' + cpf.slice(6, 9) + '-' + cpf.slice(9) } : {}) }, employer: input.employer,
     competence: month.competence, closureVersion: month.closureVersion,
     mirror: { days: mirror.days.map((day) => ({ date: day.date, pairedMinutes: day.pairedMinutes === null ? null : minutes(day.pairedMinutes),

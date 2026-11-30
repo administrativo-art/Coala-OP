@@ -600,7 +600,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
             val notices = listOfNotNull(
                 "O mês aberto pode mudar até o fechamento.".takeIf { response.previewCompetences.isNotEmpty() },
                 statement.missing.takeIf { it.isNotEmpty() }?.let { "Falta apurar: ${it.joinToString()}" },
-                statement.nightMinutes.takeIf { it > 0 }?.let { "${TimeRules.durationText(it)} em período noturno. Hora reduzida e adicional seguem para conferência da folha." },
+                statement.nightMinutes.takeIf { it > 0 }?.let { TimeRules.nightNotice(it, statement.reducedNight) },
                 statement.lines.count { TimeRules.bankGroup(it.line.nature) == "review" }.takeIf { it > 0 }?.let { "$it ${if (it == 1) "lançamento" else "lançamentos"} a conferir pelo DP." })
             if (notices.isNotEmpty()) Column(Modifier.fillMaxWidth().background(Tokens.warningBg, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(if (response.previewCompetences.isNotEmpty()) "Prévia: antes do fechamento" else "Antes de conferir", color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
