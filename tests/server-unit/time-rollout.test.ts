@@ -71,13 +71,14 @@ test('deployed daily scheduler stays inert without release and does not read its
   assert.equal(effects, 0);
 }));
 
-test('stored v3 to v8 calculations are readable while unknown algorithms fail closed', () => {
+test('stored v3 to v9 calculations are readable while unknown algorithms fail closed', () => {
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v3'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v4'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v5'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v6'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v7'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v8'), true);
+  assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v9'), true);
   for (const value of ['time-bank-v2', 'time-bank-v999', null, undefined]) assert.equal(isReadableTimeBankAlgorithmVersion(value), false);
 });
 
@@ -110,6 +111,21 @@ test('the published 11h rest start date is readable by the server, so a typo can
     assert.doesNotThrow(() => gates.restRuleFrom());
   } finally {
     if (previous === undefined) delete process.env.DP_TIME_INTERJORNADA_FROM; else process.env.DP_TIME_INTERJORNADA_FROM = previous;
+  }
+}));
+
+test('the published reduced night hour start date is readable by the server', async () => disabled(() => {
+  const gates = serverModuleLoader({})('src/features/dp/time-config/rollout.server.ts') as typeof import('../../src/features/dp/time-config/rollout.server');
+  const published = /- variable: DP_TIME_NIGHT_REDUCED_FROM\n\s+value: "([^"]*)"/.exec(readFileSync('apphosting.yaml', 'utf8'))?.[1];
+  const previous = process.env.DP_TIME_NIGHT_REDUCED_FROM;
+  try {
+    assert.notEqual(published, undefined);
+    process.env.DP_TIME_NIGHT_REDUCED_FROM = published;
+    assert.doesNotThrow(() => gates.reducedNightFrom());
+    process.env.DP_TIME_NIGHT_REDUCED_FROM = '01/11/2026';
+    assert.throws(() => gates.reducedNightFrom(), (error: { code?: string }) => error.code === 'DP_TIME_NIGHT_REDUCED_DATE_INVALID');
+  } finally {
+    if (previous === undefined) delete process.env.DP_TIME_NIGHT_REDUCED_FROM; else process.env.DP_TIME_NIGHT_REDUCED_FROM = previous;
   }
 }));
 
