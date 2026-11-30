@@ -49,7 +49,7 @@ const ISSUE_LABELS: Partial<Record<BankIssue, string>> = {
 const NATURE: Record<BankStatementLine["line"]["nature"], { title: (line: BankStatementLine["line"]) => string; sign: 1 | -1 | 0; tone: string; mark: string }> = {
   bank_credit: { title: (line) => `Banco de horas · crédito${line.factor && line.factor !== 1 ? ` ×${String(line.factor).replace(".", ",")}` : ""}`, sign: 1, tone: "bg-ds-ok-bg text-ds-ok", mark: "+" },
   bank_debit: { title: () => "Banco de horas · débito", sign: -1, tone: "bg-ds-danger-bg text-ds-danger", mark: "−" },
-  payroll_overtime: { title: (line) => `Folha · hora extra${line.ratePercent ? ` ${line.ratePercent}%` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },
+  payroll_overtime: { title: (line) => `Folha · ${line.reason === "payroll_settlement" || line.reason === "credit_expired" ? "banco de horas" : "hora extra"}${(line.origin?.ratePercent ?? line.ratePercent) !== undefined ? ` ${line.origin?.ratePercent ?? line.ratePercent}%` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },
   payroll_discount: { title: () => "Folha · desconto", sign: -1, tone: "bg-ds-danger-bg text-ds-danger", mark: "$" },
   payroll_indemnity: { title: (line) => line.reason === "rest_suppressed" ? "Folha · descanso de 11h entre jornadas"
     : `Folha · intervalo intrajornada${line.categoryId ? ` (${line.categoryId})` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },

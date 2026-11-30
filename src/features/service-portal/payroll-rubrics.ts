@@ -29,7 +29,7 @@ export type RubricItem = keyof typeof RUBRIC_ITEMS;
 
 /**
  * `included`: a quantidade já traz o adicional. `not_included`: horas apuradas, sem adicional. `discount`: horas a descontar.
- * `check`: saldo do banco, que pode já trazer o fator do crédito; o contador confere antes de aplicar percentual.
+ * `check`: hora do banco sem faixa de origem; o contador confere antes de aplicar percentual.
  */
 export type RubricAdditional = 'included' | 'not_included' | 'discount' | 'check';
 
@@ -60,7 +60,15 @@ function restDetail(line: BankLine, date: string) {
     + `descanso de ${clock(11 * 60 - line.minutes)}, faltou ${clock(line.minutes)} para 11h.`;
 }
 
-function explain(item: RubricItem, minutes: number, ratePercent: number | null, launch: number, details: string[]) {
+function explain(item: RubricItem, minutes: number, ratePercent: number | null, launch: number, worked: number | null, details: string[]) {
+  if (ratePercent !== null && worked !== null) {
+    const real = Math.round(worked);
+    const conversion = Math.abs(worked - minutes) < 1e-9 ? '' : `${clock(minutes)} creditada(s) no banco correspondem a ${clock(real)} trabalhada(s). `;
+    return `${item === 'expired_credit' ? 'Hora do banco vencida' : 'Hora do banco paga na folha'}, da faixa de ${decimal(ratePercent)}%. ${conversion}`
+      + `${clock(real)} × ${decimal((100 + ratePercent) / 100)} (hora normal + adicional de ${decimal(ratePercent)}%) = ${clock(launch)}. `
+      + 'O adicional já está incluído na quantidade; lançar em rubrica que não aplique o percentual de novo.'
+      + (Math.abs(worked - real) > 1e-9 || (real * (100 + ratePercent)) % 100 !== 0 ? ' O tempo trabalhado aparece arredondado ao minuto; a quantidade é calculada pelo valor exato e a fração sobe.' : '');
+  }
   if (ratePercent !== null) {
     const rounded = (minutes * (100 + ratePercent)) % 100 !== 0 ? ' A fração de minuto foi arredondada para cima.' : '';
     const origin = item === 'break_indemnity' ? `Tempo de intervalo não concedido. ${details.map((text) => `${text} `).join('')}`
@@ -69,8 +77,8 @@ function explain(item: RubricItem, minutes: number, ratePercent: number | null, 
       + `O adicional já está incluído na quantidade; lançar em rubrica que não aplique o percentual de novo.${rounded}`;
   }
   const texts: Partial<Record<RubricItem, string>> = {
-    expired_credit: 'Horas do banco que venceram e foram para a folha, na quantidade em que foram creditadas no banco: ela pode já conter o fator de crédito da política. O sistema não calculou o adicional de folha destas horas; conferir o fator antes de aplicar qualquer percentual.',
-    bank_payroll: 'Horas do banco encaminhadas à folha, na quantidade em que foram creditadas no banco: ela pode já conter o fator de crédito da política. O sistema não calculou o adicional de folha destas horas; conferir o fator antes de aplicar qualquer percentual.',
+    expired_credit: 'Horas do banco vencidas sem faixa de origem identificada (ex.: ajuste manual), na quantidade creditada. O sistema não calculou o adicional destas horas; conferir a origem antes de aplicar percentual.',
+    bank_payroll: 'Horas do banco encaminhadas à folha sem faixa de origem identificada (ex.: ajuste manual), na quantidade creditada. O sistema não calculou o adicional destas horas; conferir a origem antes de aplicar percentual.',
     night: 'Tempo apurado entre 22h e 5h, em minutos de relógio. Não inclui a hora noturna reduzida (52min30s) nem o adicional noturno: converter antes de calcular o valor.',
     absence_day: 'Horas dos dias de falta sem abono, para desconto. O reflexo no descanso semanal não está incluído.',
     absence_hours: 'Horas de falta parcial ou atraso sem abono, para desconto. O reflexo no descanso semanal não está incluído.',
@@ -87,8 +95,9 @@ function itemOf(line: BankLine, wholeDayAbsence: boolean): { item: RubricItem; a
     return { item: wholeDayAbsence ? 'absence_day' : 'absence_hours', additional: 'discount' };
   }
   if (line.nature !== 'payroll_overtime') return null;
-  if (line.reason === 'credit_expired') return { item: 'expired_credit', additional: 'check' };
-  if (line.reason === 'payroll_settlement' && line.ratePercent === undefined) return { item: 'bank_payroll', additional: 'check' };
+  // Hora do banco que vira pagamento: leva o adicional da faixa de origem; sem origem conhecida, o contador confere.
+  if (line.reason === 'credit_expired') return { item: 'expired_credit', additional: line.origin ? 'included' : 'check' };
+  if (line.reason === 'payroll_settlement' && line.ratePercent === undefined) return { item: 'bank_payroll', additional: line.origin ? 'included' : 'check' };
   return { item: 'overtime', additional: 'included' };
 }
 
@@ -98,16 +107,19 @@ export function buildPayrollRubrics(input: {
   days: Array<{ date: string; unjustifiedAbsence: boolean; nightMinutes: number }>;
 }): PayrollRubric[] {
   const wholeDays = new Set(input.days.filter((day) => day.unjustifiedAbsence).map((day) => day.date));
-  const groups = new Map<string, { item: RubricItem; additional: RubricAdditional; ratePercent: number | null; minutes: number; dates: Set<string>; details: Array<{ date: string; text: string }> }>();
-  const add = (item: RubricItem, additional: RubricAdditional, ratePercent: number | null, minutes: number, date: string, detail = '') => {
+  const groups = new Map<string, { item: RubricItem; additional: RubricAdditional; ratePercent: number | null; minutes: number; dates: Set<string>; details: Array<{ date: string; text: string }>;
+    /** Hora do banco: tempo realmente trabalhado (creditado ÷ fator), base do adicional. */ worked: number | null }>();
+  const add = (item: RubricItem, additional: RubricAdditional, ratePercent: number | null, minutes: number, date: string, detail = '', worked: number | null = null) => {
     if (!minutes) return;
     const key = JSON.stringify([item, ratePercent]);
-    const current = groups.get(key) ?? { item, additional, ratePercent, minutes: 0, dates: new Set<string>(), details: [] };
+    const current = groups.get(key) ?? { item, additional, ratePercent, minutes: 0, dates: new Set<string>(), details: [], worked: null };
+    if (worked !== null) current.worked = (current.worked ?? 0) + worked;
     current.minutes += minutes; current.dates.add(date); if (detail) current.details.push({ date, text: detail }); groups.set(key, current);
   };
   for (const { date, line } of input.lines) {
     const found = itemOf(line, wholeDays.has(date));
-    if (found) add(found.item, found.additional, found.additional === 'included' ? line.ratePercent! : null, line.minutes, date, restDetail(line, date));
+    if (found) add(found.item, found.additional, found.additional === 'included' ? line.origin?.ratePercent ?? line.ratePercent! : null, line.minutes, date,
+      restDetail(line, date), line.origin ? line.minutes / line.origin.factor : null);
   }
   for (const day of input.days) add('night', 'not_included', null, day.nightMinutes, day.date);
   const order = Object.keys(RUBRIC_ITEMS);
@@ -115,9 +127,10 @@ export function buildPayrollRubrics(input: {
     .sort((left, right) => order.indexOf(left.item) - order.indexOf(right.item) || (left.ratePercent ?? 0) - (right.ratePercent ?? 0))
     .map((group) => {
       const { label, nature } = RUBRIC_ITEMS[group.item];
-      const launchMinutes = group.ratePercent === null ? group.minutes : equivalentMinutes(group.minutes, group.ratePercent);
+      // Sobre o tempo trabalhado, nunca sobre o creditado: o fator do banco não soma com o adicional.
+      const launchMinutes = group.ratePercent === null ? group.minutes : equivalentMinutes(group.worked ?? group.minutes, group.ratePercent);
       return { item: group.item, label, nature, natureName: nature ? RUBRIC_NATURES[nature] : null, minutes: group.minutes,
         ratePercent: group.ratePercent, additional: group.additional, launchMinutes, dates: [...group.dates].sort(),
-        explanation: explain(group.item, group.minutes, group.ratePercent, launchMinutes, group.details.sort((left, right) => left.date.localeCompare(right.date)).map((detail) => detail.text)) };
+        explanation: explain(group.item, group.minutes, group.ratePercent, launchMinutes, group.worked, group.details.sort((left, right) => left.date.localeCompare(right.date)).map((detail) => detail.text)) };
     });
 }
