@@ -28,6 +28,7 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   const overtimeSaved: Array<Record<string, unknown>> = [];
   const released: Array<Record<string, unknown>> = [];
   const marked: Array<Record<string, unknown>> = [];
+  const breakDecisions: Array<Record<string, unknown>> = [];
   const marksView = (uid: string) => {
     const stamp = { by: E2E_USER.uid, at: `${date(8)}T12:00:00.000Z` };
     const mine = marked.filter((item) => item.employeeUid === uid);
@@ -102,6 +103,14 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
       people: [{ uid: 'closure-ana-e2e', name: 'Ana Fechamento E2E', status: 'closed', packageStatus: 'signed', phase: 'signed', sentAt: null, closedAt: null, overdue: false },
         { uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', status: 'pending', packageStatus: 'not_sent', phase: 'awaiting_payslip', released: false, sentAt: null, closedAt: null, overdue: false }] });
     if (url.pathname.endsWith('/closing-packages')) return json({ closure: { status: 'closed', version: 1 }, payslip: null, email: true, reconciliation: { status: 'missing' }, package: null });
+    if (url.pathname.endsWith('/time-bank') && route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'decide_break') {
+      breakDecisions.push(route.request().postDataJSON());
+      return json({ movement: {} });
+    }
+    if (url.pathname.endsWith('/time-bank') && url.searchParams.get('breaksOf')) return json({ competence: closedMonth, closureVersion: 1, canDecide: true,
+      items: url.searchParams.get('employeeUid') !== 'closure-bia-e2e' ? [] : [{ date: `${closedMonth}-05`, restKind: 'intrajornada', required: true, systemMinutes: null,
+        restReview: null, breakInfo: { plannedMinutes: 60, pauses: [20] },
+        decision: breakDecisions.length ? { minutes: breakDecisions[0].minutes, reason: breakDecisions[0].reason, at: `${closedMonth}-28T12:00:00.000Z` } : null }] });
     if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: null, closures: {}, previewCompetences: [] });
     if (url.pathname.endsWith('/day-corrections')) return json({ items: [] });
     // O botão de ponto do topo consulta as opções em qualquer página.
@@ -231,6 +240,22 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(sidebar.getByText('1 de 2 assinadas')).toBeVisible();
   await sidebar.getByRole('button', { name: /Bia Fechamento E2E/ }).click();
   await expect(page.getByText('Etapa 4 de 7 · Aguardando contracheque')).toBeVisible();
+  // Intervalo apontado no fechamento: o DP decide na etapa 2, com o tempo sugerido pelas pausas e motivo obrigatório.
+  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Banco de horas e extras/ }).click();
+  const breaks = page.getByRole('region', { name: 'Intervalo e descanso' });
+  await expect(breaks.getByText('Falta decidir (trava a liberação ao contador)')).toBeVisible();
+  await breaks.getByRole('button', { name: /^Decidir Intervalo de descanso e refeição de 05/ }).click();
+  await expect(breaks.getByRole('textbox', { name: /^Tempo a pagar/ })).toHaveValue('0:40');
+  await breaks.getByRole('button', { name: 'Pagar este tempo' }).click();
+  await expect(breaks.getByRole('alert')).toContainText('motivo');
+  expect(breakDecisions).toHaveLength(0);
+  await breaks.getByRole('textbox', { name: /^Motivo de/ }).fill('Intervalo conferido com a pessoa.');
+  await breaks.screenshot({ path: testInfo.outputPath('decidir-intervalo.png') });
+  await breaks.getByRole('button', { name: 'Pagar este tempo' }).click();
+  await expect(breaks.getByText('Decidido: pagar 0h40')).toBeVisible();
+  await breaks.screenshot({ path: testInfo.outputPath('intervalo-decidido.png') });
+  expect(breakDecisions[0]).toMatchObject({ employeeUid: 'closure-bia-e2e', date: `${closedMonth}-05`, restKind: 'intrajornada', minutes: 40, expectedVersion: 1,
+    reason: 'Intervalo conferido com a pessoa.' });
   // Liberar ao contador usa os acessos de Prestadores e a prévia de sempre, com a pessoa já escolhida.
   await page.route('**/api/dp/service-providers**', (route) => {
     const body = new URL(route.request().url()).pathname.endsWith('/closures')

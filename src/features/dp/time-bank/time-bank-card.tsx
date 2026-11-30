@@ -238,7 +238,7 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
           <div className="flex gap-2 md:col-span-2"><Button size="sm" disabled={busy} onClick={() => void createMovement()}>Registrar</Button>
             <Button size="sm" variant="ds-ghost" onClick={() => setMovementOpen(false)}>Cancelar</Button></div>
         </div>}
-        {statement.movements.filter((item) => item.status === "active" && item.kind !== "overtime_approval").map((movement) => <div key={movement.id} className="rounded-ds-btn border border-ds-border px-2 py-1.5 text-xs">
+        {statement.movements.filter((item) => item.status === "active" && item.kind !== "overtime_approval" && item.kind !== "break_decision").map((movement) => <div key={movement.id} className="rounded-ds-btn border border-ds-border px-2 py-1.5 text-xs">
           <div className="flex items-center justify-between gap-2"><span>{dateBR(movement.date)} · {movement.reason}</span>
             {reversingId !== movement.id ? <Button size="sm" variant="ds-ghost" onClick={() => setReversingId(movement.id)}>Estornar</Button> : null}</div>
           {reversingId === movement.id ? <div className="mt-2 space-y-2"><Textarea placeholder="Motivo do estorno" value={reversalReason} onChange={(event) => setReversalReason(event.target.value)} />
