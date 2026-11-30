@@ -72,7 +72,7 @@ export function PolicyRulesFields({ value, onChange }: { value: PolicyRulesForm;
               <Field label="Adicional (%)" htmlFor="policy-intrajornada-rate" hint={`Mínimo de ${LEGAL_INTRAJORNADA_DEFAULT.ratePercent}%.`}><Input id="policy-intrajornada-rate" type="number" min={LEGAL_INTRAJORNADA_DEFAULT.ratePercent} step="0.01" className={fieldInputClass} value={value.intrajornadaRate} onChange={(event) => set({ intrajornadaRate: event.target.value })} /></Field>
             </div>
             <SourceFields idPrefix="policy-intrajornada" value={value.intrajornadaSource} onChange={(intrajornadaSource) => set({ intrajornadaSource })} />
-            <TimeConfigurationNotice>Atenção: a entrega ao contador ainda não leva esta parcela, e um mês com intervalo a pagar fica bloqueado nela. Dia sem pausa, pausas divididas, turno de 6h estendido, intervalo reduzido, turno manual ou noturno vão para decisão do DP.</TimeConfigurationNotice>
+            <TimeConfigurationNotice>Atenção: dia com alerta de intervalo só é liberado ao contador depois que o DP decide, com o mês fechado, em “Intervalo e descanso”. Dia sem pausa, pausas divididas, turno de 6h estendido, intervalo reduzido, turno manual ou noturno vão para decisão do DP.</TimeConfigurationNotice>
           </div>
         ) : null}
       </PanelSection>

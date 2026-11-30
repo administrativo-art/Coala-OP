@@ -6,6 +6,7 @@ import { Check, Lock } from "lucide-react";
 
 import { StatusPill } from "@/components/ui/status-pill";
 import type { TimeRecordingMonthSummary } from "@/features/dp/rep-p/my-time-recording-page";
+import { BreakDecisionCard } from "./break-decision-card";
 import { REASON_LABELS, TimeBankCard, type TimeBankStatementResponse } from "@/features/dp/time-bank/time-bank-card";
 import type { BankStatementLine } from "@/features/dp/time-bank/core";
 import { cn } from "@/lib/utils";
@@ -155,6 +156,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
             </ul>
           ) : <p className="px-4 py-6 text-center text-sm text-ds-ink-muted">{bank ? "Nenhum lançamento de banco ou hora extra neste mês." : "Lendo o extrato…"}</p>}
         </div>}
+        {closed ? <BreakDecisionCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} refreshKey={dataKey}
+          onSaved={() => { dataChanged(); onBankUpdated(); }} /> : null}
         <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />
       </section>
 

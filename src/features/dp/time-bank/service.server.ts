@@ -11,7 +11,7 @@ import { readRepPMarkingsForMirror, readRepPPilotMarkingsForBank } from '@/featu
 import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workflow-types';
 import { competenceRange, OPEN_ABSENCE_STATUSES, sha256, type ClosureAdjustment, type ClosurePerson } from '@/features/dp/time-adjustments/closure-core';
 import { canReadEmployeeTimeRecording } from '@/features/dp/rep-p/employee-time-access.server';
-import { assertClosureAccess, readCompetenceClosure, type ClosureRecord } from '@/features/dp/time-adjustments/closure.server';
+import { assertClosureAccess, canDecideForPerson, readCompetenceClosure, type ClosureRecord } from '@/features/dp/time-adjustments/closure.server';
 import { ADJUSTMENTS, CLOSURES, closureKey, adjustmentOperations, type AdjustmentRecord } from '@/features/dp/time-adjustments/service.server';
 import { AUTOMATIC_ABSENCES, type AutomaticAbsenceRecord } from '@/features/dp/time-adjustments/automatic-absence.server';
 import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from '@/features/dp/time-adjustments/automatic-absence-core';
@@ -33,7 +33,7 @@ import { applyOvertimeDecision, type OvertimeDecisions } from './overtime-decisi
 import { readOvertimeDecisionDays } from './overtime-decision-store.server';
 import { applyAbono } from '@/features/dp/time-adjustments/closure-marks';
 import { readAbonos } from '@/features/dp/time-adjustments/closure-marks-store.server';
-import { payrollReviewReason, type PayrollPersonStatus, type PayrollReadiness } from './payroll-readiness';
+import { payrollReviewReason, undecidedBreakDates, type PayrollPersonStatus, type PayrollReadiness } from './payroll-readiness';
 import { cycleOf } from './cycle';
 import type { TimeBankActionInput } from './schemas';
 
@@ -427,8 +427,16 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
           return { uid, status: 'outdated', reason: 'Apuração incompatível. Reabra e feche a competência para gerar uma nova versão.' };
         }
         const breakDates = group[index].get('breakReviewDates') as string[] | undefined;
-        if (breakDates?.length) {
-          return { uid, status: 'review', reason: 'Confira o intervalo e seu efeito na folha em ' + breakDates.join(', ') + '. Para corrigir o ponto, reabra a competência.' };
+        const needsDecision = Boolean(breakDates?.length) || month.days.some((day) => day.issues.includes('BREAK_REVIEW'));
+        let movements: BankManualMovement[] = [];
+        if (needsDecision || month.days.some((day) => day.lines.some((line) => line.reason === 'pending_approval'))) {
+          const records = await tx.get(movementCollection(deps, context.workspace_id, competence).where('uid', '==', uid).limit(501));
+          if (records.size > 500) return { uid, status: 'review', reason: 'O volume de movimentos excedeu o limite de conferência.' };
+          movements = records.docs.map((item) => item.data() as BankManualMovement);
+        }
+        const undecided = undecidedBreakDates(month, movements, breakDates ?? []);
+        if (undecided.length) {
+          return { uid, status: 'review', reason: 'Decida o intervalo de ' + undecided.map((date) => date.slice(8, 10) + '/' + date.slice(5, 7)).join(', ') + ' em “Intervalo e descanso”. Para corrigir o ponto, reabra a competência.' };
         }
         let previous: BankMonthDocument | undefined;
         const crossesWeek = month.days.some((day) => Number(day.date.slice(-2)) <= initialWeekDays &&
@@ -448,13 +456,6 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
           if ((member.exists && !previous) || (previous && (!isReadableTimeBankAlgorithmVersion(previous.algorithmVersion) || previous.closureVersion !== priorVersion || previous.competence !== priorMonth || !Array.isArray(previous.days)))) {
             return { uid, status: 'review', reason: 'Confira a apuração do mês anterior para calcular o limite semanal.' };
           }
-        }
-        const hasApproval = month.days.some((day) => day.lines.some((line) => line.reason === 'pending_approval'));
-        let movements: BankManualMovement[] = [];
-        if (hasApproval) {
-          const records = await tx.get(movementCollection(deps, context.workspace_id, competence).where('uid', '==', uid).limit(501));
-          if (records.size > 500) return { uid, status: 'review', reason: 'O volume de movimentos excedeu o limite de conferência.' };
-          movements = records.docs.map((item) => item.data() as BankManualMovement);
         }
         let reason = payrollReviewReason(month, movements, previous);
         if (!reason) {
@@ -537,7 +538,9 @@ export async function readBankStatementForProvider(
 
 export async function readBankStatement(context: ServerUserContext, query: { employeeUid?: string; date?: string }, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
-  return statementFor(deps, context.workspace_id, await subject(deps, context, query.employeeUid, 'read'), query.date);
+  const found = await statementFor(deps, context.workspace_id, await subject(deps, context, query.employeeUid, 'read'), query.date);
+  // Motivo e autor da decisão de intervalo são internos do DP: o extrato leva só o resultado, nas linhas.
+  return found.statement ? { ...found, statement: { ...found.statement, movements: found.statement.movements.filter((movement) => movement.kind !== 'break_decision') } } : found;
 }
 
 /** Data civil de Brasília: o ciclo só termina depois do último dia no fuso da empresa. */
@@ -737,6 +740,117 @@ export async function createBankMovement(context: ServerUserContext, input: Manu
   });
 }
 
+const BREAK_KINDS = {
+  // O intervalo de refeição vai até 2h (CLT art. 71): acima disso é erro de digitação.
+  intrajornada: { reason: 'break_suppressed' as const, category: 'Intrajornada', maximum: 2 * 60 },
+  interjornada: { reason: 'rest_suppressed' as const, category: 'Interjornada', maximum: 11 * 60 },
+};
+const BREAK_DEFAULT_RATE = 50;
+
+/** O que o fechamento da pessoa deixou para o DP: intervalos apontados, valores calculados e descansos não calculados. */
+async function breakSubject(deps: Dependencies, workspaceId: string, competence: string, uid: string, tx?: Transaction) {
+  const closureRef = competenceRef(deps, workspaceId, competence);
+  const current = await (tx ? tx.get(closureRef) : closureRef.get());
+  if (current.get('status') !== 'closed') return null;
+  const version = Number(current.get('version'));
+  const frozen = closureRef.collection('versions').doc(String(version));
+  const refs = [frozenPeople(frozen).doc(uid), bankRef(deps, workspaceId, competence, version, uid)];
+  const [person, bank] = tx ? await tx.getAll(...refs) : await deps.hrDb.getAll(...refs);
+  if (!person.exists) throw fail('PTRP_BANK_SUBJECT_INVALID', 'Pessoa fora da equipe desta versão.', 'NOT_FOUND');
+  const month = bank.data() as BankMonthDocument | undefined;
+  if (!month) throw fail('PTRP_BREAK_BANK_MISSING', 'Apure o mês desta pessoa antes de decidir o intervalo.', 'CONFLICT');
+  const breakDates = (person.get('breakReviewDates') as string[] | undefined) ?? [];
+  const flaggedOnly = breakDates.filter((date) => !month.days.some((day) => day.date === date))
+    .map((date) => ({ date, restKind: 'intrajornada' as const, required: true, systemLine: null, restReview: null, breakInfo: null }));
+  const items = [...month.days.flatMap((day) => (Object.keys(BREAK_KINDS) as Array<keyof typeof BREAK_KINDS>).flatMap((restKind) => {
+    const kind = BREAK_KINDS[restKind];
+    const systemLine = day.lines.find((line) => line.reason === kind.reason) ?? null;
+    const flagged = restKind === 'intrajornada' ? breakDates.includes(day.date) || day.issues.includes('BREAK_REVIEW') : Boolean(day.restReview);
+    if (!flagged && !systemLine) return [];
+    return [{ date: day.date, restKind, required: restKind === 'intrajornada' && (breakDates.includes(day.date) || day.issues.includes('BREAK_REVIEW')),
+      systemLine, restReview: restKind === 'interjornada' ? day.restReview ?? null : null,
+      breakInfo: restKind === 'intrajornada' ? day.breakInfo ?? null : null }];
+  })), ...flaggedOnly].sort((left, right) => left.date.localeCompare(right.date));
+  return { version, items, month };
+}
+
+/** A decisão que vale: a mais recente daquele dia e tipo. Recebe só as da versão vigente. */
+function currentBreakDecision(movements: BankManualMovement[], date: string, reason: string) {
+  return movements.filter((movement) => movement.date === date && movement.line.reason === reason)
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt)).at(-1) ?? null;
+}
+
+/** DP: intervalos e descansos da pessoa na versão fechada, com a decisão vigente de cada um. */
+export async function readBreakDecisions(context: ServerUserContext, query: { competence: string; employeeUid: string }, injected: Partial<Dependencies> = {}) {
+  assertClosureAccess(context, 'read');
+  const deps = { ...defaults, ...injected };
+  await subject(deps, context, query.employeeUid, 'read');
+  const found = await breakSubject(deps, context.workspace_id, query.competence, query.employeeUid);
+  if (!found) return { competence: query.competence, closureVersion: null, canDecide: false, items: [] };
+  const movements = (await movementsFor(deps, context.workspace_id, query.employeeUid, [query.competence]))
+    .filter((movement) => movement.kind === 'break_decision' && movement.status === 'active' && movement.sourceClosureVersion === found.version)
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  return { competence: query.competence, closureVersion: found.version, canDecide: canDecideForPerson(context, query.employeeUid),
+    items: found.items.map(({ systemLine, ...item }) => {
+      const decision = currentBreakDecision(movements, item.date, BREAK_KINDS[item.restKind].reason);
+      return { ...item, systemMinutes: systemLine?.minutes ?? null,
+        // Quem consulta o próprio ponto não recebe o texto interno.
+        decision: decision ? { id: decision.id, minutes: decision.line.minutes, reason: query.employeeUid === context.decoded.uid ? '' : decision.reason, at: decision.createdAt } : null };
+    }) };
+}
+export type BreakDecisionsView = Awaited<ReturnType<typeof readBreakDecisions>>;
+
+/**
+ * Grava a decisão como movimento imutável da versão fechada. Uma decisão nova do mesmo dia substitui a anterior no
+ * cálculo; as duas ficam no histórico. Não altera marcações, apuração gravada nem o fechamento.
+ */
+export async function decideBreak(context: ServerUserContext, input: Extract<TimeBankActionInput, { action: 'decide_break' }>, injected: Partial<Dependencies> = {}) {
+  assertClosureAccess(context, 'close');
+  if (!canDecideForPerson(context, input.employeeUid)) throw fail('PTRP_BREAK_DECISION_FORBIDDEN', 'Sem permissão para decidir o intervalo desta pessoa.', 'NOT_FOUND');
+  const deps = { ...defaults, ...injected };
+  await subject(deps, context, input.employeeUid, 'close');
+  const competence = input.date.slice(0, 7);
+  const kind = BREAK_KINDS[input.restKind];
+  if (input.minutes > kind.maximum) throw fail('PTRP_BREAK_DECISION_MINUTES', 'O tempo informado passa do máximo deste intervalo.');
+  const requestHash = sha256(JSON.stringify([input.action, input.employeeUid, input.date, input.expectedVersion, input.expectedDecisionId, input.restKind, input.minutes, input.reason]));
+  const operationTarget = movementOperationRef(deps, context.workspace_id, input.employeeUid, input.operationId);
+  const guardTarget = movementGuardRef(deps, context.workspace_id, input.employeeUid);
+  const id = movementKey(context.workspace_id, input.employeeUid, input.operationId);
+  const ref = movementCollection(deps, context.workspace_id, competence).doc(id);
+  return deps.hrDb.runTransaction(async (tx) => {
+    // Dentro da transação: numa repetição, quem grava depois fica com o horário posterior.
+    const createdAt = deps.now().toISOString();
+    const [operation, existing, guard] = await Promise.all([tx.get(operationTarget), tx.get(ref), tx.get(guardTarget)]);
+    if (operation.exists) {
+      if (operation.get('requestHash') !== requestHash || !existing.exists) throw fail('PTRP_BANK_OPERATION_CONFLICT', 'Esta operação já foi usada com outros dados.', 'CONFLICT');
+      return existing.data() as BankManualMovement;
+    }
+    const found = await breakSubject(deps, context.workspace_id, competence, input.employeeUid, tx);
+    if (!found) throw fail('PTRP_BANK_NOT_CLOSED', 'A decisão vale para o mês fechado. Feche a competência antes.', 'CONFLICT');
+    if (found.version !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.', 'CONFLICT');
+    const item = found.items.find((candidate) => candidate.date === input.date && candidate.restKind === input.restKind);
+    if (!item) throw fail('PTRP_BREAK_DECISION_NOTHING', 'Não há intervalo a decidir neste dia.', 'CONFLICT');
+    const stored = await tx.get(movementCollection(deps, context.workspace_id, competence).where('uid', '==', input.employeeUid).limit(501));
+    if (stored.size > 500) throw fail('PTRP_BANK_MOVEMENTS_TRUNCATED', 'Há movimentos demais no mês para decidir com segurança.', 'CONFLICT');
+    const standing = currentBreakDecision(stored.docs.map((doc) => doc.data() as BankManualMovement)
+      .filter((movement) => movement.kind === 'break_decision' && movement.status === 'active' && movement.sourceClosureVersion === found.version), input.date, kind.reason);
+    if ((standing?.id ?? null) !== input.expectedDecisionId) throw fail('PTRP_BREAK_DECISION_CHANGED', 'Outra decisão foi registrada neste dia. Atualize e confira antes de decidir.', 'CONFLICT');
+    // Mantém o percentual calculado; sem cálculo, o mínimo legal.
+    const ratePercent = item.systemLine?.ratePercent ?? BREAK_DEFAULT_RATE;
+    const sameAsSystem = item.systemLine?.minutes === input.minutes;
+    const record: BankManualMovement = { id, uid: input.employeeUid, date: input.date, competence, status: 'active', kind: 'break_decision',
+      minutes: input.minutes, reason: input.reason, createdAt, createdBy: context.decoded.uid, operationId: input.operationId, requestHash,
+      sourceClosureVersion: found.version,
+      line: { nature: 'payroll_indemnity', minutes: input.minutes, reason: kind.reason, categoryId: item.systemLine?.categoryId ?? kind.category, ratePercent, decided: true,
+        ...(sameAsSystem && item.systemLine?.rest ? { rest: item.systemLine.rest } : {}) } };
+    tx.create(ref, record);
+    tx.create(operationTarget, { workspaceId: context.workspace_id, uid: input.employeeUid, operationId: input.operationId, requestHash, competence, movementId: id, createdAt });
+    tx.create(ref.collection('audit').doc(), { action: 'created', actorId: context.decoded.uid, at: createdAt, reason: input.reason });
+    tx.set(guardTarget, { workspaceId: context.workspace_id, uid: input.employeeUid, revision: guardRevision(guard) + 1, updatedAt: createdAt }, { merge: true });
+    return record;
+  });
+}
+
 export async function reverseBankMovement(context: ServerUserContext, input: Extract<TimeBankActionInput, { action: 'reverse' }>, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'close');
@@ -748,6 +862,8 @@ export async function reverseBankMovement(context: ServerUserContext, input: Ext
     const [snapshot, guard] = await Promise.all([tx.get(ref), tx.get(guardTarget)]);
     const movement = snapshot.data() as BankManualMovement | undefined;
     if (!movement || movement.uid !== input.employeeUid || movement.date !== input.date) throw fail('PTRP_BANK_MOVEMENT_NOT_FOUND', 'Movimento não encontrado.', 'NOT_FOUND');
+    // O estorno não confere quem pode decidir sobre a pessoa: a correção é uma nova decisão.
+    if (movement.kind === 'break_decision') throw fail('PTRP_BREAK_DECISION_REVERSAL_FORBIDDEN', 'Decisão de intervalo não é estornada. Use “Alterar decisão” em “Intervalo e descanso”.', 'CONFLICT');
     if (movement.status === 'reversed') return movement;
     if (movement.settlementCycle) throw fail('PTRP_BANK_SETTLEMENT_REVERSAL_FORBIDDEN', 'A liquidação do ciclo não pode ser estornada isoladamente. Registre uma correção auditável com o DP.', 'CONFLICT');
     const reversed = { ...movement, status: 'reversed' as const, reversedAt: at, reversedBy: context.decoded.uid, reversalReason: input.reason };

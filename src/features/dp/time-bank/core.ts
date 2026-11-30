@@ -83,6 +83,9 @@ export type BankDay = {
   lines: BankLine[]; issues: BankIssue[];
   /** Batidas que abrem e fecham o dia (v8). Nulo ou ausente: dia sem batida, ou apuração anterior à v8. */
   workSpan?: WorkSpan | null;
+  /** Intervalo previsto e pausas registradas: só informa o DP na hora de decidir. Opcional, sem mudar o cálculo:
+   *  há apurações v8 sem ele. */
+  breakInfo?: { plannedMinutes: number | null; pauses: number[] };
   /** Descanso de 11h que não deu para calcular sozinho. Aviso para o DP: não bloqueia o fechamento nem a entrega. */
   restReview?: RestReview;
 };
@@ -268,7 +271,9 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
   const worked = pairedMinutes(markings);
   const day: BankDay = { date: input.date, kind, holiday: input.holiday, sunday, referenceMinutes: kind === 'workday' ? shift?.referenceMinutes ?? null : null,
     plannedMinutes: kind === 'workday' ? shift?.plannedMinutes ?? null : null, workedMinutes: worked, consideredMinutes: null, deltaMinutes: null,
-    workSpan: workSpanOf(markings, shift), toleranceApplied: false, abonoMinutes: 0, nightMinutes: pairedNightMinutes(markings)
+    workSpan: workSpanOf(markings, shift),
+    ...(kind === 'workday' && markings.length >= 2 && markings.length % 2 === 0 ? { breakInfo: { plannedMinutes: shift?.breakMinutes ?? null, pauses: pausesOf(markings) } } : {}),
+    toleranceApplied: false, abonoMinutes: 0, nightMinutes: pairedNightMinutes(markings)
       - (shift?.type === 'work' && shift.nightToleranceRule && !shift.manual && !isCoverageShift(shift)
         ? toleratedNightMinutes(markings, shift, input.policy?.tolerances) : 0),
     absences: input.absences.map((item) => ({ id: item.id, effect: item.effect })), unjustifiedAbsence: false,
@@ -414,7 +419,7 @@ export function applyWeeklyOvertimeLimits(days: BankDay[]) {
 }
 
 export type BankManualMovement = {
-  id: string; uid: string; date: string; competence: string; status: 'active' | 'reversed'; kind: 'overtime_approval' | 'compensation' | 'adjustment' | 'payroll';
+  id: string; uid: string; date: string; competence: string; status: 'active' | 'reversed'; kind: 'overtime_approval' | 'compensation' | 'adjustment' | 'payroll' | 'break_decision';
   minutes: number; reason: string; createdAt: string; createdBy: string; reversedAt?: string; reversedBy?: string; reversalReason?: string;
   operationId?: string; requestHash?: string; categoryId?: string; replacesMinutes?: number; sourceClosureVersion?: number;
   settlementCycle?: { start: string; end: string }; line: BankLine; counterLine?: BankLine;
@@ -454,6 +459,13 @@ export function competencesBetween(start: string, end: string) {
   return list;
 }
 
+/** Dias com decisão ativa do DP para este tipo de intervalo, na versão vigente de cada mês. */
+export function decidedBreakDates(months: BankMonthRecord[], movements: BankManualMovement[], reason: 'break_suppressed' | 'rest_suppressed') {
+  return new Set(movements.filter((movement) => movement.status === 'active' && movement.kind === 'break_decision' && movement.line.reason === reason
+    && months.some((month) => month.competence === movement.competence && month.closureVersion === movement.sourceClosureVersion))
+    .map((movement) => movement.date));
+}
+
 /** Linhas efetivas, incluindo movimentos manuais e descartando aprovações de uma versão antiga do fechamento. */
 export function bankLinesWithMovements(months: BankMonthRecord[], movements: BankManualMovement[] = []) {
   const lines: BankStatementLine[] = [];
@@ -466,6 +478,17 @@ export function bankLinesWithMovements(months: BankMonthRecord[], movements: Ban
     for (const line of day.lines) lines.push({ date: day.date, competence: month.competence, closureVersion: month.closureVersion, line });
   });
   for (const movement of movements.filter((item) => item.status === 'active').sort((left, right) => left.createdAt.localeCompare(right.createdAt))) {
+    if (movement.kind === 'break_decision') {
+      // Vale só para a versão do fechamento em que foi tomada. Substitui o que o dia tinha daquele intervalo;
+      // zero minutos é a decisão de não pagar, sem linha.
+      const month = months.find((item) => item.competence === movement.competence);
+      if (!month || movement.sourceClosureVersion !== month.closureVersion) continue;
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        if (lines[index].date === movement.date && lines[index].line.reason === movement.line.reason) lines.splice(index, 1);
+      }
+      if (movement.line.minutes) lines.push({ date: movement.date, competence: movement.competence, closureVersion: month.closureVersion, line: movement.line });
+      continue;
+    }
     if (movement.kind === 'overtime_approval') {
       const index = lines.findIndex((item) => item.date === movement.date && item.line.reason === 'pending_approval'
         && item.line.categoryId === movement.categoryId && item.line.minutes === movement.replacesMinutes
@@ -503,6 +526,7 @@ export function buildStatement(input: {
   const reviewDays: BankStatement['reviewDays'] = [];
   const restReviews = input.months.flatMap((month) => month.days)
     .flatMap((day) => day.restReview && inPeriod(day.date) ? [{ date: day.date, ...day.restReview }] : [])
+    .filter((review) => !decidedBreakDates(input.months, input.movements ?? [], 'rest_suppressed').has(review.date))
     .sort((left, right) => left.date.localeCompare(right.date));
   for (const month of input.months) for (const day of month.days) {
     if (!inPeriod(day.date)) continue;

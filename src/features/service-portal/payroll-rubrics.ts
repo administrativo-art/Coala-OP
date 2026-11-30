@@ -53,8 +53,8 @@ export function equivalentMinutes(minutes: number, ratePercent: number) {
 
 const dayMonth = (value: string) => `${value.slice(8, 10)}/${value.slice(5, 7)}`;
 /** Uma frase por intervalo curto, com as duas batidas que o formaram. */
-function restDetail(line: BankLine) {
-  if (!line.rest) return '';
+function restDetail(line: BankLine, date: string) {
+  if (!line.rest) return line.decided ? `${dayMonth(date)}: quantidade definida pelo DP (${clock(line.minutes)}).` : '';
   const { previousEnd, nextStart } = line.rest;
   return `${dayMonth(nextStart)}: saída ${previousEnd.slice(11, 16)} de ${dayMonth(previousEnd)} e entrada ${nextStart.slice(11, 16)} de ${dayMonth(nextStart)}: `
     + `descanso de ${clock(11 * 60 - line.minutes)}, faltou ${clock(line.minutes)} para 11h.`;
@@ -63,7 +63,7 @@ function restDetail(line: BankLine) {
 function explain(item: RubricItem, minutes: number, ratePercent: number | null, launch: number, details: string[]) {
   if (ratePercent !== null) {
     const rounded = (minutes * (100 + ratePercent)) % 100 !== 0 ? ' A fração de minuto foi arredondada para cima.' : '';
-    const origin = item === 'break_indemnity' ? 'Tempo de intervalo não concedido. '
+    const origin = item === 'break_indemnity' ? `Tempo de intervalo não concedido. ${details.map((text) => `${text} `).join('')}`
       : item === 'rest_indemnity' ? `Descanso entre jornadas menor que 11 horas. ${details.map((text) => `${text} `).join('')}` : '';
     return `${origin}${clock(minutes)} apurada(s) × ${decimal((100 + ratePercent) / 100)} (hora normal + adicional de ${decimal(ratePercent)}%) = ${clock(launch)}. `
       + `O adicional já está incluído na quantidade; lançar em rubrica que não aplique o percentual de novo.${rounded}`;
@@ -107,7 +107,7 @@ export function buildPayrollRubrics(input: {
   };
   for (const { date, line } of input.lines) {
     const found = itemOf(line, wholeDays.has(date));
-    if (found) add(found.item, found.additional, found.additional === 'included' ? line.ratePercent! : null, line.minutes, date, restDetail(line));
+    if (found) add(found.item, found.additional, found.additional === 'included' ? line.ratePercent! : null, line.minutes, date, restDetail(line, date));
   }
   for (const day of input.days) add('night', 'not_included', null, day.nightMinutes, day.date);
   const order = Object.keys(RUBRIC_ITEMS);

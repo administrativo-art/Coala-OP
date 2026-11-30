@@ -142,6 +142,10 @@ function permissions(context: ServerUserContext) {
   const closure = context.permissions.dp.timeClosure;
   return { close: context.isDefaultAdmin || closure?.close === true, reopen: context.isDefaultAdmin || closure?.reopen === true };
 }
+/** Decidir sobre o ponto de alguém: poder fechar e analisar ajustes, e nunca o próprio ponto. */
+export function canDecideForPerson(actor: ServerUserContext, employeeUid: string) {
+  return permissions(actor).close && canReview(actor) && actor.decoded.uid !== employeeUid;
+}
 export function assertClosureAccess(context: ServerUserContext, need: 'read' | 'close' | 'reopen') {
   const granted = permissions(context);
   const allowed = need === 'read' ? granted.close || granted.reopen : granted[need];
