@@ -1,4 +1,5 @@
-import { INCIDENT_SEVERITY, type DayIncident, type DayView } from '@/features/dp/rep-p/day-model';
+import type { DayIncident, DayView } from '@/features/dp/rep-p/day-model';
+import { blockingClosureIncidents } from '@/features/dp/time-adjustments/closure-alerts';
 
 /**
  * Revisão antecipada das batidas (plano de revisão antecipada do ponto). O pedido é organizacional: pede que a
@@ -42,9 +43,12 @@ export type TimeReviewRequest = {
 export type TimeReviewView = Pick<TimeReviewRequest, 'date' | 'status' | 'origin' | 'reason' | 'incidents' | 'createdAt' | 'reviewedAt'>
   & { id: string; reasonLabel: string | null };
 
-/** Só ocorrências graves abrem pedido e geram aviso; as leves ficam na lista (decisão de 25/11/2026). */
-export function seriousIncidents(day: Pick<DayView, 'incidents'>) {
-  return day.incidents.filter((incident) => INCIDENT_SEVERITY[incident] === 'danger');
+/**
+ * Só ocorrências graves abrem pedido e geram aviso; as leves ficam na lista (decisão de 25/11/2026). Usa o mesmo
+ * critério que trava o fechamento, para não avisar sobre intervalo curto que o fechamento ainda não cobra.
+ */
+export function seriousIncidents(day: DayView, policyRulesActive: boolean) {
+  return blockingClosureIncidents(day, policyRulesActive);
 }
 
 /**
@@ -56,11 +60,11 @@ export function canMarkReviewed(day: Pick<DayView, 'incidents'>) {
 }
 
 /** O pedido some quando há ajuste em análise ou decidido, ausência, ou (só os da rotina) quando o erro sumiu. */
-export function resolutionOf(request: Pick<TimeReviewRequest, 'origin'>, day: Pick<DayView, 'incidents' | 'absence'>,
-  adjustmentStatuses: string[]): TimeReviewResolution | null {
+export function resolutionOf(request: Pick<TimeReviewRequest, 'origin'>, day: DayView,
+  adjustmentStatuses: string[], policyRulesActive: boolean): TimeReviewResolution | null {
   if (adjustmentStatuses.some((status) => status === 'in_review' || status === 'approved')) return 'adjustment';
   if (day.absence) return 'absence';
-  if (request.origin === 'system' && !seriousIncidents(day).length) return 'incident_cleared';
+  if (request.origin === 'system' && !seriousIncidents(day, policyRulesActive).length) return 'incident_cleared';
   return null;
 }
 

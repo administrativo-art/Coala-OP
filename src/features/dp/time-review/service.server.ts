@@ -1,5 +1,6 @@
 import 'server-only';
-import { assertTimeReviewEnabled, timeReviewEnabled } from '@/features/dp/time-config/rollout.server';
+import { assertTimeReviewEnabled, policyRulesEnabled, timeParticipation, timeReviewEnabled } from '@/features/dp/time-config/rollout.server';
+import { participatesOn } from '@/features/dp/time-config/participation';
 
 import { createHash } from 'node:crypto';
 
@@ -52,8 +53,11 @@ function fail(code: string, safeMessage: string, kind: 'VALIDATION' | 'AUTHORIZA
   return new AppError({ code, kind, safeMessage });
 }
 
-/** Aviso no sino (idempotente pela chave) e push genérico; falha do push não desfaz o aviso. */
-async function notify(workspaceId: string, uid: string, key: string, body: string, now: Date) {
+/**
+ * Aviso no sino (idempotente pela chave) e push genérico; falha do push não desfaz o aviso. Sem turno publicado no
+ * dia do envio fica só o sino, para não tocar o celular em folga, férias ou afastamento sem escala.
+ */
+async function notify(workspaceId: string, uid: string, key: string, body: string, now: Date, push: boolean) {
   if (!timeReviewEnabled()) return false;
   const id = hash(`time-review:${key}:${uid}`);
   const eventId = stableUuid(`time-review:${key}:${uid}`);
@@ -65,6 +69,7 @@ async function notify(workspaceId: string, uid: string, key: string, body: strin
     return true;
   });
   if (!created) return false;
+  if (!push) return true;
   await sendUserPush({ workspaceId, recipientUid: uid, eventId, path: PUSH_PATH }).catch((error) => {
     reportSystemError({ error, source: 'time-review', operation: 'push', code: 'TIME_REVIEW_PUSH_FAILED', kind: 'TRANSIENT_EXTERNAL',
       severity: 'low', isTerminal: false, metadata: { key } });
@@ -88,6 +93,20 @@ async function publishedWorkShifts(month: string) {
         // Mesmo fallback da rotina de falta: unidade do turno ou, sem ela, a da escala.
         unitId: typeof shift.unitId === 'string' ? shift.unitId : typeof schedule.get('unitId') === 'string' ? String(schedule.get('unitId')) : null }))));
   return rows.flat();
+}
+
+/**
+ * Quem tem turno de trabalho publicado na data (define só o push). Falha na leitura deixa os avisos no sino, sem parar
+ * a rotina nem desfazer o pedido: no dia 1º a escala do mês novo é uma leitura à parte, e o resumo do mês só sai nesse dia.
+ */
+async function peopleOnShift(date: string, shifts?: Shift[]) {
+  try {
+    return new Set((shifts ?? await publishedWorkShifts(date.slice(0, 7))).filter((shift) => shift.date === date).map((shift) => shift.uid));
+  } catch (error) {
+    reportSystemError({ error, source: 'time-review', operation: 'shift-lookup', code: 'TIME_REVIEW_SHIFT_LOOKUP_FAILED',
+      kind: 'TRANSIENT_EXTERNAL', severity: 'low', isTerminal: false, metadata: { date } });
+    return new Set<string>();
+  }
 }
 
 /** Lê o mês da pessoa uma vez por execução e devolve o dia pedido e os estados dos ajustes do dia. */
@@ -124,9 +143,14 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
   const monthOf = personMonthCache(workspaceId, today);
   const at = now.toISOString();
   const stats = { evaluated: 0, opened: 0, reopened: 0, resolved: 0, notified: 0 };
+  // Fora da participação no ponto nada é aberto, reavaliado ou avisado; pedidos guardados ficam como estão.
+  const participation = timeParticipation();
+  const policyRules = policyRulesEnabled();
 
   // 1. Dias de ontem com erro grave.
-  const shifts = (await publishedWorkShifts(yesterday.slice(0, 7))).filter((shift) => shift.date === yesterday);
+  const yesterdayMonth = await publishedWorkShifts(yesterday.slice(0, 7));
+  const shifts = yesterdayMonth.filter((shift) => shift.date === yesterday && participatesOn(participation, shift.uid, yesterday));
+  const onShiftToday = await peopleOnShift(today, today.slice(0, 7) === yesterday.slice(0, 7) ? yesterdayMonth : undefined);
   const byPerson = new Map<string, Shift[]>();
   for (const shift of shifts) byPerson.set(shift.uid, [...(byPerson.get(shift.uid) ?? []), shift]);
   const openedYesterday = new Map<string, Array<{ date: string; incidents: DayView['incidents']; automaticAbsence: AbsenceDue }>>();
@@ -144,8 +168,8 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
     const day = month?.days.get(yesterday);
     if (!month || !day) continue;
     stats.evaluated += 1;
-    const serious = seriousIncidents(day);
-    if (!serious.length || resolutionOf({ origin: 'system' }, day, month.adjustments.get(yesterday) ?? [])) continue;
+    const serious = seriousIncidents(day, policyRules);
+    if (!serious.length || resolutionOf({ origin: 'system' }, day, month.adjustments.get(yesterday) ?? [], policyRules)) continue;
     const ref = requests().doc(reviewRequestId(workspaceId, uid, yesterday));
     const outcome = await hrDbAdmin.runTransaction(async (tx) => {
       const current = await tx.get(ref);
@@ -183,10 +207,11 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
   truncated('open', open.size);
   for (const doc of open.docs) {
     const request = doc.data() as TimeReviewRequest;
+    if (!participatesOn(participation, request.employeeUid, request.date)) continue;
     const month = await monthOf(request.employeeUid, request.date.slice(0, 7));
     const day = month?.days.get(request.date);
     if (!month || !day) continue;
-    const resolution = resolutionOf(request, day, month.adjustments.get(request.date) ?? []);
+    const resolution = resolutionOf(request, day, month.adjustments.get(request.date) ?? [], policyRules);
     if (!resolution) continue;
     // Transação com pré-condição: um "Revisei" feito no meio da rotina não é sobrescrito.
     const changed = await hrDbAdmin.runTransaction(async (tx) => {
@@ -204,11 +229,13 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
     const request = doc.data() as TimeReviewRequest;
     // Ontem já foi tratado no passo 1. Pedido do DP só reabre se o ajuste ou a ausência que o resolveu caiu.
     if (request.date >= yesterday || (request.origin === 'dp' && request.resolution === 'incident_cleared')) continue;
+    if (!participatesOn(participation, request.employeeUid, request.date)) continue;
     const month = await monthOf(request.employeeUid, request.date.slice(0, 7));
     const day = month?.days.get(request.date);
     if (!month || !day) continue;
-    const serious = seriousIncidents(day);
-    if ((request.origin === 'system' && !serious.length) || resolutionOf(request, day, month.adjustments.get(request.date) ?? [])) continue;
+    const serious = seriousIncidents(day, policyRules);
+    if ((request.origin === 'system' && !serious.length)
+      || resolutionOf(request, day, month.adjustments.get(request.date) ?? [], policyRules)) continue;
     const reopened = await hrDbAdmin.runTransaction(async (tx) => {
       const current = await tx.get(doc.ref);
       if (current.get('status') !== 'resolved') return false;
@@ -217,22 +244,28 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
     });
     if (!reopened) continue;
     stats.reopened += 1;
-    if (await notify(workspaceId, request.employeeUid, `reopen:${doc.id}:${today}`, reopenedNoticeBody(request.date), now)) {
+    if (await notify(workspaceId, request.employeeUid, `reopen:${doc.id}:${today}`, reopenedNoticeBody(request.date), now,
+      onShiftToday.has(request.employeeUid))) {
       stats.notified += 1;
     }
   }
 
   // 3. Avisos.
   for (const [uid, days] of openedYesterday) {
-    if (await notify(workspaceId, uid, `daily:${yesterday}`, dailyNoticeBody(days), now)) stats.notified += 1;
+    if (await notify(workspaceId, uid, `daily:${yesterday}`, dailyNoticeBody(days), now, onShiftToday.has(uid))) stats.notified += 1;
   }
   const remind = async (kind: string, start: string, end: string, body: (count: number) => string) => {
     const pending = await requests().where('workspaceId', '==', workspaceId).where('status', '==', 'open')
       .where('date', '>=', start).where('date', '<=', end).orderBy('date').limit(OPEN_LIMIT).get();
     truncated(kind, pending.size);
     const counts = new Map<string, number>();
-    for (const doc of pending.docs) counts.set(String(doc.get('employeeUid')), (counts.get(String(doc.get('employeeUid'))) ?? 0) + 1);
-    for (const [uid, count] of counts) if (await notify(workspaceId, uid, `${kind}:${start}`, body(count), now)) stats.notified += 1;
+    for (const doc of pending.docs) {
+      const uid = String(doc.get('employeeUid'));
+      if (participatesOn(participation, uid, String(doc.get('date')))) counts.set(uid, (counts.get(uid) ?? 0) + 1);
+    }
+    for (const [uid, count] of counts) {
+      if (await notify(workspaceId, uid, `${kind}:${start}`, body(count), now, onShiftToday.has(uid))) stats.notified += 1;
+    }
   };
   if (triggers.weekly) {
     const week = reminderWeek(today);
@@ -282,6 +315,9 @@ export async function requestReviewByDp(context: ServerUserContext, employeeUid:
   if (!employee.exists || !canAccessUserByUnit(context.userDoc, employee.data() ?? {}, { isDefaultAdmin: context.isDefaultAdmin })) {
     throw fail('TIME_REVIEW_EMPLOYEE_NOT_FOUND', 'Colaborador não encontrado.', 'NOT_FOUND');
   }
+  if (!participatesOn(timeParticipation(), employeeUid, input.date)) {
+    throw fail('TIME_REVIEW_NOT_PARTICIPANT', 'Esta pessoa ainda não participa do ponto nesta data.', 'CONFLICT');
+  }
   // Mesma leitura do fechamento usada na cobertura de ausência; só a mensagem muda.
   await assertCoverageCompetenceOpen(context.workspace_id, input.date).catch((error: unknown) => {
     if (error instanceof AppError && error.code === 'PTRP_COMPETENCE_CLOSED') {
@@ -307,7 +343,9 @@ export async function requestReviewByDp(context: ServerUserContext, employeeUid:
       module: 'dp.timeReview', action: 'review_requested', metadata: { employeeUid, date: input.date, reason: input.reason },
       timestamp: new Date(), ttl: new Date(Date.now() + 365 * 86_400_000) });
     const body = `O DP pediu uma revisão do dia ${input.date.slice(8, 10)}/${input.date.slice(5, 7)}: ${DP_REVIEW_REASONS[input.reason].toLowerCase()}. A revisão pode ser feita em horário de trabalho.`;
-    await notify(context.workspace_id, employeeUid, `dp:${input.date}:${at}`, body, new Date(at));
+    // O pedido já está gravado: falha ao consultar a escala deixa o aviso só no sino, sem desfazer nem repetir.
+    const push = (await peopleOnShift(today)).has(employeeUid);
+    await notify(context.workspace_id, employeeUid, `dp:${input.date}:${at}`, body, new Date(at), push);
   }
   return toReviewView(ref.id, result.request);
 }
