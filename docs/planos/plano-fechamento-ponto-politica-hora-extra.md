@@ -253,3 +253,19 @@ Autorizada em 28/11 (“pode finalizar as outras fases”). Revisão entregue no
 ### 8.7 Fase 5, parte de tela (28/11/2026)
 
 Entregue o agrupamento por etapa sobre o fechamento atual. O restante da tela I2 depende de mudança no servidor (liberação ao contador no fechamento) e da fase 4. O programador indicou que o fechamento por organização deve valer já para o fechamento de novembro (a confirmar o prazo).
+
+### 8.8 Entrega ao contador, interjornada, banco e hora noturna (29 e 30/11/2026)
+
+Decisões do programador. Onde divergirem das seções anteriores, valem estas.
+
+**29/11 — entrega ao contador (publicada):** uma linha por item, com a natureza de rubrica do eSocial, sem código interno por empresa; hora extra e intervalos com o adicional **já incluído** na quantidade (1h a 50% = 1h30), com a explicação em campo separado; intrajornada e interjornada (ambas 1006) sempre em linhas separadas.
+
+**29 e 30/11 — interjornada:** o tempo que faltar para 11h é pago com 50% na folha, nunca no banco. Chave própria com data de início. Substitui, só para este item, a ideia de configurá-lo na política (seção 3.5). Contrato em `docs/engineering/flows/dp-time-recording.md`.
+
+**30/11 — banco de horas (a implementar em seguida):** como regra geral, a compensação é de 1 por 1 (CLT art. 59, § 2º, que pressupõe acordo ou convenção); proporção diferente ou restrição só quando o instrumento coletivo aplicável previr. O adicional vale quando a hora vira pagamento: hora do banco paga na folha leva o percentual da faixa de origem, sem aplicar o fator do crédito de novo; sem faixa de origem, vai para conferência. Saldo negativo é descontado 1 por 1. O texto do campo de fator passa a indicar 1 como regra geral. O percentual de cada faixa e sua vigência são configurados pelo programador na política. Domingo e feriado continuam sem ir ao banco se a política não declarar.
+
+**30/11 — hora noturna reduzida (a implementar depois do banco, desligada, com data de início):** conversão exata de 60 ÷ 52,5 sobre os minutos entre 22h e 5h, uma vez por dia, antes de comparar com a jornada; vale para banco e folha. Espelho, AEJ, batidas e o descanso de 11h continuam em tempo real. Na hora extra noturna, a linha 1003 leva o tempo convertido × (1 + percentual) e a linha 1205 leva, sobre esses minutos de extra, a mesma quantidade (para o adicional noturno incidir uma única vez, inclusive sobre o adicional da extra); nas horas noturnas sem extra, a 1205 leva só o tempo convertido. A 1205 informa que os 20% não estão incluídos. Ligar a regra e publicar o APK do Coala Go exigem nova autorização.
+
+**30/11 — interjornada ligada:** o programador mandou ligar para o fechamento de novembro; início em 01/11/2026. Foi informado de que o Coala Go mostra a parcela como “A conferir pelo DP” até um novo APK e de que dia duvidoso não tem ação no sistema.
+
+**Pontos abertos do interjornada** (revisão de ponto de 30/11, sem conclusão; o de vínculos precisa ser decidido antes de incluir toda a equipe na participação): natureza e incidências da parcela; percentual coletivo maior que 50%; vínculos que não devem receber (a regra não filtra vínculo); como tratar os dias duvidosos, hoje sem ação no sistema (no mínimo, registro da apuração manual); descanso semanal de 35h, fora do escopo; Coala Go mostrando a linha corretamente.

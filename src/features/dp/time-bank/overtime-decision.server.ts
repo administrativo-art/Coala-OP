@@ -118,8 +118,16 @@ function previousDecision(document: OvertimeDecisionDocument | undefined, date: 
 /** O mesmo cálculo da prévia, só com batidas oficiais e antes de qualquer escolha. */
 async function rawMonth(deps: Dependencies, workspaceId: string, competence: string, employeeUid: string) {
   const days = new Map<string, RawDay>();
-  await computeBankMonth(deps, workspaceId, competence, null, employeeUid,
+  const computed = await computeBankMonth(deps, workspaceId, competence, null, employeeUid,
     { officialOnly: true, onRawDay: (day, policy, unitIds) => days.set(day.date, { day, policy, unitIds }) });
+  // O descanso de 11h depende de dois dias e entra depois de todos: aqui ele volta ao dia bruto, sem mexer na hora extra.
+  for (const result of computed.days) {
+    const item = days.get(result.date);
+    const rest = result.lines.filter((line) => line.reason === 'rest_suppressed');
+    if (!item || !rest.length && !result.restReview) continue;
+    days.set(result.date, { ...item, day: { ...item.day, lines: [...item.day.lines, ...rest],
+      ...(result.restReview ? { restReview: result.restReview } : {}) } });
+  }
   return days;
 }
 
@@ -181,6 +189,8 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   const review: MonthReview = {
     lines: lines.filter((item) => seen.has(item.date)),
     nightMinutes: visible.reduce((total, item) => total + item.day.nightMinutes, 0), partialAccess: partial,
+    restReviews: visible.flatMap((item) => item.day.restReview ? [{ date: item.day.date, ...item.day.restReview }] : [])
+      .sort((left, right) => left.date.localeCompare(right.date)),
     // Acesso parcial: só a política dos dias visíveis; nada calculado sobre os outros (carimbo, confirmação, totais).
     policies: await reviewPolicies(deps, new Map([...raw].filter(([date]) => seen.has(date)))),
     fingerprint: partial ? '' : fingerprint,

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { durationLabel } from "@/features/dp/rep-p/day-list";
 import { REASON_LABELS } from "@/features/dp/time-bank/time-bank-card";
+import { restReviewText } from "@/features/dp/time-bank/rest";
 import type { MonthReview, ReviewPolicy } from "@/features/dp/time-bank/overtime-decision";
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 
@@ -108,6 +109,9 @@ export function BankReviewStep({ overtime, review, employeeUid, employeeName, co
           {[row.worked, row.payroll, row.bank, row.open].map((minutes, index) => <td key={index} className="px-3 py-2 font-ds-mono">{cell(minutes)}</td>)}
         </tr>)}</tbody>
       </table></div> : <p className="px-4 py-6 text-center text-sm text-ds-ink-muted">Nenhum lançamento de banco ou hora extra neste mês.</p>}
+      {review.restReviews?.length ? <ul aria-label="Descanso de 11h a conferir" className="space-y-1 border-t border-ds-divider px-4 py-2 text-sm text-ds-caution">
+        {review.restReviews.map((item) => <li key={item.date}><strong>{dateBR(item.date).slice(0, 5)}</strong> · {restReviewText(item)}</li>)}
+      </ul> : null}
       {review.nightMinutes ? <p className="border-t border-ds-divider px-4 py-2 text-sm text-ds-ink-2">Trabalho entre 22h e 5h{review.partialAccess ? " (só nos dias que você acessa)" : ""}: <strong className="font-ds-mono text-ds-ink">{durationLabel(review.nightMinutes)}</strong>. Já descontada a tolerância do turno que termina às 22h; não inclui hora reduzida, adicional nem o que passar das 5h.</p> : null}
       <p className="border-t border-ds-divider px-4 py-2 text-xs text-ds-ink-muted">Em débito e desconto, o apurado são minutos a menos. Não entram aqui os movimentos manuais, o ensaio nem a parte da semana que começou no mês anterior; o extrato abaixo pode mostrar números diferentes.</p>
     </Panel>

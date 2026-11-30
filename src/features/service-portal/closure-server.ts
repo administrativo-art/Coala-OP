@@ -226,7 +226,7 @@ export function buildProviderClosureContent(input: {
     const amount = minutes(line.minutes);
     // Parcela própria: não entra nos totais de hora extra nem no banco; vai só na linha da rubrica.
     if (line.nature === 'payroll_indemnity') {
-      if (typeof line.ratePercent !== 'number' || !Number.isFinite(line.ratePercent) || line.ratePercent < 0) throw fail('Confira o percentual do intervalo não concedido.');
+      if (typeof line.ratePercent !== 'number' || !Number.isFinite(line.ratePercent) || line.ratePercent < 0) throw fail('Confira o percentual do intervalo ou do descanso não concedido.');
       continue;
     }
     if (line.nature === 'bank_credit') creditMinutes += amount;

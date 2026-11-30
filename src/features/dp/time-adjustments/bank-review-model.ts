@@ -11,6 +11,7 @@ export function categoryName(policies: ReviewPolicy[], categoryId: string | unde
 
 /** Grupo de um lançamento na divisão das horas do mês. Débito e desconto aparecem em linhas próprias. */
 function groupOf(line: BankLine, policies: ReviewPolicy[]): { key: string; label: string; order: number } {
+  if (line.reason === "rest_suppressed") return { key: "rest", label: "Descanso de 11h não concedido (interjornada)", order: 2 };
   if (line.nature === "payroll_indemnity") return { key: "indemnity", label: "Intervalo suprimido (indenizatório)", order: 2 };
   if (line.nature === "bank_debit") return { key: "debit", label: "Débito no banco (trabalhou menos)", order: 3 };
   if (line.nature === "payroll_discount") return { key: "discount", label: "Desconto na folha", order: 4 };
