@@ -7,7 +7,8 @@ import type { PayrollRubric } from './payroll-rubrics';
 
 export type ProviderClosureContent = {
   /** 1: entregas antigas, só com totais em horas apuradas. 2: traz as linhas por rubrica. */
-  schemaVersion: 1 | 2;
+  /** 2: linhas por rubrica. 3: hora do banco paga já com o adicional da faixa de origem. */
+  schemaVersion: 1 | 2 | 3;
   employee: { uid: string; name: string; cpfMasked?: string };
   employer: { unitId: string; name: string; cnpj: string };
   competence: string; closureVersion: number;

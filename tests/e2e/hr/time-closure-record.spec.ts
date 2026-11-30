@@ -167,6 +167,9 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.screenshot({ path: testInfo.outputPath('modal-do-dia.png') });
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
 
+  // A liberação acima manda reler os alertas uma vez; a contagem só começa depois que essa leitura chega.
+  await expect.poll(() => alertCalls.length).toBe(2);
+
   // Abrir o dia e fechar sem decidir não relê os alertas da equipe.
   const before = alertCalls.length;
   await page.getByRole('button', { name: new RegExp(`^Abrir dia 07/${openMonth.slice(5, 7)}`) }).click();

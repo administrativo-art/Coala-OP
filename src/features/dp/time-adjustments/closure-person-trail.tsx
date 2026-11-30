@@ -6,6 +6,7 @@ import { Check, Lock } from "lucide-react";
 
 import { StatusPill } from "@/components/ui/status-pill";
 import type { TimeRecordingMonthSummary } from "@/features/dp/rep-p/my-time-recording-page";
+import { payrollLabel } from "./bank-review-model";
 import { BreakDecisionCard } from "./break-decision-card";
 import { REASON_LABELS, TimeBankCard, type TimeBankStatementResponse } from "@/features/dp/time-bank/time-bank-card";
 import type { BankStatementLine } from "@/features/dp/time-bank/core";
@@ -29,7 +30,7 @@ const lastDayOf = (competence: string) => new Date(Date.UTC(Number(competence.sl
 /** Destino de um lançamento do mês, como a política de horas o classificou. */
 function destinationOf(line: BankStatementLine["line"]): { label: string; variant: "info" | "ok" | "warn" | "danger" | "neutral" } {
   if (line.reason === "pending_approval") return { label: "Aguardando aprovação", variant: "warn" };
-  if (line.nature === "payroll_overtime") return { label: `Folha · ${line.ratePercent ?? 0}%`, variant: "info" };
+  if (line.nature === "payroll_overtime") return { label: payrollLabel(line), variant: "info" };
   if (line.nature === "bank_credit") return { label: "Banco · crédito", variant: "ok" };
   if (line.nature === "bank_debit") return { label: "Banco · débito", variant: "danger" };
   if (line.nature === "payroll_discount") return { label: "Folha · desconto", variant: "danger" };
@@ -89,7 +90,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   const active = chosen !== null && steps[chosen].state !== "locked" ? chosen : automatic;
 
   const sum = (filter: (line: BankStatementLine["line"]) => boolean) => lines.filter((item) => filter(item.line)).reduce((total, item) => total + item.line.minutes, 0);
-  const payrollByRate = [...lines.filter((item) => item.line.nature === "payroll_overtime")
+  const bankPaid = lines.filter((item) => item.line.nature === "payroll_overtime" && (item.line.reason === "payroll_settlement" || item.line.reason === "credit_expired"));
+  const payrollByRate = [...lines.filter((item) => item.line.nature === "payroll_overtime" && !bankPaid.includes(item))
     .reduce((map, item) => map.set(item.line.ratePercent ?? 0, (map.get(item.line.ratePercent ?? 0) ?? 0) + item.line.minutes), new Map<number, number>())]
     .sort(([left], [right]) => left - right);
 
@@ -184,6 +186,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
                 {payrollByRate.length ? payrollByRate.map(([rate, minutes]) => (
                   <li key={rate} className="flex justify-between"><span className="text-ds-ink-2">Hora extra {rate}%</span><strong className="font-ds-mono">{hm(minutes)}</strong></li>
                 )) : <li className="text-ds-ink-muted">Nenhuma hora extra paga na folha.</li>}
+                {bankPaid.length ? <li className="flex justify-between"><span className="text-ds-ink-2">Banco pago na folha (sem o adicional)</span><strong className="font-ds-mono">{hm(bankPaid.reduce((total, item) => total + item.line.minutes, 0))}</strong></li> : null}
                 {sum((line) => line.nature === "payroll_discount") ? <li className="flex justify-between"><span className="text-ds-ink-2">Descontos</span><strong className="font-ds-mono text-ds-danger">{hm(sum((line) => line.nature === "payroll_discount"))}</strong></li> : null}
               </ul>
             </div>
