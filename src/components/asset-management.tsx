@@ -24,7 +24,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { BarcodeScannerModal } from '@/components/barcode-scanner-modal';
@@ -37,8 +36,10 @@ import { Segmented } from '@/components/patterns/segmented';
 import { StatusPill, type StatusPillVariant } from '@/components/ui/status-pill';
 import { Skeleton } from '@/components/ui/skeleton';
 import { WizardModal, type WizardStep } from '@/components/patterns/wizard-modal';
-import type { AssetHistoryMaintenance, AssetHistoryRow } from '@/features/assets/history-pagination';
-import { formatMaintenanceDate, MAINTENANCE_LIMITS, maintenanceHistoryDetails, maintenanceStatus, prepareMaintenanceRequest, type MaintenanceErrors } from '@/features/assets/maintenance-ui';
+import type { AssetHistoryCorrection, AssetHistoryMaintenance, AssetHistoryRow } from '@/features/assets/history-pagination';
+import { HistoryCurrentSummary, HistoryTimeline } from '@/features/assets/history-timeline';
+import { historyCorrectionInputSchema, historyFiltersSchema, type HistoryFilters } from '@/features/assets/history-details';
+import { formatMaintenanceDate, activePreventiveSchedules, MAINTENANCE_LIMITS, maintenanceHistoryDetails, maintenanceStatus, prepareMaintenanceRequest, type MaintenanceErrors } from '@/features/assets/maintenance-ui';
 import { operationalCivilDate } from '@/lib/operational-unit-periods';
 import { cn } from '@/lib/utils';
 
@@ -147,6 +148,10 @@ const HISTORY_SOURCE_LABEL: Record<string, string> = {
   audit: 'Auditoria',
   maintenance: 'Manutenção',
   document: 'Documento',
+};
+
+const HISTORY_DEFAULT_TITLE: Record<string, string> = {
+  custody: 'Transferência de posse', audit: 'Auditoria patrimonial', document: 'Documento patrimonial',
 };
 
 function historyEventLabel(value: string) {
@@ -263,7 +268,7 @@ function AssetSheetDialog({ open, onOpenChange, title, description, footer, chil
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent flush className="flex max-h-[calc(100dvh-3rem)] w-[calc(100vw-1.5rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl sm:left-[calc(50%+180px)]">
+      <DialogContent flush className="flex max-h-[calc(100dvh-3rem)] w-[calc(100vw-1.5rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl lg:left-[calc(50%+180px)]">
         <DialogHeader className="shrink-0 px-6 pb-2 pt-6">
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
@@ -311,7 +316,7 @@ const OWNERSHIP_LABEL = { owned: 'Próprio', leased: 'Alugado', loaned: 'Comodat
 type AssetPage<T> = { items: T[]; nextCursor: string | null };
 type AssetReadModel = 'audits' | 'plans' | 'occurrences' | 'history' | 'custody';
 type AssetAuditRow = { id: string; auditedAt?: string; createdAt?: string; condition?: string; operationalStatus?: string; description?: string; auditor?: { nameSnapshot?: string } };
-type AssetPlanRow = { id: string; name?: string; active?: boolean; nextDueDate?: string; cadence?: { unit?: string; interval?: number }; assignee?: { nameSnapshot?: string } };
+type AssetPlanRow = { id: string; assetId?: string; name?: string; active?: boolean; nextDueDate?: string; cadence?: { unit?: string; interval?: number }; assignee?: { nameSnapshot?: string } };
 type AssetOccurrenceRow = {
   id: string;
   version: number;
@@ -341,6 +346,29 @@ function MaintenanceParts({ components, label }: { components?: string[]; label:
   );
 }
 
+function HistoryCard({ title, date, description, children, details }: {
+  title: string;
+  date?: string;
+  description?: string;
+  children?: React.ReactNode;
+  details: React.ReactNode;
+}) {
+  return (
+    <article className="space-y-1.5 rounded-xl border bg-card p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="text-sm font-semibold">{title}</h4>
+        {date ? <span className="text-xs text-muted-foreground">{date}</span> : null}
+      </div>
+      {description ? <p className="whitespace-pre-wrap break-words text-sm">{description}</p> : null}
+      {children}
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer font-medium">Ver detalhes</summary>
+        <div className="mt-1 space-y-1">{details}</div>
+      </details>
+    </article>
+  );
+}
+
 function MaintenanceHistoryCard({ item, maintenance, onDownload }: {
   item: AssetHistoryRow;
   maintenance: AssetHistoryMaintenance;
@@ -349,28 +377,57 @@ function MaintenanceHistoryCard({ item, maintenance, onDownload }: {
   const details = maintenanceHistoryDetails(maintenance, item.description);
   const { order } = maintenance;
   return (
-    <div className="space-y-1.5 rounded-xl border bg-card p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="text-sm font-semibold">{details.title}</h4>
-        {details.date !== '—' ? <span className="text-xs text-muted-foreground">{details.dateLabel} {details.date}</span> : null}
-      </div>
-      {details.service ? <p className="whitespace-pre-wrap break-words text-sm">{details.service}</p> : null}
+    <HistoryCard
+      title={details.title}
+      date={details.date !== '—' ? `${details.dateLabel} ${details.date}` : undefined}
+      description={details.service}
+      details={<>
+        <p>Registrada em {formatMaintenanceDate(item.at, true)}</p>
+        {maintenance.registeredByLabel ? <p>Registrada por {maintenance.registeredByLabel}</p> : null}
+        {maintenance.status === 'completed' && maintenance.completedAt ? (
+          <p>{maintenance.performedOn ? 'Realização registrada em' : 'Conclusão em'} {formatMaintenanceDate(maintenance.completedAt, true)}{maintenance.completedByLabel ? ` · ${maintenance.completedByLabel}` : ''}</p>
+        ) : null}
+        <p>Situação · {details.status}</p>
+        {maintenance.result && item.description && maintenance.result !== item.description ? <p className="whitespace-pre-wrap break-words">Descrição original · {item.description}</p> : null}
+      </>}
+    >
       {maintenance.assigneeLabel ? <p className="break-words text-xs text-muted-foreground">Responsável · {maintenance.assigneeLabel}</p> : null}
       <MaintenanceParts components={maintenance.components} label={maintenance.status === 'completed' ? 'Peças substituídas' : 'Peças previstas'} />
       {order ? <Button type="button" size="sm" variant="outline" onClick={() => onDownload(order)}>Abrir ordem</Button> : null}
-      <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer font-medium">Ver detalhes</summary>
-        <div className="mt-1 space-y-1">
-          <p>Registrada em {formatMaintenanceDate(item.at, true)}</p>
-          {maintenance.registeredByLabel ? <p>Registrada por {maintenance.registeredByLabel}</p> : null}
-          {maintenance.status === 'completed' && maintenance.completedAt ? (
-            <p>{maintenance.performedOn ? 'Realização registrada em' : 'Conclusão em'} {formatMaintenanceDate(maintenance.completedAt, true)}{maintenance.completedByLabel ? ` · ${maintenance.completedByLabel}` : ''}</p>
-          ) : null}
-          <p>Situação · {details.status}</p>
-          {maintenance.result && item.description && maintenance.result !== item.description ? <p className="whitespace-pre-wrap break-words">Descrição original · {item.description}</p> : null}
-        </div>
-      </details>
-    </div>
+    </HistoryCard>
+  );
+}
+
+function GeneralHistoryCard({ item }: { item: AssetHistoryRow }) {
+  const source = HISTORY_SOURCE_LABEL[item.source] || historyEventLabel(item.source);
+  const title = item.type && item.type !== item.source
+    ? historyEventLabel(item.type)
+    : HISTORY_DEFAULT_TITLE[item.source] || source;
+  const date = formatMaintenanceDate(item.at);
+  return (
+    <HistoryCard
+      title={title}
+      date={date !== '—' ? date : undefined}
+      description={item.description}
+      details={<>
+        <p>Origem · {source}</p>
+        {date === '—' ? <p>Data do registro não informada</p> : <p>Registrado em {formatMaintenanceDate(item.at, true)}</p>}
+      </>}
+    />
+  );
+}
+
+function PreventiveScheduleCard({ plan }: { plan: AssetPlanRow }) {
+  return (
+    <HistoryCard
+      title="Manutenção preventiva programada"
+      date={`Próxima em ${formatMaintenanceDate(plan.nextDueDate)}`}
+      description={plan.name?.trim() || 'Plano preventivo'}
+      details={<>
+        <p>Situação · Plano ativo</p>
+        {plan.assignee?.nameSnapshot ? <p className="break-words">Responsável · {plan.assignee.nameSnapshot}</p> : null}
+      </>}
+    />
   );
 }
 
@@ -949,6 +1006,22 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
   const completingMaintenance = maintenanceAction === 'completed';
   const planningMaintenance = !completingMaintenance && maintenanceMode === 'preventive';
   const [historyFilter, setHistoryFilter] = useState<'all' | 'lifecycle' | 'maintenance' | 'custody' | 'movement'>('all');
+  const [historyDraft, setHistoryDraft] = useState({ q: '', from: '', to: '' });
+  const [historyApplied, setHistoryApplied] = useState<HistoryFilters>({ q: '' });
+  const [historyFilterError, setHistoryFilterError] = useState('');
+  const [historyFiltersOpen, setHistoryFiltersOpen] = useState(false);
+  const historyRequest = useRef(0);
+  const readModelRequests = useRef(new Map<symbol, string>());
+  const historyAppends = useRef(new Set<string>());
+  const [correctionTarget, setCorrectionTarget] = useState<AssetHistoryRow | null>(null);
+  const [correctionText, setCorrectionText] = useState('');
+  const [correctionReason, setCorrectionReason] = useState('');
+  const [correctionError, setCorrectionError] = useState('');
+  const [correctionSaving, setCorrectionSaving] = useState(false);
+  const [correctionWasRecorded, setCorrectionWasRecorded] = useState(false);
+  const [correctionsLoading, setCorrectionsLoading] = useState<string | null>(null);
+  const correctionKey = useRef('');
+  const correctionInFlight = useRef(false);
   const [auditsPage, setAuditsPage] = useState<AssetPage<AssetAuditRow>>({ items: [], nextCursor: null });
   const [plansPage, setPlansPage] = useState<AssetPage<AssetPlanRow>>({ items: [], nextCursor: null });
   const [occurrencesPage, setOccurrencesPage] = useState<AssetPage<AssetOccurrenceRow>>({ items: [], nextCursor: null });
@@ -1085,26 +1158,68 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
   }, [asset, fetchMovements, permissions.assets?.viewHistory]);
 
   const historyKind = historyFilter === 'all' ? '' : historyFilter;
+  const historyQuery = new URLSearchParams({ ...(historyKind ? { kind: historyKind } : {}),
+    ...(historyApplied.q ? { q: historyApplied.q } : {}), ...(historyApplied.from ? { from: historyApplied.from } : {}),
+    ...(historyApplied.to ? { to: historyApplied.to } : {}) }).toString();
+  const showPreventiveSchedules = historyFilter === 'all' || historyFilter === 'maintenance';
+  const preventiveSchedules = showPreventiveSchedules && asset
+    ? activePreventiveSchedules(plansPage.items.filter(plan => plan.assetId === asset.id))
+    : [];
 
   async function loadReadModels(options: { append?: boolean; target?: AssetReadModel | AssetReadModel[] } = {}) {
     if (!asset || !permissions.assets?.viewHistory) return;
+    const requestedAssetId = asset.id;
+    if (initializedAssetId.current !== requestedAssetId) return;
     const { append = false, target } = options;
     const targets = target ? [target].flat() : null;
+    const appendHistory = append && (!targets || targets.includes('history'));
+    if (appendHistory && historyAppends.current.has(requestedAssetId)) return;
+    if (appendHistory) historyAppends.current.add(requestedAssetId);
+    const requestToken = Symbol();
+    readModelRequests.current.set(requestToken, requestedAssetId);
     setReadModelsLoading(true); setReadModelsError(null);
     try {
       const requests: Array<Promise<void>> = [];
       if (!targets || targets.includes('audits')) requests.push(assetApi<AssetPage<AssetAuditRow>>(`/api/assets/${asset.id}/audits/list?limit=20${append && auditsPage.nextCursor ? `&cursor=${encodeURIComponent(auditsPage.nextCursor)}` : ''}`).then((page) => setAuditsPage((current) => ({ items: append ? [...current.items, ...page.items] : page.items, nextCursor: page.nextCursor }))));
-      if (!targets || targets.includes('plans')) requests.push(assetApi<AssetPage<AssetPlanRow>>(`/api/assets/${asset.id}/maintenance-plans/list?limit=20${append && plansPage.nextCursor ? `&cursor=${encodeURIComponent(plansPage.nextCursor)}` : ''}`).then((page) => setPlansPage((current) => ({ items: append ? [...current.items, ...page.items] : page.items, nextCursor: page.nextCursor }))));
+      if (!targets || targets.includes('plans')) {
+        const cursor = append && plansPage.nextCursor ? `&cursor=${encodeURIComponent(plansPage.nextCursor)}` : '';
+        requests.push(assetApi<AssetPage<AssetPlanRow>>(`/api/assets/${requestedAssetId}/maintenance-plans/list?limit=20${cursor}`).then((page) => {
+          if (initializedAssetId.current !== requestedAssetId) return;
+          setPlansPage((current) => initializedAssetId.current === requestedAssetId
+            ? { items: append ? [...current.items, ...page.items] : page.items, nextCursor: page.nextCursor }
+            : current);
+        }));
+      }
       if (!targets || targets.includes('occurrences')) requests.push(assetApi<AssetPage<AssetOccurrenceRow>>(`/api/assets/${asset.id}/maintenance-occurrences/list?limit=20${append && occurrencesPage.nextCursor ? `&cursor=${encodeURIComponent(occurrencesPage.nextCursor)}` : ''}`).then((page) => setOccurrencesPage((current) => ({ items: append ? [...current.items, ...page.items] : page.items, nextCursor: page.nextCursor }))));
-      if (!targets || targets.includes('history')) requests.push(assetApi<AssetPage<AssetHistoryRow>>(`/api/assets/${asset.id}/history?limit=30${historyKind ? `&kind=${historyKind}` : ''}${append && historyPage.nextCursor ? `&cursor=${encodeURIComponent(historyPage.nextCursor)}` : ''}`).then((page) => setHistoryPage((current) => ({ items: append ? [...current.items, ...page.items] : page.items, nextCursor: page.nextCursor }))));
+      if (!targets || targets.includes('history')) {
+        const requestNumber = ++historyRequest.current;
+        requests.push(assetApi<AssetPage<AssetHistoryRow>>(`/api/assets/${asset.id}/history?limit=30&${historyQuery}${append && historyPage.nextCursor ? `&cursor=${encodeURIComponent(historyPage.nextCursor)}` : ''}`).then(page => {
+          if (initializedAssetId.current !== requestedAssetId || requestNumber !== historyRequest.current) return;
+          setHistoryPage(current => ({ items: append ? [...current.items, ...page.items] : page.items, nextCursor: page.nextCursor }));
+        }).catch(error => {
+          if (initializedAssetId.current === requestedAssetId && requestNumber === historyRequest.current) {
+            setReadModelsError(error instanceof Error ? error.message : 'Falha ao carregar o histórico.');
+          }
+        }));
+      }
       if (!targets || targets.includes('custody')) requests.push(assetApi<AssetPage<AssetCustodyTransferRow>>(`/api/assets/${asset.id}/custody-transfers/list?limit=20${append && custodyTransfersPage.nextCursor ? `&cursor=${encodeURIComponent(custodyTransfersPage.nextCursor)}` : ''}`).then((page) => setCustodyTransfersPage((current) => ({ items: append ? [...current.items, ...page.items] : page.items, nextCursor: page.nextCursor }))));
-      await Promise.all(requests);
-    } catch (error) { setReadModelsError(error instanceof Error ? error.message : 'Falha ao carregar o ciclo patrimonial.'); }
-    finally { setReadModelsLoading(false); }
+      const results = await Promise.allSettled(requests);
+      const failed = results.find(result => result.status === 'rejected');
+      if (failed?.status === 'rejected') throw failed.reason;
+    } catch (error) {
+      if (initializedAssetId.current === requestedAssetId) {
+        setReadModelsError(error instanceof Error ? error.message : 'Falha ao carregar o ciclo patrimonial.');
+      }
+    } finally {
+      if (appendHistory) historyAppends.current.delete(requestedAssetId);
+      readModelRequests.current.delete(requestToken);
+      setReadModelsLoading([...readModelRequests.current.values()].some(id => id === initializedAssetId.current));
+    }
   }
 
   useEffect(() => {
     if (!asset) return;
+    setHistoryDraft({ q: '', from: '', to: '' }); setHistoryApplied({ q: '' }); setHistoryFilterError(''); setHistoryFiltersOpen(false); setCorrectionTarget(null);
     setAuditsPage({ items: [], nextCursor: null }); setPlansPage({ items: [], nextCursor: null }); setOccurrencesPage({ items: [], nextCursor: null }); setHistoryPage({ items: [], nextCursor: null }); setCustodyTransfersPage({ items: [], nextCursor: null });
     if (permissions.assets?.viewHistory) void loadReadModels();
     setAcquisitionModel(null); setAcquisitionStatus('loading');
@@ -1120,9 +1235,10 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
   }, [assetStep]);
 
   useEffect(() => {
+    setHistoryPage({ items: [], nextCursor: null });
     if (asset && permissions.assets?.viewHistory) void loadReadModels({ target: 'history' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historyFilter]);
+  }, [historyQuery]);
 
   async function loadQr() {
     if (!asset) return;
@@ -1546,8 +1662,76 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
   }));
   function exportHistory(format: 'csv' | 'pdf') {
     if (!asset) return;
-    const kind = historyKind ? `&kind=${historyKind}` : '';
-    void downloadAssetFile(`/api/assets/${asset.id}/history?format=${format}${kind}`, `${asset.code}-historico.${format}`).catch((error) => toast({ title: 'Falha ao exportar histórico', description: error instanceof Error ? error.message : 'Erro inesperado.', variant: 'destructive' }));
+    void downloadAssetFile(`/api/assets/${asset.id}/history?format=${format}&${historyQuery}`, `${asset.code}-historico.${format}`).catch((error) => toast({ title: 'Falha ao exportar histórico', description: error instanceof Error ? error.message : 'Erro inesperado.', variant: 'destructive' }));
+  }
+
+  function applyHistoryFilters(clear = false) {
+    const draft = clear ? { q: '', from: '', to: '' } : historyDraft;
+    const parsed = historyFiltersSchema.safeParse({ q: draft.q, from: draft.from || undefined, to: draft.to || undefined });
+    if (!parsed.success) { setHistoryFilterError(parsed.error.issues[0]?.message || 'Filtros inválidos.'); return; }
+    if (clear) setHistoryDraft(draft);
+    setHistoryFilterError(''); setHistoryApplied(parsed.data); setHistoryFiltersOpen(false);
+  }
+  function startHistoryCorrection(item: AssetHistoryRow) {
+    setCorrectionTarget(item); setCorrectionText(''); setCorrectionReason(''); setCorrectionError(''); setCorrectionWasRecorded(false); correctionKey.current = crypto.randomUUID();
+  }
+  async function saveHistoryCorrection() {
+    if (!asset || !correctionTarget || correctionInFlight.current) return;
+    const parsed = historyCorrectionInputSchema.safeParse({ target: { source: correctionTarget.source, id: correctionTarget.id }, correction: correctionText, reason: correctionReason, idempotencyKey: correctionKey.current });
+    if (!parsed.success) { setCorrectionError(parsed.error.issues[0]?.message || 'Retificação inválida.'); return; }
+    const requestedAssetId = asset.id;
+    const target = correctionTarget;
+    let recorded = correctionWasRecorded;
+    correctionInFlight.current = true; setCorrectionSaving(true); setCorrectionError('');
+    try {
+      if (!recorded) {
+        await assetApi(`/api/assets/${asset.id}/history/corrections`, { method: 'POST', body: JSON.stringify(parsed.data) });
+        recorded = true; setCorrectionWasRecorded(true);
+      }
+      const params = new URLSearchParams({ source: target.source, id: target.id, limit: '3' });
+      const page = await assetApi<AssetPage<AssetHistoryCorrection>>(`/api/assets/${requestedAssetId}/history/corrections?${params}`);
+      if (initializedAssetId.current === requestedAssetId) {
+        setHistoryPage(current => ({ ...current, items: current.items.map(row => row.source === target.source && row.id === target.id ? { ...row, corrections: page } : row) }));
+        setCorrectionTarget(null);
+      }
+    } catch (error) { setCorrectionError(recorded ? 'A retificação foi registrada, mas não foi possível recarregar a trilha. Tente novamente para consultá-la.' : error instanceof Error ? error.message : 'Falha ao registrar retificação.'); }
+    finally { correctionInFlight.current = false; setCorrectionSaving(false); }
+  }
+  async function loadMoreCorrections(item: AssetHistoryRow) {
+    if (!asset || !item.corrections?.nextCursor || correctionsLoading) return;
+    const requestedAssetId = asset.id;
+    setCorrectionsLoading(`${item.source}:${item.id}`);
+    try {
+      const params = new URLSearchParams({ source: item.source, id: item.id, cursor: item.corrections.nextCursor });
+      const page = await assetApi<AssetPage<AssetHistoryCorrection>>(`/api/assets/${asset.id}/history/corrections?${params}`);
+      if (initializedAssetId.current === requestedAssetId) setHistoryPage(current => ({ ...current, items: current.items.map(row => row.source === item.source && row.id === item.id
+        ? { ...row, corrections: { items: [...(row.corrections?.items ?? []), ...page.items], nextCursor: page.nextCursor } } : row) }));
+    } catch (error) { setReadModelsError(error instanceof Error ? error.message : 'Falha ao carregar retificações.'); }
+    finally { setCorrectionsLoading(null); }
+  }
+  function renderHistoryTimeline() {
+    return <HistoryTimeline items={historyPage.items} canCorrect={!!permissions.assets?.edit}
+      onCorrect={startHistoryCorrection} onMoreCorrections={item => void loadMoreCorrections(item)} correctionsLoading={correctionsLoading}
+      renderCard={item => item.maintenance ? <MaintenanceHistoryCard item={item} maintenance={item.maintenance}
+        onDownload={order => void downloadAssetFile(order.href, `ordem-${order.protocol || order.documentId}.pdf`).catch(error => toast({ title: 'Falha no download', description: error.message, variant: 'destructive' }))} />
+        : <GeneralHistoryCard item={item} />} />;
+  }
+  function renderHistoryFilters() {
+    return <details open={historyFiltersOpen} onToggle={event => setHistoryFiltersOpen(event.currentTarget.open)} className="rounded-xl bg-ds-dark p-3 text-ds-on-dark">
+      <summary className="cursor-pointer text-xs font-semibold">Buscar pessoa, local ou período{historyApplied.q || historyApplied.from || historyApplied.to ? ' · filtros selecionados' : ''}</summary>
+      <div className="mt-3 space-y-3" onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); applyHistoryFilters(); } }}>
+        <div><label htmlFor="asset-history-search" className="text-xs">Pessoa, local ou texto original</label>
+          <Input id="asset-history-search" value={historyDraft.q} maxLength={120} onChange={event => setHistoryDraft(current => ({ ...current, q: event.target.value }))} className="mt-1 bg-ds-surface text-ds-ink" placeholder="Ex.: Tirirical ou nome do responsável" /></div>
+        <div className="grid grid-cols-2 gap-3">
+          <div><label htmlFor="asset-history-from" className="text-xs">Data inicial no histórico</label><Input id="asset-history-from" type="date" value={historyDraft.from} onChange={event => setHistoryDraft(current => ({ ...current, from: event.target.value }))} className="mt-1 min-w-0 bg-ds-surface text-ds-ink" /></div>
+          <div><label htmlFor="asset-history-to" className="text-xs">Data final no histórico</label><Input id="asset-history-to" type="date" value={historyDraft.to} onChange={event => setHistoryDraft(current => ({ ...current, to: event.target.value }))} className="mt-1 min-w-0 bg-ds-surface text-ds-ink" /></div>
+        </div>
+        <p className="text-[11px] text-ds-on-dark-2">O período considera as datas dos grupos. Em Local, a data é a da movimentação; nos demais eventos, a do registro. Datas efetivas e lançamentos aparecem separados nos detalhes.</p>
+        {historyFilterError ? <p role="alert" className="text-xs text-ds-on-dark">{historyFilterError}</p> : null}
+        <div className="flex flex-wrap gap-2"><Button type="button" variant="on-dark-secondary" size="sm" onClick={() => applyHistoryFilters()} disabled={readModelsLoading}>Aplicar filtros</Button>
+          <Button type="button" variant="on-dark-secondary" size="sm" onClick={() => applyHistoryFilters(true)} disabled={readModelsLoading}>Limpar filtros</Button></div>
+      </div>
+    </details>;
   }
 
   return (
@@ -1566,8 +1750,8 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
             steps={detailSteps}
             stepIndex={Math.max(detailSteps.findIndex((step) => step.id === assetStep), 0)}
             onStepChange={(index) => setAssetStep(detailSteps[index].id as AssetStep)}
-            onSubmit={() => void form.handleSubmit(handleSave)()}
-            submitLabel="Salvar alterações"
+            onSubmit={() => { if (assetStep === 'history' && !form.formState.isDirty) onOpenChange(false); else if (permissions.assets?.edit) void form.handleSubmit(handleSave)(); }}
+            submitLabel={assetStep === 'history' && !form.formState.isDirty ? 'Fechar' : 'Salvar alterações'}
             submitting={saving}
             dirty={form.formState.isDirty}
             title={`${asset.code} · ${asset.name}`}
@@ -1914,7 +2098,7 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
                     <div className="space-y-4">
                       {readModelsError ? <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{readModelsError}</div> : null}
                       <div className="grid gap-3 sm:grid-cols-3">
-                        <div className="rounded-2xl border bg-card p-4"><p className={SUMMARY_LABEL}>Estado</p><p className="mt-1.5 text-base font-bold">{ASSET_CONDITION_LABEL[form.watch('conservationState') ?? ''] || '—'}</p><p className="mt-1 text-xs text-muted-foreground">{ASSET_OPERATIONAL_LABEL[form.watch('operationalCondition') ?? ''] || 'Sem condição operacional'}</p></div>
+                        <div className="rounded-2xl border bg-card p-4"><p className={SUMMARY_LABEL}>Estado</p><p className="mt-1.5 text-base font-bold">{ASSET_CONDITION_LABEL[form.watch('conservationState') ?? ''] || '—'}</p><p className="mt-1 text-xs text-muted-foreground">{ASSET_OPERATIONAL_LABEL[form.watch('operationalCondition') ?? ''] || 'Condição operacional não informada'}</p></div>
                         <div className="rounded-2xl border bg-card p-4"><p className={SUMMARY_LABEL}>Última auditoria</p><p className="mt-1.5 text-base font-bold">{auditsPage.items[0]?.auditedAt ? new Date(auditsPage.items[0].auditedAt as string).toLocaleDateString('pt-BR') : '—'}</p><p className="mt-1 text-xs text-muted-foreground">{auditsPage.items[0] ? `por ${auditsPage.items[0].auditor?.nameSnapshot || '—'}` : 'Nenhuma registrada'}</p></div>
                         <div className="rounded-2xl border bg-card p-4"><p className={SUMMARY_LABEL}>Próxima conferência</p><p className="mt-1.5 text-base font-bold">{form.watch('nextInspectionDate') ? new Date(`${form.watch('nextInspectionDate')}T12:00:00`).toLocaleDateString('pt-BR') : '—'}</p><p className="mt-1 text-xs text-muted-foreground">Definida na auditoria</p></div>
                       </div>
@@ -2046,14 +2230,9 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
                           <Segmented value={historyFilter === 'custody' || historyFilter === 'movement' ? historyFilter : 'lifecycle'} onChange={setHistoryFilter} options={[{ value: 'lifecycle', label: 'Tudo' }, { value: 'movement', label: 'Local' }, { value: 'custody', label: 'Posse' }]} aria-label="Filtrar histórico de local e posse" />
                         </div>
                         {readModelsLoading && historyPage.items.length === 0 ? <Skeleton className="h-20 w-full" /> : historyPage.items.length === 0 ? <p className="py-4 text-center text-sm text-muted-foreground">Nenhum evento de local ou posse.</p> : (
-                          <div className="divide-y">{historyPage.items.map((item) => (
-                            <div key={`${item.source}-${item.id}`} className="flex items-start justify-between gap-3 py-2.5">
-                              <div className="min-w-0"><p className="text-sm font-semibold">{item.description || historyEventLabel(item.type)}</p><p className="mt-0.5 text-xs text-muted-foreground">{item.at ? new Date(item.at).toLocaleString('pt-BR') : '—'}</p></div>
-                              <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-bold text-muted-foreground">{HISTORY_SOURCE_LABEL[item.source] || historyEventLabel(item.source)}</span>
-                            </div>
-                          ))}</div>
+                          renderHistoryTimeline()
                         )}
-                        {historyPage.nextCursor ? <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={() => void loadReadModels({ target: 'history', append: true })}>Carregar mais eventos</Button> : null}
+                        {historyPage.nextCursor ? <Button type="button" variant="ghost" size="sm" className="mt-2" disabled={readModelsLoading} onClick={() => void loadReadModels({ target: 'history', append: true })}>Carregar mais eventos</Button> : null}
                       </section>
                     </div>
                   ) : null}
@@ -2061,44 +2240,36 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
                   {assetStep === 'history' && permissions.assets?.viewHistory ? (
                     <>
                   {permissions.assets?.viewHistory ? (
-                    <div>
-                      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div><p className="text-sm font-semibold">Histórico do patrimônio</p><p className="mt-1 text-xs text-muted-foreground">Eventos mais recentes por data de registro.</p></div>
+                    <div className="space-y-4">
+                      <div className="space-y-3 bg-ds-input py-1 sm:sticky sm:top-[-22px] sm:z-10" data-history-toolbar>
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div><h2 className="text-sm font-semibold">Histórico do patrimônio</h2><p className="mt-1 text-xs text-muted-foreground">Do mais recente para o mais antigo.</p></div>
                         <div className="flex flex-wrap gap-2">
                           <Button type="button" variant="outline" size="sm" onClick={() => exportHistory('csv')} disabled={historyPage.items.length === 0}>Exportar CSV</Button>
                           <Button type="button" variant="outline" size="sm" onClick={() => exportHistory('pdf')} disabled={historyPage.items.length === 0}>Exportar PDF</Button>
-                          <Button type="button" variant="ghost" size="sm" onClick={() => void loadReadModels({ target: 'history' })} disabled={readModelsLoading}><History className="mr-2 h-4 w-4" />Atualizar</Button>
+                          <Button type="button" variant="ghost" size="sm" onClick={() => void loadReadModels({ target: showPreventiveSchedules ? ['history', 'plans'] : 'history' })} disabled={readModelsLoading}><History className="mr-2 h-4 w-4" />Atualizar</Button>
                         </div>
                       </div>
-                      <Segmented value={historyFilter} onChange={setHistoryFilter} options={[{ value: 'all', label: 'Todos' }, { value: 'lifecycle', label: 'Posse e local' }, { value: 'maintenance', label: 'Manutenção' }]} aria-label="Filtrar histórico" className="mb-4" />
+                      <Segmented value={historyFilter} onChange={setHistoryFilter} options={[{ value: 'all', label: 'Todos' }, { value: 'lifecycle', label: 'Posse e local' }, { value: 'maintenance', label: 'Manutenção' }]} aria-label="Filtrar histórico" />
+                      </div>
+                      {renderHistoryFilters()}
+                      <HistoryCurrentSummary asset={asset} />
+                      {readModelsError ? <div role="alert" className="mb-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{readModelsError}</div> : null}
+                      {showPreventiveSchedules && (preventiveSchedules.length > 0 || plansPage.nextCursor) ? (
+                        <section aria-labelledby="asset-history-scheduled-heading" className="mb-5 space-y-2">
+                          <h3 id="asset-history-scheduled-heading" className="text-sm font-semibold">Próximas preventivas</h3>
+                          {preventiveSchedules.map((plan) => <PreventiveScheduleCard key={plan.id} plan={plan} />)}
+                          {plansPage.nextCursor ? <Button type="button" variant="ghost" size="sm" disabled={readModelsLoading} onClick={() => void loadReadModels({ target: 'plans', append: true })}>Carregar mais planos</Button> : null}
+                        </section>
+                      ) : null}
                       {readModelsLoading && historyPage.items.length === 0 ? (
                         <Skeleton className="h-28 w-full" />
                       ) : historyPage.items.length === 0 ? (
-                        <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">{historyPage.nextCursor ? 'Esta página não contém eventos visíveis.' : 'Nenhum evento encontrado neste filtro.'}</p>
+                        <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">{historyPage.nextCursor ? 'Nenhum resultado neste trecho do histórico. Carregue mais eventos para continuar a busca.' : 'Nenhum evento encontrado neste filtro.'}</p>
                       ) : (
-                        <ScrollArea className="max-h-[520px]">
-                          <ol className="relative ml-1.5 space-y-3.5 border-l pl-5">
-                            {historyPage.items.map((item) => (
-                              <li key={`${item.source}-${item.id}`} className="relative">
-                                <span className="absolute left-[-27px] grid h-5 w-5 place-items-center rounded-full bg-zinc-900 text-white ring-2 ring-background dark:bg-zinc-100 dark:text-zinc-900"><Check className="h-2.5 w-2.5" /></span>
-                                {item.maintenance ? (
-                                  <MaintenanceHistoryCard item={item} maintenance={item.maintenance}
-                                    onDownload={(order) => void downloadAssetFile(order.href, `ordem-${order.protocol || order.documentId}.pdf`).catch((error) => toast({ title: 'Falha no download', description: error.message, variant: 'destructive' }))} />
-                                ) : (
-                                  <div className="rounded-xl border bg-card p-3">
-                                      <div className="flex items-center justify-between">
-                                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-foreground/70">{historyEventLabel(item.type)}</span>
-                                        <span className="text-[11px] text-muted-foreground">{item.at ? new Date(item.at).toLocaleString('pt-BR') : '—'}</span>
-                                      </div>
-                                      {item.description ? <div className="mt-1 text-[12.5px] text-foreground/80">{item.description}</div> : null}
-                                      <div className="mt-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{HISTORY_SOURCE_LABEL[item.source] || historyEventLabel(item.source)}</div>
-                                  </div>
-                                )}
-                              </li>
-                            ))}
-                          </ol>
-                        </ScrollArea>
+                        renderHistoryTimeline()
                       )}
+                      <p role="status" className="text-xs text-muted-foreground">{readModelsLoading ? 'Carregando registros do histórico…' : <>{historyPage.items.length} {historyPage.items.length === 1 ? 'evento carregado' : 'eventos carregados'}{historyPage.nextCursor ? ' · Há mais registros para consultar.' : ' · Fim dos resultados.'}</>}</p>
                       {historyPage.nextCursor ? <Button type="button" variant="ghost" size="sm" className="mt-3" disabled={readModelsLoading} onClick={() => void loadReadModels({ target: 'history', append: true })}>Carregar mais eventos</Button> : null}
                     </div>
                   ) : null}
@@ -2106,6 +2277,15 @@ function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpe
                   ) : null}
             </form>
           </WizardModal>
+          <AssetSheetDialog open={!!correctionTarget} onOpenChange={open => { if (!open && !correctionSaving) setCorrectionTarget(null); }} title="Retificar informações"
+            description="Acrescente a informação corrigida e o motivo. O original permanece consultável. Para mudar a posse ou o local atual, use a movimentação correspondente."
+            footer={<><Button type="button" variant="outline" disabled={correctionSaving} onClick={() => setCorrectionTarget(null)}>{correctionWasRecorded ? 'Fechar' : 'Cancelar'}</Button>
+              <Button type="button" disabled={correctionSaving} onClick={() => void saveHistoryCorrection()}>{correctionSaving ? 'Carregando…' : correctionWasRecorded ? 'Recarregar retificação' : 'Registrar retificação'}</Button></>}>
+            <div className="rounded-xl border bg-muted/30 p-3 text-xs"><p className="font-semibold">Registro original · {formatMaintenanceDate(correctionTarget?.at, true)}</p><p className="mt-1 whitespace-pre-wrap break-words">{correctionTarget?.description || 'Sem observação original.'}</p></div>
+            <div><label htmlFor="history-correction-text" className="text-sm font-medium">Informação corrigida</label><Textarea id="history-correction-text" disabled={correctionSaving || correctionWasRecorded} maxLength={2000} value={correctionText} onChange={event => { setCorrectionText(event.target.value); setCorrectionError(''); }} rows={3} /></div>
+            <div><label htmlFor="history-correction-reason" className="text-sm font-medium">Motivo da retificação</label><Textarea id="history-correction-reason" disabled={correctionSaving || correctionWasRecorded} maxLength={2000} value={correctionReason} onChange={event => { setCorrectionReason(event.target.value); setCorrectionError(''); }} rows={2} /></div>
+            {correctionError ? <p role="alert" className="text-sm text-destructive">{correctionError}</p> : null}
+          </AssetSheetDialog>
           <AssetSheetDialog
             open={custodyDialogOpen}
             onOpenChange={setCustodyDialogOpen}
