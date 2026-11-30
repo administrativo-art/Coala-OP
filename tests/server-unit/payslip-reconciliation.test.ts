@@ -164,6 +164,21 @@ test('descanso de 11h tem tipo próprio e não muda o que a entrega sem ele espe
   assert.equal(comparePayslipQuantities(value, [...actual(720), { ...intra, quantity: 270 }], [...absentKinds]).status, 'divergent');
 });
 
+test('versão 3 confere a hora do banco paga por faixa; a versão 2 continua esperando um total sem percentual', () => {
+  const value = content();
+  const rubric = { label: '', nature: '1004' as const, natureName: '', additional: 'included' as const, dates: [], explanation: '' };
+  value.schemaVersion = 2;
+  value.payroll.rubrics = [{ ...rubric, item: 'overtime', nature: '1003', minutes: 480, ratePercent: 50, launchMinutes: 720 }];
+  const bankOf = () => expectedPayslipLines(value).filter((line) => line.kind === 'bank_payroll' || line.kind === 'expired_credit');
+  const old = bankOf();
+  assert.equal(old.every((line) => !('ratePercent' in line)), true);
+  value.schemaVersion = 3;
+  assert.deepEqual(bankOf().map((line) => [line.kind, line.quantity]), [['bank_payroll', 0], ['expired_credit', 0]]);
+  value.payroll.rubrics.push({ ...rubric, item: 'bank_payroll', minutes: 60, ratePercent: 50, launchMinutes: 90 },
+    { ...rubric, item: 'bank_payroll', minutes: 60, ratePercent: 100, launchMinutes: 120 });
+  assert.deepEqual(bankOf().filter((line) => line.kind === 'bank_payroll').map((line) => [line.quantity, 'ratePercent' in line ? line.ratePercent : null]), [[120, 100], [90, 50]]);
+});
+
 test('strict schemas reject omitted quantities, null, foreign units and incomplete declarations', () => {
   const f = fixture(); const input = f.input();
   assert.equal(payslipReconciliationSubmitSchema.safeParse(input).success, true);

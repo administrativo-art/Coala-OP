@@ -23,6 +23,7 @@
 import type { DPAbsenceType, DPOvertimeCategory, DPOvertimePolicy, DPPolicyTolerances } from '@/types';
 
 import { absorbedEdgeMinutes, assessBreak } from '../time-config/policy-rules';
+import { walkBankLots, type BankOrigin } from './bank-lots';
 import { workSpanOf, type RestReview, type WorkSpan } from './rest';
 
 // v5: minutos noturnos do turno das 22h. v6: escolha da hora extra por dia. v7: o turno retirado pela falta automática fica no cálculo.
@@ -67,6 +68,8 @@ export type BankLineReason = 'worked_less' | 'worked_more' | 'missing_day' | 'ab
   | 'payroll_settlement' | 'credit_expired' | 'break_suppressed' | 'rest_suppressed' | 'decision_outdated';
 export type BankLine = { nature: BankLineNature; minutes: number; reason: BankLineReason; categoryId?: string; ratePercent?: number;
   factor?: number; requiresApproval?: boolean; /** Destino escolhido pelo DP no dia. */ decided?: boolean;
+  /** Só no pagamento de hora do banco, no extrato: a faixa do crédito de onde saiu. Não é `ratePercent`, que marca hora extra paga direto. */
+  origin?: BankOrigin;
   /** Só no descanso de 11h: as duas batidas que formaram o intervalo curto. */
   rest?: { previousEnd: string; nextStart: string } };
 export type BankIssue = 'MISSING_DAY' | 'ODD_MARKINGS' | 'NIGHT_SHIFT' | 'NO_JOURNEY' | 'NO_POLICY' | 'TIME_BANK_DISABLED' | 'HOLIDAY_SCHEDULED'
@@ -90,6 +93,7 @@ export type BankDay = {
   restReview?: RestReview;
 };
 
+export const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 const clockMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 /** Instante fiscal "AAAA-MM-DDTHH:MM:SS-0300" em milissegundos e a hora local da batida. */
 const instantMs = (markedAt: string) => Date.parse(markedAt.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
@@ -510,6 +514,10 @@ export function bankLinesWithMovements(months: BankMonthRecord[], movements: Ban
  */
 export function buildStatement(input: {
   period: { start: string; end: string; index: number } | null; today: string; months: BankMonthRecord[]; missing: string[]; openingMinutes: number;
+  /** Meses sem apuração que ainda deveriam entrar no banco desta pessoa: até eles, a origem das horas é incerta. */
+  originGaps?: string[];
+  /** Vence o que tinha validade antes desta data; por padrão, antes de hoje ou até o último dia do ciclo terminado. */
+  expiryCutoff?: string;
   /** Primeiro dia cujo saldo pode ser transportado. Nulo reinicia o saldo no começo do ciclo. */
   carryFrom?: string | null;
   settlement?: BankSettlement | null;
@@ -537,44 +545,13 @@ export function buildStatement(input: {
     .map((day) => ({ date: day.date, referenceMinutes: day.referenceMinutes, plannedMinutes: day.plannedMinutes, workedMinutes: day.workedMinutes, consideredMinutes: day.consideredMinutes }))
     .sort((left, right) => left.date.localeCompare(right.date));
   const expirationDays = input.timeBank.expirationDays;
-  if (expirationDays) {
-    const lots: Array<{ date: string; expires: string; remaining: number; reported: boolean }> = [];
-    const expirationLines: BankStatementLine[] = [];
-    const configuredDestination = input.timeBank.expiredBalanceDestination ?? 'review';
-    const destination = configuredDestination === 'forfeit' ? 'review' : configuredDestination;
-    const expireBefore = (date: string) => {
-      for (const lot of lots.filter((item) => item.remaining > 0 && !item.reported && item.expires < date)) {
-        if (destination === 'payroll') {
-          expirationLines.push({ date: lot.expires, competence: lot.expires.slice(0, 7), closureVersion: 0,
-            line: { nature: 'bank_debit', minutes: lot.remaining, reason: 'credit_expired' } });
-          expirationLines.push({ date: lot.expires, competence: lot.expires.slice(0, 7), closureVersion: 0,
-            line: { nature: 'payroll_overtime', minutes: lot.remaining, reason: 'credit_expired' } });
-          lot.remaining = 0;
-        } else {
-          expirationLines.push({ date: lot.expires, competence: lot.expires.slice(0, 7), closureVersion: 0,
-            line: { nature: 'review', minutes: lot.remaining, reason: 'credit_expired' } });
-        }
-        lot.reported = true;
-      }
-    };
-    for (const item of allLines) {
-      expireBefore(item.date);
-      if (item.line.nature === 'bank_credit') {
-        const expires = new Date(`${item.date}T00:00:00Z`); expires.setUTCDate(expires.getUTCDate() + expirationDays);
-        lots.push({ date: item.date, expires: expires.toISOString().slice(0, 10), remaining: item.line.minutes, reported: false });
-      }
-      if (item.line.nature === 'bank_debit') {
-        let debit = item.line.minutes;
-        for (const lot of lots) { const used = Math.min(lot.remaining, debit); lot.remaining -= used; debit -= used; if (!debit) break; }
-      }
-    }
-    const expirationCutoff = input.period && input.period.end < input.today ? input.period.end : input.today;
-    expireBefore(expirationCutoff);
-    allLines.push(...expirationLines);
-    allLines.sort((left, right) => left.date.localeCompare(right.date));
-  }
-  const lines = allLines.filter((item) => inPeriod(item.date));
-  const historical = allLines.filter((item) => input.period && input.carryFrom && item.date < input.period.start);
+  const configuredDestination = input.timeBank.expiredBalanceDestination ?? 'review';
+  const walked = walkBankLots(allLines, expirationDays ? { days: expirationDays,
+    destination: configuredDestination === 'forfeit' ? 'review' : configuredDestination,
+    // Vence o que tinha validade antes do corte. Ciclo terminado inclui o que vence no último dia dele.
+    cutoff: input.expiryCutoff ?? (input.period && input.period.end < input.today ? dayAfter(input.period.end) : input.today) } : null, input.originGaps);
+  const lines = walked.filter((item) => inPeriod(item.date));
+  const historical = walked.filter((item) => input.period && input.carryFrom && item.date < input.period.start);
   const openingMinutes = input.openingMinutes + historical.reduce((total, item) => total
     + (item.line.nature === 'bank_credit' ? item.line.minutes : item.line.nature === 'bank_debit' ? -item.line.minutes : 0), 0);
   const sum = (nature: BankLineNature) => lines.filter((item) => item.line.nature === nature).reduce((total, item) => total + item.line.minutes, 0);

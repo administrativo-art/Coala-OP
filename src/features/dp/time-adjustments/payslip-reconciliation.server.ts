@@ -227,10 +227,17 @@ async function validateRevision(deps: PayslipReconciliationDependencies, context
   if (expectedHash !== revision.inputHash) throw failure('A conferência falhou na verificação de integridade.');
   return source;
 }
+/** Percentuais das horas do banco pagas na entrega: o formulário pede uma quantidade para cada um. */
+function bankRatesOf(rubrics: unknown) {
+  const of = (kind: string) => Array.isArray(rubrics) ? rubrics.filter((item: { item?: unknown; ratePercent?: unknown }) => item?.item === kind)
+    .map((item: { ratePercent?: unknown }) => typeof item.ratePercent === 'number' ? item.ratePercent : null) : [];
+  return { expired_credit: of('expired_credit'), bank_payroll: of('bank_payroll') };
+}
 /** O formulário precisa saber se a entrega foi em quantidade a lançar e se traz intervalo não concedido. */
 function launchView(schemaVersion: unknown, rubrics: unknown) {
   const has = (kind: string) => Array.isArray(rubrics) && rubrics.some((item: { item?: unknown }) => item?.item === kind);
-  return { launchQuantities: schemaVersion === 2, hasBreakIndemnity: has('break_indemnity'), hasRestIndemnity: has('rest_indemnity') };
+  return { launchQuantities: typeof schemaVersion === 'number' && schemaVersion >= 2,
+    bankByRate: bankRatesOf(rubrics), hasBreakIndemnity: has('break_indemnity'), hasRestIndemnity: has('rest_indemnity') };
 }
 export type ReconciliationCurrentView = {
   id: string; status: 'match' | 'divergent' | 'stale'; comparison: PayslipComparison;

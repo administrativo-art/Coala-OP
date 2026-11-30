@@ -234,6 +234,7 @@ export function buildProviderClosureContent(input: {
     if (line.nature === 'bank_debit') debitMinutes += amount;
     if (line.nature === 'payroll_discount') discountMinutes += amount;
     if (line.nature === 'payroll_overtime') payrollOvertimeMinutes += amount;
+    if (line.origin && (!Number.isFinite(line.origin.ratePercent) || line.origin.ratePercent < 0 || !Number.isFinite(line.origin.factor) || line.origin.factor <= 0)) throw fail('Confira a faixa de origem da hora do banco.');
     if (line.nature === 'payroll_overtime' && line.reason === 'credit_expired') { expiredCreditMinutes += amount; continue; }
     if (line.nature === 'payroll_overtime' && line.reason === 'payroll_settlement' && line.ratePercent === undefined) { bankPayrollMinutes += amount; continue; }
     if (line.nature === 'payroll_overtime' || line.nature === 'bank_credit' && line.ratePercent !== undefined) {
@@ -259,7 +260,7 @@ export function buildProviderClosureContent(input: {
     || sum('absence_day', 'absence_hours', 'settlement_discount') !== discountMinutes) throw fail('As linhas por rubrica não fecham com os totais da apuração.');
   const cpf = digits(mirror.employee.cpf);
   return {
-    schemaVersion: 2, employee: { uid: mirror.employee.uid, name: mirror.employee.name,
+    schemaVersion: 3, employee: { uid: mirror.employee.uid, name: mirror.employee.name,
       ...(cpf.length === 11 ? { cpfMasked: '***.***.' + cpf.slice(6, 9) + '-' + cpf.slice(9) } : {}) }, employer: input.employer,
     competence: month.competence, closureVersion: month.closureVersion,
     mirror: { days: mirror.days.map((day) => ({ date: day.date, pairedMinutes: day.pairedMinutes === null ? null : minutes(day.pairedMinutes),

@@ -149,3 +149,34 @@ test('decisão do DP destrava a liberação, pode ser alterada e cai quando o m�
   assert.match((await status()).reason, /Decida o intervalo de 01\/12/);
   assert.equal((await view()).items[0].decision, null);
 });
+
+test('hora do banco paga com mês anterior faltando sai sem faixa; mês anterior à participação não conta', async (t) => {
+  const previous = process.env.DP_TIME_PARTICIPANTS;
+  t.after(() => { if (previous === undefined) delete process.env.DP_TIME_PARTICIPANTS; else process.env.DP_TIME_PARTICIPANTS = previous; });
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, now: () => new Date('2027-01-05T12:00:00.000Z') };
+  const workspaceId = `lots-${randomUUID().slice(0, 8)}-ws`;
+  const uid = `${workspaceId}-employee`;
+  const admin = { decoded: { uid: `${workspaceId}-admin` }, userDoc: { id: `${workspaceId}-admin`, unitIds: [] }, profileId: null,
+    permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
+  await dbAdmin.collection('users').doc(uid).set({ isActive: true });
+  const policyRef = dbAdmin.collection('dp_overtimePolicies').doc(`${workspaceId}-policy`);
+  await policyRef.set({ lineageId: policyRef.id, version: 1, status: 'published', name: 'Banco do ensaio', applicability: { scope: { kind: 'company' }, collaboratorIds: [uid] },
+    validFrom: '2026-11-01', externalCoverageRule: 'origin', categories: [{ id: 'banco', name: 'Banco', trigger: 'workday', ratePercent: 50, destination: 'time_bank', bankCreditFactor: 1, requiresApproval: false }],
+    timeBank: { enabled: true, allowNegativeBalance: true, expiredBalanceDestination: 'review' } });
+  t.after(() => policyRef.delete());
+  const december = hrDbAdmin.collection(CLOSURES).doc(closureKey(workspaceId, '2026-12'));
+  await december.set({ workspaceId, competence: '2026-12', status: 'closed', version: 1, peopleCount: 1 });
+  await december.collection('versions').doc('1').collection('timeBank').doc(uid).set({ uid, competence: '2026-12', closureVersion: 1, algorithmVersion: 'time-bank-v8',
+    days: [{ date: '2026-12-02', issues: [], lines: [{ nature: 'bank_credit', minutes: 60, reason: 'worked_more', ratePercent: 50, factor: 1, categoryId: 'banco' }] }] });
+  await december.collection('timeBankMovements').doc('pay').set({ id: 'pay', uid, date: '2026-12-20', competence: '2026-12', status: 'active', kind: 'payroll', minutes: 60,
+    reason: 'Pagamento do ensaio.', createdAt: '2026-12-20T12:00:00Z', createdBy: 'dp', line: { nature: 'bank_debit', minutes: 60, reason: 'payroll_settlement' },
+    counterLine: { nature: 'payroll_overtime', minutes: 60, reason: 'payroll_settlement' } });
+  const paidOrigin = async (participation) => {
+    process.env.DP_TIME_PARTICIPANTS = participation;
+    const extract = await readBankStatement(admin, { employeeUid: uid, date: '2026-12-31' }, deps);
+    return extract.statement.lines.filter((item) => item.line.nature === 'payroll_overtime').map((item) => item.line.origin?.ratePercent ?? null);
+  };
+  // Novembro está aberto e a pessoa participava dele: a faixa não é afirmada.
+  assert.deepEqual(await paidOrigin(`${uid}@2026-11-01`), [null]);
+  assert.deepEqual(await paidOrigin(`${uid}@2026-12-01`), [50]);
+});
