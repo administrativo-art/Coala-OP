@@ -35,6 +35,12 @@ env:
     value: "true"
     availability:
       - RUNTIME
+  # Descanso de 11h entre jornadas: primeiro dia pago (AAAA-MM-DD, sempre entre aspas). Vazio ou removido = desligado.
+  # Mês já apurado não é recalculado.
+  - variable: DP_TIME_INTERJORNADA_FROM
+    value: "2026-11-01"
+    availability:
+      - RUNTIME
   # Quem participa do ponto (conta de main.users@início). Para incluir todos, acrescente "*@AAAA-MM-DD" com data futura e
   # publique antes dela, mantendo as contas atuais. NUNCA esvazie: as faltas antigas de quem estava fora voltariam a valer.
   - variable: DP_TIME_PARTICIPANTS

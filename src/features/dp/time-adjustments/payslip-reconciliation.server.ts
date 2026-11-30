@@ -229,8 +229,8 @@ async function validateRevision(deps: PayslipReconciliationDependencies, context
 }
 /** O formulário precisa saber se a entrega foi em quantidade a lançar e se traz intervalo não concedido. */
 function launchView(schemaVersion: unknown, rubrics: unknown) {
-  return { launchQuantities: schemaVersion === 2,
-    hasBreakIndemnity: Array.isArray(rubrics) && rubrics.some((item: { item?: unknown }) => item?.item === 'break_indemnity') };
+  const has = (kind: string) => Array.isArray(rubrics) && rubrics.some((item: { item?: unknown }) => item?.item === kind);
+  return { launchQuantities: schemaVersion === 2, hasBreakIndemnity: has('break_indemnity'), hasRestIndemnity: has('rest_indemnity') };
 }
 export type ReconciliationCurrentView = {
   id: string; status: 'match' | 'divergent' | 'stale'; comparison: PayslipComparison;

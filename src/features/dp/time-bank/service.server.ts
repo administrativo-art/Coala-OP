@@ -5,7 +5,7 @@ import { FieldPath, type Firestore, type Transaction } from 'firebase-admin/fire
 
 import { readRepPMonthOfPerson } from '@/features/dp/rep-p/own-month.server';
 import { policyTargetOf } from '@/features/dp/time-config/policy-tolerance.server';
-import { activeOvertimePolicy, nightShiftEnabled, overtimeDecisionEnabled, timeParticipation } from '@/features/dp/time-config/rollout.server';
+import { activeOvertimePolicy, nightShiftEnabled, overtimeDecisionEnabled, restRuleFrom, timeParticipation } from '@/features/dp/time-config/rollout.server';
 import { participatesOn } from '@/features/dp/time-config/participation';
 import { readRepPMarkingsForMirror, readRepPPilotMarkingsForBank } from '@/features/dp/rep-p/service.server';
 import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workflow-types';
@@ -28,6 +28,7 @@ import {
   applyWeeklyOvertimeLimits, buildStatement, competencesBetween, computeBankDay, monthTotals, overnightWorkDate, TIME_BANK_ALGORITHM_VERSION, isReadableTimeBankAlgorithmVersion,
   type BankAbsence, type BankDay, type BankManualMovement, type BankMonthRecord, type BankPolicy, type BankSettlement, type BankShift,
 } from './core';
+import { applyRestRule, type PreviousDaySpan } from './rest';
 import { applyOvertimeDecision, type OvertimeDecisions } from './overtime-decision';
 import { readOvertimeDecisionDays } from './overtime-decision-store.server';
 import { applyAbono } from '@/features/dp/time-adjustments/closure-marks';
@@ -48,7 +49,9 @@ const CARRY_LOOKBACK_MONTHS = 36;
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; now: () => Date };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, now: () => new Date() };
 export type BankMonthDocument = BankMonthRecord & { schemaVersion: 1; algorithmVersion: string; uid: string; inputHash: string;
-  policies: Array<{ id: string; version: number }>; generatedAt: string; createdBy: string };
+  policies: Array<{ id: string; version: number }>; generatedAt: string; createdBy: string;
+  /** Descanso de 11h aplicado nesta apuração e, quando o dia 1 dependeu dele, a versão do mês anterior lida. */
+  restRule?: { from: string; previousClosureVersion: number | null } };
 
 function fail(code: string, safeMessage: string, kind: 'VALIDATION' | 'CONFLICT' | 'NOT_FOUND' = 'VALIDATION') {
   return new AppError({ code, kind, safeMessage });
@@ -175,6 +178,25 @@ async function liveDeclaration(deps: Dependencies, workspaceId: string, competen
   };
 }
 
+/**
+ * Último dia do mês anterior, como ficou na apuração gravada da versão fechada: as batidas já tratadas, sem refazer
+ * ajustes. Mês anterior aberto, sem apuração ou apurado antes da v8 não serve: o dia 1 vai para conferência.
+ */
+async function previousMonthSpan(deps: Dependencies, workspaceId: string, start: string, uid: string): Promise<{ span: PreviousDaySpan; closureVersion: number | null; pending?: boolean }> {
+  const date = new Date(Date.parse(`${start}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const competence = date.slice(0, 7);
+  const closure = (await competenceRef(deps, workspaceId, competence).get()).data() as ClosureRecord | undefined;
+  if (closure?.status !== 'closed') return { span: 'unavailable', closureVersion: null };
+  const month = (await bankRef(deps, workspaceId, competence, closure.version, uid).get()).data() as BankMonthDocument | undefined;
+  if (!month) {
+    // Pessoa da equipe daquele mês: a apuração ainda pode ser gerada, então o mês seguinte espera por ela.
+    const member = await frozenPeople(competenceRef(deps, workspaceId, competence).collection('versions').doc(String(closure.version))).doc(uid).get();
+    return { span: 'unavailable', closureVersion: closure.version, pending: member.exists };
+  }
+  if (!Array.isArray(month.days) || month.days.some((day) => day.workSpan === undefined)) return { span: 'unavailable', closureVersion: closure.version };
+  return { span: month.days.find((day) => day.date === date)?.workSpan ?? null, closureVersion: closure.version };
+}
+
 export async function computeBankMonth(deps: Dependencies, workspaceId: string, competence: string, closure: ClosureRecord | null, uid: string,
   options: { officialOnly?: boolean; onRawDay?: (day: BankDay, policy: BankPolicy | null, unitIds: string[]) => void } = {}) {
   const { start, end } = competenceRange(competence);
@@ -264,11 +286,21 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
     const day = applyOvertimeDecision(rawDay, bankPolicy, decisions[date]);
     if (day.kind !== 'no_schedule' || day.workedMinutes || day.lines.length || day.issues.length) days.push(day);
   }
-  const limitedDays = applyWeeklyOvertimeLimits(days);
-  return { days: limitedDays, totals: monthTotals(limitedDays), policies: [...usedPolicies.values()],
+  const restFrom = restRuleFrom();
+  // O mês anterior só é lido quando o dia 1 já está na vigência da regra.
+  const previous = restFrom && start >= restFrom ? await previousMonthSpan(deps, workspaceId, start, uid) : null;
+  const restDays = applyRestRule(days, { from: restFrom && restFrom <= end ? restFrom : null, previousDay: previous?.span ?? null });
+  // Só na apuração que fica gravada, e só quando o dia 1 depende da que falta. A prévia segue com o aviso.
+  if (closure && previous?.pending && restDays.some((day) => day.date === start && day.restReview?.reason === 'previous_unavailable')) {
+    throw fail('PTRP_BANK_REST_PREVIOUS_PENDING', 'Apure primeiro o mês anterior desta pessoa: o descanso de 11 horas do dia 1 depende dele.', 'CONFLICT');
+  }
+  const restRule = restFrom && restFrom <= end ? { from: restFrom, previousClosureVersion: previous?.closureVersion ?? null } : null;
+  const limitedDays = applyWeeklyOvertimeLimits(restDays);
+  return { ...(restRule ? { restRule } : {}), days: limitedDays, totals: monthTotals(limitedDays), policies: [...usedPolicies.values()],
     pilotPreview: pilot.markings.length > 0,
     inputHash: sha256({ markings: sourceMarkings, shifts: month.shifts, holidays: month.holidays, declaration, absences,
-      ...(!closure && Object.keys(decisions).length ? { decisions } : {}) }) };
+      ...(!closure && Object.keys(decisions).length ? { decisions } : {}),
+      ...(restRule ? { restRule, previousDay: previous?.span ?? null } : {}) }) };
 }
 
 /** Lê a apuração gravada para a versão vigente do fechamento ou, no mês fechado, apura uma vez e grava. */
