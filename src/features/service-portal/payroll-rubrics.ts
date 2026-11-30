@@ -3,6 +3,7 @@
  * A natureza é padrão; o código da rubrica é de cada empresa e fica no sistema de folha. Puro.
  */
 import type { BankLine } from '@/features/dp/time-bank/core';
+import type { NightSplit } from '@/features/dp/time-bank/night-hour';
 
 export const RUBRIC_NATURES = {
   '1003': 'Horas extraordinárias',
@@ -21,6 +22,7 @@ export const RUBRIC_ITEMS = {
   expired_credit: { label: 'Crédito vencido do banco de horas', nature: '1004' },
   bank_payroll: { label: 'Banco de horas pago na folha', nature: '1004' },
   night: { label: 'Tempo noturno', nature: '1205' },
+  night_overtime: { label: 'Tempo noturno em hora extra', nature: '1205' },
   absence_day: { label: 'Falta de dia inteiro sem abono', nature: '9207' },
   absence_hours: { label: 'Horas de falta ou atraso sem abono', nature: '9209' },
   settlement_discount: { label: 'Saldo negativo do banco de horas', nature: null },
@@ -38,6 +40,8 @@ export type PayrollRubric = {
   /** Horas apuradas no ponto; em `check`, o saldo como foi creditado no banco. */
   minutes: number;
   ratePercent: number | null; additional: RubricAdditional;
+  /** Só no noturno em hora extra: adicional de extra já aplicado à base. Não é o adicional noturno, que fica por aplicar. */
+  baseRatePercent?: number;
   /** Quantidade que o contador digita. */
   launchMinutes: number;
   dates: string[]; explanation: string;
@@ -102,9 +106,54 @@ function itemOf(line: BankLine, wholeDayAbsence: boolean): { item: RubricItem; a
 }
 
 /** Recebe lançamentos já validados (natureza, minutos e percentual) por quem monta a entrega. */
+const OVERTIME_REASONS = new Set(['worked_more', 'rest_day_work', 'sunday_work', 'holiday_work', 'unplanned_work', 'approved_overtime']);
+
+/**
+ * Para onde foi a hora extra do dia define a base do adicional noturno sobre ela: paga na folha com um percentual,
+ * a base leva esse percentual; no banco, o adicional noturno é devido sobre o tempo convertido; repartida ou sem
+ * destino claro, o contador confere. `null` = conferir.
+ */
+function nightBaseOf(lines: BankLine[]): { ratePercent: number } | 'bank' | null {
+  const overtime = lines.filter((line) => OVERTIME_REASONS.has(line.reason) && (line.nature === 'payroll_overtime' || line.nature === 'bank_credit'));
+  if (!overtime.length) return null;
+  if (overtime.every((line) => line.nature === 'bank_credit')) return 'bank';
+  const rates = new Set(overtime.map((line) => line.ratePercent));
+  const [rate] = rates;
+  return overtime.every((line) => line.nature === 'payroll_overtime') && rates.size === 1 && rate !== undefined ? { ratePercent: rate } : null;
+}
+
+/** Dias com a hora reduzida: o noturno da jornada e o da hora extra saem em linhas próprias, já convertidos. */
+function convertedNight(input: Parameters<typeof buildPayrollRubrics>[0]): PayrollRubric[] {
+  type Group = { item: 'night' | 'night_overtime'; base: number | null; check: boolean; minutes: number; dates: Set<string> };
+  const groups = new Map<string, Group>();
+  const add = (item: Group['item'], base: number | null, check: boolean, minutes: number, date: string) => {
+    if (!minutes) return;
+    const key = JSON.stringify([item, base, check]);
+    const current = groups.get(key) ?? { item, base, check, minutes: 0, dates: new Set<string>() };
+    current.minutes += minutes; current.dates.add(date); groups.set(key, current);
+  };
+  for (const day of input.days) {
+    if (!day.nightSplit) continue;
+    add('night', null, false, day.nightSplit.normal, day.date);
+    if (!day.nightSplit.overtime) continue;
+    const base = nightBaseOf(input.lines.filter((entry) => entry.date === day.date).map((entry) => entry.line));
+    if (base === 'bank') add('night', null, false, day.nightSplit.overtime, day.date);
+    else add('night_overtime', base?.ratePercent ?? null, !base, day.nightSplit.overtime, day.date);
+  }
+  return [...groups.values()].map((group): PayrollRubric => {
+    const launchMinutes = group.base === null ? group.minutes : equivalentMinutes(group.minutes, group.base);
+    const converted = 'Tempo entre 22h e 5h já com a hora noturna reduzida (52min30s = 1h).';
+    const explanation = group.item === 'night' ? `${converted} O adicional noturno de 20% não está incluído: aplicar sobre estas horas. Não cobre a prorrogação depois das 5h.`
+      : group.check ? `${converted} Parte em hora extra sem um destino único na folha (repartida, no banco em parte ou a conferir): confira a base antes de aplicar o adicional noturno de 20%.`
+        : `${converted} Parte em hora extra: ${clock(group.minutes)} × ${decimal((100 + group.base!) / 100)} (adicional de ${decimal(group.base!)}% da extra) = ${clock(launchMinutes)}, porque o adicional noturno incide também sobre o da extra. Os 20% não estão incluídos: aplicar sobre esta quantidade, uma única vez.`;
+    return { item: group.item, label: group.item === 'night' ? 'Tempo noturno com hora reduzida' : RUBRIC_ITEMS[group.item].label, nature: '1205', natureName: RUBRIC_NATURES['1205'], minutes: group.minutes, ratePercent: null,
+      additional: group.check ? 'check' : 'not_included', ...(group.base === null ? {} : { baseRatePercent: group.base }), launchMinutes, dates: [...group.dates].sort(), explanation };
+  });
+}
+
 export function buildPayrollRubrics(input: {
   lines: Array<{ date: string; line: BankLine }>;
-  days: Array<{ date: string; unjustifiedAbsence: boolean; nightMinutes: number }>;
+  days: Array<{ date: string; unjustifiedAbsence: boolean; nightMinutes: number; nightSplit?: NightSplit }>;
 }): PayrollRubric[] {
   const wholeDays = new Set(input.days.filter((day) => day.unjustifiedAbsence).map((day) => day.date));
   const groups = new Map<string, { item: RubricItem; additional: RubricAdditional; ratePercent: number | null; minutes: number; dates: Set<string>; details: Array<{ date: string; text: string }>;
@@ -121,16 +170,18 @@ export function buildPayrollRubrics(input: {
     if (found) add(found.item, found.additional, found.additional === 'included' ? line.origin?.ratePercent ?? line.ratePercent! : null, line.minutes, date,
       restDetail(line, date), line.origin ? line.minutes / line.origin.factor : null);
   }
-  for (const day of input.days) add('night', 'not_included', null, day.nightMinutes, day.date);
+  const nightRubrics = convertedNight(input);
+  for (const day of input.days) if (!day.nightSplit) add('night', 'not_included', null, day.nightMinutes, day.date);
   const order = Object.keys(RUBRIC_ITEMS);
-  return [...groups.values()]
+  return [...nightRubrics, ...[...groups.values()]
     .sort((left, right) => order.indexOf(left.item) - order.indexOf(right.item) || (left.ratePercent ?? 0) - (right.ratePercent ?? 0))
-    .map((group) => {
+    .map((group): PayrollRubric => {
       const { label, nature } = RUBRIC_ITEMS[group.item];
       // Sobre o tempo trabalhado, nunca sobre o creditado: o fator do banco não soma com o adicional.
       const launchMinutes = group.ratePercent === null ? group.minutes : equivalentMinutes(group.worked ?? group.minutes, group.ratePercent);
       return { item: group.item, label, nature, natureName: nature ? RUBRIC_NATURES[nature] : null, minutes: group.minutes,
         ratePercent: group.ratePercent, additional: group.additional, launchMinutes, dates: [...group.dates].sort(),
         explanation: explain(group.item, group.minutes, group.ratePercent, launchMinutes, group.worked, group.details.sort((left, right) => left.date.localeCompare(right.date)).map((detail) => detail.text)) };
-    });
+    })].sort((left, right) => order.indexOf(left.item) - order.indexOf(right.item)
+    || (left.ratePercent ?? left.baseRatePercent ?? 0) - (right.ratePercent ?? right.baseRatePercent ?? 0));
 }

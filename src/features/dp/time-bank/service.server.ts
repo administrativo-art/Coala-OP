@@ -5,7 +5,7 @@ import { FieldPath, type Firestore, type Transaction } from 'firebase-admin/fire
 
 import { readRepPMonthOfPerson } from '@/features/dp/rep-p/own-month.server';
 import { policyTargetOf } from '@/features/dp/time-config/policy-tolerance.server';
-import { activeOvertimePolicy, nightShiftEnabled, overtimeDecisionEnabled, restRuleFrom, timeParticipation } from '@/features/dp/time-config/rollout.server';
+import { activeOvertimePolicy, nightShiftEnabled, overtimeDecisionEnabled, reducedNightFrom, restRuleFrom, timeParticipation } from '@/features/dp/time-config/rollout.server';
 import { participatesOn } from '@/features/dp/time-config/participation';
 import { readRepPMarkingsForMirror, readRepPPilotMarkingsForBank } from '@/features/dp/rep-p/service.server';
 import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workflow-types';
@@ -51,7 +51,9 @@ const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDb
 export type BankMonthDocument = BankMonthRecord & { schemaVersion: 1; algorithmVersion: string; uid: string; inputHash: string;
   policies: Array<{ id: string; version: number }>; generatedAt: string; createdBy: string;
   /** Descanso de 11h aplicado nesta apuração e, quando o dia 1 dependeu dele, a versão do mês anterior lida. */
-  restRule?: { from: string; previousClosureVersion: number | null } };
+  restRule?: { from: string; previousClosureVersion: number | null };
+  /** Primeiro dia da hora noturna reduzida aplicada nesta apuração. */
+  nightFrom?: string };
 
 function fail(code: string, safeMessage: string, kind: 'VALIDATION' | 'CONFLICT' | 'NOT_FOUND' = 'VALIDATION') {
   return new AppError({ code, kind, safeMessage });
@@ -238,6 +240,7 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
     ...arp.markings.map((item) => ({ ...item, bankWorkDate: nightShiftEnabled() ? item.workDate : legacyDate(item) })),
     ...pilot.markings.map((item) => ({ ...item, bankWorkDate: legacyDate(item) })),
   ];
+  const nightFrom = reducedNightFrom();
   const usedPolicies = new Map<string, { id: string; version: number }>();
   const days: BankDay[] = [];
   for (let cursor = Date.parse(`${start}T00:00:00Z`); cursor <= Date.parse(`${end}T00:00:00Z`); cursor += 86_400_000) {
@@ -278,6 +281,7 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
       ...(policy.tolerances ? { tolerances: policy.tolerances } : {}), ...(policy.intrajornada ? { intrajornada: policy.intrajornada } : {}) } satisfies BankPolicy : null;
     const rawDay = computeBankDay({
       date, shift, markings, holiday: holidays.has(date),
+      ...(nightFrom && date >= nightFrom ? { reducedNight: true } : {}),
       absences: absences.filter((item) => item.startDate <= date && item.endDate >= date),
       policy: bankPolicy,
     });
@@ -296,11 +300,12 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
   }
   const restRule = restFrom && restFrom <= end ? { from: restFrom, previousClosureVersion: previous?.closureVersion ?? null } : null;
   const limitedDays = applyWeeklyOvertimeLimits(restDays);
-  return { ...(restRule ? { restRule } : {}), days: limitedDays, totals: monthTotals(limitedDays), policies: [...usedPolicies.values()],
+  return { ...(restRule ? { restRule } : {}), ...(nightFrom && nightFrom <= end ? { nightFrom } : {}), days: limitedDays, totals: monthTotals(limitedDays), policies: [...usedPolicies.values()],
     pilotPreview: pilot.markings.length > 0,
     inputHash: sha256({ markings: sourceMarkings, shifts: month.shifts, holidays: month.holidays, declaration, absences,
       ...(!closure && Object.keys(decisions).length ? { decisions } : {}),
-      ...(restRule ? { restRule, previousDay: previous?.span ?? null } : {}) }) };
+      ...(restRule ? { restRule, previousDay: previous?.span ?? null } : {}),
+      ...(nightFrom && nightFrom <= end ? { nightFrom } : {}) }) };
 }
 
 /** Lê a apuração gravada para a versão vigente do fechamento ou, no mês fechado, apura uma vez e grava. */

@@ -630,7 +630,7 @@ object TimeRules {
     fun bankGroup(nature: String) = when (nature) {
         "bank_credit" -> "credit"
         "bank_debit" -> "debit"
-        "payroll_overtime", "payroll_discount" -> "payroll"
+        "payroll_overtime", "payroll_discount", "payroll_indemnity" -> "payroll"
         else -> "review"
     }
     /** Days elapsed and total days of the bank cycle, both inclusive, capped at the cycle. */
@@ -653,11 +653,36 @@ object TimeRules {
         "bank_debit" -> "Débito no banco"
         "payroll_overtime" -> "Hora extra para a folha"
         "payroll_discount" -> "Desconto para a folha"
+        "payroll_indemnity" -> "Intervalo ou descanso para a folha"
         else -> "A conferir pelo DP"
     }
+    fun nightNotice(minutes: Int, reducedNight: Boolean) = "${durationText(minutes)} em período noturno (tempo de relógio). " +
+        if (reducedNight) "A hora reduzida entra no cálculo nos dias em que vale; o adicional noturno é calculado na folha."
+        else "Hora reduzida e adicional seguem para conferência da folha."
     fun bankReasonText(reason: String) = when (reason) {
         "worked_more" -> "Tempo trabalhado acima da jornada prevista"
         "worked_less" -> "Tempo trabalhado abaixo da jornada prevista"
+        "missing_day" -> "Dia escalado sem batida"
+        "absence_unexcused" -> "Falta injustificada"
+        "absence_debit" -> "Ausência com débito"
+        "absence_review" -> "Ausência para revisão"
+        "rest_day_work" -> "Trabalho na folga"
+        "sunday_work" -> "Trabalho no domingo"
+        "holiday_work" -> "Trabalho no feriado"
+        "unplanned_work" -> "Trabalho fora da escala"
+        "daily_limit_exceeded" -> "Acima do limite diário de extra"
+        "weekly_limit_exceeded" -> "Acima do limite semanal de extra"
+        "no_category" -> "Sem faixa de hora extra na política"
+        "needs_review" -> "Banco desligado na política"
+        "pending_approval" -> "Extra que pede aprovação"
+        "approved_overtime" -> "Hora extra aprovada"
+        "manual_compensation" -> "Compensação lançada pelo DP"
+        "manual_adjustment" -> "Ajuste manual do banco"
+        "payroll_settlement" -> "Saldo lançado na folha"
+        "credit_expired" -> "Crédito vencido"
+        "break_suppressed" -> "Intervalo de descanso e refeição não concedido"
+        "rest_suppressed" -> "Descanso de 11 horas entre jornadas não concedido"
+        "decision_outdated" -> "Escolha da hora extra a conferir de novo"
         else -> reason.replace('_', ' ').replaceFirstChar { it.titlecase(ptBR) }
     }
 
