@@ -20,6 +20,15 @@ export function maintenanceStatus(status?: string | null) {
   return STATUS_LABELS[status ?? ''] ?? 'Situação não informada';
 }
 
+export function activePreventiveSchedules<T extends { active?: boolean; nextDueDate?: string }>(plans: T[]) {
+  return plans.flatMap(plan => {
+    const date = plan.nextDueDate;
+    if (plan.active !== true || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    const parsed = new Date(date);
+    return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date ? [] : [{ plan, date }];
+  }).sort((left, right) => left.date.localeCompare(right.date)).map(({ plan }) => plan);
+}
+
 export function maintenanceHistoryDetails(maintenance: AssetHistoryMaintenance, description: string) {
   const completed = maintenance.status === 'completed';
   const status = maintenanceStatus(maintenance.status);

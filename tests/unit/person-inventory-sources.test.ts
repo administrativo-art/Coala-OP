@@ -13,6 +13,19 @@ test('consulta do operador da indicação Pix tem índice de grupo implantável'
     entry.order === 'ASCENDING' && entry.queryScope === 'COLLECTION_GROUP'));
 });
 
+test('retificações patrimoniais identificam apenas o ator no namespace e workspace exatos', () => {
+  const source = sourceById('asset-history-correction-actors')!;
+  assert.equal(source.role, 'actor'); assert.equal(source.field, 'actor.userId');
+  assert.equal(source.collection, 'assetHistoryCorrections');
+  const actor = { workspace_id: 'coala', permissions: { assets: { view: true, viewHistory: true } }, userDoc: {} } as Parameters<typeof canViewPersonRecord>[0];
+  assert.equal(canViewPersonSource(actor, source), true);
+  assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', actor: { userId: 'ana', namespace: 'main.users' } }), true);
+  assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'outra', actor: { userId: 'ana', namespace: 'main.users' } }), false);
+  assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', actor: { userId: 'ana' } }), false);
+  assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', actor: { userId: 'ana', namespace: 'hr.employees' } }), false);
+  assert.equal(canViewPersonSource({ ...actor, permissions: { ...actor.permissions, assets: { ...actor.permissions.assets, viewHistory: false } } }, source), false);
+});
+
 test('every registered source declares an exact namespace, field, role and honest coverage', () => {
   assert.equal(new Set(PERSON_SOURCES.map((source) => source.id)).size, PERSON_SOURCES.length);
   for (const source of PERSON_SOURCES) {
