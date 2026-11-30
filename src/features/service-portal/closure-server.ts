@@ -17,6 +17,7 @@ import { assertClosureAccess } from '@/features/dp/time-adjustments/closure.serv
 import { canReview, closureKey } from '@/features/dp/time-adjustments/service.server';
 import { competenceRange, sha256, type ClosurePerson } from '@/features/dp/time-adjustments/closure-core';
 import { MIRROR_RENDERER_VERSION, mirrorSnapshotHash, type MirrorSnapshot } from '@/features/dp/time-adjustments/mirror-core';
+import { buildPayrollRubrics } from './payroll-rubrics';
 import type { PortalPrincipal, ProviderGrant, ProviderOffice, StoredProviderMember } from './types';
 import type { ClosureAccessInput, ClosureReleaseDependencies, ClosureReleaseInput, ClosureReleaseSelection, ProviderClosureAccess, ProviderClosureContent, ProviderClosureRelease, ProviderClosureRow } from './closure-types';
 
@@ -220,10 +221,14 @@ export function buildProviderClosureContent(input: {
   const overtime = new Map<string, ProviderClosureContent['payroll']['overtime'][number]>();
   let creditMinutes = 0; let debitMinutes = 0; let discountMinutes = 0; let expiredCreditMinutes = 0; let bankPayrollMinutes = 0; let payrollOvertimeMinutes = 0;
   for (const { date, line } of effective) {
-    if (line.nature === 'payroll_indemnity') throw fail('Há intervalo intrajornada indenizado, que a entrega ao contador ainda não leva. A liberação fica bloqueada para ele não ficar de fora.');
-    if (!['bank_credit', 'bank_debit', 'payroll_overtime', 'payroll_discount'].includes(line.nature)) throw fail('Há um lançamento com natureza não reconhecida.');
+    if (!['bank_credit', 'bank_debit', 'payroll_overtime', 'payroll_discount', 'payroll_indemnity'].includes(line.nature)) throw fail('Há um lançamento com natureza não reconhecida.');
     if (date < start || date > end) throw fail('Um lançamento aponta para uma data fora do mês.');
     const amount = minutes(line.minutes);
+    // Parcela própria: não entra nos totais de hora extra nem no banco; vai só na linha da rubrica.
+    if (line.nature === 'payroll_indemnity') {
+      if (typeof line.ratePercent !== 'number' || !Number.isFinite(line.ratePercent) || line.ratePercent < 0) throw fail('Confira o percentual do intervalo não concedido.');
+      continue;
+    }
     if (line.nature === 'bank_credit') creditMinutes += amount;
     if (line.nature === 'bank_debit') debitMinutes += amount;
     if (line.nature === 'payroll_discount') discountMinutes += amount;
@@ -245,9 +250,15 @@ export function buildProviderClosureContent(input: {
     if (!ABSENCE_EFFECTS.has(absence.effect)) throw fail('Confira o efeito da ausência antes de liberar.');
     effects.set(day.date + ':' + absence.effect, { date: day.date, effect: absence.effect });
   }
+  const rubrics = buildPayrollRubrics({ lines: effective,
+    days: month.days.map((day) => ({ date: day.date, unjustifiedAbsence: day.unjustifiedAbsence, nightMinutes: minutes(day.nightMinutes) })) });
+  const sum = (...items: string[]) => rubrics.filter((rubric) => items.includes(rubric.item)).reduce((total, rubric) => total + rubric.minutes, 0);
+  // As linhas que o contador lança têm de fechar com os totais da apuração; divergência bloqueia a entrega.
+  if (sum('overtime', 'expired_credit', 'bank_payroll') !== payrollOvertimeMinutes
+    || sum('absence_day', 'absence_hours', 'settlement_discount') !== discountMinutes) throw fail('As linhas por rubrica não fecham com os totais da apuração.');
   const cpf = digits(mirror.employee.cpf);
   return {
-    schemaVersion: 1, employee: { uid: mirror.employee.uid, name: mirror.employee.name,
+    schemaVersion: 2, employee: { uid: mirror.employee.uid, name: mirror.employee.name,
       ...(cpf.length === 11 ? { cpfMasked: '***.***.' + cpf.slice(6, 9) + '-' + cpf.slice(9) } : {}) }, employer: input.employer,
     competence: month.competence, closureVersion: month.closureVersion,
     mirror: { days: mirror.days.map((day) => ({ date: day.date, pairedMinutes: day.pairedMinutes === null ? null : minutes(day.pairedMinutes),
@@ -255,7 +266,8 @@ export function buildProviderClosureContent(input: {
         if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(punch.time) || !['original', 'discarded', 'included'].includes(punch.mark)) throw fail('Confira as marcações do espelho.');
         return { time: punch.time, state: punch.mark };
       }) })) },
-    payroll: { overtime: [...overtime.values()].sort((left, right) => left.destination.localeCompare(right.destination) || left.ratePercent - right.ratePercent),
+    payroll: { rubrics,
+      overtime: [...overtime.values()].sort((left, right) => left.destination.localeCompare(right.destination) || left.ratePercent - right.ratePercent),
       absenceEffects: [...effects.values()], unjustifiedAbsenceDates: month.days.filter((day) => day.unjustifiedAbsence).map((day) => day.date),
       scheduledDays: month.days.filter((day) => day.kind === 'workday').length, workedDays: month.days.filter((day) => day.workedMinutes > 0).length,
       creditMinutes, debitMinutes, monthBalanceMinutes: creditMinutes - debitMinutes, discountMinutes, expiredCreditMinutes, bankPayrollMinutes, payrollOvertimeMinutes,

@@ -3,14 +3,18 @@ import type { ServerUserContext } from '@/lib/auth-server';
 import type { readBankStatementForProvider } from '@/features/dp/time-bank/service.server';
 import type { PayrollReadiness } from '@/features/dp/time-bank/payroll-readiness';
 import type { PortalPrincipal } from './types';
+import type { PayrollRubric } from './payroll-rubrics';
 
 export type ProviderClosureContent = {
-  schemaVersion: 1;
+  /** 1: entregas antigas, só com totais em horas apuradas. 2: traz as linhas por rubrica. */
+  schemaVersion: 1 | 2;
   employee: { uid: string; name: string; cpfMasked?: string };
   employer: { unitId: string; name: string; cnpj: string };
   competence: string; closureVersion: number;
   mirror: { days: Array<{ date: string; punches: Array<{ time: string; state: 'original' | 'discarded' | 'included' }>; pairedMinutes: number | null }> };
   payroll: {
+    /** Presente a partir da versão 2. */
+    rubrics?: PayrollRubric[];
     overtime: Array<{ ratePercent: number; destination: 'payroll' | 'time_bank'; minutes: number; creditFactor: number | null }>;
     absenceEffects: Array<{ date: string; effect: string }>;
     unjustifiedAbsenceDates: string[]; scheduledDays: number; workedDays: number;

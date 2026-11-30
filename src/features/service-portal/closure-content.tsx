@@ -1,5 +1,6 @@
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
 import type { ProviderClosureContent } from './closure-types';
+import type { PayrollRubric } from './payroll-rubrics';
 
 const dateLabel = (value: string) => value.split('-').reverse().join('/');
 export function closureMinutes(value: number) {
@@ -10,6 +11,27 @@ const effects: Record<string, string> = {
   excused_absence: 'Ausência abonada', unexcused_absence: 'Ausência sem abono',
   worked_credit: 'Crédito de jornada', time_bank_debit: 'Débito no banco de horas', manual_review: 'Conferência manual',
 };
+const additionalLabel = (rubric: PayrollRubric) => rubric.additional === 'included' ? `${rubric.ratePercent!.toLocaleString('pt-BR')}% · já incluído`
+  : rubric.additional === 'discount' ? 'Desconto' : rubric.additional === 'check' ? 'Conferir o fator' : 'Não incluído';
+/** Uma linha por rubrica: o que digitar na folha, com a explicação em campo próprio. */
+function PayrollRubrics({ rubrics }: { rubrics: PayrollRubric[] }) {
+  return <section className="space-y-3" aria-label="Lançamentos para a folha"><h4 className="font-bold">Lançamentos para a folha</h4>
+    {!rubrics.length ? <p className="text-sm text-ds-ink-muted">Nada a lançar nesta entrega.</p> : <ul className="space-y-3">
+      {rubrics.map((rubric) => <li key={rubric.item + ':' + rubric.ratePercent} className="space-y-3 rounded-ds-md border border-ds-border p-3 text-sm">
+        <p className="font-bold">{rubric.label}{rubric.ratePercent === null ? '' : ` · ${rubric.ratePercent.toLocaleString('pt-BR')}%`}</p>
+        <dl className="grid gap-3 sm:grid-cols-4">
+          <div><dt className="text-ds-ink-muted">Natureza no eSocial</dt><dd className="font-semibold">{rubric.nature ? `${rubric.nature} · ${rubric.natureName}` : 'A critério do contador'}</dd></div>
+          <div><dt className="text-ds-ink-muted">{rubric.additional === 'check' ? 'Saldo do banco' : 'Horas apuradas'}</dt><dd className="font-semibold">{closureMinutes(rubric.minutes)}</dd></div>
+          <div><dt className="text-ds-ink-muted">Adicional</dt><dd className="font-semibold">{additionalLabel(rubric)}</dd></div>
+          <div><dt className="text-ds-ink-muted">Quantidade a lançar</dt><dd className="text-lg font-bold">{closureMinutes(rubric.launchMinutes)}</dd></div>
+        </dl>
+        <p><span className="text-ds-ink-muted">Explicação: </span>{rubric.explanation}</p>
+        <p className="text-ds-ink-muted">Dias: {rubric.dates.map(dateLabel).join(', ')}</p>
+      </li>)}
+    </ul>}
+    <p className="text-xs text-ds-ink-muted">A natureza segue a Tabela 03 do eSocial; o código da rubrica é o do cadastro de cada empresa. O reflexo no descanso semanal não está incluído em nenhuma linha.</p>
+  </section>;
+}
 export function ProviderClosureContentView({ content }: { content: ProviderClosureContent }) {
   const payroll = content.payroll;
   return <div className="space-y-6">
@@ -25,6 +47,7 @@ export function ProviderClosureContentView({ content }: { content: ProviderClosu
         ['Faltas injustificadas', payroll.unjustifiedAbsenceDates.length], ['Tempo noturno', closureMinutes(payroll.nightMinutes)],
       ].map(([label, value]) => <div key={label} className="rounded-ds-md border border-ds-border p-3"><p className="text-sm text-ds-ink-muted">{label}</p><p className="mt-1 text-lg font-bold">{value}</p></div>)}
     </section>
+    {payroll.rubrics ? <PayrollRubrics rubrics={payroll.rubrics} /> :
     <section className="space-y-3"><h4 className="font-bold">Horas extras e descontos</h4>
       {!payroll.overtime.length ? <p className="text-sm text-ds-ink-muted">Sem horas extras nesta entrega.</p> : <ul className="divide-y divide-ds-border">
         {payroll.overtime.map((line, index) => <li key={index} className="py-2 text-sm">
@@ -36,13 +59,16 @@ export function ProviderClosureContentView({ content }: { content: ProviderClosu
       {payroll.bankPayrollMinutes > 0 ? <p className="text-sm">Banco de horas encaminhado à folha · {closureMinutes(payroll.bankPayrollMinutes)}</p> : null}
       <p className="text-sm">Tempo total destinado à folha · {closureMinutes(payroll.payrollOvertimeMinutes)}</p>
       <p className="text-sm">Tempo para desconto na folha · {closureMinutes(payroll.discountMinutes)}</p>
-    </section>
+    </section>}
     <section className="space-y-2"><h4 className="font-bold">Movimento do banco de horas no mês</h4>
       <dl className="grid grid-cols-3 gap-3 text-sm">
         <div><dt className="text-ds-ink-muted">Créditos</dt><dd className="font-semibold">{closureMinutes(payroll.creditMinutes)}</dd></div>
         <div><dt className="text-ds-ink-muted">Débitos</dt><dd className="font-semibold">{closureMinutes(payroll.debitMinutes)}</dd></div>
         <div><dt className="text-ds-ink-muted">Movimento líquido</dt><dd className="font-semibold">{closureMinutes(payroll.monthBalanceMinutes)}</dd></div>
       </dl>
+      {payroll.rubrics && payroll.overtime.some((line) => line.destination === 'time_bank') ? <ul className="space-y-1 text-sm">
+        {payroll.overtime.filter((line) => line.destination === 'time_bank').map((line, index) => <li key={index}>Hora extra de {line.ratePercent.toLocaleString('pt-BR')}% creditada no banco, sem lançamento na folha · {closureMinutes(line.minutes)}{line.creditFactor !== null ? ' · fator ' + line.creditFactor.toLocaleString('pt-BR') : ''}</li>)}
+      </ul> : null}
     </section>
     <section className="space-y-2"><h4 className="font-bold">Faltas e ausências consideradas</h4>
       {payroll.unjustifiedAbsenceDates.length ? <p className="text-sm">Faltas injustificadas · {payroll.unjustifiedAbsenceDates.map(dateLabel).join(', ')}</p> : null}
