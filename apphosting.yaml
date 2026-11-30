@@ -10,13 +10,14 @@ runConfig:
   maxInstances: 1
 
 env:
-  # Publicação técnica: ativação das regras e da revisão depende de decisão própria.
+  # Regras da política (tolerâncias e intervalo) e revisão antecipada: ligadas por decisão de 30/11/2026.
+  # A revisão também precisa da mesma chave no ambiente da Function timeReviewDailyJob.
   - variable: DP_TIME_POLICY_RULES_ENABLED
-    value: "false"
+    value: "true"
     availability:
       - RUNTIME
   - variable: DP_TIME_REVIEW_ENABLED
-    value: "false"
+    value: "true"
     availability:
       - RUNTIME
   - variable: DP_TIME_NIGHT_SHIFT_ENABLED
