@@ -5,11 +5,26 @@ import {
   canMarkReviewed, dailyNoticeBody, DP_REVIEW_REASONS, monthlyNoticeBody, previousMonth, reminderWeek, resolutionOf, seriousIncidents,
   triggersFor, weeklyNoticeBody,
 } from '../../src/features/dp/time-review/core';
+import type { DayView } from '../../src/features/dp/rep-p/day-model';
+
+const dayOf = (over: Record<string, unknown> = {}) =>
+  ({ incidents: [], absence: null, shift: null, markings: [], breakMinutes: null, workedMinutes: 0, ...over }) as unknown as DayView;
 
 describe('Revisão antecipada do ponto', () => {
   it('só ocorrências graves abrem pedido; leves ficam só na lista', () => {
-    assert.deepEqual(seriousIncidents({ incidents: ['late_exit', 'odd', 'long_break', 'coverage_early_exit'] }), ['odd', 'coverage_early_exit']);
-    assert.deepEqual(seriousIncidents({ incidents: ['late_exit', 'late_start', 'early_exit', 'other_unit'] }), []);
+    assert.deepEqual(seriousIncidents(dayOf({ incidents: ['late_exit', 'odd', 'long_break', 'coverage_early_exit'] }), false),
+      ['odd', 'coverage_early_exit']);
+    assert.deepEqual(seriousIncidents(dayOf({ incidents: ['late_exit', 'late_start', 'early_exit', 'other_unit'] }), false), []);
+  });
+
+  it('intervalo curto segue o mesmo critério que trava o fechamento', () => {
+    const shift = { type: 'work', breakType: 'fixed', startTime: '08:00', endTime: '17:00', breakStart: '12:00', breakEnd: '13:00', toleranceMinutes: 5 };
+    const within = dayOf({ incidents: ['short_break'], shift, breakMinutes: 57, workedMinutes: 483 });
+    assert.deepEqual(seriousIncidents(within, false), [], 'dentro da tolerância da jornada não gera aviso enquanto o fechamento não cobra');
+    assert.deepEqual(seriousIncidents(within, true), ['short_break']);
+    assert.deepEqual(seriousIncidents(dayOf({ incidents: ['short_break'], shift, breakMinutes: 50, workedMinutes: 490 }), false), ['short_break']);
+    assert.equal(resolutionOf({ origin: 'system' }, within, [], false), 'incident_cleared');
+    assert.equal(resolutionOf({ origin: 'system' }, within, [], true), null);
   });
 
   it('gatilhos da rotina das 08:00: todo dia; sábado soma a semana; dia 1º soma o mês', () => {
@@ -22,12 +37,12 @@ describe('Revisão antecipada do ponto', () => {
   });
 
   it('resolve com ajuste em análise ou aprovado, com ausência, ou (só da rotina) quando o erro sumiu', () => {
-    const clean = { incidents: [], absence: null };
-    assert.equal(resolutionOf({ origin: 'system' }, clean, []), 'incident_cleared');
-    assert.equal(resolutionOf({ origin: 'dp' }, clean, []), null, 'pedido do DP espera a colaboradora');
-    assert.equal(resolutionOf({ origin: 'dp' }, clean, ['rejected', 'in_review']), 'adjustment');
-    assert.equal(resolutionOf({ origin: 'system' }, { incidents: ['odd'], absence: { id: 'a', typeName: 'Atestado', status: 'approved', startDate: '', endDate: '' } }, []), 'absence');
-    assert.equal(resolutionOf({ origin: 'system' }, { incidents: ['odd'], absence: null }, ['rejected']), null);
+    const clean = dayOf();
+    assert.equal(resolutionOf({ origin: 'system' }, clean, [], false), 'incident_cleared');
+    assert.equal(resolutionOf({ origin: 'dp' }, clean, [], false), null, 'pedido do DP espera a colaboradora');
+    assert.equal(resolutionOf({ origin: 'dp' }, clean, ['rejected', 'in_review'], false), 'adjustment');
+    assert.equal(resolutionOf({ origin: 'system' }, dayOf({ incidents: ['odd'], absence: { id: 'a', typeName: 'Atestado', status: 'approved', startDate: '', endDate: '' } }), [], false), 'absence');
+    assert.equal(resolutionOf({ origin: 'system' }, dayOf({ incidents: ['odd'] }), ['rejected'], false), null);
   });
 
   it('"Revisei este dia" não vale para dia ímpar ou sem batidas', () => {
