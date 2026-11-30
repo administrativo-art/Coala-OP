@@ -182,3 +182,37 @@ test('authenticated review job route and pre-existing requests stay inert while 
     if (savedFlag === undefined) delete process.env.DP_TIME_REVIEW_ENABLED; else process.env.DP_TIME_REVIEW_ENABLED = savedFlag;
   }
 });
+
+test('the enabled review job reads real data and only opens requests for people in the time clock rollout', async (t) => {
+  const keys = ['DP_TIME_REVIEW_ENABLED', 'DP_TIME_PARTICIPANTS'];
+  const saved = keys.map((key) => process.env[key]);
+  const workspaceId = 'point-review-enabled-ws', tester = 'point-review-tester', outsider = 'point-review-outsider';
+  const date = '2031-03-11';
+  process.env.DP_TIME_REVIEW_ENABLED = 'true'; process.env.DP_TIME_PARTICIPANTS = `${tester}@2031-03-01`;
+  const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
+  const { runTimeReviewJob, reviewRequestId } = await import('../../src/features/dp/time-review/service.server.ts');
+  const schedule = dbAdmin.collection('dp_schedules').doc('point-review-enabled-schedule');
+  const users = [tester, outsider].map((uid) => dbAdmin.collection('users').doc(uid));
+  t.after(async () => {
+    keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
+    const requests = await hrDbAdmin.collection('dp_timeReviewRequests').where('workspaceId', '==', workspaceId).get();
+    const bells = await dbAdmin.collection('userNotifications').where('workspaceId', '==', workspaceId).get();
+    const shifts = await schedule.collection('shifts').get();
+    await Promise.all([...requests.docs, ...bells.docs, ...shifts.docs].map((doc) => doc.ref.delete()));
+    await Promise.all([schedule, ...users].map((ref) => ref.delete()));
+  });
+  await Promise.all(users.map((ref) => ref.set({ workspaceId, isActive: true, unitIds: ['point-unit'] })));
+  await schedule.set({ year: 2031, month: 3, unitId: 'point-unit' });
+  for (const uid of [tester, outsider]) {
+    await schedule.collection('shifts').doc(uid).set({ scheduleId: schedule.id, userId: uid, date, unitId: 'point-unit',
+      type: 'work', startTime: '08:00', endTime: '14:00' });
+  }
+  const result = await runTimeReviewJob(workspaceId, { now: new Date('2031-03-12T11:00:00.000Z') });
+  assert.equal(result.evaluated, 1, JSON.stringify(result));
+  assert.equal(result.opened, 1, JSON.stringify(result));
+  const opened = await hrDbAdmin.collection('dp_timeReviewRequests').where('workspaceId', '==', workspaceId).get();
+  assert.deepEqual(opened.docs.map((doc) => [doc.id, doc.get('employeeUid'), doc.get('incidents')]),
+    [[reviewRequestId(workspaceId, tester, date), tester, ['missing']]]);
+  const bells = await dbAdmin.collection('userNotifications').where('workspaceId', '==', workspaceId).get();
+  assert.deepEqual(bells.docs.map((doc) => doc.get('ownerUid')), [tester]);
+});
