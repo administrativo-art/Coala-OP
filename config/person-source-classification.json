@@ -132,6 +132,12 @@
       "function": "financePeople",
       "call": "ref.collection(FINANCE_PEOPLE)",
       "functionSha256": "ae22b024af2a5960fe270412aea360a606bb445421319a2347281a4799b3843e"
+    },
+    {
+      "file": "src/features/assets/history-corrections.server.ts",
+      "function": "historyTargetReference",
+      "call": "dbAdmin.collection(HISTORY_TARGETS[target.source].collection)",
+      "functionSha256": "62bd82bf6114631a81a618973895a37a1d725c9320ced45fc42da124de54bab6"
     }
   ]
 }

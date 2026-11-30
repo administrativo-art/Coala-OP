@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Linha do tempo do patrimônio](plano-linha-tempo-patrimonio.md) | Patrimônio, histórico, busca e retificações |
 | [Resolução de Pix Stone sem vínculo](plano-resolucao-pix-stone-sem-vinculo.md) | Financeiro, Conciliação de vendas |
 | [Taxas de vendas conciliadas na DRE](plano-taxas-vendas-conciliadas-dre.md) | Financeiro, conciliação, competência e recebíveis |
 | [Exportação da DRE](plano-exportacao-dre.md) | Financeiro, PDF timbrado e Excel |

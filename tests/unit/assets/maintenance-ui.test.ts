@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { AssetHistoryMaintenance } from '../../../src/features/assets/history-pagination';
-import { formatMaintenanceDate, maintenanceHistoryDetails, prepareMaintenanceRequest } from '../../../src/features/assets/maintenance-ui';
+import { activePreventiveSchedules, formatMaintenanceDate, maintenanceHistoryDetails, prepareMaintenanceRequest } from '../../../src/features/assets/maintenance-ui';
 import { operationalCivilDate } from '../../../src/lib/operational-unit-periods';
 
 const draft = {
@@ -97,4 +97,16 @@ test('mostra a data de serviço e interpreta o timestamp legado em Belém', () =
   assert.deepEqual(maintenanceHistoryDetails({ ...maintenance, status: 'scheduled', dueDate: '2026-11-29', result: null }, 'Descrição anterior'), {
     title: 'Manutenção agendada', status: 'Agendada', date: '29/11/2026', dateLabel: 'Concluir até', service: 'Descrição anterior',
   });
+});
+
+test('próximas preventivas exibem somente planos ativos com data válida e preservam a identidade', () => {
+  const later = { id: 'revisao-semestral', active: true, nextDueDate: '2027-05-22' };
+  const next = { id: 'tirirical', active: true, nextDueDate: '2027-02-22' };
+  const overdue = { id: 'plano-pendente-vencido', active: true, nextDueDate: '2025-01-22' };
+  const plans = [later, overdue, { id: 'inativo', active: false, nextDueDate: '2027-01-22' },
+    { id: 'sem-data', active: true }, { id: 'data-invalida', active: true, nextDueDate: '2027-02-30' },
+    { id: 'sem-situacao', nextDueDate: '2027-01-01' }, next];
+  assert.deepEqual(activePreventiveSchedules(plans), [overdue, next, later]);
+  assert.equal(plans[0], later);
+  assert.equal(formatMaintenanceDate(next.nextDueDate), '22/02/2027');
 });

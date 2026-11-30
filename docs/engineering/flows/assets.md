@@ -71,3 +71,126 @@ Referências disponíveis: [testes do ciclo de vida](../../../tests/unit/assets/
 A revisão de 27/11/2026 acrescenta fontes pessoais exatas para criador, concluidor e responsável usuário, conforme o [mapa de pessoas](../document-person-traceability.md), sem inferir legados sem namespace. O [E2E de manutenção](../../../tests/e2e/assets/maintenance.spec.ts) usa somente o app local e emuladores demo, com registro avulso concluído, peças, conclusão de ocorrência existente, autoria preservada e consulta pessoal por ID; o comando dirigido é `npm run test:e2e -- --asset-maintenance`.
 
 Ao atualizar o mesmo patrimônio após registrar a realização, a ficha conserva a etapa escolhida. Abrir outro patrimônio ou reabrir a ficha reinicia em Identificação.
+
+
+No **Histórico geral**, os filtros **Todos** e **Manutenção** mostram as próximas
+preventivas acima da linha do tempo de eventos. Os cartões usam os planos ativos
+já disponíveis na lista paginada do patrimônio, com data da próxima execução e
+identidade própria do plano. Datas vencidas continuam visíveis enquanto o
+plano está ativo. O filtro **Posse e local** e as exportações de
+histórico continuam exibindo os registros pertinentes a cada recorte.
+
+Os cartões do Histórico geral usam o mesmo padrão para todos os eventos, com
+título, data, descrição e detalhes recolhíveis. Ordens de manutenção mantêm o
+download autenticado. A mudança é de apresentação e mantém os vínculos e a
+paginação dos registros.
+
+Em **Todos** e **Manutenção**, cada clique em **Atualizar** recarrega a primeira
+página de planos, com até 21 leituras adicionais de planos, além da autorização
+da rota. Como hipótese de frequência, 3 usuários × 6 cliques por dia × 22 dias
+úteis totalizam 396 cliques por mês e até 8.316 leituras de planos, mais as
+leituras de escopo e autenticação. A recarga ocorre por ação do usuário, sem
+polling. A estimativa é um limite teórico, sem medição de uso.
+
+### Movimentações de posse e local — 30/11/2026
+
+O recorte `kind=lifecycle` (**Posse e local**, inclusive **Tudo** na etapa
+Local e posse) combina somente `assetMovements` de tipo `MOVIMENTACAO` e a fonte
+canônica `assetCustodyTransfers`. `kind=movement` (**Local**) usa o mesmo filtro
+por tipo no Firestore; `kind=custody` (**Posse**) mantém a fonte de transferências.
+O espelho `TRANSFERENCIA_POSSE` não é repetido no recorte combinado. Edições,
+cadastro, manutenção e outros eventos continuam preservados em **Todos**; tipos
+legados `TRANSFERENCIA`/`RETIRADA` não são reinterpretados sem comprovação de seu
+contrato. Nenhum registro persistido foi alterado ou excluído.
+
+A seleção ocorre antes do limite/cursor no servidor, no mesmo leitor usado por
+JSON, CSV e PDF. Requer o índice `assetMovements(assetId, type, occurredAt desc)`
+de `firestore.indexes.json` antes de publicar o leitor. As permissões e a
+verificação de workspace existentes permanecem aplicáveis.
+
+Preflight de custo: com página de 30, até 31 documentos por fonte × 2 fontes =
+62 documentos por ação de consulta combinada, além de autenticação/escopo. Na
+hipótese de 3 usuários × 6 consultas/hora × 8 h/dia × 22 dias = 3.168 consultas,
+o teto é 196.416 documentos/mês. Exportação limita cada fonte a 500 e o resultado
+a 500 eventos. Sem polling, novos listeners ou escritas; o filtro reduz os
+movimentos lidos e não aumenta o limite existente.
+
+O E2E de manutenção cobre mais de uma página de edições anteriores aos movimentos,
+paginação combinada sem repetir posse, filtros Local/Posse e exportação CSV.
+
+### Linha do tempo detalhada e retificações — 30/11/2026
+
+Implementação local autorizada pelo programador em **pode ajustar tudo**. O
+[plano](../../planos/plano-linha-tempo-patrimonio.md) registra contrato e limites.
+Os cartões projetam uma allowlist de origem/destino, ator, executor, data efetiva
+e data do registro. Movimentos novos guardam também `createdAt`; movimentos
+anteriores sem esse campo mostram data de lançamento não informada. Timestamps
+novos recebidos com offset são normalizados para ISO UTC. Sem backfill.
+
+A ordem original permanece: `occurredAt` em Local, `createdAt` nas outras fontes.
+Os grupos por dia e o período seguem essa data do histórico, em `America/Belem`;
+na posse, a data efetiva pode diferir da data do grupo. A interface explica a
+diferença e identifica lançamentos retroativos. Permanência só é apresentada com
+datas ordenadas e referência de evento real; origem sintética `legacy:` ou
+marcação `legacyImported` não comprova duração. O resumo atual usa somente o
+estado persistido, com início desconhecido explicitamente identificado.
+
+`from`/`to` são datas civis inclusivas, convertidas para limites UTC da operação
+e aplicadas ao campo de ordenação de cada fonte no Firestore. `q` usa todos os
+termos normalizados, sem acentos, contra rótulos originais de pessoa/local/texto.
+Não pesquisa o conteúdo de retificações nem varre tudo automaticamente: cada
+ação lê um lote limitado e avança também pelas linhas sem resultado. A interface
+informa quando há mais registros para consultar. Cursor v2 vincula workspace,
+ativo, tipo e filtros; não se reaproveita em outro recorte. Respostas antigas de
+histórico não podem substituir resultados ou erros do filtro atual.
+
+JSON, CSV e PDF usam o mesmo leitor e predicado. Exportações recusam truncamento
+de fontes ou do resultado e pedem um período menor, em vez de anunciar completude
+indevida. CSV protege células contra fórmulas e inclui percurso, datas e autoria;
+PDF quebra textos longos e pagina. Ambos incluem as três últimas retificações
+por registro, com aviso explícito quando houver anteriores, consultáveis na
+interface paginada. Não são documentos persistidos nem novos modelos oficiais.
+
+A [API de retificações](../../../src/app/api/assets/[assetId]/history/corrections/route.ts)
+GET exige `assets.view` + `assets.viewHistory`; POST exige também `assets.edit`.
+Revalida ativo e original por workspace e vínculo exatos. Só aceita correção
+narrativa, motivo e chave idempotente; identidade e horário vêm do servidor.
+Na mesma transação lê ativo, original e chave determinística e cria um documento
+imutável em `assetHistoryCorrections`. Retry igual reutiliza o ID; conteúdo
+diferente para a mesma chave retorna conflito. Não modifica original, estado
+atual, versão de ciclo de vida, termo, assinatura ou PDF. Mudança de estado segue
+as ações próprias de movimentação/transferência.
+
+`assetHistoryCorrections.actor.userId` tem namespace `main.users` e fonte pessoal
+`asset-history-correction-actors`, papel ator, retenção da origem, escopo exato e
+permissões de histórico. Não copia titularidade do original. Regras negam leitura
+e escrita diretas inclusive para administradores. Índices cobrem alvo/workspace/
+ativo/data e consulta pessoal. O leitor dinâmico do original tem uma allowlist
+fechada e hash de função revisado em `person-source-classification.json`; não é
+um produtor dinâmico nem autorização para novas coleções.
+
+Retificações são carregadas por alvo em consultas de até quatro documentos
+(três exibidos e cursor); GET de anteriores limita a vinte mais um. Custo máximo
+adicional por página de trinta eventos: 120 leituras de documentos, além da
+cobrança mínima de uma leitura por consulta vazia e do escopo. Pior caso total
+do histórico padrão: até 365 documentos por ação antes de autenticação/escopo;
+3 usuários × 6 consultas/h × 8 h/dia × 22 dias = 1.156.320 documentos/mês teóricos.
+Exportação: até 2.505 documentos de fontes, 500 ordens e 2.000 retificações, sob
+demanda. Uma retificação faz até três leituras transacionais e uma escrita,
+além da autenticação e eventuais retries do SDK. Sem polling ou novos listeners.
+
+O modal tem uma única rolagem de conteúdo, reiniciada ao trocar de etapa; o
+cabeçalho do histórico permanece visível no desktop. No celular, filtros podem
+rolar para não ocupar toda a área útil. A última etapa oferece **Fechar** quando
+não há alterações; alterações pendentes mantêm **Salvar alterações** e a proteção
+de descarte. Não houve nova permissão nem ajuste de perfis. Publicação de código,
+regras, índices e homologação real continuam pendentes de autorização.
+
+A conferência local de 30/11/2026 aprovou o E2E funcional, o teste dirigido de
+regras e o E2E visual em três larguras. O teste visual aguarda a compilação inicial
+de `next dev` pela resposta da consulta, sem aumentar a tolerância das asserções
+de interface. Filtros recolhem após aplicação; apenas título/ações e seleção de
+tipo ficam fixos no desktop. O resumo usa duas colunas também no celular.
+Enquanto há requisições pendentes, a contagem informa carregamento. O PDF foi
+renderizado e inspecionado em duas páginas com textos longos. Isso não substitui
+homologação real, consulta live da fonte pessoal nem aplicação dos índices/regras.

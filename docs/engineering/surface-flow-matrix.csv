@@ -651,7 +651,8 @@ api,src/app/api/jobs/users/operational-follow-up/route.ts,,docs/engineering/flow
 function,functions/src/system-notice-jobs.ts,operationalFollowUpJob,docs/engineering/flows/people-access.md,Agendada a cada 15 minutos; chama POST /api/jobs/users/operational-follow-up com SYSTEM_NOTICES_JOB_SECRET para concluir quiosques e PDV das vigencias ativadas.
 api,src/app/api/assets/[assetId]/acquisition/route.ts,,docs/engineering/flows/assets.md,Aquisição canônica vinculada a compra somente leitura e com allowlist.
 api,src/app/api/assets/[assetId]/audits/list/route.ts,,docs/engineering/flows/assets.md,Auditorias do ativo paginadas e limitadas.
-api,src/app/api/assets/[assetId]/history/route.ts,,docs/engineering/flows/assets.md,Histórico consolidado paginado com exportação CSV e PDF limitada.
+api,src/app/api/assets/[assetId]/history/route.ts,,docs/engineering/flows/assets.md,Historico consolidado com filtros vinculados ao cursor e exportacao limitada sem truncamento silencioso.
+api,src/app/api/assets/[assetId]/history/corrections/route.ts,,docs/engineering/flows/assets.md,Retificacoes narrativas imutaveis com autoria idempotencia alvo validado e leitura paginada; exige historico e edicao para criar.
 api,src/app/api/assets/[assetId]/maintenance-occurrences/[occurrenceId]/order/route.ts,,docs/engineering/flows/assets.md,Download privado e autorizado da ordem MNT.
 api,src/app/api/assets/[assetId]/maintenance-occurrences/list/route.ts,,docs/engineering/flows/assets.md,Ocorrências de manutenção paginadas e limitadas.
 api,src/app/api/assets/[assetId]/maintenance-plans/list/route.ts,,docs/engineering/flows/assets.md,Planos preventivos paginados e limitados.

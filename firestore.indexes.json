@@ -784,6 +784,21 @@
       "fields": [{ "fieldPath": "assetId", "order": "ASCENDING" }, { "fieldPath": "occurredAt", "order": "DESCENDING" }]
     },
     {
+      "collectionGroup": "assetMovements",
+      "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "assetId", "order": "ASCENDING" }, { "fieldPath": "type", "order": "ASCENDING" }, { "fieldPath": "occurredAt", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "assetHistoryCorrections",
+      "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assetId", "order": "ASCENDING" }, { "fieldPath": "targetKey", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "assetHistoryCorrections",
+      "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "actor.userId", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }]
+    },
+    {
       "collectionGroup": "assetCustodyTransfers",
       "queryScope": "COLLECTION",
       "fields": [{ "fieldPath": "assetId", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }]

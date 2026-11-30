@@ -1,21 +1,34 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIResponse } from '@playwright/test';
 import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-safety.mjs';
+import { writeFile } from 'node:fs/promises';
 import { E2E_USER } from '../support/global-setup';
 
-test.use({ actionTimeout: 30_000 });
+test.use({ actionTimeout: 30_000, locale: 'pt-BR', timezoneId: 'America/Belem' });
 
-test('registra serviço realizado e conclui ocorrência existente com peças sem duplicar histórico', async ({ page }) => {
-  test.setTimeout(300_000);
+test('registra serviço realizado e conclui ocorrência existente com peças sem duplicar histórico', async ({ page }, testInfo) => {
+  test.setTimeout(420_000);
   assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
   const app = getApps().find(app => app.name === 'asset-maintenance-e2e')
     ?? initializeApp({ projectId: 'demo-coala-e2e' }, 'asset-maintenance-e2e');
   const db = getFirestore(app, 'coala');
   const assetId = 'asset-maintenance-e2e';
   const now = new Date().toISOString();
+  // O cliente usa portas padrão; permita executar este E2E com emuladores isolados.
+  await page.route(/^http:\/\/127\.0\.0\.1:(8080|9099)\//, route => {
+    const url = new URL(route.request().url());
+    const host = url.port === '9099' ? process.env.FIREBASE_AUTH_EMULATOR_HOST : process.env.FIRESTORE_EMULATOR_HOST;
+    if (host) url.host = host;
+    return route.continue({ url: url.toString() });
+  });
   await db.collection('assets').doc(assetId).set({ workspaceId: 'coala', code: 'PAT-990912', name: 'Motor manutenção E2E', category: 'Patrimônio', subcategory: 'Equipamentos', status: 'ativo', currentKioskId: 'e2e-kiosk', currentKioskName: 'Quiosque E2E', sourceType: 'manual', lifecycleVersion: 1, createdAt: now, updatedAt: now });
   await db.collection('assetMaintenanceOccurrences').doc('asset-existing-e2e').set({ workspaceId: 'coala', assetId, type: 'corrective', status: 'open', version: 1, dueDate: '2026-01-01', description: 'Ajuste pendente E2E', createdBy: { userId: 'opening-actor', namespace: 'main.users', nameSnapshot: 'Quem abriu' }, assignee: { type: 'user', id: E2E_USER.uid, namespace: 'main.users', nameSnapshot: 'Administrador E2E' }, createdAt: now, updatedAt: now });
+  await db.collection('assetMaintenancePlans').doc('preventive-plan-e2e').set({
+    workspaceId: 'coala', assetId, name: 'Revisão preventiva E2E', active: true,
+    nextDueDate: '2027-02-22', cadence: { unit: 'months', interval: 3 }, createdAt: now, updatedAt: now,
+  });
   const taskCount = (await db.collection('tasks').get()).size;
   const documentCount = (await db.collection('generatedDocuments').get()).size;
   await page.goto('/login');
@@ -33,7 +46,7 @@ test('registra serviço realizado e conclui ocorrência existente com peças sem
   await modal.getByLabel('Data da realização').fill('2026-01-02');
   await modal.getByLabel('Serviço realizado').fill('Troca de rolamento E2E');
   await modal.getByLabel('Peças substituídas (opcional)').fill('1 rolamento\n2 retentores');
-  const createdPromise = page.waitForResponse(response => response.url().endsWith(`/api/assets/${assetId}/maintenance-occurrences`) && response.request().method() === 'POST');
+  const createdPromise = page.waitForResponse(response => response.url().endsWith(`/api/assets/${assetId}/maintenance-occurrences`) && response.request().method() === 'POST', { timeout: 90_000 });
   await modal.getByRole('button', { name: 'Registrar realização', exact: true }).click();
   const created = await createdPromise;
   expect(created.status()).toBe(201);
@@ -72,6 +85,16 @@ test('registra serviço realizado e conclui ocorrência existente com peças sem
   linked.set(db.collection('generatedDocuments').doc('order-maintenance-e2e'), { workspaceId: 'coala', sourceAssetId: assetId, sourceMaintenanceOccurrenceId: existing.id, protocol: 'MNT-E2E', pdfStoragePath: 'demo/maintenance-e2e.pdf', createdAt: now });
   linked.set(db.collection('assetMovements').doc('order-movement-e2e'), { workspaceId: 'coala', assetId, type: 'MANUTENCAO_ORDEM', source: { type: 'maintenance', id: existing.id }, occurredAt: now });
   linked.set(db.collection('assetMovements').doc('independent-edit-e2e'), { workspaceId: 'coala', assetId, type: 'EDICAO', notes: 'Edição independente E2E', occurredAt: now });
+  // Mais de uma página de auditoria não pode esconder movimentações mais antigas.
+  for (let index = 0; index < 35; index++) {
+    linked.set(db.collection('assetMovements').doc(`unrelated-edit-${index}-e2e`), { workspaceId: 'coala', assetId, type: 'EDICAO', notes: 'Cadastro sem mudança de posse ou local', occurredAt: '2026-10-01T12:00:00.000Z' });
+  }
+  for (let index = 1; index <= 3; index++) {
+    linked.set(db.collection('assetMovements').doc(`location-${index}-e2e`), { workspaceId: 'coala', assetId, type: 'MOVIMENTACAO', notes: `Mudança de local ${index} E2E`, occurredAt: `2025-01-0${index}T12:00:00.000Z`, createdAt: '2025-01-05T12:00:00.000Z',
+      locationFrom: { nameSnapshot: 'Matriz São Luís', since: '2024-12-01T12:00:00.000Z', sourceEventId: 'original-location' }, locationTo: { nameSnapshot: 'Quiosque E2E' }, actor: { userId: E2E_USER.uid, nameSnapshot: 'Ana Operadora' }, performedBy: { type: 'third_party', nameSnapshot: 'João Técnico' } });
+  }
+  linked.set(db.collection('assetCustodyTransfers').doc('custody-history-e2e'), { workspaceId: 'coala', assetId, notes: 'Mudança de posse E2E', status: 'completed', effectiveAt: '2025-01-02T12:00:00.000Z', createdAt: '2025-01-04T12:00:00.000Z', fromHolder: { holderNameSnapshot: 'Empresa' }, toHolder: { holderNameSnapshot: 'Maria E2E' }, actor: { userId: E2E_USER.uid, nameSnapshot: 'Ana Operadora' }, performedBy: { type: 'third_party', nameSnapshot: 'João Técnico' } });
+  linked.set(db.collection('assetMovements').doc('custody-mirror-e2e'), { workspaceId: 'coala', assetId, type: 'TRANSFERENCIA_POSSE', notes: 'Espelho da posse E2E', source: { type: 'custody_transfer', id: 'custody-history-e2e' }, occurredAt: '2025-01-04T12:00:00.000Z' });
   await linked.commit();
   const history = await page.request.get(`/api/assets/${assetId}/history?limit=30`, { headers: { Authorization: authHeaders.authorization } });
   expect(history.status()).toBe(200);
@@ -80,10 +103,299 @@ test('registra serviço realizado e conclui ocorrência existente com peças sem
   expect(historyRows.map(item => item.id)).toContain('independent-edit-e2e');
   expect(historyRows.map(item => item.id)).not.toContain('order-movement-e2e');
   expect(historyRows.map(item => item.id)).not.toContain('order-maintenance-e2e');
+  const lifecycleIds: string[] = [];
+  let cursor: string | null = null;
+  let historyPages = 0;
+  do {
+    expect(++historyPages).toBeLessThanOrEqual(3);
+    const response: APIResponse = await page.request.get(`/api/assets/${assetId}/history?kind=lifecycle&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { headers: { Authorization: authHeaders.authorization } });
+    expect(response.status()).toBe(200);
+    const body: { items: Array<{ id: string }>; nextCursor: string | null } = await response.json();
+    lifecycleIds.push(...body.items.map((item: { id: string }) => item.id));
+    cursor = body.nextCursor;
+    expect(lifecycleIds.length).toBeLessThanOrEqual(4);
+  } while (cursor);
+  expect(lifecycleIds).toEqual(['custody-history-e2e', 'location-3-e2e', 'location-2-e2e', 'location-1-e2e']);
+  const locationHistory = await page.request.get(`/api/assets/${assetId}/history?kind=movement&limit=30`, { headers: { Authorization: authHeaders.authorization } });
+  expect(locationHistory.status()).toBe(200);
+  expect((await locationHistory.json()).items.map((item: { id: string }) => item.id)).toEqual(['location-3-e2e', 'location-2-e2e', 'location-1-e2e']);
+  const custodyHistory = await page.request.get(`/api/assets/${assetId}/history?kind=custody&limit=30`, { headers: { Authorization: authHeaders.authorization } });
+  expect(custodyHistory.status()).toBe(200);
+  expect((await custodyHistory.json()).items.map((item: { id: string }) => item.id)).toEqual(['custody-history-e2e']);
+  const lifecycleCsv = await page.request.get(`/api/assets/${assetId}/history?kind=lifecycle&format=csv`, { headers: { Authorization: authHeaders.authorization } });
+  expect(lifecycleCsv.status()).toBe(200);
+  const csv = await lifecycleCsv.text();
+  expect(csv).toContain('Mudança de posse E2E');
+  expect(csv).toContain('Mudança de local 1 E2E');
+  expect(csv.split('\r\n')).toHaveLength(5);
+  expect(csv).not.toMatch(/Edição independente|Cadastro sem mudança|Espelho da posse|MANUTENCAO/);
+  const filtered = await page.request.get(`/api/assets/${assetId}/history?kind=lifecycle&from=2025-01-02&to=2025-01-03&q=joao`, { headers: { Authorization: authHeaders.authorization } });
+  expect(filtered.status()).toBe(200);
+  expect((await filtered.json()).items.map((item: { id: string }) => item.id)).toEqual(['location-3-e2e', 'location-2-e2e']);
+  const firstSearch = await page.request.get(`/api/assets/${assetId}/history?kind=all&limit=2&q=joao`, { headers: { Authorization: authHeaders.authorization } });
+  const searchPage = await firstSearch.json();
+  expect(searchPage.items).toHaveLength(0);
+  expect(searchPage.nextCursor).toBeTruthy();
+  const changedFilter = await page.request.get(`/api/assets/${assetId}/history?kind=all&limit=2&q=ana&cursor=${encodeURIComponent(searchPage.nextCursor)}`, { headers: { Authorization: authHeaders.authorization } });
+  expect(changedFilter.status()).toBe(400);
+  const invalidPeriod = await page.request.get(`/api/assets/${assetId}/history?from=2025-02-01&to=2025-01-01`, { headers: { Authorization: authHeaders.authorization } });
+  expect(invalidPeriod.status()).toBe(400);
   await page.getByRole('button', { name: /Histórico geral/ }).click();
+  const schedules = page.getByRole('region', { name: 'Próximas preventivas' });
+  await expect(schedules.getByRole('heading', { name: 'Manutenção preventiva programada' })).toBeVisible();
+  await expect(schedules.getByText('Próxima em 22/02/2027')).toBeVisible();
+
+  const update = page.getByRole('button', { name: 'Atualizar', exact: true });
+  const plansRoute = (url: URL) => url.pathname === `/api/assets/${assetId}/maintenance-plans/list`;
+  const planError = 'Falha simulada ao carregar planos.';
+  await page.route(plansRoute, route => route.fulfill({ status: 503, json: { error: planError } }), { times: 1 });
+  await update.click();
+  await expect(page.getByRole('alert').filter({ hasText: planError })).toBeVisible();
+  await expect(schedules.getByText('Revisão preventiva E2E')).toBeVisible();
+
+  const latePlan = 'Preventiva adicionada após abrir a ficha E2E';
+  await db.collection('assetMaintenancePlans').doc('preventive-plan-after-open-e2e').set({
+    workspaceId: 'coala', assetId, name: latePlan, active: true,
+    nextDueDate: '2027-05-22', cadence: { unit: 'months', interval: 3 }, createdAt: now, updatedAt: now,
+  });
+  await expect(schedules.getByText(latePlan)).toHaveCount(0);
+  await update.click();
+  await expect(schedules.getByText(latePlan)).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: planError })).toHaveCount(0);
+  await schedules.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('proximas-preventivas.png') });
+
   await expect(page.getByText('Troca de rolamento E2E', { exact: true })).toBeVisible();
   await expect(page.getByText('Ajuste concluído E2E', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Salvar alterações', exact: true }).click();
+  const editCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Edição', exact: true }), hasText: 'Edição independente E2E' });
+  await expect(editCard.getByText('Edição independente E2E')).toBeVisible();
+  await editCard.getByText('Ver detalhes', { exact: true }).click();
+  await expect(editCard.getByText('Origem · Movimentação')).toBeVisible();
+  await editCard.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('cartao-edicao.png') });
+
+  await page.getByRole('radio', { name: 'Manutenção', exact: true }).click();
+  await expect(schedules.getByText('Revisão preventiva E2E')).toBeVisible();
+  await expect(editCard).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Posse e local', exact: true }).click();
+  await expect(schedules).toHaveCount(0);
+  await expect(editCard).toHaveCount(0);
+  await expect(page.getByRole('article').getByText('Mudança de posse E2E', { exact: true })).toBeVisible();
+  await expect(page.getByRole('article').getByText('Mudança de local 3 E2E', { exact: true })).toBeVisible();
+  await expect(page.getByText('Espelho da posse E2E', { exact: true })).toHaveCount(0);
+  const localCard = page.getByRole('article').filter({ hasText: 'Mudança de local 3 E2E' });
+  await expect(localCard.getByText('Matriz São Luís', { exact: true })).toBeVisible();
+  await expect(localCard.getByText('Quiosque E2E', { exact: true })).toBeVisible();
+  await localCard.getByText('Ver detalhes', { exact: true }).click();
+  await expect(localCard.getByText('Registrado por · Ana Operadora')).toBeVisible();
+  await expect(localCard.getByText('Realizado por · João Técnico')).toBeVisible();
+  await expect(localCard.getByText('Lançamento retroativo')).toBeVisible();
+  const localEvent = page.locator('li').filter({ has: localCard }).last();
+  await localEvent.getByText('Retificações do registro', { exact: true }).click();
+  await localEvent.getByRole('button', { name: 'Retificar informações', exact: true }).click();
+  const correctionDialog = page.getByRole('dialog', { name: 'Retificar informações', exact: true });
+  await correctionDialog.getByRole('button', { name: 'Registrar retificação' }).click();
+  await expect(correctionDialog.getByRole('alert')).toContainText('Descreva');
+  await correctionDialog.getByLabel('Informação corrigida').fill('Entrega conferida na recepção da unidade.');
+  await correctionDialog.getByLabel('Motivo da retificação').fill('Conferência do comprovante de entrega.');
+  const originalBefore = (await db.collection('assetMovements').doc('location-3-e2e').get()).data();
+  const assetBefore = (await db.collection('assets').doc(assetId).get()).data();
+  const correctionResponsePromise = page.waitForResponse(response => response.url().endsWith(`/api/assets/${assetId}/history/corrections`) && response.request().method() === 'POST');
+  await correctionDialog.getByRole('button', { name: 'Registrar retificação' }).click();
+  const correctionResponse = await correctionResponsePromise;
+  expect(correctionResponse.status()).toBe(201);
+  const correctionBody = correctionResponse.request().postDataJSON();
+  const correctionId = (await correctionResponse.json()).id;
+  await expect(correctionDialog).toBeHidden();
+  const correctionUrl = `/api/assets/${assetId}/history/corrections`;
+  const retry = await page.request.post(correctionUrl, { headers: { Authorization: authHeaders.authorization }, data: correctionBody });
+  expect(retry.status()).toBe(201); expect((await retry.json()).id).toBe(correctionId);
+  const conflict = await page.request.post(correctionUrl, { headers: { Authorization: authHeaders.authorization }, data: { ...correctionBody, reason: 'Motivo diferente' } });
+  expect(conflict.status()).toBe(409);
+  const unauthenticated = await page.request.post(correctionUrl, { data: correctionBody });
+  expect(unauthenticated.status()).toBe(401);
+  await getAuth(app).createUser({ uid: 'asset-history-viewer-e2e', email: 'history-viewer@coala.test', password: 'demo-history-viewer-2026' });
+  await db.collection('profiles').doc('asset-history-viewer-e2e').set({ name: 'Consulta de patrimônio', permissions: { assets: { view: true, viewHistory: true, edit: false } } });
+  await db.collection('users').doc('asset-history-viewer-e2e').set({ username: 'Consulta E2E', email: 'history-viewer@coala.test', profileId: 'asset-history-viewer-e2e', workspaceId: 'coala', isActive: true, profileCompliance: { status: 'complete', policyVersion: 1 } });
+  const viewerLogin = await page.request.post(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`, { data: { email: 'history-viewer@coala.test', password: 'demo-history-viewer-2026', returnSecureToken: true } });
+  expect(viewerLogin.status()).toBe(200);
+  const viewerToken = (await viewerLogin.json()).idToken;
+  const forbiddenCorrection = await page.request.post(correctionUrl, { headers: { Authorization: `Bearer ${viewerToken}` }, data: correctionBody });
+  expect(forbiddenCorrection.status()).toBe(403);
+  await db.collection('assetMovements').doc('foreign-target-e2e').set({ workspaceId: 'other', assetId, type: 'MOVIMENTACAO' });
+  const foreign = await page.request.post(correctionUrl, { headers: { Authorization: authHeaders.authorization }, data: { ...correctionBody, target: { source: 'movement', id: 'foreign-target-e2e' }, idempotencyKey: 'foreign-correction-e2e' } });
+  expect(foreign.status()).toBe(404);
+  await db.collection('assetMovements').doc('foreign-target-e2e').delete();
+  expect((await db.collection('assetMovements').doc('location-3-e2e').get()).data()).toEqual(originalBefore);
+  expect((await db.collection('assets').doc(assetId).get()).data()).toEqual(assetBefore);
+  const privacy = await page.request.get(`/api/privacy/person-inventory?namespace=main.users&id=${E2E_USER.uid}&source=asset-history-correction-actors`, { headers: { Authorization: authHeaders.authorization } });
+  expect(privacy.status()).toBe(200);
+  expect((await privacy.json()).items.some((item: { id: string }) => item.id === correctionId)).toBe(true);
+  for (let index = 0; index < 3; index++) {
+    const added = await page.request.post(correctionUrl, { headers: { Authorization: authHeaders.authorization }, data: { ...correctionBody, idempotencyKey: `additional-correction-${index}`, correction: `Complemento ${index}: ${'Conferência detalhada do registro e do comprovante. '.repeat(20)}` } });
+    expect(added.status()).toBe(201);
+  }
+  await update.click();
+  const correctionsSummary = localEvent.getByText('Informações retificadas', { exact: true });
+  if (!await correctionsSummary.evaluate(element => element.closest('details')!.open)) await correctionsSummary.click();
+  await localEvent.getByRole('button', { name: 'Carregar retificações anteriores' }).click();
+  await expect(localEvent.getByText('Entrega conferida na recepção da unidade.', { exact: true })).toBeVisible();
+  await expect(localEvent.getByRole('button', { name: 'Carregar retificações anteriores' })).toHaveCount(0);
+
+  // Retificar um evento de uma página antiga deve preservar o contexto carregado.
+  await page.getByRole('radio', { name: 'Todos', exact: true }).click();
+  let appendRequests = 0;
+  const appendRoute = (url: URL) => url.pathname === `/api/assets/${assetId}/history` && url.searchParams.has('cursor');
+  await page.route(appendRoute, route => { appendRequests++; return route.continue(); });
+  const moreHistory = page.getByRole('button', { name: 'Carregar mais eventos', exact: true });
+  await expect(moreHistory).toBeEnabled();
+  await moreHistory.evaluate(element => { (element as HTMLButtonElement).click(); (element as HTMLButtonElement).click(); });
+  const olderCard = page.getByRole('article').filter({ hasText: 'Mudança de local 1 E2E' });
+  await expect(olderCard).toBeVisible();
+  expect(appendRequests).toBe(1);
+  await page.unroute(appendRoute);
+  const olderEvent = page.locator('li').filter({ has: olderCard }).last();
+  await olderEvent.getByText('Retificações do registro', { exact: true }).click();
+  await olderEvent.getByRole('button', { name: 'Retificar informações', exact: true }).click();
+  await correctionDialog.getByLabel('Informação corrigida').fill('Complemento do registro antigo, preservando a página.');
+  await correctionDialog.getByLabel('Motivo da retificação').fill('Conferência da movimentação antiga.');
+  const failedReload = (url: URL) => url.pathname === `/api/assets/${assetId}/history/corrections` && url.searchParams.get('id') === 'location-1-e2e';
+  await page.route(failedReload, route => route.fulfill({ status: 503, json: { error: 'Falha simulada ao recarregar retificações.' } }), { times: 1 });
+  let correctionPosts = 0;
+  const countCorrectionPosts = (url: URL) => url.pathname === `/api/assets/${assetId}/history/corrections` && !url.search;
+  await page.route(countCorrectionPosts, route => { correctionPosts++; return route.continue(); });
+  await correctionDialog.getByRole('button', { name: 'Registrar retificação' }).click();
+  await expect(correctionDialog.getByRole('alert')).toContainText('A retificação foi registrada');
+  await expect(correctionDialog.getByLabel('Informação corrigida')).toBeDisabled();
+  await expect(correctionDialog.getByLabel('Motivo da retificação')).toBeDisabled();
+  await correctionDialog.getByRole('button', { name: 'Recarregar retificação' }).click();
+  await expect(correctionDialog).toBeHidden();
+  expect(correctionPosts).toBe(1);
+  await page.unroute(countCorrectionPosts);
+  await expect(olderCard).toBeVisible();
+  await expect(olderEvent.getByText('Complemento do registro antigo, preservando a página.', { exact: true })).toBeVisible();
+
+  // Uma falha atrasada do filtro anterior não deve contaminar o filtro atual.
+  let releaseOld!: () => void;
+  const oldResponse = new Promise<void>(resolve => { releaseOld = resolve; });
+  const delayedHistory = (url: URL) => url.pathname === `/api/assets/${assetId}/history` && url.searchParams.get('kind') === 'maintenance';
+  await page.route(delayedHistory, async route => { await oldResponse; await route.fulfill({ status: 503, json: { error: 'Falha atrasada do filtro anterior.' } }); }, { times: 1 });
+  const oldRequest = page.waitForRequest(request => delayedHistory(new URL(request.url())));
+  await page.getByRole('radio', { name: 'Manutenção', exact: true }).click();
+  await oldRequest;
+  await page.getByRole('radio', { name: 'Posse e local', exact: true }).click();
+  await expect(localCard).toBeVisible();
+  releaseOld();
+  await expect(update).toBeEnabled();
+  await expect(page.getByRole('alert').filter({ hasText: 'Falha atrasada do filtro anterior.' })).toHaveCount(0);
+  await page.unroute(delayedHistory);
+
+  await page.getByText('Buscar pessoa, local ou período', { exact: false }).click();
+  await page.getByLabel('Pessoa, local ou texto original').fill('JOAO');
+  await page.getByLabel('Data inicial no histórico').fill('2025-01-03');
+  await page.getByLabel('Data final no histórico').fill('2025-01-03');
+  await page.getByRole('button', { name: 'Aplicar filtros' }).click();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await expect(localCard).toBeVisible();
+  const pdfResponse = await page.request.get(`/api/assets/${assetId}/history?kind=lifecycle&from=2025-01-03&to=2025-01-03&q=joao&format=pdf`, { headers: { Authorization: authHeaders.authorization } });
+  expect(pdfResponse.status()).toBe(200);
+  await writeFile(testInfo.outputPath('historico-posse-local.pdf'), await pdfResponse.body());
+  await page.screenshot({ path: testInfo.outputPath('linha-tempo-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: /Identificação/ }).click();
+  await page.locator('[data-wizard-body]').evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await page.getByRole('button', { name: /Histórico geral/ }).click();
+  await expect(page.getByRole('heading', { name: 'Histórico do patrimônio', exact: true })).toBeVisible();
+  const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Histórico do patrimônio', exact: true }) });
+  const box = await dialog.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath('linha-tempo-mobile.png') });
+  await page.getByRole('button', { name: 'Fechar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Motor manutenção E2E', exact: true })).toBeVisible();
-  expect((await db.collection('assetMovements').where('assetId', '==', assetId).get()).size).toBe(2);
+  expect((await db.collection('assetMovements').where('assetId', '==', assetId).get()).size).toBe(41);
+});
+
+test('apresenta a linha do tempo em desktop, celular e PDF sem ocultar os eventos', async ({ page }, testInfo) => {
+  test.setTimeout(420_000);
+  assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
+  const app = getApps().find(entry => entry.name === 'asset-history-visual-e2e')
+    ?? initializeApp({ projectId: 'demo-coala-e2e' }, 'asset-history-visual-e2e');
+  const db = getFirestore(app, 'coala');
+  const assetId = 'asset-history-visual-e2e';
+  await page.route(/^http:\/\/127\.0\.0\.1:(8080|9099)\//, route => {
+    const url = new URL(route.request().url());
+    const host = url.port === '9099' ? process.env.FIREBASE_AUTH_EMULATOR_HOST : process.env.FIRESTORE_EMULATOR_HOST;
+    if (host) url.host = host;
+    return route.continue({ url: url.toString() });
+  });
+  const custody = { holderType: 'employee', holderId: E2E_USER.uid, holderNameSnapshot: 'Administrador E2E', since: '2026-11-29T12:00:00.000Z', sourceEventId: 'visual-custody-movement' };
+  const location = { type: 'unit', refId: 'e2e-kiosk', nameSnapshot: 'Quiosque Tirirical', since: '2026-11-29T12:00:00.000Z', sourceEventId: 'visual-location' };
+  const actor = { userId: E2E_USER.uid, namespace: 'main.users', nameSnapshot: 'Administrador E2E' };
+  const batch = db.batch();
+  batch.set(db.collection('assets').doc(assetId), { workspaceId: 'coala', code: 'PAT-990913', name: 'Patrimônio demonstrativo E2E', category: 'Patrimônio', subcategory: 'Equipamentos', status: 'ativo', currentKioskId: 'e2e-kiosk', currentKioskName: 'Quiosque Tirirical', custody, currentLocation: location, owner: { type: 'company', nameSnapshot: 'Empresa' }, ownershipRegime: 'owned', lifecycleVersion: 3, createdAt: '2026-11-01T12:00:00.000Z' });
+  batch.set(db.collection('assetMovements').doc('visual-create'), { workspaceId: 'coala', assetId, type: 'CRIACAO', occurredAt: '2026-11-01T12:00:00.000Z', createdAt: '2026-11-01T12:00:00.000Z', notes: 'Cadastro inicial.' });
+  batch.set(db.collection('assetMovements').doc('visual-location'), { workspaceId: 'coala', assetId, type: 'MOVIMENTACAO', occurredAt: '2026-11-29T12:00:00.000Z', createdAt: '2026-11-30T12:00:00.000Z', actor, performedBy: { type: 'third_party', nameSnapshot: 'Equipe de transporte' }, locationFrom: { nameSnapshot: 'Centro de distribuição', since: '2026-11-01T12:00:00.000Z', sourceEventId: 'visual-create' }, locationTo: location, notes: 'Recebido na área de atendimento da unidade.' });
+  batch.set(db.collection('assetCustodyTransfers').doc('visual-custody'), { workspaceId: 'coala', assetId, effectiveAt: custody.since, createdAt: '2026-11-29T12:00:00.000Z', fromHolder: { holderNameSnapshot: 'Empresa', since: '2026-11-01T12:00:00.000Z', sourceEventId: 'visual-create' }, toHolder: custody, actor, performedBy: { type: 'user', id: E2E_USER.uid, nameSnapshot: 'Administrador E2E' }, notes: 'Entrega ao responsável pela unidade.', status: 'recorded' });
+  for (let index = 0; index < 4; index++) batch.set(db.collection('assetHistoryCorrections').doc(`visual-correction-${index}`), { workspaceId: 'coala', assetId, targetSource: 'movement', targetId: 'visual-location', targetKey: 'movement:visual-location', actor, createdAt: `2026-11-30T12:0${index}:00.000Z`, correction: `${index}: ${'Informação conferida com o comprovante original e com a equipe da unidade. '.repeat(25)}`.slice(0, 1900), reason: 'Conferência do registro e esclarecimento do local de entrega.' });
+  await batch.commit();
+  await page.goto('/login');
+  await page.getByLabel('E-mail').fill(E2E_USER.email);
+  await page.getByLabel('Senha').fill(E2E_USER.password);
+  await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+  await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
+  await page.goto('/dashboard/assets');
+  // A inspeção visual aguarda a compilação inicial da rota em next dev.
+  const demoLogin = await page.request.post(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`, { data: { email: E2E_USER.email, password: E2E_USER.password, returnSecureToken: true } });
+  expect(demoLogin.status()).toBe(200);
+  const demoToken = (await demoLogin.json()).idToken;
+  const ready = await page.request.get(`/api/assets/${assetId}/history?kind=lifecycle&limit=30`, { headers: { Authorization: `Bearer ${demoToken}` }, timeout: 180_000 });
+  expect(ready.status()).toBe(200);
+  expect((await ready.json()).items.some((item: { id: string }) => item.id === 'visual-location')).toBe(true);
+  await page.getByRole('button').filter({ has: page.getByRole('heading', { name: 'Patrimônio demonstrativo E2E', exact: true }) }).click();
+  await page.getByRole('button', { name: /Histórico geral/ }).click();
+  const lifecycleLoaded = page.waitForResponse(response => new URL(response.url()).pathname === `/api/assets/${assetId}/history` && new URL(response.url()).searchParams.get('kind') === 'lifecycle', { timeout: 90_000 });
+  await page.getByRole('radio', { name: 'Posse e local', exact: true }).click();
+  expect((await lifecycleLoaded).status()).toBe(200);
+  await expect(page.getByRole('button', { name: 'Atualizar', exact: true })).toBeEnabled({ timeout: 180_000 });
+  const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Mudança de local', exact: true }) });
+  await expect(card).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Situação atual do patrimônio' }).getByText(/Desde 29\/11\/2026/)).toHaveCount(2);
+  await page.getByText('Buscar pessoa, local ou período', { exact: false }).click();
+  await page.getByLabel('Pessoa, local ou texto original').fill('transporte');
+  await page.getByLabel('Data inicial no histórico').fill('2026-11-29');
+  await page.getByLabel('Data final no histórico').fill('2026-11-29');
+  await page.getByRole('button', { name: 'Aplicar filtros' }).click();
+  await expect(page.getByLabel('Pessoa, local ou texto original')).toBeHidden();
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('resumo-desktop.png') });
+  await card.getByText('Ver detalhes', { exact: true }).click();
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('linha-tempo-desktop.png') });
+  const historyResponse = page.waitForResponse(response => new URL(response.url()).pathname === `/api/assets/${assetId}/history` && response.request().method() === 'GET');
+  await page.getByRole('button', { name: 'Atualizar', exact: true }).click();
+  const headers = await (await historyResponse).request().allHeaders();
+  const pdf = await page.request.get(`/api/assets/${assetId}/history?kind=lifecycle&q=transporte&from=2026-11-29&to=2026-11-29&format=pdf`, { headers: { Authorization: headers.authorization } });
+  expect(pdf.status()).toBe(200);
+  await writeFile(testInfo.outputPath('historico-posse-local.pdf'), await pdf.body());
+  await page.setViewportSize({ width: 700, height: 900 });
+  const event = page.locator('li').filter({ has: card }).last();
+  const trail = event.getByText('Informações retificadas', { exact: true });
+  await trail.click();
+  await event.getByRole('button', { name: 'Retificar informações' }).click();
+  const correction = page.getByRole('dialog', { name: 'Retificar informações', exact: true });
+  await expect.poll(async () => {
+    const sheet = await correction.boundingBox();
+    return !!sheet && sheet.x >= 0 && sheet.x + sheet.width <= 700;
+  }).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('retificacao-tablet.png'), animations: 'disabled' });
+  await correction.getByRole('button', { name: 'Cancelar' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: /Identificação/ }).click();
+  await page.locator('[data-wizard-body]').evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await page.getByRole('button', { name: /Histórico geral/ }).click();
+  await expect(page.getByRole('heading', { name: 'Histórico do patrimônio', exact: true })).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('resumo-mobile.png') });
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('linha-tempo-mobile.png') });
+  await page.getByRole('button', { name: 'Fechar', exact: true }).click();
 });
