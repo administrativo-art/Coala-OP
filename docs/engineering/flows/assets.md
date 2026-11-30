@@ -183,8 +183,8 @@ O modal tem uma única rolagem de conteúdo, reiniciada ao trocar de etapa; o
 cabeçalho do histórico permanece visível no desktop. No celular, filtros podem
 rolar para não ocupar toda a área útil. A última etapa oferece **Fechar** quando
 não há alterações; alterações pendentes mantêm **Salvar alterações** e a proteção
-de descarte. Não houve nova permissão nem ajuste de perfis. Publicação de código,
-regras, índices e homologação real continuam pendentes de autorização.
+de descarte. Não houve nova permissão nem ajuste de perfis. O rollout de código, regras e índices foi autorizado em30/11/2026; a execução,
+os SHAs e a conferência operacional ficam no registro de entrega do chamado.
 
 A conferência local de 30/11/2026 aprovou o E2E funcional, o teste dirigido de
 regras e o E2E visual em três larguras. O teste visual aguarda a compilação inicial

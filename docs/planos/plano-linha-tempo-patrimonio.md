@@ -4,7 +4,7 @@
 
 Pedido do programador: aplicar todas as melhorias sugeridas para o histórico.
 Base local: `feat/assets-history-cards-20261127`, commit `3f8d29d8`, com mudanças
-da mesma tarefa preservadas. Implementação local autorizada; publicação pendente.
+da mesma tarefa preservadas. Implementação e rollout autorizados em30/11/2026; execução operacional registrada no chamado privado.
 
 Na base, o histórico já separava posse/local de edições e manutenção. Faltavam percurso,
 datas distintas, autoria, duração comprovada, agrupamento, filtros, retificações
@@ -49,6 +49,6 @@ E2E visual dirigido passou em desktop, tablet e celular, com filtros recolhidos,
 rolagem reiniciada, resumo compacto e PDF com texto longo. As duas páginas do PDF
 e as capturas finais foram inspecionadas. Evidências privadas no registro do chamado.
 
-Permissões existentes reutilizadas, sem ajuste de perfis. Código ainda não integrado
-nem publicado. Aplicação de índices/regras e consulta live da nova fonte pessoal
-continuam como condições da publicação autorizada; não houve backfill ou escrita real.
+Permissões existentes reutilizadas, sem ajuste de perfis. A entrega segue PR em main e promoção seletiva para production, com índices/regras
+e consulta live da nova fonte pessoal como pré-requisitos. SHAs, CI e rollout são
+registrados no chamado privado; não há backfill ou migração de dados neste escopo.
