@@ -47,9 +47,16 @@ export function confirmationMessage(review: Pick<MonthReview, "toApprove" | "toA
   return review.openMinutesAfter ? `${approval} Atenção: ${duration(review.openMinutesAfter)} continuam em conferência, sem destino na folha ou no banco.` : approval;
 }
 
+/** Hora extra paga direto leva o percentual dela; a do banco, o da faixa de origem, quando conhecida. */
+export function payrollLabel(line: BankLine) {
+  const rate = line.origin?.ratePercent ?? line.ratePercent;
+  const bank = line.reason === "payroll_settlement" || line.reason === "credit_expired";
+  return bank ? rate === undefined ? "Folha · banco, faixa a conferir" : `Folha · banco · ${rate}%` : `Folha · ${rate ?? 0}%`;
+}
+
 export function destinationLabel(line: BankLine) {
   if (line.reason === "pending_approval") return "Aguardando aprovação";
-  if (line.nature === "payroll_overtime") return `Folha · ${line.ratePercent ?? 0}%`;
+  if (line.nature === "payroll_overtime") return payrollLabel(line);
   if (line.nature === "bank_credit") return "Banco · crédito";
   if (line.nature === "bank_debit") return "Banco · débito";
   if (line.nature === "payroll_discount") return "Folha · desconto";

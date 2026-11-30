@@ -57,6 +57,7 @@ function ReconciliationForm({ firebaseUser, competence, employeeUid, onChanged }
   const [absent, setAbsent] = useState<DeclaredReconciliationKind[]>([]);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [overtime, setOvertime] = useState([{ rate: "", quantity: "" }]);
+  const [bankRows, setBankRows] = useState<Record<string, { rate: string; quantity: string }>>({});
   const [indemnities, setIndemnities] = useState(emptyIndemnities);
   const [acknowledged, setAcknowledged] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -83,12 +84,24 @@ function ReconciliationForm({ firebaseUser, competence, employeeUid, onChanged }
     } catch (cause) { if (active.current) { setState(null); setError(cause instanceof Error ? cause.message : "Não foi possível consultar a conferência."); } }
     finally { if (active.current) setBusy(false); }
   }
+  /** Hora do banco paga por faixa: uma parcela para cada linha enviada. Nulo = um total só, sem percentual. */
+  function bankParts(kind: DeclaredReconciliationKind) {
+    if (kind !== "expired_credit" && kind !== "bank_payroll") return null;
+    const rates = release?.bankByRate?.[kind] ?? [];
+    return rates.some((rate) => rate !== null) ? rates : null;
+  }
   function input(): ReconciliationPreviewInput {
     if (!document || !releaseId || !acknowledged) throw new Error("Selecione a entrega, o documento e confirme a leitura do retorno.");
     const number = (text: string | undefined) => { if (text === undefined || text.trim() === "" || !/^\d+$/.test(text)) throw new Error("Informe os minutos inteiros ou marque que a rubrica não consta."); return Number(text); };
     const lines: ReconciliationLine[] = kinds.flatMap((kind): ReconciliationLine[] => absent.includes(kind) ? [] : kind === "overtime"
       ? overtime.map((row) => { if (!row.rate.trim() || !/^\d+(?:[.,]\d+)?$/.test(row.rate)) throw new Error("Informe o percentual de cada parcela de hora extra."); return { kind, unit: "minutes", quantity: number(row.quantity), ratePercent: Number(row.rate.replace(",", ".")) }; })
-      : [{ kind, unit: "minutes", quantity: number(quantities[kind]) }]);
+      : bankParts(kind) ? bankParts(kind)!.map((sentRate, index) => {
+        const row = bankRows[`${kind}:${index}`] ?? { rate: "", quantity: "" };
+        const rate = row.rate.trim();
+        if (rate ? !/^\d+(?:[.,]\d+)?$/.test(rate) : sentRate !== null) throw new Error("Informe o percentual de cada parcela do banco paga na folha.");
+        return { kind, unit: "minutes", quantity: number(row.quantity), ...(rate ? { ratePercent: Number(rate.replace(",", ".")) } : {}) } as ReconciliationLine;
+      })
+      : [{ kind, unit: "minutes", quantity: number(quantities[kind]) } as ReconciliationLine]);
     for (const { kind, flag, missingRate } of INDEMNITY_FIELDS) {
       const indemnity = indemnities[kind];
       if (!release?.[flag] || indemnity.absent) continue;
@@ -133,13 +146,21 @@ function ReconciliationForm({ firebaseUser, competence, employeeUid, onChanged }
         {state.current ? <div className="space-y-2 rounded-ds-md border border-ds-border bg-ds-surface p-3"><p className="text-sm font-bold">Última conferência · {new Date(state.current.createdAt).toLocaleString("pt-BR")}</p>{state.current.status === "stale" ? <p className="text-sm text-ds-danger">A fonte mudou. Registre uma nova conferência.</p> : <Comparison value={state.current.comparison} />}</div> : null}
         {!state.releases.length ? <p className="text-sm">Use primeiro “Liberar ao contador” para esta pessoa.</p> : null}
         {!state.documents.length ? <p className="text-sm">Cadastre o contracheque retornado nos documentos da pessoa, com a competência correta.</p> : null}
-        <label className="block space-y-1 text-sm">Entrega enviada ao contador<span className="relative block"><select aria-label="Entrega enviada ao contador" className={`${field} appearance-none pr-9`} disabled={busy} value={releaseId} onChange={(event) => { invalidate(); setIndemnities(emptyIndemnities()); setReleaseId(event.target.value); }}><option value="">Selecione a entrega</option>{[...state.releases].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((release) => <option key={release.id} value={release.id}>{release.employerName} · versão {release.closureVersion} · {new Date(release.createdAt).toLocaleString("pt-BR")}</option>)}</select><ChevronDown aria-hidden className="pointer-events-none absolute right-3 top-3 h-4 w-4" /></span></label>
+        <label className="block space-y-1 text-sm">Entrega enviada ao contador<span className="relative block"><select aria-label="Entrega enviada ao contador" className={`${field} appearance-none pr-9`} disabled={busy} value={releaseId} onChange={(event) => { invalidate(); setIndemnities(emptyIndemnities()); setBankRows({}); setReleaseId(event.target.value); }}><option value="">Selecione a entrega</option>{[...state.releases].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((release) => <option key={release.id} value={release.id}>{release.employerName} · versão {release.closureVersion} · {new Date(release.createdAt).toLocaleString("pt-BR")}</option>)}</select><ChevronDown aria-hidden className="pointer-events-none absolute right-3 top-3 h-4 w-4" /></span></label>
         <p className="text-sm">Contracheque ativo mais recente: <strong>{document ? `${document.name} · revisão ${document.version}` : "Indisponível"}</strong></p>
         {document ? <Button size="sm" variant="ds-secondary" disabled={busy} onClick={() => void download()}>Baixar contracheque para conferir</Button> : null}
-        {release?.launchQuantities ? <p className="text-sm">Nesta entrega, hora extra e as parcelas de intervalo ou descanso que houver foram enviadas <strong>com o adicional já incluído</strong>. Informe a quantidade enviada, como 1h30 (90 minutos) para 1h a 50%. Em “Tempo para desconto”, some faltas, atrasos e saldo negativo do banco.</p> : null}
+        {release?.launchQuantities ? <p className="text-sm">Nesta entrega, hora extra, hora do banco paga na folha e as parcelas de intervalo ou descanso que houver foram enviadas <strong>com o adicional já incluído</strong>. Informe a quantidade enviada, como 1h30 (90 minutos) para 1h a 50%. Em “Tempo para desconto”, some faltas, atrasos e saldo negativo do banco.</p> : null}
         {kinds.map((kind) => <fieldset key={kind} disabled={busy} className="space-y-2 border-t border-ds-border pt-3"><legend className="pt-3 text-sm font-bold">{label[kind]}</legend>
           <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={absent.includes(kind)} onChange={(event) => { invalidate(); setAbsent(event.target.checked ? [...absent, kind] : absent.filter((item) => item !== kind)); }} />Não consta no retorno</label>
-          {!absent.includes(kind) ? kind === "overtime" ? <>{overtime.map((row, index) => <div key={index} className="flex flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-sm">Percentual da parcela {index + 1}<input aria-label={`Percentual da parcela ${index + 1}`} className={field} inputMode="decimal" value={row.rate} onChange={(event) => { invalidate(); setOvertime(overtime.map((item, position) => position === index ? { ...item, rate: event.target.value } : item)); }} /></label><label className="min-w-0 flex-1 text-sm">Minutos da parcela {index + 1}<input aria-label={`Minutos da parcela ${index + 1}`} className={field} inputMode="numeric" value={row.quantity} onChange={(event) => { invalidate(); setOvertime(overtime.map((item, position) => position === index ? { ...item, quantity: event.target.value } : item)); }} /></label>{overtime.length > 1 ? <Button size="sm" variant="ds-secondary" onClick={() => { invalidate(); setOvertime(overtime.filter((_, position) => position !== index)); }}>Remover parcela {index + 1}</Button> : null}</div>)}<Button size="sm" variant="ds-secondary" disabled={overtime.length >= 50} onClick={() => { invalidate(); setOvertime([...overtime, { rate: "", quantity: "" }]); }}>Adicionar parcela</Button></> : <label className="block text-sm">Minutos · {label[kind]}<input aria-label={`Minutos · ${label[kind]}`} className={field} inputMode="numeric" value={quantities[kind] ?? ""} onChange={(event) => { invalidate(); setQuantities({ ...quantities, [kind]: event.target.value }); }} /></label> : null}
+          {!absent.includes(kind) ? kind === "overtime" ? <>{overtime.map((row, index) => <div key={index} className="flex flex-wrap items-end gap-2"><label className="min-w-0 flex-1 text-sm">Percentual da parcela {index + 1}<input aria-label={`Percentual da parcela ${index + 1}`} className={field} inputMode="decimal" value={row.rate} onChange={(event) => { invalidate(); setOvertime(overtime.map((item, position) => position === index ? { ...item, rate: event.target.value } : item)); }} /></label><label className="min-w-0 flex-1 text-sm">Minutos da parcela {index + 1}<input aria-label={`Minutos da parcela ${index + 1}`} className={field} inputMode="numeric" value={row.quantity} onChange={(event) => { invalidate(); setOvertime(overtime.map((item, position) => position === index ? { ...item, quantity: event.target.value } : item)); }} /></label>{overtime.length > 1 ? <Button size="sm" variant="ds-secondary" onClick={() => { invalidate(); setOvertime(overtime.filter((_, position) => position !== index)); }}>Remover parcela {index + 1}</Button> : null}</div>)}<Button size="sm" variant="ds-secondary" disabled={overtime.length >= 50} onClick={() => { invalidate(); setOvertime([...overtime, { rate: "", quantity: "" }]); }}>Adicionar parcela</Button></> : bankParts(kind) ? <>{bankParts(kind)!.map((_, index) => {
+            const key = `${kind}:${index}`;
+            const row = bankRows[key] ?? { rate: "", quantity: "" };
+            const change = (patch: Partial<typeof row>) => { invalidate(); setBankRows({ ...bankRows, [key]: { ...row, ...patch } }); };
+            return <div key={key} className="flex flex-wrap items-end gap-2">
+              <label className="min-w-0 flex-1 text-sm">Percentual · {label[kind]} {index + 1}<input aria-label={`Percentual · ${label[kind]} ${index + 1}`} className={field} inputMode="decimal" value={row.rate} onChange={(event) => change({ rate: event.target.value })} /></label>
+              <label className="min-w-0 flex-1 text-sm">Minutos · {label[kind]} {index + 1}<input aria-label={`Minutos · ${label[kind]} ${index + 1}`} className={field} inputMode="numeric" value={row.quantity} onChange={(event) => change({ quantity: event.target.value })} /></label>
+            </div>;
+          })}{bankParts(kind)!.includes(null) ? <p className="text-xs text-ds-ink-muted">Uma das parcelas foi enviada sem faixa de origem: nela, deixe o percentual vazio.</p> : null}</> : <label className="block text-sm">Minutos · {label[kind]}<input aria-label={`Minutos · ${label[kind]}`} className={field} inputMode="numeric" value={quantities[kind] ?? ""} onChange={(event) => { invalidate(); setQuantities({ ...quantities, [kind]: event.target.value }); }} /></label> : null}
         </fieldset>)}
         {INDEMNITY_FIELDS.filter(({ flag }) => release?.[flag]).map(({ kind, rateLabel, minutesLabel }) => {
           const indemnity = indemnities[kind];

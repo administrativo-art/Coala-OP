@@ -25,7 +25,7 @@ import { canAccessUserByUnit, resolveUnitAccess } from '@/lib/unit-access';
 import type { DPAbsenceType, DPOvertimePolicy } from '@/types';
 
 import {
-  applyWeeklyOvertimeLimits, buildStatement, competencesBetween, computeBankDay, monthTotals, overnightWorkDate, TIME_BANK_ALGORITHM_VERSION, isReadableTimeBankAlgorithmVersion,
+  applyWeeklyOvertimeLimits, buildStatement, competencesBetween, computeBankDay, dayAfter, monthTotals, overnightWorkDate, TIME_BANK_ALGORITHM_VERSION, isReadableTimeBankAlgorithmVersion,
   type BankAbsence, type BankDay, type BankManualMovement, type BankMonthRecord, type BankPolicy, type BankSettlement, type BankShift,
 } from './core';
 import { applyRestRule, type PreviousDaySpan } from './rest';
@@ -529,7 +529,9 @@ export async function readBankStatementForProvider(
   const deps = { ...defaults, ...injected, now: () => new Date(end + 'T23:59:59Z') };
   const policy = (await policiesAndTarget(deps, uid)).policyOn(end);
   if (!policy) return { policy: null, statement: null, closures: {} as Record<string, number>, expiration: null };
-  const result = await statementFor(deps, workspaceId, uid, end, tx, policy);
+  // A entrega lê o extrato "no último dia". Com o mês já terminado, o que vence nesse dia entra nele; sem isso não entraria em mês nenhum.
+  const ended = brasiliaDate((injected.now ?? defaults.now)()) > end;
+  const result = await statementFor(deps, workspaceId, uid, end, tx, policy, ended ? dayAfter(end) : undefined);
   return { ...result, expiration: {
     days: policy.timeBank.expirationDays ?? null,
     destination: policy.timeBank.expiredBalanceDestination ?? 'review',
@@ -548,7 +550,7 @@ const brasiliaDate = (at: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 
 const settlementRef = (deps: Dependencies, workspaceId: string, uid: string, cycle: { start: string; end: string }) =>
   competenceRef(deps, workspaceId, `${cycle.end.slice(0, 7)}-01`).collection('timeBankSettlements').doc(`${uid}_${cycle.start}`);
 
-async function statementFor(deps: Dependencies, workspaceId: string, uid: string, requestedDate?: string, tx?: Transaction, resolvedPolicy?: DPOvertimePolicy) {
+async function statementFor(deps: Dependencies, workspaceId: string, uid: string, requestedDate?: string, tx?: Transaction, resolvedPolicy?: DPOvertimePolicy, expiryCutoff?: string) {
   const today = brasiliaDate(deps.now());
   const date = requestedDate ?? today;
   const policy = resolvedPolicy ?? (await policiesAndTarget(deps, uid)).policyOn(date);
@@ -582,11 +584,22 @@ async function statementFor(deps: Dependencies, workspaceId: string, uid: string
   // Com saldo transportado, os meses anteriores ao ciclo sem apuração também faltam: o saldo de abertura não pode sair subestimado.
   const missing = (carryFrom ? allCompetences : periodCompetences).filter((competence) => !months.some((month) => month.competence === competence && month.closureVersion > 0)
     && competence <= today.slice(0, 7));
+  // Falta que deixa a origem incerta: a pessoa participava do ponto e o mês está aberto, ou ela é da equipe fechada dele.
+  const originGaps: string[] = [];
+  for (const competence of missing) {
+    if (!participatesOn(timeParticipation(), uid, competenceRange(competence).end)) continue;
+    const version = closed.get(competence);
+    if (version !== undefined) {
+      const memberRef = frozenPeople(competenceRef(deps, workspaceId, competence).collection('versions').doc(String(version))).doc(uid);
+      if (!(await (tx ? tx.get(memberRef) : memberRef.get())).exists) continue;
+    }
+    originGaps.push(competence);
+  }
   const ref = period ? settlementRef(deps, workspaceId, uid, period) : null;
   const settlement = ref ? ((await (tx ? tx.get(ref) : ref.get())).data() as BankSettlement | undefined) ?? null : null;
   // O extrato puro calcula a abertura sobre meses e movimentos anteriores, inclusive expiração FIFO.
   const movements = await movementsFor(deps, workspaceId, uid, allCompetences, tx);
-  const statement = buildStatement({ period, today, months, missing, openingMinutes: 0, carryFrom, settlement, movements, timeBank: policy.timeBank });
+  const statement = buildStatement({ period, today, months, missing, originGaps, ...(expiryCutoff ? { expiryCutoff } : {}), openingMinutes: 0, carryFrom, settlement, movements, timeBank: policy.timeBank });
   return { policy: { id: policy.id, version: policy.version, name: policy.name, enabled: policy.timeBank.enabled, cycle: cycle ?? null },
     statement, previewCompetences: months.filter((month) => month.closureVersion === 0).map((month) => month.competence),
     pilotPreview,

@@ -56,9 +56,9 @@ test('banco pago, vencido, noturno e descontos não recebem adicional', () => {
     ['absence_hours', '9209', 60, 60, 'discount'], ['settlement_discount', null, 15, 15, 'discount'],
   ]);
   assert.deepEqual(rubrics.find((item) => item.item === 'night')!.dates, ['2026-12-02', '2026-12-03']);
-  // O saldo do banco pode já trazer o fator do crédito: a linha não pode afirmar que está sem adicional.
+  // Sem faixa de origem conhecida, a linha não afirma nada sobre o adicional.
   for (const item of rubrics.filter((rubric) => rubric.additional === 'check')) {
-    assert.match(item.explanation, /pode já conter o fator/);
+    assert.match(item.explanation, /sem faixa de origem identificada.*não calculou o adicional/);
     assert.doesNotMatch(item.explanation, /sem adicional/i);
   }
   assert.ok(rubrics.every((item) => item.explanation && !JSON.stringify(item).includes('undefined')));

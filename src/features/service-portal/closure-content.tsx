@@ -12,7 +12,7 @@ const effects: Record<string, string> = {
   worked_credit: 'Crédito de jornada', time_bank_debit: 'Débito no banco de horas', manual_review: 'Conferência manual',
 };
 const additionalLabel = (rubric: PayrollRubric) => rubric.additional === 'included' ? `${rubric.ratePercent!.toLocaleString('pt-BR')}% · já incluído`
-  : rubric.additional === 'discount' ? 'Desconto' : rubric.additional === 'check' ? 'Conferir o fator' : 'Não incluído';
+  : rubric.additional === 'discount' ? 'Desconto' : rubric.additional === 'check' ? 'Conferir a origem' : 'Não incluído';
 /** Uma linha por rubrica: o que digitar na folha, com a explicação em campo próprio. */
 function PayrollRubrics({ rubrics }: { rubrics: PayrollRubric[] }) {
   return <section className="space-y-3" aria-label="Lançamentos para a folha"><h4 className="font-bold">Lançamentos para a folha</h4>
@@ -21,7 +21,7 @@ function PayrollRubrics({ rubrics }: { rubrics: PayrollRubric[] }) {
         <p className="font-bold">{rubric.label}{rubric.ratePercent === null ? '' : ` · ${rubric.ratePercent.toLocaleString('pt-BR')}%`}</p>
         <dl className="grid gap-3 sm:grid-cols-4">
           <div><dt className="text-ds-ink-muted">Natureza no eSocial</dt><dd className="font-semibold">{rubric.nature ? `${rubric.nature} · ${rubric.natureName}` : 'A critério do contador'}</dd></div>
-          <div><dt className="text-ds-ink-muted">{rubric.additional === 'check' ? 'Saldo do banco' : 'Horas apuradas'}</dt><dd className="font-semibold">{closureMinutes(rubric.minutes)}</dd></div>
+          <div><dt className="text-ds-ink-muted">{rubric.additional === 'check' || rubric.item === 'expired_credit' || rubric.item === 'bank_payroll' ? 'Creditado no banco' : 'Horas apuradas'}</dt><dd className="font-semibold">{closureMinutes(rubric.minutes)}</dd></div>
           <div><dt className="text-ds-ink-muted">Adicional</dt><dd className="font-semibold">{additionalLabel(rubric)}</dd></div>
           <div><dt className="text-ds-ink-muted">Quantidade a lançar</dt><dd className="text-lg font-bold">{closureMinutes(rubric.launchMinutes)}</dd></div>
         </dl>

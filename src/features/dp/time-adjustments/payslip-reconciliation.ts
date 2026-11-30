@@ -10,8 +10,9 @@ const plainLine = { unit: z.literal('minutes'), quantity };
 export const payslipReconciliationLineSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('overtime'), ...plainLine, ratePercent: z.number().finite().min(0).max(1000) }).strict(),
   z.object({ kind: z.literal('discount'), ...plainLine }).strict(),
-  z.object({ kind: z.literal('expired_credit'), ...plainLine }).strict(),
-  z.object({ kind: z.literal('bank_payroll'), ...plainLine }).strict(),
+  // Da versão 3 em diante, a hora do banco paga leva o percentual da faixa de origem, quando conhecida.
+  z.object({ kind: z.literal('expired_credit'), ...plainLine, ratePercent: z.number().finite().min(0).max(1000).optional() }).strict(),
+  z.object({ kind: z.literal('bank_payroll'), ...plainLine, ratePercent: z.number().finite().min(0).max(1000).optional() }).strict(),
   // Só existe quando a entrega traz a parcela: não exige declaração de ausência.
   z.object({ kind: z.literal('break_indemnity'), ...plainLine, ratePercent: z.number().finite().min(0).max(1000) }).strict(),
   z.object({ kind: z.literal('rest_indemnity'), ...plainLine, ratePercent: z.number().finite().min(0).max(1000) }).strict(),
@@ -48,7 +49,7 @@ export type PayslipComparison = {
   expected: ReconciliationLine[]; actual: ReconciliationLine[]; differences: ReconciliationDifference[];
   references: { unjustifiedAbsenceDates: string[]; nightMinutes: number };
 };
-const rateOf = (line: ReconciliationLine) => 'ratePercent' in line ? line.ratePercent : null;
+const rateOf = (line: ReconciliationLine) => 'ratePercent' in line ? line.ratePercent ?? null : null;
 function key(line: ReconciliationLine) { return JSON.stringify([line.kind, line.unit, rateOf(line)]); }
 export function normalizeReconciliationLines(lines: ReconciliationLine[]) {
   const totals = new Map<string, ReconciliationLine>();
@@ -69,13 +70,21 @@ export function expectedPayslipLines(content: ProviderClosureContent): Reconcili
   }
   // Da versão 2 em diante o contador recebe a quantidade a lançar (hora extra já com o adicional); é ela que se confere.
   const rubrics = content.payroll.rubrics;
-  if (content.schemaVersion === 2 && !rubrics) throw new Error('A entrega precisa trazer as linhas por rubrica.');
+  const launched = content.schemaVersion >= 2;
+  if (launched && !rubrics) throw new Error('A entrega precisa trazer as linhas por rubrica.');
+  // Versão 3: crédito vencido e banco pago vêm por faixa, com a quantidade a lançar; sem eles, zero.
+  const bankLines = (kind: 'expired_credit' | 'bank_payroll', total: number): ReconciliationLine[] => {
+    if (content.schemaVersion < 3) return [{ kind, unit: 'minutes', quantity: total }];
+    const found = (rubrics ?? []).filter((item) => item.item === kind).map((item): ReconciliationLine => ({ kind, unit: 'minutes', quantity: item.launchMinutes,
+      ...(item.ratePercent === null ? {} : { ratePercent: item.ratePercent }) }));
+    return found.length ? found : [{ kind, unit: 'minutes', quantity: 0 }];
+  };
   const launch = (kind: 'overtime' | 'break_indemnity' | 'rest_indemnity') => (rubrics ?? []).filter((item) => item.item === kind)
     .map((item): ReconciliationLine => ({ kind, unit: 'minutes', quantity: item.launchMinutes, ratePercent: item.ratePercent! }));
-  return normalizeReconciliationLines([...(content.schemaVersion === 2 ? [...launch('overtime'), ...launch('break_indemnity'), ...launch('rest_indemnity')] : overtime),
+  return normalizeReconciliationLines([...(launched ? [...launch('overtime'), ...launch('break_indemnity'), ...launch('rest_indemnity')] : overtime),
     { kind: 'discount', unit: 'minutes', quantity: content.payroll.discountMinutes },
-    { kind: 'expired_credit', unit: 'minutes', quantity: content.payroll.expiredCreditMinutes },
-    { kind: 'bank_payroll', unit: 'minutes', quantity: content.payroll.bankPayrollMinutes }]);
+    ...bankLines('expired_credit', content.payroll.expiredCreditMinutes),
+    ...bankLines('bank_payroll', content.payroll.bankPayrollMinutes)]);
 }
 export function comparePayslipQuantities(content: ProviderClosureContent, lines: ReconciliationLine[], absentKinds: ReconciliationKind[]): PayslipComparison {
   const check = z.object({ lines: z.array(payslipReconciliationLineSchema).max(100), absentKinds: z.array(z.enum(RECONCILIATION_KINDS)).max(4) }).superRefine(coverage).parse({ lines, absentKinds });
