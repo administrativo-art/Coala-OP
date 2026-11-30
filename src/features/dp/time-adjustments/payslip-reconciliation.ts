@@ -14,6 +14,7 @@ export const payslipReconciliationLineSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('bank_payroll'), ...plainLine }).strict(),
   // Só existe quando a entrega traz a parcela: não exige declaração de ausência.
   z.object({ kind: z.literal('break_indemnity'), ...plainLine, ratePercent: z.number().finite().min(0).max(1000) }).strict(),
+  z.object({ kind: z.literal('rest_indemnity'), ...plainLine, ratePercent: z.number().finite().min(0).max(1000) }).strict(),
 ]);
 const transcription = {
   releaseId: id, documentId: id, documentHash: hash,
@@ -36,8 +37,8 @@ export const payslipReconciliationSubmitSchema = z.object({ ...payslipReconcilia
 export const reconciliationDocumentSchema = z.object({ ...payslipReconciliationQuerySchema.shape, documentId: id, documentHash: hash }).strict();
 /** Tipos que o contracheque sempre informa ou declara ausentes. */
 export type DeclaredReconciliationKind = typeof RECONCILIATION_KINDS[number];
-export type ReconciliationKind = DeclaredReconciliationKind | 'break_indemnity';
-const KIND_ORDER: readonly ReconciliationKind[] = [...RECONCILIATION_KINDS, 'break_indemnity'];
+export type ReconciliationKind = DeclaredReconciliationKind | 'break_indemnity' | 'rest_indemnity';
+const KIND_ORDER: readonly ReconciliationKind[] = [...RECONCILIATION_KINDS, 'break_indemnity', 'rest_indemnity'];
 export type ReconciliationLine = z.infer<typeof payslipReconciliationLineSchema>;
 export type ReconciliationPreviewInput = z.infer<typeof payslipReconciliationPreviewSchema>;
 export type ReconciliationSubmitInput = z.infer<typeof payslipReconciliationSubmitSchema>;
@@ -69,9 +70,9 @@ export function expectedPayslipLines(content: ProviderClosureContent): Reconcili
   // Da versão 2 em diante o contador recebe a quantidade a lançar (hora extra já com o adicional); é ela que se confere.
   const rubrics = content.payroll.rubrics;
   if (content.schemaVersion === 2 && !rubrics) throw new Error('A entrega precisa trazer as linhas por rubrica.');
-  const launch = (kind: 'overtime' | 'break_indemnity') => (rubrics ?? []).filter((item) => item.item === kind)
+  const launch = (kind: 'overtime' | 'break_indemnity' | 'rest_indemnity') => (rubrics ?? []).filter((item) => item.item === kind)
     .map((item): ReconciliationLine => ({ kind, unit: 'minutes', quantity: item.launchMinutes, ratePercent: item.ratePercent! }));
-  return normalizeReconciliationLines([...(content.schemaVersion === 2 ? [...launch('overtime'), ...launch('break_indemnity')] : overtime),
+  return normalizeReconciliationLines([...(content.schemaVersion === 2 ? [...launch('overtime'), ...launch('break_indemnity'), ...launch('rest_indemnity')] : overtime),
     { kind: 'discount', unit: 'minutes', quantity: content.payroll.discountMinutes },
     { kind: 'expired_credit', unit: 'minutes', quantity: content.payroll.expiredCreditMinutes },
     { kind: 'bank_payroll', unit: 'minutes', quantity: content.payroll.bankPayrollMinutes }]);

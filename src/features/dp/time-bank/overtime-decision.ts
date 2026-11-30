@@ -3,6 +3,7 @@
  * política compatíveis com o tipo do dia, mais o banco quando a política permite; sem faixa compatível, o dia continua
  * em conferência. Puro: usado pela prévia, pela apuração oficial, pela rota e pela tela.
  */
+import type { RestReview } from './rest';
 import type { DPOvertimeCategory, DPOvertimePolicy } from '@/types';
 
 import { categoriesOfDay, categoryFor, type BankDay, type BankLine, type BankLineReason, type BankPolicy } from './core';
@@ -36,6 +37,8 @@ export type MonthReview = {
   lines: Array<{ date: string; line: BankLine }>; policies: ReviewPolicy[]; fingerprint: string;
   /** Minutos entre 22h e 5h nos dias visíveis, já descontada a tolerância do turno das 22h; sem hora reduzida nem adicional. */
   nightMinutes?: number;
+  /** Dias visíveis em que o descanso de 11h não deu para calcular. */
+  restReviews?: Array<{ date: string } & RestReview>;
   /** Há dias de unidades que quem consulta não acessa. */
   partialAccess?: boolean;
   confirmation: BankReviewConfirmation | null; confirmEnabled: boolean;
