@@ -12,7 +12,7 @@ import { readRosterHistories, resolveRosterEmploymentOnDate } from '@/features/d
 import type { EmploymentHistory } from '@/features/dp/employment-reference/resolve';
 import { bankLinesWithMovements, isReadableTimeBankAlgorithmVersion, type BankManualMovement, type BankMonthRecord, type BankStatementLine } from '@/features/dp/time-bank/core';
 import { readBankStatementForProvider, readPayrollReadiness, type BankMonthDocument } from '@/features/dp/time-bank/service.server';
-import { payrollReviewReason } from '@/features/dp/time-bank/payroll-readiness';
+import { payrollReviewReason, undecidedBreakDates } from '@/features/dp/time-bank/payroll-readiness';
 import { assertClosureAccess } from '@/features/dp/time-adjustments/closure.server';
 import { canReview, closureKey } from '@/features/dp/time-adjustments/service.server';
 import { competenceRange, sha256, type ClosurePerson } from '@/features/dp/time-adjustments/closure-core';
@@ -120,7 +120,6 @@ async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, work
     || snapshot.competence !== competence || snapshot.closureVersion !== version || snapshot.manifestHash !== manifestHash
     || snapshot.truncated || mirror.snapshotHash !== mirrorSnapshotHash(snapshot)) throw fail('O espelho falhou na conferência de integridade.');
   const month = assertBank(monthDoc.data() as BankMonthDocument | undefined, uid, competence, version);
-  if (Array.isArray(personDoc.get('breakReviewDates')) && personDoc.get('breakReviewDates').length) throw fail('Há intervalo aguardando conferência para a folha.');
   const prior = new Date(competence + '-01T00:00:00Z'); prior.setUTCDate(0);
   const priorCompetence = prior.toISOString().slice(0, 7);
   const first = new Date(competence + '-01T00:00:00Z');
@@ -143,6 +142,8 @@ async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, work
   const movements = movementDocs.flatMap((docs) => docs.docs.map((doc) => ({ ...doc.data(), id: doc.id }) as BankManualMovement))
     .sort((left, right) => left.id.localeCompare(right.id));
   if (movements.some((movement) => movement.uid !== uid || ![competence, priorCompetence].includes(movement.competence))) throw fail('O movimento não corresponde à pessoa ou à competência.');
+  const breakDates = personDoc.get('breakReviewDates');
+  if (Array.isArray(breakDates) && undecidedBreakDates(month, movements, breakDates).length) throw fail('Há intervalo aguardando conferência para a folha.');
   if (payrollReviewReason(month, movements, previous)) throw fail('Há pendências de apuração para esta pessoa.');
   let payslipDoc: DocumentData | null = null;
   let payslipId: string | null = null;
