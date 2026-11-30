@@ -104,10 +104,17 @@ export function WizardModal({
 }: WizardModalProps) {
   const [pendingAction, setPendingAction] = React.useState<PendingAction>(null)
   const closeButtonRef = React.useRef<HTMLButtonElement>(null)
+  const bodyRef = React.useRef<HTMLDivElement>(null)
+  const topNavigationRef = React.useRef<HTMLElement>(null)
   const pendingReturnFocusRef = React.useRef<HTMLElement | null>(null)
   const visibleSteps = React.useMemo(() => steps.filter((candidate) => !candidate.hidden), [steps])
   const currentStep = visibleSteps[stepIndex]
   const last = stepIndex === visibleSteps.length - 1
+  React.useEffect(() => {
+    if (!open) return
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+    topNavigationRef.current?.querySelector('[aria-current="step"]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [open, stepIndex])
 
   const closeNow = () => {
     setPendingAction(null)
@@ -272,7 +279,7 @@ export function WizardModal({
                     </button> : null}
                   </div>
                 </div> : null}
-                <nav aria-label="Etapas do cadastro" className={cn("overflow-x-auto px-5 pb-[18px] sm:px-7", !showTopSummary && !headerActions && !showCloseButton && "pt-[18px]")}>
+                <nav ref={topNavigationRef} aria-label="Etapas do cadastro" className={cn("overflow-x-auto px-5 pb-[18px] sm:px-7", !showTopSummary && !headerActions && !showCloseButton && "pt-[18px]")}>
                   <ol className="flex min-w-max gap-2 md:min-w-0">{visibleSteps.map((candidate, index) => renderStepButton(candidate, index, "top"))}</ol>
                 </nav>
               </header>
@@ -304,9 +311,9 @@ export function WizardModal({
               </header>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-7 py-[22px]">{children}</div>
+            <div ref={bodyRef} data-wizard-body className="min-h-0 flex-1 overflow-y-auto px-5 py-[22px] sm:px-7">{children}</div>
 
-            <footer className="border-t border-ds-border-footer bg-ds-input px-7 py-4">
+            <footer className="shrink-0 border-t border-ds-border-footer bg-ds-input px-5 py-4 sm:px-7">
               {pendingAction ? (
                 <InlineConfirm
                   message={pendingAction.type === "close" ? "Descartar as alterações não salvas?" : "Trocar de etapa e descartar as alterações não salvas?"}

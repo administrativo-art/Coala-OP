@@ -20,6 +20,26 @@ export type AssetHistoryRow = {
   source: string;
   description: string;
   maintenance?: AssetHistoryMaintenance;
+  lifecycle?: {
+    kind: 'location' | 'custody';
+    fromLabel: string | null;
+    toLabel: string | null;
+    effectiveAt: string | null;
+    recordedAt: string | null;
+    actorLabel: string | null;
+    performedByLabel: string | null;
+    previousDurationDays: number | null;
+  };
+  canCorrect?: boolean;
+  corrections?: { items: AssetHistoryCorrection[]; nextCursor: string | null };
+};
+
+export type AssetHistoryCorrection = {
+  id: string;
+  createdAt: string;
+  correction: string;
+  reason: string;
+  actorLabel: string;
 };
 
 type HistoryPageRow = AssetHistoryRow & { hidden?: boolean };

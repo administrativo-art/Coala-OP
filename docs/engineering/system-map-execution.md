@@ -329,3 +329,15 @@ contrato, persistência em memória, paginação, payload e apresentação; inte
 com Firestore real e validação visual pendentes. Ver [Patrimônio](flows/assets.md).
 
 Na revisão pré-publicação de manutenção, o leitor de vínculos passou a receber a referência de coleção já classificada. O inventário pessoal registra criador, concluidor e responsável usuário da ocorrência por ID e namespace explícitos, com assets.view + assets.viewHistory e workspace exato. Consultas reutilizam paginação e limites do coletor existente, sob demanda; nenhum listener ou job foi adicionado. E2E local permanente cobre o registro e conclusão com peças e descoberta por pessoa.
+
+30/11/2026 — Patrimônio: o filtro Posse e local seleciona somente movimentações
+físicas (`MOVIMENTACAO`) e transferências na fonte canônica de posse. Local usa
+filtro por tipo antes da paginação no Firestore, com índice composto declarado;
+Todos conserva a auditoria. O mesmo recorte atende as exportações. Ver o contrato,
+preflight de custo e cobertura dirigida em [Patrimônio](flows/assets.md).
+
+30/11/2026 — Incremento autorizado da linha do tempo: projeção de percurso e
+autoria, datas efetivas/lançamento distintas, duração comprovada, busca/período
+com cursor vinculado e retificações narrativas imutáveis em API própria. Fonte
+pessoal de ator inventariada; sem alterar posse/local ou documentos originais.
+Homologação real e rollout de índices/regras pendentes. Ver [Patrimônio](flows/assets.md).
