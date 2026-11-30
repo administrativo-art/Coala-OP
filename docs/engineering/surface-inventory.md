@@ -1,6 +1,6 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **598 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **599 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
 Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
@@ -311,6 +311,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/expenses/[expenseId]/reconcile-provision` | POST | [src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/reconcile-provision/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/expenses/[expenseId]/settlement` | GET | [src/app/api/financial/expenses/[expenseId]/settlement/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/settlement/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/expenses/[expenseId]/supplier-pix` | POST | [src/app/api/financial/expenses/[expenseId]/supplier-pix/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/supplier-pix/route.ts) | [payment-requests](flows/payment-requests.md) |
+| `/api/financial/expenses/cli-create` | POST | [src/app/api/financial/expenses/cli-create/route.ts](../../src/app/api/financial/expenses/cli-create/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/expenses/provision-series` | PATCH | [src/app/api/financial/expenses/provision-series/route.ts](../../src/app/api/financial/expenses/provision-series/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/import-sessions/[sessionId]` | PATCH | [src/app/api/financial/import-sessions/[sessionId]/route.ts](../../src/app/api/financial/import-sessions/%5BsessionId%5D/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/inbox` | GET | [src/app/api/financial/inbox/route.ts](../../src/app/api/financial/inbox/route.ts) | [financial-inbox](flows/financial-inbox.md) |

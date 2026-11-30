@@ -15,6 +15,7 @@ import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 
 import type { BankLineReason, BankStatement } from "./core";
 import { RESIDUAL_LABELS } from "./cycle";
+import { restReviewText } from "./rest";
 
 export type TimeBankStatementResponse = StatementResponse;
 type StatementResponse = { policy: { name: string; enabled: boolean } | null; statement: BankStatement | null;
@@ -42,6 +43,8 @@ export const REASON_LABELS: Record<BankLineReason, string> = {
   payroll_settlement: "Saldo lançado na folha",
   credit_expired: "Crédito vencido",
   break_suppressed: "Intervalo intrajornada suprimido (indenizatório)",
+  rest_suppressed: "Descanso de 11 horas entre jornadas não concedido",
+  decision_outdated: "Escolha da hora extra desatualizada: confira o dia de novo",
 };
 const hm = (minutes: number, signed = false) => {
   const sign = minutes < 0 ? "−" : signed && minutes > 0 ? "+" : "";
@@ -200,6 +203,9 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
         confirmLabel="Registrar encerramento" loadingLabel="Registrando…" loading={busy} onConfirm={() => void settle()} onCancel={() => setConfirming(false)} /> : null}
       {detailed && statement.reviewDays.some((item) => item.issues.includes("MISSING_DAY")) ? <StatusPill variant="warn">{statement.reviewDays.filter((item) => item.issues.includes("MISSING_DAY")).length} dia(s) escalado(s) sem batida a tratar pelo DP</StatusPill> : null}
       {detailed && statement.reviewDays.some((item) => item.issues.includes("NIGHT_SHIFT")) ? <StatusPill variant="warn">Faixa noturna exige cálculo da hora reduzida e do adicional na folha</StatusPill> : null}
+      {detailed && employeeUid && canManage && statement.restReviews?.length ? <ul aria-label="Descanso de 11h a conferir" className="space-y-1 text-xs text-ds-caution">
+        {statement.restReviews.map((item) => <li key={item.date}><strong>{dateBR(item.date).slice(0, 5)}</strong> · {restReviewText(item)}</li>)}
+      </ul> : null}
       {statement.reviewDays.length ? <p className="break-words text-xs text-ds-ink-muted">{statement.reviewDays.length} {statement.reviewDays.length === 1 ? "dia exige" : "dias exigem"} revisão do DP{detailed ? "; os lançamentos seguros permanecem no extrato." : "."}</p> : null}
       {open.length ? <p className="text-xs text-ds-ink-muted">O mês em andamento entra no banco depois do fechamento pelo DP.</p> : null}
       {detailed && lines.length ? (
@@ -232,7 +238,7 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
           <div className="flex gap-2 md:col-span-2"><Button size="sm" disabled={busy} onClick={() => void createMovement()}>Registrar</Button>
             <Button size="sm" variant="ds-ghost" onClick={() => setMovementOpen(false)}>Cancelar</Button></div>
         </div>}
-        {statement.movements.filter((item) => item.status === "active" && item.kind !== "overtime_approval").map((movement) => <div key={movement.id} className="rounded-ds-btn border border-ds-border px-2 py-1.5 text-xs">
+        {statement.movements.filter((item) => item.status === "active" && item.kind !== "overtime_approval" && item.kind !== "break_decision").map((movement) => <div key={movement.id} className="rounded-ds-btn border border-ds-border px-2 py-1.5 text-xs">
           <div className="flex items-center justify-between gap-2"><span>{dateBR(movement.date)} · {movement.reason}</span>
             {reversingId !== movement.id ? <Button size="sm" variant="ds-ghost" onClick={() => setReversingId(movement.id)}>Estornar</Button> : null}</div>
           {reversingId === movement.id ? <div className="mt-2 space-y-2"><Textarea placeholder="Motivo do estorno" value={reversalReason} onChange={(event) => setReversalReason(event.target.value)} />

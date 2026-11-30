@@ -619,3 +619,85 @@ test('turno que termina às 22h: só leva a regra noturna com a chave ligada e t
   assert.deepEqual(await marked(), ['2025-05-05']);
 });
 
+test('participação no ponto: fora dela não há falta nova, a antiga não tem efeito e a escala não é mexida', async (t) => {
+  const previous = process.env.DP_TIME_PARTICIPANTS;
+  t.after(() => { if (previous === undefined) delete process.env.DP_TIME_PARTICIPANTS; else process.env.DP_TIME_PARTICIPANTS = previous; });
+  const { registerOverdueAutomaticAbsences, reconcileAutomaticAbsenceForDay, AUTOMATIC_ABSENCES } = await import('../../src/features/dp/time-adjustments/automatic-absence.server.ts');
+  const { readRepPMonthOfPerson } = await import('../../src/features/dp/rep-p/own-month.server.ts');
+  const prefix = `part-${randomUUID().slice(0, 6)}`;
+  const workspaceId = `${prefix}-ws`; const inside = `${prefix}-inside`; const outside = `${prefix}-outside`; const unitId = `${prefix}-unit`;
+  const schedule = dbAdmin.collection('dp_schedules').doc(`${prefix}-schedule`);
+  await Promise.all([
+    ...[inside, outside].map((uid) => dbAdmin.collection('users').doc(uid).set({ isActive: true, unitId, unitIds: [unitId] })),
+    dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Quiosque', timeZone: 'America/Fortaleza' }),
+    schedule.set({ year: 2025, month: 4, unitId, publicationStatus: 'published', publicationVersion: 1, createdAt: new Date('2025-03-20T12:00:00Z') }),
+  ]);
+  const shift = (uid, date) => schedule.collection('shifts').doc(`${uid}-${date}`).set({ scheduleId: schedule.id, userId: uid, unitId, type: 'work', date, startTime: '08:00', endTime: '12:00' });
+  await Promise.all([shift(inside, '2025-04-09'), shift(inside, '2025-04-10'), shift(outside, '2025-04-10')]);
+  // Falta antiga de quem está fora, ainda sem acerto com a escala.
+  const oldRef = hrDbAdmin.collection(AUTOMATIC_ABSENCES).doc(`${prefix}-old`);
+  const old = { id: oldRef.id, workspaceId, employeeUid: outside, workDate: '2025-04-08', status: 'active', scheduleSyncStatus: 'review_required', displacedShifts: [] };
+  await oldRef.set(old);
+  process.env.DP_TIME_PARTICIPANTS = `${inside}@2025-04-10`;
+  const stats = await registerOverdueAutomaticAbsences(workspaceId, { lookbackDays: 5 }, { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, now: () => new Date('2025-04-12T15:00:00Z') });
+  const records = (await hrDbAdmin.collection(AUTOMATIC_ABSENCES).where('workspaceId', '==', workspaceId).get()).docs.map((doc) => `${doc.get('employeeUid') === inside ? 'dentro' : 'fora'}:${doc.get('workDate')}`).sort();
+  assert.deepEqual(records, ['dentro:2025-04-10', 'fora:2025-04-08'], 'só quem participa, e só a partir do início');
+  assert.deepEqual([stats.created, stats.notParticipant], [1, 2]);
+  assert.deepEqual((await oldRef.get()).data(), old, 'o registro antigo fica guardado e intocado');
+  await reconcileAutomaticAbsenceForDay(workspaceId, outside, '2025-04-08', { mainDb: dbAdmin, hrDb: hrDbAdmin });
+  assert.equal((await schedule.collection('shifts').doc(`${outside}-2025-04-10`).get()).exists, true);
+  const visible = (uid) => readRepPMonthOfPerson([uid], '2025-04', { db: dbAdmin, hrDb: hrDbAdmin }, { automaticAbsence: { workspaceId, uid } }).then((month) => month.automaticAbsences);
+  assert.deepEqual(await visible(outside), []);
+  delete process.env.DP_TIME_PARTICIPANTS;
+  assert.deepEqual(await visible(outside), ['2025-04-08'], 'sem a restrição, o registro volta a aparecer');
+});
+
+test('falta automática: o turno sai da escala (inclusive escala antiga sem workspaceId) e o desconto continua no cálculo', async () => {
+  const { registerOverdueAutomaticAbsences, AUTOMATIC_ABSENCES } = await import('../../src/features/dp/time-adjustments/automatic-absence.server.ts');
+  const { computeBankMonth } = await import('../../src/features/dp/time-bank/service.server.ts');
+  const { readRepPMonthOfPerson } = await import('../../src/features/dp/rep-p/own-month.server.ts');
+  const prefix = `removed-${randomUUID().slice(0, 6)}`;
+  const workspaceId = `${prefix}-ws`; const uid = `${prefix}-employee`; const unitId = `${prefix}-unit`; const journeyId = `${prefix}-journey`;
+  const schedule = dbAdmin.collection('dp_schedules').doc(`${prefix}-schedule`);
+  await Promise.all([
+    dbAdmin.collection('users').doc(uid).set({ isActive: true, unitId, unitIds: [unitId] }),
+    dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Quiosque', timeZone: 'America/Fortaleza' }),
+    dbAdmin.collection('dp_journeys').doc(journeyId).set({ lineageId: journeyId, version: 1, status: 'published', validFrom: '2025-02-01', cycleLengthDays: 7,
+      days: [1, 2, 3, 4, 5, 6, 7].map((dayIndex) => ({ dayIndex, plannedMinutes: 240 })), toleranceMinutes: 0 }),
+    dbAdmin.collection('dp_overtimePolicies').doc(`${prefix}-policy`).set({ lineageId: `${prefix}-policy`, version: 1, status: 'published', name: 'Faltas',
+      applicability: { scope: { kind: 'company' }, collaboratorIds: [uid] }, validFrom: '2025-01-01', externalCoverageRule: 'origin',
+      categories: [{ id: 'he', name: 'HE', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: false }], timeBank: { enabled: true, allowNegativeBalance: true, expiredBalanceDestination: 'review' } }),
+    schedule.set({ year: 2025, month: 2, unitId, publicationStatus: 'published', publicationVersion: 1, shiftCount: 1, createdAt: new Date('2025-01-20T12:00:00Z') }),
+  ]);
+  const shiftRef = schedule.collection('shifts').doc(`${prefix}-shift`);
+  await shiftRef.set({ scheduleId: schedule.id, userId: uid, unitId, type: 'work', date: '2025-02-10', startTime: '08:00', endTime: '12:00',
+    journeyResolution: { journeyId, lineageId: journeyId, version: 1 } });
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, now: () => new Date('2025-03-10T12:00:00Z') };
+  const day = async () => (await computeBankMonth(deps, workspaceId, '2025-02', null, uid)).days.filter((item) => item.date === '2025-02-10')
+    .map((item) => [item.kind, item.unjustifiedAbsence, item.lines.map((line) => `${line.nature}:${line.minutes}`)]);
+  await registerOverdueAutomaticAbsences(workspaceId, { lookbackDays: 3 }, { ...deps, now: () => new Date('2025-02-12T15:00:00Z') });
+  const record = (await hrDbAdmin.collection(AUTOMATIC_ABSENCES).where('workspaceId', '==', workspaceId).get()).docs[0];
+  assert.equal(record.get('scheduleSyncStatus'), 'removed');
+  assert.equal((await shiftRef.get()).exists, false, 'a escala publicada deixa de ter o turno');
+  const discounted = [['workday', true, ['payroll_discount:240']]];
+  assert.deepEqual(await day(), discounted);
+  const shiftsOf = async (options) => (await readRepPMonthOfPerson([uid], '2025-02', { db: dbAdmin, hrDb: hrDbAdmin }, options)).shifts.map((item) => `${item.date} ${item.startTime}-${item.endTime} ${item.referenceMinutes}`);
+  assert.deepEqual(await shiftsOf({ contractShifts: { workspaceId, uid } }), ['2025-02-10 08:00-12:00 240'], 'espelho e AEJ usam o turno contratado');
+  assert.deepEqual(await shiftsOf({}), [], 'telas do dia e alertas não mudam');
+  // Turno igual ainda na escala (restauração pela metade) não é contado duas vezes.
+  await shiftRef.set(record.get('displacedShifts')[0].shift);
+  assert.deepEqual(await shiftsOf({ contractShifts: { workspaceId, uid } }), ['2025-02-10 08:00-12:00 240']);
+  assert.deepEqual(await day(), discounted);
+  // A escala que mudou depois da falta prevalece: outro horário não vira dois, e folga não recebe desconto.
+  await shiftRef.delete();
+  const changed = schedule.collection('shifts').doc(`${prefix}-changed`);
+  await changed.set({ ...record.get('displacedShifts')[0].shift, startTime: '14:00', endTime: '18:00' });
+  assert.deepEqual(await shiftsOf({ contractShifts: { workspaceId, uid } }), ['2025-02-10 14:00-18:00 240']);
+  await changed.set({ scheduleId: schedule.id, userId: uid, unitId, date: '2025-02-10', type: 'day_off', startTime: '00:00', endTime: '00:00' });
+  assert.deepEqual(await day(), [['rest_day', false, []]], 'dia que virou folga não recebe desconto');
+  await changed.delete();
+  await shiftRef.set(record.get('displacedShifts')[0].shift);
+  await record.ref.update({ scheduleSyncStatus: 'restored' });
+  await shiftRef.delete();
+  assert.deepEqual(await shiftsOf({ contractShifts: { workspaceId, uid } }), [], 'restaurado: vale só o que está na escala');
+});

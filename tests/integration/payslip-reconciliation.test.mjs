@@ -109,7 +109,7 @@ test('retorno versionado bloqueia assinatura divergente e libera somente documen
   const send = {action:'send',...query,expectedVersion:1};
   await assert.rejects(sendClosingPackage(context,send,packageDeps));
   assert.deepEqual(effects,{sign:0,save:0,create:0});
-  const corrected = {...input,lines:[{kind:'overtime',unit:'minutes',quantity:60,ratePercent:50}],expectedVersion:1,requestId:randomUUID()};
+  const corrected = {...input,lines:[{kind:'overtime',unit:'minutes',quantity:90,ratePercent:50}],expectedVersion:1,requestId:randomUUID()};
   const match = await submitPayslipReconciliation(context,corrected,reconciliationDeps);
   assert.equal(match.comparison.status,'match');
   assert.equal((await readPayslipReconciliation(context,query,reconciliationDeps)).current.id,match.id);

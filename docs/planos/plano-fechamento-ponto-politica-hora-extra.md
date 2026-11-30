@@ -241,3 +241,37 @@ A correção também mudaria a impressão dos alertas do dia seguinte (liberaç�
 Entregue sem gravação nova: fila dos dias no topo, evidências à esquerda (resumo, linha do dia, intervalo quando há ocorrência, batidas e destino pela política) e decisão à direita com as ações que já existiam (devolver o dia, decidir ajuste e ausência). “Trava o fechamento” só aparece com pedido aberto ou alerta devolvido pelo servidor, e some depois de uma decisão até a releitura.
 
 Ficam para a parte que grava, ainda não programada: escolha da hora extra por dia (depende da decisão da seção 6, faixa livre ou restrita ao tipo do dia), liberação do dia dentro do modal, aviso conferido e “não descontar” falta (seção 6). A linha do dia não é desenhada em turno que atravessa a meia-noite nem em jornada em trechos. Após a revisão de ponto: o quadro do intervalo só aparece quando o alerta vem da conta “previsto × feito” (fora de intrajornada, cobertura, pausa mínima, trechos e turno da noite), e o rótulo da fila segue a situação calculada com a resposta do servidor. Preexistente, sem alteração: ausência em “ajustes pedidos” não entra no dia (`day-model.ts`), então não vira pedido na tela.
+
+### 8.5 Fase 2, parte que grava: hora extra por dia (28/11/2026)
+
+Decisão de 27/11: **opção B** (resolve a pendência “faixa livre ou restrita” da seção 6). Pedido do programador em 28/11: implantar e ligar (substitui “nasce desligada” só nesta parte). Regras, contrato e chave em `docs/engineering/flows/dp-time-recording.md`, seção “Escolha da hora extra por dia”. Pendente: valor no banco da hora de domingo/feriado sem faixa de banco; etapa 2 (confirmação por pessoa), “aviso conferido”, liberação dentro do modal e “não descontar”.
+
+### 8.6 Fase 3: etapa 2 (28/11/2026)
+
+Autorizada em 28/11 (“pode finalizar as outras fases”). Revisão entregue no ar; “Confirmar banco e extras” foi preparado desligado e, no mesmo dia, ligado a pedido do programador (“pode ligar”), sem bloqueio de fechamento. Detalhes em `docs/engineering/flows/dp-time-recording.md`, seção “Etapa 2”. Ordem seguinte: fase 5 sobre o fechamento atual; fase 4 depende das decisões do programador sobre trava por organização, AEJ, quem muda de organização, pessoas sem unidade financeira, publicação de escala, confirmação ao fechar e reabertura por organização.
+
+### 8.7 Fase 5, parte de tela (28/11/2026)
+
+Entregue o agrupamento por etapa sobre o fechamento atual. O restante da tela I2 depende de mudança no servidor (liberação ao contador no fechamento) e da fase 4. O programador indicou que o fechamento por organização deve valer já para o fechamento de novembro (a confirmar o prazo).
+
+### 8.8 Entrega ao contador, interjornada, banco e hora noturna (29 e 30/11/2026)
+
+Decisões do programador. Onde divergirem das seções anteriores, valem estas.
+
+**29/11 — entrega ao contador (publicada):** uma linha por item, com a natureza de rubrica do eSocial, sem código interno por empresa; hora extra e intervalos com o adicional **já incluído** na quantidade (1h a 50% = 1h30), com a explicação em campo separado; intrajornada e interjornada (ambas 1006) sempre em linhas separadas.
+
+**29 e 30/11 — interjornada:** o tempo que faltar para 11h é pago com 50% na folha, nunca no banco. Chave própria com data de início. Substitui, só para este item, a ideia de configurá-lo na política (seção 3.5). Contrato em `docs/engineering/flows/dp-time-recording.md`.
+
+**30/11 — banco de horas (a implementar em seguida):** como regra geral, a compensação é de 1 por 1 (CLT art. 59, § 2º, que pressupõe acordo ou convenção); proporção diferente ou restrição só quando o instrumento coletivo aplicável previr. O adicional vale quando a hora vira pagamento: hora do banco paga na folha leva o percentual da faixa de origem, sem aplicar o fator do crédito de novo; sem faixa de origem, vai para conferência. Saldo negativo é descontado 1 por 1. O texto do campo de fator passa a indicar 1 como regra geral. O percentual de cada faixa e sua vigência são configurados pelo programador na política. Domingo e feriado continuam sem ir ao banco se a política não declarar.
+
+**30/11 — hora noturna reduzida (a implementar depois do banco, desligada, com data de início):** conversão exata de 60 ÷ 52,5 sobre os minutos entre 22h e 5h, uma vez por dia, antes de comparar com a jornada; vale para banco e folha. Espelho, AEJ, batidas e o descanso de 11h continuam em tempo real. Na hora extra noturna, a linha 1003 leva o tempo convertido × (1 + percentual) e a linha 1205 leva, sobre esses minutos de extra, a mesma quantidade (para o adicional noturno incidir uma única vez, inclusive sobre o adicional da extra); nas horas noturnas sem extra, a 1205 leva só o tempo convertido. A 1205 informa que os 20% não estão incluídos. Ligar a regra e publicar o APK do Coala Go exigem nova autorização.
+
+**30/11 — interjornada ligada:** o programador mandou ligar para o fechamento de novembro; início em 01/11/2026. Foi informado de que o Coala Go mostra a parcela como “A conferir pelo DP” até um novo APK e de que dia duvidoso não tem ação no sistema.
+
+**Pontos abertos do interjornada** (revisão de ponto de 30/11, sem conclusão; o de vínculos precisa ser decidido antes de incluir toda a equipe na participação): natureza e incidências da parcela; percentual coletivo maior que 50%; vínculos que não devem receber (a regra não filtra vínculo); como tratar os dias duvidosos, hoje sem ação no sistema (no mínimo, registro da apuração manual); descanso semanal de 35h, fora do escopo; Coala Go mostrando a linha corretamente.
+
+**30/11 — decisão do DP sobre intervalo e descanso:** o programador pediu para resolver as pendências nas próximas entregas e autorizou ligar tudo e concluir as etapas. O DP decide, com o mês fechado, pagar (informando o tempo) ou não pagar, sempre com motivo; vale para intrajornada e interjornada. Substitui, para estes dois itens, o “sem ação no sistema” dos pontos abertos acima. Ordem aprovada: esta ação, banco de horas, hora noturna com Coala Go (publicação do APK autorizada), pacote 5 e pacote 6.
+
+**Pontos abertos da decisão do DP** (revisão de ponto de 30/11, sem conclusão): em que casos zerar ou reduzir parcela calculada ou apontada e que prova guardar (hoje, só o motivo em texto; o contador não vê o que foi zerado); percentual coletivo maior quando não há linha calculada; pacote de assinatura já enviado; escopo de unidade mais amplo que o da hora extra por dia. Dívida anterior vista na revisão: o lançamento manual no banco não impede quem fecha de lançar no próprio banco.
+
+**30/11 — motivo da decisão:** informação interna do DP; não vai ao colaborador, ao espelho nem ao contador. Ressalvas da segunda conferência, em aberto: acesso do titular ao texto por pedido de dados ou disputa não está definido (o texto não é inacessível em toda hipótese); dia apontado sem dia na apuração aceita decisão, mas a liberação continua exigindo a apuração com todos os dias; linha calculada de intervalo acima de 2h (não encontrada) não poderia ser restaurada por nova decisão.

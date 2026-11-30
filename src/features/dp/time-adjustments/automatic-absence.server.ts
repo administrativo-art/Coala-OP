@@ -23,6 +23,8 @@ import { resolveOperationalResponsibility, responsibilityScopeKey } from '@/feat
 
 import { ADJUSTMENTS, CLOSURES, closureKey } from './service.server';
 import { adjustmentRestoresAutomaticAbsence, automaticAbsenceDayDeadline } from './automatic-absence-core';
+import { participatesOn } from '../time-config/participation';
+import { timeParticipation } from '../time-config/rollout.server';
 
 export const AUTOMATIC_ABSENCES = 'ptrp_automaticAbsences';
 const AUTOMATIC_ABSENCE_AUDIT = 'ptrp_automaticAbsenceAudit';
@@ -98,7 +100,9 @@ async function reconcilePublishedShifts(record: AutomaticAbsenceRecord, deps: De
     const scheduleRef = deps.mainDb.collection('dp_schedules').doc(item.scheduleId);
     await deps.mainDb.runTransaction(async (tx) => {
       const schedule = await tx.get(scheduleRef);
-      if (!schedule.exists || schedule.get('workspaceId') !== record.workspaceId) conflict();
+      // Escalas antigas não têm `workspaceId` (instalação de um só ambiente), como nos demais leitores de escala.
+      // O turno retirado continua no banco, no espelho e no AEJ pela cópia guardada na falta.
+      if (!schedule.exists || schedule.get('workspaceId') && schedule.get('workspaceId') !== record.workspaceId) conflict();
       if ((schedule.get('activeRevisionId') ?? null) !== item.revisionId) {
         if (!shouldRestore && shifts.some((candidate) => candidate.scheduleId === item.scheduleId
           && candidate.revisionId === (schedule.get('activeRevisionId') ?? null))) return;
@@ -212,6 +216,8 @@ export async function markAutomaticAbsenceSyncFailure(record: AutomaticAbsenceRe
 export async function reconcileAutomaticAbsenceForDay(workspaceId: string, uid: string, date: string,
   injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
+  // Fora da participação, a falta antiga não tem efeito e a escala não é mexida por ela.
+  if (!participatesOn(timeParticipation(), uid, date)) return;
   const record = await deps.hrDb.collection('ptrp_automaticAbsences').doc(automaticAbsenceId(workspaceId, uid, date)).get();
   if (record.exists) {
     try { await reconcilePublishedShifts(record.data() as AutomaticAbsenceRecord, deps); }
@@ -307,13 +313,15 @@ export async function registerOverdueAutomaticAbsences(workspaceId: string, opti
       .filter((shift) => typeof shift.date === 'string' && shift.date >= start && shift.date <= end),
   })))).flatMap(({ schedule, rows }) => rows.map((shift) => ({ schedule, shift })));
   if (shifts.length > SHIFT_LIMIT) throw new Error('AUTOMATIC_ABSENCE_SHIFT_SCAN_TRUNCATED');
-  const stats = { checked: 0, created: 0, notDue: 0, withMarking: 0, withRequest: 0, closed: 0, invalid: 0 };
+  const stats = { checked: 0, created: 0, notDue: 0, withMarking: 0, withRequest: 0, closed: 0, invalid: 0, notParticipant: 0 };
+  const participation = timeParticipation();
   const processed = new Set<string>();
   for (const { shift, schedule } of shifts) {
     stats.checked += 1;
     if (!officialPublishedShift(shift, schedule)) { stats.invalid += 1; continue; }
     const uid = String(shift.userId);
     const date = String(shift.date);
+    if (!participatesOn(participation, uid, date)) { stats.notParticipant += 1; continue; }
     const unitId = String(shift.unitId ?? schedule.get('unitId') ?? '');
     const [user, unit] = await Promise.all([
       deps.mainDb.collection('users').doc(uid).get(),
@@ -393,7 +401,8 @@ export async function registerOverdueAutomaticAbsences(workspaceId: string, opti
   const pending = await deps.hrDb.collection('ptrp_automaticAbsences').where('workspaceId', '==', workspaceId)
     .where('scheduleSyncStatus', 'in', ['pending_removal', 'pending_restoration', 'review_required']).limit(1001).get();
   if (pending.size > 1000) throw new Error('AUTOMATIC_ABSENCE_RECONCILIATION_SCAN_TRUNCATED');
-  for (const record of pending.docs) if (!processed.has(record.id)) {
+  for (const record of pending.docs) if (!processed.has(record.id)
+    && participatesOn(participation, String(record.get('employeeUid')), String(record.get('workDate')))) {
     try { await reconcilePublishedShifts(record.data() as AutomaticAbsenceRecord, deps); }
     catch (error) { await markAutomaticAbsenceSyncFailure(record.data() as AutomaticAbsenceRecord, error, deps); }
   }

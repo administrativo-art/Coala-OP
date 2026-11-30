@@ -25,6 +25,30 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   const people = [person('closure-ana-e2e', 'Ana Fechamento E2E'), person('closure-bia-e2e', 'Bia Fechamento E2E', [automatic])];
   const counts = { adjustments: 0, absences: 0, shiftSwaps: 0 };
   const alertCalls: string[] = [];
+  const overtimeSaved: Array<Record<string, unknown>> = [];
+  const released: Array<Record<string, unknown>> = [];
+  const marked: Array<Record<string, unknown>> = [];
+  const breakDecisions: Array<Record<string, unknown>> = [];
+  const marksView = (uid: string) => {
+    const stamp = { by: E2E_USER.uid, at: `${date(8)}T12:00:00.000Z` };
+    const mine = marked.filter((item) => item.employeeUid === uid);
+    const abono = [...mine].reverse().find((item) => item.action === 'markAbono');
+    return { competence: openMonth, closed: false, revision: mine.length, canMark: true, canAbonar: true,
+      monthChecked: mine.some((item) => item.action === 'markMonth') ? stamp : null, warnings: {},
+      abonos: abono?.checked ? { [String(abono.date)]: { ...stamp, reason: abono.reason } } : {} };
+  };
+  const overtimeOption = { destination: 'payroll', categoryId: 'he1', name: 'HE1', ratePercent: 50 };
+  // Respostas simuladas do servidor: o cálculo e as recusas são cobertos no teste de integração do fechamento.
+  const overtimeView = (uid: string) => ({ enabled: true, competence: openMonth, closed: false, closureVersion: 0, canDecide: true, revision: overtimeSaved.length,
+    days: uid !== 'closure-bia-e2e' ? [] : [{ date: date(5), sourceMinutes: 27, suggestion: overtimeOption, blockedReason: null, outdated: null,
+      options: [overtimeOption, { ...overtimeOption, destination: 'time_bank', factor: 1 }],
+      decision: overtimeSaved.length ? { date: date(5), sourceMinutes: 27, policy: { id: 'p', version: 1 }, parts: overtimeSaved[0].parts, reason: overtimeSaved[0].reason,
+        decidedBy: E2E_USER.uid, decidedAt: `${date(8)}T12:00:00.000Z` } : null }],
+    review: { fingerprint: 'a'.repeat(64), confirmation: null, confirmEnabled: false, toApprove: 0, confirmBlockers: [],
+      policies: [{ id: 'p', version: 1, name: 'Política E2E', validFrom: `${openMonth}-01`, timeBank: { enabled: true }, dailyLimitMinutes: null, weeklyLimitMinutes: null,
+        categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true }] }],
+      lines: [{ date: date(5), line: overtimeSaved.length ? { nature: 'payroll_overtime', minutes: 27, reason: 'worked_more', categoryId: 'he1', ratePercent: 50, decided: true }
+        : { nature: 'review', minutes: 27, reason: 'pending_approval', categoryId: 'he1', ratePercent: 50 } }] } });
 
   // A lista de meses volta sempre para o ano atual; o mês do ensaio pode estar no ano anterior.
   const openCard = async (competence: string) => {
@@ -43,6 +67,20 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     const competence = url.searchParams.get('competence') ?? '';
     if (url.pathname.endsWith('/closures')) {
+      if (route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'decideOvertime') {
+        overtimeSaved.push(route.request().postDataJSON());
+        return json({ revision: 1, decision: null });
+      }
+      if (route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'justifyAlert') {
+        released.push(route.request().postDataJSON());
+        return json({ by: E2E_USER.uid, at: `${date(8)}T12:00:00.000Z`, reason: 'ok' });
+      }
+      if (route.request().method() === 'POST' && String(route.request().postDataJSON()?.action).startsWith('mark')) {
+        marked.push(route.request().postDataJSON());
+        return json({ revision: marked.length });
+      }
+      if (url.searchParams.get('marksOf')) return json(marksView(url.searchParams.get('marksOf')!));
+      if (url.searchParams.get('overtimeOf')) return json(overtimeView(url.searchParams.get('overtimeOf')!));
       if (url.searchParams.get('alerts')) {
         alertCalls.push(competence);
         return json({ expectedVersion: 0, pendingOutsideScope: 0, alerts: [{ employeeUid: 'closure-bia-e2e', date: date(7), incidents: ['odd'], fingerprint: 'f', unitIds: [], canJustify: true, decision: null }] });
@@ -61,7 +99,18 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
           : [5, 6, 7].flatMap((day) => [marking(day, '10:00', day * 10 + 1), marking(day, '13:00', day * 10 + 2), marking(day, '13:15', day * 10 + 3), marking(day, '16:15', day * 10 + 4)]) },
         absences: [], adjustments: [], treatments: [], unitNames: { 'unit-e2e': 'Unidade E2E' } });
     }
-    if (url.pathname.endsWith('/closing-progress')) return json({ counts: { total: 2, closed: 0, pending: 2, overdue: 0 }, people: [], overdue: [], finalization: null });
+    if (url.pathname.endsWith('/closing-progress')) return json({ closure: { status: 'closed', version: 1 }, counts: { total: 2, closed: 1, pending: 1, overdue: 0 }, overdue: [], finalization: null,
+      people: [{ uid: 'closure-ana-e2e', name: 'Ana Fechamento E2E', status: 'closed', packageStatus: 'signed', phase: 'signed', sentAt: null, closedAt: null, overdue: false },
+        { uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', status: 'pending', packageStatus: 'not_sent', phase: 'awaiting_payslip', released: false, sentAt: null, closedAt: null, overdue: false }] });
+    if (url.pathname.endsWith('/closing-packages')) return json({ closure: { status: 'closed', version: 1 }, payslip: null, email: true, reconciliation: { status: 'missing' }, package: null });
+    if (url.pathname.endsWith('/time-bank') && route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'decide_break') {
+      breakDecisions.push(route.request().postDataJSON());
+      return json({ movement: {} });
+    }
+    if (url.pathname.endsWith('/time-bank') && url.searchParams.get('breaksOf')) return json({ competence: closedMonth, closureVersion: 1, canDecide: true,
+      items: url.searchParams.get('employeeUid') !== 'closure-bia-e2e' ? [] : [{ date: `${closedMonth}-05`, restKind: 'intrajornada', required: true, systemMinutes: null,
+        restReview: null, breakInfo: { plannedMinutes: 60, pauses: [20] },
+        decision: breakDecisions.length ? { minutes: breakDecisions[0].minutes, reason: breakDecisions[0].reason, at: `${closedMonth}-28T12:00:00.000Z` } : null }] });
     if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: null, closures: {}, previewCompetences: [] });
     if (url.pathname.endsWith('/day-corrections')) return json({ items: [] });
     // O botão de ponto do topo consulta as opções em qualquer página.
@@ -101,6 +150,20 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(dialog.getByRole('navigation', { name: 'Dias a tratar' }).getByRole('button')).toHaveCount(1);
   await expect(dialog.getByRole('img', { name: 'Batidas às 09:57, 13:02, 13:18' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Devolver dia ao colaborador' })).toBeVisible();
+  // Liberar fica recolhido, exige motivo e justificativa, e envia a impressão e a versão que o servidor devolveu.
+  const releaseCard = dialog.getByRole('region', { name: 'Liberar o dia' });
+  await releaseCard.getByRole('button', { name: 'Liberar o dia sem correção' }).click();
+  await releaseCard.getByRole('button', { name: 'Liberar este dia' }).click();
+  await expect(releaseCard.getByRole('alert')).toContainText('motivo');
+  await releaseCard.getByRole('combobox', { name: 'Motivo da liberação' }).click();
+  await page.getByRole('option', { name: 'Conferido com a liderança' }).click();
+  await releaseCard.getByRole('textbox', { name: 'Justificativa do RH' }).fill('Conferido com a responsável da unidade.');
+  await page.screenshot({ path: testInfo.outputPath('liberar-o-dia.png') });
+  await releaseCard.getByRole('button', { name: 'Liberar este dia' }).click();
+  await expect(releaseCard.getByText('Alerta liberado')).toBeVisible();
+  expect(released).toHaveLength(1);
+  expect(released[0]).toMatchObject({ competence: openMonth, expectedVersion: 0, employeeUid: 'closure-bia-e2e', fingerprint: 'f',
+    reason: 'Conferido com a liderança. Conferido com a responsável da unidade.' });
   await page.screenshot({ path: testInfo.outputPath('modal-do-dia.png') });
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
 
@@ -111,8 +174,52 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
   expect(alertCalls.length).toBe(before);
 
+  // Falta automática: abonar exige motivo, envia a revisão lida e a linha passa a "Falta abonada".
+  await page.getByRole('button', { name: new RegExp(`^Ver falta 06/${openMonth.slice(5, 7)}`) }).click();
+  const absenceDialog = page.getByRole('dialog');
+  await absenceDialog.getByRole('button', { name: 'Não descontar (abonar)' }).click();
+  await expect(absenceDialog.getByRole('button', { name: 'Abonar este dia' })).toBeDisabled();
+  await absenceDialog.getByRole('textbox', { name: 'Motivo do abono' }).fill('Falha do equipamento comprovada.');
+  await absenceDialog.getByRole('button', { name: 'Abonar este dia' }).click();
+  await expect(absenceDialog.getByText(/Falta abonada em .* não desconta/)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('falta-abonada.png') });
+  await absenceDialog.getByRole('button', { name: 'Fechar' }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Falta abonada' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Marcar mês como conferido' }).click();
+  await expect(page.getByText(/^Mês conferido em /)).toBeVisible();
+  expect(marked).toHaveLength(2);
+  expect(marked[0]).toMatchObject({ action: 'markAbono', employeeUid: 'closure-bia-e2e', date: date(6), checked: true, expectedRevision: 0, reason: 'Falha do equipamento comprovada.' });
+  expect(marked[1]).toMatchObject({ action: 'markMonth', competence: openMonth, checked: true, expectedRevision: 1 });
+
+  // Hora extra do dia: a escolha é enviada com o tempo e a revisão lidos, sem reler os alertas da equipe.
+  const overtimeList = page.getByRole('region', { name: 'Hora extra por dia' });
+  await expect(overtimeList.getByText('A definir')).toBeVisible();
+  await overtimeList.getByRole('button', { name: /^Ver hora extra de 05/ }).click();
+  const card = page.getByRole('dialog').getByRole('region', { name: 'Hora extra do dia' });
+  await card.getByRole('button', { name: 'Conferir dia e definir a extra' }).click();
+  await expect(card.getByRole('alert')).toContainText('motivo');
+  await card.getByRole('combobox', { name: 'Motivo da conferência' }).click();
+  await page.getByRole('option', { name: 'Cobertura de colega' }).click();
+  await page.screenshot({ path: testInfo.outputPath('hora-extra-do-dia.png') });
+  await card.getByRole('button', { name: 'Conferir dia e definir a extra' }).click();
+  await expect(card.getByText('Definida', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Mudar escolha' })).toBeVisible();
+  expect(overtimeSaved).toHaveLength(1);
+  expect(overtimeSaved[0]).toMatchObject({ employeeUid: 'closure-bia-e2e', date: date(5), sourceMinutes: 27, expectedRevision: 0,
+    reason: 'Cobertura de colega', parts: [{ destination: 'payroll', categoryId: 'he1', minutes: 27 }] });
+  await page.screenshot({ path: testInfo.outputPath('hora-extra-definida.png') });
+  await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
+  await expect(overtimeList.getByText('Definida', { exact: true })).toBeVisible();
+
   await page.getByRole('button', { name: 'Anterior' }).click();
   await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toBeVisible();
+  // Etapa 2 (abre para quem não tem pendência): revisão do mês; a confirmação está desligada e não aparece.
+  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Banco de horas e extras/ }).click();
+  await expect(page.getByRole('region', { name: 'Divisão das horas do mês' }).getByRole('row').filter({ hasText: 'HE1 · 50%' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Lançamentos do mês' }).getByText('Folha · 50%')).toBeVisible();
+  await expect(page.getByText(/Política de hora extra aplicada · Política E2E/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirmar banco e extras' })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('etapa2-revisao.png'), fullPage: true });
   await page.getByRole('button', { name: 'Visão da organização' }).click();
   await expect(page.getByRole('button', { name: 'Conferir e fechar competência' })).toBeVisible();
   await expect(page.getByText('1 dia com alerta que trava nesta organização')).toBeVisible();
@@ -126,5 +233,60 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByText('Fechada · versão 1').first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Consultar justificativas do fechamento' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Fechamento E2E/ })).toHaveCount(0);
+  // Mês fechado: a lateral agrupa as pessoas pela etapa de cada uma.
+  const sidebar = page.locator('aside').filter({ hasText: 'Concluídas' });
+  await expect(sidebar.getByText('Liberar ao contador')).toBeVisible();
+  await expect(sidebar.getByRole('button', { name: /Bia Fechamento E2E.*Aguardando contracheque/ })).toBeVisible();
+  await expect(sidebar.getByText('1 de 2 assinadas')).toBeVisible();
+  await sidebar.getByRole('button', { name: /Bia Fechamento E2E/ }).click();
+  await expect(page.getByText('Etapa 4 de 7 · Aguardando contracheque')).toBeVisible();
+  // Intervalo apontado no fechamento: o DP decide na etapa 2, com o tempo sugerido pelas pausas e motivo obrigatório.
+  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Banco de horas e extras/ }).click();
+  const breaks = page.getByRole('region', { name: 'Intervalo e descanso' });
+  await expect(breaks.getByText('Falta decidir (trava a liberação ao contador)')).toBeVisible();
+  await breaks.getByRole('button', { name: /^Decidir Intervalo de descanso e refeição de 05/ }).click();
+  await expect(breaks.getByRole('textbox', { name: /^Tempo a pagar/ })).toHaveValue('0:40');
+  await breaks.getByRole('button', { name: 'Pagar este tempo' }).click();
+  await expect(breaks.getByRole('alert')).toContainText('motivo');
+  expect(breakDecisions).toHaveLength(0);
+  await breaks.getByRole('textbox', { name: /^Motivo de/ }).fill('Intervalo conferido com a pessoa.');
+  await breaks.screenshot({ path: testInfo.outputPath('decidir-intervalo.png') });
+  await breaks.getByRole('button', { name: 'Pagar este tempo' }).click();
+  await expect(breaks.getByText('Decidido: pagar 0h40')).toBeVisible();
+  await breaks.screenshot({ path: testInfo.outputPath('intervalo-decidido.png') });
+  expect(breakDecisions[0]).toMatchObject({ employeeUid: 'closure-bia-e2e', date: `${closedMonth}-05`, restKind: 'intrajornada', minutes: 40, expectedVersion: 1,
+    reason: 'Intervalo conferido com a pessoa.' });
+  // Liberar ao contador usa os acessos de Prestadores e a prévia de sempre, com a pessoa já escolhida.
+  await page.route('**/api/dp/service-providers**', (route) => {
+    const body = new URL(route.request().url()).pathname.endsWith('/closures')
+      ? { competence: closedMonth, closureVersion: 1, people: [{ uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', releaseId: null }] }
+      : { offices: [{ id: 'o', name: 'Escritório E2E', active: true }], members: [{ id: 'm', name: 'Contadora E2E', active: true, status: 'active', profile: 'accounting', accountType: 'service_provider' }], employers: [{ id: 'u', name: 'Empresa E2E' }],
+        grants: [{ id: 'g', memberId: 'm', officeId: 'o', employerUnitId: 'u', competence: closedMonth, revokedAt: null, expiresAt: '2099-01-01T00:00:00.000Z' }] };
+    if (route.request().postData()?.includes('"preview"')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(releasePreview) });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  const rubric = { natureName: 'Horas extraordinárias', dates: [`${closedMonth}-05`] };
+  const releasePreview = { sourceHash: 'a'.repeat(64), employmentProofHash: 'b'.repeat(64), content: { schemaVersion: 2, competence: closedMonth, closureVersion: 1,
+    employee: { uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E' }, employer: { unitId: 'u', name: 'Empresa E2E', cnpj: '12345678000195' }, mirror: { days: [] }, documents: [],
+    payroll: { rubrics: [{ ...rubric, item: 'overtime', label: 'Hora extra', nature: '1003', minutes: 60, ratePercent: 50, additional: 'included', launchMinutes: 90, explanation: 'O adicional já está incluído na quantidade.' }],
+      overtime: [], absenceEffects: [], unjustifiedAbsenceDates: [], scheduledDays: 1, workedDays: 1, creditMinutes: 0, debitMinutes: 0, monthBalanceMinutes: 0,
+      discountMinutes: 0, nightMinutes: 0, expiredCreditMinutes: 0, bankPayrollMinutes: 0, payrollOvertimeMinutes: 60 } } };
+  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Fechamento da folha/ }).click();
+  const accountant = page.getByRole('region', { name: 'Liberar ao contador' });
+  await accountant.getByRole('button', { name: 'Liberar ao contador' }).click();
+  await expect(accountant.getByRole('combobox', { name: 'Acesso do contador' })).toHaveValue('g');
+  await accountant.getByRole('button', { name: 'Preparar a liberação por este acesso' }).click();
+  await expect(accountant.getByRole('button', { name: 'Conferir informações para liberação' })).toBeEnabled();
+  await expect(accountant.getByRole('combobox', { name: 'Colaborador' })).toHaveCount(0);
+  await accountant.scrollIntoViewIfNeeded();
+  // A prévia mostra o que o contador vai lançar: natureza do eSocial e quantidade já com o adicional.
+  await accountant.getByRole('button', { name: 'Conferir informações para liberação' }).click();
+  const entries = accountant.getByRole('region', { name: 'Lançamentos para a folha' });
+  await expect(entries.getByText('1003 · Horas extraordinárias')).toBeVisible();
+  await expect(entries.getByText('1h30', { exact: true })).toBeVisible();
+  await expect(entries.getByText('50% · já incluído')).toBeVisible();
+  await entries.screenshot({ path: testInfo.outputPath('lancamentos-para-a-folha.png') });
+  await page.screenshot({ path: testInfo.outputPath('liberar-ao-contador.png') });
+  await page.screenshot({ path: testInfo.outputPath('mes-fechado-por-etapa.png'), fullPage: true });
   expect(alertCalls).not.toContain(closedMonth);
 });

@@ -517,7 +517,7 @@ test('folha distingue lote parcial, falha persistida, repetição individual e m
     assert.equal((await retry(ids[0])).generatedAt, first.generatedAt);
     await team.doc(ids[0]).update({ breakReviewDates: ['2025-02-12'] });
     assert.equal((await read()).ready, false);
-    assert.match((await read()).people[0].reason, /intervalo.*2025-02-12/);
+    assert.match((await read()).people[0].reason, /intervalo de 12\/02/);
     await team.doc(ids[0]).update({ breakReviewDates: [] });
     const monthRef = ref.collection('versions').doc('1').collection('timeBank').doc(ids[0]);
     const day = { date: '2025-02-01', kind: 'workday', issues: [], workedMinutes: 60, nightMinutes: 0, absences: [],
@@ -672,4 +672,290 @@ test('inactive rules preserve regular and extended coverage break treatment thro
   assert.equal(readiness.people.find(person => person.uid === people[1].uid)?.status, 'review');
   assert.equal(readiness.people.find(person => person.uid === people[2].uid)?.status, 'review');
   assert.deepEqual(await Promise.all(receiptRefs.map(async ref => (await ref.get()).data())), originals, 'closure and payroll keep all recorded punches intact');
+});
+
+test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desatualiza quando o dia muda', async (t) => {
+  const previous = process.env.DP_TIME_OVERTIME_DECISION_ENABLED;
+  t.after(() => { if (previous === undefined) delete process.env.DP_TIME_OVERTIME_DECISION_ENABLED; else process.env.DP_TIME_OVERTIME_DECISION_ENABLED = previous; });
+  process.env.DP_TIME_OVERTIME_DECISION_ENABLED = 'true';
+  const { actOnOvertimeDecision, readOvertimeMonth } = await import('../../src/features/dp/time-bank/overtime-decision.server.ts');
+  const { computeBankMonth } = await import('../../src/features/dp/time-bank/service.server.ts');
+  const prefix = `overtime-${randomUUID().slice(0, 6)}`;
+  const workspaceId = `${prefix}-ws`;
+  const uid = `${prefix}-employee`;
+  const unitId = `${prefix}-unit`;
+  const competence = '2026-04';
+  const tuesday = '2026-04-07';
+  const sunday = '2026-04-12';
+  const admin = { decoded: { uid: `${prefix}-admin` }, userDoc: { id: `${prefix}-admin`, unitIds: [unitId] }, profileId: null,
+    permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
+  const guest = { ...admin, decoded: { uid: `${prefix}-guest` }, userDoc: { id: `${prefix}-guest`, unitIds: [unitId] }, permissions: structuredClone(defaultGuestPermissions), isDefaultAdmin: false };
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, now: () => new Date('2026-05-10T12:00:00.000Z'),
+    clock: { async read() { return { instant: new Date('2026-05-10T12:00:00.000Z') }; } }, readRoster: async () => [{ uid, name: 'Maria', rosterReason: 'current' }] };
+  const schedule = dbAdmin.collection('dp_schedules').doc(`${prefix}-schedule`);
+  const journeyId = `${prefix}-journey`;
+  await Promise.all([
+    dbAdmin.collection('users').doc(uid).set({ username: 'Maria', isActive: true, unitIds: [unitId] }),
+    dbAdmin.collection('dp_journeys').doc(journeyId).set({ lineageId: journeyId, version: 1, status: 'published', validFrom: '2026-04-06', cycleLengthDays: 7,
+      days: [1, 2, 3, 4, 5, 6, 7].map((dayIndex) => ({ dayIndex, plannedMinutes: 240, isRestDay: false })), toleranceMinutes: 0 }),
+    dbAdmin.collection('dp_overtimePolicies').doc(`${prefix}-policy`).set({ lineageId: `${prefix}-policy`, version: 1, status: 'published', name: 'Ensaio da extra',
+      applicability: { scope: { kind: 'company' }, collaboratorIds: [uid] }, validFrom: '2026-01-01', externalCoverageRule: 'origin',
+      categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true },
+        { id: 'domingo', name: 'Domingo', trigger: 'sunday', ratePercent: 100, destination: 'payroll', requiresApproval: false }],
+      timeBank: { enabled: true, allowNegativeBalance: true, expiredBalanceDestination: 'review' } }),
+    schedule.set({ year: 2026, month: 4, unitId, locked: true, createdAt: new Date('2026-03-20T00:00:00Z') }),
+  ]);
+  await Promise.all([tuesday, sunday].map((date) => schedule.collection('shifts').doc(`${prefix}-${date}`).set({ scheduleId: schedule.id, unitId, userId: uid, type: 'work',
+    date, startTime: '08:00', endTime: '12:00', journeyResolution: { journeyId, lineageId: journeyId, version: 1 } })));
+  const punch = (id, date, time, nsr) => hrDbAdmin.collection('repP_receipts').doc(`${prefix}-${id}`).set({ workspaceId, employeeId: uid, recordedDate: date, status: 'issued',
+    snapshot: { nsr, markedAt: `${date}T${time}:00-0300`, executionUnitId: unitId } });
+  await Promise.all([punch('a', tuesday, '08:00', 1), punch('b', tuesday, '13:00', 2), punch('c', sunday, '08:00', 3), punch('d', sunday, '13:00', 4)]);
+
+  const query = { competence, employeeUid: uid };
+  const view = await readOvertimeMonth(admin, query, deps);
+  assert.deepEqual(view.days.map((item) => [item.date, item.sourceMinutes, item.blockedReason, item.options.map((option) => `${option.destination}:${option.categoryId}`)]),
+    [[tuesday, 60, null, ['payroll:he1', 'time_bank:he1']], [sunday, 60, null, ['payroll:domingo']]]);
+  const request = (overrides = {}) => ({ action: 'decideOvertime', employeeUid: uid, date: tuesday, operationId: randomUUID(), expectedRevision: 0, sourceMinutes: 60,
+    parts: [{ destination: 'payroll', categoryId: 'he1', minutes: 40 }, { destination: 'time_bank', categoryId: 'he1', minutes: 20 }], reason: 'Cobertura de colega', ...overrides });
+
+  await assert.rejects(actOnOvertimeDecision(guest, request(), deps), { code: 'PTRP_CLOSURE_FORBIDDEN' });
+  await assert.rejects(actOnOvertimeDecision({ ...admin, decoded: { uid } }, request(), deps), { code: 'PTRP_OVERTIME_DECISION_FORBIDDEN' }, 'ninguém define a própria extra');
+  await assert.rejects(actOnOvertimeDecision(admin, request({ date: sunday, parts: [{ destination: 'payroll', categoryId: 'he1', minutes: 60 }] }), deps), { code: 'PTRP_OVERTIME_DECISION_INVALID' });
+  await assert.rejects(actOnOvertimeDecision(admin, request({ parts: [{ destination: 'payroll', categoryId: 'he1', minutes: 59 }] }), deps), { code: 'PTRP_OVERTIME_DECISION_INVALID' });
+  await assert.rejects(actOnOvertimeDecision(admin, request({ sourceMinutes: 61 }), deps), { code: 'PTRP_OVERTIME_DAY_CHANGED' });
+  const pendingRef = hrDbAdmin.collection('ptrp_adjustmentRequests').doc(`${prefix}-pending`);
+  await pendingRef.set({ id: pendingRef.id, workspaceId, employeeUid: uid, workDate: tuesday, status: 'in_review', kind: 'include', target: null,
+    inclusion: { markedAt: `${tuesday}T12:00:00-0300`, executionUnitId: unitId }, acts: [], reason: 'Pedido sem decisão.', createdAt: '2026-04-08T12:00:00.000Z' });
+  await assert.rejects(actOnOvertimeDecision(admin, request(), deps), { code: 'PTRP_OVERTIME_DAY_BLOCKED' });
+  await pendingRef.delete();
+
+  // Dia com batida de ensaio: a prévia a somaria e o fechamento não, então não há escolha.
+  const { REP_P_PILOT_RECEIPT_TITLE } = await import('../../src/features/dp/rep-p/pilot-receipt.ts');
+  const pilotId = `pilot_${createHash('sha256').update(prefix).digest('hex')}`;
+  const pilotHash = createHash('sha256').update(pilotId).digest('hex');
+  const pilotRef = hrDbAdmin.collection('repP_pilotMarkings').doc(pilotId);
+  await pilotRef.set({ schemaVersion: 1, mode: 'pilot', workspaceId, employeeId: uid, receiptId: pilotId, markingId: pilotId, sequence: 1, nsr: 1,
+    workDate: tuesday, recordedDate: tuesday, markedAt: `${tuesday}T13:10:00-0300`, executionUnitId: unitId, collectorId: '01', hash: pilotHash, status: 'issued',
+    snapshot: { schemaVersion: 1, title: REP_P_PILOT_RECEIPT_TITLE, sequence: 1, markedAt: `${tuesday}T13:10:00-0300`, hash: pilotHash,
+      employeeName: 'Maria', unitName: 'Unidade', workLocation: 'Unidade', collectorId: '01' } });
+  assert.match((await readOvertimeMonth(admin, query, deps)).days.find((item) => item.date === tuesday).blockedReason, /batida de ensaio/);
+  await assert.rejects(actOnOvertimeDecision(admin, request(), deps), { code: 'PTRP_OVERTIME_DAY_BLOCKED' });
+  await pilotRef.delete();
+
+  // Quem só reabre e não acessa a unidade do dia não vê a hora extra dele.
+  const otherUnit = { ...guest, userDoc: { id: guest.userDoc.id, unitIds: [`${prefix}-other-unit`] },
+    permissions: (() => { const value = structuredClone(defaultGuestPermissions); value.dp.timeClosure = { close: false, reopen: true }; return value; })() };
+  await assert.rejects(readOvertimeMonth(otherUnit, query, deps), { code: 'PTRP_OVERTIME_SUBJECT_FORBIDDEN' });
+
+  const first = request();
+  assert.equal((await actOnOvertimeDecision(admin, first, deps)).revision, 1);
+  assert.equal((await actOnOvertimeDecision(admin, first, deps)).revision, 1, 'o mesmo envio não grava duas vezes');
+  await assert.rejects(actOnOvertimeDecision(admin, { ...first, reason: 'Fechamento do caixa' }, deps), { code: 'PTRP_OVERTIME_OPERATION_CONFLICT' });
+  await assert.rejects(actOnOvertimeDecision(admin, request(), deps), { code: 'PTRP_OVERTIME_REVISION_CONFLICT' });
+  const stored = (await hrDbAdmin.collection('dp_timeOvertimeDecisions').where('employeeUid', '==', uid).get()).docs;
+  assert.equal(stored.length, 1);
+  assert.deepEqual([stored[0].get('actorUids'), stored[0].get('unitIds'), stored[0].get(`days.${tuesday}.decidedBy`)], [[admin.decoded.uid], [unitId], admin.decoded.uid]);
+  assert.equal((await hrDbAdmin.collection('dp_timeOvertimeDecisions').where('actorUids', 'array-contains', admin.decoded.uid).where('workspaceId', '==', workspaceId).get()).size, 1);
+
+  const summary = (record) => record.days.filter((item) => item.lines.length).map((item) => [item.date, item.lines.map((line) => `${line.nature}:${line.minutes}:${line.reason}`)]);
+  const decided = [[tuesday, ['payroll_overtime:40:worked_more', 'bank_credit:20:worked_more']], [sunday, ['payroll_overtime:60:worked_more']]];
+  const preview = () => computeBankMonth(deps, workspaceId, competence, null, uid);
+  assert.deepEqual(summary(await preview()), decided);
+  process.env.DP_TIME_OVERTIME_DECISION_ENABLED = 'false';
+  assert.deepEqual(summary(await preview())[0], [tuesday, ['review:60:pending_approval']], 'desligada, a prévia ignora a escolha');
+  await assert.rejects(actOnOvertimeDecision(admin, request({ expectedRevision: 1 }), deps), { code: 'PTRP_OVERTIME_DECISION_PENDING' });
+  assert.deepEqual((await readOvertimeMonth(admin, query, deps)).days, []);
+  process.env.DP_TIME_OVERTIME_DECISION_ENABLED = 'true';
+
+  await closeCompetence(admin, { competence, expectedVersion: 0 }, deps);
+  const versionRef = hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_${competence}`).collection('versions').doc('1');
+  assert.equal((await versionRef.collection('people').doc(uid).get()).get(`overtimeDecisions.${tuesday}.sourceMinutes`), 60);
+  assert.equal((await readCompetenceClosure(admin, competence, deps)).people[0].overtimeDecisions, undefined, 'a tela do mês fechado não recebe motivo nem autor');
+  assert.equal((await actOnOvertimeDecision(admin, first, deps)).revision, 1, 'a repetição continua respondendo depois do fechamento');
+  await assert.rejects(actOnOvertimeDecision(admin, request({ expectedRevision: 1 }), deps), { code: 'PTRP_OVERTIME_CLOSED' });
+  assert.equal((await readOvertimeMonth(admin, query, deps)).closed, true);
+  // A apuração oficial usa a versão congelada, mesmo com a chave desligada depois ou o documento vivo alterado.
+  await stored[0].ref.update({ days: {} });
+  process.env.DP_TIME_OVERTIME_DECISION_ENABLED = 'false';
+  assert.deepEqual(summary(await generateBankMonth(admin, { action: 'generate', competence, expectedVersion: 1, employeeUid: uid }, deps)), decided);
+  process.env.DP_TIME_OVERTIME_DECISION_ENABLED = 'true';
+  await stored[0].ref.update({ days: stored[0].get('days') });
+
+  await reopenCompetence(admin, competence, { action: 'reopen', expectedVersion: 1, reason: 'Saída corrigida depois do fechamento.' }, deps);
+  await punch('b', tuesday, '13:30', 2);
+  assert.deepEqual(summary(await preview())[0], [tuesday, ['review:90:decision_outdated']]);
+  assert.equal((await readOvertimeMonth(admin, query, deps)).days[0].outdated, 'O tempo extra do dia mudou.');
+  assert.equal((await actOnOvertimeDecision(admin, { action: 'revokeOvertime', employeeUid: uid, date: tuesday, operationId: randomUUID(), expectedRevision: 1 }, deps)).revision, 2);
+  assert.deepEqual(summary(await preview())[0], [tuesday, ['review:90:pending_approval']]);
+  assert.deepEqual((await stored[0].ref.get()).get('history').map((act) => act.action), ['decided', 'revoked']);
+
+  // Etapa 2: a revisão mostra os lançamentos; confirmar nasce desligado.
+  const { actOnBankReview } = await import('../../src/features/dp/time-bank/overtime-decision.server.ts');
+  const previousReview = process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED;
+  t.after(() => { if (previousReview === undefined) delete process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED; else process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = previousReview; });
+  delete process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED;
+  const reviewOf = async () => (await readOvertimeMonth(admin, query, deps)).review;
+  const off = await reviewOf();
+  assert.deepEqual(off.lines.map((item) => `${item.date}:${item.line.nature}:${item.line.minutes}:${item.line.reason}`),
+    [`${tuesday}:review:90:pending_approval`, `${sunday}:payroll_overtime:60:worked_more`]);
+  assert.deepEqual([off.confirmEnabled, off.toApprove, off.toApproveMinutes, off.openMinutesAfter, off.confirmBlockers, off.confirmation, off.policies.map((item) => item.name)],
+    [false, 1, 90, 0, [], null, ['Ensaio da extra']]);
+  // Quem não acessa a unidade de um dos dias não recebe o dia, o carimbo, a confirmação nem totais calculados com ele.
+  const restricted = { ...guest, userDoc: { id: guest.userDoc.id, unitIds: [unitId] },
+    permissions: (() => { const value = structuredClone(defaultGuestPermissions); value.dp.timeClosure = { close: true, reopen: false }; value.dp.requests.review = true; return value; })() };
+  await punch('d', sunday, '13:00', 4);
+  await hrDbAdmin.collection('repP_receipts').doc(`${prefix}-d`).update({ 'snapshot.executionUnitId': `${prefix}-other-unit` });
+  const partial = (await readOvertimeMonth(restricted, query, deps)).review;
+  assert.deepEqual(partial.lines.map((item) => item.date), [tuesday]);
+  assert.deepEqual([partial.fingerprint, partial.confirmation, partial.toApprove, partial.toApproveMinutes, partial.openMinutesAfter, partial.confirmBlockers],
+    ['', null, 0, 0, 0, ['Há dias de unidades que você não acessa.']]);
+  process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = 'true';
+  await assert.rejects(actOnBankReview(restricted, { action: 'confirmBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 2, fingerprint: off.fingerprint }, deps),
+    { code: 'PTRP_BANK_REVIEW_FORBIDDEN' });
+  delete process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED;
+  await punch('d', sunday, '13:00', 4);
+  const confirm = (overrides = {}) => ({ action: 'confirmBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 2, fingerprint: off.fingerprint, ...overrides });
+  await assert.rejects(actOnBankReview(admin, confirm(), deps), { code: 'PTRP_BANK_REVIEW_PENDING' });
+  process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = 'true';
+  await assert.rejects(actOnBankReview(guest, confirm(), deps), { code: 'PTRP_CLOSURE_FORBIDDEN' });
+  await assert.rejects(actOnBankReview({ ...admin, decoded: { uid } }, confirm(), deps), { code: 'PTRP_BANK_REVIEW_FORBIDDEN' });
+  await assert.rejects(actOnBankReview(admin, confirm({ fingerprint: 'f'.repeat(64) }), deps), { code: 'PTRP_BANK_REVIEW_CHANGED' });
+  await assert.rejects(actOnBankReview(admin, confirm(), { ...deps, now: () => new Date('2026-04-20T12:00:00.000Z') }), { code: 'PTRP_BANK_REVIEW_BLOCKED' }, 'mês em andamento');
+  const confirmed = confirm();
+  assert.deepEqual(await actOnBankReview(admin, confirmed, deps), { revision: 3, approved: 1 });
+  assert.deepEqual(await actOnBankReview(admin, confirmed, deps), { revision: 3, approved: 1 }, 'repetição não aprova duas vezes');
+  const done = await reviewOf();
+  assert.deepEqual(done.lines.map((item) => `${item.line.nature}:${item.line.minutes}`), ['payroll_overtime:90', 'payroll_overtime:60']);
+  assert.deepEqual([done.confirmation.current, done.confirmation.by, done.toApprove], [true, admin.decoded.uid, 0]);
+  const act = (await stored[0].ref.get()).get('history').at(-1);
+  assert.deepEqual([act.action, act.approved.length, act.approved[0].decidedBy], ['confirmed', 1, admin.decoded.uid]);
+  // Mudar uma escolha deixa a confirmação desatualizada; reabrir a retira e mantém as escolhas.
+  await actOnOvertimeDecision(admin, request({ expectedRevision: 3, sourceMinutes: 90, parts: [{ destination: 'time_bank', categoryId: 'he1', minutes: 90 }] }), deps);
+  assert.equal((await reviewOf()).confirmation.current, false);
+  const back = (await readOvertimeMonth(admin, query, deps)).days.find((item) => item.date === tuesday);
+  assert.deepEqual(back.previous.parts, [{ destination: 'payroll', categoryId: 'he1', minutes: 90 }], 'volta à aprovada na confirmação');
+  const beforeConfirm = (await readOvertimeMonth(admin, query, deps)).days.find((item) => item.date === tuesday);
+  assert.equal(beforeConfirm.previous.parts.length, 1, 'a escolha removida antes não é oferecida de novo');
+  assert.equal(beforeConfirm.previous.parts[0].minutes, 90);
+  assert.equal((await reviewOf()).nightMinutes, 0);
+  assert.equal((await actOnBankReview(admin, { action: 'reopenBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 4 }, deps)).revision, 5);
+  const reopenedReview = await reviewOf();
+  assert.deepEqual([reopenedReview.confirmation, reopenedReview.lines[0].line.nature], [null, 'bank_credit']);
+});
+
+test('participação no ponto: o fechamento leva só quem participa, e faltas e pedidos de fora não travam', async (t) => {
+  const previous = process.env.DP_TIME_PARTICIPANTS;
+  t.after(() => { if (previous === undefined) delete process.env.DP_TIME_PARTICIPANTS; else process.env.DP_TIME_PARTICIPANTS = previous; });
+  const prefix = `team-${randomUUID().slice(0, 6)}`;
+  const workspaceId = `${prefix}-ws`; const inside = `${prefix}-inside`; const outside = `${prefix}-outside`;
+  const competence = '2026-03';
+  const clock = { async read() { return { instant: new Date('2026-05-10T12:00:00.000Z') }; } };
+  const admin = { decoded: { uid: `${prefix}-admin` }, userDoc: { id: `${prefix}-admin`, unitIds: [] }, profileId: null,
+    permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, clock,
+    readRoster: async () => [inside, outside].map((uid) => ({ uid, name: uid, rosterReason: 'registered' })) };
+  await Promise.all([
+    hrDbAdmin.collection('ptrp_automaticAbsences').doc(`${prefix}-old`).set({ id: `${prefix}-old`, workspaceId, employeeUid: outside, employeeName: 'Fora', workDate: '2026-03-05',
+      status: 'active', scheduleSyncStatus: 'review_required', createdAt: '2026-03-06T12:00:00.000Z' }),
+    hrDbAdmin.collection('ptrp_adjustmentRequests').doc(`${prefix}-request`).set({ id: `${prefix}-request`, workspaceId, employeeUid: outside, employeeName: 'Fora', workDate: '2026-03-06',
+      status: 'in_review', kind: 'include', target: null, inclusion: { markedAt: '2026-03-06T08:00:00-0300', executionUnitId: 'u' }, acts: [], reason: 'Pedido de quem está fora.', createdAt: '2026-03-07T12:00:00.000Z' }),
+    hrDbAdmin.collection('ptrp_markingClassificationRequests').doc(`${prefix}-classification`).set({ workspaceId, employeeId: outside, status: 'in_review', workDate: '2026-03-06' }),
+  ]);
+  delete process.env.DP_TIME_PARTICIPANTS;
+  const everyone = await readCompetenceClosure(admin, competence, deps);
+  assert.deepEqual(everyone.people.map((person) => person.uid).sort(), [inside, outside].sort());
+  await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), { code: 'PTRP_AUTOMATIC_ABSENCE_SCHEDULE_PENDING' });
+  process.env.DP_TIME_PARTICIPANTS = 'someone-else@2026-04-01';
+  await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), { code: 'PTRP_CLOSURE_NO_PARTICIPANTS' });
+  process.env.DP_TIME_PARTICIPANTS = `${inside}@2026-03-01`;
+  const team = await readCompetenceClosure(admin, competence, deps);
+  assert.deepEqual([team.people.map((person) => person.uid), team.pending], [[inside], { adjustments: 0, absences: 0, shiftSwaps: 0 }]);
+  const record = await closeCompetence(admin, { competence, expectedVersion: 0 }, deps);
+  assert.equal(record.peopleCount, 1);
+  assert.deepEqual(record.participation, { rule: `${inside}@2026-03-01`, excludedCount: 1 }, 'a versão registra a restrição da equipe');
+  assert.equal((await hrDbAdmin.collection('ptrp_automaticAbsences').doc(`${prefix}-old`).get()).get('scheduleSyncStatus'), 'review_required');
+  // Com a equipe restrita, ninguém de fora ganha apuração na versão fechada (o AEJ para aqui em vez de sair sem os pedidos).
+  const bankDeps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, now: () => new Date('2026-05-10T12:00:00.000Z') };
+  await dbAdmin.collection('users').doc(outside).set({ isActive: true });
+  await assert.rejects(generateBankMonth(admin, { action: 'generate', competence, expectedVersion: 1, employeeUid: outside }, bankDeps), { code: 'PTRP_BANK_OUTSIDE_CLOSURE_TEAM' });
+  assert.equal((await hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_${competence}`).collection('versions').doc('1').collection('timeBank').doc(outside).get()).exists, false);
+});
+
+test('conferências do DP: mês e aviso são só registro; o abono paga a falta automática, congela na versão e trava no mês fechado', async () => {
+  const { actOnClosureMark, readClosureMarks } = await import('../../src/features/dp/time-adjustments/closure-marks.server.ts');
+  const { computeBankMonth } = await import('../../src/features/dp/time-bank/service.server.ts');
+  const prefix = `marks-${randomUUID().slice(0, 6)}`;
+  const workspaceId = `${prefix}-ws`; const uid = `${prefix}-employee`; const unitId = `${prefix}-unit`;
+  const competence = '2026-04'; const absent = '2026-04-07'; const other = '2026-04-08';
+  const admin = { decoded: { uid: `${prefix}-admin` }, userDoc: { id: `${prefix}-admin`, unitIds: [unitId] }, profileId: null,
+    permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
+  const guest = { ...admin, decoded: { uid: `${prefix}-guest` }, userDoc: { id: `${prefix}-guest`, unitIds: [unitId] }, permissions: structuredClone(defaultGuestPermissions), isDefaultAdmin: false };
+  const onlyCloser = { ...guest, decoded: { uid: `${prefix}-closer` }, permissions: (() => { const value = structuredClone(defaultGuestPermissions); value.dp.timeClosure = { close: true, reopen: false }; return value; })() };
+  const outsider = { ...onlyCloser, userDoc: { id: `${prefix}-closer`, unitIds: [`${prefix}-other-unit`] } };
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, now: () => new Date('2026-05-10T12:00:00.000Z'),
+    clock: { async read() { return { instant: new Date('2026-05-10T12:00:00.000Z') }; } }, readRoster: async () => [{ uid, name: 'Maria', rosterReason: 'current' }] };
+  const schedule = dbAdmin.collection('dp_schedules').doc(`${prefix}-schedule`);
+  const journeyId = `${prefix}-journey`;
+  await Promise.all([
+    dbAdmin.collection('users').doc(uid).set({ username: 'Maria', isActive: true, unitIds: [unitId] }),
+    dbAdmin.collection('dp_journeys').doc(journeyId).set({ lineageId: journeyId, version: 1, status: 'published', validFrom: '2026-04-06', cycleLengthDays: 7,
+      days: [1, 2, 3, 4, 5, 6, 7].map((dayIndex) => ({ dayIndex, plannedMinutes: 240, isRestDay: false })), toleranceMinutes: 0 }),
+    dbAdmin.collection('dp_overtimePolicies').doc(`${prefix}-policy`).set({ lineageId: `${prefix}-policy`, version: 1, status: 'published', name: 'Ensaio do abono',
+      applicability: { scope: { kind: 'company' }, collaboratorIds: [uid] }, validFrom: '2026-01-01', externalCoverageRule: 'origin',
+      categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true }],
+      timeBank: { enabled: true, allowNegativeBalance: true, expiredBalanceDestination: 'review' } }),
+    schedule.set({ year: 2026, month: 4, unitId, locked: true, createdAt: new Date('2026-03-20T00:00:00Z') }),
+    hrDbAdmin.collection('ptrp_automaticAbsences').doc(`${prefix}-absence`).set({ id: `${prefix}-absence`, workspaceId, employeeUid: uid, employeeName: 'Maria', workDate: absent,
+      status: 'active', scheduleSyncStatus: 'synced', effect: 'unexcused_absence', createdAt: '2026-04-08T12:00:00.000Z' }),
+  ]);
+  await schedule.collection('shifts').doc(`${prefix}-${absent}`).set({ scheduleId: schedule.id, unitId, userId: uid, type: 'work',
+    date: absent, startTime: '08:00', endTime: '12:00', journeyResolution: { journeyId, lineageId: journeyId, version: 1 } });
+  const bankDay = async () => {
+    const day = (await computeBankMonth(deps, workspaceId, competence, null, uid)).days.find((item) => item.date === absent);
+    return [day.unjustifiedAbsence, day.lines.filter((line) => line.nature === 'payroll_discount').length, day.abonoMinutes];
+  };
+  assert.deepEqual(await bankDay(), [true, 1, 0], 'sem abono a falta desconta');
+
+  const target = { employeeUid: uid, checked: true };
+  const abono = (overrides = {}) => ({ action: 'markAbono', date: absent, reason: 'Falha do equipamento comprovada pela liderança.', operationId: randomUUID(), expectedRevision: 0, ...target, ...overrides });
+  await assert.rejects(actOnClosureMark(guest, abono(), deps), { code: 'PTRP_CLOSURE_FORBIDDEN' });
+  await assert.rejects(actOnClosureMark(onlyCloser, abono(), deps), { code: 'PTRP_MARK_FORBIDDEN' }, 'abonar exige também analisar ajustes');
+  await assert.rejects(actOnClosureMark({ ...admin, decoded: { uid } }, abono(), deps), { code: 'PTRP_MARK_FORBIDDEN' }, 'ninguém abona a própria falta');
+  await assert.rejects(readClosureMarks(outsider, { competence, employeeUid: uid }, deps), { code: 'PTRP_MARK_SUBJECT_FORBIDDEN' });
+  await assert.rejects(actOnClosureMark(outsider, { action: 'markMonth', competence, operationId: randomUUID(), expectedRevision: 0, ...target }, deps), { code: 'PTRP_MARK_SUBJECT_FORBIDDEN' });
+  await assert.rejects(actOnClosureMark(admin, abono({ date: other }), deps), { code: 'PTRP_ABONO_NO_ABSENCE' });
+  await assert.rejects(actOnClosureMark(admin, { action: 'markMonth', competence: '2026-05', operationId: randomUUID(), expectedRevision: 0, ...target }, deps), { code: 'PTRP_MARK_MONTH_OPEN' });
+  await assert.rejects(actOnClosureMark(admin, { action: 'markWarning', date: '2026-05-10', incidents: ['late_exit'], operationId: randomUUID(), expectedRevision: 0, ...target }, deps), { code: 'PTRP_MARK_DAY_OPEN' });
+
+  const month = { action: 'markMonth', competence, operationId: randomUUID(), expectedRevision: 0, ...target };
+  assert.equal((await actOnClosureMark(onlyCloser, month, deps)).revision, 1);
+  assert.equal((await actOnClosureMark(onlyCloser, month, deps)).revision, 1, 'o mesmo envio não grava duas vezes');
+  await assert.rejects(actOnClosureMark(onlyCloser, { ...month, checked: false }, deps), { code: 'PTRP_MARK_OPERATION_CONFLICT' });
+  await assert.rejects(actOnClosureMark(admin, abono(), deps), { code: 'PTRP_MARK_REVISION_CONFLICT' });
+  await actOnClosureMark(admin, { action: 'markWarning', date: other, incidents: ['late_exit'], operationId: randomUUID(), expectedRevision: 1, ...target }, deps);
+  assert.deepEqual(await bankDay(), [true, 1, 0], 'mês e aviso conferidos não mudam o cálculo');
+  await actOnClosureMark(admin, abono({ expectedRevision: 2 }), deps);
+  assert.deepEqual(await bankDay(), [false, 0, 240], 'abonada: dia pago, sem desconto');
+  const declared = (await readCompetenceClosure(admin, competence, deps)).people.find((person) => person.uid === uid).absences;
+  assert.deepEqual(declared.map((item) => [item.effect, item.typeName, item.automatic, item.decidedBy]), [['excused_absence', 'Falta automática abonada', true, admin.decoded.uid]]);
+  await actOnClosureMark(admin, abono({ expectedRevision: 3, checked: false, reason: undefined }), deps);
+  assert.deepEqual(await bankDay(), [true, 1, 0], 'voltar a descontar');
+  await actOnClosureMark(admin, abono({ expectedRevision: 4 }), deps);
+
+  const view = await readClosureMarks(admin, { competence, employeeUid: uid }, deps);
+  assert.deepEqual([view.revision, view.closed, view.monthChecked.by, Object.keys(view.warnings), Object.keys(view.abonos), view.canAbonar],
+    [5, false, onlyCloser.decoded.uid, [other], [absent], true]);
+  assert.equal((await readClosureMarks(onlyCloser, { competence, employeeUid: uid }, deps)).canAbonar, false);
+  const bySubject = (await hrDbAdmin.collection('dp_timeClosureMarks').where('employeeUid', '==', uid).get()).docs;
+  assert.equal(bySubject.length, 1);
+  assert.deepEqual([bySubject[0].get('unitIds'), bySubject[0].get('actorUids').sort()], [[unitId], [admin.decoded.uid, onlyCloser.decoded.uid].sort()]);
+  assert.equal(bySubject[0].get('actorUids').includes(uid), false, 'titular não é ator');
+  assert.equal((await hrDbAdmin.collection('dp_timeClosureMarks').where('actorUids', 'array-contains', onlyCloser.decoded.uid).get()).size, 1);
+
+  const record = await closeCompetence(admin, { competence, expectedVersion: 0 }, deps);
+  const frozen = (await hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_${competence}`).collection('versions').doc(String(record.version)).collection('people').doc(uid).get()).data();
+  assert.deepEqual(frozen.absences.map((item) => [item.effect, item.typeName]), [['excused_absence', 'Falta automática abonada']]);
+  await assert.rejects(actOnClosureMark(admin, abono({ expectedRevision: 5, checked: false }), deps), { code: 'PTRP_MARK_CLOSED' });
+  const closed = await readClosureMarks(admin, { competence, employeeUid: uid }, deps);
+  assert.deepEqual([closed.closed, closed.canMark, closed.canAbonar], [true, false, false]);
 });
