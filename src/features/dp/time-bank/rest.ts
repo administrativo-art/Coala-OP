@@ -27,7 +27,7 @@ const clock = (value: number) => `${Math.floor(value / 60)}h${String(value % 60)
 /** Texto do aviso ao DP. Não há ação para decidir no sistema: o texto diz o que acontece. */
 export function restReviewText(review: RestReview) {
   const missing = review.missingMinutes ? ` Pelas batidas, faltariam ${clock(review.missingMinutes)}.` : '';
-  return `Descanso de 11h não calculado: ${REVIEW_LABELS[review.reason]}.${missing} Não bloqueia o fechamento e não entra na folha.`;
+  return `Descanso de 11h não calculado: ${REVIEW_LABELS[review.reason]}.${missing} Não bloqueia o fechamento; só vai à folha se o DP decidir pagar em “Intervalo e descanso”, com o mês fechado.`;
 }
 /** Dia anterior ao primeiro do mês: apurado sem batida (`null`), com batidas, ou sem apuração que sirva. */
 export type PreviousDaySpan = WorkSpan | null | 'unavailable';

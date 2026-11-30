@@ -517,7 +517,7 @@ test('folha distingue lote parcial, falha persistida, repetição individual e m
     assert.equal((await retry(ids[0])).generatedAt, first.generatedAt);
     await team.doc(ids[0]).update({ breakReviewDates: ['2025-02-12'] });
     assert.equal((await read()).ready, false);
-    assert.match((await read()).people[0].reason, /intervalo.*2025-02-12/);
+    assert.match((await read()).people[0].reason, /intervalo de 12\/02/);
     await team.doc(ids[0]).update({ breakReviewDates: [] });
     const monthRef = ref.collection('versions').doc('1').collection('timeBank').doc(ids[0]);
     const day = { date: '2025-02-01', kind: 'workday', issues: [], workedMinutes: 60, nightMinutes: 0, absences: [],

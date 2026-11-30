@@ -517,7 +517,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/time-recording/page.tsx`](../../src/app/dashboard/collaborator/time-recording/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/time-recording/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/time-recording/page.tsx), [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx).
 
-Arquivos locais percorridos: 117.
+Arquivos locais percorridos: 130.
 
 Chamadas candidatas encontradas:
 
@@ -559,17 +559,17 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
-- `app.timeRecording.mark` — [`src/features/dp/time-adjustments/service.server.ts`](../../src/features/dp/time-adjustments/service.server.ts)
+- `app.timeRecording.mark` — [`src/features/dp/rep-p/service.server.ts`](../../src/features/dp/rep-p/service.server.ts)
 - `dashboard.collaborator` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dashboard.view` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.collaborators.edit` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.collaborators.ownProfileOnly` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.collaborators.view` — [`src/features/dp/employment-reference/service.server.ts`](../../src/features/dp/employment-reference/service.server.ts)
 - `dp.requests.review` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
-- `dp.timeClosure` — [`src/features/dp/time-adjustments/closure.server.ts`](../../src/features/dp/time-adjustments/closure.server.ts)
+- `dp.timeClosure` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
 - `dp.timeClosure.close` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
 - `dp.timeClosure.reopen` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
-- `dp.timeRecording.view` — [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx)
+- `dp.timeRecording.view` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
 - `financial.expenses.edit` — [`src/features/dp/time-adjustments/payroll-finance.server.ts`](../../src/features/dp/time-adjustments/payroll-finance.server.ts)
 - `financial.inbox.view` — [`src/features/dp/time-adjustments/payroll-finance.server.ts`](../../src/features/dp/time-adjustments/payroll-finance.server.ts)
 - `settings.manageUsers` — [`src/features/dp/employment-reference/service.server.ts`](../../src/features/dp/employment-reference/service.server.ts)
