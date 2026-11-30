@@ -51,7 +51,8 @@ const NATURE: Record<BankStatementLine["line"]["nature"], { title: (line: BankSt
   bank_debit: { title: () => "Banco de horas · débito", sign: -1, tone: "bg-ds-danger-bg text-ds-danger", mark: "−" },
   payroll_overtime: { title: (line) => `Folha · hora extra${line.ratePercent ? ` ${line.ratePercent}%` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },
   payroll_discount: { title: () => "Folha · desconto", sign: -1, tone: "bg-ds-danger-bg text-ds-danger", mark: "$" },
-  payroll_indemnity: { title: (line) => `Folha · intervalo intrajornada${line.categoryId ? ` (${line.categoryId})` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },
+  payroll_indemnity: { title: (line) => line.reason === "rest_suppressed" ? "Folha · descanso de 11h entre jornadas"
+    : `Folha · intervalo intrajornada${line.categoryId ? ` (${line.categoryId})` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },
   review: { title: () => "Em conferência pelo DP", sign: 0, tone: "bg-ds-caution-bg text-ds-caution", mark: "?" },
 };
 

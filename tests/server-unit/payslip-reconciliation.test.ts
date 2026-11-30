@@ -6,7 +6,7 @@ import type { ServerUserContext } from '../../src/lib/auth-server';
 import { defaultAdminPermissions } from '../../src/types';
 import { sha256 } from '../../src/features/dp/time-adjustments/closure-core';
 import type { ProviderClosureContent, ProviderClosureRelease } from '../../src/features/service-portal/closure-types';
-import { comparePayslipQuantities, normalizeReconciliationLines, payslipReconciliationPreviewSchema, reconciliationRows,
+import { comparePayslipQuantities, expectedPayslipLines, normalizeReconciliationLines, payslipReconciliationPreviewSchema, reconciliationRows,
   payslipReconciliationSubmitSchema, type ReconciliationLine, type ReconciliationSubmitInput } from '../../src/features/dp/time-adjustments/payslip-reconciliation';
 import { assertCurrentPayslipReconciliation, assertReconciliationPackageLease, previewPayslipReconciliation,
   readPayslipReconciliation, readReconciliationPayslip, reserveReconciliationForPackage, releaseReconciliationPackageLease,
@@ -145,6 +145,23 @@ test('versão 2 confere a quantidade lançada, já com o adicional, e o interval
   assert.equal(reconciliationRows(comparePayslipQuantities(value, [...actual(720), indemnity], [...absentKinds])).filter((row) => row.kind === 'break_indemnity')[0].ratePercent, 50);
   delete value.payroll.rubrics;
   assert.throws(() => comparePayslipQuantities(value, actual(720), [...absentKinds]));
+});
+
+test('descanso de 11h tem tipo próprio e não muda o que a entrega sem ele espera', () => {
+  const value = content();
+  const rubric = { label: '', nature: '1006' as const, natureName: '', additional: 'included' as const, dates: [], explanation: '' };
+  value.schemaVersion = 2;
+  value.payroll.rubrics = [{ ...rubric, item: 'overtime', nature: '1003', minutes: 480, ratePercent: 50, launchMinutes: 720 },
+    { ...rubric, item: 'break_indemnity', minutes: 60, ratePercent: 50, launchMinutes: 90 }];
+  const withoutRest = expectedPayslipLines(value);
+  assert.equal(withoutRest.some((line) => line.kind === 'rest_indemnity'), false);
+  value.payroll.rubrics.push({ ...rubric, item: 'rest_indemnity', minutes: 120, ratePercent: 50, launchMinutes: 180 });
+  assert.deepEqual(expectedPayslipLines(value).filter((line) => line.kind !== 'rest_indemnity'), withoutRest);
+  const intra: ReconciliationLine = { kind: 'break_indemnity', unit: 'minutes', quantity: 90, ratePercent: 50 };
+  const inter: ReconciliationLine = { kind: 'rest_indemnity', unit: 'minutes', quantity: 180, ratePercent: 50 };
+  assert.equal(comparePayslipQuantities(value, [...actual(720), intra, inter], [...absentKinds]).status, 'match');
+  // Somar as duas numa linha só é divergência.
+  assert.equal(comparePayslipQuantities(value, [...actual(720), { ...intra, quantity: 270 }], [...absentKinds]).status, 'divergent');
 });
 
 test('strict schemas reject omitted quantities, null, foreign units and incomplete declarations', () => {

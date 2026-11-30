@@ -16,19 +16,22 @@
  *   5/10 min nunca é descontado. Com `intrajornada`, o intervalo exigido segue a duração trabalhada (art. 71); acima da
  *   tolerância TOTAL do intervalo paga todo o suprimido. Sem pausa, pausas fracionadas, turno de 6h estendido, intervalo
  *   reduzido, turno manual ou noturno: nada é lançado e o dia vai para o DP.
+ * Descanso de 11h entre jornadas (art. 66; OJ 355 SDI-1): só com data de início configurada. Ver `rest.ts`.
  * Feriado com escala de trabalho, batida ímpar e faixa ausente vão para revisão do DP, sem lançamento. Turnos que
  * atravessam a meia-noite são pareados pelo instante fiscal e preservam os minutos noturnos para a folha.
  */
 import type { DPAbsenceType, DPOvertimeCategory, DPOvertimePolicy, DPPolicyTolerances } from '@/types';
 
 import { absorbedEdgeMinutes, assessBreak } from '../time-config/policy-rules';
+import { workSpanOf, type RestReview, type WorkSpan } from './rest';
 
 // v5: minutos noturnos do turno das 22h. v6: escolha da hora extra por dia. v7: o turno retirado pela falta automática fica no cálculo.
-export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v7' as const;
-export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | typeof TIME_BANK_ALGORITHM_VERSION;
+// v8: guarda a primeira e a última batida do dia e apura o descanso de 11h entre jornadas.
+export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v8' as const;
+export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | typeof TIME_BANK_ALGORITHM_VERSION;
 /** Saved calculations remain immutable and readable after an implementation update. */
 export function isReadableTimeBankAlgorithmVersion(value: unknown): value is TimeBankAlgorithmVersion {
-  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === TIME_BANK_ALGORITHM_VERSION;
+  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === TIME_BANK_ALGORITHM_VERSION;
 }
 export const MARKING_TOLERANCE_LIMIT = 5;
 
@@ -61,9 +64,11 @@ export type BankLineNature = 'bank_credit' | 'bank_debit' | 'payroll_overtime' |
 export type BankLineReason = 'worked_less' | 'worked_more' | 'missing_day' | 'absence_debit' | 'absence_unexcused' | 'absence_review'
   | 'rest_day_work' | 'sunday_work' | 'holiday_work' | 'unplanned_work' | 'daily_limit_exceeded' | 'weekly_limit_exceeded'
   | 'no_category' | 'needs_review' | 'pending_approval' | 'approved_overtime' | 'manual_compensation' | 'manual_adjustment'
-  | 'payroll_settlement' | 'credit_expired' | 'break_suppressed' | 'decision_outdated';
+  | 'payroll_settlement' | 'credit_expired' | 'break_suppressed' | 'rest_suppressed' | 'decision_outdated';
 export type BankLine = { nature: BankLineNature; minutes: number; reason: BankLineReason; categoryId?: string; ratePercent?: number;
-  factor?: number; requiresApproval?: boolean; /** Destino escolhido pelo DP no dia. */ decided?: boolean };
+  factor?: number; requiresApproval?: boolean; /** Destino escolhido pelo DP no dia. */ decided?: boolean;
+  /** Só no descanso de 11h: as duas batidas que formaram o intervalo curto. */
+  rest?: { previousEnd: string; nextStart: string } };
 export type BankIssue = 'MISSING_DAY' | 'ODD_MARKINGS' | 'NIGHT_SHIFT' | 'NO_JOURNEY' | 'NO_POLICY' | 'TIME_BANK_DISABLED' | 'HOLIDAY_SCHEDULED'
   | 'WORK_ON_ABSENCE' | 'ABSENCE_REVIEW' | 'BREAK_REVIEW';
 export type BankDay = {
@@ -76,6 +81,10 @@ export type BankDay = {
   unjustifiedAbsence: boolean;
   policy: { id: string; version: number; weeklyOvertimeLimitMinutes?: number } | null;
   lines: BankLine[]; issues: BankIssue[];
+  /** Batidas que abrem e fecham o dia (v8). Nulo ou ausente: dia sem batida, ou apuração anterior à v8. */
+  workSpan?: WorkSpan | null;
+  /** Descanso de 11h que não deu para calcular sozinho. Aviso para o DP: não bloqueia o fechamento nem a entrega. */
+  restReview?: RestReview;
 };
 
 const clockMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -259,7 +268,7 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
   const worked = pairedMinutes(markings);
   const day: BankDay = { date: input.date, kind, holiday: input.holiday, sunday, referenceMinutes: kind === 'workday' ? shift?.referenceMinutes ?? null : null,
     plannedMinutes: kind === 'workday' ? shift?.plannedMinutes ?? null : null, workedMinutes: worked, consideredMinutes: null, deltaMinutes: null,
-    toleranceApplied: false, abonoMinutes: 0, nightMinutes: pairedNightMinutes(markings)
+    workSpan: workSpanOf(markings, shift), toleranceApplied: false, abonoMinutes: 0, nightMinutes: pairedNightMinutes(markings)
       - (shift?.type === 'work' && shift.nightToleranceRule && !shift.manual && !isCoverageShift(shift)
         ? toleratedNightMinutes(markings, shift, input.policy?.tolerances) : 0),
     absences: input.absences.map((item) => ({ id: item.id, effect: item.effect })), unjustifiedAbsence: false,
@@ -355,12 +364,14 @@ function finish(day: BankDay) {
   return day;
 }
 
-export type BankMonthTotals = { credit: number; debit: number; payroll: number; discount: number; indemnity?: number; review: number; balance: number; reviewDays: number };
+export type BankMonthTotals = { credit: number; debit: number; payroll: number; discount: number; indemnity?: number; restIndemnity?: number; review: number; balance: number; reviewDays: number };
 export function monthTotals(days: BankDay[]): BankMonthTotals {
-  const sum = (nature: BankLineNature) => days.reduce((total, day) => total + day.lines.filter((line) => line.nature === nature).reduce((acc, line) => acc + line.minutes, 0), 0);
+  const sum = (nature: BankLineNature, accept: (line: BankLine) => boolean = () => true) => days.reduce((total, day) => total
+    + day.lines.filter((line) => line.nature === nature && accept(line)).reduce((acc, line) => acc + line.minutes, 0), 0);
   const credit = sum('bank_credit');
   const debit = sum('bank_debit');
-  return { credit, debit, payroll: sum('payroll_overtime'), discount: sum('payroll_discount'), indemnity: sum('payroll_indemnity'), review: sum('review'), balance: credit - debit, reviewDays: days.filter((day) => day.issues.length).length };
+  return { credit, debit, payroll: sum('payroll_overtime'), discount: sum('payroll_discount'), indemnity: sum('payroll_indemnity', (line) => line.reason !== 'rest_suppressed'),
+    restIndemnity: sum('payroll_indemnity', (line) => line.reason === 'rest_suppressed'), review: sum('review'), balance: credit - debit, reviewDays: days.filter((day) => day.issues.length).length };
 }
 
 const overtimeReasons = new Set<BankLineReason>(['worked_more', 'rest_day_work', 'sunday_work', 'holiday_work', 'unplanned_work', 'pending_approval']);
@@ -417,6 +428,8 @@ export type BankStatement = {
   cycle: { start: string; end: string; index: number } | null;
   openingMinutes: number; balanceMinutes: number; credit: number; debit: number; payroll: number; discount: number; review: number; nightMinutes: number;
   lines: BankStatementLine[]; reviewDays: Array<{ date: string; issues: BankIssue[] }>;
+  /** Dias em que o descanso de 11h ficou para o DP conferir (aviso que não bloqueia). */
+  restReviews?: Array<{ date: string } & RestReview>;
   /** Base de cada dia de trabalho apurado: jornada contratual (referência do banco) e escala. Permite mostrar a conta do dia. */
   dayBases: Array<{ date: string; referenceMinutes: number | null; plannedMinutes: number | null; workedMinutes: number; consideredMinutes: number | null }>;
   /** Competências do período sem apuração gravada (mês aberto ou ainda não apurado). */
@@ -488,6 +501,9 @@ export function buildStatement(input: {
   const allLines = bankLinesWithMovements(input.months, input.movements)
     .filter((item) => !relevantFrom || item.date >= relevantFrom);
   const reviewDays: BankStatement['reviewDays'] = [];
+  const restReviews = input.months.flatMap((month) => month.days)
+    .flatMap((day) => day.restReview && inPeriod(day.date) ? [{ date: day.date, ...day.restReview }] : [])
+    .sort((left, right) => left.date.localeCompare(right.date));
   for (const month of input.months) for (const day of month.days) {
     if (!inPeriod(day.date)) continue;
     if (day.issues.length) reviewDays.push({ date: day.date, issues: day.issues });
@@ -552,7 +568,7 @@ export function buildStatement(input: {
   return {
     cycle: input.period, openingMinutes, balanceMinutes: balance, credit, debit, payroll: sum('payroll_overtime'), discount: sum('payroll_discount'), review: sum('review'),
     nightMinutes: input.months.flatMap((month) => month.days).filter((day) => inPeriod(day.date)).reduce((total, day) => total + day.nightMinutes, 0),
-    lines, reviewDays, dayBases, missing: input.missing, ended, settlement: input.settlement ?? null, movements: input.movements ?? [],
+    lines, ...(restReviews.length ? { restReviews } : {}), reviewDays, dayBases, missing: input.missing, ended, settlement: input.settlement ?? null, movements: input.movements ?? [],
     settlementOutdated: Boolean(input.settlement && (input.settlement.minutes !== balanceBeforeSettlement
       || input.months.some((month) => month.competence in input.settlement!.closureVersions && input.settlement!.closureVersions[month.competence] !== month.closureVersion))),
     // Zerar só perdoa saldo negativo; crédito do empregado nunca é extinto (art. 9º da CLT): vai para revisão do DP.

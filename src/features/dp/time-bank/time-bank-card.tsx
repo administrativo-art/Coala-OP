@@ -15,6 +15,7 @@ import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 
 import type { BankLineReason, BankStatement } from "./core";
 import { RESIDUAL_LABELS } from "./cycle";
+import { restReviewText } from "./rest";
 
 export type TimeBankStatementResponse = StatementResponse;
 type StatementResponse = { policy: { name: string; enabled: boolean } | null; statement: BankStatement | null;
@@ -42,6 +43,7 @@ export const REASON_LABELS: Record<BankLineReason, string> = {
   payroll_settlement: "Saldo lançado na folha",
   credit_expired: "Crédito vencido",
   break_suppressed: "Intervalo intrajornada suprimido (indenizatório)",
+  rest_suppressed: "Descanso de 11 horas entre jornadas não concedido",
   decision_outdated: "Escolha da hora extra desatualizada: confira o dia de novo",
 };
 const hm = (minutes: number, signed = false) => {
@@ -201,6 +203,9 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
         confirmLabel="Registrar encerramento" loadingLabel="Registrando…" loading={busy} onConfirm={() => void settle()} onCancel={() => setConfirming(false)} /> : null}
       {detailed && statement.reviewDays.some((item) => item.issues.includes("MISSING_DAY")) ? <StatusPill variant="warn">{statement.reviewDays.filter((item) => item.issues.includes("MISSING_DAY")).length} dia(s) escalado(s) sem batida a tratar pelo DP</StatusPill> : null}
       {detailed && statement.reviewDays.some((item) => item.issues.includes("NIGHT_SHIFT")) ? <StatusPill variant="warn">Faixa noturna exige cálculo da hora reduzida e do adicional na folha</StatusPill> : null}
+      {detailed && employeeUid && canManage && statement.restReviews?.length ? <ul aria-label="Descanso de 11h a conferir" className="space-y-1 text-xs text-ds-caution">
+        {statement.restReviews.map((item) => <li key={item.date}><strong>{dateBR(item.date).slice(0, 5)}</strong> · {restReviewText(item)}</li>)}
+      </ul> : null}
       {statement.reviewDays.length ? <p className="break-words text-xs text-ds-ink-muted">{statement.reviewDays.length} {statement.reviewDays.length === 1 ? "dia exige" : "dias exigem"} revisão do DP{detailed ? "; os lançamentos seguros permanecem no extrato." : "."}</p> : null}
       {open.length ? <p className="text-xs text-ds-ink-muted">O mês em andamento entra no banco depois do fechamento pelo DP.</p> : null}
       {detailed && lines.length ? (

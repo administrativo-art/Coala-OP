@@ -17,6 +17,7 @@ export type RubricNature = keyof typeof RUBRIC_NATURES;
 export const RUBRIC_ITEMS = {
   overtime: { label: 'Hora extra', nature: '1003' },
   break_indemnity: { label: 'Intervalo intrajornada (descanso e refeição) não concedido', nature: '1006' },
+  rest_indemnity: { label: 'Intervalo interjornada (11 horas de descanso entre jornadas) não concedido', nature: '1006' },
   expired_credit: { label: 'Crédito vencido do banco de horas', nature: '1004' },
   bank_payroll: { label: 'Banco de horas pago na folha', nature: '1004' },
   night: { label: 'Tempo noturno', nature: '1205' },
@@ -50,10 +51,20 @@ export function equivalentMinutes(minutes: number, ratePercent: number) {
   return Math.max(0, Math.ceil((minutes * (100 + ratePercent)) / 100 - 1e-9));
 }
 
-function explain(item: RubricItem, minutes: number, ratePercent: number | null, launch: number) {
+const dayMonth = (value: string) => `${value.slice(8, 10)}/${value.slice(5, 7)}`;
+/** Uma frase por intervalo curto, com as duas batidas que o formaram. */
+function restDetail(line: BankLine) {
+  if (!line.rest) return '';
+  const { previousEnd, nextStart } = line.rest;
+  return `${dayMonth(nextStart)}: saída ${previousEnd.slice(11, 16)} de ${dayMonth(previousEnd)} e entrada ${nextStart.slice(11, 16)} de ${dayMonth(nextStart)}: `
+    + `descanso de ${clock(11 * 60 - line.minutes)}, faltou ${clock(line.minutes)} para 11h.`;
+}
+
+function explain(item: RubricItem, minutes: number, ratePercent: number | null, launch: number, details: string[]) {
   if (ratePercent !== null) {
     const rounded = (minutes * (100 + ratePercent)) % 100 !== 0 ? ' A fração de minuto foi arredondada para cima.' : '';
-    const origin = item === 'break_indemnity' ? 'Tempo de intervalo não concedido. ' : '';
+    const origin = item === 'break_indemnity' ? 'Tempo de intervalo não concedido. '
+      : item === 'rest_indemnity' ? `Descanso entre jornadas menor que 11 horas. ${details.map((text) => `${text} `).join('')}` : '';
     return `${origin}${clock(minutes)} apurada(s) × ${decimal((100 + ratePercent) / 100)} (hora normal + adicional de ${decimal(ratePercent)}%) = ${clock(launch)}. `
       + `O adicional já está incluído na quantidade; lançar em rubrica que não aplique o percentual de novo.${rounded}`;
   }
@@ -69,7 +80,8 @@ function explain(item: RubricItem, minutes: number, ratePercent: number | null, 
 }
 
 function itemOf(line: BankLine, wholeDayAbsence: boolean): { item: RubricItem; additional: RubricAdditional } | null {
-  if (line.nature === 'payroll_indemnity') return { item: 'break_indemnity', additional: 'included' };
+  // Intra e inter têm a mesma natureza 1006 e nunca se somam na mesma linha.
+  if (line.nature === 'payroll_indemnity') return { item: line.reason === 'rest_suppressed' ? 'rest_indemnity' : 'break_indemnity', additional: 'included' };
   if (line.nature === 'payroll_discount') {
     if (line.reason === 'payroll_settlement') return { item: 'settlement_discount', additional: 'discount' };
     return { item: wholeDayAbsence ? 'absence_day' : 'absence_hours', additional: 'discount' };
@@ -86,16 +98,16 @@ export function buildPayrollRubrics(input: {
   days: Array<{ date: string; unjustifiedAbsence: boolean; nightMinutes: number }>;
 }): PayrollRubric[] {
   const wholeDays = new Set(input.days.filter((day) => day.unjustifiedAbsence).map((day) => day.date));
-  const groups = new Map<string, { item: RubricItem; additional: RubricAdditional; ratePercent: number | null; minutes: number; dates: Set<string> }>();
-  const add = (item: RubricItem, additional: RubricAdditional, ratePercent: number | null, minutes: number, date: string) => {
+  const groups = new Map<string, { item: RubricItem; additional: RubricAdditional; ratePercent: number | null; minutes: number; dates: Set<string>; details: Array<{ date: string; text: string }> }>();
+  const add = (item: RubricItem, additional: RubricAdditional, ratePercent: number | null, minutes: number, date: string, detail = '') => {
     if (!minutes) return;
     const key = JSON.stringify([item, ratePercent]);
-    const current = groups.get(key) ?? { item, additional, ratePercent, minutes: 0, dates: new Set<string>() };
-    current.minutes += minutes; current.dates.add(date); groups.set(key, current);
+    const current = groups.get(key) ?? { item, additional, ratePercent, minutes: 0, dates: new Set<string>(), details: [] };
+    current.minutes += minutes; current.dates.add(date); if (detail) current.details.push({ date, text: detail }); groups.set(key, current);
   };
   for (const { date, line } of input.lines) {
     const found = itemOf(line, wholeDays.has(date));
-    if (found) add(found.item, found.additional, found.additional === 'included' ? line.ratePercent! : null, line.minutes, date);
+    if (found) add(found.item, found.additional, found.additional === 'included' ? line.ratePercent! : null, line.minutes, date, restDetail(line));
   }
   for (const day of input.days) add('night', 'not_included', null, day.nightMinutes, day.date);
   const order = Object.keys(RUBRIC_ITEMS);
@@ -106,6 +118,6 @@ export function buildPayrollRubrics(input: {
       const launchMinutes = group.ratePercent === null ? group.minutes : equivalentMinutes(group.minutes, group.ratePercent);
       return { item: group.item, label, nature, natureName: nature ? RUBRIC_NATURES[nature] : null, minutes: group.minutes,
         ratePercent: group.ratePercent, additional: group.additional, launchMinutes, dates: [...group.dates].sort(),
-        explanation: explain(group.item, group.minutes, group.ratePercent, launchMinutes) };
+        explanation: explain(group.item, group.minutes, group.ratePercent, launchMinutes, group.details.sort((left, right) => left.date.localeCompare(right.date)).map((detail) => detail.text)) };
     });
 }
