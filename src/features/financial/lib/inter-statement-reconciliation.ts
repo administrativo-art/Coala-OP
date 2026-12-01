@@ -58,6 +58,11 @@ export function refreshStatementSessionItem(
     return sanitizeStatementSessionItemForFirestore({
       ...current,
       ...incoming,
+      ...(currentStatus === "pending" && incomingStatus !== "completed" ? {
+        expenseDraft: current.expenseDraft,
+        financialDraft: current.financialDraft,
+        status: current.status,
+      } : {}),
       auditHistory: current.auditHistory,
       auditSnapshot: current.auditSnapshot,
       auditRevision: current.auditRevision,
