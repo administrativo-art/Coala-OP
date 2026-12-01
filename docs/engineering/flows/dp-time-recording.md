@@ -594,3 +594,5 @@ Modelo na seção 9 do plano. **Nada muda para quem usa**: o único fechamento d
 - **Volta atrás:** desligar a chave impede competência nova por organização; a que já é continua fechando, reabrindo e aparecendo por organização, porque o fechamento geral não a aceita.
 - **Cancelamento de envios:** confere se a solicitação é do mesmo pacote; exclui também tentativas anteriores sem ato; envio que termina depois da reabertura é cancelado na hora; parado há mais de uma hora entra no aviso. Assinatura que chegue depois de um cancelamento continua arquivada como prova da versão superada.
 - E2E em observação: `tests/e2e/hr/time-closure-record.spec.ts` (servidor simulado).
+
+**Ligado em 01/12/2026** (`DP_TIME_ORGANIZATION_CLOSURE_ENABLED="true"`), por decisão do programador (“finalize até o passo 3”), após revisão final sem bloqueante para a participação de uma pessoa. Vale para toda competência que ainda não teve fechamento geral. Desligar devolve o fechamento geral somente enquanto a competência não tiver entrada de organização gravada. As seções acima que dizem “sem rota”, “sem tela” ou “chave desligada” descrevem os passos anteriores.
