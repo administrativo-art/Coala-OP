@@ -414,7 +414,7 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
   assertClosureAccess(context, 'close');
   const deps = { ...defaults, ...injected };
   const { at, clockSource } = await actInstant(deps.clock);
-  if (!competenceEnded(input.competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês encerrado há pelo menos um dia em todos os fusos.');
+  if (!competenceEnded(input.competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês que já terminou.');
   const roster = await deps.readRoster(deps.mainDb, context.workspace_id, input.competence);
   // A competência já terminou: novas trocas não podem ser abertas. Uma troca pendente lida aqui só pode caminhar
   // para um estado terminal, então uma leitura concorrente no máximo bloqueia conservadoramente esta tentativa.
