@@ -23,4 +23,4 @@ Não é histórico contratual individual, holerite, cálculo de diferenças retr
 
 ## Estado
 
-Implementação em andamento no worktree isolado `Coala-OP-cct-remuneracao-20261201`, branch `ops/cct-remuneracao-20261201`. Evidências privadas no chamado homônimo. Atualizar o estado ao concluir verificações e implantação.
+Implementação e validação local concluídas no worktree isolado `Coala-OP-cct-remuneracao-20261201`, branch `ops/cct-remuneracao-20261201`, com revisão independente aprovada. A entrega segue pela [PR #1061](https://github.com/administrativo-art/Coala-OP/pull/1061), seu CI e a promoção seletiva para produção. Os resultados de publicação, recuperação dos três eventos e arquivamento do PDF ficam nas evidências privadas do chamado homônimo; o encerramento exige as conferências do item 6 e do acervo.
