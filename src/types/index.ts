@@ -1088,6 +1088,10 @@ export type User = {
   operationalUnitPeriods?: import('@/lib/operational-unit-periods').OperationalUnitPeriod[];
   birthDate?: Timestamp;
   shiftDefinitionId?: string;
+  /** Política de cobertura por pessoa, com vigência (cadastro do colaborador, 01/12/2026). Ausente ou nulo = desligado. */
+  coveragePeriod?: import('@/lib/dp-person-flex').PersonFlexPeriod | null;
+  /** "Entre unidades" por pessoa, com vigência. Ausente ou nulo = desligado. */
+  crossUnitPeriod?: import('@/lib/dp-person-flex').PersonFlexPeriod | null;
   overnight?: boolean;
   loginRestrictionEnabled?: boolean;
   needsTransportVoucher?: boolean;

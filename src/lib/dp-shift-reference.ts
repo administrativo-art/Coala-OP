@@ -1,6 +1,7 @@
 import { operationalUnitsOnDate, validateOperationalPeriods } from '@/lib/operational-unit-periods';
 import type { DPJourney, DPShiftDefinition } from '@/types';
 import { dpCoverageDecision } from './dp-coverage-policy';
+import { personFlexActiveOn } from './dp-person-flex';
 import type { DPJourneyResolvedBy } from './dp-journey-resolution';
 
 type ShiftDefinitionSource = Partial<DPShiftDefinition> & { id: string };
@@ -53,7 +54,8 @@ export function buildDPShiftReference(params: {
   const { user, journey, resolvedBy, definition } = params;
   const employerUnitId = stringOrNull(user.employerUnitId);
   const employerCnpj = stringOrNull(user.employerCnpj);
-  const coverage = dpCoverageDecision(journey, { jobRoleId: user.jobRoleId, jobFunctionIds: user.jobFunctionIds });
+  const coverage = dpCoverageDecision(journey, { coveragePeriod: user.coveragePeriod }, params.date);
+  const crossUnit = personFlexActiveOn(user.crossUnitPeriod, params.date);
   return {
     schemaVersion: 1 as const,
     source: 'dp_schedule_write' as const,
@@ -112,6 +114,8 @@ export function buildDPShiftReference(params: {
     // Política de jornada de cobertura decidida na escrita, pelo cargo e funções capturados acima; ausente quando
     // não se aplica, para não mudar a forma das referências já congeladas.
     ...(coverage ? { coverage } : {}),
+    // "Entre unidades" por pessoa, decidido na escrita pela vigência do cadastro.
+    ...(crossUnit ? { crossUnit: true as const } : {}),
   };
 }
 

@@ -352,6 +352,13 @@ const userSchema = z.object({
   admissionDate: z.string().optional(),
   birthDate: z.string().optional(),
   shiftDefinitionId: z.string().optional(),
+  // Jornada por pessoa, com vigência (01/12/2026): política de cobertura e "Entre unidades".
+  coverageEnabled: z.boolean().optional(),
+  coverageFrom: z.string().optional(),
+  coverageTo: z.string().optional(),
+  crossUnitEnabled: z.boolean().optional(),
+  crossUnitFrom: z.string().optional(),
+  crossUnitTo: z.string().optional(),
   needsTransportVoucher: z.boolean().optional(),
   transportVoucherValue: z.coerce.number().nonnegative().optional(),
   pdvAccessEnabled: z.boolean().optional(),
@@ -373,6 +380,8 @@ function firstUserFormError(errors: FieldErrors<UserFormValues>) {
 }
 
 const USER_AUDIT_FIELDS = [
+  'coveragePeriod',
+  'crossUnitPeriod',
   'username',
   'corporateGoogleEmail',
   'profileId',
@@ -507,6 +516,7 @@ export function UserManagement({
         admissionDate: '',
         birthDate: '',
         shiftDefinitionId: '',
+        coverageEnabled: false, coverageFrom: '', coverageTo: '', crossUnitEnabled: false, crossUnitFrom: '', crossUnitTo: '',
         needsTransportVoucher: false,
         transportVoucherValue: undefined,
     }
@@ -793,6 +803,7 @@ export function UserManagement({
       admissionDate: '',
       birthDate: '',
       shiftDefinitionId: '',
+      coverageEnabled: false, coverageFrom: '', coverageTo: '', crossUnitEnabled: false, crossUnitFrom: '', crossUnitTo: '',
       needsTransportVoucher: false,
       transportVoucherValue: undefined,
     });
@@ -835,6 +846,8 @@ export function UserManagement({
       admissionDate: timestampToDateInput(user.admissionDate),
       birthDate: timestampToDateInput(user.birthDate),
       shiftDefinitionId: user.shiftDefinitionId ?? '',
+      coverageEnabled: Boolean(user.coveragePeriod), coverageFrom: user.coveragePeriod?.validFrom ?? '', coverageTo: user.coveragePeriod?.validTo ?? '',
+      crossUnitEnabled: Boolean(user.crossUnitPeriod), crossUnitFrom: user.crossUnitPeriod?.validFrom ?? '', crossUnitTo: user.crossUnitPeriod?.validTo ?? '',
       needsTransportVoucher: user.needsTransportVoucher ?? false,
       transportVoucherValue: user.transportVoucherValue,
       pdvAccessEnabled: user.pdvAccessEnabled ?? hasActivePdvAccess(user as unknown as Record<string, unknown>),
@@ -1050,6 +1063,14 @@ export function UserManagement({
       : [];
 
     if (editingUser) {
+      for (const [enabled, from, to, label, fromField, toField] of [
+        [values.coverageEnabled, values.coverageFrom, values.coverageTo, 'da política de cobertura', 'coverageFrom', 'coverageTo'],
+        [values.crossUnitEnabled, values.crossUnitFrom, values.crossUnitTo, 'de “Entre unidades”', 'crossUnitFrom', 'crossUnitTo'],
+      ] as const) {
+        if (!enabled) continue;
+        if (!from) { form.setError(fromField, { type: 'manual', message: `Informe o início ${label}.` }); return; }
+        if (to && to < from) { form.setError(toField, { type: 'manual', message: 'O fim não pode ser antes do início.' }); return; }
+      }
       const updatedData: Partial<User> = {
           ...values,
           corporateGoogleEmail: values.corporateGoogleEmail?.trim().toLowerCase() || null,
@@ -1074,10 +1095,14 @@ export function UserManagement({
           admissionDate,
           birthDate,
           shiftDefinitionId: values.shiftDefinitionId || undefined,
+          coveragePeriod: values.coverageEnabled ? { validFrom: values.coverageFrom ?? '', ...(values.coverageTo ? { validTo: values.coverageTo } : {}) } : null,
+          crossUnitPeriod: values.crossUnitEnabled ? { validFrom: values.crossUnitFrom ?? '', ...(values.crossUnitTo ? { validTo: values.crossUnitTo } : {}) } : null,
           needsTransportVoucher: values.needsTransportVoucher,
           transportVoucherValue: values.needsTransportVoucher ? values.transportVoucherValue : undefined,
           transportVoucherHistory,
       };
+      // Campos só do formulário não vão ao cadastro; o servidor recebe apenas os períodos montados acima.
+      for (const key of ['coverageEnabled', 'coverageFrom', 'coverageTo', 'crossUnitEnabled', 'crossUnitFrom', 'crossUnitTo']) delete (updatedData as Record<string, unknown>)[key];
       const mergedUser: User & { contractChangeReason?: string; contractEffectiveDate?: string } = { ...editingUser, ...updatedData,
         ...(contractChanged ? { contractChangeReason: contractChangeReason.trim(), contractEffectiveDate } : {}),
       };
@@ -1655,6 +1680,41 @@ export function UserManagement({
                         />
                       </div>
                     </EditRow>
+                  ) : null}
+                  {!createOnly ? (
+                    <>
+                      {([
+                        { n: 4, key: 'coverage', label: 'Política de cobertura', description: 'Sem horário fixo: o turno é só o guia e o dia vale pela carga da jornada.',
+                          help: 'Para quem circula e cobre unidades. A entrada e a saída no relógio não geram aviso; o saldo do dia é o trabalhado contra a carga, com tolerância de até 10 min no dia. A decisão fica gravada nos turnos escritos a partir da vigência; turnos já escalados só mudam por correção do DP. Exige “Usar o expediente definido no turno” ligado na jornada; desligado lá, esta regra não vale. Encerrar a vigência não desfaz turnos já escritos.' },
+                        { n: 5, key: 'crossUnit', label: 'Entre unidades', description: 'Pode bater o ponto em qualquer unidade do vínculo, sem aviso de outra unidade.',
+                          help: 'Libera a escolha da unidade na batida e tira o aviso “Batida em outra unidade” dos turnos escritos a partir da vigência. Não liga geolocalização. Encerrar a vigência não desfaz turnos já escritos.' },
+                      ] as const).map((row) => (
+                        <EditRow key={row.key} number={row.n} label={row.label} labelId={`collaborator-edit-${row.key}`} description={row.description} help={row.help}>
+                          <div className="space-y-3">
+                            <FormField control={form.control} name={`${row.key}Enabled` as 'coverageEnabled' | 'crossUnitEnabled'} render={({ field }) => (
+                              <label className="flex items-center justify-between gap-3 text-[13px] font-bold">
+                                <span>{field.value ? 'Ativa' : 'Desativada'}</span>
+                                <FormControl><Switch aria-label={row.label} checked={!!field.value} onCheckedChange={(checked) => {
+                                  field.onChange(checked);
+                                  const fromName = `${row.key}From` as 'coverageFrom' | 'crossUnitFrom';
+                                  if (checked && !form.getValues(fromName)) form.setValue(fromName, new Date().toISOString().slice(0, 10), { shouldDirty: true });
+                                }} /></FormControl>
+                              </label>
+                            )} />
+                            {form.watch(`${row.key}Enabled` as 'coverageEnabled' | 'crossUnitEnabled') ? (
+                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                <FormField control={form.control} name={`${row.key}From` as 'coverageFrom' | 'crossUnitFrom'} render={({ field }) => (
+                                  <div><label className="text-xs font-bold text-ds-ink-2">A partir de<FormControl><Input type="date" {...field} value={field.value ?? ''} /></FormControl></label><FormMessage /></div>
+                                )} />
+                                <FormField control={form.control} name={`${row.key}To` as 'coverageTo' | 'crossUnitTo'} render={({ field }) => (
+                                  <div><label className="text-xs font-bold text-ds-ink-2">Até (opcional)<FormControl><Input type="date" {...field} value={field.value ?? ''} /></FormControl></label><FormMessage /></div>
+                                )} />
+                              </div>
+                            ) : null}
+                          </div>
+                        </EditRow>
+                      ))}
+                    </>
                   ) : null}
                 </EditSection>
                 </div>
