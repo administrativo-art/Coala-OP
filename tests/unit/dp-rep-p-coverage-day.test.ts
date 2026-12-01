@@ -13,10 +13,10 @@ const day = (shift: DayShift, ...times: string[]) => buildDayView({ date: '2026-
     executionUnitId: 'u', receiptStatus: 'available' as const })) });
 
 describe('Política de jornada de cobertura no dia', () => {
-  it('cumpriu as 6h do turno: nada a revisar, saldo do dia zero, mostra até quando pode estender', () => {
+  it('cumpriu só as 6h do turno: nada a revisar, mas o saldo do dia é contra a carga (−2h), como no banco', () => {
     const result = day(coverage, '09:00', '12:00', '12:15', '15:15');
     assert.deepEqual(result.incidents, []);
-    assert.equal(result.balanceMinutes, 0);
+    assert.equal(result.balanceMinutes, -120);
     assert.equal(result.extendUntil, '18:00');
   });
 
@@ -28,11 +28,25 @@ describe('Política de jornada de cobertura no dia', () => {
     assert.equal(result.deviation, null);
   });
 
-  it('a tolerância vale na saída pela carga: 8h03 fica sem ocorrência; 8h06 é saída após o previsto', () => {
-    assert.deepEqual(day(coverage, '09:00', '12:00', '13:00', '18:03').incidents, []);
+  it('a tolerância é líquida no dia: 8h03 não tem saldo; 8h06 vira +6 (conta inteiro) e nunca é "saída após o previsto"', () => {
+    assert.equal(day(coverage, '09:00', '12:00', '13:00', '18:03').balanceMinutes, 0);
     const over = day(coverage, '09:00', '12:00', '13:00', '18:06');
-    assert.deepEqual(over.incidents, ['late_exit']);
+    assert.deepEqual(over.incidents, []);
     assert.equal(over.balanceMinutes, 6);
+    assert.equal(over.deviation, null);
+  });
+
+  it('6h04 com 15 min de intervalo está dentro da tolerância do dia: sem alerta de intervalo', () => {
+    const result = day(coverage, '09:00', '12:00', '12:15', '15:19');
+    assert.equal(result.workedMinutes, 364);
+    assert.deepEqual(result.incidents, []);
+    assert.equal(result.expectedBreakMinutes, 15);
+  });
+
+  it('6h11 passa do limite de 6h mais a tolerância: o intervalo mínimo vira 1h', () => {
+    const result = day(coverage, '09:00', '12:00', '12:15', '15:26');
+    assert.ok(result.incidents.includes('short_break'));
+    assert.equal(result.expectedBreakMinutes, 60);
   });
 
   it('passou de 6h com intervalo menor que 1h: intervalo insuficiente (grave)', () => {
@@ -51,21 +65,17 @@ describe('Política de jornada de cobertura no dia', () => {
     assert.deepEqual(day(coverage, '09:00', '12:00', '13:05', '17:30').incidents, ['long_break']);
   });
 
-  it('saiu antes do fim do turno: saída antes do fim da cobertura (grave); débito no dia contra o turno', () => {
+  it('sem horário fixo: sair antes do fim do turno não gera alerta; vira só saldo contra a carga', () => {
     const result = day(coverage, '09:00', '12:00', '12:15', '14:30');
-    assert.deepEqual(result.incidents, ['coverage_early_exit']);
-    assert.equal(result.balanceMinutes, -45);
+    assert.deepEqual(result.incidents, []);
+    assert.equal(result.deviation, null);
+    assert.equal(result.balanceMinutes, -165);
   });
 
-  it('chegou depois do início além da tolerância: entrada após o previsto (leve)', () => {
-    assert.deepEqual(day(coverage, '09:10', '12:00', '12:15', '15:15').incidents, ['late_start']);
-  });
-
-  it('fora da política (atendente), ficar até 18:00 continua "Saída após o previsto"; sair cedo é leve', () => {
-    const late = day(attendant, '09:00', '12:00', '12:15', '18:00');
-    assert.deepEqual(late.incidents, ['late_exit']);
-    assert.equal(late.extendUntil, null);
-    assert.deepEqual(day(attendant, '09:00', '12:00', '12:15', '14:30').incidents, ['early_exit']);
+  it('sem horário fixo: chegar depois do início do turno não gera "entrada após o previsto"', () => {
+    const result = day(coverage, '10:17', '14:23', '14:38', '16:33');
+    assert.deepEqual(result.incidents, []);
+    assert.equal(result.deviation, null);
   });
 
   it('dia manual prevalece: com segmentos manuais a cobertura não se aplica', () => {

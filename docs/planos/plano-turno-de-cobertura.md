@@ -53,6 +53,12 @@ Assim, 6h trabalhadas num turno de 6h aparecem como 0:00 na tela do dia e −2h 
    - **Aviso de dia sem batidas:** cita o prazo da falta automática (`dueAt`), não uma falta já registrada.
 7. **Fonte única de cálculo:** o servidor calcula o resumo de cada dia (ocorrências, saldo prévio, limite de extensão e faixa de intervalo) com um contrato central e o devolve pronto. Web e Coala Go só exibem. Isso vem antes da regra de cobertura, para que ela seja escrita uma vez só.
 
+### Decisão de 01/12/2026: cobertura sem horário fixo
+
+O programador decidiu que a pessoa na cobertura **não tem horário fixo de entrada e saída**; o turno é só o guia e o dia vale pela carga da jornada. Efeito: sem as ocorrências de horário (`late_start`, `early_exit`, `coverage_early_exit`, `late_exit`), saldo do dia igual ao do banco (carga, tolerância líquida de 10 min) e limite de 6h do intervalo com a tolerância do dia. Implementação e pendências jurídicas em [dp-time-recording.md](../engineering/flows/dp-time-recording.md) (regra do dia, versão 3).
+
+Pendências jurídicas nomeadas pela revisão de Doc Brown em 01/12/2026 (orientação, não parecer): (1) tolerância líquida de 10 min/dia sobre trabalhado − carga frente ao art. 58 §1º e à Súmula 366 do TST, com a alternativa por marcação; (2) jornada de cobertura sem horário fixo (art. 74 da CLT); (3) AEJ registro 04 para dia sem horário fixo, que hoje declara o turno (6h líquidas) enquanto tela e banco valem a carga; (4) tolerância de 10 min no limite de 6h do intervalo (art. 71 §1º e §4º, Súmula 437), com a alternativa de 360 estrito; (5) desconto em folha de saldo negativo (art. 462); (6) edição no lugar de jornada publicada e reescrita de `journeyResolution` em mês aberto (retroatividade, isonomia, art. 468); (7) `break-status.ts` e Coala Go (`TimeRules.kt`) fora de paridade com a regra v3. Não liberar o fechamento de novembro da colaboradora afetada nem o Coala Go na regra v3 até tratar 1, 2 e 6.
+
 ## 4. Pendências a confirmar
 
 - **Doc Brown:**

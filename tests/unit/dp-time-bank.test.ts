@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import { applyWeeklyOvertimeLimits, bankLinesWithMovements, buildStatement, categoryFor, computeBankDay, journeyReferenceMinutes, monthTotals, overnightWorkDate,
   type BankDayInput, type BankPolicy, type BankShift } from '../../src/features/dp/time-bank/core';
 import { cycleLabel, cycleOf, presetOf } from '../../src/features/dp/time-bank/cycle';
+import { buildDayView, type DayShift } from '../../src/features/dp/rep-p/day-model';
 import type { DPOvertimeCategory } from '../../src/types';
 
 const categories: DPOvertimeCategory[] = [
@@ -273,6 +274,18 @@ describe('Banco na Política de jornada de cobertura (25/11/2026)', () => {
 
   it('saiu 6 min depois do limite: conta inteiro', () => {
     assert.equal(at8(coverage, '09:00', '12:00', '13:00', '18:06').deltaMinutes, 6);
+  });
+
+  it('sem horário fixo: o saldo do dia na tela do ponto é igual ao do banco, entrando em qualquer hora', () => {
+    const screenShift: DayShift = { type: 'work', startTime: '09:00', endTime: '15:15', shiftName: 'CS', unitName: 'U', breakType: 'fixed',
+      breakStart: '12:00', breakEnd: '12:15', breakDurationMinutes: 15, breakWindowStart: null, breakWindowEnd: null, expectedPunches: 4,
+      toleranceMinutes: 5, unitId: 'u', coverage: true, referenceMinutes: 480 };
+    for (const times of [['09:00', '12:00', '12:15', '15:15'], ['09:00', '12:00', '13:00', '18:03'], ['09:00', '12:00', '13:00', '18:06'],
+      ['10:17', '14:23', '14:38', '16:33'], ['09:00', '12:00', '13:00', '17:20']]) {
+      const view = buildDayView({ date: '2026-12-01', today: '2026-12-02', shift: screenShift, absences: [],
+        markings: times.map((time, index) => ({ receiptId: `r${index}`, markedAt: at('2026-12-01', time), nsr: index + 1, executionUnitId: 'u', receiptStatus: 'available' as const })) });
+      assert.equal(view.balanceMinutes, at8(coverage, ...times).deltaMinutes, times.join(' '));
+    }
   });
 
   it('fora da política, o mesmo horário compara a saída com o fim do turno (sem tolerância)', () => {
