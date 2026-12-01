@@ -143,9 +143,9 @@ function statusVariant(status: DPJourney['status']) {
 function CoveragePolicyInfo() {
   return (
     <InfoTooltip title="O que é a política de cobertura">
-      <p>O turno escalado marca o início e a cobertura mínima na unidade.</p>
-      <p>Quem está nesta política pode estender o dia até completar a carga da jornada, com 1h de intervalo, sem gerar “Saída após o previsto”. Até 6h trabalhadas, vale o intervalo do turno.</p>
-      <p>O banco de horas continua comparando com a carga da jornada. A decisão vale para os turnos escritos depois de salvar; dias já escalados não mudam.</p>
+      <p>Quem está nesta política não tem horário fixo de entrada e saída: o turno escalado é só o guia da unidade. O dia vale pela carga da jornada, e a entrada e a saída no relógio não geram aviso.</p>
+      <p>A tolerância é líquida no dia: diferença de até 10 min entre o trabalhado e a carga não vira saldo. Acima de 6h trabalhadas (mais a tolerância), o intervalo mínimo é 1h numa pausa só; até lá, vale o do turno.</p>
+      <p>O banco de horas e a coluna Saldo do dia comparam com a carga da jornada. A decisão fica gravada nos turnos escritos depois de salvar; turnos já escalados só mudam por correção do DP.</p>
     </InfoTooltip>
   );
 }

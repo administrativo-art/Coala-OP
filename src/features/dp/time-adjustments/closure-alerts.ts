@@ -1,3 +1,4 @@
+import { LEGAL_EDGE_TOLERANCE } from '@/features/dp/time-config/policy-rules';
 import { COVERAGE_LONG_DAY_MINUTES, coverageOf, INCIDENT_SEVERITY, pauseLengths, plannedBreakMinutesOf, toleranceOf, type DayIncident, type DayView } from '../rep-p/day-model';
 
 /** A stricter display warning must not activate new payroll consequences before rollout. */
@@ -5,7 +6,7 @@ export function blockingClosureIncidents(day: DayView, policyRulesActive: boolea
   const expectedBreak = plannedBreakMinutesOf(day.shift);
   const legacyShortBreak = day.breakMinutes !== null && expectedBreak > 0 && day.breakMinutes < expectedBreak - toleranceOf(day.shift)
     || Boolean(day.shift?.breakMinPauseMinutes && pauseLengths(day.markings).some(length => length < day.shift!.breakMinPauseMinutes!));
-  const coverageShortBreak = Boolean(coverageOf(day.shift, day.manualSegments ?? [])) && day.workedMinutes > COVERAGE_LONG_DAY_MINUTES;
+  const coverageShortBreak = Boolean(coverageOf(day.shift, day.manualSegments ?? [])) && day.workedMinutes > COVERAGE_LONG_DAY_MINUTES + LEGAL_EDGE_TOLERANCE.dailyMinutes;
   return day.incidents.filter(incident => INCIDENT_SEVERITY[incident] === 'danger'
     && (incident !== 'short_break' || policyRulesActive || legacyShortBreak || coverageShortBreak));
 }

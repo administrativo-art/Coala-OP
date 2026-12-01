@@ -79,6 +79,7 @@ test('stored v3 to v9 calculations are readable while unknown algorithms fail cl
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v7'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v8'), true);
   assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v9'), true);
+  assert.equal(isReadableTimeBankAlgorithmVersion('time-bank-v10'), true);
   for (const value of ['time-bank-v2', 'time-bank-v999', null, undefined]) assert.equal(isReadableTimeBankAlgorithmVersion(value), false);
 });
 
