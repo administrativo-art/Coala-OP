@@ -1,6 +1,7 @@
 import { applyTreatments } from "@/features/dp/time-adjustments/effective";
 import { pairedNightMinutes, toleratedNightMinutes } from "@/features/dp/time-bank/core";
-import { absorbedEdgeMinutes, assessBreak, breakToleranceFor, suppressedBreakMinutes, type BreakReviewReason } from "@/features/dp/time-config/policy-rules";
+import { coverageDayBalance, coverageToleranceCap } from "@/features/dp/time-config/coverage-day-rule";
+import { absorbedEdgeMinutes, assessBreak, breakToleranceFor, LEGAL_EDGE_TOLERANCE, suppressedBreakMinutes, type BreakReviewReason } from "@/features/dp/time-config/policy-rules";
 import type { DPPolicyTolerances } from "@/types";
 
 import { repPInstantMs } from "./time-zones";
@@ -261,18 +262,19 @@ export function buildDayView(input: { date: string; today: string; shift: DayShi
   if (shift && !manualSegments.length && markings.length >= 2 && markings.length % 2 === 0 && shift.startTime && shift.endTime) {
     const endDiff = minutesSince(input.date, markings[markings.length - 1].markedAt) - minutesOf(shift.endTime);
     const startDiff = minutesSince(input.date, markings[0].markedAt) - minutesOf(shift.startTime);
-    // Tolerância só no início e no fim da jornada (decisão de 25/11/2026). Na cobertura, ficar além do turno até
-    // completar a carga é esperado: a saída tardia conta pelos minutos trabalhados acima da carga.
-    const lateBeyondCoverage = coverage ? worked > coverage.reference + tolerance : endDiff > tolerance;
-    const endDeviates = endDiff < -tolerance || (coverage ? lateBeyondCoverage : endDiff > tolerance);
-    if (endDeviates) deviation = { edge: "end", minutes: coverage && endDiff > 0 ? worked - coverage.reference : endDiff };
-    else if (Math.abs(startDiff) > tolerance) deviation = { edge: "start", minutes: startDiff };
-    if (lateBeyondCoverage) incidents.push("late_exit");
-    if (startDiff > tolerance) incidents.push("late_start");
-    if (endDiff < -tolerance) incidents.push(coverage ? "coverage_early_exit" : "early_exit");
+    // Tolerância só no início e no fim da jornada (decisão de 25/11/2026). Na cobertura (01/12/2026) não há horário
+    // fixo: o turno é só o guia, então entrada e saída no relógio não geram ocorrência nem desvio; vale a carga.
+    if (!coverage) {
+      const endDeviates = endDiff < -tolerance || endDiff > tolerance;
+      if (endDeviates) deviation = { edge: "end", minutes: endDiff };
+      else if (Math.abs(startDiff) > tolerance) deviation = { edge: "start", minutes: startDiff };
+      if (endDiff > tolerance) incidents.push("late_exit");
+      if (startDiff > tolerance) incidents.push("late_start");
+      if (endDiff < -tolerance) incidents.push("early_exit");
+    }
   }
   // Na cobertura, acima de 6h trabalhadas o intervalo esperado é 1h; até 6h, o do turno.
-  const longCoverageDay = Boolean(coverage) && worked > COVERAGE_LONG_DAY_MINUTES;
+  const longCoverageDay = Boolean(coverage) && worked > COVERAGE_LONG_DAY_MINUTES + LEGAL_EDGE_TOLERANCE.dailyMinutes;
   const expectedBreakValue = longCoverageDay ? COVERAGE_LONG_DAY_BREAK_MINUTES : plannedBreakMinutesOf(shift);
   const expectedBreak = expectedBreakValue > 0 ? expectedBreakValue : null;
   const classificationsComplete = markings.length > 0 && markings.every((marking) => marking.classification?.purpose);
@@ -303,23 +305,21 @@ export function buildDayView(input: { date: string; today: string; shift: DayShi
     incidents.push("other_unit");
   }
   const comparable = past && shift && !absence && markings.length % 2 === 0 && plannedWorkMinutes !== null;
-  // Na cobertura, entre o turno e a carga não há saldo no dia (o banco compara com a carga).
-  const differenceOf = (minutes: number) => coverage
-    ? (minutes < coverage.planned ? minutes - coverage.planned : Math.max(0, minutes - coverage.reference))
-    : minutes - plannedWorkMinutes!;
-  const difference = !comparable ? null : differenceOf(worked);
+  // Cobertura: o saldo do dia é o tempo trabalhado contra a carga, com a tolerância líquida do dia (mesma regra do banco).
+  const coverageBalance = coverage && comparable
+    ? coverageDayBalance(worked, coverage.reference, coverageToleranceCap(shift?.policyTolerances, shift?.toleranceMinutes)) : null;
+  const difference = !comparable ? null : coverage ? coverageBalance : worked - plannedWorkMinutes!;
   // Com tolerâncias na política, a prévia usa a mesma função do banco: as pontas são absorvidas no tempo trabalhado
-  // ANTES de comparar (na cobertura a comparação não é linear). Sem elas, vale a tolerância da jornada sobre a diferença.
-  let balanceMinutes = difference === null ? null : Math.abs(difference) <= tolerance ? 0 : difference;
-  if (difference !== null && shift?.policyTolerances) {
+  // ANTES de comparar. Sem elas, vale a tolerância da jornada sobre a diferença. Na cobertura a regra é a líquida acima.
+  let balanceMinutes = difference === null ? null : coverage ? difference : Math.abs(difference) <= tolerance ? 0 : difference;
+  if (!coverage && difference !== null && shift?.policyTolerances) {
     let considered = worked;
     if (shift.startTime && shift.endTime && !manualSegments.length) {
       const early = markings.length ? minutesOf(shift.startTime) - minutesSince(input.date, markings[0].markedAt) : 0;
-      const end = coverage ? minutesOf(shift.startTime) + coverage.reference + COVERAGE_LONG_DAY_BREAK_MINUTES : minutesOf(shift.endTime);
-      const late = markings.length ? minutesSince(input.date, markings[markings.length - 1].markedAt) - end : 0;
+      const late = markings.length ? minutesSince(input.date, markings[markings.length - 1].markedAt) - minutesOf(shift.endTime) : 0;
       if (markings.length) considered = worked - absorbedEdgeMinutes([early, late], shift.policyTolerances).minutes;
     }
-    balanceMinutes = differenceOf(considered);
+    balanceMinutes = considered - plannedWorkMinutes!;
   }
   return { date: input.date, shift: input.shift, manualSegments, markings, allMarkings, absence, incidents, workedMinutes: worked, breakMinutes,
     plannedWorkMinutes, nightMinutes, balanceMinutes, deviation, extendUntil: coverage?.extendUntil ?? null,

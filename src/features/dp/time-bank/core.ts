@@ -22,6 +22,7 @@
  */
 import type { DPAbsenceType, DPOvertimeCategory, DPOvertimePolicy, DPPolicyTolerances } from '@/types';
 
+import { coverageDayBalance, coverageToleranceCap } from '../time-config/coverage-day-rule';
 import { absorbedEdgeMinutes, assessBreak } from '../time-config/policy-rules';
 import { consideredMarkings, reducedNightMinutes, splitNight, type NightSplit } from './night-hour';
 import { walkBankLots, type BankOrigin } from './bank-lots';
@@ -30,11 +31,12 @@ import { workSpanOf, type RestReview, type WorkSpan } from './rest';
 // v5: minutos noturnos do turno das 22h. v6: escolha da hora extra por dia. v7: o turno retirado pela falta automática fica no cálculo.
 // v8: guarda a primeira e a última batida do dia e apura o descanso de 11h entre jornadas.
 // v9: hora noturna reduzida, quando a data de início está configurada.
-export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v9' as const;
-export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | 'time-bank-v8' | typeof TIME_BANK_ALGORITHM_VERSION;
+// v10 (01/12/2026): cobertura sem horário fixo; tolerância líquida do dia sobre a carga, no lugar da tolerância por ponta.
+export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v10' as const;
+export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | 'time-bank-v8' | 'time-bank-v9' | typeof TIME_BANK_ALGORITHM_VERSION;
 /** Saved calculations remain immutable and readable after an implementation update. */
 export function isReadableTimeBankAlgorithmVersion(value: unknown): value is TimeBankAlgorithmVersion {
-  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === 'time-bank-v8' || value === TIME_BANK_ALGORITHM_VERSION;
+  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === 'time-bank-v8' || value === 'time-bank-v9' || value === TIME_BANK_ALGORITHM_VERSION;
 }
 export const MARKING_TOLERANCE_LIMIT = 5;
 
@@ -353,15 +355,17 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
   let considered = worked;
   const policyTolerances = policy?.tolerances;
   const tolerance = Math.min(shift!.toleranceMinutes ?? 0, 2 * MARKING_TOLERANCE_LIMIT);
-  if (markings.length && shift!.startTime && shift!.endTime && (policyTolerances || tolerance > 0)) {
+  const coverageDay = isCoverageShift(shift!);
+  if (coverageDay) {
+    // Cobertura (01/12/2026): sem horário fixo; tolerância líquida do dia sobre a carga, igual à tela do ponto.
+    const balance = coverageDayBalance(worked, reference, coverageToleranceCap(policyTolerances, shift!.toleranceMinutes));
+    considered = balance === 0 ? reference : worked;
+    day.toleranceApplied = balance === 0 && worked !== reference;
+  } else if (markings.length && shift!.startTime && shift!.endTime && (policyTolerances || tolerance > 0)) {
     // Turno que passa da meia-noite: 00:02 contra um fim às 23:59 são 3 minutos, não quase um dia.
     const nearest = (minutes: number) => shift!.workDateRule ? ((minutes + 720) % 1440 + 1440) % 1440 - 720 : minutes;
     const early = nearest(clockMinutes(shift!.startTime) - localMinutes(markings[0]));
-    // Na cobertura, ficar até completar a carga é esperado: a tolerância da saída compara com o limite de extensão.
-    const coverageEnd = shift!.coverage && !shift!.overnight && !shift!.workDateRule && shift!.referenceMinutes && shift!.plannedMinutes !== null
-      && shift!.referenceMinutes > shift!.plannedMinutes
-      ? clockMinutes(shift!.startTime) + shift!.referenceMinutes + COVERAGE_BREAK_MINUTES : null;
-    const late = nearest(localMinutes(markings[markings.length - 1]) - (coverageEnd ?? clockMinutes(shift!.endTime)));
+    const late = nearest(localMinutes(markings[markings.length - 1]) - clockMinutes(shift!.endTime));
     const absorbed = edgeTolerance(early, late, shift!.toleranceMinutes, policyTolerances);
     considered = worked - absorbed.minutes;
     day.toleranceApplied = absorbed.applied;
