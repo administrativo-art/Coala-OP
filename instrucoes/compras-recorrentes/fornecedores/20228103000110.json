@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-01",
+  "supplier": {
+    "document": "20228103000110",
+    "legalName": "TARTU SERVICE LTDA EPP",
+    "displayName": "PDV Legal / Tartu Service",
+    "status": "verified",
+    "evidence": "CNPJ do prestador conferido em notas fiscais e mensagens de origem; vínculo de serviço com PDV Legal confirmado pelo usuário em 01/12/2026. Não cria nem altera cadastro empresarial."
+  },
+  "scope": {
+    "recipientName": "CT SORVETES LTDA",
+    "currency": "BRL",
+    "purpose": "Regras operacionais de conciliação de PDV; não cobre outros fornecedores, serviços, pagamentos ou ampliação de acesso."
+  },
+  "reconciliation": {
+    "status": "approved",
+    "kind": "equal_amount_unit_pair",
+    "pair": {
+      "unitNames": [
+        "Tirirical",
+        "João Paulo"
+      ],
+      "recipientDocuments": [
+        "14276603000125",
+        "14276603000206"
+      ],
+      "resultCenters": [
+        {
+          "id": "OF7O8RKMJR8I7wAhfxhb",
+          "name": "Quiosque Tirirical",
+          "seriesKey": "recurring:sistema-pdv:tirirical:pdv-legal"
+        },
+        {
+          "id": "2ZDimcSsXdm2SUYI3Y4w",
+          "name": "Quiosque João Paulo",
+          "seriesKey": "recurring:sistema-pdv:joao-paulo:pdv-legal"
+        }
+      ]
+    },
+    "expectedChargeCount": 2,
+    "expectedAmountCentsPerCharge": 18947,
+    "rule": "Para o par confirmado de duas cobranças PDV de Tirirical e João Paulo, de mesma competência/ciclo e exatamente R$ 189,47 cada, conciliar uma em cada unidade sem exigir identificar qual cobrança corresponde individualmente a qual unidade. Preservar o valor integral de cada cobrança e as duas previsões distintas. A permuta se limita à atribuição entre os dois centros; não altera CNPJ, tomador, nota, transação, origem ou demais dados documentais. Manter a mesma atribuição já registrada nas retomadas.",
+    "requiresNewConfirmationWhen": [
+      "Qualquer um dos dois valores mudar, mesmo se ambos passarem a ter outro valor igual.",
+      "Não houver exatamente duas cobranças elegíveis e duas previsões distintas do par no mesmo ciclo.",
+      "Houver indício de outra unidade, outro fornecedor, outra obrigação, duplicidade ou tratamento financeiro anterior.",
+      "A identidade documental ou bancária conflitar com o escopo; igualdade de valor isolada não identifica a obrigação."
+    ],
+    "authorizationLimits": [
+      "Não reutilizar uma única previsão para as duas cobranças.",
+      "Não criar uma despesa nova ou novo pagamento para título já realizado, agendado ou pago.",
+      "Não somar, dividir, ajustar valores nem reclassificar documentos anteriores automaticamente.",
+      "Esta regra orienta a operação assistida; não instala algoritmo no aplicativo nem dispensa suas validações."
+    ],
+    "approval": {
+      "by": "usuário nesta conversa",
+      "date": "2026-12-01",
+      "decision": "As duas cobranças iguais do PDV de Tirirical e João Paulo podem ser conciliadas uma por unidade indistintamente; preservar valor e confirmar novamente se mudar o valor ou a participação das unidades."
+    }
+  },
+  "otherServices": {
+    "shoppingDoAutomovel": {
+      "nameAlias": "Calhau",
+      "resultCenterId": "eCHb3fsk97fvUqzbT7DR",
+      "accountPlanId": "3JH91LBA0PDrYNA1mNuJ",
+      "seriesKey": "recurring:sistema-pdv:shopping-do-automovel:pdv-legal",
+      "rule": "Mensalidade de sistema e implantação/treinamento são obrigações distintas. Implantação parcelada não deve virar recorrência mensal ao terminar; verificar número e total das parcelas no documento e no lançamento. A regra de permuta de Tirirical/João Paulo não se aplica a Calhau.",
+      "evidence": "Separação entre mensalidade e implantação confirmada pelo usuário em 01/12/2026; evidências de execução permanecem privadas."
+    }
+  }
+}

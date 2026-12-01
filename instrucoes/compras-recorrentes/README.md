@@ -8,6 +8,7 @@ Um arquivo JSON em `fornecedores/<cnpj-sem-pontuacao>.json` guarda identidade, r
 
 | Fornecedor | CNPJ | Registro e particularidades |
 | --- | --- | --- |
+| PDV Legal / Tartu Service | 20.228.103/0001-10 | [PDV Legal](fornecedores/20228103000110.json): regra aprovada para o par de cobranças iguais de Tirirical/João Paulo; implantação de Calhau separada da mensalidade. |
 | Marvi Alimentos | 53.408.654/0001-15 | [Marvi](fornecedores/53408654000115.json): cascão e biju, incluindo conversão de caixa-master; padrão aprovado. |
 | Cantinho Doce / Cantinho Distribuidora | 44.016.976/0001-28 | [Cantinho](fornecedores/44016976000128.json): códigos, apresentações, classificação por item e duas identidades ambíguas separadas. |
 | Natucopos / Gráfica da Família | 02.911.413/0001-53 | [Natucopos](fornecedores/02911413000153.json): copos/tampa por volume e apresentação; códigos que incluem a NF não são SKUs permanentes comprovados. |
