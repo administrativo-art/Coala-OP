@@ -59,8 +59,6 @@ type JourneyForm = {
   scaleValidationMode: NonNullable<DPJourney['scaleValidation']>['mode'];
   expectedBreakMinutes: string;
   useDefinedShiftWhenShorter: boolean;
-  coverageRoleIds: string[];
-  coverageFunctionIds: string[];
   toleranceMinutes: string;
   maxConsecutiveWorkDays: string;
   sundayCadenceWeeks: string;
@@ -121,8 +119,6 @@ function formFor(item?: DPJourney): JourneyForm {
     scaleValidationMode: item?.scaleValidation?.mode ?? 'consecutive_days',
     expectedBreakMinutes: String(item?.expectedBreakMinutes ?? defaultExpectedBreakMinutes(firstWorkdayMinutes)),
     useDefinedShiftWhenShorter: item ? item.useDefinedShiftWhenShorter ?? true : false,
-    coverageRoleIds: item?.coveragePolicy?.jobRoleIds ?? [],
-    coverageFunctionIds: item?.coveragePolicy?.jobFunctionIds ?? [],
     toleranceMinutes: item ? item.toleranceMinutes === undefined ? '' : String(item.toleranceMinutes) : '5',
     maxConsecutiveWorkDays: String(item?.weeklyRest?.maxConsecutiveWorkDays ?? 5),
     sundayCadenceWeeks: item?.weeklyRest?.sundayCadenceWeeks ? String(item.weeklyRest.sundayCadenceWeeks) : '',
@@ -137,28 +133,6 @@ function statusVariant(status: DPJourney['status']) {
   if (status === 'published') return 'ok' as const;
   if (status === 'archived') return 'neutral' as const;
   return 'warn' as const;
-}
-
-/** Explicação da Política de jornada de cobertura (plano de turno de cobertura). */
-function CoveragePolicyInfo() {
-  return (
-    <InfoTooltip title="O que é a política de cobertura">
-      <p>Quem está nesta política não tem horário fixo de entrada e saída: o turno escalado é só o guia da unidade. O dia vale pela carga da jornada, e a entrada e a saída no relógio não geram aviso.</p>
-      <p>A tolerância é líquida no dia: diferença de até 10 min entre o trabalhado e a carga não vira saldo. Acima de 6h trabalhadas (mais a tolerância), o intervalo mínimo é 1h numa pausa só; até lá, vale o do turno.</p>
-      <p>O banco de horas e a coluna Saldo do dia comparam com a carga da jornada. A decisão fica gravada nos turnos escritos depois de salvar; turnos já escalados só mudam por correção do DP.</p>
-    </InfoTooltip>
-  );
-}
-
-function coveragePolicyLabel(journey: Pick<DPJourney, 'coveragePolicy' | 'useDefinedShiftWhenShorter'>,
-  roles: Array<{ id: string; name: string }>, functions: Array<{ id: string; name: string }>) {
-  const policy = journey.coveragePolicy;
-  const names = [
-    ...(policy?.jobRoleIds ?? []).map((id) => roles.find((role) => role.id === id)?.name ?? id),
-    ...(policy?.jobFunctionIds ?? []).map((id) => functions.find((entry) => entry.id === id)?.name ?? id),
-  ];
-  if (!names.length) return 'Ninguém';
-  return journey.useDefinedShiftWhenShorter === false ? `Inativa: ${names.join(', ')}` : names.join(', ');
 }
 
 function ApplicabilityDetails({
@@ -308,8 +282,6 @@ function buildPayload(form: JourneyForm) {
     scaleValidation: { mode: form.scaleValidationMode },
     expectedBreakMinutes,
     useDefinedShiftWhenShorter: form.useDefinedShiftWhenShorter,
-    ...(form.coverageRoleIds.length || form.coverageFunctionIds.length
-      ? { coveragePolicy: { jobRoleIds: form.coverageRoleIds, jobFunctionIds: form.coverageFunctionIds } } : {}),
     ...(toleranceMinutes !== undefined ? { toleranceMinutes } : {}),
     ...(form.allowedShiftDefinitionIds.length ? { allowedShiftDefinitionIds: form.allowedShiftDefinitionIds } : {}),
     applicability: form.applicability,
@@ -375,7 +347,7 @@ export function DPSettingsJourneys() {
             allowedShiftDefinitionIds: form.allowedShiftDefinitionIds,
             toleranceMinutes: payload.toleranceMinutes ?? null,
             // Esvaziar cargos e funções remove a política do rascunho (null apaga o campo na mescla).
-            coveragePolicy: payload.coveragePolicy ?? null,
+            coveragePolicy: null, // a política de cobertura agora é por pessoa, no cadastro do colaborador
             validTo: form.validTo || null,
           },
         });
@@ -576,9 +548,6 @@ export function DPSettingsJourneys() {
                 {formatShiftMinutes(item.expectedBreakMinutes ?? defaultExpectedBreakMinutes(item.days.find((day) => !day.isRestDay)?.plannedMinutes ?? 0))}
               </PanelField>
             </PanelSection>
-            <PanelSection title="Política de jornada de cobertura" aside={<CoveragePolicyInfo />}>
-              <PanelField label="Aplica-se a">{coveragePolicyLabel(item, roles, functions)}</PanelField>
-            </PanelSection>
             <PanelSection title="Aplicação">
               <PanelField label="Abrangência">{applicabilityLabel(item.applicability, { unitNames, unitGroupNames: groupNames, unitOrganizationNames: organizationNames })}</PanelField>
               <PanelField label="Turnos permitidos">
@@ -760,33 +729,6 @@ export function DPSettingsJourneys() {
                   onChange={(event) => setForm((current) => ({ ...current, expectedBreakMinutes: event.target.value }))}
                 />
               </Field>
-            </PanelSection>
-            <PanelSection title="Política de jornada de cobertura" aside={<CoveragePolicyInfo />}>
-              {form.useDefinedShiftWhenShorter ? (
-                <>
-                  <Field label="Cargos" requirement="opcional" hint="Todas as pessoas com o cargo entram na política.">
-                    <MultiSelect
-                      options={roles.map((role) => ({ value: role.id, label: role.name }))}
-                      selected={form.coverageRoleIds}
-                      onChange={(coverageRoleIds) => setForm((current) => ({ ...current, coverageRoleIds }))}
-                      placeholder="Nenhum cargo"
-                    />
-                  </Field>
-                  <Field label="Funções" requirement="opcional" hint="Quem tiver qualquer uma das funções entra na política.">
-                    <MultiSelect
-                      options={functions.map((entry) => ({ value: entry.id, label: entry.name }))}
-                      selected={form.coverageFunctionIds}
-                      onChange={(coverageFunctionIds) => setForm((current) => ({ ...current, coverageFunctionIds }))}
-                      placeholder="Nenhuma função"
-                    />
-                  </Field>
-                </>
-              ) : (
-                <p className="rounded-ds-btn border border-dashed border-ds-divider px-3.5 py-3 text-xs text-ds-ink-muted">
-                  Ligue “Usar o expediente definido no turno” para usar esta política.
-                  {form.coverageRoleIds.length || form.coverageFunctionIds.length ? ' A seleção atual fica guardada, mas inativa.' : ''}
-                </p>
-              )}
             </PanelSection>
             <PanelSection
               title="Descanso semanal remunerado"
