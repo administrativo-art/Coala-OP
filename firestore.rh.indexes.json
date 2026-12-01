@@ -403,7 +403,17 @@
     { "collectionGroup": "ptrp_markingClassifications", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "employeeId", "order": "ASCENDING" }, { "fieldPath": "workDate", "order": "ASCENDING" }
     ] },
-    {"collectionGroup": "repP_pilotMarkings","queryScope": "COLLECTION","fields": [{"fieldPath": "workspaceId","order": "ASCENDING"},{"fieldPath": "employeeId","order": "ASCENDING"},{"fieldPath": "__name__","order": "ASCENDING"}]}
+    {"collectionGroup": "repP_pilotMarkings","queryScope": "COLLECTION","fields": [{"fieldPath": "workspaceId","order": "ASCENDING"},{"fieldPath": "employeeId","order": "ASCENDING"},{"fieldPath": "__name__","order": "ASCENDING"}]},
+    {
+      "collectionGroup": "jobFunctionSalaryHistory",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workspaceId", "order": "ASCENDING" },
+        { "fieldPath": "functionId", "order": "ASCENDING" },
+        { "fieldPath": "effectiveFrom", "order": "DESCENDING" },
+        { "fieldPath": "recordedAt", "order": "DESCENDING" }
+      ]
+    }
   ],
   "fieldOverrides": [
     {"collectionGroup":"documentStorageScopes","fieldPath":"subjectKeys","indexes":[{"arrayConfig":"CONTAINS","queryScope":"COLLECTION"},{"arrayConfig":"CONTAINS","queryScope":"COLLECTION_GROUP"}]},

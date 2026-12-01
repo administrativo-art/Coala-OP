@@ -160,3 +160,7 @@ Motivo, ator e antes/depois ficam em `users/{id}/contractualChanges`, subcoleç�
 ## Prestadores de serviço
 
 A categoria Prestador de serviço possui diretório e sessão próprios, gestão pelo RH e concessões por pessoa, empregador e competência. O perfil inicial é Contabilidade. O [contrato de acesso de prestadores](service-provider-access.md) documenta identidade, convite, sessão, revogação, auditoria, dados e implantação.
+
+### Histórico de referência salarial — 01/12/2026
+
+[Remuneração por função](flows/function-remuneration.md) exige usuário ativo, permissão `dp.rh.can_view_salary`, acesso ao catálogo ou ao perfil/unidade e bloqueio de impersonação. Ajuste exige gestão do catálogo. `jobFunctionSalaryHistory` é server-only; dados autoritativos de ator/registro vêm do servidor. A descoberta de pessoas consulta somente `actorUserId` em `main.users`, sob política `salary-catalog` e escopo global autorizado. Não confundir operador com colaborador cuja função tem essa referência.

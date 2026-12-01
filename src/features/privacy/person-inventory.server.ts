@@ -13,6 +13,7 @@ import { firestorePersonLookup } from "./person-lookup.server";
 import { matchesPersonWorkspace } from "./person-workspace";
 import { decodeGroupPosition, encodeGroupPosition, isPersonSourceGroup, ownedGroupParent } from "./person-source-group";
 import { PERSON_SOURCES, SOURCE_VALUES, sourceById, type Source } from "./person-inventory";
+import { canReadSalaryHistory } from "@/features/hr/compensation/salary-history";
 import { resolveStrictPersonRefs, subjectKey, type SubjectRef } from "./person-subject";
 
 const LIMIT_MAX = 50;
@@ -23,11 +24,13 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;
   if (source.permissionPolicy === "cursor-private") return false;
   if (source.permissionPolicy === "payroll-finance-review" && actor.viewAs) return false;
+  if (source.permissionPolicy === "salary-catalog" && actor.viewAs) return false;
   if (DP_ADMIN_POLICIES.has(source.permissionPolicy) && actor.viewAs) return false;
   if (actor.isDefaultAdmin) return true;
   switch (source.permissionPolicy) {
     case "admissions": return hasFormalizationPermission(actor.permissions, "view");
     case "people": return actor.permissions.dp?.collaborators?.view === true || actor.permissions.settings?.manageUsers === true;
+    case "salary-catalog": return canReadSalaryHistory(actor) && resolveUnitAccess(actor.userDoc).allUnits;
     // Document visibility has per-type ADMIN_ONLY/HEALTH rules. No aggregate grant can enumerate every type.
     // Actor/signer references may point to another unit's employee document.
     case "documents-admin": return false;
@@ -61,6 +64,7 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
 }
 /** Source-native scope fields; financial result centers never become operational units. */
 export function canViewPersonRecord(actor: ServerUserContext, source: Source, data: Record<string, unknown> | undefined): boolean {
+  if (source.id === "function-salary-history-actors" && data?.actorNamespace !== "main.users") return false;
   if (source.id === "asset-history-correction-actors") {
     const person = data?.actor as { namespace?: unknown; userId?: unknown } | undefined;
     if (data?.workspaceId !== actor.workspace_id || person?.namespace !== "main.users" || typeof person.userId !== "string") return false;

@@ -282,3 +282,9 @@ Lacuna verificada em 27/11/2026: os produtores preexistentes de corretiva por au
 ## Fechamento do ponto por organização (01/12/2026, sem rota)
 
 Ainda não há caminho que grave estes dados em uso. No documento `ptrp_competenceClosures/{workspace}_{AAAA-MM}` (banco `coala-rh`), `organizations.{chave}.frozenDays.{uid}` e `completions.{uid}` identificam titulares (`main.users`) como chave de mapa; `organizations.{chave}.closedBy` e `organizations.{chave}.reopenings[].by` são atores, também sob chave dinâmica. `lockedDays.{uid}` identifica titulares fora da equipe, com dias travados. A trava `repP_competenceFences.organizations.{chave}.frozenDays.{uid}` (banco do REP-P) repete as máscaras. `versions/{n}/people/{uid}` mantém o titular em `uid`, como no fechamento geral. **Pendente:** esses mapas não permitem consulta exata por titular nem por ator; não há cobertura de censo para eles. Resolver antes de liberar o fechamento por organização.
+
+### Histórico da referência salarial da função — 01/12/2026
+
+`coala-rh.jobFunctionSalaryHistory.actorUserId` identifica somente o ator no namespace `main.users`, cadastrado como `function-salary-history-actors`, política `salary-catalog`, escopo `record-workspace`, retenção `source-policy`, cobertura live por igualdade exata do UID. O enforcer exige salário e catálogo com todas as unidades; bloqueia impersonação e namespace divergente. Eventos recuperados usam `system:migration` com UID nulo, sem atribuição humana inventada. Não há campo de titular nem inferência de relação histórica entre pessoa e função. Ver [fluxo e testes](flows/function-remuneration.md).
+
+`coala-rh.jobFunctions.updatedBy` também possui descoberta exata do ator (`function-catalog-updaters`), sob a mesma política salarial. PATCH e reajuste novos gravam UID e workspace autoritativos; texto legado que não seja UID não estabelece identidade.

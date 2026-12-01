@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as zod from "zod";
 import { serverModuleLoader } from "../helpers/load-server-module";
 
 test("receipt audit discovery queries immutable actor/workspace and excludes other parents and workspaces", async () => {
@@ -18,6 +19,7 @@ test("receipt audit discovery queries immutable actor/workspace and excludes oth
   };
   const userDb = { collection: () => ({ doc: (id: string) => ({ get: async () => ({ id, exists: true, data: () => ({ workspaceId: "coala" }) }) }) }) };
   const load = serverModuleLoader({
+    zod,
     "firebase-admin/firestore": { FieldPath: { documentId: () => "__name__" } },
     "@/lib/firebase-admin": { dbAdmin: userDb },
     "@/lib/firebase-rh-admin": { hrDbAdmin: {} },

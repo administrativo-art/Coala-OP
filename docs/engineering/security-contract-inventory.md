@@ -2,9 +2,9 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **599**
-- Totalmente contratados: **290**
-- Legados congelados: **309**
+- Arquivos de rota: **601**
+- Totalmente contratados: **293**
+- Legados congelados: **308**
 - Exceções temporárias: **0**
 - Violações: **0**
 
@@ -407,7 +407,8 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/hr/employee-documents/summary` | GET | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/summary/route.ts](../../src/app/api/hr/employee-documents/summary/route.ts) |
 | `/api/hr/employee-documents/visibility` | GET, PUT | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/visibility/route.ts](../../src/app/api/hr/employee-documents/visibility/route.ts) |
 | `/api/hr/functions` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/functions/route.ts](../../src/app/api/hr/functions/route.ts) |
-| `/api/hr/functions/[functionId]` | PATCH | `LEGACY_BASELINE` | [src/app/api/hr/functions/[functionId]/route.ts](../../src/app/api/hr/functions/[functionId]/route.ts) |
+| `/api/hr/functions/[functionId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/functions/[functionId]/route.ts](../../src/app/api/hr/functions/[functionId]/route.ts) |
+| `/api/hr/functions/[functionId]/salary-history` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/functions/[functionId]/salary-history/route.ts](../../src/app/api/hr/functions/[functionId]/salary-history/route.ts) |
 | `/api/hr/integration-templates` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/integration-templates/route.ts](../../src/app/api/hr/integration-templates/route.ts) |
 | `/api/hr/integration-templates/[templateId]` | DELETE, GET, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/integration-templates/[templateId]/route.ts](../../src/app/api/hr/integration-templates/[templateId]/route.ts) |
 | `/api/hr/integration-templates/[templateId]/publish` | POST | `LEGACY_BASELINE` | [src/app/api/hr/integration-templates/[templateId]/publish/route.ts](../../src/app/api/hr/integration-templates/[templateId]/publish/route.ts) |
@@ -529,6 +530,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/registry/cnpj/[cnpj]` | GET | `LEGACY_BASELINE` | [src/app/api/registry/cnpj/[cnpj]/route.ts](../../src/app/api/registry/cnpj/[cnpj]/route.ts) |
 | `/api/rh/employee-profile/[employeeId]` | GET ✓ | `CONTRACTED` | [src/app/api/rh/employee-profile/[employeeId]/route.ts](../../src/app/api/rh/employee-profile/[employeeId]/route.ts) |
 | `/api/rh/employee-profile/[employeeId]/image-voice-consent` | POST | `LEGACY_BASELINE` | [src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts](../../src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts) |
+| `/api/rh/employee-profile/[employeeId]/salary-history` | GET ✓ | `CONTRACTED` | [src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts](../../src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts) |
 | `/api/rh/field-map` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/rh/field-map/route.ts](../../src/app/api/rh/field-map/route.ts) |
 | `/api/rh/field-visibility` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/rh/field-visibility/route.ts](../../src/app/api/rh/field-visibility/route.ts) |
 | `/api/service-portal/activate` | POST ✓ | `CONTRACTED` | [src/app/api/service-portal/activate/route.ts](../../src/app/api/service-portal/activate/route.ts) |

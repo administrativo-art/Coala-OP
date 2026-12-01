@@ -35,6 +35,7 @@ import type { DPUnit, DPVacationRecord, User, UserPdvAccess } from "@/types";
 import { getHrEmployeeId } from "@/lib/hr/person-link";
 import { CollaboratorUniforms } from "@/components/collaborator-uniforms";
 import { CollaboratorAssets } from "@/components/collaborator-assets";
+import { EmployeeSalaryHistory } from "@/features/hr/compensation/salary-history-view";
 import {
   useEmployeeProfile,
   type EmployeeProfileState,
@@ -2439,7 +2440,7 @@ export default function CollaboratorProfilePage({ params }: { params: Promise<{ 
   const { userId } = use(params);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { activeUsers, terminatedUsers, permissions, firebaseUser, user: currentUser, updateUser, isDefaultAdmin } = useAuth();
+  const { activeUsers, terminatedUsers, permissions, firebaseUser, user: currentUser, updateUser, isDefaultAdmin, viewAs } = useAuth();
   const { toast } = useToast();
   const { shiftDefinitions, units, vacations, vacationsLoading } = useDPBootstrap();
   const [fieldMapReloadKey, setFieldMapReloadKey] = useState(0);
@@ -2448,6 +2449,7 @@ export default function CollaboratorProfilePage({ params }: { params: Promise<{ 
   const [systemVisibilityMessage, setSystemVisibilityMessage] = useState<string | null>(null);
   const [transportVoucherEditorOpen, setTransportVoucherEditorOpen] = useState(false);
   const [transportVoucherHistoryOpen, setTransportVoucherHistoryOpen] = useState(false);
+  const [salaryHistoryOpen, setSalaryHistoryOpen] = useState(false);
   const [transportVoucherStatusDraft, setTransportVoucherStatusDraft] = useState<"active" | "suspended">("suspended");
   const [transportVoucherValueDraft, setTransportVoucherValueDraft] = useState<number | "">("");
   const [transportVoucherEffectiveDate, setTransportVoucherEffectiveDate] = useState(() => format(new Date(), "yyyy-MM-dd"));
@@ -3285,6 +3287,12 @@ export default function CollaboratorProfilePage({ params }: { params: Promise<{ 
           onFieldMapChanged={reloadEmployeeFieldMap}
         >
           <div className="space-y-2.5">
+            {!viewAs && (isDefaultAdmin || permissions.dp?.rh?.can_view_salary) ? (
+              <Panel title="Remuneração" icon={FileText}>
+                <p className="mb-3 text-sm text-ds-ink-muted">Consulte os reajustes da referência salarial das funções atuais.</p>
+                <Button type="button" variant="ds-secondary" onClick={() => setSalaryHistoryOpen(true)}>Ver histórico de remuneração</Button>
+              </Panel>
+            ) : null}
             {systemVisibilityMessage ? (
               <p className={`rounded-xl px-3 py-2 text-xs font-bold ${
                 systemVisibilityMessage.startsWith("Falha")
@@ -3314,6 +3322,9 @@ export default function CollaboratorProfilePage({ params }: { params: Promise<{ 
             </Panel>
           </div>
         </EmployeeProfileFields>
+        <SidePanel open={salaryHistoryOpen && !viewAs} onOpenChange={setSalaryHistoryOpen} title="Remuneração" subtitle={collaborator.username}>
+          {salaryHistoryOpen && !viewAs ? <EmployeeSalaryHistory key={`${currentUser?.id}:${employeeId}`} employeeId={employeeId} /> : null}
+        </SidePanel>
         {transportVoucherEditorOpen ? (
           <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-3">
             <div className="w-full max-w-lg rounded-xl bg-white p-4 shadow-2xl">

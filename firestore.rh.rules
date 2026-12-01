@@ -128,6 +128,11 @@ service cloud.firestore {
       allow write:  if false;
     }
 
+    // Histórico salarial imutável: leitura autorizada e criação apenas pelas APIs.
+    match /jobFunctionSalaryHistory/{eventId} {
+      allow read, write: if false;
+    }
+
     // ─── audit_log ──────────────────────────────────────────────────────────
     // Imutável: managers leem (filtrado por equipe no app), admins leem tudo.
     // Criação somente via CF onFieldUpdate.
