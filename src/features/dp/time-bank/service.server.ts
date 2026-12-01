@@ -73,9 +73,8 @@ async function subject(deps: Dependencies, context: ServerUserContext, employeeU
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
 const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 const fiscalMs = (markedAt: string) => Date.parse(markedAt.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
-export const competenceClosureRef = (hrDb: Firestore, workspaceId: string, competence: string) =>
-  hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence));
-const competenceRef = (deps: Dependencies, workspaceId: string, competence: string) => competenceClosureRef(deps.hrDb, workspaceId, competence);
+const competenceRef = (deps: Dependencies, workspaceId: string, competence: string) =>
+  deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence));
 const frozenPeople = (version: FirebaseFirestore.DocumentReference) => version.collection('people');
 const bankMonths = (version: FirebaseFirestore.DocumentReference) => version.collection('timeBank');
 const bankRef = (deps: Dependencies, workspaceId: string, competence: string, version: number, uid: string) =>
