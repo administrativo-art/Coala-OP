@@ -212,7 +212,7 @@ function FocusDay({ day, adjustments, bank, unitNames, employeeName, employeeUid
       <Zone index={1} title="Evidências do dia">
         <div className="space-y-3">
       <div className="grid gap-3 rounded-ds-btn-lg border border-ds-border bg-ds-surface px-4 py-3 grid-cols-2 xl:grid-cols-4">
-        {[["Escala", work ? `${work.shiftName ?? "Turno"} · ${work.startTime}–${work.endTime}` : day.shift ? "Folga" : "Sem escala", work?.unitName ?? null],
+        {[["Escala", work ? `${work.shiftName ?? "Turno"} · ${work.startTime}–${work.endTime}` : day.shift ? "DSR" : "Sem escala", work?.unitName ?? null],
           ["Trabalhado", day.markings.length ? durationLabel(day.workedMinutes) : "—", odd ? "só períodos fechados" : day.plannedWorkMinutes ? `de ${durationLabel(day.plannedWorkMinutes)} previstos` : null],
           ["Intervalo", !odd && day.breakMinutes !== null ? durationLabel(day.breakMinutes) : "—", odd ? "indisponível: falta batida" : null],
           ["Resultado", odd || day.balanceMinutes === null ? "—" : durationLabel(day.balanceMinutes, true), odd ? "falta batida" : "prévia"]].map(([label, value, hint]) => (
