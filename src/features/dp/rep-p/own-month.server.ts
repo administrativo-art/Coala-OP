@@ -288,7 +288,8 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
       breakWindowStart: breakType === 'staggered' ? text(definition?.get('breakWindowStart')) : null,
       breakWindowEnd: breakType === 'staggered' ? text(definition?.get('breakWindowEnd')) : null,
       expectedPunches: minutes(definition?.get('expectedPunches')),
-      executionUnitPolicy: definition?.get('executionUnitPolicy') === 'free' ? 'free' : 'scheduled',
+      // "Entre unidades": pela definição do turno ou pela regra da pessoa congelada na escrita do turno.
+      executionUnitPolicy: definition?.get('executionUnitPolicy') === 'free' || doc.get('journeyResolution.crossUnit') === true ? 'free' : 'scheduled',
       locationTrackingPolicy: (['disabled', 'punch_only', 'workday'] as const).find((value) => value === definition?.get('locationTrackingPolicy')) ?? 'disabled',
       breakSegments: segments?.length ? segments : null,
       breakSplit: definition?.get('breakSplit') === 'multiple' && breakType !== 'fixed' ? 'multiple' : 'single',

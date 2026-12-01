@@ -1,4 +1,6 @@
-import type { DPCoveragePolicy, DPJourney } from '@/types';
+import type { DPJourney } from '@/types';
+
+import { personFlexActiveOn } from './dp-person-flex';
 
 /**
  * Decisão da Política de jornada de cobertura para uma pessoa e uma versão de jornada, congelada no turno escrito
@@ -7,32 +9,30 @@ import type { DPCoveragePolicy, DPJourney } from '@/types';
  */
 export type DPCoverageDecision = {
   applies: true;
-  matchedBy: 'job_role' | 'job_function';
+  matchedBy: 'job_role' | 'job_function' | 'person';
   journeyId: string;
   journeyVersion: number;
 };
 
-const ids = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
-
-export function isCoveragePolicyActive(journey: Pick<DPJourney, 'useDefinedShiftWhenShorter' | 'coveragePolicy'>) {
-  const policy = journey.coveragePolicy;
-  return journey.useDefinedShiftWhenShorter !== false
-    && Boolean(policy && (policy.jobRoleIds.length > 0 || policy.jobFunctionIds.length > 0));
+/**
+ * A política vale só por pessoa (cadastro do colaborador, com vigência), desde 01/12/2026. A lista de cargos e funções
+ * na jornada deixou de decidir: o dado antigo fica guardado nas versões já publicadas, mas inerte.
+ */
+export function isCoveragePolicyActive(journey: Pick<DPJourney, 'useDefinedShiftWhenShorter'>) {
+  return journey.useDefinedShiftWhenShorter !== false;
 }
 
 export function dpCoverageDecision(
-  journey: Pick<DPJourney, 'id' | 'version' | 'useDefinedShiftWhenShorter' | 'coveragePolicy'>,
-  person: { jobRoleId?: unknown; jobFunctionIds?: unknown },
+  journey: Pick<DPJourney, 'id' | 'version' | 'useDefinedShiftWhenShorter'>,
+  person: { coveragePeriod?: unknown },
+  date: string,
 ): DPCoverageDecision | null {
-  if (!isCoveragePolicyActive(journey)) return null;
-  const policy = journey.coveragePolicy as DPCoveragePolicy;
-  const base = { applies: true as const, journeyId: journey.id, journeyVersion: journey.version };
-  if (typeof person.jobRoleId === 'string' && policy.jobRoleIds.includes(person.jobRoleId)) return { ...base, matchedBy: 'job_role' };
-  if (ids(person.jobFunctionIds).some((id) => policy.jobFunctionIds.includes(id))) return { ...base, matchedBy: 'job_function' };
-  return null;
+  // "Turno menor prevalece" desligado: sem turno menor não existe cobertura, nem por pessoa.
+  if (!isCoveragePolicyActive(journey) || !personFlexActiveOn(person.coveragePeriod, date)) return null;
+  return { applies: true, matchedBy: 'person', journeyId: journey.id, journeyVersion: journey.version };
 }
 
-/** Campo a copiar para `journeyResolution` do turno; ausente quando a política não se aplica (forma antiga preservada). */
-export function coverageResolutionField(reference: { coverage?: DPCoverageDecision }) {
-  return reference.coverage ? { coverage: reference.coverage } : {};
+/** Campos a copiar para `journeyResolution` do turno; ausentes quando não se aplicam (forma antiga preservada). */
+export function coverageResolutionField(reference: { coverage?: DPCoverageDecision; crossUnit?: true }) {
+  return { ...(reference.coverage ? { coverage: reference.coverage } : {}), ...(reference.crossUnit ? { crossUnit: true } : {}) };
 }
