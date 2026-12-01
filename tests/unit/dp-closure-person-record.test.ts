@@ -121,9 +121,9 @@ test('a etapa de saneamento segue o servidor: aviso e liberado pelo RH não segu
   assert.equal(closureTrailProblemDays([row(day('2026-11-20', incidents))]), 1);
 });
 
-test('mês terminado segue o fuso e a margem de um dia do servidor', () => {
-  assert.equal(closureMonthEnded('2026-11', new Date('2026-12-01T15:00:00Z')), false);
-  assert.equal(closureMonthEnded('2026-11', new Date('2026-12-02T15:00:00Z')), true);
+test('mês terminado segue o fuso de São Luís do servidor, sem prazo de espera', () => {
+  assert.equal(closureMonthEnded('2026-11', new Date('2026-12-01T02:00:00Z')), false);
+  assert.equal(closureMonthEnded('2026-11', new Date('2026-12-01T15:00:00Z')), true);
 });
 
 test('turno que atravessa a meia-noite sem alerta nunca é "sem ocorrência"; conta para conferir e fica fora da etapa', () => {

@@ -67,14 +67,15 @@ test('versão reaberta declara o que entrou, mudou e saiu', () => {
   assert.deepEqual(diffDigests(first, second), { added: ['absence:x', 'adjustment:c'], changed: ['adjustment:a'], removed: ['adjustment:b'] });
 });
 
-test('mês só fecha encerrado há um dia no fuso mais a oeste (turno que cruza a meia-noite)', () => {
-  // 1º/10 às 02h UTC ainda é 30/09 em Brasília: setembro não fecha.
+test('mês fecha assim que termina em São Luís, sem prazo de espera', () => {
+  // 1º/10 às 02h UTC ainda é 30/09 em São Luís: setembro ainda não terminou.
   assert.equal(competenceEnded('2026-09', '2026-10-01T02:00:00.000Z'), false);
-  // 1º/10 às 23h em Brasília: falta a margem de um dia em Rio Branco.
-  assert.equal(competenceEnded('2026-09', '2026-10-02T02:00:00.000Z'), false);
-  // 2/10 às 06h UTC: 1º/10 já terminou um dia em Rio Branco.
-  assert.equal(competenceEnded('2026-09', '2026-10-02T06:00:00.000Z'), true);
+  // 1º/10 às 03h UTC é a meia-noite de 1º/10 em São Luís: setembro terminou.
+  assert.equal(competenceEnded('2026-09', '2026-10-01T03:00:00.000Z'), true);
+  assert.equal(competenceEnded('2026-09', '2026-10-02T02:00:00.000Z'), true);
+  // Mês em andamento não fecha.
   assert.equal(competenceEnded('2026-10', '2026-10-17T12:00:00.000Z'), false);
+  assert.equal(competenceEnded('2026-10', '2026-10-31T23:00:00.000Z'), false);
 });
 
 test('cadastro legado usa as datas inclusivas do mês e o tipo do desligamento', () => {
