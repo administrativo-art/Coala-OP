@@ -38,7 +38,7 @@ export type ClosureReleaseDependencies = {
   mainDb: Firestore; hrDb: Firestore; now: () => Date; randomId: () => string;
   readStorage?: (storagePath: string) => Promise<Buffer>;
   readStatement: (workspaceId: string, uid: string, competence: string, tx?: Transaction) => ReturnType<typeof readBankStatementForProvider>;
-  readReadiness: (context: ServerUserContext, competence: string) => Promise<PayrollReadiness>;
+  readReadiness: (context: ServerUserContext, competence: string, organizationKey?: string) => Promise<PayrollReadiness>;
 };
 export type ProviderClosureRelease = {
   id: string; workspaceId: string; memberId: string; officeId: string; grantId: string;

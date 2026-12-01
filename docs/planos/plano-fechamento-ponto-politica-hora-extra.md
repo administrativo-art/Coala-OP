@@ -315,3 +315,16 @@ Veredito: conforme com ressalvas para publicar sem rota; **não conforme para li
 - **Ainda leem o topo:** `readCompetenceClosure` (equipe usada por conferências e hora extra), alertas, rotas `closures`, `closing-packages`, `closing-progress` e `closure-section.tsx`.
 - **AEJ:** a auditoria deve gravar a versão que completou cada pessoa; falta saída para quem tem batida e não está em nenhuma equipe.
 - **Menores:** consulta do retorno depois de desfeita a conclusão responde `NOT_FOUND`; reabrir organização não limpa `bankCalculationErrors`; faltam testes de liberação, retorno, envio, financeiro, AEJ e fechamento geral concluído por organização; o teste fixo das visões só confere a importação.
+
+**Passo 1 da liberação (01/12/2026), servidor, chave desligada:** tratados da seção 9.2 a liberação ao contador por pessoa, o carimbo do mês reunido, as permissões por organização, a versão na auditoria do AEJ e a limpeza de erros de apuração na reabertura; implementado o cancelamento ativo dos envios não assinados (decisão de 29/11) e a leitura por organização para a tela. Continuam abertos: confirmar no provedor o efeito da exclusão no link, a resposta a uma exclusão repetida e os webhooks emitidos; leitura do retorno depois de desfeita a conclusão (`NOT_FOUND`); saída no AEJ para quem não está em nenhuma equipe; testes de entrega ao contador, financeiro e AEJ por organização; itens da seção 9.1 (turno da meia-noite, `hrEmployeeId`, batida offline, limite do documento); avaliação normativa de ponto sobre o mês reunido. Depois: telas com E2E e revisão final antes de ligar a chave.
+
+### 9.3 Revisão do passo 1 (01/12/2026): antes de ligar a chave
+
+Veredito: conforme com ressalvas para publicar desligado; **não conforme para ligar**. Corrigido antes da publicação: nunca excluir documento com assinatura ou recusa (confirmação no provedor), sem consulta não excluir, falha de um não derruba a rodada, leitura por organização atrás da chave, acesso conferido antes de devolver fechamento geral gravado. Abertos:
+
+- **Decisão jurídica / revisão normativa:** mês reunido de quem muda de organização; excluir espelho já enviado ao trabalhador e qual evidência guardar.
+- **Envios:** política para assinatura que chega depois do cancelamento (hoje o retorno ainda arquiva); cancelar também as tentativas anteriores (`attempts[].providerDocumentId`) e o envio que termina depois da reabertura; conferir finalidade, workspace, pessoa, competência e versão da solicitação antes de excluir; aviso quando o cancelamento fica preso; telas conhecerem a situação `cancelled`.
+- **Vazamento:** o GET comum (`readCompetenceClosure`) devolve equipe sem recorte por unidade e o documento cru com `organizations` e `completions`; projetar antes de ligar. Normalizar espaços na comparação de organização das unidades.
+- **Telas:** a atual não fecha por organização e lê `closure.reopenings` do topo, que não existe no documento criado por organização. A entrega ao contador mostra a maior versão como única.
+- **Volta atrás:** com a chave desligada depois de usada, a competência por organização não fecha nem reabre; definir o procedimento.
+- **AEJ:** saída para quem não está em nenhuma equipe; `closureVersions` da auditoria passou a ter uid como chave (inventário e consulta por titular).

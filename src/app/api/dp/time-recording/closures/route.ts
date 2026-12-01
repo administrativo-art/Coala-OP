@@ -1,10 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertClosureAccess, closeCompetence, justifyClosureAlert, previewClosureAlerts, readCompetenceClosure } from '@/features/dp/time-adjustments/closure.server';
-import { closureSubmitSchema, closureQuerySchema, type ClosureAlertReviewInput, type ClosureCloseInput, type OvertimeDecisionInput, type OvertimeRevokeInput, type BankReviewInput, type ClosureMarkInput } from '@/features/dp/time-adjustments/schemas';
+import { closureSubmitSchema, closureQuerySchema, type ClosureAlertReviewInput, type ClosureCloseInput, type OvertimeDecisionInput, type OvertimeRevokeInput, type BankReviewInput, type ClosureMarkInput, type OrganizationCloseSubmitInput } from '@/features/dp/time-adjustments/schemas';
+import type { ClosureOrganizationKey } from '@/features/dp/time-adjustments/closure-organization';
 import { actOnClosureMark, readClosureMarks } from '@/features/dp/time-adjustments/closure-marks.server';
 import { actOnBankReview, actOnOvertimeDecision, readOvertimeMonth } from '@/features/dp/time-bank/overtime-decision.server';
 import { generateBankClosedCompetence, readPayrollReadiness } from '@/features/dp/time-bank/service.server';
+import { assertOrganizationReadAccess, closeOrganizationCompetence } from '@/features/dp/time-adjustments/organization-closure.server';
+import { readOrganizationOverview } from '@/features/dp/time-adjustments/organization-overview.server';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
 import { defineSecurityEnforcer } from '@/lib/security/enforcer';
@@ -25,7 +28,7 @@ const getContract = defineSecurityContract({
   input: { kind: 'schema', schema: 'dp.time-closure.query', unknownFields: 'reject' },
   effects: { mode: 'read', audit: 'none' }, errorExposure: 'sanitized',
 });
-const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, { competence: string; alerts?: '1'; payroll?: '1'; overtimeOf?: string; marksOf?: string }, Resource>({
+const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, { competence: string; alerts?: '1'; payroll?: '1'; organizations?: '1'; organizationKey?: string; overtimeOf?: string; marksOf?: string }, Resource>({
   id: 'dp-time-closure-read-v1',
   guarantees: ['authenticated-user', 'active-user', 'permission-checked', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
@@ -44,7 +47,7 @@ const postContract = defineSecurityContract({
   input: { kind: 'schema', schema: 'dp.time-closure.close', unknownFields: 'reject' },
   effects: { mode: 'write', audit: 'server-authoritative' }, errorExposure: 'sanitized',
 });
-const postEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, ClosureCloseInput | ClosureAlertReviewInput | OvertimeDecisionInput | OvertimeRevokeInput | BankReviewInput | ClosureMarkInput, Resource>({
+const postEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, OrganizationCloseSubmitInput | ClosureCloseInput | ClosureAlertReviewInput | OvertimeDecisionInput | OvertimeRevokeInput | BankReviewInput | ClosureMarkInput, Resource>({
   id: 'dp-time-closure-close-v1',
   guarantees: ['authenticated-user', 'active-user', 'permission-checked', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
@@ -57,11 +60,26 @@ const postEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, Serve
   },
 });
 
+async function readOrganizationPayroll(actor: ServerUserContext, competence: string, organizationKey?: string) {
+  // A prontidão por organização mostra a situação da equipe dela: exige o mesmo acesso de fechar.
+  if (organizationKey) await assertOrganizationReadAccess(actor, competence, organizationKey);
+  return readPayrollReadiness(actor, competence, {}, organizationKey);
+}
+
 export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer }, async ({ security }) =>
   NextResponse.json(security.input.marksOf ? await readClosureMarks(security.actor, { competence: security.input.competence, employeeUid: security.input.marksOf })
     : security.input.overtimeOf ? await readOvertimeMonth(security.actor, { competence: security.input.competence, employeeUid: security.input.overtimeOf })
-    : security.input.payroll ? await readPayrollReadiness(security.actor, security.input.competence) : security.input.alerts ? await previewClosureAlerts(security.actor, security.input.competence) : await readCompetenceClosure(security.actor, security.input.competence), { headers: { 'Cache-Control': 'private, no-store' } }));
+    : security.input.organizations ? await readOrganizationOverview(security.actor, security.input.competence)
+    : security.input.payroll ? await readOrganizationPayroll(security.actor, security.input.competence, security.input.organizationKey) : security.input.alerts ? await previewClosureAlerts(security.actor, security.input.competence) : await readCompetenceClosure(security.actor, security.input.competence), { headers: { 'Cache-Control': 'private, no-store' } }));
 export const POST = secureRoute({ contract: postContract, enforcer: postEnforcer }, async ({ security }) => {
+  if ('action' in security.input && security.input.action === 'closeOrganization') {
+    const { action: _action, ...input } = security.input;
+    const entry = await closeOrganizationCompetence(security.actor, { ...input, organizationKey: input.organizationKey as ClosureOrganizationKey });
+    // Como no fechamento geral, a apuração de quem teve o mês completado sai logo depois; falhas voltam para nova tentativa.
+    const timeBank = await generateBankClosedCompetence(security.actor, input.competence, entry.version);
+    return NextResponse.json({ organization: { key: input.organizationKey, status: entry.status, version: entry.version, closedAt: entry.closedAt }, timeBank },
+      { status: 201, headers: { 'Cache-Control': 'private, no-store' } });
+  }
   if ('action' in security.input) return NextResponse.json(security.input.action === 'justifyAlert'
     ? await justifyClosureAlert(security.actor, security.input)
     : security.input.action === 'markMonth' || security.input.action === 'markWarning' || security.input.action === 'markAbono' ? await actOnClosureMark(security.actor, security.input)

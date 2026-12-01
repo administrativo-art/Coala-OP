@@ -22,7 +22,7 @@ const getContract = defineSecurityContract({
   input: { kind: 'schema', schema: 'dp.time-closing-package.query', unknownFields: 'reject' },
   effects: { mode: 'read', audit: 'none' }, errorExposure: 'sanitized',
 });
-const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, { competence: string; employeeUid?: string }, Resource>({
+const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, { competence: string; employeeUid?: string; organizationKey?: string }, Resource>({
   id: 'dp-time-closing-package-status-v1',
   guarantees: ['authenticated-user', 'active-user', 'authorization:time-closure', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
@@ -52,8 +52,8 @@ const postEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, Serve
 });
 
 export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer }, async ({ security }) => {
-  const { competence, employeeUid } = security.input;
-  const body = employeeUid ? await readClosingPackage(security.actor, { competence, employeeUid }) : await readClosingSummary(security.actor, competence);
+  const { competence, employeeUid, organizationKey } = security.input;
+  const body = employeeUid ? await readClosingPackage(security.actor, { competence, employeeUid }) : await readClosingSummary(security.actor, competence, {}, organizationKey);
   return NextResponse.json(body, { headers: { 'Cache-Control': 'private, no-store' } });
 });
 export const POST = secureRoute({ contract: postContract, enforcer: postEnforcer }, async ({ security }) => {

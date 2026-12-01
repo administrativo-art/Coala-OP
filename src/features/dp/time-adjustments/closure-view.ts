@@ -7,7 +7,7 @@ import type { ClosureOrganizationKey } from './closure-organization';
 
 type Entry = {
   status?: unknown; version?: unknown; manifestHash?: unknown; closedAt?: unknown; closedBy?: unknown; clockSource?: unknown;
-  peopleCount?: unknown; participation?: unknown; reopenings?: unknown; finalization?: unknown;
+  peopleCount?: unknown; participation?: unknown; reopenings?: unknown; finalization?: unknown; unitIds?: unknown;
 };
 type Completion = { version?: unknown; parts?: Record<string, unknown> } | null | undefined;
 type Document = { status?: unknown; organizations?: Record<string, Entry | undefined>; completions?: Record<string, Completion> };
@@ -15,7 +15,7 @@ type Document = { status?: unknown; organizations?: Record<string, Entry | undef
 const entryView = <T extends object>(document: T, key: string, entry: Entry, status: unknown): T => ({
   ...document, status, version: entry.version, manifestHash: entry.manifestHash, closedAt: entry.closedAt, closedBy: entry.closedBy,
   clockSource: entry.clockSource, peopleCount: entry.peopleCount, participation: entry.participation ?? null,
-  reopenings: entry.reopenings ?? [], finalization: entry.finalization ?? null, organizationKey: key,
+  reopenings: entry.reopenings ?? [], finalization: entry.finalization ?? null, organizationKey: key, unitIds: entry.unitIds ?? [],
 });
 
 /**
@@ -37,7 +37,9 @@ export const usesOrganizations = (document: object | undefined) =>
 
 /** Visão de uma organização, para o que é da equipe dela (resumo, fechamento geral, apuração). */
 export function organizationClosureView<T extends object>(document: T | undefined, key: ClosureOrganizationKey | string): T | undefined {
-  const entry = (document as (T & Document) | undefined)?.organizations?.[key];
+  const organizations = (document as (T & Document) | undefined)?.organizations;
+  // Só chave gravada no documento: nomes herdados do objeto não são organização.
+  const entry = organizations && Object.prototype.hasOwnProperty.call(organizations, key) ? organizations[key] : undefined;
   return document && entry ? entryView(document, key, entry, entry.status) : undefined;
 }
 

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { DocumentData, Firestore, Query, Transaction } from 'firebase-admin/firestore';
 
 import { repPCompetenceFenceRef } from '@/features/dp/rep-p/competence-fence.server';
-import { hasLockingOrganization, hasOrganizationEntries, type OrganizationEntries } from './closure-organization-state';
+import { hasLockingOrganization, hasOrganizationEntries, maskCovers, type OrganizationEntries } from './closure-organization-state';
 import { configuredRepPClock } from '@/features/dp/rep-p/hlb-ntp-clock.server';
 import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workflow-types';
 import { serializeShiftSwap, SHIFT_SWAP_REQUESTS } from '@/features/dp/shift-swaps/contract.server';
@@ -27,7 +27,7 @@ import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from '
 import { belongsToTimeClosureRoster } from '@/lib/hr/employment-relationship';
 
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
-import { overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
+import { organizationClosureEnabled, overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
 import { participatesInCompetence, participatesOn } from '../time-config/participation';
 import { applyAbono, type ClosureMarksDocument } from './closure-marks';
 import { closureMarksRef, monthMarksQuery } from './closure-marks-store.server';
@@ -48,7 +48,9 @@ export const CLASSIFICATION_LIMIT = 200;
 type Clock = { read(): Promise<{ instant: Date }> };
 export type ClosureDependencies = Dependencies;
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; clock: Clock;
-  readRoster(mainDb: Firestore, workspaceId: string, competence: string): Promise<ClosureRosterPerson[]>; afterFenceAcquired?(): Promise<void> };
+  readRoster(mainDb: Firestore, workspaceId: string, competence: string): Promise<ClosureRosterPerson[]>; afterFenceAcquired?(): Promise<void>;
+  /** Só o fechamento por organização usa: exclusão do documento de assinatura no provedor e o relógio dela. */
+  deleteDocument?(providerDocumentId: string): Promise<void>; hasProviderAct?(providerDocumentId: string): Promise<boolean>; now?: () => Date };
 const unavailableClock: Clock = { async read() { throw new Error('Hora Legal não configurada.'); } };
 async function readMonthlyRoster(mainDb: Firestore, workspaceId: string, competence: string) {
   const { start, end } = competenceRange(competence);
@@ -351,6 +353,7 @@ export async function justifyClosureAlert(actor: ServerUserContext, input: Closu
     if (current.get('status') === 'closed' || (current.get('version') ?? 0) !== input.expectedVersion) {
       throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'A versão da competência mudou. Atualize a conferência.', 'CONFLICT');
     }
+    const organizations = Object.values((current.get('organizations') ?? {}) as OrganizationEntries);
     const declaration = await readDeclaration((query) => tx.get(query), deps.hrDb, actor.workspace_id, input.competence);
     if (declaration.truncated) throw fail('PTRP_CLOSURE_ALERT_INPUT_LIMIT', 'A declaração está incompleta.', 'CONFLICT');
     const fresh = declaration.people.find((entry) => entry.uid === person.uid);
@@ -358,6 +361,9 @@ export async function justifyClosureAlert(actor: ServerUserContext, input: Closu
     const check = checks.find((item) => item.fingerprint === input.fingerprint);
     if (!check) throw fail('PTRP_CLOSURE_ALERT_CHANGED', 'O alerta mudou. Atualize a conferência antes de justificar.', 'CONFLICT');
     if (!check.canJustify) throw fail('PTRP_ALERT_REVIEW_FORBIDDEN', 'Sem permissão para liberar este alerta.', 'AUTHORIZATION');
+    if (organizations.some((entry) => entry?.status === 'closed' && maskCovers(entry.frozenDays?.[person.uid], check.date))) {
+      throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'A organização deste dia já está fechada. Reabra para mudar a conferência.', 'CONFLICT');
+    }
     if (check.decision) return check.decision;
     const decision = { workspaceId: actor.workspace_id, competence: input.competence,
         expectedVersion: input.expectedVersion, employeeUid: person.uid, date: check.date, incidents: check.incidents,
@@ -438,6 +444,10 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
       throw fail('PTRP_CLOSURE_MODE_CONFLICT', 'Esta competência é fechada por organização.', 'CONFLICT');
     }
     if ((current?.version ?? 0) !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.', 'CONFLICT');
+    // Um fechamento geral de competência nova impediria, para sempre, fechar aquele mês por organização.
+    if (organizationClosureEnabled() && !current?.version) {
+      throw fail('PTRP_CLOSURE_BY_ORGANIZATION', 'Esta competência é fechada por organização. Escolha a organização.', 'CONFLICT');
+    }
     const declaration = await readDeclaration((query) => tx.get(query), deps.hrDb, context.workspace_id, input.competence);
     if (declaration.pendingAutomaticSchedule) throw fail('PTRP_AUTOMATIC_ABSENCE_SCHEDULE_PENDING',
       'Há falta automática ainda não reconciliada com a escala. Resolva a pendência antes de fechar o ponto.', 'CONFLICT');
