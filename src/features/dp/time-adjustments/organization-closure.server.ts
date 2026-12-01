@@ -1,0 +1,404 @@
+import 'server-only';
+
+/**
+ * Fechamento e reabertura de uma organização numa competência. Grava no mesmo documento do fechamento, só a entrada
+ * da organização, sem tocar no `status` do topo. Ainda sem rota nem tela: os consumidores da versão fechada
+ * precisam entender as partes antes (plano, seção 9).
+ */
+import { randomUUID } from 'node:crypto';
+
+import { FieldPath, type DocumentReference, type Firestore, type Transaction } from 'firebase-admin/firestore';
+
+import { repPCompetenceFenceRef } from '@/features/dp/rep-p/competence-fence.server';
+import type { ServerUserContext } from '@/lib/auth-server';
+import { AppError } from '@/lib/observability/app-error';
+import { canAccessUnit, resolveUnitAccess } from '@/lib/unit-access';
+
+import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
+import { overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
+import { assertNoPendingDayCorrections } from './day-corrections.server';
+import { competenceEnded, competenceRange, diffDigests, itemDigests, pendingOf, sha256, type ClosureChanges, type ClosurePerson } from './closure-core';
+import { readPersonAlertSources, type AlertSources } from './closure-alert-check.server';
+import { CLOSURES, closureKey } from './closure-lock.server';
+import { closureMarksRef } from './closure-marks-store.server';
+import type { ClosureOrganizationKey } from './closure-organization';
+import { readClosureOrganizations, type ClosureOrganizationResult } from './closure-organization.server';
+import { dayMask, maskCovers, monthDates, type ClosureDayMask, type FrozenDays, type OrganizationEntries } from './closure-organization-state';
+import {
+  assertClosureAccess, CLASSIFICATION_LIMIT, closureDefaults, closureTeam, counts, PEOPLE_LIMIT, readDeclaration, readShiftSwaps,
+  reviewDays, withShiftSwaps, type ClosureDependencies, type ClosureReopening,
+} from './closure.server';
+import { actInstant } from './service.server';
+import { mergePersonParts, personPart, type FrozenPersonPart, type OrganizationPersonRecord } from './organization-closure-core';
+import { participatesOn } from '../time-config/participation';
+
+export type OrganizationClosureEntry = {
+  status: 'closed' | 'open'; version: number; closedAt: string; closedBy: string; clockSource: 'hora_legal' | 'server';
+  manifestHash: string; peopleCount: number; frozenDays: FrozenDays; lockedDays: FrozenDays; reopenings: ClosureReopening[];
+  /** Unidades da organização no fechamento: reabrir exige alcançá-las, mesmo que saiam dela depois. */
+  unitIds: string[];
+  counts: { adjustments: number; absences: number; shiftSwaps: number }; changes: ClosureChanges | null;
+  participation?: { rule: string; excludedCount: number };
+};
+/** Pessoa com o mês inteiro congelado: a versão que o completou e a versão de cada parte. */
+export type ClosureCompletion = { version: number; parts: Record<string, number> };
+export type OrganizationClosureDocument = {
+  status?: string; version?: number; organizationVersion?: number;
+  organizations?: Record<string, OrganizationClosureEntry>;
+  /** `null` depois que uma das partes é reaberta. */
+  completions?: Record<string, ClosureCompletion | null>;
+};
+
+const LIST_LIMIT = 500;
+const VERSION_PEOPLE = 'people';
+function versionPeople(version: DocumentReference) { return version.collection(VERSION_PEOPLE); }
+function competenceDocument(hrDb: Firestore, workspaceId: string, competence: string) {
+  return hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence));
+}
+const ORGANIZATION_KEY = /^(none|(org|unit):[A-Za-z0-9_-]{1,128})$/;
+
+function fail(code: string, safeMessage: string, kind: 'VALIDATION' | 'CONFLICT' | 'AUTHORIZATION' = 'CONFLICT') {
+  return new AppError({ code, kind, safeMessage });
+}
+
+/** Unidades da organização hoje. `all`: o grupo sem unidade só pode ser tratado por quem alcança todas. */
+async function organizationUnits(mainDb: Firestore, key: ClosureOrganizationKey): Promise<string[] | 'all'> {
+  if (key === 'none') return 'all';
+  const id = key.slice(key.indexOf(':') + 1);
+  if (key.startsWith('unit:')) return [id];
+  const [direct, groups] = await Promise.all([
+    mainDb.collection('dp_units').where('organizationId', '==', id).limit(LIST_LIMIT + 1).get(),
+    mainDb.collection('dp_unitGroups').where('organizationId', '==', id).limit(LIST_LIMIT + 1).get(),
+  ]);
+  const groupIds = groups.docs.map((doc) => doc.id);
+  const grouped = [];
+  for (let offset = 0; offset < groupIds.length; offset += 30) {
+    const found = await mainDb.collection('dp_units').where('groupId', 'in', groupIds.slice(offset, offset + 30)).limit(LIST_LIMIT + 1).get();
+    // Organização gravada na própria unidade prevalece sobre a do grupo.
+    grouped.push(...found.docs.filter((doc) => !doc.get('organizationId') || doc.get('organizationId') === id));
+    if (found.size > LIST_LIMIT) throw fail('PTRP_CLOSURE_ORGANIZATION_TOO_LARGE', 'A organização tem unidades demais para conferir o acesso.');
+  }
+  if (direct.size > LIST_LIMIT || groups.size > LIST_LIMIT) throw fail('PTRP_CLOSURE_ORGANIZATION_TOO_LARGE', 'A organização tem unidades demais para conferir o acesso.');
+  return [...new Set([...direct.docs, ...grouped].map((doc) => doc.id))];
+}
+
+/** Fechar ou reabrir uma organização exige alcançar todas as unidades dela. */
+async function assertOrganizationAccess(context: ServerUserContext, mainDb: Firestore, key: ClosureOrganizationKey,
+  frozenUnits: string[] = []) {
+  if (!ORGANIZATION_KEY.test(key)) throw fail('PTRP_CLOSURE_ORGANIZATION_INVALID', 'Organização inválida.', 'VALIDATION');
+  const current = await organizationUnits(mainDb, key);
+  const units = current === 'all' ? current : [...new Set([...current, ...frozenUnits])];
+  const allowed = resolveUnitAccess(context.userDoc, { isDefaultAdmin: context.isDefaultAdmin }).allUnits
+    || (units !== 'all' && units.length > 0
+      && units.every((unitId) => canAccessUnit(context.userDoc, unitId, { isDefaultAdmin: context.isDefaultAdmin })));
+  if (!allowed) throw fail('PTRP_CLOSURE_ORGANIZATION_FORBIDDEN', 'Você não tem acesso a todas as unidades desta organização.', 'AUTHORIZATION');
+  return units === 'all' ? [] : units;
+}
+
+type FenceEntry = { status: 'closing' | 'closed' | 'open'; token: string | null; version?: number | null; frozenDays?: FrozenDays;
+  lockedDays?: FrozenDays; updatedAt: string };
+/** Tempo depois do qual um `closing` sem fechamento gravado é tentativa interrompida (bem acima do limite de uma requisição). */
+const STALE_CLOSING_MS = 15 * 60_000;
+
+/**
+ * Os dois bancos não formam uma transação. O documento do RH é a verdade: antes de fechar ou reabrir, a trava do
+ * REP-P que ficou para trás por uma interrupção é igualada a ele. Fechamento em andamento não é tocado.
+ */
+async function reconcileOrganizationFence(deps: ClosureDependencies, workspaceId: string, competence: string,
+  key: ClosureOrganizationKey, at: string) {
+  const stored = ((await competenceDocument(deps.hrDb, workspaceId, competence).get()).data() as OrganizationClosureDocument | undefined)
+    ?.organizations?.[key];
+  const ref = repPCompetenceFenceRef(deps.repDb, workspaceId, competence);
+  await deps.repDb.runTransaction(async (tx) => {
+    const entry = ((await tx.get(ref)).get('organizations') as Record<string, FenceEntry> | undefined)?.[key];
+    if (!entry) return;
+    if (stored?.status === 'closed') {
+      if (entry.status !== 'closed' || entry.version !== stored.version) {
+        tx.update(ref, fencePath(key), sealedEntry(stored, at), 'updatedAt', at);
+      }
+      return;
+    }
+    const interrupted = entry.status === 'closing' && Date.parse(at) - Date.parse(entry.updatedAt) > STALE_CLOSING_MS;
+    // `closed` na trava com o RH aberto é a segunda metade de uma reabertura que não terminou.
+    if (entry.status === 'closed' || interrupted) {
+      tx.update(ref, fencePath(key), { status: 'open', token: null, version: stored?.version ?? null, updatedAt: at }, 'updatedAt', at);
+    }
+  });
+}
+const sealedEntry = (entry: OrganizationClosureEntry, at: string): FenceEntry => ({ status: 'closed', token: null,
+  version: entry.version, frozenDays: entry.frozenDays, lockedDays: entry.lockedDays, updatedAt: at });
+const fencePath = (key: ClosureOrganizationKey) => new FieldPath('organizations', key);
+
+/** Trava a organização no REP-P. Devolve como estava, para desfazer se o fechamento falhar. */
+async function acquireOrganizationFence(deps: ClosureDependencies, workspaceId: string, competence: string,
+  key: ClosureOrganizationKey, token: string, at: string) {
+  const ref = repPCompetenceFenceRef(deps.repDb, workspaceId, competence);
+  return deps.repDb.runTransaction(async (tx) => {
+    const current = await tx.get(ref);
+    const status = current.get('status');
+    if (status === 'closed') throw fail('PTRP_CLOSURE_ALREADY_CLOSED', 'Esta competência já está fechada.');
+    if (status === 'closing' || status === 'publishing') throw fail('PTRP_CLOSURE_IN_PROGRESS', 'Há um fechamento ou publicação de escala em andamento nesta competência.');
+    const previous = (current.get('organizations') as Record<string, FenceEntry> | undefined)?.[key];
+    if (previous?.status === 'closing') throw fail('PTRP_CLOSURE_IN_PROGRESS', 'Esta organização está em fechamento.');
+    if (previous?.status === 'closed') throw fail('PTRP_CLOSURE_ALREADY_CLOSED', 'Esta organização já está fechada.');
+    const entry: FenceEntry = { status: 'closing', token, version: previous?.version ?? null, updatedAt: at };
+    if (current.exists) tx.update(ref, fencePath(key), entry, 'updatedAt', at);
+    else tx.create(ref, { schemaVersion: 1, workspaceId, competence, status: 'open', token: null, organizations: { [key]: entry }, updatedAt: at });
+    return previous ?? null;
+  });
+}
+
+async function releaseOrganizationFence(deps: ClosureDependencies, workspaceId: string, competence: string,
+  key: ClosureOrganizationKey, token: string, previous: FenceEntry | null, at: string) {
+  const ref = repPCompetenceFenceRef(deps.repDb, workspaceId, competence);
+  await deps.repDb.runTransaction(async (tx) => {
+    const current = (await tx.get(ref)).get('organizations') as Record<string, FenceEntry> | undefined;
+    if (current?.[key]?.status !== 'closing' || current[key].token !== token) return;
+    tx.update(ref, fencePath(key), { status: 'open', token: null, version: previous?.version ?? null, updatedAt: at }, 'updatedAt', at);
+  });
+}
+
+/** As máscaras entram na trava ainda em `closing`: uma interrupção depois disto não depende só do cadastro. */
+async function noteFenceDays(deps: ClosureDependencies, workspaceId: string, competence: string,
+  key: ClosureOrganizationKey, token: string, frozenDays: FrozenDays, at: string) {
+  const ref = repPCompetenceFenceRef(deps.repDb, workspaceId, competence);
+  await deps.repDb.runTransaction(async (tx) => {
+    const current = ((await tx.get(ref)).get('organizations') as Record<string, FenceEntry> | undefined)?.[key];
+    if (current?.status !== 'closing' || current.token !== token) {
+      throw fail('PTRP_CLOSURE_FENCE_CONFLICT', 'A trava fiscal do fechamento mudou durante a operação.');
+    }
+    tx.update(ref, fencePath(key), { ...current, frozenDays, updatedAt: at }, 'updatedAt', at);
+  });
+}
+
+async function sealOrganizationFence(deps: ClosureDependencies, workspaceId: string, competence: string,
+  key: ClosureOrganizationKey, token: string, entry: OrganizationClosureEntry, at: string) {
+  const ref = repPCompetenceFenceRef(deps.repDb, workspaceId, competence);
+  await deps.repDb.runTransaction(async (tx) => {
+    const current = (await tx.get(ref)).get('organizations') as Record<string, FenceEntry> | undefined;
+    if (current?.[key]?.status !== 'closing' || current[key].token !== token) {
+      throw fail('PTRP_CLOSURE_FENCE_CONFLICT', 'A trava fiscal do fechamento mudou durante a operação.');
+    }
+    tx.update(ref, fencePath(key), sealedEntry(entry, at), 'updatedAt', at);
+  });
+}
+
+/** Pessoas e dias que a organização congela, já sem os dias congelados por outra. Cadastro duvidoso para tudo. */
+async function organizationTeam(deps: ClosureDependencies, workspaceId: string, competence: string, key: ClosureOrganizationKey,
+  candidates: ClosurePerson[], entries: OrganizationEntries, found: Map<string, ClosureOrganizationResult>) {
+  const dates = monthDates(competence);
+  // O cadastro fica em outro banco: o que já foi lido antes da transação não é relido dentro dela.
+  const missing = candidates.filter(({ uid }) => !found.has(uid));
+  if (missing.length) {
+    for (const [uid, result] of await readClosureOrganizations(deps.mainDb, workspaceId, missing.map(({ uid }) => ({ uid, dates })))) {
+      found.set(uid, result);
+    }
+  }
+  const others = Object.entries(entries).filter(([other, entry]) => other !== key && entry?.status === 'closed');
+  const broken: string[] = [];
+  const masks = new Map<string, ClosureDayMask>();
+  for (const person of candidates) {
+    const result = found.get(person.uid);
+    if (!result || !('byDate' in result)) { broken.push(person.name ?? person.uid); continue; }
+    const free = dates.filter((date) => !others.some(([, entry]) => maskCovers(entry!.frozenDays?.[person.uid], date)));
+    const own = free.filter((date) => result.byDate.get(date) === key);
+    if (!own.length) continue;
+    if (free.some((date) => others.some(([other]) => other === result.byDate.get(date)))) {
+      throw fail('PTRP_CLOSURE_ORGANIZATION_LINK_CHANGED',
+        `O vínculo de ${person.name ?? 'uma pessoa'} mudou depois do fechamento de outra organização. Reabra aquela organização antes de fechar esta.`);
+    }
+    masks.set(person.uid, dayMask(own));
+  }
+  if (broken.length) {
+    throw fail('PTRP_CLOSURE_LINK_INCONSISTENT',
+      `Há ${broken.length} pessoa(s) com cadastro de vínculo inconsistente, e não dá para saber a organização. Corrija: ${broken.slice(0, 5).join(', ')}.`);
+  }
+  return masks;
+}
+
+export type OrganizationCloseInput = { competence: string; organizationKey: ClosureOrganizationKey; expectedVersion: number };
+
+/** `expectedVersion` é o contador de versões por organização da competência (zero quando nenhuma foi fechada). */
+export async function closeOrganizationCompetence(context: ServerUserContext, input: OrganizationCloseInput,
+  injected: Partial<ClosureDependencies> = {}) {
+  assertClosureAccess(context, 'close');
+  const deps = { ...closureDefaults(), ...injected };
+  const { competence, organizationKey: key } = input;
+  const unitIds = await assertOrganizationAccess(context, deps.mainDb, key);
+  const { at, clockSource } = await actInstant(deps.clock);
+  if (!competenceEnded(competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês encerrado há pelo menos um dia em todos os fusos.', 'VALIDATION');
+  const workspaceId = context.workspace_id;
+  const ref = competenceDocument(deps.hrDb, workspaceId, competence);
+  const roster = await deps.readRoster(deps.mainDb, workspaceId, competence);
+  const swaps = await readShiftSwaps(deps.mainDb, workspaceId, competence);
+  const { end } = competenceRange(competence);
+  const token = randomUUID();
+  await reconcileOrganizationFence(deps, workspaceId, competence, key, at);
+  const resolved = new Map<string, ClosureOrganizationResult>();
+  const previousFence = await acquireOrganizationFence(deps, workspaceId, competence, key, token, at);
+  let result: { entry: OrganizationClosureEntry };
+  try {
+    await deps.afterFenceAcquired?.();
+    const stored = (await ref.get()).data() as OrganizationClosureDocument | undefined;
+    const initial = await readDeclaration((query) => query.get(), deps.hrDb, workspaceId, competence);
+    const subjects = closureTeam(initial.people, swaps.items, roster, competence);
+    if (initial.truncated || swaps.truncated || subjects.length > PEOPLE_LIMIT) throw fail('PTRP_CLOSURE_TOO_LARGE', 'A lista do fechamento excede o limite.');
+    const initialMasks = await organizationTeam(deps, workspaceId, competence, key, subjects, stored?.organizations ?? {}, resolved);
+    await noteFenceDays(deps, workspaceId, competence, key, token, Object.fromEntries(initialMasks), at);
+    // Quem é da organização mas não está na equipe também fica com os dias travados.
+    const everyone = [...new Set([...roster.map((person) => person.uid), ...withShiftSwaps(initial.people, swaps.items).map((person) => person.uid),
+      ...initial.excludedUids])];
+    const outsiders = everyone.filter((uid) => !subjects.some((person) => person.uid === uid));
+    const outsiderLinks = outsiders.length ? await readClosureOrganizations(deps.mainDb, workspaceId,
+      outsiders.map((uid) => ({ uid, dates: monthDates(competence) }))) : new Map<string, ClosureOrganizationResult>();
+    const lockedDays: FrozenDays = Object.fromEntries([...outsiderLinks].flatMap(([uid, value]) => {
+      const days = 'byDate' in value ? [...value.byDate].filter(([, organization]) => organization === key).map(([date]) => date) : [];
+      return days.length ? [[uid, dayMask(days)]] : [];
+    }));
+    const sources = new Map<string, AlertSources>();
+    const members = subjects.filter(({ uid }) => initialMasks.has(uid));
+    for (let offset = 0; offset < members.length; offset += 8) {
+      await Promise.all(members.slice(offset, offset + 8).map(async ({ uid }) => {
+        sources.set(uid, await readPersonAlertSources(deps, workspaceId, competence, uid));
+      }));
+    }
+    result = await deps.hrDb.runTransaction(async (tx: Transaction) => {
+      const classificationQuery = deps.hrDb.collection('ptrp_markingClassificationRequests')
+        .where('workspaceId', '==', workspaceId).where('status', '==', 'in_review')
+        .where('workDate', '>=', `${competence}-01`).where('workDate', '<=', `${competence}-31`).limit(CLASSIFICATION_LIMIT + 1);
+      const [snapshot, classificationPending] = await Promise.all([tx.get(ref), tx.get(classificationQuery)]);
+      const current = (snapshot.data() ?? {}) as OrganizationClosureDocument;
+      if (current.status === 'closed') throw fail('PTRP_CLOSURE_MODE_CONFLICT', 'Esta competência foi fechada de uma vez, sem separar organizações.');
+      const previous = current.organizations?.[key];
+      if (previous?.status === 'closed') throw fail('PTRP_CLOSURE_ALREADY_CLOSED', 'Esta organização já está fechada.');
+      if ((current.organizationVersion ?? 0) !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.');
+
+      const declaration = await readDeclaration((query) => tx.get(query), deps.hrDb, workspaceId, competence);
+      const team = closureTeam(declaration.people, swaps.items, roster, competence);
+      if (declaration.truncated || swaps.truncated || team.length > PEOPLE_LIMIT) throw fail('PTRP_CLOSURE_TOO_LARGE', 'A lista do fechamento excede o limite.');
+      const masks = await organizationTeam(deps, workspaceId, competence, key, team, current.organizations ?? {}, resolved);
+      const full = team.filter(({ uid }) => masks.has(uid));
+      if (!full.length) throw fail('PTRP_CLOSURE_NO_PARTICIPANTS', 'Ninguém desta organização participa do ponto nesta competência.');
+      const inScope = (uid: string, date: string) => maskCovers(masks.get(uid), date);
+
+      await assertNoPendingDayCorrections(deps.hrDb, tx, workspaceId, competence, inScope);
+      if (declaration.pendingAutomaticDays.some((day) => inScope(day.uid, day.date))) {
+        throw fail('PTRP_AUTOMATIC_ABSENCE_SCHEDULE_PENDING', 'Há falta automática ainda não reconciliada com a escala. Resolva a pendência antes de fechar o ponto.');
+      }
+      const pending = pendingOf(full.map((person) => personPart(person, masks.get(person.uid)!, competence)));
+      const classificationOpen = classificationPending.docs.length > CLASSIFICATION_LIMIT || classificationPending.docs.some((doc) =>
+        inScope(String(doc.get('employeeId')), String(doc.get('workDate')))
+        && participatesOn(timeParticipation(), String(doc.get('employeeId')), String(doc.get('workDate'))));
+      if (pending.adjustments || pending.absences || pending.shiftSwaps || classificationOpen) {
+        throw fail('PTRP_CLOSURE_PENDING', `Há pedidos sem decisão (${pending.adjustments} de ajuste, ${pending.absences} de ausência, ${pending.shiftSwaps} de troca de turno${classificationOpen ? ', classificação de batida pendente' : ''}). Decida-os antes de fechar.`);
+      }
+      // Os alertas olham o mês inteiro da pessoa; só os dias desta organização barram e entram na versão.
+      const reviewed = (await reviewDays(deps, context, competence, current.version ?? 0, full, tx, sources))
+        .filter((item) => inScope(item.employeeUid, item.date));
+      const blocked = reviewed.filter((item) => !item.decision);
+      if (blocked.length) throw fail('PTRP_CLOSURE_CRITICAL_ALERT', `Há ${blocked.length} dia(s) com alerta grave sem justificativa. Confira os alertas antes de fechar.`);
+      await tx.getAll(...full.map((person) => closureMarksRef(deps.hrDb, workspaceId, competence, person.uid)));
+      const decisionDocs = overtimeDecisionEnabled()
+        ? await tx.getAll(...full.map((person) => overtimeDecisionRef(deps.hrDb, workspaceId, competence, person.uid))) : [];
+      const parts: FrozenPersonPart[] = full.map((person, index) => {
+        const days = (decisionDocs[index]?.data() as OvertimeDecisionDocument | undefined)?.days;
+        const part = personPart(days && Object.keys(days).length ? { ...person, overtimeDecisions: days } : person, masks.get(person.uid)!, competence);
+        const applied = reviewed.filter((item) => item.employeeUid === person.uid);
+        if (!applied.length) return part;
+        return { ...part, appliedAlertReviews: applied.map((item) => item.fingerprint),
+          breakReviewDates: applied.filter((item) => item.incidents.includes('short_break') || item.incidents.includes('missing_break')).map((item) => item.date) };
+      });
+
+      const version = Math.max(Number(current.version ?? 0), Number(current.organizationVersion ?? 0)) + 1;
+      const versionRef = ref.collection('versions').doc(String(version));
+      const digests = itemDigests(parts);
+      const previousDigests = previous
+        ? (await tx.get(ref.collection('versions').doc(String(previous.version)))).get('itemDigests') as Record<string, string> | undefined : undefined;
+
+      // A pessoa se completa quando as partes congeladas cobrem o mês; as anteriores são relidas das versões delas.
+      const closedOthers = Object.entries(current.organizations ?? {}).filter(([other, entry]) => other !== key && entry.status === 'closed');
+      const completions = new Map<string, ClosureCompletion>();
+      const records: OrganizationPersonRecord[] = [];
+      for (const part of parts) {
+        const earlier = closedOthers.filter(([, entry]) => entry.frozenDays[part.uid]);
+        const covered = monthDates(competence).every((date) => maskCovers(masks.get(part.uid), date)
+          || earlier.some(([, entry]) => maskCovers(entry.frozenDays[part.uid], date)));
+        if (!covered) { records.push({ ...part, partial: true }); continue; }
+        completions.set(part.uid, { version, parts: Object.fromEntries([...earlier.map(([other, entry]) => [other, entry.version]), [key, version]]) });
+        if (!earlier.length) { records.push(part); continue; }
+        const docs = await tx.getAll(...[...earlier].sort((a, b) => a[1].version - b[1].version)
+          .map(([, entry]) => versionPeople(ref.collection('versions').doc(String(entry.version))).doc(part.uid)));
+        const previousParts = docs.map((doc) => {
+          const record = doc.data() as OrganizationPersonRecord | undefined;
+          if (!record) throw fail('PTRP_CLOSURE_PART_MISSING', 'Falta a parte de outra organização desta pessoa. Reabra aquela organização.');
+          const { part: own, partial: _partial, completes: _completes, ...self } = record;
+          return own ?? self;
+        });
+        records.push({ ...mergePersonParts([...previousParts, part]), completes: true, part });
+      }
+
+      const excludedCount = Object.keys(lockedDays).filter((uid) => !team.some((person) => person.uid === uid)).length;
+      const participation = timeParticipation() ? { participation: { rule: String(process.env.DP_TIME_PARTICIPANTS).trim(), excludedCount } } : {};
+      const manifestHash = sha256({ competence, workspaceId, organizationKey: key, version, people: parts, ...participation,
+        ...(reviewed.length ? { releases: reviewed.map((item) => item.decision) } : {}) });
+      const entry: OrganizationClosureEntry = { status: 'closed', version, closedAt: at, closedBy: context.decoded.uid, clockSource, manifestHash,
+        peopleCount: parts.length, frozenDays: Object.fromEntries(masks), unitIds,
+        lockedDays: Object.fromEntries(Object.entries(lockedDays).filter(([uid]) => !masks.has(uid))), counts: counts(parts), changes: diffDigests(previousDigests ?? null, digests),
+        reopenings: previous?.reopenings ?? [], ...participation };
+      const { frozenDays: _frozen, lockedDays: _locked, reopenings: _reopenings, ...manifest } = entry;
+      tx.create(versionRef, { ...manifest, workspaceId, competence, organizationKey: key, itemDigests: digests });
+      for (const record of records) tx.create(versionPeople(versionRef).doc(record.uid), record);
+      if (snapshot.exists) {
+        tx.update(ref, fencePath(key), entry, 'organizationVersion', version, 'updatedAt', at,
+          ...[...completions].flatMap(([uid, completion]) => [new FieldPath('completions', uid), completion]));
+      } else {
+        tx.create(ref, { workspaceId, competence, status: 'open', organizationVersion: version, organizations: { [key]: entry },
+          completions: Object.fromEntries(completions), updatedAt: at });
+      }
+      return { entry };
+    });
+  } catch (cause) {
+    // O commit pode ter valido mesmo com erro na resposta. Só solta a trava depois de reler o documento; sem
+    // conseguir reler, ela fica em `closing`, que bloqueia, até a próxima tentativa igualar os dois.
+    const committed = ((await ref.get()).data() as OrganizationClosureDocument | undefined)?.organizations?.[key];
+    if (committed?.status !== 'closed' || committed.closedAt !== at || committed.closedBy !== context.decoded.uid) {
+      await releaseOrganizationFence(deps, workspaceId, competence, key, token, previousFence, at);
+      throw cause;
+    }
+    result = { entry: committed };
+  }
+  // Como no fechamento geral: se falhar aqui, a trava fica em `closing`, que também bloqueia.
+  await sealOrganizationFence(deps, workspaceId, competence, key, token, result.entry, at);
+  return result.entry;
+}
+
+export type OrganizationReopenInput = { competence: string; organizationKey: ClosureOrganizationKey; expectedVersion: number; reason: string };
+
+/** Reabre só a organização: preserva a versão, desfaz a conclusão de quem tinha parte nela e reabre a trava dela. */
+export async function reopenOrganizationCompetence(context: ServerUserContext, input: OrganizationReopenInput,
+  injected: Partial<ClosureDependencies> = {}) {
+  assertClosureAccess(context, 'reopen');
+  const deps = { ...closureDefaults(), ...injected };
+  const { competence, organizationKey: key } = input;
+  const ref = competenceDocument(deps.hrDb, context.workspace_id, competence);
+  const frozenUnits = ((await ref.get()).data() as OrganizationClosureDocument | undefined)?.organizations?.[key]?.unitIds;
+  await assertOrganizationAccess(context, deps.mainDb, key, frozenUnits);
+  if (input.reason.trim().length < 5) throw fail('PTRP_CLOSURE_REASON_REQUIRED', 'Informe o motivo da reabertura.', 'VALIDATION');
+  const { at, clockSource } = await actInstant(deps.clock);
+  await reconcileOrganizationFence(deps, context.workspace_id, competence, key, at);
+  const entry = await deps.hrDb.runTransaction(async (tx) => {
+    const current = ((await tx.get(ref)).data() ?? {}) as OrganizationClosureDocument;
+    const found = current.organizations?.[key];
+    if (found?.status !== 'closed') throw fail('PTRP_CLOSURE_NOT_CLOSED', 'Esta organização não está fechada.');
+    if (found.version !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.');
+    const next: OrganizationClosureEntry = { ...found, status: 'open',
+      reopenings: [...found.reopenings, { at, by: context.decoded.uid, reason: input.reason.trim(), fromVersion: found.version, clockSource }] };
+    const undone = Object.entries(current.completions ?? {}).filter(([, completion]) => completion?.parts[key] !== undefined);
+    tx.update(ref, fencePath(key), next, 'updatedAt', at, ...undone.flatMap(([uid]) => [new FieldPath('completions', uid), null]));
+    return next;
+  });
+  // A ARP só volta a aceitar a organização depois que o PTRP já está aberto. Se esta etapa falhar, a próxima
+  // tentativa de fechar ou reabrir iguala a trava ao documento.
+  await reconcileOrganizationFence(deps, context.workspace_id, competence, key, at);
+  return entry;
+}

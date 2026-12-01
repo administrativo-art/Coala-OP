@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+
+import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
+import { enableServerOnlyTestImports } from '../helpers/server-only-runtime.mjs';
+
+assertFirestoreEmulatorSafety({ projectId: 'demo-coala-repository' });
+enableServerOnlyTestImports('demo-coala-repository');
+const { Timestamp } = await import('firebase-admin/firestore');
+const { dbAdmin } = await import('../../src/lib/firebase-admin.ts');
+const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
+const { defaultAdminPermissions, defaultGuestPermissions } = await import('../../src/types/index.ts');
+const { personClosureLock, readPersonClosure } = await import('../../src/features/dp/time-adjustments/closure-lock.server.ts');
+const { assertRepPCompetenceAcceptsMarking, holdRepPCompetenceForSchedulePublication, readRepPMarkingOrganization, repPCompetenceFenceRef } = await import('../../src/features/dp/rep-p/competence-fence.server.ts');
+const { closeCompetence } = await import('../../src/features/dp/time-adjustments/closure.server.ts');
+const { closeOrganizationCompetence, reopenOrganizationCompetence } = await import('../../src/features/dp/time-adjustments/organization-closure.server.ts');
+
+const competence = '2026-08';
+const clock = { async read() { return { instant: new Date('2026-10-17T12:00:00.000Z') }; } };
+
+async function scenario(label) {
+  const prefix = `${label}-${randomUUID().slice(0, 6)}`;
+  const ids = { workspaceId: `${prefix}-ws`, unitA: `${prefix}-ua`, unitB: `${prefix}-ub`, orgA: `${prefix}-oa`, orgB: `${prefix}-ob`,
+    mover: `${prefix}-mover`, stayer: `${prefix}-stayer` };
+  await Promise.all([
+    dbAdmin.collection('dp_units').doc(ids.unitA).set({ name: 'A', organizationId: ids.orgA }),
+    dbAdmin.collection('dp_units').doc(ids.unitB).set({ name: 'B', organizationId: ids.orgB }),
+    // Muda de A para B no dia 16: a unidade antiga só existe no registro da primeira alteração com data.
+    dbAdmin.collection('users').doc(ids.mover).set({ isActive: true, unitId: ids.unitB, unitIds: [ids.unitB],
+      contractualDataPeriods: [{ validFrom: `${competence}-16`, changeId: 'c1', fields: { unitId: ids.unitB } }] }),
+    dbAdmin.collection('users').doc(ids.mover).collection('contractualChanges').doc('c1').set({ effectiveDate: `${competence}-16`,
+      status: 'applied', createdAt: Timestamp.fromDate(new Date('2026-08-10T12:00:00Z')), changes: { unitId: { before: ids.unitA, after: ids.unitB } } }),
+    dbAdmin.collection('users').doc(ids.stayer).set({ isActive: true, unitId: ids.unitB, unitIds: [ids.unitB] }),
+  ]);
+  // Pedidos já decididos, um em cada metade do mês, para conferir o recorte e a reunião das partes.
+  await Promise.all(['05', '20'].map((day) => hrDbAdmin.collection('ptrp_adjustmentRequests').doc(`${prefix}-adj-${day}`).set({
+    id: `${prefix}-adj-${day}`, workspaceId: ids.workspaceId, employeeUid: ids.mover, employeeName: 'Maria', workDate: `${competence}-${day}`,
+    kind: 'include', status: 'rejected', target: null, inclusion: { markedAt: `${competence}-${day}T08:00:00-0300` }, reason: 'Ensaio',
+    acts: [{ action: 'requested', actorUid: ids.mover, at: `${competence}-${day}T12:00:00.000Z` }], createdAt: `${competence}-${day}T12:00:00.000Z` })));
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, clock,
+    readRoster: async () => [{ uid: ids.mover, name: 'Maria', rosterReason: 'registered' }, { uid: ids.stayer, name: 'João', rosterReason: 'registered' }] };
+  const admin = { decoded: { uid: `${prefix}-admin` }, userDoc: { id: `${prefix}-admin`, unitAccessScope: 'all' }, profileId: null,
+    permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: ids.workspaceId };
+  const documentRef = hrDbAdmin.collection('ptrp_competenceClosures').doc(`${ids.workspaceId}_${competence}`);
+  const person = (version, uid) => documentRef.collection('versions').doc(String(version)).collection('people').doc(uid).get().then((doc) => doc.data());
+  const state = (uid, day) => readPersonClosure({ hrDb: hrDbAdmin, mainDb: dbAdmin }, ids.workspaceId, uid, `${competence}-${day}`);
+  const punch = async (uid, day) => {
+    const subject = await readRepPMarkingOrganization({ repDb: hrDbAdmin, mainDb: dbAdmin }, ids.workspaceId, uid, `${competence}-${day}`);
+    assertRepPCompetenceAcceptsMarking(await repPCompetenceFenceRef(hrDbAdmin, ids.workspaceId, competence).get(), ids.workspaceId, competence, subject);
+  };
+  const publish = async (uid, day) => (await holdRepPCompetenceForSchedulePublication(hrDbAdmin, ids.workspaceId, competence,
+    { mainDb: dbAdmin, days: [{ uid, date: `${competence}-${day}` }] }))();
+  const close = (organization, expectedVersion, actor = admin) => closeOrganizationCompetence(actor,
+    { competence, organizationKey: `org:${organization}`, expectedVersion }, deps);
+  const reopen = (organization, expectedVersion) => reopenOrganizationCompetence(admin,
+    { competence, organizationKey: `org:${organization}`, expectedVersion, reason: 'Revisão do ensaio' }, deps);
+  return { ids, deps, admin, documentRef, person, state, punch, publish, close, reopen };
+}
+
+test('cada organização trava só os próprios dias, e quem mudou se completa na última parte', async () => {
+  const { ids, documentRef, person, state, punch, publish, close } = await scenario('org-split');
+  const second = await close(ids.orgB, 0);
+  assert.equal(second.version, 1);
+  assert.equal(second.peopleCount, 2);
+  let document = (await documentRef.get()).data();
+  assert.equal(document.status, 'open');
+  assert.equal(document.version, undefined);
+  assert.deepEqual(Object.keys(document.completions), [ids.stayer]);
+  const part = await person(1, ids.mover);
+  assert.equal(part.partial, true);
+  assert.deepEqual(part.adjustments.map((item) => item.workDate), [`${competence}-20`]);
+
+  assert.equal((await state(ids.mover, '20')).closed, true);
+  assert.equal((await state(ids.mover, '10')).closed, false);
+  await assert.rejects(punch(ids.mover, '20'), { code: 'REP_P_COMPETENCE_CLOSED' });
+  await punch(ids.mover, '10');
+  await assert.rejects(publish(ids.mover, '20'), { code: 'DP_SCHEDULE_COMPETENCE_CLOSED' });
+  await publish(ids.mover, '10');
+
+  const first = await close(ids.orgA, 1);
+  assert.equal(first.version, 2);
+  assert.equal(first.peopleCount, 1);
+  document = (await documentRef.get()).data();
+  assert.deepEqual(document.completions[ids.mover], { version: 2, parts: { [`org:${ids.orgB}`]: 1, [`org:${ids.orgA}`]: 2 } });
+  const whole = await person(2, ids.mover);
+  assert.equal(whole.completes, true);
+  assert.deepEqual(whole.adjustments.map((item) => item.workDate), [`${competence}-05`, `${competence}-20`]);
+  assert.deepEqual(whole.part.adjustments.map((item) => item.workDate), [`${competence}-05`]);
+  assert.equal((await state(ids.mover, '10')).closed, true);
+});
+
+test('editar o cadastro depois de fechar não destrava dia congelado', async () => {
+  const { ids, state, punch, publish, close } = await scenario('org-registry');
+  await close(ids.orgB, 0);
+  // A unidade passa para uma organização que não fechou, e a pessoa perde o histórico datado.
+  await dbAdmin.collection('dp_units').doc(ids.unitB).update({ organizationId: ids.orgA });
+  assert.deepEqual(await state(ids.mover, '20'), { closed: true, version: 1 });
+  await assert.rejects(punch(ids.mover, '20'), { code: 'REP_P_COMPETENCE_CLOSED' });
+  await assert.rejects(publish(ids.stayer, '03'), { code: 'DP_SCHEDULE_COMPETENCE_CLOSED' });
+  // Cadastro quebrado: sem saber a organização, o dia não congelado também fica travado.
+  await dbAdmin.collection('users').doc(ids.mover).update({ contractualDataPeriods: 'quebrado' });
+  assert.equal((await state(ids.mover, '10')).closed, true);
+  await assert.rejects(punch(ids.mover, '10'), { code: 'REP_P_COMPETENCE_CLOSED' });
+});
+
+test('reabrir uma organização mantém a outra e desfaz a conclusão de quem tinha parte nela', async () => {
+  const { ids, documentRef, person, state, punch, close, reopen } = await scenario('org-reopen');
+  await close(ids.orgB, 0);
+  await close(ids.orgA, 1);
+  await assert.rejects(reopen(ids.orgB, 2), { code: 'PTRP_CLOSURE_VERSION_CONFLICT' });
+  await reopen(ids.orgB, 1);
+  let document = (await documentRef.get()).data();
+  assert.equal(document.completions[ids.mover], null);
+  assert.equal(document.completions[ids.stayer], null);
+  assert.equal((await state(ids.mover, '20')).closed, false);
+  assert.equal((await state(ids.mover, '10')).closed, true);
+  await punch(ids.mover, '20');
+  await assert.rejects(punch(ids.mover, '10'), { code: 'REP_P_COMPETENCE_CLOSED' });
+
+  const again = await close(ids.orgB, 2);
+  assert.equal(again.version, 3);
+  document = (await documentRef.get()).data();
+  assert.deepEqual(document.completions[ids.mover], { version: 3, parts: { [`org:${ids.orgA}`]: 2, [`org:${ids.orgB}`]: 3 } });
+  const whole = await person(3, ids.mover);
+  assert.deepEqual(whole.adjustments.map((item) => item.workDate), [`${competence}-05`, `${competence}-20`]);
+});
+
+test('duas alterações na mesma data: a unidade anterior vem da que mudou a unidade', async () => {
+  const { ids, state, close } = await scenario('org-same-date');
+  // A mais antiga muda só o cargo; a seguinte muda a unidade. Antes do dia 16 a pessoa continua em A.
+  await dbAdmin.collection('users').doc(ids.mover).collection('contractualChanges').doc('c0').set({ effectiveDate: `${competence}-16`,
+    status: 'applied', createdAt: Timestamp.fromDate(new Date('2026-08-01T12:00:00Z')), changes: { jobRoleId: { before: 'x', after: 'y' } } });
+  await close(ids.orgA, 0);
+  assert.equal((await state(ids.mover, '10')).closed, true);
+  assert.equal((await state(ids.mover, '20')).closed, false);
+});
+
+test('trava que ficou para trás é igualada ao documento do RH na tentativa seguinte', async () => {
+  const { ids, punch, close, reopen } = await scenario('org-recovery');
+  const entry = await close(ids.orgB, 0);
+  const fence = repPCompetenceFenceRef(hrDbAdmin, ids.workspaceId, competence);
+  const { FieldPath } = await import('firebase-admin/firestore');
+  // Queda antes de selar: o RH fechou e a trava ficou em `closing`.
+  await fence.update(new FieldPath('organizations', `org:${ids.orgB}`), { status: 'closing', token: 'perdido', version: null, updatedAt: '2026-10-17T11:00:00.000Z' });
+  await reopen(ids.orgB, entry.version);
+  await punch(ids.mover, '20');
+  assert.equal((await fence.get()).get('organizations')[`org:${ids.orgB}`].status, 'open');
+  // Queda no segundo passo da reabertura: o RH abriu e a trava continuou fechada.
+  await fence.update(new FieldPath('organizations', `org:${ids.orgB}`), { status: 'closed', token: null, version: entry.version, updatedAt: '2026-10-17T11:00:00.000Z' });
+  const again = await close(ids.orgB, 1);
+  assert.equal(again.version, 2);
+});
+
+test('resposta com erro depois do commit não solta a trava', async () => {
+  const { ids, deps, admin, punch } = await scenario('org-ambiguous');
+  const hrDb = new Proxy(hrDbAdmin, { get: (target, property) => {
+    if (property === 'runTransaction') return async (work) => { await target.runTransaction(work); throw new Error('resposta perdida'); };
+    const value = Reflect.get(target, property, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  const entry = await closeOrganizationCompetence(admin, { competence, organizationKey: `org:${ids.orgB}`, expectedVersion: 0 }, { ...deps, hrDb, repDb: hrDbAdmin.collection('x').firestore });
+  assert.equal(entry.status, 'closed');
+  await assert.rejects(punch(ids.mover, '20'), { code: 'REP_P_COMPETENCE_CLOSED' });
+});
+
+test('os dois modos não se misturam e fechar exige todas as unidades da organização', async () => {
+  const { ids, deps, admin, close } = await scenario('org-modes');
+  const permissions = structuredClone(defaultGuestPermissions);
+  permissions.dp.timeClosure = { close: true, reopen: true };
+  const onlyA = { ...admin, isDefaultAdmin: false, permissions, userDoc: { id: admin.decoded.uid, unitAccessScope: 'selected', unitAccessUnitIds: [ids.unitA] } };
+  await assert.rejects(close(ids.orgB, 0, onlyA), { code: 'PTRP_CLOSURE_ORGANIZATION_FORBIDDEN' });
+  await close(ids.orgA, 0, onlyA);
+  await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), { code: 'PTRP_CLOSURE_MODE_CONFLICT' });
+  await assert.rejects(close(ids.orgA, 1), { code: 'PTRP_CLOSURE_ALREADY_CLOSED' });
+
+  const other = await scenario('org-legacy');
+  await closeCompetence(other.admin, { competence, expectedVersion: 0 }, other.deps);
+  await assert.rejects(other.close(other.ids.orgA, 0), { code: 'PTRP_CLOSURE_ALREADY_CLOSED' });
+  assert.equal((await other.state(other.ids.mover, '20')).closed, true);
+  const lock = await personClosureLock({ hrDb: hrDbAdmin, mainDb: dbAdmin }, other.ids.workspaceId, other.ids.mover, competence);
+  assert.equal(lock.stateOf(await lock.ref.get()).closed, true);
+});
