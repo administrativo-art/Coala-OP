@@ -1,3 +1,4 @@
+import { ORGANIZATION_KEY } from './closure-organization';
 import { z } from 'zod';
 
 import { isCivilDate } from '@/features/dp/employment-reference/resolve';
@@ -74,9 +75,15 @@ export type AdjustmentDecisionInput = z.infer<typeof adjustmentDecisionSchema>;
 export type AdjustmentMonthInput = z.infer<typeof adjustmentMonthSchema>;
 
 const competence = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Competência inválida.');
+const organizationKey = z.string().regex(ORGANIZATION_KEY, 'Organização inválida.');
 export const closureQuerySchema = z.object({ competence, alerts: z.literal('1').optional(), payroll: z.literal('1').optional(),
+  organizations: z.literal('1').optional(), organizationKey: organizationKey.optional(),
   overtimeOf: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(), marksOf: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional() }).strict()
-  .refine((query) => [query.alerts, query.payroll, query.overtimeOf, query.marksOf].filter(Boolean).length <= 1, 'Peça uma consulta por vez.');
+  .refine((query) => [query.alerts, query.payroll, query.overtimeOf, query.marksOf, query.organizations].filter(Boolean).length <= 1, 'Peça uma consulta por vez.')
+  .refine((query) => !query.organizationKey || query.payroll === '1', 'A organização só vale na conferência da apuração.');
+export const organizationCloseSchema = z.object({ action: z.literal('closeOrganization'), competence, organizationKey,
+  expectedVersion: z.number().int().min(0) }).strict();
+export type OrganizationCloseSubmitInput = z.infer<typeof organizationCloseSchema>;
 export const closureCloseSchema = z.object({ competence, expectedVersion: z.number().int().min(0) }).strict();
 export const closureAlertReviewSchema = z.object({ action: z.literal('justifyAlert'), competence, expectedVersion: z.number().int().min(0),
   employeeUid: id, fingerprint: z.string().regex(/^[a-f0-9]{64}$/), reason }).strict();
@@ -104,11 +111,13 @@ export const closureMarkSchema = z.discriminatedUnion('action', [
   if (value.action === 'markAbono' && value.checked && !value.reason) context.addIssue({ code: z.ZodIssueCode.custom, path: ['reason'], message: 'Informe o motivo do abono.' });
 });
 export type ClosureMarkInput = z.infer<typeof closureMarkSchema>;
-export const closureSubmitSchema = z.union([closureMarkSchema, closureCloseSchema, closureAlertReviewSchema, overtimeDecisionSchema, overtimeRevokeSchema, bankReviewConfirmSchema, bankReviewReopenSchema]);
+export const closureSubmitSchema = z.union([organizationCloseSchema, closureMarkSchema, closureCloseSchema, closureAlertReviewSchema, overtimeDecisionSchema, overtimeRevokeSchema, bankReviewConfirmSchema, bankReviewReopenSchema]);
 export type ClosureAlertReviewInput = z.infer<typeof closureAlertReviewSchema>;
 export const closureRouteSchema = z.object({ competence }).strict();
 export const closureActionSchema = z.object({ action: z.literal('reopen'), expectedVersion: z.number().int().positive(),
-  reason: z.string().trim().min(10, 'O motivo precisa ter ao menos 10 caracteres.').max(1000) }).strict();
+  reason: z.string().trim().min(10, 'O motivo precisa ter ao menos 10 caracteres.').max(1000),
+  /** Presente quando só uma organização é reaberta. */
+  organizationKey: organizationKey.optional() }).strict();
 
 export type ClosureCloseInput = z.infer<typeof closureCloseSchema>;
 export type ClosureActionInput = z.infer<typeof closureActionSchema>;
@@ -119,11 +128,11 @@ export const mirrorQuerySchema = z.object({ competence, employeeUid: uid.optiona
 export const mirrorActionSchema = z.object({ action: z.literal('generate'), competence, expectedVersion: z.number().int().positive(),
   employeeUid: uid.optional() }).strict();
 // Sem pessoa: resumo do mês (situação dos pacotes, atrasados e finalização).
-export const closingPackageQuerySchema = z.object({ competence, employeeUid: uid.optional() }).strict();
+export const closingPackageQuerySchema = z.object({ competence, employeeUid: uid.optional(), organizationKey: organizationKey.optional() }).strict();
 const packageVersion = z.number().int().positive();
 export const closingPackageActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('send'), competence, expectedVersion: packageVersion, employeeUid: uid }).strict(),
-  z.object({ action: z.literal('finalize'), competence, expectedVersion: packageVersion }).strict(),
+  z.object({ action: z.literal('finalize'), competence, expectedVersion: packageVersion, organizationKey: organizationKey.optional() }).strict(),
 ]);
 export type ClosingPackageActionInput = z.infer<typeof closingPackageActionSchema>;
 export type MirrorActionInput = z.infer<typeof mirrorActionSchema>;

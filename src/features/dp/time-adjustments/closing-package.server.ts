@@ -32,6 +32,9 @@ import { generateMirror, mirrorPdf } from './mirror.server';
 import type { ClosingPackageActionInput } from './schemas';
 import { CLOSURES, closureKey } from './service.server';
 import { organizationClosureView, personClosureView, usesOrganizations } from './closure-view';
+import { assertOrganizationAccess } from './organization-access.server';
+import { cancelRequestedPackage } from './closing-package-cancel.server';
+import type { ClosureOrganizationKey } from './closure-organization';
 
 const SIGNATURE_REQUESTS = 'hrSignatureRequests';
 const EMPLOYEE_DOCUMENTS = 'employeeDocuments';
@@ -69,6 +72,9 @@ type Dependencies = {
   reconciliationGate?: ClosingPackageReconciliationGate;
   reconciliationDependencies?: Partial<PayslipReconciliationDependencies>;
   mainDb: Firestore; hrDb: Firestore; storage: Storage; now: () => Date;
+  /** Só o cancelamento por reabertura de organização usa. */
+  deleteDocument?: (providerDocumentId: string) => Promise<void>;
+  hasProviderAct?: (providerDocumentId: string) => Promise<boolean>;
   sign: (bytes: Buffer) => Promise<{ bytes: Uint8Array; certificateCnpj: string }>;
   createDocument: typeof createAutentiqueDocument; downloadSigned: (url: string) => Promise<Buffer>;
   mirror: Parameters<typeof generateMirror>[2];
@@ -103,7 +109,9 @@ function sameAttemptEvidence(left: { bundle: { sha256: string } | null; reconcil
 
 export type ClosingPackageRecord = {
   reconciliation?: PayslipReconciliationStamp | null;
-  schemaVersion: 1; status: 'sending' | 'sent' | 'signed' | 'refused' | 'failed'; uid: string; employeeId: string; competence: string; closureVersion: number;
+  /** Reabertura de organização: intenção de cancelar o envio ainda não assinado, e o resultado. */
+  cancelRequestedAt?: string; cancelledAt?: string; cancelError?: string | null;
+  schemaVersion: 1; status: 'sending' | 'sent' | 'signed' | 'refused' | 'failed' | 'cancelled'; uid: string; employeeId: string; competence: string; closureVersion: number;
   mirrorHash: string; payslip: { documentId: string; sha256: string }; bundle: { storagePath: string; sha256: string; pageCount: number };
   employerSignature: { storagePath: string; certificateCnpj: string }; signatureRequestId: string; providerDocumentId: string | null;
   createdBy: string; createdAt: string; sentAt: string | null; signedAt: string | null; signedStoragePath: string | null; signedSha256: string | null;
@@ -454,6 +462,11 @@ export async function readClosingSummary(context: ServerUserContext, competence:
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'read');
   const { stored, closure, byOrganization } = await teamClosure(deps, context.workspace_id, competence, organizationKey);
+  // A lista traz nomes e situação da equipe: exige alcançar todas as unidades da organização, atuais e congeladas.
+  if (byOrganization && organizationKey) {
+    await assertOrganizationAccess(context, deps.mainDb, organizationKey as ClosureOrganizationKey, (closure as { unitIds?: string[] } | undefined)?.unitIds
+      ?? (stored as unknown as { organizations?: Record<string, { unitIds?: string[] }> }).organizations?.[organizationKey]?.unitIds);
+  }
   if (closure?.status !== 'closed') return { closure: stored ? { status: (closure ?? stored).status, version: (closure ?? stored).version } : null,
     counts: { total: 0, closed: 0, pending: 0, overdue: 0 }, people: [] as ClosingSummaryPerson[],
     overdue: [] as Array<{ uid: string; name: string | null; status: string; sentAt: string | null }>, finalization: null };
@@ -504,6 +517,10 @@ export async function finalizeClosingMonth(context: ServerUserContext, input: { 
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'close');
   const closure = await closedOrFail(deps, context.workspace_id, input.competence, input.expectedVersion, input.organizationKey);
+  // Antes de devolver um fechamento geral já gravado: autor e contagens também são da equipe da organização.
+  if (input.organizationKey && (closure as { organizationKey?: string }).organizationKey) {
+    await assertOrganizationAccess(context, deps.mainDb, input.organizationKey as ClosureOrganizationKey, (closure as { unitIds?: string[] }).unitIds);
+  }
   if (closure.finalization) return closure.finalization;
   const summary = await readClosingSummary(context, input.competence, deps, input.organizationKey);
   if (!summary.counts.total) throw fail('PTRP_FINALIZE_NO_PEOPLE', 'A versão do fechamento não tem colaboradores.');
@@ -559,6 +576,13 @@ export async function checkOverdueClosingPackages(workspaceId: string, injected:
   for (const doc of packs.docs) {
     const closureRef = doc.ref.parent.parent?.parent.parent;
     if (!closureRef || closureRef.parent.id !== CLOSURES || !closureRef.id.startsWith(`${workspaceId}_`)) continue;
+    // Cancelamento pedido por reabertura e ainda não confirmado: tenta de novo, e não conta como atraso de assinatura.
+    if (doc.get('cancelRequestedAt')) {
+      // Falha de um cancelamento não derruba a rodada nem os avisos dos demais.
+      await cancelRequestedPackage(doc.ref, { hrDb: deps.hrDb, now: deps.now, deleteDocument: deps.deleteDocument, hasProviderAct: deps.hasProviderAct })
+        .catch(() => undefined);
+      continue;
+    }
     const record = await withRefusal(deps, doc.data() as ClosingPackageRecord);
     const stuck = record.status === 'failed' || (record.status === 'sending' && now.getTime() - Date.parse(record.createdAt) > 10 * 60_000);
     if (!isOverdue(record, now) && !stuck) continue;
