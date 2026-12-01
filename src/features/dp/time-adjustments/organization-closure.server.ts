@@ -12,11 +12,12 @@ import { FieldPath, type DocumentReference, type Firestore, type Transaction } f
 import { repPCompetenceFenceRef } from '@/features/dp/rep-p/competence-fence.server';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
-import { canAccessUnit, resolveUnitAccess } from '@/lib/unit-access';
 
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
-import { overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
+import { organizationClosureEnabled, overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
 import { assertNoPendingDayCorrections } from './day-corrections.server';
+import { assertOrganizationAccess } from './organization-access.server';
+import { cancelRequestedPackage, readCancellationIntents } from './closing-package-cancel.server';
 import { competenceEnded, competenceRange, diffDigests, itemDigests, pendingOf, sha256, type ClosureChanges, type ClosurePerson } from './closure-core';
 import { readPersonAlertSources, type AlertSources } from './closure-alert-check.server';
 import { CLOSURES, closureKey } from './closure-lock.server';
@@ -51,50 +52,20 @@ export type OrganizationClosureDocument = {
   completions?: Record<string, ClosureCompletion | null>;
 };
 
-const LIST_LIMIT = 500;
 const VERSION_PEOPLE = 'people';
+const VERSION_PACKAGES = 'packages';
+function versionPackages(version: DocumentReference) { return version.collection(VERSION_PACKAGES); }
 function versionPeople(version: DocumentReference) { return version.collection(VERSION_PEOPLE); }
-function competenceDocument(hrDb: Firestore, workspaceId: string, competence: string) {
+export function competenceDocument(hrDb: Firestore, workspaceId: string, competence: string) {
   return hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence));
 }
-const ORGANIZATION_KEY = /^(none|(org|unit):[A-Za-z0-9_-]{1,128})$/;
 
 function fail(code: string, safeMessage: string, kind: 'VALIDATION' | 'CONFLICT' | 'AUTHORIZATION' = 'CONFLICT') {
   return new AppError({ code, kind, safeMessage });
 }
 
-/** Unidades da organização hoje. `all`: o grupo sem unidade só pode ser tratado por quem alcança todas. */
-async function organizationUnits(mainDb: Firestore, key: ClosureOrganizationKey): Promise<string[] | 'all'> {
-  if (key === 'none') return 'all';
-  const id = key.slice(key.indexOf(':') + 1);
-  if (key.startsWith('unit:')) return [id];
-  const [direct, groups] = await Promise.all([
-    mainDb.collection('dp_units').where('organizationId', '==', id).limit(LIST_LIMIT + 1).get(),
-    mainDb.collection('dp_unitGroups').where('organizationId', '==', id).limit(LIST_LIMIT + 1).get(),
-  ]);
-  const groupIds = groups.docs.map((doc) => doc.id);
-  const grouped = [];
-  for (let offset = 0; offset < groupIds.length; offset += 30) {
-    const found = await mainDb.collection('dp_units').where('groupId', 'in', groupIds.slice(offset, offset + 30)).limit(LIST_LIMIT + 1).get();
-    // Organização gravada na própria unidade prevalece sobre a do grupo.
-    grouped.push(...found.docs.filter((doc) => !doc.get('organizationId') || doc.get('organizationId') === id));
-    if (found.size > LIST_LIMIT) throw fail('PTRP_CLOSURE_ORGANIZATION_TOO_LARGE', 'A organização tem unidades demais para conferir o acesso.');
-  }
-  if (direct.size > LIST_LIMIT || groups.size > LIST_LIMIT) throw fail('PTRP_CLOSURE_ORGANIZATION_TOO_LARGE', 'A organização tem unidades demais para conferir o acesso.');
-  return [...new Set([...direct.docs, ...grouped].map((doc) => doc.id))];
-}
-
-/** Fechar ou reabrir uma organização exige alcançar todas as unidades dela. */
-async function assertOrganizationAccess(context: ServerUserContext, mainDb: Firestore, key: ClosureOrganizationKey,
-  frozenUnits: string[] = []) {
-  if (!ORGANIZATION_KEY.test(key)) throw fail('PTRP_CLOSURE_ORGANIZATION_INVALID', 'Organização inválida.', 'VALIDATION');
-  const current = await organizationUnits(mainDb, key);
-  const units = current === 'all' ? current : [...new Set([...current, ...frozenUnits])];
-  const allowed = resolveUnitAccess(context.userDoc, { isDefaultAdmin: context.isDefaultAdmin }).allUnits
-    || (units !== 'all' && units.length > 0
-      && units.every((unitId) => canAccessUnit(context.userDoc, unitId, { isDefaultAdmin: context.isDefaultAdmin })));
-  if (!allowed) throw fail('PTRP_CLOSURE_ORGANIZATION_FORBIDDEN', 'Você não tem acesso a todas as unidades desta organização.', 'AUTHORIZATION');
-  return units === 'all' ? [] : units;
+export function assertOrganizationClosureEnabled() {
+  if (!organizationClosureEnabled()) throw fail('PTRP_CLOSURE_ORGANIZATION_PENDING', 'O fechamento por organização ainda aguarda liberação.');
 }
 
 type FenceEntry = { status: 'closing' | 'closed' | 'open'; token: string | null; version?: number | null; frozenDays?: FrozenDays;
@@ -211,12 +182,22 @@ async function organizationTeam(deps: ClosureDependencies, workspaceId: string, 
   return masks;
 }
 
+/** Para as leituras da equipe de uma organização fora deste serviço: valida a chave e o acesso às unidades. */
+export async function assertOrganizationReadAccess(context: ServerUserContext, competence: string, organizationKey: string,
+  injected: Partial<ClosureDependencies> = {}) {
+  assertClosureAccess(context, 'read');
+  const deps = { ...closureDefaults(), ...injected };
+  const stored = (await competenceDocument(deps.hrDb, context.workspace_id, competence).get()).data() as OrganizationClosureDocument | undefined;
+  await assertOrganizationAccess(context, deps.mainDb, organizationKey as ClosureOrganizationKey, stored?.organizations?.[organizationKey]?.unitIds);
+}
+
 export type OrganizationCloseInput = { competence: string; organizationKey: ClosureOrganizationKey; expectedVersion: number };
 
 /** `expectedVersion` é o contador de versões por organização da competência (zero quando nenhuma foi fechada). */
 export async function closeOrganizationCompetence(context: ServerUserContext, input: OrganizationCloseInput,
   injected: Partial<ClosureDependencies> = {}) {
   assertClosureAccess(context, 'close');
+  assertOrganizationClosureEnabled();
   const deps = { ...closureDefaults(), ...injected };
   const { competence, organizationKey: key } = input;
   const unitIds = await assertOrganizationAccess(context, deps.mainDb, key);
@@ -334,14 +315,22 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
 
       const excludedCount = Object.keys(lockedDays).filter((uid) => !team.some((person) => person.uid === uid)).length;
       const participation = timeParticipation() ? { participation: { rule: String(process.env.DP_TIME_PARTICIPANTS).trim(), excludedCount } } : {};
+      // O espelho e a entrega ao contador citam este carimbo e consomem o mês reunido: ele entra no carimbo, com a
+      // versão de cada parte. A versão grava os dois, porque a conclusão no documento principal é desfeita ao reabrir.
+      const composed = Object.fromEntries(records.filter((record) => record.completes).map((record) => {
+        const { part: _part, ...whole } = record;
+        return [record.uid, { hash: sha256(whole), parts: completions.get(record.uid)!.parts }];
+      }));
       const manifestHash = sha256({ competence, workspaceId, organizationKey: key, version, people: parts, ...participation,
-        ...(reviewed.length ? { releases: reviewed.map((item) => item.decision) } : {}) });
+        ...(reviewed.length ? { releases: reviewed.map((item) => item.decision) } : {}),
+        ...(Object.keys(composed).length ? { composed } : {}) });
       const entry: OrganizationClosureEntry = { status: 'closed', version, closedAt: at, closedBy: context.decoded.uid, clockSource, manifestHash,
         peopleCount: parts.length, frozenDays: Object.fromEntries(masks), unitIds,
         lockedDays: Object.fromEntries(Object.entries(lockedDays).filter(([uid]) => !masks.has(uid))), counts: counts(parts), changes: diffDigests(previousDigests ?? null, digests),
         reopenings: previous?.reopenings ?? [], ...participation };
       const { frozenDays: _frozen, lockedDays: _locked, reopenings: _reopenings, ...manifest } = entry;
-      tx.create(versionRef, { ...manifest, workspaceId, competence, organizationKey: key, itemDigests: digests });
+      tx.create(versionRef, { ...manifest, workspaceId, competence, organizationKey: key, itemDigests: digests,
+        ...(Object.keys(composed).length ? { composed } : {}) });
       for (const record of records) tx.create(versionPeople(versionRef).doc(record.uid), record);
       if (snapshot.exists) {
         tx.update(ref, fencePath(key), entry, 'organizationVersion', version, 'updatedAt', at,
@@ -376,6 +365,7 @@ export type OrganizationReopenInput = { competence: string; organizationKey: Clo
 export async function reopenOrganizationCompetence(context: ServerUserContext, input: OrganizationReopenInput,
   injected: Partial<ClosureDependencies> = {}) {
   assertClosureAccess(context, 'reopen');
+  assertOrganizationClosureEnabled();
   const deps = { ...closureDefaults(), ...injected };
   const { competence, organizationKey: key } = input;
   const ref = competenceDocument(deps.hrDb, context.workspace_id, competence);
@@ -384,7 +374,7 @@ export async function reopenOrganizationCompetence(context: ServerUserContext, i
   if (input.reason.trim().length < 5) throw fail('PTRP_CLOSURE_REASON_REQUIRED', 'Informe o motivo da reabertura.', 'VALIDATION');
   const { at, clockSource } = await actInstant(deps.clock);
   await reconcileOrganizationFence(deps, context.workspace_id, competence, key, at);
-  const entry = await deps.hrDb.runTransaction(async (tx) => {
+  const { next: entry, cancellations } = await deps.hrDb.runTransaction(async (tx) => {
     const current = ((await tx.get(ref)).data() ?? {}) as OrganizationClosureDocument;
     const found = current.organizations?.[key];
     if (found?.status !== 'closed') throw fail('PTRP_CLOSURE_NOT_CLOSED', 'Esta organização não está fechada.');
@@ -395,13 +385,24 @@ export async function reopenOrganizationCompetence(context: ServerUserContext, i
     // Quem tinha parte aqui terá novo resultado: o fechamento geral das outras organizações dele também volta a faltar.
     const affected = [...new Set(undone.flatMap(([, completion]) => Object.keys(completion!.parts)))]
       .filter((other) => other !== key && current.organizations?.[other]?.finalization);
+    const unsigned = await readCancellationIntents(tx, undone.map(([uid, completion]) =>
+      versionPackages(ref.collection('versions').doc(String(completion!.version))).doc(uid)));
+    for (const pack of unsigned) tx.update(pack.ref, { cancelRequestedAt: at });
     tx.update(ref, fencePath(key), next, 'updatedAt', at,
-      ...undone.flatMap(([uid]) => [new FieldPath('completions', uid), null]),
+      ...undone.flatMap(([uid]) => [new FieldPath('completions', uid), null, new FieldPath('bankCalculationErrors', uid), null]),
       ...affected.flatMap((other) => [new FieldPath('organizations', other, 'finalization'), null]));
-    return next;
+    return { next, cancellations: unsigned.map((pack) => pack.ref) };
   });
   // A ARP só volta a aceitar a organização depois que o PTRP já está aberto. Se esta etapa falhar, a próxima
   // tentativa de fechar ou reabrir iguala a trava ao documento.
   await reconcileOrganizationFence(deps, context.workspace_id, competence, key, at);
-  return entry;
+  // A reabertura já vale; falha no provedor fica registrada no pacote e é repetida pela rotina de hora em hora.
+  const outcomes: Array<'cancelled' | 'skipped' | 'failed'> = [];
+  // Um por vez: o provedor tem limite de chamadas, e o que não couber a rotina de hora em hora termina.
+  for (const pack of cancellations) {
+    outcomes.push(await cancelRequestedPackage(pack, { hrDb: deps.hrDb, now: deps.now ?? (() => new Date(at)),
+      deleteDocument: deps.deleteDocument, hasProviderAct: deps.hasProviderAct }).catch(() => 'failed' as const));
+  }
+  return { ...entry, cancellations: { requested: cancellations.length,
+    cancelled: outcomes.filter((item) => item === 'cancelled').length, failed: outcomes.filter((item) => item === 'failed').length } };
 }

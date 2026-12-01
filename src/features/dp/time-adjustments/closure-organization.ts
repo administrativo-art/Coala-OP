@@ -6,6 +6,7 @@ import { isCivilDate } from '../employment-reference/resolve';
 
 /** `org:<id>`; unidade sem organização forma grupo próprio (`unit:<id>`); sem unidade nenhuma, `none`. */
 export type ClosureOrganizationKey = `org:${string}` | `unit:${string}` | 'none';
+export const ORGANIZATION_KEY = /^(none|(org|unit):[A-Za-z0-9_-]{1,128})$/;
 
 type LinkFields = { unitId?: unknown; employerUnitId?: unknown };
 export type ClosurePersonLink = {

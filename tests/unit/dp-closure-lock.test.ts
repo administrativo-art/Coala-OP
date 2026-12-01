@@ -26,7 +26,7 @@ const ALLOWED: Record<string, number> = {
   'features/dp/time-adjustments/payroll-finance.server.ts': 2,
   'features/dp/time-adjustments/payslip-reconciliation.server.ts': 5,
   'features/dp/time-bank/service.server.ts': 2,
-  'features/service-portal/closure-server.ts': 7,
+  'features/service-portal/closure-server.ts': 8,
   // Fechamento de caixa: outro domínio, mesmo nome de constante.
   'features/financial/cash-closures/repository.server.ts': 3,
 };

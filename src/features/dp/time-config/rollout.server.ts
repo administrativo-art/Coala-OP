@@ -57,6 +57,14 @@ export function bankReviewConfirmEnabled() {
   return overtimeDecisionEnabled() && process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED?.trim() === 'true';
 }
 
+/**
+ * Fechamento por organização. Ligado, a competência nova só fecha por organização: o fechamento do mês inteiro vale
+ * apenas para a que já foi fechada assim. Desligado, as funções por organização recusam.
+ */
+export function organizationClosureEnabled() {
+  return process.env.DP_TIME_ORGANIZATION_CLOSURE_ENABLED?.trim() === 'true';
+}
+
 /** Quem participa do ponto (teste ou implantação por etapas). */
 export const timeParticipation = () => parseTimeParticipation(process.env.DP_TIME_PARTICIPANTS);
 

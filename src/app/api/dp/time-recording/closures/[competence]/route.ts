@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertClosureAccess, reopenCompetence } from '@/features/dp/time-adjustments/closure.server';
 import { closureActionSchema, closureRouteSchema, type ClosureActionInput } from '@/features/dp/time-adjustments/schemas';
+import type { ClosureOrganizationKey } from '@/features/dp/time-adjustments/closure-organization';
+import { reopenOrganizationCompetence } from '@/features/dp/time-adjustments/organization-closure.server';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
 import { defineSecurityEnforcer } from '@/lib/security/enforcer';
@@ -34,6 +36,11 @@ const enforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, Serv
   },
 });
 
-export const PATCH = secureRoute({ contract, enforcer }, async ({ security }) =>
-  NextResponse.json({ closure: await reopenCompetence(security.actor, security.resource.competence, security.input) },
-    { headers: { 'Cache-Control': 'private, no-store' } }));
+export const PATCH = secureRoute({ contract, enforcer }, async ({ security }) => {
+  const { organizationKey, ...input } = security.input;
+  const headers = { 'Cache-Control': 'private, no-store' };
+  if (!organizationKey) return NextResponse.json({ closure: await reopenCompetence(security.actor, security.resource.competence, input) }, { headers });
+  const entry = await reopenOrganizationCompetence(security.actor, { competence: security.resource.competence,
+    organizationKey: organizationKey as ClosureOrganizationKey, expectedVersion: input.expectedVersion, reason: input.reason });
+  return NextResponse.json({ organization: { key: organizationKey, status: entry.status, version: entry.version }, cancellations: entry.cancellations }, { headers });
+});
