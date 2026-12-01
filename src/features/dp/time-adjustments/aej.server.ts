@@ -190,8 +190,8 @@ export async function exportAej(context: ServerUserContext, input: AejExportInpu
     counts: pkg.counts, lineCount: pkg.lineCount, warnings: pkg.warnings.length,
     closureVersions: Object.fromEntries(competences.map((competence, index) => [competence, closures[index].get('status') === 'closed'
       ? closures[index].get('version')
-      // Por organização, vale a versão que completou o mês de cada pessoa do arquivo.
-      : Object.fromEntries(persons.map((person) => [person.uid, Number((personClosureView(closures[index].data() as { status?: string; version?: number } | undefined, person.uid))?.version)]))])) };
+      // Por organização, valem as versões que completaram o mês das pessoas do arquivo, sem identificá-las.
+      : [...new Set(persons.map((person) => Number((personClosureView(closures[index].data() as { status?: string; version?: number } | undefined, person.uid))?.version)))].sort((a, b) => a - b)])) };
   await auditRef.set({ ...auditBase, status: 'archiving', createdAt: new Date().toISOString() });
   let artifacts: PersistedFiscalArtifacts | undefined;
   try {

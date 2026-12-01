@@ -22,8 +22,8 @@ import type { OrganizationOverview, OrganizationSummary } from './organization-o
 
 export async function readOrganizationOverview(context: ServerUserContext, competence: string,
   injected: Partial<ClosureDependencies> = {}): Promise<OrganizationOverview> {
-  assertOrganizationClosureEnabled();
   const deps = { ...closureDefaults(), ...injected };
+  await assertOrganizationClosureEnabled(deps.hrDb, context.workspace_id, competence);
   // Confere a permissão de leitura do fechamento e monta a equipe como o fechamento a montaria.
   const state = await readCompetenceClosure(context, competence, deps);
   const document = ((await competenceDocument(deps.hrDb, context.workspace_id, competence).get()).data() ?? {}) as OrganizationClosureDocument;

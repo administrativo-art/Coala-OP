@@ -64,3 +64,8 @@ test('alteração datada que não traz unidade mantém a do histórico', () => {
     contractualPeriods: [{ validFrom: '2026-11-10', fields: { jobRoleId: 'cargo' } as Record<string, unknown> }] };
   assert.equal(closureUnitOn(link, '2026-11-15'), 'unit-a');
 });
+
+test('identificador de organização com espaços é cadastro inconsistente', () => {
+  const dirty: ClosureUnitCatalog = { units: new Map([['u', { organizationId: ' org-1' }]]), unitGroups: new Map() };
+  assert.throws(() => closureOrganizationOfUnit(dirty, 'u'), { code: 'PTRP_CLOSURE_LINK_INCONSISTENT' });
+});

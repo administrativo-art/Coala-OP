@@ -81,6 +81,11 @@ export function closureOrganizationOfUnit(catalog: ClosureUnitCatalog, unitId: s
   if (!unitId) return 'none';
   const unit = catalog.units.get(unitId);
   if (!unit) throw new ClosureOrganizationError('A unidade do vínculo não está no cadastro.');
+  // O acesso compara o identificador gravado: com espaços sobrando, a conferência poderia não alcançar a unidade.
+  if ([unit.organizationId, unit.groupId, catalog.unitGroups.get(String(unit.groupId ?? ''))?.organizationId]
+    .some((value) => typeof value === 'string' && value !== value.trim())) {
+    throw new ClosureOrganizationError('A organização da unidade tem espaços sobrando no cadastro.');
+  }
   const groupId = text(unit.groupId);
   const organizationId = text(unit.organizationId) ?? text(groupId ? catalog.unitGroups.get(groupId)?.organizationId : null);
   return organizationId ? `org:${organizationId}` : `unit:${unitId}`;
