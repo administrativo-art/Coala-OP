@@ -23,6 +23,7 @@ import { absenceListQuerySchema } from './workflow-schemas';
 import { dispatchAbsenceNotification } from './notifications.server';
 import { ABSENCE_REVIEW_SLA_HOURS, createAbsenceReviewSla } from './review-sla';
 import { personClosureLock, type PersonClosureLock } from '@/features/dp/time-adjustments/closure-lock.server';
+import { monthDates } from '@/features/dp/time-adjustments/closure-organization-state';
 import { operationalGuardRequested } from '../operational/occupancy-guard.server';
 import { acknowledgeOperationalActivation, acknowledgeOperationalReversal, activateOperationalAbsence,
   beginOperationalIntent, markOperationalIntentPrepared, operationalIntentRef, prepareOperationalAbsence,
@@ -54,10 +55,20 @@ const fail = (code: string, message: string, kind: 'VALIDATION' | 'CONFLICT' | '
 const nowIso = () => new Date().toISOString();
 const operationHash = (input: AbsenceActionInput) => hash(JSON.stringify(input));
 
-function closureLocks(workspaceId: string, beneficiaryUid: string, startDate: string, endDate: string) {
-  const competences = absenceCompetences(startDate, endDate);
-  if (competences.length > 14) throw fail('ABSENCE_PERIOD_INVALID', 'Período da ausência inválido.', 'VALIDATION');
-  return Promise.all(competences.map((competence) => personClosureLock({ hrDb: hrDbAdmin, mainDb: dbAdmin }, workspaceId, beneficiaryUid, competence)));
+/** Uma trava por mês tocado, com a união dos dias de todos os períodos naquele mês. */
+function closureLocks(workspaceId: string, beneficiaryUid: string, periods: Array<{ startDate: string; endDate: string }>) {
+  const months = new Map<string, Set<string>>();
+  for (const { startDate, endDate } of periods) {
+    const competences = absenceCompetences(startDate, endDate);
+    if (competences.length > 14) throw fail('ABSENCE_PERIOD_INVALID', 'Período da ausência inválido.', 'VALIDATION');
+    for (const competence of competences) {
+      const days = months.get(competence) ?? new Set<string>();
+      for (const date of monthDates(competence)) if (date >= startDate && date <= endDate) days.add(date);
+      months.set(competence, days);
+    }
+  }
+  return Promise.all([...months.values()].map((days) => personClosureLock({ hrDb: hrDbAdmin, mainDb: dbAdmin },
+    workspaceId, beneficiaryUid, [...days].sort())));
 }
 
 /** `snapshots` na mesma ordem de `locks`. */
@@ -67,11 +78,11 @@ function assertClosureLocksOpen(locks: PersonClosureLock[], snapshots: FirebaseF
   }
 }
 
+/** Confere antes das etapas pesadas e devolve as travas, que a transação relê. */
 async function assertAbsenceCompetencesOpen(workspaceId: string, beneficiaryUid: string, periods: Array<{ startDate: string; endDate: string }>) {
-  const locks = new Map<string, PersonClosureLock>();
-  for (const period of periods) for (const lock of await closureLocks(workspaceId, beneficiaryUid, period.startDate, period.endDate)) locks.set(lock.ref.path, lock);
-  const unique = [...locks.values()];
-  assertClosureLocksOpen(unique, await Promise.all(unique.map((lock) => lock.ref.get())));
+  const locks = await closureLocks(workspaceId, beneficiaryUid, periods);
+  assertClosureLocksOpen(locks, await Promise.all(locks.map((lock) => lock.ref.get())));
+  return locks;
 }
 
 function fingerprint(target: NonNullable<Awaited<ReturnType<typeof ownAbsenceResolutionTarget>>>) {
@@ -239,7 +250,7 @@ export async function createAbsenceDraft(actor: ServerUserContext, input: Create
   await verifyAbsenceFiles(files, store);
   const keyRef = idempotency.doc(hash(`${actor.workspace_id}:${actor.decoded.uid}:${input.idempotencyKey}`));
   const requestHash = hash(JSON.stringify(input));
-  const createLocks = await closureLocks(actor.workspace_id, beneficiary.id, input.request.startDate, input.request.endDate);
+  const createLocks = await closureLocks(actor.workspace_id, beneficiary.id, [input.request]);
   const result = await hrDbAdmin.runTransaction(async (tx) => {
     const [key, type, prepared, closures] = await Promise.all([
       tx.get(keyRef), tx.get(hrDbAdmin.collection('dp_absenceTypes').doc(input.request.absenceTypeId)), prepRef ? tx.get(prepRef) : null,
@@ -583,7 +594,7 @@ export async function actOnAbsenceRequest(actor: ServerUserContext, requestId: s
   if (input.action === 'submit' && !assignment && current.attachments.length && !current.custodianDpUid) {
     throw fail('ABSENCE_CUSTODIAN_REQUIRED', 'Responsável de DP pelos documentos não configurado.');
   }
-  await assertAbsenceCompetencesOpen(actor.workspace_id, current.beneficiaryUid, [
+  const actionLocks = await assertAbsenceCompetencesOpen(actor.workspace_id, current.beneficiaryUid, [
     { startDate: current.startDate, endDate: current.endDate },
     ...(input.action === 'update_draft' ? [{ startDate: input.request.startDate, endDate: input.request.endDate }] : []),
   ]);
@@ -622,14 +633,10 @@ export async function actOnAbsenceRequest(actor: ServerUserContext, requestId: s
         || original.lastOperationHash !== operationHash(input)) throw fail('ABSENCE_IDEMPOTENCY_CONFLICT', 'Chave de repetição inválida.');
       return original;
     }
-    if (original.version !== input.expectedVersion || original.status !== current.status) throw fail('ABSENCE_VERSION_CONFLICT', 'A solicitação foi alterada. Atualize e tente novamente.');
-    const periodLocks = new Map<string, PersonClosureLock>();
-    for (const period of [{ startDate: original.startDate, endDate: original.endDate },
-      ...(input.action === 'update_draft' ? [{ startDate: input.request.startDate, endDate: input.request.endDate }] : [])]) {
-      for (const lock of await closureLocks(actor.workspace_id, original.beneficiaryUid, period.startDate, period.endDate)) periodLocks.set(lock.ref.path, lock);
-    }
-    const openLocks = [...periodLocks.values()];
-    assertClosureLocksOpen(openLocks, await Promise.all(openLocks.map((lock) => tx.get(lock.ref))));
+    // As travas foram preparadas com os dias de `current`: se o período mudou, a versão também mudou.
+    if (original.version !== input.expectedVersion || original.status !== current.status
+      || original.startDate !== current.startDate || original.endDate !== current.endDate) throw fail('ABSENCE_VERSION_CONFLICT', 'A solicitação foi alterada. Atualize e tente novamente.');
+    assertClosureLocksOpen(actionLocks, await Promise.all(actionLocks.map((lock) => tx.get(lock.ref))));
     if (input.action === 'cancel' && original.status === 'approved' && original.input.startDate <= belemCivilDate(new Date())) {
       throw fail('ABSENCE_CANCEL_NOT_FUTURE', 'Cancelamento aprovado disponível somente antes do início.');
     }

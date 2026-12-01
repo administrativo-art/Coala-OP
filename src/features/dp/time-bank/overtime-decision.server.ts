@@ -149,12 +149,13 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   injected: Partial<Dependencies> = {}): Promise<OvertimeMonthView> {
   assertClosureAccess(context, 'read');
   const deps = { ...defaults, ...injected };
+  // O escopo vem antes: a situação do fechamento passa a depender da organização da pessoa.
+  const employee = await employeeInScope(deps, context, query.employeeUid);
   const closure = await readPersonClosure(deps, context.workspace_id, query.employeeUid, query.competence);
   const closed = closure.closed;
   const base = { enabled: overtimeDecisionEnabled(), competence: query.competence, closed, closureVersion: Number(closure.version ?? 0),
     revision: 0, canDecide: false, days: [] as OvertimeDayView[] };
   if (!base.enabled || closed) return base;
-  const employee = await employeeInScope(deps, context, query.employeeUid);
   const [raw, pilot, pending, stored] = await Promise.all([
     rawMonth(deps, context.workspace_id, query.competence, query.employeeUid),
     pilotDates(deps, context.workspace_id, query.competence, query.employeeUid),
@@ -301,7 +302,7 @@ export async function actOnOvertimeDecision(context: ServerUserContext, input: O
   const user = await employeeInScope(deps, context, input.employeeUid);
   const competence = input.date.slice(0, 7);
   const ref = overtimeDecisionRef(deps.hrDb, context.workspace_id, competence, input.employeeUid);
-  const closureLock = await personClosureLock(deps, context.workspace_id, input.employeeUid, competence);
+  const closureLock = await personClosureLock(deps, context.workspace_id, input.employeeUid, input.date);
   const requestHash = sha256(input.action === 'decideOvertime'
     ? [input.action, input.employeeUid, input.date, input.sourceMinutes, input.parts, input.reason]
     : [input.action, input.employeeUid, input.date]);

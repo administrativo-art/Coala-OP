@@ -177,7 +177,7 @@ test('fechamento da competência: pendência bloqueia, declaração congela, mê
     await fenceAcquired;
     assert.equal((await fenceRef.get()).get('status'), 'closing');
     await assert.rejects(hrDbAdmin.runTransaction(async (tx) => {
-      assertRepPCompetenceAcceptsMarking(await tx.get(fenceRef), workspaceId, competence);
+      assertRepPCompetenceAcceptsMarking(await tx.get(fenceRef), workspaceId, competence, { uid: userId, date: `${competence}-12`, organization: undefined });
     }), { code: 'REP_P_COMPETENCE_CLOSED' });
     releaseFence();
     const first = await closing;

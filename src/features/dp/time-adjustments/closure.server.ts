@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { DocumentData, Firestore, Query, Transaction } from 'firebase-admin/firestore';
 
 import { repPCompetenceFenceRef } from '@/features/dp/rep-p/competence-fence.server';
+import { hasLockingOrganization, hasOrganizationEntries, type OrganizationEntries } from './closure-organization-state';
 import { configuredRepPClock } from '@/features/dp/rep-p/hlb-ntp-clock.server';
 import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workflow-types';
 import { serializeShiftSwap, SHIFT_SWAP_REQUESTS } from '@/features/dp/shift-swaps/contract.server';
@@ -39,12 +40,13 @@ import { registeredRosterReason, rosterDate, type RosterReason } from './closure
 
 const ABSENCES = 'dp_absenceRequests';
 /** Acima disso o fechamento é recusado: lista truncada não pode virar documento de fechamento. */
-const ITEM_LIMIT = 2000;
+export const ITEM_LIMIT = 2000;
 /** Escritas por transação (limite do Firestore 500): documento, versão e uma por pessoa. */
-const PEOPLE_LIMIT = 450;
-const CLASSIFICATION_LIMIT = 200;
+export const PEOPLE_LIMIT = 450;
+export const CLASSIFICATION_LIMIT = 200;
 
 type Clock = { read(): Promise<{ instant: Date }> };
+export type ClosureDependencies = Dependencies;
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; clock: Clock;
   readRoster(mainDb: Firestore, workspaceId: string, competence: string): Promise<ClosureRosterPerson[]>; afterFenceAcquired?(): Promise<void> };
 const unavailableClock: Clock = { async read() { throw new Error('Hora Legal não configurada.'); } };
@@ -75,6 +77,7 @@ async function readMonthlyRoster(mainDb: Firestore, workspaceId: string, compete
   }
   return roster;
 }
+export const closureDefaults = (): Dependencies => defaults;
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin,
   clock: configuredRepPClock() ?? unavailableClock, readRoster: readMonthlyRoster };
 
@@ -99,6 +102,9 @@ async function acquireRepPClosureFence(deps: Dependencies, workspaceId: string, 
     const status = current.get('status');
     if (status === 'closed') throw fail('PTRP_CLOSURE_ALREADY_CLOSED', 'Esta competência já está fechada.', 'CONFLICT');
     if (status === 'closing' || status === 'publishing') throw fail('PTRP_CLOSURE_IN_PROGRESS', 'Há um fechamento ou publicação de escala em andamento nesta competência.', 'CONFLICT');
+    if (hasLockingOrganization(current.get('organizations') as OrganizationEntries | undefined)) {
+      throw fail('PTRP_CLOSURE_MODE_CONFLICT', 'Esta competência é fechada por organização.', 'CONFLICT');
+    }
     tx.set(ref, { schemaVersion: 1, workspaceId, competence, status: 'closing', token, closingAt: at,
       closedAt: null, closureVersion: null, updatedAt: at }, { merge: true });
   });
@@ -211,7 +217,7 @@ function monthQueries(hrDb: Firestore, workspaceId: string, competence: string) 
     marks: monthMarksQuery(hrDb, workspaceId, competence, ITEM_LIMIT + 1),
   };
 }
-async function readDeclaration(get: (query: Query<DocumentData>) => Promise<{ docs: Array<{ data(): DocumentData }>; size: number }>, hrDb: Firestore, workspaceId: string, competence: string) {
+export async function readDeclaration(get: (query: Query<DocumentData>) => Promise<{ docs: Array<{ data(): DocumentData }>; size: number }>, hrDb: Firestore, workspaceId: string, competence: string) {
   const queries = monthQueries(hrDb, workspaceId, competence);
   const [adjustments, absences, automaticAbsences, marks] = await Promise.all([get(queries.adjustments), get(queries.absences), get(queries.automaticAbsences), get(queries.marks)]);
   const abonosByUid = new Map(marks.docs.map((doc) => doc.data() as unknown as ClosureMarksDocument).map((item) => [item.employeeUid, item.abonos]));
@@ -235,31 +241,35 @@ async function readDeclaration(get: (query: Query<DocumentData>) => Promise<{ do
   // Quem só tinha falta automática fora da participação não aparece na declaração, mas conta como deixado de fora.
   const excludedUids = automaticAbsences.docs.map((doc) => String(doc.data().employeeUid))
     .filter((uid, index) => !participatesOn(participation, uid, String(automaticAbsences.docs[index].data().workDate)));
-  return { people, truncated, pendingAutomaticSchedule, excludedUids };
+  const pendingAutomaticDays = automaticAbsences.docs.filter((doc) =>
+    ['pending_removal', 'pending_restoration', 'review_required'].includes(String(doc.data().scheduleSyncStatus ?? '')))
+    .map((doc) => ({ uid: String(doc.data().employeeUid), date: String(doc.data().workDate) }))
+    .filter((day) => participatesOn(participation, day.uid, day.date));
+  return { people, truncated, pendingAutomaticSchedule, pendingAutomaticDays, excludedUids };
 }
 
 /** A equipe do fechamento: só quem participa do ponto até o fim da competência; o resto não entra nem trava. */
-function closureTeam(declared: ClosurePerson[], swaps: ClosureShiftSwap[], roster: ClosureRosterPerson[], competence: string) {
+export function closureTeam(declared: ClosurePerson[], swaps: ClosureShiftSwap[], roster: ClosureRosterPerson[], competence: string) {
   const participation = timeParticipation();
   const { end } = competenceRange(competence);
   return includeClosureRoster(withShiftSwaps(declared, swaps), roster).filter((person) => participatesInCompetence(participation, person.uid, end));
 }
 
-async function readShiftSwaps(mainDb: Firestore, workspaceId: string, competence: string) {
+export async function readShiftSwaps(mainDb: Firestore, workspaceId: string, competence: string) {
   const { start, end } = competenceRange(competence);
   const snapshot = await mainDb.collection(SHIFT_SWAP_REQUESTS).where('workspaceId', '==', workspaceId)
     .where('workDate', '>=', start).where('workDate', '<=', end).orderBy('workDate').limit(ITEM_LIMIT + 1).get();
   return { items: snapshot.docs.slice(0, ITEM_LIMIT).map((doc) => shiftSwapItem(doc.id, doc.data())), truncated: snapshot.size > ITEM_LIMIT };
 }
 
-function withShiftSwaps(people: ClosurePerson[], swaps: ClosureShiftSwap[]) {
+export function withShiftSwaps(people: ClosurePerson[], swaps: ClosureShiftSwap[]) {
   return buildDeclaration(
     people.flatMap((person) => person.adjustments.map((item) => ({ ...item, employeeUid: person.uid, employeeName: person.name }))),
     people.flatMap((person) => person.absences.map((item) => ({ ...item, beneficiaryUid: person.uid, beneficiaryName: person.name }))),
     swaps,
   );
 }
-function counts(people: ClosurePerson[]) {
+export function counts(people: ClosurePerson[]) {
   return {
     adjustments: people.reduce((sum, entry) => sum + entry.adjustments.length, 0),
     absences: people.reduce((sum, entry) => sum + entry.absences.length, 0),
@@ -270,7 +280,7 @@ function counts(people: ClosurePerson[]) {
 const competenceRef = (db: Firestore, workspaceId: string, competence: string) => db.collection(CLOSURES).doc(closureKey(workspaceId, competence));
 const alertReviewRef = (db: Firestore, fingerprint: string) => db.collection('dp_timeClosureAlertReviews').doc(fingerprint);
 
-async function reviewDays(deps: Dependencies, actor: ServerUserContext, competence: string, version: number,
+export async function reviewDays(deps: Dependencies, actor: ServerUserContext, competence: string, version: number,
   people: ClosurePerson[], tx?: Transaction, sources?: Map<string, AlertSources>) {
   const { start, end } = competenceRange(competence);
   const result: Array<ReviewableAlert & { inScope: boolean }> = [];
@@ -423,6 +433,10 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
     await assertNoPendingDayCorrections(deps.hrDb, tx, context.workspace_id, input.competence);
     const current = snapshot.exists ? snapshot.data() as ClosureRecord : null;
     if (current?.status === 'closed') throw fail('PTRP_CLOSURE_ALREADY_CLOSED', 'Esta competência já está fechada.', 'CONFLICT');
+    // Os dois modos não se misturam: o fechamento geral reescreve o documento e apagaria as organizações.
+    if (hasOrganizationEntries(snapshot.get('organizations') as OrganizationEntries | undefined)) {
+      throw fail('PTRP_CLOSURE_MODE_CONFLICT', 'Esta competência é fechada por organização.', 'CONFLICT');
+    }
     if ((current?.version ?? 0) !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.', 'CONFLICT');
     const declaration = await readDeclaration((query) => tx.get(query), deps.hrDb, context.workspace_id, input.competence);
     if (declaration.pendingAutomaticSchedule) throw fail('PTRP_AUTOMATIC_ABSENCE_SCHEDULE_PENDING',
