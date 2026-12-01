@@ -766,8 +766,13 @@ export async function publishPreparedSchedule(context: ServerUserContext, schedu
       fail('DP_SCHEDULE_PUBLICATION_GROUP_INCOMPLETE', 'CONFLICT', 'Reabra a jornada manual e salve todos os trechos antes de publicar.');
     }
   }
+  // Fechamento por organização: só os turnos que mudam, antes e depois, contam.
+  const changedDays = [...states.values()].flatMap((current) => [...current.pending].flatMap(([id, pending]) =>
+    [current.published.get(id), pending.value]).flatMap((value) =>
+    typeof value?.userId === 'string' && value.userId && typeof value.date === 'string'
+      ? [{ uid: value.userId, date: value.date }] : []));
   const releaseClosureFence = await holdRepPCompetenceForSchedulePublication(
-    repPDbAdmin, workspaceId, `${year}-${String(month).padStart(2, '0')}`);
+    repPDbAdmin, workspaceId, `${year}-${String(month).padStart(2, '0')}`, { mainDb: dbAdmin, days: changedDays });
   try {
     const fencePeople = new Set<string>();
     for (const current of states.values()) {

@@ -15,6 +15,8 @@ const ALLOWED: Record<string, number> = {
   'features/dp/time-adjustments/closure-lock.server.ts': -1,
   // Grava o fechamento.
   'features/dp/time-adjustments/closure.server.ts': 2,
+  // Grava o fechamento por organização.
+  'features/dp/time-adjustments/organization-closure.server.ts': 2,
   // Só reexporta o nome da coleção e a chave.
   'features/dp/time-adjustments/service.server.ts': 2,
   // Consomem a versão fechada.

@@ -22,17 +22,17 @@ test('publicação e fechamento do ponto serializam a competência, inclusive ap
     clock: { async read() { return { instant: new Date('2026-10-17T12:00:00.000Z') }; } },
     readRoster: async () => [] };
 
-  const release = await holdRepPCompetenceForSchedulePublication(hrDbAdmin, workspaceId, competence);
+  const release = await holdRepPCompetenceForSchedulePublication(hrDbAdmin, workspaceId, competence, { mainDb: dbAdmin, days: [] });
   await assert.rejects(closeCompetence(actor, { competence, expectedVersion: 0 }, deps),
     { code: 'PTRP_CLOSURE_IN_PROGRESS' });
   await release();
 
   const closed = await closeCompetence(actor, { competence, expectedVersion: 0 }, deps);
   assert.equal(closed.status, 'closed');
-  await assert.rejects(holdRepPCompetenceForSchedulePublication(hrDbAdmin, workspaceId, competence),
+  await assert.rejects(holdRepPCompetenceForSchedulePublication(hrDbAdmin, workspaceId, competence, { mainDb: dbAdmin, days: [] }),
     { code: 'DP_SCHEDULE_COMPETENCE_CLOSED' });
 
   await reopenCompetence(actor, competence, { expectedVersion: 1, reason: 'Revisão da escala' }, deps);
-  const releaseAfterReopen = await holdRepPCompetenceForSchedulePublication(hrDbAdmin, workspaceId, competence);
+  const releaseAfterReopen = await holdRepPCompetenceForSchedulePublication(hrDbAdmin, workspaceId, competence, { mainDb: dbAdmin, days: [] });
   await releaseAfterReopen();
 });

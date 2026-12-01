@@ -69,7 +69,7 @@ export async function actOnClosureMark(context: ServerUserContext, input: Closur
   const competence = input.action === 'markMonth' ? input.competence : input.date.slice(0, 7);
   const date = input.action === 'markMonth' ? competence : input.date;
   const ref = closureMarksRef(deps.hrDb, context.workspace_id, competence, input.employeeUid);
-  const closureLock = await personClosureLock(deps, context.workspace_id, input.employeeUid, competence);
+  const closureLock = await personClosureLock(deps, context.workspace_id, input.employeeUid, date);
   const requestHash = sha256([input.action, input.employeeUid, date, input.checked,
     input.action === 'markWarning' ? input.incidents : null, input.action === 'markAbono' ? input.reason ?? null : null]);
   /** Repetição devolve o que foi gravado; mês fechado e revisão velha são recusados. */

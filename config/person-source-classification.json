@@ -57,9 +57,27 @@
     },
     {
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",
-      "function": "personClosureLock",
+      "function": "prepare",
       "call": "deps.hrDb.collection(CLOSURES)",
-      "functionSha256": "160e7c87377c1c345c2ed8e7d7bfc4f7678fc9a725314e453bc0f1d8df37345a"
+      "functionSha256": "cc53677dfefd545e7ef7b24aa6dfddec064e680cc3442a8889a21e16b7c33e5d"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/closure-organization.server.ts",
+      "function": "contractChanges",
+      "call": "mainDb.collection('users').doc(uid).collection(CONTRACT_CHANGES)",
+      "functionSha256": "770177300140a88a91f105dd742af37a9abb37239ca871d691d4b5c201b89787"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/organization-closure.server.ts",
+      "function": "versionPeople",
+      "call": "version.collection(VERSION_PEOPLE)",
+      "functionSha256": "41855406adb8a090117ab9f588614b55373bedff349e8c303236b441c0cf61ea"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/organization-closure.server.ts",
+      "function": "competenceDocument",
+      "call": "hrDb.collection(CLOSURES)",
+      "functionSha256": "01a6749e1579a8cfcddfdb2adc8993b9023dbb76acef5ee86f60e048f9b4232e"
     },
     {
       "file": "src/features/service-portal/closure-server.ts",

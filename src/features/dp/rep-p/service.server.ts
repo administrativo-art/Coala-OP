@@ -17,7 +17,7 @@ import { reportSystemError } from '@/lib/observability/reporter';
 import { generateRepPAfd, signRepPAfd, type RepPAfdEvent, type RepPAfdProfile, type RepPCadesSigner } from './afd';
 import { assertTrustedRepPClockReading, civilDateFromRepPTimestamp, formatRepPAfdTimestamp, trustedRepPClockInstant,
   unconfiguredRepPClock, type RepPClock } from './clock';
-import { assertRepPCompetenceAcceptsMarking, repPCompetenceFenceRef } from './competence-fence.server';
+import { assertRepPCompetenceAcceptsMarking, readRepPMarkingOrganization, repPCompetenceFenceRef } from './competence-fence.server';
 import { personClosureLock } from '@/features/dp/time-adjustments/closure-lock.server';
 import { createRepPIcpSigners, inspectRepPIcpCredential, loadRepPIcpIdentity } from './icp-signer';
 import { configuredRepPClock } from './hlb-ntp-clock.server';
@@ -1031,6 +1031,7 @@ export async function recordOwnRepPMarking(context: ServerUserContext, raw: unkn
     throw fail('REP_P_RECEIPT_PREREQUISITES_MISSING',
       'O registro de ponto está indisponível nesta unidade até o cadastro do comprovante ser completado pelo DP.', 'DATA_INTEGRITY');
   }
+  const fenceSubject = await readRepPMarkingOrganization(deps, context.workspace_id, context.decoded.uid, input.workDate);
   const committed = await deps.repDb.runTransaction(async (transaction) => {
     const [establishment, employee, attempt, competenceFence, locationPolicyDocument] = await transaction.getAll(
       establishmentRef, employeeRef, attemptRef, competenceFenceRef, locationPolicyRef);
@@ -1051,7 +1052,7 @@ export async function recordOwnRepPMarking(context: ServerUserContext, raw: unkn
       return { status: 'replayed' as const, marking: prior,
         location: storedLocationSummary(attempt.get('locationSummary')), locationEvidence: null };
     }
-    assertRepPCompetenceAcceptsMarking(competenceFence, context.workspace_id, input.workDate.slice(0, 7));
+    assertRepPCompetenceAcceptsMarking(competenceFence, context.workspace_id, input.workDate.slice(0, 7), fenceSubject);
     const prepared = prepareRepPMarking({ attemptId: input.attemptId, workspaceId: context.workspace_id,
       employeeId: context.decoded.uid, employeeCpf: identity.cpf, employmentHistoryId: reference.historyId,
       employmentRevision: reference.revision, employerUnitId: reference.period.employerUnitId,
@@ -1206,6 +1207,7 @@ async function recordOwnOfflineRepPMarking(context: ServerUserContext, input: Re
   const establishmentRef = deps.repDb.collection(ESTABLISHMENTS).doc(establishmentId);
   const employeeRef = deps.repDb.collection(EMPLOYEES).doc(employeeKey(establishmentId, context.decoded.uid));
   const competenceFenceRef = repPCompetenceFenceRef(deps.repDb, context.workspace_id, input.workDate.slice(0, 7));
+  const fenceSubject = await readRepPMarkingOrganization(deps, context.workspace_id, context.decoded.uid, input.workDate);
   const committed = await deps.repDb.runTransaction(async (transaction) => {
     const [establishment, employee, attempt, currentPermit, competenceFence] = await transaction.getAll(
       establishmentRef, employeeRef, attemptRef, permitRef, competenceFenceRef);
@@ -1225,7 +1227,7 @@ async function recordOwnOfflineRepPMarking(context: ServerUserContext, input: Re
       return { status: 'replayed' as const, marking: prior,
         location: storedLocationSummary(attempt.get('locationSummary')), locationEvidence: null };
     }
-    assertRepPCompetenceAcceptsMarking(competenceFence, context.workspace_id, input.workDate.slice(0, 7));
+    assertRepPCompetenceAcceptsMarking(competenceFence, context.workspace_id, input.workDate.slice(0, 7), fenceSubject);
     const currentPermitData = currentPermit.data() as OfflinePermitDocument | undefined;
     if (!currentPermitData || currentPermitData.status !== 'active'
       || currentPermitData.deviceKeyId !== evidence.deviceKeyId || currentPermitData.bootCount !== evidence.bootCount) {
