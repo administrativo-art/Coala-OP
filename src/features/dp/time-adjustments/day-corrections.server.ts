@@ -8,15 +8,13 @@ import { readPersonAlertSources } from './closure-alert-check.server';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { canAccessUnit } from '@/lib/unit-access';
-import { canReview, closureKey, CLOSURES, type AdjustmentRecord } from './service.server';
+import { personClosureLock } from './closure-lock.server';
+import { canReview, type AdjustmentRecord } from './service.server';
 import type { DayCorrection, DayCorrectionInput } from './day-corrections';
 
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; now: () => Date };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, now: () => new Date() };
 const corrections = (db: Firestore) => db.collection('ptrp_dayCorrections');
-function closureReference(db: Firestore, workspaceId: string, date: string) {
-  return db.collection(CLOSURES).doc(closureKey(workspaceId, date));
-}
 const events = (db: Firestore) => db.collection('ptrp_dayCorrectionEvents');
 const adjustments = (db: Firestore) => db.collection('ptrp_adjustmentRequests');
 function fail(message: string, kind: 'AUTHORIZATION' | 'CONFLICT' | 'NOT_FOUND' = 'CONFLICT') {
@@ -98,10 +96,11 @@ export async function actOnDayCorrection(actor: ServerUserContext, input: DayCor
       if (workDate >= today) throw fail('Escolha um dia encerrado no fuso da unidade.');
     }
   }
+  const closureLock = await personClosureLock(deps, actor.workspace_id, uid, workDate);
   const result = await deps.hrDb.runTransaction(async (tx) => {
-    const [fresh, closure] = await Promise.all([tx.get(ref), tx.get(closureReference(deps.hrDb, actor.workspace_id, workDate))]);
+    const [fresh, closure] = await Promise.all([tx.get(ref), tx.get(closureLock.ref)]);
     const current = fresh.data() as DayCorrection | undefined;
-    if (closure.get('status') === 'closed') throw fail('Reabra a competência antes de devolver ou responder este dia.');
+    if (closureLock.stateOf(closure).closed) throw fail('Reabra a competência antes de devolver ou responder este dia.');
     if (input.action === 'request' && current?.status === 'requested' && current.reason === input.reason) return current;
     const last = current?.history.at(-1);
     if (input.action !== 'request' && current?.version === input.expectedVersion + 1

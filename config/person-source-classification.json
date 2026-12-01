@@ -51,10 +51,10 @@
       "functionSha256": "c943513fbe86f495841d5de70921a07b35d3cd08220732ac7a959d3a2e106638"
     },
     {
-      "file": "src/features/dp/time-adjustments/day-corrections.server.ts",
-      "function": "closureReference",
-      "call": "db.collection(CLOSURES)",
-      "functionSha256": "7e7050c2b871f223ac4469219e74ac480e6accca5cd097d3daaacb6f71b1045d"
+      "file": "src/features/dp/time-adjustments/closure-lock.server.ts",
+      "function": "personClosureLock",
+      "call": "deps.hrDb.collection(CLOSURES)",
+      "functionSha256": "160e7c87377c1c345c2ed8e7d7bfc4f7678fc9a725314e453bc0f1d8df37345a"
     },
     {
       "file": "src/features/service-portal/closure-server.ts",

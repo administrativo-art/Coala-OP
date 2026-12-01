@@ -29,14 +29,15 @@ import {
 import type { AdjustmentDecisionInput, AdjustmentMonthInput, CreateAdjustmentInput } from './schemas';
 import { discardedReceiptIds, pilotTreatmentsOf } from './pilot-treatments';
 import { adjustmentRestoresAutomaticAbsence } from './automatic-absence-core';
+import { CLOSURES, closureKey, personClosureLock, readPersonClosure } from './closure-lock.server';
+
+export { CLOSURES, closureKey };
 
 export const ADJUSTMENTS = 'ptrp_adjustmentRequests';
 export const PILOT_ADJUSTMENTS = 'repP_pilotAdjustmentRequests';
 export const TREATMENTS = 'ptrp_treatments';
 export const CLASSIFICATION_REQUESTS = 'ptrp_markingClassificationRequests';
 export const CLASSIFICATIONS = 'ptrp_markingClassifications';
-/** Documento da competência fechada, gravado por `closure.server.ts`. Período fechado não aceita pedido nem decisão. */
-export const CLOSURES = 'ptrp_competenceClosures';
 /** Auditoria de cada AEJ gerado (quem, quando, período, carimbo e versões dos fechamentos usados). */
 export const AEJ_EXPORTS = 'ptrp_aejExports';
 const REVIEW_LIMIT = 50;
@@ -98,11 +99,8 @@ export async function actInstant(clock: Clock) {
   }
 }
 
-export function closureKey(workspaceId: string, workDate: string) { return `${workspaceId}_${workDate.slice(0, 7)}`; }
-
-async function assertOpenCompetence(hrDb: Firestore, workspaceId: string, workDate: string) {
-  const closure = await hrDb.collection(CLOSURES).doc(closureKey(workspaceId, workDate)).get();
-  if (closure.exists && closure.get('status') === 'closed') {
+async function assertOpenCompetence(deps: { hrDb: Firestore; mainDb: Firestore }, workspaceId: string, employeeUid: string, workDate: string) {
+  if ((await readPersonClosure(deps, workspaceId, employeeUid, workDate)).closed) {
     throw fail('PTRP_COMPETENCE_CLOSED', 'Esta competência já foi fechada; não aceita pedido de ajuste.', 'CONFLICT');
   }
 }
@@ -341,7 +339,7 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
     }
     return adjustmentDto(stored);
   }
-  await assertOpenCompetence(deps.hrDb, context.workspace_id, input.workDate);
+  await assertOpenCompetence(deps, context.workspace_id, context.decoded.uid, input.workDate);
   const reference = await resolveEmploymentReferenceForSystem({ workspaceId: context.workspace_id,
     userId: context.decoded.uid, date: input.workDate, database: deps.mainDb });
   if (reference.status !== 'matched') throw fail('PTRP_EMPLOYMENT_UNRESOLVED', 'Não há vínculo válido para a data do ajuste.');
@@ -411,13 +409,14 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
     acts: [{ ...firstAct, previousHash: null, hash: adjustmentActHash(null, firstAct, adjustmentPayloadDigest(payload)) }],
     createdAt: at, updatedAt: at,
   };
+  const requestLock = await personClosureLock(deps, context.workspace_id, context.decoded.uid, input.workDate);
   const saved = await deps.hrDb.runTransaction(async (tx) => {
     const pilotQuery = pilotMarkingsOnDay(deps.hrDb, context.workspace_id, context.decoded.uid, input.workDate);
     const pilotDayGuard = deps.hrDb.collection(REP_P_PILOT_DAY_GUARDS)
       .doc(repPPilotDayGuardId(context.workspace_id, context.decoded.uid, input.workDate));
     const [again, closure, pilotMarkings, pilotGuard] = await Promise.all([
       tx.get(ref),
-      tx.get(deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, input.workDate))),
+      tx.get(requestLock.ref),
       tx.get(pilotQuery),
       tx.get(pilotDayGuard),
     ]);
@@ -427,7 +426,7 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
         && stored.requestDigest === requestDigest) return stored;
       throw fail('PTRP_ADJUSTMENT_ATTEMPT_CONFLICT', 'Pedido já registrado.', 'CONFLICT');
     }
-    if (closure.exists && closure.get('status') === 'closed') throw fail('PTRP_COMPETENCE_CLOSED', 'Esta competência já foi fechada; não aceita pedido de ajuste.', 'CONFLICT');
+    if (requestLock.stateOf(closure).closed) throw fail('PTRP_COMPETENCE_CLOSED', 'Esta competência já foi fechada; não aceita pedido de ajuste.', 'CONFLICT');
     if (!pilotMarkings.empty || guardReservesPilotDomain(pilotGuard)) {
       throw fail('PTRP_PILOT_DAY_ADJUSTMENT_FORBIDDEN',
         'Batidas de ensaio não aceitam ajuste formal. Altere somente a classificação da batida.', 'CONFLICT');
@@ -586,16 +585,16 @@ async function decideClassificationRequest(context: ServerUserContext, requestId
     throw fail('REP_P_MARKING_NOT_FOUND', 'Batida não encontrada.', 'NOT_FOUND');
   }
   const classificationRef = deps.hrDb.collection(CLASSIFICATIONS).doc(receiptId);
-  const closureRef = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, String(before.get('workDate'))));
+  const closureLock = await personClosureLock(deps, context.workspace_id, String(before.get('employeeId')), String(before.get('workDate')));
   const result = await deps.hrDb.runTransaction(async (tx) => {
     const [requestSnapshot, classificationSnapshot, closureSnapshot] = await Promise.all([
-      tx.get(ref), tx.get(classificationRef), tx.get(closureRef),
+      tx.get(ref), tx.get(classificationRef), tx.get(closureLock.ref),
     ]);
     if (!requestSnapshot.exists || requestSnapshot.get('status') !== 'in_review') throw fail('PTRP_ADJUSTMENT_NOT_PENDING', 'Este pedido já foi decidido.', 'CONFLICT');
     if (Number(requestSnapshot.get('version')) !== input.expectedVersion) throw fail('PTRP_ADJUSTMENT_VERSION_CONFLICT', 'O pedido mudou. Atualize e tente de novo.', 'CONFLICT');
     if (status === 'approved') {
-      if (!closureSnapshot.exists || closureSnapshot.get('status') !== 'closed'
-        || Number(closureSnapshot.get('version')) !== Number(requestSnapshot.get('closureVersion'))) {
+      const closureState = closureLock.stateOf(closureSnapshot);
+      if (!closureState.closed || Number(closureState.version) !== Number(requestSnapshot.get('closureVersion'))) {
         throw fail('PTRP_CLASSIFICATION_CLOSURE_CHANGED', 'O fechamento mudou desde este pedido. Atualize a classificação e envie uma nova solicitação.', 'CONFLICT');
       }
       const classification = { purpose: requestSnapshot.get('requestedPurpose'), source: 'reviewed', status: 'confirmed',
@@ -689,7 +688,7 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
     if (!canReview(context) || !units.every((unitId) => canAccessUnit(context.userDoc, unitId, { isDefaultAdmin: context.isDefaultAdmin }))) {
       throw fail('PTRP_ADJUSTMENT_REVIEW_FORBIDDEN', 'Sem permissão para decidir este ajuste.', 'AUTHORIZATION');
     }
-    await assertOpenCompetence(deps.hrDb, context.workspace_id, current.workDate);
+    await assertOpenCompetence(deps, context.workspace_id, current.employeeUid, current.workDate);
   }
   const { at, clockSource } = await actInstant(deps.clock);
   const currentOperations = adjustmentOperations(current);
@@ -700,18 +699,19 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
   if (discardTaken) throw fail('PTRP_ADJUSTMENT_ALREADY_TREATED', 'Esta batida já foi desconsiderada por outro ajuste aprovado.', 'CONFLICT');
   const automaticRef = deps.hrDb.collection('ptrp_automaticAbsences').doc(createHash('sha256')
     .update(JSON.stringify([context.workspace_id, current.employeeUid, current.workDate])).digest('hex'));
+  const decisionLock = await personClosureLock(deps, context.workspace_id, current.employeeUid, current.workDate);
   const result = await deps.hrDb.runTransaction(async (tx) => {
     const pilotDayGuard = deps.hrDb.collection(REP_P_PILOT_DAY_GUARDS)
       .doc(repPPilotDayGuardId(context.workspace_id, current.employeeUid, current.workDate));
     const [snapshot, closure, pilotMarkings, pilotGuard, automatic] = await Promise.all([
       tx.get(ref),
-      tx.get(deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, current.workDate))),
+      tx.get(decisionLock.ref),
       tx.get(pilotMarkingsOnDay(deps.hrDb, context.workspace_id, current.employeeUid, current.workDate)),
       tx.get(pilotDayGuard),
       tx.get(automaticRef),
     ]);
     const value = snapshot.data() as AdjustmentRecord;
-    if (input.action !== 'cancel' && closure.exists && closure.get('status') === 'closed') {
+    if (input.action !== 'cancel' && decisionLock.stateOf(closure).closed) {
       throw fail('PTRP_COMPETENCE_CLOSED', 'Esta competência já foi fechada.', 'CONFLICT');
     }
     if (value.status !== 'in_review') throw fail('PTRP_ADJUSTMENT_NOT_PENDING', 'Este pedido já foi decidido.', 'CONFLICT');
