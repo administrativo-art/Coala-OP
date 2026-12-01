@@ -18,6 +18,7 @@ import { generateRepPAfd, signRepPAfd, type RepPAfdEvent, type RepPAfdProfile, t
 import { assertTrustedRepPClockReading, civilDateFromRepPTimestamp, formatRepPAfdTimestamp, trustedRepPClockInstant,
   unconfiguredRepPClock, type RepPClock } from './clock';
 import { assertRepPCompetenceAcceptsMarking, repPCompetenceFenceRef } from './competence-fence.server';
+import { personClosureLock } from '@/features/dp/time-adjustments/closure-lock.server';
 import { createRepPIcpSigners, inspectRepPIcpCredential, loadRepPIcpIdentity } from './icp-signer';
 import { configuredRepPClock } from './hlb-ntp-clock.server';
 import { isBrazilTimeZone, repPInstantMs, repPMarkingTimeZone } from './time-zones';
@@ -1576,12 +1577,12 @@ export async function classifyOwnRepPMarking(context: ServerUserContext, receipt
     updatedBy: context.decoded.uid };
   // A classificação pertence ao PTRP e não altera a ARP. Assim ela e o fechamento continuam
   // coordenados na mesma transação mesmo com a ARP em banco dedicado.
+  const closureLock = await personClosureLock(deps, context.workspace_id, context.decoded.uid, workDate);
   return deps.hrDb.runTransaction(async (tx) => {
-    const closureRef = deps.hrDb.collection('ptrp_competenceClosures').doc(`${context.workspace_id}_${workDate.slice(0, 7)}`);
     const classificationRef = closureClassificationRef(deps.hrDb, receiptId);
-    const closure = await tx.get(closureRef);
+    const closure = closureLock.stateOf(await tx.get(closureLock.ref));
     const classificationDocument = await tx.get(classificationRef);
-    const closureVersion = Number(closure.get('version') ?? 0);
+    const closureVersion = Number(closure.version ?? 0);
     const headId = digest([context.workspace_id, context.decoded.uid, receiptId, closureVersion]);
     const headRef = deps.hrDb.collection('ptrp_markingClassificationRequestHeads').doc(headId);
     const head = await tx.get(headRef);
@@ -1600,7 +1601,7 @@ export async function classifyOwnRepPMarking(context: ServerUserContext, receipt
       if (head.exists && activePending) tx.set(headRef, { activeRequestId: null, activePurpose: null, updatedAt: now }, { merge: true });
       return { classification: currentClassification, changeStatus: 'applied' as const };
     }
-    if (closure.exists && closure.get('status') === 'closed') {
+    if (closure.closed) {
       if (activePending && active?.get('requestedPurpose') === parsed.data.purpose) {
         return { classification, changeStatus: 'in_review' as const };
       }

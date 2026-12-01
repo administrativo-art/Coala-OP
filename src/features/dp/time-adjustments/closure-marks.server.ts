@@ -13,7 +13,8 @@ import { canAccessUnit, canAccessUserByUnit, getLinkedUnitIds } from '@/lib/unit
 import { sha256 } from './closure-core';
 import { closureMarksRef } from './closure-marks-store.server';
 import { emptyMarks, type ClosureMarksDocument, type ClosureMarksView } from './closure-marks';
-import { assertClosureAccess, competenceRecordRef, readCompetenceClosure } from './closure.server';
+import { assertClosureAccess, readCompetenceClosure } from './closure.server';
+import { personClosureLock } from './closure-lock.server';
 import type { ClosureMarkInput } from './schemas';
 import { canReview } from './service.server';
 
@@ -47,11 +48,12 @@ export async function readClosureMarks(context: ServerUserContext, query: { comp
   assertClosureAccess(context, 'read');
   const deps = { ...defaults, ...injected };
   await scopeOf(deps, context, query.employeeUid);
-  const [closure, snapshot] = await deps.hrDb.getAll(competenceRecordRef(deps.hrDb, context.workspace_id, query.competence),
+  const closureLock = await personClosureLock(deps, context.workspace_id, query.employeeUid, query.competence);
+  const [closure, snapshot] = await deps.hrDb.getAll(closureLock.ref,
     closureMarksRef(deps.hrDb, context.workspace_id, query.competence, query.employeeUid));
   const stored = snapshot.data() as ClosureMarksDocument | undefined;
   const marks = stored ? { monthChecked: stored.monthChecked, warnings: stored.warnings, abonos: stored.abonos } : emptyMarks();
-  const closed = closure.get('status') === 'closed';
+  const closed = closureLock.stateOf(closure).closed;
   return { ...marks, competence: query.competence, closed, revision: stored?.revision ?? 0,
     canMark: !closed && canMarkOf(context, query.employeeUid), canAbonar: !closed && canAbonarOf(context, query.employeeUid) };
 }
@@ -67,22 +69,22 @@ export async function actOnClosureMark(context: ServerUserContext, input: Closur
   const competence = input.action === 'markMonth' ? input.competence : input.date.slice(0, 7);
   const date = input.action === 'markMonth' ? competence : input.date;
   const ref = closureMarksRef(deps.hrDb, context.workspace_id, competence, input.employeeUid);
-  const closureRef = competenceRecordRef(deps.hrDb, context.workspace_id, competence);
+  const closureLock = await personClosureLock(deps, context.workspace_id, input.employeeUid, competence);
   const requestHash = sha256([input.action, input.employeeUid, date, input.checked,
     input.action === 'markWarning' ? input.incidents : null, input.action === 'markAbono' ? input.reason ?? null : null]);
   /** Repetição devolve o que foi gravado; mês fechado e revisão velha são recusados. */
-  const settled = (status: unknown, current: ClosureMarksDocument | undefined) => {
+  const settled = (closed: boolean, current: ClosureMarksDocument | undefined) => {
     const replay = current?.history.find((act) => act.operationId === input.operationId);
     if (replay) {
       if (replay.requestHash !== requestHash) throw fail('PTRP_MARK_OPERATION_CONFLICT', 'Esta operação já foi usada com outros dados.', 'CONFLICT');
       return { revision: current!.revision };
     }
-    if (status === 'closed') throw fail('PTRP_MARK_CLOSED', 'O mês está fechado. Reabra a competência para mudar a conferência.', 'CONFLICT');
+    if (closed) throw fail('PTRP_MARK_CLOSED', 'O mês está fechado. Reabra a competência para mudar a conferência.', 'CONFLICT');
     if ((current?.revision ?? 0) !== input.expectedRevision) throw fail('PTRP_MARK_REVISION_CONFLICT', 'Outra pessoa mudou esta conferência. Atualize e confira.', 'CONFLICT');
     return null;
   };
-  const [closureBefore, documentBefore] = await deps.hrDb.getAll(closureRef, ref);
-  const done = settled(closureBefore.get('status'), documentBefore.data() as ClosureMarksDocument | undefined);
+  const [closureBefore, documentBefore] = await deps.hrDb.getAll(closureLock.ref, ref);
+  const done = settled(closureLock.stateOf(closureBefore).closed, documentBefore.data() as ClosureMarksDocument | undefined);
   if (done) return done;
   if (input.action === 'markMonth' && input.checked && competence >= businessToday(deps.now()).slice(0, 7)) {
     throw fail('PTRP_MARK_MONTH_OPEN', 'O mês ainda não terminou.', 'CONFLICT');
@@ -98,9 +100,9 @@ export async function actOnClosureMark(context: ServerUserContext, input: Closur
   const at = deps.now().toISOString();
   return deps.hrDb.runTransaction(async (tx) => {
     // O fechamento lê estas conferências e grava o documento do mês na mesma transação: as escritas não se cruzam.
-    const [closure, snapshot] = await tx.getAll(closureRef, ref);
+    const [closure, snapshot] = await tx.getAll(closureLock.ref, ref);
     const current = snapshot.data() as ClosureMarksDocument | undefined;
-    const repeated = settled(closure.get('status'), current);
+    const repeated = settled(closureLock.stateOf(closure).closed, current);
     if (repeated) return repeated;
     if ((current?.history.length ?? 0) >= HISTORY_LIMIT) throw fail('PTRP_MARK_HISTORY_LIMIT', 'Há alterações demais neste mês. Fale com o desenvolvimento.', 'CONFLICT');
     const stamp = { by: context.decoded.uid, at };

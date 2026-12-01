@@ -319,7 +319,7 @@ export async function requestReviewByDp(context: ServerUserContext, employeeUid:
     throw fail('TIME_REVIEW_NOT_PARTICIPANT', 'Esta pessoa ainda não participa do ponto nesta data.', 'CONFLICT');
   }
   // Mesma leitura do fechamento usada na cobertura de ausência; só a mensagem muda.
-  await assertCoverageCompetenceOpen(context.workspace_id, input.date).catch((error: unknown) => {
+  await assertCoverageCompetenceOpen(context.workspace_id, input.date, employeeUid).catch((error: unknown) => {
     if (error instanceof AppError && error.code === 'PTRP_COMPETENCE_CLOSED') {
       throw fail('PTRP_COMPETENCE_CLOSED', 'Este mês já foi fechado; peça a reabertura para pedir revisão.', 'CONFLICT');
     }

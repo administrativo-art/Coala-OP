@@ -267,8 +267,7 @@ function counts(people: ClosurePerson[]) {
   };
 }
 
-export const competenceRecordRef = (db: Firestore, workspaceId: string, competence: string) => db.collection(CLOSURES).doc(closureKey(workspaceId, competence));
-const competenceRef = competenceRecordRef;
+const competenceRef = (db: Firestore, workspaceId: string, competence: string) => db.collection(CLOSURES).doc(closureKey(workspaceId, competence));
 const alertReviewRef = (db: Firestore, fingerprint: string) => db.collection('dp_timeClosureAlertReviews').doc(fingerprint);
 
 async function reviewDays(deps: Dependencies, actor: ServerUserContext, competence: string, version: number,

@@ -25,7 +25,7 @@ import {
 import { personAgendaClockRef, personAgendaVersion, readPersonAgendaVersion } from '@/features/dp/shifts/agenda-clock.server';
 import { saveWorkShift } from '@/features/dp/shifts/service.server';
 import { prepareActiveRevisionOperationalChanges, readActiveRevisionPersonMonth, readActiveRevisionShift } from '@/features/dp/schedules/operational-overlay.server';
-import { CLOSURES, closureKey } from '@/features/dp/time-adjustments/service.server';
+import { readPersonClosure } from '@/features/dp/time-adjustments/closure-lock.server';
 
 import { guardOccupancyWrite, operationalDayRefs, shiftOccupancySlices } from '../operational/occupancy-guard.server';
 import {
@@ -442,9 +442,8 @@ function assertCoverageScheduleGeneration(schedule: DocumentSnapshot, target: Di
  * Mês fechado pelo DP não recebe turno de cobertura: mudaria a escala de um espelho já entregue.
  * O fechamento fica no banco do RH, então a leitura é feita antes da gravação (mesmo padrão das ausências).
  */
-export async function assertCoverageCompetenceOpen(workspaceId: string, date: string) {
-  const closure = await hrDbAdmin.collection(CLOSURES).doc(closureKey(workspaceId, date)).get();
-  if (closure.exists && closure.get('status') === 'closed') {
+export async function assertCoverageCompetenceOpen(workspaceId: string, date: string, employeeUid: string) {
+  if ((await readPersonClosure({ hrDb: hrDbAdmin, mainDb: dbAdmin }, workspaceId, employeeUid, date)).closed) {
     throw fail('PTRP_COMPETENCE_CLOSED', 'O mês deste turno já foi fechado pelo DP. Peça a reabertura para definir a cobertura.');
   }
 }
@@ -586,7 +585,7 @@ export async function decideAbsenceCoverage(actor: ServerUserContext, requestId:
       if (!input.exceptionReason) throw fail('DP_ABSENCE_COVERAGE_REASON_REQUIRED', 'Informe o motivo da cobertura por outra unidade.', 'VALIDATION');
     }
     if (revisionMode) {
-      await assertCoverageCompetenceOpen(actor.workspace_id, target.date);
+      await assertCoverageCompetenceOpen(actor.workspace_id, target.date, substitute.id);
       revisionAgendaVersion = await readPersonAgendaVersion(actor.workspace_id, substitute.id);
     } else {
       const existing = await dbAdmin.collection('dp_schedules').doc(target.scheduleId).collection('shifts').doc(shiftId).get();
@@ -594,7 +593,7 @@ export async function decideAbsenceCoverage(actor: ServerUserContext, requestId:
         throw fail('DP_ABSENCE_COVERAGE_SHIFT_CONFLICT', 'Já existe outra cobertura gravada para este turno.');
       }
       if (!existing.exists) {
-        await assertCoverageCompetenceOpen(actor.workspace_id, target.date);
+        await assertCoverageCompetenceOpen(actor.workspace_id, target.date, substitute.id);
         // Lida antes da conferência: se outra gravação mexer na agenda da pessoa até o turno ser gravado, a gravação recusa.
         legacyAgendaVersion = await readPersonAgendaVersion(actor.workspace_id, substitute.id);
         const eligibility = (await evaluateCandidates(actor.workspace_id, target, [substitute])).get(substitute.id)!;

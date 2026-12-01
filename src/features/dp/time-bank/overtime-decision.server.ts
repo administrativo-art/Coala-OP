@@ -19,7 +19,8 @@ import { applyWeeklyOvertimeLimits, type BankDay, type BankPolicy } from './core
 import { applyOvertimeDecision, decidableOvertimeMinutes, decisionProblem, overtimeOptions, type MonthReview, type OvertimeDecisions, type OvertimeDayView, type OvertimeDecision, type OvertimeMonthView, type OvertimeOption } from './overtime-decision';
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from './overtime-decision-store.server';
 import type { BankReviewInput, OvertimeDecisionInput, OvertimeRevokeInput } from '@/features/dp/time-adjustments/schemas';
-import { competenceClosureRef, computeBankMonth, pendingRequestDates } from './service.server';
+import { computeBankMonth, pendingRequestDates } from './service.server';
+import { personClosureLock, readPersonClosure } from '../time-adjustments/closure-lock.server';
 
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; now: () => Date };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, now: () => new Date() };
@@ -148,9 +149,9 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   injected: Partial<Dependencies> = {}): Promise<OvertimeMonthView> {
   assertClosureAccess(context, 'read');
   const deps = { ...defaults, ...injected };
-  const closure = await competenceClosureRef(deps.hrDb, context.workspace_id, query.competence).get();
-  const closed = closure.get('status') === 'closed';
-  const base = { enabled: overtimeDecisionEnabled(), competence: query.competence, closed, closureVersion: Number(closure.get('version') ?? 0),
+  const closure = await readPersonClosure(deps, context.workspace_id, query.employeeUid, query.competence);
+  const closed = closure.closed;
+  const base = { enabled: overtimeDecisionEnabled(), competence: query.competence, closed, closureVersion: Number(closure.version ?? 0),
     revision: 0, canDecide: false, days: [] as OvertimeDayView[] };
   if (!base.enabled || closed) return base;
   const employee = await employeeInScope(deps, context, query.employeeUid);
@@ -225,20 +226,20 @@ export async function actOnBankReview(context: ServerUserContext, input: BankRev
   const employee = await employeeInScope(deps, context, input.employeeUid);
   const { competence } = input;
   const ref = overtimeDecisionRef(deps.hrDb, context.workspace_id, competence, input.employeeUid);
-  const closureRef = competenceClosureRef(deps.hrDb, context.workspace_id, competence);
+  const closureLock = await personClosureLock(deps, context.workspace_id, input.employeeUid, competence);
   const requestHash = sha256([input.action, input.employeeUid, competence, input.action === 'confirmBankReview' ? input.fingerprint : null]);
-  const settled = (closureStatus: unknown, current: OvertimeDecisionDocument | undefined) => {
+  const settled = (closed: boolean, current: OvertimeDecisionDocument | undefined) => {
     const replay = current?.history.find((act) => act.operationId === input.operationId);
     if (replay) {
       if (replay.requestHash !== requestHash) throw fail('PTRP_OVERTIME_OPERATION_CONFLICT', 'Esta operação já foi usada com outros dados.', 'CONFLICT');
       return { revision: current!.revision, approved: replay.approved?.length ?? 0 };
     }
-    if (closureStatus === 'closed') throw fail('PTRP_OVERTIME_CLOSED', 'O mês está fechado. Reabra a competência para mudar a conferência.', 'CONFLICT');
+    if (closed) throw fail('PTRP_OVERTIME_CLOSED', 'O mês está fechado. Reabra a competência para mudar a conferência.', 'CONFLICT');
     if ((current?.revision ?? 0) !== input.expectedRevision) throw fail('PTRP_OVERTIME_REVISION_CONFLICT', 'Outra pessoa mudou este mês. Atualize e confira.', 'CONFLICT');
     return null;
   };
-  const [closureBefore, documentBefore] = await deps.hrDb.getAll(closureRef, ref);
-  const done = settled(closureBefore.get('status'), documentBefore.data() as OvertimeDecisionDocument | undefined);
+  const [closureBefore, documentBefore] = await deps.hrDb.getAll(closureLock.ref, ref);
+  const done = settled(closureLock.stateOf(closureBefore).closed, documentBefore.data() as OvertimeDecisionDocument | undefined);
   const state = await readCompetenceClosure(context, competence, deps);
   if (state.truncated || !state.people.some((person) => person.uid === input.employeeUid)) {
     throw fail('PTRP_OVERTIME_SUBJECT_INVALID', 'Pessoa fora da equipe deste mês.', 'NOT_FOUND');
@@ -270,9 +271,9 @@ export async function actOnBankReview(context: ServerUserContext, input: BankRev
     confirmation = { by: context.decoded.uid, at, fingerprint: reviewFingerprint(reviewLines(raw, decisions), raw), policies: policyKeys(raw) };
   } else if (!current?.confirmation) throw fail('PTRP_BANK_REVIEW_NOT_FOUND', 'Não há confirmação neste mês.', 'NOT_FOUND');
   return deps.hrDb.runTransaction(async (tx) => {
-    const [closure, snapshot] = await tx.getAll(closureRef, ref);
+    const [closure, snapshot] = await tx.getAll(closureLock.ref, ref);
     const latest = snapshot.data() as OvertimeDecisionDocument | undefined;
-    const repeated = settled(closure.get('status'), latest);
+    const repeated = settled(closureLock.stateOf(closure).closed, latest);
     if (repeated) return repeated;
     if ((latest?.history.length ?? 0) >= HISTORY_LIMIT) throw fail('PTRP_OVERTIME_HISTORY_LIMIT', 'Há alterações demais neste mês. Fale com o desenvolvimento.', 'CONFLICT');
     const record: OvertimeDecisionDocument = {
@@ -300,24 +301,24 @@ export async function actOnOvertimeDecision(context: ServerUserContext, input: O
   const user = await employeeInScope(deps, context, input.employeeUid);
   const competence = input.date.slice(0, 7);
   const ref = overtimeDecisionRef(deps.hrDb, context.workspace_id, competence, input.employeeUid);
-  const closureRef = competenceClosureRef(deps.hrDb, context.workspace_id, competence);
+  const closureLock = await personClosureLock(deps, context.workspace_id, input.employeeUid, competence);
   const requestHash = sha256(input.action === 'decideOvertime'
     ? [input.action, input.employeeUid, input.date, input.sourceMinutes, input.parts, input.reason]
     : [input.action, input.employeeUid, input.date]);
   /** Repetição devolve o que foi gravado; mês fechado e revisão velha são recusados. */
-  const settled = (closureStatus: unknown, current: OvertimeDecisionDocument | undefined) => {
+  const settled = (closed: boolean, current: OvertimeDecisionDocument | undefined) => {
     const replay = current?.history.find((act) => act.operationId === input.operationId);
     if (replay) {
       if (replay.requestHash !== requestHash) throw fail('PTRP_OVERTIME_OPERATION_CONFLICT', 'Esta operação já foi usada com outros dados.', 'CONFLICT');
       return { revision: current!.revision, decision: replay.decision };
     }
-    if (closureStatus === 'closed') throw fail('PTRP_OVERTIME_CLOSED', 'O mês está fechado. Reabra a competência para mudar a hora extra.', 'CONFLICT');
+    if (closed) throw fail('PTRP_OVERTIME_CLOSED', 'O mês está fechado. Reabra a competência para mudar a hora extra.', 'CONFLICT');
     if ((current?.revision ?? 0) !== input.expectedRevision) throw fail('PTRP_OVERTIME_REVISION_CONFLICT', 'Outra pessoa mudou a hora extra deste mês. Atualize e confira.', 'CONFLICT');
     return null;
   };
   // Conferido antes das leituras pesadas e de novo dentro da transação.
-  const [closureBefore, documentBefore] = await deps.hrDb.getAll(closureRef, ref);
-  const done = settled(closureBefore.get('status'), documentBefore.data() as OvertimeDecisionDocument | undefined);
+  const [closureBefore, documentBefore] = await deps.hrDb.getAll(closureLock.ref, ref);
+  const done = settled(closureLock.stateOf(closureBefore).closed, documentBefore.data() as OvertimeDecisionDocument | undefined);
   if (done) {
     // A repetição também respeita o acesso às unidades já registradas.
     if (!reachesDay(context, (documentBefore.get('unitIds') as string[]) ?? [])) throw fail('PTRP_OVERTIME_DECISION_FORBIDDEN', 'Você não tem acesso a todas as unidades deste dia.', 'AUTHORIZATION');
@@ -351,9 +352,9 @@ export async function actOnOvertimeDecision(context: ServerUserContext, input: O
   }
   return deps.hrDb.runTransaction(async (tx) => {
     // O fechamento lê as escolhas e grava este documento na mesma transação dele: as duas escritas não se cruzam.
-    const [closure, snapshot] = await tx.getAll(closureRef, ref);
+    const [closure, snapshot] = await tx.getAll(closureLock.ref, ref);
     const current = snapshot.data() as OvertimeDecisionDocument | undefined;
-    const repeated = settled(closure.get('status'), current);
+    const repeated = settled(closureLock.stateOf(closure).closed, current);
     if (repeated) return repeated;
     if ((current?.history.length ?? 0) >= HISTORY_LIMIT) throw fail('PTRP_OVERTIME_HISTORY_LIMIT', 'Há alterações demais neste mês. Fale com o desenvolvimento.', 'CONFLICT');
     const days = { ...(current?.days ?? {}) };
