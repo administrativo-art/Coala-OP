@@ -14,6 +14,7 @@ import { bankLinesWithMovements, isReadableTimeBankAlgorithmVersion, type BankMa
 import { readBankStatementForProvider, readPayrollReadiness, type BankMonthDocument } from '@/features/dp/time-bank/service.server';
 import { payrollReviewReason, undecidedBreakDates } from '@/features/dp/time-bank/payroll-readiness';
 import { assertClosureAccess } from '@/features/dp/time-adjustments/closure.server';
+import { completedPeople, personClosureView, usesOrganizations } from '@/features/dp/time-adjustments/closure-view';
 import { canReview, closureKey } from '@/features/dp/time-adjustments/service.server';
 import { competenceRange, sha256, type ClosurePerson } from '@/features/dp/time-adjustments/closure-core';
 import { MIRROR_RENDERER_VERSION, mirrorSnapshotHash, type MirrorSnapshot } from '@/features/dp/time-adjustments/mirror-core';
@@ -99,21 +100,22 @@ function assertBank(month: BankMonthDocument | undefined, uid: string, competenc
     || !isReadableTimeBankAlgorithmVersion(month.algorithmVersion) || !Array.isArray(month.days) || month.days.length > 31) throw fail('A apuração precisa ser conferida para esta versão.');
   return month;
 }
+type FrozenClosure = { status?: string; version?: number; manifestHash?: string; workspaceId?: string; competence?: string; peopleCount?: number };
 async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, workspaceId: string, competence: string, uid: string, includePayslip: boolean): Promise<HrSources> {
   const closure = closureRecords(deps.hrDb).doc(closureKey(workspaceId, competence));
-  const current = await tx.get(closure);
-  const version = Number(current.get('version'));
-  if (current.get('status') !== 'closed' || !Number.isSafeInteger(version) || version < 1) throw fail('A competência precisa estar fechada.');
+  const current = personClosureView((await tx.get(closure)).data() as FrozenClosure | undefined, uid);
+  const version = Number(current?.version);
+  if (current?.status !== 'closed' || !Number.isSafeInteger(version) || version < 1) throw fail('A competência precisa estar fechada.');
   const frozen = closureVersions(closure).doc(String(version));
   const [manifest, personDoc, mirrorDoc, monthDoc, packageDoc] = await Promise.all([
     tx.get(frozen), tx.get(closurePeople(frozen).doc(uid)), tx.get(closureMirrors(frozen).doc(uid)),
     tx.get(closureBanks(frozen).doc(uid)), includePayslip ? tx.get(closurePackages(frozen).doc(uid)) : Promise.resolve(null),
   ]);
-  const manifestHash = current.get('manifestHash');
+  const manifestHash = current.manifestHash;
   if (typeof manifestHash !== 'string' || !/^[a-f0-9]{64}$/.test(manifestHash)) throw fail('O fechamento não tem um manifesto válido.');
   const person = personDoc.data() as ClosurePerson | undefined;
   const mirror = mirrorDoc.data() as MirrorRecord | undefined;
-  if (current.get('workspaceId') !== workspaceId || current.get('competence') !== competence || !manifest.exists || manifest.get('manifestHash') !== manifestHash
+  if (current.workspaceId !== workspaceId || current.competence !== competence || !manifest.exists || manifest.get('manifestHash') !== manifestHash
     || !person || person.uid !== uid || !mirror || mirror.rendererVersion !== MIRROR_RENDERER_VERSION) throw fail('O fechamento ou o espelho desta pessoa está incompleto.');
   const snapshot = mirror.snapshot;
   if (snapshot?.schemaVersion !== 1 || snapshot.workspaceId !== workspaceId || snapshot.employee.uid !== uid
@@ -129,10 +131,11 @@ async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, work
       && ['worked_more', 'rest_day_work', 'sunday_work', 'holiday_work', 'unplanned_work', 'pending_approval'].includes(line.reason)));
   let previous: BankMonthDocument | undefined;
   if (crossesWeek) {
-    const priorClosure = await tx.get(closureRecords(deps.hrDb).doc(closureKey(workspaceId, priorCompetence)));
-    if (priorClosure.get('status') === 'closed') {
-      const priorVersion = Number(priorClosure.get('version'));
-      const bank = await tx.get(closureBanks(closureVersions(priorClosure.ref).doc(String(priorVersion))).doc(uid));
+    const priorStored = await tx.get(closureRecords(deps.hrDb).doc(closureKey(workspaceId, priorCompetence)));
+    const priorClosure = personClosureView(priorStored.data() as FrozenClosure | undefined, uid);
+    if (priorClosure?.status === 'closed') {
+      const priorVersion = Number(priorClosure.version);
+      const bank = await tx.get(closureBanks(closureVersions(priorStored.ref).doc(String(priorVersion))).doc(uid));
       if (bank.exists) previous = assertBank(bank.data() as BankMonthDocument, uid, priorCompetence, priorVersion);
     }
   }
@@ -343,13 +346,18 @@ export async function listClosureReleaseCandidates(context: ServerUserContext, g
   const frozen = await deps.hrDb.runTransaction(async (tx) => {
     const closure = closureRecords(deps.hrDb).doc(closureKey(grant.workspaceId, grant.competence));
     const current = await tx.get(closure);
-    if (current.get('status') !== 'closed') throw fail('Feche a competência antes de preparar as entregas.');
-    const version = Number(current.get('version'));
+    const byOrganization = usesOrganizations(current.data()) && current.get('status') !== 'closed';
+    // Por organização, entra quem já tem o mês inteiro fechado, cada um na versão que o completou.
+    const completed = byOrganization ? completedPeople(current.data()) : [];
+    if (byOrganization ? !completed.length : current.get('status') !== 'closed') throw fail('Feche a competência antes de preparar as entregas.');
+    const version = byOrganization ? Math.max(...completed.map((person) => person.version)) : Number(current.get('version'));
     const [people, pointers] = await Promise.all([
-      tx.get(closurePeople(closureVersions(closure).doc(String(version))).limit(MAX_PEOPLE + 1)),
+      byOrganization ? (completed.length > MAX_PEOPLE ? Promise.resolve(null) : tx.getAll(...completed.map((person) => closurePeople(closureVersions(closure).doc(String(person.version))).doc(person.uid)))
+        .then((docs) => ({ size: docs.length, docs: docs.filter((doc) => doc.exists) })))
+        : tx.get(closurePeople(closureVersions(closure).doc(String(version))).limit(MAX_PEOPLE + 1)),
       tx.get(deps.hrDb.collection('providerClosureAccess').where('grantId', '==', grant.id).where('workspaceId', '==', grant.workspaceId).limit(MAX_PEOPLE + 1)),
     ]);
-    if (people.size > MAX_PEOPLE || pointers.size > MAX_PEOPLE || people.size !== current.get('peopleCount')) throw fail('A lista de colaboradores precisa ser conferida.');
+    if (!people || people.size > MAX_PEOPLE || pointers.size > MAX_PEOPLE || people.docs.length !== (byOrganization ? completed.length : current.get('peopleCount'))) throw fail('A lista de colaboradores precisa ser conferida.');
     return { version, people: people.docs.map((doc) => ({ uid: doc.id, name: typeof doc.get('name') === 'string' ? doc.get('name') as string : 'Colaborador' })),
       pointers: pointers.docs.map((doc) => doc.data() as ProviderClosureAccess) };
   });
@@ -466,8 +474,9 @@ export async function listReleasedClosures(principal: PortalPrincipal, grantId: 
       const release = (await deps.hrDb.collection('providerClosureReleases').doc(pointer.releaseId).get()).data() as ProviderClosureRelease | undefined;
       if (!release || release.employeeUid !== pointer.employeeUid || release.workspaceId !== grant.workspaceId || release.grantId !== grant.id
         || release.memberId !== principal.memberId || release.officeId !== principal.officeId || sha256(release.content) !== release.contentHash) throw fail('Entrega indisponível.');
-      let status: ProviderClosureRow['status'] = closure.get('status') !== 'closed' ? 'reopened'
-        : closure.get('version') !== release.closureVersion ? 'outdated' : 'available';
+      const own = personClosureView(closure.data() as FrozenClosure | undefined, release.employeeUid);
+      let status: ProviderClosureRow['status'] = own?.status !== 'closed' ? 'reopened'
+        : own.version !== release.closureVersion ? 'outdated' : 'available';
       if (status === 'available') {
         try {
           const currentProof = await employmentProof(deps, grant.workspaceId, release.employeeUid);
