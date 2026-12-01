@@ -43,11 +43,28 @@ export async function cancelRequestedPackage(ref: DocumentReference, deps: Cance
   const keep = async () => { await ref.update({ cancelRequestedAt: null, cancelError: KEPT }); return 'skipped' as const; };
   const retry = async (message: string) => { await ref.update({ cancelError: message }); return 'failed' as const; };
   if (ACTED.includes(String(request.get('status')))) return keep();
+  // Só exclui o que a própria solicitação diz ser deste pacote: mesma finalidade, pessoa, mês e versão.
+  const belongs = request.exists && request.get('purpose') === 'time_closing_package' && request.get('employeeUid') === pack.uid
+    && request.get('competence') === pack.competence && Number(request.get('closureVersion')) === Number(pack.closureVersion);
+  if (!belongs) return retry('A solicitação de assinatura não confere com este pacote. Confira com o desenvolvimento.');
   const providerDocumentId = String(pack.providerDocumentId ?? request.get('providerDocumentId') ?? '');
   if (!providerDocumentId) return retry('O envio ainda não tem documento criado na Autentique.');
+  const confirm = deps.hasProviderAct ?? providerAct;
+  const remove = deps.deleteDocument ?? deleteAutentiqueDocument;
   try {
-    if (await (deps.hasProviderAct ?? providerAct)(providerDocumentId)) return keep();
-    await (deps.deleteDocument ?? deleteAutentiqueDocument)(providerDocumentId);
+    if (await confirm(providerDocumentId)) return keep();
+    // Tentativas anteriores continuam assináveis no provedor: as sem ato nenhum também saem, uma vez cada.
+    const earlier = (Array.isArray(pack.attempts) ? pack.attempts : []) as Array<{ providerDocumentId?: string | null; signedStoragePath?: string | null; endedStatus?: string }>;
+    const done = new Set<string>(Array.isArray(pack.cancelledDocumentIds) ? pack.cancelledDocumentIds : []);
+    for (const attempt of earlier) {
+      const id = attempt.providerDocumentId;
+      if (!id || done.has(id) || id === providerDocumentId || attempt.signedStoragePath || ['signed', 'refused'].includes(String(attempt.endedStatus))) continue;
+      if (await confirm(id)) continue;
+      await remove(id);
+      done.add(id);
+      await ref.update({ cancelledDocumentIds: [...done] });
+    }
+    await remove(providerDocumentId);
   } catch {
     return retry('A Autentique não confirmou o cancelamento. Nova tentativa na próxima hora.');
   }

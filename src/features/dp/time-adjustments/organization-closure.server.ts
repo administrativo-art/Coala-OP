@@ -18,6 +18,7 @@ import { organizationClosureEnabled, overtimeDecisionEnabled, timeParticipation 
 import { assertNoPendingDayCorrections } from './day-corrections.server';
 import { assertOrganizationAccess } from './organization-access.server';
 import { cancelRequestedPackage, readCancellationIntents } from './closing-package-cancel.server';
+import { usesOrganizations } from './closure-view';
 import { competenceEnded, competenceRange, diffDigests, itemDigests, pendingOf, sha256, type ClosureChanges, type ClosurePerson } from './closure-core';
 import { readPersonAlertSources, type AlertSources } from './closure-alert-check.server';
 import { CLOSURES, closureKey } from './closure-lock.server';
@@ -64,8 +65,14 @@ function fail(code: string, safeMessage: string, kind: 'VALIDATION' | 'CONFLICT'
   return new AppError({ code, kind, safeMessage });
 }
 
-export function assertOrganizationClosureEnabled() {
-  if (!organizationClosureEnabled()) throw fail('PTRP_CLOSURE_ORGANIZATION_PENDING', 'O fechamento por organização ainda aguarda liberação.');
+/**
+ * Desligar a chave é a volta atrás: nenhuma competência nova passa a ser por organização, mas a que já é continua
+ * fechando e reabrindo, porque o fechamento geral não a aceita.
+ */
+export async function assertOrganizationClosureEnabled(hrDb: Firestore, workspaceId: string, competence: string) {
+  if (organizationClosureEnabled()) return;
+  const stored = (await competenceDocument(hrDb, workspaceId, competence).get()).data() as OrganizationClosureDocument | undefined;
+  if (!usesOrganizations(stored)) throw fail('PTRP_CLOSURE_ORGANIZATION_PENDING', 'O fechamento por organização ainda aguarda liberação.');
 }
 
 type FenceEntry = { status: 'closing' | 'closed' | 'open'; token: string | null; version?: number | null; frozenDays?: FrozenDays;
@@ -197,9 +204,9 @@ export type OrganizationCloseInput = { competence: string; organizationKey: Clos
 export async function closeOrganizationCompetence(context: ServerUserContext, input: OrganizationCloseInput,
   injected: Partial<ClosureDependencies> = {}) {
   assertClosureAccess(context, 'close');
-  assertOrganizationClosureEnabled();
   const deps = { ...closureDefaults(), ...injected };
   const { competence, organizationKey: key } = input;
+  await assertOrganizationClosureEnabled(deps.hrDb, context.workspace_id, competence);
   const unitIds = await assertOrganizationAccess(context, deps.mainDb, key);
   const { at, clockSource } = await actInstant(deps.clock);
   if (!competenceEnded(competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês encerrado há pelo menos um dia em todos os fusos.', 'VALIDATION');
@@ -365,9 +372,9 @@ export type OrganizationReopenInput = { competence: string; organizationKey: Clo
 export async function reopenOrganizationCompetence(context: ServerUserContext, input: OrganizationReopenInput,
   injected: Partial<ClosureDependencies> = {}) {
   assertClosureAccess(context, 'reopen');
-  assertOrganizationClosureEnabled();
   const deps = { ...closureDefaults(), ...injected };
   const { competence, organizationKey: key } = input;
+  await assertOrganizationClosureEnabled(deps.hrDb, context.workspace_id, competence);
   const ref = competenceDocument(deps.hrDb, context.workspace_id, competence);
   const frozenUnits = ((await ref.get()).data() as OrganizationClosureDocument | undefined)?.organizations?.[key]?.unitIds;
   await assertOrganizationAccess(context, deps.mainDb, key, frozenUnits);

@@ -11,6 +11,7 @@ export function closingPhase(input: { packageStatus: string; overdue: boolean; d
   if (input.packageStatus === 'refused') return 'refused';
   if (input.packageStatus === 'sent') return input.overdue ? 'overdue' : 'awaiting_signature';
   if (input.packageStatus === 'sending') return 'sending';
+  if (input.packageStatus === 'cancelled') return 'send_failed';
   if (input.review === 'restricted') return 'restricted';
   if (input.identity === false) return 'identity_pending';
   if (input.review === 'divergent') return 'divergent';
