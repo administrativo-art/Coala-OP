@@ -183,3 +183,4 @@ Conferência local do retorno do contador: cartão de fechamento individual → 
 
 
 Itens 6/7 do fechamento implementados localmente: grade por situação e closing-progress readonly; seção financeira seleciona título/documento, compara centavos e grava revisão/ponteiro/reserva de exclusividade. Sem escrita em títulos ou pagamentos. Fontes e verificações no [fluxo REP-P](flows/dp-time-recording.md).
+01/12/2026: `payment-requests` cobre recuperação segura de Pix parcelado já pago quando o evento do extrato precedeu a baixa, com backup/censo transacionais, preservação de rascunhos e bloqueio de dupla liquidação. Testes dirigidos em emulador e revisão independente concluídos; cobertura global permanece Traçado, com publicação/operação conferidas por chamado. Ver [guia](flows/payment-requests.md).
