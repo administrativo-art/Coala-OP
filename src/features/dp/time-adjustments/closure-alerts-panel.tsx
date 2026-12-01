@@ -9,7 +9,9 @@ import { alertLabels, type ReviewableAlert } from "./closure-alerts";
 
 type Review = { expectedVersion: number; alerts: ReviewableAlert[]; pendingOutsideScope: number };
 
-export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, closed, nameOf, busy, onClose, onCancel, onReleased }: {
+export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, closed, nameOf, busy, onClose, onCancel, onReleased, inScope, closeLabel }: {
+  /** Fechamento por organização: só os dias dela aparecem e travam; o servidor confere de novo ao fechar. */
+  inScope?: (alert: { employeeUid: string; date: string }) => boolean; closeLabel?: string;
   firebaseUser: User | null; competence: string; expectedVersion: number; closed: boolean;
   nameOf: (uid: string) => string; busy: boolean; onClose: () => Promise<void>; onCancel: () => void; onReleased?: () => void;
 }) {
@@ -43,13 +45,16 @@ export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, 
     } catch (cause) { setError(errorMessageOf(cause, "Falha ao justificar o alerta.")); }
     finally { setSaving(false); }
   }
-  const pending = result ? result.pendingOutsideScope + result.alerts.filter((item) => !item.decision).length : 0;
+  const alerts = result ? inScope ? result.alerts.filter(inScope) : result.alerts : [];
+  // Por organização, o que está fora do alcance de quem consulta é de outra organização: quem decide é o servidor.
+  const outside = inScope ? 0 : result?.pendingOutsideScope ?? 0;
+  const pending = result ? outside + alerts.filter((item) => !item.decision).length : 0;
   return <section className="space-y-3 rounded-ds-card border border-ds-border p-4" aria-label="Conferência de alertas">
     <h3 className="font-bold">{closed ? "Justificativas aplicadas no fechamento" : "Alertas que impedem o fechamento"}</h3>
     {error ? <p role="alert">{error}</p> : null}
     {!result && !error ? <p role="status">Conferindo a competência…</p> : null}
-    {result && !result.alerts.length && !result.pendingOutsideScope ? <p>{closed ? "Nenhuma justificativa no seu escopo." : "Nenhum alerta grave pendente."}</p> : null}
-    {result?.alerts.map((item) => <div key={item.fingerprint} className="space-y-2 border-t pt-2">
+    {result && !alerts.length && !outside ? <p>{closed ? "Nenhuma justificativa no seu escopo." : "Nenhum alerta grave pendente."}</p> : null}
+    {alerts.map((item) => <div key={item.fingerprint} className="space-y-2 border-t pt-2">
       <strong>{nameOf(item.employeeUid)} · {item.date.split("-").reverse().join("/")}</strong>
       <p>{item.incidents.map((incident) => alertLabels[incident]).join(" · ")}</p>
       {item.decision ? <p>Liberado por {nameOf(item.decision.by)} em {new Date(item.decision.at).toLocaleString("pt-BR")}. {item.decision.reason}</p>
@@ -59,9 +64,9 @@ export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, 
           <Button variant="ds-secondary" disabled={busy || saving || (reasons[item.fingerprint]?.trim().length ?? 0) < 10} onClick={() => void justify(item)}>Liberar este dia</Button></>
           : <p>Aguardando justificativa de um revisor autorizado.</p>}
     </div>)}
-    {result?.pendingOutsideScope ? <p>Há {result.pendingOutsideScope} dia(s) aguardando revisão em outras unidades.</p> : null}
+    {outside ? <p>Há {outside} dia(s) aguardando revisão em outras unidades.</p> : null}
     <div className="flex flex-wrap gap-2">
-      {!closed && result ? <Button disabled={busy || saving || pending > 0} onClick={() => void onClose()}>Fechar competência de todas as organizações</Button> : null}
+      {!closed && result ? <Button disabled={busy || saving || pending > 0} onClick={() => void onClose()}>{closeLabel ?? "Fechar competência de todas as organizações"}</Button> : null}
       {error || result ? <Button variant="ds-secondary" disabled={busy || saving} onClick={reload}>Atualizar conferência</Button> : null}
       <Button variant="ds-secondary" disabled={busy || saving} onClick={onCancel}>Voltar</Button>
     </div>
