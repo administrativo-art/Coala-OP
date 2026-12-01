@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Histórico de remuneração por função](plano-historico-remuneracao.md) | RH, referências salariais, vigência e auditoria |
 | [Linha do tempo do patrimônio](plano-linha-tempo-patrimonio.md) | Patrimônio, histórico, busca e retificações |
 | [Pix de fornecedor por parcela](plano-pix-fornecedor-parcelas.md) | Financeiro, despesas e Banco Inter |
 | [Resolução de Pix Stone sem vínculo](plano-resolucao-pix-stone-sem-vinculo.md) | Financeiro, Conciliação de vendas |

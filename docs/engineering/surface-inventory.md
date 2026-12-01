@@ -1,6 +1,6 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **599 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **601 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
 Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
@@ -433,6 +433,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/hr/employee-documents/visibility` | GET, PUT | [src/app/api/hr/employee-documents/visibility/route.ts](../../src/app/api/hr/employee-documents/visibility/route.ts) | [employee-documents](flows/employee-documents.md) |
 | `/api/hr/functions` | GET, POST | [src/app/api/hr/functions/route.ts](../../src/app/api/hr/functions/route.ts) | [organization](flows/organization.md) |
 | `/api/hr/functions/[functionId]` | PATCH | [src/app/api/hr/functions/[functionId]/route.ts](../../src/app/api/hr/functions/%5BfunctionId%5D/route.ts) | [organization](flows/organization.md) |
+| `/api/hr/functions/[functionId]/salary-history` | GET, POST | [src/app/api/hr/functions/[functionId]/salary-history/route.ts](../../src/app/api/hr/functions/%5BfunctionId%5D/salary-history/route.ts) | [function-remuneration](flows/function-remuneration.md) |
 | `/api/hr/integration-templates` | GET, POST | [src/app/api/hr/integration-templates/route.ts](../../src/app/api/hr/integration-templates/route.ts) | [onboarding-training](flows/onboarding-training.md) |
 | `/api/hr/integration-templates/[templateId]` | GET, PATCH, DELETE | [src/app/api/hr/integration-templates/[templateId]/route.ts](../../src/app/api/hr/integration-templates/%5BtemplateId%5D/route.ts) | [onboarding-training](flows/onboarding-training.md) |
 | `/api/hr/integration-templates/[templateId]/publish` | POST | [src/app/api/hr/integration-templates/[templateId]/publish/route.ts](../../src/app/api/hr/integration-templates/%5BtemplateId%5D/publish/route.ts) | [onboarding-training](flows/onboarding-training.md) |
@@ -554,6 +555,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/registry/cnpj/[cnpj]` | GET | [src/app/api/registry/cnpj/[cnpj]/route.ts](../../src/app/api/registry/cnpj/%5Bcnpj%5D/route.ts) | [registry](flows/registry.md) |
 | `/api/rh/employee-profile/[employeeId]` | GET | [src/app/api/rh/employee-profile/[employeeId]/route.ts](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts) | [rh-bizneo](flows/rh-bizneo.md) |
 | `/api/rh/employee-profile/[employeeId]/image-voice-consent` | POST | [src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/image-voice-consent/route.ts) | [rh-bizneo](flows/rh-bizneo.md) |
+| `/api/rh/employee-profile/[employeeId]/salary-history` | GET | [src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/salary-history/route.ts) | [function-remuneration](flows/function-remuneration.md) |
 | `/api/rh/field-map` | GET, PUT | [src/app/api/rh/field-map/route.ts](../../src/app/api/rh/field-map/route.ts) | [rh-bizneo](flows/rh-bizneo.md) |
 | `/api/rh/field-visibility` | GET, PATCH | [src/app/api/rh/field-visibility/route.ts](../../src/app/api/rh/field-visibility/route.ts) | [people-access](flows/people-access.md) |
 | `/api/service-portal/activate` | POST | [src/app/api/service-portal/activate/route.ts](../../src/app/api/service-portal/activate/route.ts) | [access-and-privacy](access-and-privacy.md) |

@@ -179,7 +179,7 @@
 | --- | --- |
 | 1. Mapa curto | Preparado para consulta por linha relevante. |
 | 2. Inventários | Atualizados: 174 páginas internas, 22 externas, 544 APIs e 66 exports de Functions. |
-| 3. Guias detalhados | 60/60 grupos traçados integralmente no levantamento estático; 0/60 verificados nesta base. Há 80 guias de subfluxo. |
+| 3. Guias detalhados | 60/60 grupos traçados integralmente no levantamento estático; 0/60 verificados nesta base. Há 81 guias de subfluxo. |
 | 4. Manutenção | AGENTS.md, harness e verificadores exigem atualizar caminhos e guias com as alterações. |
 | 5. Auditoria | Referências e limites por grupo em flow-verification.md; sem transferir resultados do worktree de correções. |
 | 6. Correções locais anteriores | Preservadas somente no worktree de origem; não incluídas na integração documental. |
@@ -342,3 +342,7 @@ com cursor vinculado e retificações narrativas imutáveis em API própria. Fon
 pessoal de ator inventariada; sem alterar posse/local ou documentos originais.
 Homologação real e rollout de índices/regras pendentes. Ver [Patrimônio](flows/assets.md).
 01/12/2026 — Financeiro: recuperação transacional de evento Pix importado antes da baixa de parcela. Identidade bancária original, documento, pedido pago, ledger, pagamento e parcela são revalidados; censo limitado bloqueia vínculos humanos/cruzados ou cobertura incompleta. Backup preserva evento, transação e item antes de remover somente o duplicado órfão. Atualização de extrato pendente preserva os rascunhos humanos; ledger já resolvido não liquida outro débito esperado. Integração demo 8/8 e unitários 15/15 executados no checkout da correção; revisão independente sem bloqueios restantes. Publicação e retomada operacional serão verificadas separadamente; grupo permanece Traçado. Ver [solicitações e extrato](flows/payment-requests.md).
+
+### Histórico de remuneração por função — 01/12/2026
+
+Entrada localizada em Cargos e funções e perfis DP/RH; contrato e dependências traçados em [function-remuneration](flows/function-remuneration.md). Valor por função não é vínculo salarial individual. Resultado de testes e publicação deve ser conferido no registro do chamado antes de anunciar implantação.

@@ -1,0 +1,13 @@
+{
+  "firestore": [
+    { "database": "coala", "rules": "firestore.rules", "indexes": "firestore.indexes.json" },
+    { "database": "coala-rh", "rules": "firestore.rh.rules", "indexes": "firestore.rh.indexes.json" }
+  ],
+  "emulators": {
+    "firestore": { "port": 18087, "websocketPort": 19187 },
+    "auth": { "port": 19087 },
+    "hub": { "port": 14487 },
+    "logging": { "port": 14587 },
+    "ui": { "enabled": false }
+  }
+}
