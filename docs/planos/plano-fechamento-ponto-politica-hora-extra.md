@@ -302,3 +302,16 @@ Ordem: 6b (registro e travas), 6c (consumidores da versão fechada), 6d (telas e
 - Justificativa e prévia de alertas, versão do topo e `reopenings` do documento criado por organização; justificativa de alerta inalterado sobrevive à reabertura. Competência que usou o modo por organização não aceita mais o fechamento geral, mesmo reaberta.
 - Medir com a equipe completa o tempo da transação e o tamanho do documento (máscaras, mudanças, reaberturas e conclusões; limite de 1 MiB).
 - Cobertura de consulta por titular e ator nos mapas do documento e da trava (`document-person-traceability.md`).
+
+**Registro de 01/12/2026 (parte 3 programada):** o fechamento geral continua recusado em competência que já usou o modo por organização, mesmo reaberta (os dois modos não se misturam). Reabrir não cancela envios na Autentique em nenhum dos modos; a decisão de 29/11 “reabrir cancela só os envios não assinados daquela organização” segue **pendente** de cancelamento ativo. As duas falhas vistas na conferência da parte 2 (selo após trava solta; versão depois de reabrir) foram corrigidas com teste.
+
+### 9.2 Segunda revisão (01/12/2026): bloqueios para liberar nas telas
+
+Veredito: conforme com ressalvas para publicar sem rota; **não conforme para liberar**. A corrida da trava do REP-P (RH lido fora da transação e trava solta por tentativa repetida) foi corrigida em seguida, com teste. Abertos:
+
+- **Liberação ao contador por organização não funciona:** `ready()` do portal pede a prontidão sem organização e toda liberação é recusada; a prontidão precisa ser por pessoa (quem mudou tem a versão que completou o mês). A lista de candidatos devolve a maior versão como se fosse única.
+- **Mês reunido:** `manifestHash` e `itemDigests` cobrem só as partes da versão, não o registro reunido que banco, espelho e entrega consomem; gravar na versão o hash dos registros escritos e a origem das partes.
+- **Permissões antes de expor:** resumo, fechamento geral, progresso e prontidão não conferem acesso às unidades da organização (atuais e congeladas); validar a chave, filtrar pessoas por unidade, projetar o documento em `readCompetenceClosure`, atualizar contratos; normalizar a comparação de organização das unidades; reconferir as unidades dentro da transação de reabertura. Avaliação normativa de ponto sobre o mês reunido não foi concluída.
+- **Ainda leem o topo:** `readCompetenceClosure` (equipe usada por conferências e hora extra), alertas, rotas `closures`, `closing-packages`, `closing-progress` e `closure-section.tsx`.
+- **AEJ:** a auditoria deve gravar a versão que completou cada pessoa; falta saída para quem tem batida e não está em nenhuma equipe.
+- **Menores:** consulta do retorno depois de desfeita a conclusão responde `NOT_FOUND`; reabrir organização não limpa `bankCalculationErrors`; faltam testes de liberação, retorno, envio, financeiro, AEJ e fechamento geral concluído por organização; o teste fixo das visões só confere a importação.

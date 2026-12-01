@@ -8,7 +8,7 @@ import { assertCurrentPayslipReconciliation, reserveReconciliationForPackage, as
 
 import { createHash } from 'node:crypto';
 
-import { Timestamp, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
+import { FieldPath, Timestamp, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { PDFDocument } from 'pdf-lib';
 
@@ -31,6 +31,7 @@ import { mirrorIncompleteReason } from './mirror-core';
 import { generateMirror, mirrorPdf } from './mirror.server';
 import type { ClosingPackageActionInput } from './schemas';
 import { CLOSURES, closureKey } from './service.server';
+import { organizationClosureView, personClosureView, usesOrganizations } from './closure-view';
 
 const SIGNATURE_REQUESTS = 'hrSignatureRequests';
 const EMPLOYEE_DOCUMENTS = 'employeeDocuments';
@@ -163,7 +164,7 @@ async function viewedAtOf(deps: Pick<Dependencies, 'hrDb'>, pack: ClosingPackage
 }
 
 async function readiness(deps: Dependencies, workspaceId: string, competence: string, uid: string) {
-  const closure = (await deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence)).get()).data() as ClosureRecord | undefined;
+  const closure = personClosureView((await deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence)).get()).data() as ClosureRecord | undefined, uid);
   const user = await deps.mainDb.collection('users').doc(uid).get();
   if (!user.exists) throw fail('PTRP_PACKAGE_SUBJECT_INVALID', 'Pessoa não encontrada.', 'NOT_FOUND');
   const employeeId = getHrEmployeeId({ id: uid, hrEmployeeId: text(user.get('hrEmployeeId')), registrationIdBizneo: text(user.get('registrationIdBizneo')) })!;
@@ -269,7 +270,8 @@ export async function sendClosingPackage(context: ServerUserContext, input: Extr
     };
     const started = await deps.hrDb.runTransaction(async (tx) => {
       const [again, current] = await Promise.all([tx.get(target), tx.get(closureRef)]);
-      if (current.get('status') !== 'closed' || current.get('version') !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante o envio. Atualize e confira.');
+      const own = personClosureView(current.data() as ClosureRecord | undefined, input.employeeUid);
+      if (own?.status !== 'closed' || own.version !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante o envio. Atualize e confira.');
       if (again.exists) {
         const fresh = await withRefusal(deps, again.data() as ClosingPackageRecord);
         const allowed = resend ? isOverdue(fresh, deps.now()) && fresh.signatureRequestId === pack?.signatureRequestId : await retryable(deps, fresh);
@@ -424,25 +426,50 @@ export async function syncClosingPackageSignature(params: { signatureRequestId: 
   return result;
 }
 
-async function closedOrFail(deps: Dependencies, workspaceId: string, competence: string, expectedVersion: number) {
-  const closure = (await deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence)).get()).data() as (ClosureRecord & { finalization?: unknown }) | undefined;
+type TeamClosure = ClosureRecord & { finalization?: { at: string; by: string; people?: number; signed?: number } | null };
+type StoredClosure = TeamClosure & { completions?: Record<string, { version: number; parts: Record<string, number> } | null> };
+/** A equipe do fechamento: a da competência inteira ou, por organização, a da organização escolhida. */
+async function teamClosure(deps: Dependencies, workspaceId: string, competence: string, organizationKey?: string) {
+  const stored = (await deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence)).get()).data() as StoredClosure | undefined;
+  const byOrganization = stored?.status !== 'closed' && usesOrganizations(stored);
+  const closure: TeamClosure | undefined = byOrganization
+    ? organizationKey ? organizationClosureView<TeamClosure>(stored, organizationKey) : undefined : stored;
+  return { stored, closure, byOrganization };
+}
+async function closedOrFail(deps: Dependencies, workspaceId: string, competence: string, expectedVersion: number, organizationKey?: string) {
+  const { closure } = await teamClosure(deps, workspaceId, competence, organizationKey);
   if (closure?.status !== 'closed') throw fail('PTRP_PACKAGE_NOT_CLOSED', 'O mês precisa estar fechado.');
   if (closure.version !== expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.');
   return closure;
 }
 
+type ClosingSummaryPerson = { uid: string; name: string | null; status: 'closed' | 'pending'; packageStatus: string; sentAt: string | null;
+  closedAt: string | null; overdue: boolean;
+  /** Só no fechamento por organização: a versão que completou o mês da pessoa, ou a espera pelas outras. */
+  closureVersion?: number; awaitingOrganization?: true };
+
 /** Situação dos fechamentos individuais e do fechamento geral da competência. */
-export async function readClosingSummary(context: ServerUserContext, competence: string, injected: Partial<Dependencies> = {}) {
+export async function readClosingSummary(context: ServerUserContext, competence: string, injected: Partial<Dependencies> = {},
+  organizationKey?: string) {
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'read');
-  const closure = (await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as (ClosureRecord & { finalization?: { at: string; by: string } | null }) | undefined;
-  if (closure?.status !== 'closed') return { closure: closure ? { status: closure.status, version: closure.version } : null,
-    counts: { total: 0, closed: 0, pending: 0, overdue: 0 }, people: [] as Array<{ uid: string; name: string | null; status: 'closed' | 'pending'; packageStatus: string; sentAt: string | null; closedAt: string | null; overdue: boolean }>,
+  const { stored, closure, byOrganization } = await teamClosure(deps, context.workspace_id, competence, organizationKey);
+  if (closure?.status !== 'closed') return { closure: stored ? { status: (closure ?? stored).status, version: (closure ?? stored).version } : null,
+    counts: { total: 0, closed: 0, pending: 0, overdue: 0 }, people: [] as ClosingSummaryPerson[],
     overdue: [] as Array<{ uid: string; name: string | null; status: string; sentAt: string | null }>, finalization: null };
-  const versionRef = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).collection('versions').doc(String(closure.version));
-  const [packs, subjects] = await Promise.all([closingPackages(versionRef).limit(501).get(), versionRef.collection('people').limit(501).get()]);
+  const closureDocument = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence));
+  const versionRef = closureDocument.collection('versions').doc(String(closure.version));
+  const [versionPacks, subjects] = await Promise.all([byOrganization ? null : closingPackages(versionRef).limit(501).get(), versionRef.collection('people').limit(501).get()]);
+  // Por organização, o pacote de quem mudou fica na versão que completou o mês dela; sem completar, não há pacote.
+  const completedAt = new Map(byOrganization ? subjects.docs.flatMap((doc) => {
+    const completion = stored?.completions?.[doc.id];
+    return completion && completion.parts[organizationKey!] === closure.version ? [[doc.id, completion.version] as const] : [];
+  }) : []);
+  const ownPacks = byOrganization && completedAt.size ? await deps.hrDb.getAll(...[...completedAt].map(([uid, version]) =>
+    closingPackages(closureDocument.collection('versions').doc(String(version))).doc(uid))) : [];
+  const packs = versionPacks ?? { docs: ownPacks.filter((doc) => doc.exists), size: ownPacks.filter((doc) => doc.exists).length };
   if (packs.size > 500 || subjects.size > 500) throw fail('PTRP_FINALIZE_TOO_LARGE', 'O fechamento ultrapassa o limite de 500 pessoas.', 'DATA_INTEGRITY');
-  const records = packs.docs.map((doc) => doc.data() as ClosingPackageRecord);
+  const records = packs.docs.map((doc) => doc.data()! as ClosingPackageRecord);
   const sent = records.filter((record) => record.status === 'sent');
   const rejected = new Set<string>();
   for (let start = 0; start < sent.length; start += 50) {
@@ -453,13 +480,14 @@ export async function readClosingSummary(context: ServerUserContext, competence:
   const byUid = new Map(records.map((record) => [record.uid, record]));
   const expected = new Set(subjects.docs.map((doc) => doc.id));
   if (records.some((record) => !expected.has(record.uid))) throw fail('PTRP_FINALIZE_SUBJECT_MISMATCH', 'Há pacote fora da lista congelada do fechamento.', 'DATA_INTEGRITY');
-  const people = subjects.docs.map((doc) => {
+  const people: ClosingSummaryPerson[] = subjects.docs.map((doc) => {
     const person = doc.data() as { uid?: string; name?: string | null };
     const uid = person.uid ?? doc.id;
     const record = byUid.get(uid);
     const overdue = record ? isOverdue(record, deps.now()) : false;
     return { uid, name: person.name ?? null, status: record?.status === 'signed' ? 'closed' as const : 'pending' as const,
-      packageStatus: record?.status ?? 'not_sent', sentAt: record?.sentAt ?? null, closedAt: record?.signedAt ?? null, overdue };
+      packageStatus: record?.status ?? 'not_sent', sentAt: record?.sentAt ?? null, closedAt: record?.signedAt ?? null, overdue,
+      ...(!byOrganization ? {} : completedAt.has(uid) ? { closureVersion: completedAt.get(uid)! } : { awaitingOrganization: true as const }) };
   }).sort((left, right) => (left.name ?? '').localeCompare(right.name ?? '', 'pt-BR') || left.uid.localeCompare(right.uid));
   const closed = people.filter((person) => person.status === 'closed').length;
   const overdue = people.filter((person) => person.overdue).map((person) => ({ uid: person.uid, name: person.name, status: person.packageStatus, sentAt: person.sentAt }));
@@ -471,32 +499,45 @@ export async function readClosingSummary(context: ServerUserContext, competence:
  * Finaliza o fechamento geral: somente depois que cada pessoa da versão congelada concluiu seu fechamento individual
  * pela assinatura do pacote. Tratamento administrativo, recusa ou decurso de 24 horas não substituem a assinatura.
  */
-export async function finalizeClosingMonth(context: ServerUserContext, input: { competence: string; expectedVersion: number }, injected: Partial<Dependencies> = {}) {
+export async function finalizeClosingMonth(context: ServerUserContext, input: { competence: string; expectedVersion: number; organizationKey?: string },
+  injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'close');
-  const closure = await closedOrFail(deps, context.workspace_id, input.competence, input.expectedVersion);
+  const closure = await closedOrFail(deps, context.workspace_id, input.competence, input.expectedVersion, input.organizationKey);
   if (closure.finalization) return closure.finalization;
-  const summary = await readClosingSummary(context, input.competence, deps);
+  const summary = await readClosingSummary(context, input.competence, deps, input.organizationKey);
   if (!summary.counts.total) throw fail('PTRP_FINALIZE_NO_PEOPLE', 'A versão do fechamento não tem colaboradores.');
   if (summary.counts.pending) throw fail('PTRP_FINALIZE_PENDING', `Há ${summary.counts.pending} ${summary.counts.pending === 1 ? 'fechamento individual pendente' : 'fechamentos individuais pendentes'}. O fechamento geral exige a assinatura de todos.`);
   const closureRef = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, input.competence));
   const finalization = { at: deps.now().toISOString(), by: context.decoded.uid, people: summary.counts.total, signed: summary.counts.closed };
   await deps.hrDb.runTransaction(async (tx) => {
     const current = await tx.get(closureRef);
-    if (current.get('status') !== 'closed' || current.get('version') !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou. Atualize e confira.');
-    if (!current.get('finalization')) {
-      const packages = await tx.get(closingPackages(closureRef.collection('versions').doc(String(input.expectedVersion))).limit(451));
+    const stored = current.data() as StoredClosure | undefined;
+    const organization = stored?.status !== 'closed' && usesOrganizations(stored) ? input.organizationKey : undefined;
+    const team: TeamClosure | undefined = organization ? organizationClosureView<TeamClosure>(stored, organization) : stored;
+    if (team?.status !== 'closed' || team.version !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou. Atualize e confira.');
+    // Por organização, nenhuma conclusão conferida no resumo pode ter mudado.
+    if (organization && summary.people.some((person) => stored?.completions?.[person.uid]?.version !== person.closureVersion
+      || stored?.completions?.[person.uid]?.parts[organization] !== input.expectedVersion)) {
+      throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou. Atualize e confira.');
+    }
+    if (!team.finalization) {
+      const packages = organization
+        ? { docs: (await tx.getAll(...summary.people.map((person) => closingPackages(closureRef.collection('versions').doc(String(person.closureVersion))).doc(person.uid)))).filter((doc) => doc.exists), size: summary.people.length }
+        : await tx.get(closingPackages(closureRef.collection('versions').doc(String(input.expectedVersion))).limit(451));
       if (packages.size > 450) throw fail('PTRP_FINALIZE_TOO_LARGE', 'A versão excede o limite de conferência.');
       const guarded = packages.docs.filter((doc) => Boolean(doc.get('reconciliation')));
+      const versionOf = new Map(summary.people.map((person) => [person.uid, person.closureVersion ?? input.expectedVersion]));
       const gate = reconciliationGate(deps);
       for (let offset = 0; offset < guarded.length; offset += 8) {
         await Promise.all(guarded.slice(offset, offset + 8).map(async (doc) => {
           const saved = doc.get('reconciliation') as PayslipReconciliationStamp;
-          const latest = await gate.current(context, { competence: input.competence, employeeUid: doc.id, closureVersion: input.expectedVersion }, tx);
+          const latest = await gate.current(context, { competence: input.competence, employeeUid: doc.id, closureVersion: versionOf.get(doc.id) ?? input.expectedVersion }, tx);
           if (Object.entries(latest).some(([key, value]) => saved[key as keyof PayslipReconciliationStamp] !== value)) throw fail('PTRP_FINALIZE_RECONCILIATION_STALE', 'Uma conferência mudou após a assinatura. Reabra a competência para revisar o fechamento.');
         }));
       }
-      tx.update(closureRef, { finalization });
+      if (organization) tx.update(closureRef, new FieldPath('organizations', organization, 'finalization'), finalization);
+      else tx.update(closureRef, { finalization });
     }
   });
   await deps.notices.resolve(context.workspace_id, [closureNoticeKey(context.workspace_id, input.competence, input.expectedVersion)], true);

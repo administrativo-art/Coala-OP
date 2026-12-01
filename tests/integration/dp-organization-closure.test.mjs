@@ -15,6 +15,9 @@ const { personClosureLock, readPersonClosure } = await import('../../src/feature
 const { assertRepPCompetenceAcceptsMarking, holdRepPCompetenceForSchedulePublication, readRepPMarkingOrganization, repPCompetenceFenceRef } = await import('../../src/features/dp/rep-p/competence-fence.server.ts');
 const { closeCompetence } = await import('../../src/features/dp/time-adjustments/closure.server.ts');
 const { closeOrganizationCompetence, reopenOrganizationCompetence } = await import('../../src/features/dp/time-adjustments/organization-closure.server.ts');
+const { generateBankClosedCompetence, generateBankMonth, readBankStatement, readPayrollReadiness } = await import('../../src/features/dp/time-bank/service.server.ts');
+const { generateMirror, readMirrorStatus } = await import('../../src/features/dp/time-adjustments/mirror.server.ts');
+const { finalizeClosingMonth, readClosingSummary } = await import('../../src/features/dp/time-adjustments/closing-package.server.ts');
 
 const competence = '2026-08';
 const clock = { async read() { return { instant: new Date('2026-10-17T12:00:00.000Z') }; } };
@@ -159,9 +162,105 @@ test('resposta com erro depois do commit não solta a trava', async () => {
     const value = Reflect.get(target, property, target);
     return typeof value === 'function' ? value.bind(target) : value;
   } });
-  const entry = await closeOrganizationCompetence(admin, { competence, organizationKey: `org:${ids.orgB}`, expectedVersion: 0 }, { ...deps, hrDb, repDb: hrDbAdmin.collection('x').firestore });
+  const entry = await closeOrganizationCompetence(admin, { competence, organizationKey: `org:${ids.orgB}`, expectedVersion: 0 }, { ...deps, hrDb });
   assert.equal(entry.status, 'closed');
   await assert.rejects(punch(ids.mover, '20'), { code: 'REP_P_COMPETENCE_CLOSED' });
+});
+
+test('reaberta, a versão da pessoa continua a da organização que congelou o dia', async () => {
+  const { ids, state, close, reopen } = await scenario('org-version');
+  await close(ids.orgB, 0);
+  await reopen(ids.orgB, 1);
+  assert.deepEqual(await state(ids.stayer, '20'), { closed: false, version: 1 });
+});
+
+test('trava solta por outra tentativa no meio do fechamento é selada pelo que o RH gravou', async () => {
+  const { ids, deps, admin, punch } = await scenario('org-stolen');
+  const { FieldPath } = await import('firebase-admin/firestore');
+  const fence = repPCompetenceFenceRef(hrDbAdmin, ids.workspaceId, competence);
+  const key = `org:${ids.orgB}`;
+  // Depois do commit no RH, e antes do selo, a trava aparece aberta, como se outra tentativa a tivesse soltado.
+  const hrDb = new Proxy(hrDbAdmin, { get: (target, property) => {
+    if (property === 'runTransaction') return async (work) => {
+      const value = await target.runTransaction(work);
+      await fence.update(new FieldPath('organizations', key), { status: 'open', token: null, version: null, updatedAt: '2026-10-17T12:00:00.000Z' });
+      return value;
+    };
+    const member = Reflect.get(target, property, target);
+    return typeof member === 'function' ? member.bind(target) : member;
+  } });
+  await closeOrganizationCompetence(admin, { competence, organizationKey: key, expectedVersion: 0 }, { ...deps, hrDb });
+  assert.equal((await fence.get()).get('organizations')[key].status, 'closed');
+  await assert.rejects(punch(ids.mover, '20'), { code: 'REP_P_COMPETENCE_CLOSED' });
+});
+
+test('banco, espelho e fechamento geral de quem mudou só saem na versão que completa o mês', async () => {
+  const { ids, deps, admin, close, reopen } = await scenario('org-consumers');
+  const bankDeps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin };
+  const mirrorDeps = { ...bankDeps, clock };
+  const packageDeps = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date('2026-10-17T12:00:00.000Z') };
+  const bank = (uid, version) => generateBankMonth(admin, { action: 'generate', competence, employeeUid: uid, expectedVersion: version }, bankDeps);
+  const mirror = (uid, version) => generateMirror(admin, { action: 'generate', competence, employeeUid: uid, expectedVersion: version }, mirrorDeps);
+  const summary = (organization) => readClosingSummary(admin, competence, packageDeps, `org:${organization}`);
+  const readiness = (organization) => readPayrollReadiness(admin, competence, bankDeps, `org:${organization}`);
+
+  const second = await close(ids.orgB, 0);
+  await assert.rejects(bank(ids.mover, 1), { code: 'PTRP_BANK_NOT_CLOSED' });
+  await assert.rejects(mirror(ids.mover, 1), { code: 'PTRP_MIRROR_NOT_CLOSED' });
+  assert.equal((await readMirrorStatus(admin, competence, ids.mover, mirrorDeps)).mirror, null);
+  assert.equal((await bank(ids.stayer, 1)).closureVersion, 1);
+  assert.deepEqual((await generateBankClosedCompetence(admin, competence, 1, bankDeps)).total, 1);
+  let pending = (await summary(ids.orgB)).people.find((person) => person.uid === ids.mover);
+  assert.equal(pending.awaitingOrganization, true);
+  assert.match((await readiness(ids.orgB)).people.find((person) => person.uid === ids.mover).reason, /outras organizações/);
+  assert.equal((await readClosingSummary(admin, competence, packageDeps)).counts.total, 0);
+
+  const first = await close(ids.orgA, 1);
+  assert.equal((await bank(ids.mover, 2)).closureVersion, 2);
+  assert.deepEqual((await generateBankClosedCompetence(admin, competence, 2, bankDeps)).total, 1);
+  const snapshot = (await mirror(ids.mover, 2)).snapshot;
+  assert.equal(snapshot.closureVersion, 2);
+  assert.equal(snapshot.manifestHash, first.manifestHash);
+  assert.notEqual(first.manifestHash, second.manifestHash);
+  pending = (await summary(ids.orgB)).people.find((person) => person.uid === ids.mover);
+  assert.equal(pending.closureVersion, 2);
+  assert.equal((await readiness(ids.orgB)).total, 2);
+  const statement = await readBankStatement(admin, { employeeUid: ids.mover, date: `${competence}-20` }, { ...bankDeps, now: () => new Date('2026-10-17T12:00:00.000Z') });
+  assert.ok(!statement.statement || statement.closures[competence] === 2);
+  await assert.rejects(finalizeClosingMonth(admin, { competence, expectedVersion: 1, organizationKey: `org:${ids.orgB}` }, packageDeps),
+    { code: 'PTRP_FINALIZE_PENDING' });
+  await assert.rejects(finalizeClosingMonth(admin, { competence, expectedVersion: 1 }, packageDeps), { code: 'PTRP_PACKAGE_NOT_CLOSED' });
+
+  // Reaberta uma parte, o resultado de quem tinha dias nela deixa de valer.
+  await reopen(ids.orgA, 2);
+  await assert.rejects(bank(ids.mover, 2), { code: 'PTRP_BANK_NOT_CLOSED' });
+  await assert.rejects(mirror(ids.mover, 2), { code: 'PTRP_MIRROR_NOT_CLOSED' });
+  assert.equal((await summary(ids.orgB)).people.find((person) => person.uid === ids.mover).awaitingOrganization, true);
+});
+
+test('tentativa repetida de fechar não abre a trava de uma organização fechada', async () => {
+  const { ids, punch, close, reopen } = await scenario('org-repeat');
+  await close(ids.orgB, 0);
+  const fence = repPCompetenceFenceRef(hrDbAdmin, ids.workspaceId, competence);
+  const key = `org:${ids.orgB}`;
+  await assert.rejects(close(ids.orgB, 0), { code: 'PTRP_CLOSURE_ALREADY_CLOSED' });
+  assert.equal((await fence.get()).get('organizations')[key].status, 'closed');
+  await assert.rejects(reopen(ids.orgB, 9), { code: 'PTRP_CLOSURE_VERSION_CONFLICT' });
+  assert.equal((await fence.get()).get('organizations')[key].status, 'closed');
+  await assert.rejects(punch(ids.mover, '20'), { code: 'REP_P_COMPETENCE_CLOSED' });
+});
+
+test('trava fechada sem reabertura gravada daquela versão não é solta, mesmo com o RH visto aberto', async () => {
+  const { ids, close, reopen } = await scenario('org-proof');
+  await close(ids.orgB, 0);
+  await reopen(ids.orgB, 1);
+  const fence = repPCompetenceFenceRef(hrDbAdmin, ids.workspaceId, competence);
+  const { FieldPath } = await import('firebase-admin/firestore');
+  const key = `org:${ids.orgB}`;
+  // Trava de uma versão que o RH ainda não mostra (leitura velha): a reabertura gravada é de outra versão.
+  await fence.update(new FieldPath('organizations', key), { status: 'closed', token: null, version: 2, updatedAt: '2026-10-17T12:00:00.000Z' });
+  await assert.rejects(close(ids.orgB, 1), { code: 'PTRP_CLOSURE_ALREADY_CLOSED' });
+  assert.equal((await fence.get()).get('organizations')[key].status, 'closed');
 });
 
 test('os dois modos não se misturam e fechar exige todas as unidades da organização', async () => {

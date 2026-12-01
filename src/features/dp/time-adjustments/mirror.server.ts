@@ -19,6 +19,7 @@ import { buildMirrorSnapshot, MIRROR_RENDERER_VERSION, mirrorSnapshotHash, type 
 import { mirrorFileName, renderMirrorPdf } from './mirror-pdf';
 import type { MirrorActionInput } from './schemas';
 import { actInstant, CLOSURES, closureKey } from './service.server';
+import { personClosureView } from './closure-view';
 
 type Clock = { read(): Promise<{ instant: Date }> };
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; clock: Clock };
@@ -56,7 +57,7 @@ async function packageStatus(hrDb: Firestore, pack: { status: string; signatureR
 export async function readMirrorStatus(context: ServerUserContext, competence: string, employeeUid?: string, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   const uid = await subject(deps, context, employeeUid);
-  const closure = (await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined;
+  const closure = personClosureView((await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') return { competence, closure: closure ? { status: closure.status, version: closure.version } : null, mirror: null };
   const target = refs(deps, context.workspace_id, competence, closure.version, uid);
   const [mirror, pack] = await Promise.all([target.mirror.get(), target.closure.collection('versions').doc(String(closure.version)).collection('packages').doc(uid).get()]);
@@ -101,7 +102,7 @@ export async function generateMirror(context: ServerUserContext, input: MirrorAc
   const deps = { ...defaults, ...injected };
   const uid = await subject(deps, context, input.employeeUid, 'close');
   const closureRef = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, input.competence));
-  const closure = (await closureRef.get()).data() as ClosureRecord | undefined;
+  const closure = personClosureView((await closureRef.get()).data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') throw fail('PTRP_MIRROR_NOT_CLOSED', 'O espelho sai depois do fechamento do mês.', 'CONFLICT');
   if (closure.version !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.', 'CONFLICT');
   const target = refs(deps, context.workspace_id, input.competence, closure.version, uid);
@@ -118,7 +119,8 @@ export async function generateMirror(context: ServerUserContext, input: MirrorAc
   return deps.hrDb.runTransaction(async (tx) => {
     const [again, current] = await Promise.all([tx.get(target.mirror), tx.get(closureRef)]);
     if (again.exists) return again.data() as MirrorRecord;
-    if (current.get('status') !== 'closed' || current.get('version') !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante a geração. Atualize e confira.', 'CONFLICT');
+    const fresh = personClosureView(current.data() as ClosureRecord | undefined, uid);
+    if (fresh?.status !== 'closed' || fresh.version !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante a geração. Atualize e confira.', 'CONFLICT');
     tx.create(target.mirror, record);
     return record;
   });
@@ -128,7 +130,7 @@ export async function generateMirror(context: ServerUserContext, input: MirrorAc
 export async function mirrorPdf(context: ServerUserContext, competence: string, employeeUid?: string, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   const uid = await subject(deps, context, employeeUid);
-  const closure = (await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined;
+  const closure = personClosureView((await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') throw fail('PTRP_MIRROR_NOT_CLOSED', 'O espelho sai depois do fechamento do mês.', 'NOT_FOUND');
   const record = (await refs(deps, context.workspace_id, competence, closure.version, uid).mirror.get()).data() as MirrorRecord | undefined;
   if (!record) throw fail('PTRP_MIRROR_NOT_FOUND', 'Espelho ainda não gerado.', 'NOT_FOUND');

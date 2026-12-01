@@ -67,3 +67,9 @@ test('quem ficou fora da equipe tem os dias travados, e a cópia da parte não s
     part: { uid: 'ana', overtimeDecisions: { '2026-11-02': {} } } } as unknown as ClosurePerson;
   assert.equal(JSON.stringify(normalizeClosurePerson(stored)).includes('overtimeDecisions'), false);
 });
+
+test('depois de reabrir, a versão vem dos dias congelados mesmo sem ler o cadastro', () => {
+  const document = { status: 'open', organizations: { 'org:a': { status: 'open' as const, version: 4, frozenDays: frozen } } };
+  assert.deepEqual(personDaysLock(document, 'ana', ['2026-11-01'], () => undefined), { closed: false, version: 4 });
+  assert.deepEqual(personDaysLock(document, 'ana', ['2026-11-20'], () => undefined), { closed: false, version: undefined });
+});
