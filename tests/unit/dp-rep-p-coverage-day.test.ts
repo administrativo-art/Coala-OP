@@ -78,6 +78,14 @@ describe('Política de jornada de cobertura no dia', () => {
     assert.equal(result.deviation, null);
   });
 
+  it('quem está na cobertura bate onde estiver: batida em outra unidade não gera ocorrência; fora dela continua', () => {
+    const at = (shift: DayShift, unit: string) => buildDayView({ date: '2026-12-01', today: '2026-12-02', shift, absences: [],
+      markings: ['09:00', '12:00', '13:00', '18:00'].map((time, index) => ({ receiptId: `r${index}`, markedAt: `2026-12-01T${time}:00-0300`, nsr: index + 1,
+        executionUnitId: unit, receiptStatus: 'available' as const })) });
+    assert.ok(!at(coverage, 'outra').incidents.includes('other_unit'));
+    assert.ok(at(attendant, 'outra').incidents.includes('other_unit'));
+  });
+
   it('dia manual prevalece: com segmentos manuais a cobertura não se aplica', () => {
     const manual = { ...coverage, manualOrder: 1, manualMode: 'fixed' as const };
     const result = buildDayView({ date: '2026-12-01', today: '2026-12-02', shift: coverage, shifts: [manual], absences: [],
