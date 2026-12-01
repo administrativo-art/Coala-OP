@@ -66,7 +66,7 @@ function situationOf(row: ClosureDayRow): { label: string; short: string; tone: 
     case "warning": return { label: incidents, short: "aviso", tone: "warn" };
     case "absence": return { label: `${day.absence!.typeName} · ${absenceStatus(day.absence!.status, day.absence!.approvedByInaction).label}`, short: "ausência", tone: "info" };
     case "overnight": return { label: "Turno da noite · conferir", short: "noite", tone: "warn" };
-    case "day_off": return { label: "Folga", short: "folga", tone: "neutral" };
+    case "day_off": return { label: "DSR", short: "dsr", tone: "neutral" };
     case "unscheduled": return { label: "Sem escala", short: "", tone: "neutral" };
     default: return { label: "Sem ocorrência", short: "ok", tone: "ok" };
   }
