@@ -76,10 +76,10 @@ export function closureTrailProblemDays(rows: ClosureDayRow[]) {
   return rows.filter((item) => item.blocks || (item.kind === "alert" && !item.released)).length;
 }
 
-/** Mesmo critério do servidor para "mês terminado": a data de Rio Branco, um dia atrás. */
+/** Mesmo critério do servidor para "mês terminado": a data de São Luís, sem prazo de espera. */
 export function closureMonthEnded(competence: string, now: Date) {
-  const reference = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Rio_Branco", year: "numeric", month: "2-digit", day: "2-digit" })
-    .format(new Date(now.getTime() - 86_400_000));
+  const reference = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Fortaleza", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(now);
   return competence < reference.slice(0, 7);
 }
 
