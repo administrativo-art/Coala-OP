@@ -301,7 +301,8 @@ export function buildDayView(input: { date: string; today: string; shift: DayShi
   }
   // Unidade fixa da escala: batida em outra unidade não é bloqueada, só fica a conferir pelo DP.
   const scheduledUnits = new Set(manualSegments.length ? manualSegments.map((segment) => segment.unitId) : [shift?.unitId]);
-  if (shift?.unitId && shift.executionUnitPolicy !== "free" && markings.some((marking) => !scheduledUnits.has(marking.executionUnitId))) {
+  // Quem está na política de cobertura (líder) visita as unidades e bate onde estiver: não gera a ocorrência (01/12/2026).
+  if (shift?.unitId && shift.executionUnitPolicy !== "free" && !shift.coverage && markings.some((marking) => !scheduledUnits.has(marking.executionUnitId))) {
     incidents.push("other_unit");
   }
   const comparable = past && shift && !absence && markings.length % 2 === 0 && plannedWorkMinutes !== null;
