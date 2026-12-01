@@ -74,6 +74,9 @@ describe('Contrato central do dia', () => {
       // 3: minutos noturnos do turno que termina às 22h. A referência não tem esse turno, por isso a impressão repete a 2;
       // a regra nova é coberta em dp-night-tolerance.test.ts.
       3: 'c2f713879a8cbca80cc75c707bec9152d03b1c6ff3854a041a00c0f94e4b6c59',
+      // 4: cobertura sem horário fixo (01/12/2026). A referência não tem dia de cobertura, então a impressão repete a 3;
+      // a regra nova é coberta em dp-rep-p-coverage-day.test.ts e na paridade com o banco em dp-time-bank.test.ts.
+      4: 'c2f713879a8cbca80cc75c707bec9152d03b1c6ff3854a041a00c0f94e4b6c59',
     };
     const actual = createHash('sha256').update(JSON.stringify(assembleMonthDays(input).days)).digest('hex');
     assert.equal(actual, fingerprints[DAY_ALGORITHM_VERSION],

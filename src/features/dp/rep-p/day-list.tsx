@@ -19,7 +19,7 @@ export const INCIDENTS: Record<DayIncident, { label: string; detail: string; ico
   missing: { label: "Dia sem batidas", detail: "Nenhuma batida num dia de escala. Se houve motivo, justifique com uma ausência.", icon: TimerOff },
   odd: { label: "Número ímpar de batidas", detail: "O dia tem número ímpar de batidas: um período ficou sem fechamento.", icon: AlertTriangle },
   missing_break: { label: "Jornada sem intervalo classificado", detail: "A jornada foi finalizada sem um início e uma volta de intervalo. As batidas permanecem válidas e o dia segue para conferência.", icon: Coffee },
-  late_exit: { label: "Saída após o previsto", detail: "Última batida depois do horário da escala além da tolerância da jornada. Na política de cobertura, só quando o trabalhado passa da carga da jornada.", icon: Clock3 },
+  late_exit: { label: "Saída após o previsto", detail: "Última batida depois do horário da escala além da tolerância da jornada. Na política de cobertura (sem horário fixo) esta ocorrência não é gerada; o que passa da carga entra no saldo.", icon: Clock3 },
   late_start: { label: "Entrada após o previsto", detail: "Primeira batida depois do início do turno além da tolerância da jornada.", icon: Clock3 },
   early_exit: { label: "Saída antes do previsto", detail: "Última batida antes do fim do turno além da tolerância da jornada.", icon: Clock3 },
   coverage_early_exit: { label: "Saída antes do fim da cobertura", detail: "Na política de cobertura, o turno é a cobertura mínima da unidade: sair antes do fim deixa o quiosque descoberto.", icon: AlertTriangle },

@@ -71,7 +71,7 @@ export function assessBreak(input: {
 }): BreakAssessment {
   const { workedMinutes: worked, pauses } = input;
   if (worked <= 240) return { status: 'ok' };
-  const coverageLong = input.coverage && worked > 360;
+  const coverageLong = input.coverage && worked > 360 + LEGAL_EDGE_TOLERANCE.dailyMinutes;
   const overSixHours = coverageLong || worked > 360 + LEGAL_EDGE_TOLERANCE.dailyMinutes;
   const required = overSixHours ? 60 : 15;
   const tolerance = breakToleranceFor(required, input.tolerances);
