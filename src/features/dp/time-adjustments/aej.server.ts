@@ -20,6 +20,7 @@ import { AppError } from '@/lib/observability/app-error';
 import { aejContractSchedules, generateAej, type AejAbsence, type AejEmployee } from './aej';
 import type { AejExportInput } from './schemas';
 import { AEJ_EXPORTS, CLOSURES, closureKey, TREATMENTS } from './service.server';
+import { personClosureView, usesOrganizations } from './closure-view';
 
 /** Nome e versão do PTRP no registro 08; a versão acompanha o atestado técnico quando ele existir. */
 export const PTRP_NAME = 'Coala One - Tratamento de Ponto';
@@ -75,12 +76,21 @@ export async function exportAej(context: ServerUserContext, input: AejExportInpu
   // Até seis dias anteriores preservam o teto semanal quando o período começa no meio da semana/competência.
   const bankCompetenceCandidates = months(mondayOf(input.startDate), input.endDate);
   const closures = await deps.hrDb.getAll(...competences.map((competence) => deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, `${competence}-01`))));
-  const open = competences.filter((_, index) => closures[index].get('status') !== 'closed');
+  // Por organização, a competência só serve com todas as organizações dela fechadas; cada pessoa é conferida adiante.
+  const organizationsClosed = (document: Record<string, unknown> | undefined) => usesOrganizations(document)
+    && Object.values(document!.organizations as Record<string, { status?: string }>).every((entry) => entry.status === 'closed');
+  const open = competences.filter((_, index) => closures[index].get('status') !== 'closed' && !organizationsClosed(closures[index].data()));
   if (open.length) throw fail('PTRP_AEJ_COMPETENCE_OPEN', `Feche antes a competência ${open.join(', ')}: o AEJ sai só do tratamento concluído.`, 'CONFLICT');
   const contextCompetences = bankCompetenceCandidates.filter((competence) => !competences.includes(competence));
   const contextClosures = contextCompetences.length ? await deps.hrDb.getAll(...contextCompetences
     .map((competence) => deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, `${competence}-01`)))) : [];
-  const bankCompetences = [...contextCompetences.filter((_, index) => contextClosures[index].get('status') === 'closed'), ...competences];
+  const contextDocuments = new Map(contextCompetences.map((competence, index) => [competence, contextClosures[index].data()]));
+  const bankCompetences = [...contextCompetences.filter((_, index) => contextClosures[index].get('status') === 'closed'
+    || usesOrganizations(contextClosures[index].data())), ...competences];
+  const bankCompetencesOf = (uid: string) => bankCompetences.filter((competence) => {
+    const document = contextDocuments.get(competence);
+    return !contextDocuments.has(competence) || (personClosureView(document as { status?: string } | undefined, uid)?.status === 'closed');
+  });
 
   // Com o turno noturno ligado, a saída do último dia do período está no dia seguinte.
   const nightShift = nightShiftEnabled();
@@ -117,6 +127,11 @@ export async function exportAej(context: ServerUserContext, input: AejExportInpu
   const persons = [...people.values()].filter((person) => !nightShift || !onlyExtraDay(person.cpf)
     || active.some((item) => item.type === 'inclusion' && item.employeeUid === person.uid));
 
+  // Quem teve dias em organização ainda aberta não tem o mês concluído: o AEJ espera.
+  const incomplete = competences.filter((_, index) => closures[index].get('status') !== 'closed'
+    && persons.some((person) => personClosureView(closures[index].data() as { status?: string } | undefined, person.uid)?.status !== 'closed'));
+  if (incomplete.length) throw fail('PTRP_AEJ_COMPETENCE_OPEN', `Há pessoa com o mês ${incomplete.join(', ')} ainda sem todas as organizações fechadas: o AEJ sai só do tratamento concluído.`, 'CONFLICT');
+
   const users = persons.length ? await deps.mainDb.getAll(...persons.map((person) => deps.mainDb.collection('users').doc(person.uid))) : [];
   const employees: AejEmployee[] = await Promise.all(persons.map(async (person, index) => {
     const ids = [person.uid, typeof users[index]?.get('hrEmployeeId') === 'string' ? String(users[index].get('hrEmployeeId')) : null];
@@ -134,8 +149,8 @@ export async function exportAej(context: ServerUserContext, input: AejExportInpu
     // Registro 07: folga sem trabalho como DSR, falta não justificada como "2" e, por dia, a soma dos créditos (inclusão) e dos
     // débitos (compensação) do banco apurado. Qual folga é o DSR da semana e a natureza do débito são pendências do plano.
     const [bank, movements] = await Promise.all([
-      Promise.all(bankCompetences.map((competence) => readBank(context.workspace_id, competence, person.uid, context.decoded.uid))),
-      readMovements(context.workspace_id, person.uid, bankCompetences),
+      Promise.all(bankCompetencesOf(person.uid).map((competence) => readBank(context.workspace_id, competence, person.uid, context.decoded.uid))),
+      readMovements(context.workspace_id, person.uid, bankCompetencesOf(person.uid)),
     ]);
     const bankDays = bank.flatMap((month) => month.days);
     const bankLines = bankLinesWithMovements(bank, movements)
@@ -173,7 +188,9 @@ export async function exportAej(context: ServerUserContext, input: AejExportInpu
     startDate: input.startDate, endDate: input.endDate, generatedAt: arp.generatedAt, actorId: context.decoded.uid, layoutVersion: '002',
     filename: pkg.filename, signatureFilename: pkg.signatureFilename, sha256: pkg.sha256, certificateCnpj: signed.certificateCnpj,
     counts: pkg.counts, lineCount: pkg.lineCount, warnings: pkg.warnings.length,
-    closureVersions: Object.fromEntries(competences.map((competence, index) => [competence, closures[index].get('version')])) };
+    closureVersions: Object.fromEntries(competences.map((competence, index) => [competence, closures[index].get('status') === 'closed'
+      ? closures[index].get('version')
+      : Object.fromEntries(Object.entries(closures[index].get('organizations') as Record<string, { version: number }>).map(([key, entry]) => [key, entry.version]))])) };
   await auditRef.set({ ...auditBase, status: 'archiving', createdAt: new Date().toISOString() });
   let artifacts: PersistedFiscalArtifacts | undefined;
   try {

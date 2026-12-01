@@ -567,3 +567,12 @@ Modelo na seção 9 do plano. **Nada muda para quem usa**: o único fechamento d
 - Testes: `tests/integration/dp-organization-closure.test.mjs` e `tests/unit/dp-closure-organization*.test.ts`.
 - **Interrupção entre os bancos:** o documento do RH é a verdade. Antes de fechar ou reabrir uma organização, a trava do REP-P que ficou para trás é igualada a ele; `closing` sem fechamento gravado só é solto depois de 15 minutos. As máscaras entram na trava ainda em `closing`. Se o fechamento der erro, o documento é relido antes de soltar a trava.
 - **Fora da equipe:** quem é da organização e não entra na equipe (sem participação) tem os dias em `lockedDays`. Quem é cadastrado depois do fechamento depende da organização atual.
+
+## Consumidores da versão fechada por organização (01/12/2026, sem rota)
+
+- `closure-view.ts`: `personClosureView(documento, uid)` e `organizationClosureView(documento, chave)` devolvem o fechamento no formato do registro geral. No fechamento geral e em competência sem organização, devolvem o próprio documento: **o fluxo atual não muda**. Por organização, a pessoa só aparece fechada quando todas as partes dela estão fechadas, na versão que completou o mês.
+- Usam as visões: apuração, extrato, descanso do dia 1, decisão de intervalo e descanso, prontidão da folha, espelho, pacote de assinatura, entrega ao contador (portal), retorno, financeiro e AEJ. `dp-closure-lock.test.ts` exige a importação das visões nesses arquivos.
+- **Por equipe:** `readClosingSummary`, `finalizeClosingMonth` (`organizationKey` na entrada), `readClosingProgress` e `readPayrollReadiness` aceitam a organização; sem ela, competência por organização não tem resumo, prontidão nem fechamento geral. Quem ainda aguarda outra organização aparece pendente (`awaitingOrganization`) e impede o fechamento geral daquela organização. O fechamento geral fica em `organizations.{chave}.finalization`; reabrir uma organização apaga o dela e o das outras que dividiam pessoas com ela.
+- **AEJ:** exige todas as organizações da competência fechadas e todas as pessoas do arquivo com o mês completo.
+- **Envios de assinatura na reabertura:** como no fechamento geral, não são cancelados na Autentique; ficam presos à versão antiga, e o novo fechamento cria outra versão. A decisão aceita (“reabrir cancela só os envios não assinados daquela organização”) não tem cancelamento ativo em nenhum dos dois modos.
+- **Ainda sem organização (parte das telas):** leitura da competência e da equipe, prévia e justificativa de alertas, rotas e telas.
