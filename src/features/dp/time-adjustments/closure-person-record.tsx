@@ -112,6 +112,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   const [bankUnavailable, setBankUnavailable] = useState(false);
   const [filter, setFilter] = useState<DayFilter>("all");
   const [focus, setFocus] = useState<{ open: boolean; date: string | null }>({ open: false, date: null });
+  const [collapsedWeeks, setCollapsedWeeks] = useState<ReadonlySet<string>>(() => new Set());
   const marks = useClosureMarks(firebaseUser, competence, person.uid, dataKey);
 
   useEffect(() => {
@@ -332,8 +333,12 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
                 const odd = day.markings.length % 2 === 1;
                 const newWeek = index === 0 || weekStart(visible[index - 1].day.date) !== weekStart(day.date);
                 return <Fragment key={day.date}>
-                {newWeek ? <tr className="border-b border-ds-divider bg-ds-warm"><th scope="colgroup" colSpan={7} className="px-3 py-1.5 text-left text-[11.5px] font-bold text-ds-ink-2">{weekSummary(day.date)}</th></tr> : null}
-                <tr data-outside-organization={outside || undefined} className={cn("border-b border-ds-divider last:border-0", (row.kind === "future" || row.kind === "day_off") && "text-ds-ink-muted", outside && "opacity-45")}>
+                {newWeek ? <tr className="border-b border-ds-divider bg-ds-warm"><th scope="colgroup" colSpan={7} className="p-0 text-left text-[11.5px] font-bold text-ds-ink-2">
+                  <button type="button" aria-expanded={!collapsedWeeks.has(weekStart(day.date))} onClick={() => setCollapsedWeeks((current) => { const next = new Set(current); const key = weekStart(day.date); if (next.has(key)) next.delete(key); else next.add(key); return next; })} className="flex w-full items-center gap-2 px-3 py-1.5 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-accent-ink">
+                    <ChevronDown aria-hidden className={cn("h-3.5 w-3.5 shrink-0 text-ds-ink-muted transition-transform", collapsedWeeks.has(weekStart(day.date)) && "-rotate-90")} />{weekSummary(day.date)}
+                  </button>
+                </th></tr> : null}
+                <tr hidden={collapsedWeeks.has(weekStart(day.date))} data-outside-organization={outside || undefined} className={cn("border-b border-ds-divider last:border-0", (row.kind === "future" || row.kind === "day_off") && "text-ds-ink-muted", outside && "opacity-45")}>
                   <td className="whitespace-nowrap px-3 py-2"><strong className="font-ds-mono">{day.date.slice(8, 10)}</strong> <span className="text-xs text-ds-ink-muted">{WEEKDAYS[weekdayOf(day.date)]}</span></td>
                   <td className="whitespace-nowrap px-3 py-2 font-ds-mono text-[13px]">{work ? `${work.startTime}–${work.endTime}` : "—"}</td>
                   <td className="px-3 py-2">
