@@ -21,7 +21,8 @@ import { guardOccupancyWrite, scheduledShiftOccupancySlices } from '@/features/d
 import { AppError } from '@/lib/observability/app-error';
 import { resolveOperationalResponsibility, responsibilityScopeKey } from '@/features/dp/responsibility-coverage/service.server';
 
-import { ADJUSTMENTS, CLOSURES, closureKey } from './service.server';
+import { readPersonClosure } from './closure-lock.server';
+import { ADJUSTMENTS } from './service.server';
 import { adjustmentRestoresAutomaticAbsence, automaticAbsenceDayDeadline } from './automatic-absence-core';
 import { participatesOn } from '../time-config/participation';
 import { timeParticipation } from '../time-config/rollout.server';
@@ -360,11 +361,11 @@ export async function registerOverdueAutomaticAbsences(workspaceId: string, opti
     const [marking, blockers, closure] = await Promise.all([
       hasMarking(deps, workspaceId, uid, date, sameDayShifts.map(({ shift: candidate }) => String(candidate.startTime))),
       blockingRequests(deps, workspaceId, uid, date),
-      deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, date)).get(),
+      readPersonClosure(deps, workspaceId, uid, date),
     ]);
     if (marking) { stats.withMarking += 1; continue; }
     if (blockers.absence || blockers.adjustment) { stats.withRequest += 1; continue; }
-    if (closure.get('status') === 'closed') { stats.closed += 1; continue; }
+    if (closure.closed) { stats.closed += 1; continue; }
     const at = now.toISOString();
     const displacedShifts = snapshotShifts(sameDayShifts);
     const value: AutomaticAbsenceRecord = { id, schemaVersion: 1, workspaceId, employeeUid: uid,
