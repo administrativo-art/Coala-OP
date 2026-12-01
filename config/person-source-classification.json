@@ -77,7 +77,13 @@
       "file": "src/features/dp/time-adjustments/organization-closure.server.ts",
       "function": "competenceDocument",
       "call": "hrDb.collection(CLOSURES)",
-      "functionSha256": "01a6749e1579a8cfcddfdb2adc8993b9023dbb76acef5ee86f60e048f9b4232e"
+      "functionSha256": "fb7a2ae8a8331310f8daecd3231ff5941435a3efd75a80a30382059d63f65e5b"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/organization-closure.server.ts",
+      "function": "versionPackages",
+      "call": "version.collection(VERSION_PACKAGES)",
+      "functionSha256": "6eb575971c40a5f93c924047e32e66b6c2e3c9e0913711733b45a61b7e213629"
     },
     {
       "file": "src/features/service-portal/closure-server.ts",

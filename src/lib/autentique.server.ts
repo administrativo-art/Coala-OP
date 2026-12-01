@@ -184,6 +184,20 @@ export async function createAutentiqueSignatureLink(publicId: string) {
   return shortLink;
 }
 
+/**
+ * Exclui o documento na Autentique (mesmo efeito do painel). Se alguém já assinou, o provedor só o move para a
+ * lixeira de quem pediu; por isso o chamador confere antes que não há assinatura.
+ */
+export async function deleteAutentiqueDocument(documentId: string) {
+  const data = await autentiqueGraphql<{ deleteDocument?: boolean }>(
+    'mutation DeleteDocument($id: UUID!) { deleteDocument(id: $id) }',
+    { id: documentId },
+  );
+  if (data.deleteDocument !== true) {
+    throw new AutentiqueProviderError();
+  }
+}
+
 export async function deleteAutentiqueSigner(params: {
   documentId: string;
   publicId: string;

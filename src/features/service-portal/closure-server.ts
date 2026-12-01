@@ -25,7 +25,7 @@ import type { ClosureAccessInput, ClosureReleaseDependencies, ClosureReleaseInpu
 const defaults: ClosureReleaseDependencies = {
   mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date(), randomId: randomUUID,
   readStatement: (workspaceId, uid, competence, tx) => readBankStatementForProvider(workspaceId, uid, competence, tx),
-  readReadiness: (context, competence) => readPayrollReadiness(context, competence),
+  readReadiness: (context, competence, organizationKey) => readPayrollReadiness(context, competence, {}, organizationKey),
 };
 const CLOSURE_COLLECTION = 'ptrp_competenceClosures';
 const VERSION_COLLECTION = 'versions';
@@ -309,13 +309,16 @@ function sourceHash(source: HrSources) {
 }
 function accessId(grantId: string, uid: string) { return sha256([grantId, uid]); }
 async function ready(deps: ClosureReleaseDependencies, context: ServerUserContext, competence: string, version: number, uid: string) {
-  const readiness = await deps.readReadiness(context, competence);
+  // Por organização, a prontidão é a da organização que completou o mês da pessoa, na versão dela.
+  const stored = await closureRecords(deps.hrDb).doc(closureKey(context.workspace_id, competence)).get();
+  const own = personClosureView(stored.data() as FrozenClosure | undefined, uid) as (FrozenClosure & { organizationKey?: string }) | undefined;
+  const readiness = await deps.readReadiness(context, competence, own?.organizationKey);
   if (readiness.version !== version || readiness.people.find((person) => person.uid === uid)?.status !== 'ready') throw fail('Conclua a apuração e a conferência desta pessoa antes de liberar.');
 }
 function dependencies(injected: Partial<ClosureReleaseDependencies>) {
   const deps = { ...defaults, ...injected };
   if (!injected.readStatement) deps.readStatement = (workspaceId, uid, competence, tx) => readBankStatementForProvider(workspaceId, uid, competence, tx, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now });
-  if (!injected.readReadiness) deps.readReadiness = (context, competence) => readPayrollReadiness(context, competence, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now });
+  if (!injected.readReadiness) deps.readReadiness = (context, competence, organizationKey) => readPayrollReadiness(context, competence, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now }, organizationKey);
   return deps;
 }
 function datesOfMonth(competence: string) {
@@ -358,7 +361,9 @@ export async function listClosureReleaseCandidates(context: ServerUserContext, g
       tx.get(deps.hrDb.collection('providerClosureAccess').where('grantId', '==', grant.id).where('workspaceId', '==', grant.workspaceId).limit(MAX_PEOPLE + 1)),
     ]);
     if (!people || people.size > MAX_PEOPLE || pointers.size > MAX_PEOPLE || people.docs.length !== (byOrganization ? completed.length : current.get('peopleCount'))) throw fail('A lista de colaboradores precisa ser conferida.');
-    return { version, people: people.docs.map((doc) => ({ uid: doc.id, name: typeof doc.get('name') === 'string' ? doc.get('name') as string : 'Colaborador' })),
+    const ownVersion = new Map(completed.map((person) => [person.uid, person.version]));
+    return { version, people: people.docs.map((doc) => ({ uid: doc.id, name: typeof doc.get('name') === 'string' ? doc.get('name') as string : 'Colaborador',
+      ...(byOrganization ? { closureVersion: ownVersion.get(doc.id)! } : {}) })),
       pointers: pointers.docs.map((doc) => doc.data() as ProviderClosureAccess) };
   });
   const result: Array<{ uid: string; name: string; releaseId: string | null; hasOtherEmployer?: boolean }> = [];

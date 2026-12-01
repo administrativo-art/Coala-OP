@@ -19,6 +19,10 @@ const { generateBankClosedCompetence, generateBankMonth, readBankStatement, read
 const { generateMirror, readMirrorStatus } = await import('../../src/features/dp/time-adjustments/mirror.server.ts');
 const { finalizeClosingMonth, readClosingSummary } = await import('../../src/features/dp/time-adjustments/closing-package.server.ts');
 
+// Ligada só neste arquivo: os testes do fechamento geral rodam com ela desligada.
+process.env.DP_TIME_ORGANIZATION_CLOSURE_ENABLED = 'true';
+const { readOrganizationOverview } = await import('../../src/features/dp/time-adjustments/organization-overview.server.ts');
+const { checkOverdueClosingPackages } = await import('../../src/features/dp/time-adjustments/closing-package.server.ts');
 const competence = '2026-08';
 const clock = { async read() { return { instant: new Date('2026-10-17T12:00:00.000Z') }; } };
 
@@ -263,6 +267,98 @@ test('trava fechada sem reabertura gravada daquela versão não é solta, mesmo 
   assert.equal((await fence.get()).get('organizations')[key].status, 'closed');
 });
 
+test('a tela recebe cada organização com os dias de cada pessoa, e quem não alcança não recebe a equipe', async () => {
+  const { ids, deps, admin, documentRef, person, close } = await scenario('org-screen');
+  let overview = await readOrganizationOverview(admin, competence, deps);
+  assert.equal(overview.mode, 'organization');
+  const of = (view, organization) => view.organizations.find((item) => item.key === `org:${organization}`);
+  assert.deepEqual(of(overview, ids.orgA).people.map((item) => [item.uid, item.days.length, item.awaiting]), [[ids.mover, 15, true]]);
+  assert.equal(of(overview, ids.orgB).people.length, 2);
+  assert.equal(of(overview, ids.orgB).people.find((item) => item.uid === ids.mover).days.length, 16);
+
+  await close(ids.orgB, 0);
+  await close(ids.orgA, 1);
+  overview = await readOrganizationOverview(admin, competence, deps);
+  assert.equal(overview.organizationVersion, 2);
+  assert.deepEqual(overview.organizations.map((item) => item.status), ['closed', 'closed']);
+  assert.equal(of(overview, ids.orgA).people[0].awaiting, false);
+
+  // O carimbo da versão que completa cobre o mês reunido, e a versão grava a origem das partes.
+  const version = (await documentRef.collection('versions').doc('2').get()).data();
+  assert.deepEqual(version.composed[ids.mover].parts, { [`org:${ids.orgB}`]: 1, [`org:${ids.orgA}`]: 2 });
+  assert.equal(version.composed[ids.mover].hash.length, 64);
+  assert.equal((await person(2, ids.mover)).completes, true);
+
+  const permissions = structuredClone(defaultGuestPermissions);
+  permissions.dp.timeClosure = { close: true, reopen: false };
+  const onlyA = { ...admin, isDefaultAdmin: false, permissions, userDoc: { id: admin.decoded.uid, unitAccessScope: 'selected', unitAccessUnitIds: [ids.unitA] } };
+  const partial = await readOrganizationOverview(onlyA, competence, deps);
+  assert.deepEqual(partial.organizations.map((item) => item.key), [`org:${ids.orgA}`]);
+  assert.equal(partial.hiddenOrganizations, 1);
+  const packageDeps = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date('2026-10-17T12:00:00.000Z') };
+  await assert.rejects(readClosingSummary(onlyA, competence, packageDeps, `org:${ids.orgB}`), { code: 'PTRP_CLOSURE_ORGANIZATION_FORBIDDEN' });
+  assert.equal((await readClosingSummary(onlyA, competence, packageDeps, `org:${ids.orgA}`)).counts.total, 1);
+});
+
+test('reabrir cancela só os envios sem assinatura de quem perdeu o resultado, e repete o que falhou', async () => {
+  const { ids, deps, admin, documentRef, close } = await scenario('org-cancel');
+  await close(ids.orgB, 0);
+  await close(ids.orgA, 1);
+  const pack = (version, uid) => documentRef.collection('versions').doc(String(version)).collection('packages').doc(uid);
+  const request = (id) => hrDbAdmin.collection('hrSignatureRequests').doc(id);
+  const put = async (version, uid, status, label) => {
+    const id = `${ids.workspaceId}-${label}`;
+    await pack(version, uid).set({ uid, competence, closureVersion: version, status, signatureRequestId: id, providerDocumentId: `doc-${label}`, createdAt: '2026-10-17T12:00:00.000Z', sentAt: '2026-10-17T12:00:00.000Z' });
+    await request(id).set({ status, workspaceId: ids.workspaceId });
+  };
+  await put(2, ids.mover, 'sent', 'mover');
+  await put(1, ids.stayer, 'signed', 'stayer');
+  const deleted = [];
+  let fail = true;
+  const deleteDocument = async (id) => { if (fail) throw new Error('provedor fora do ar'); deleted.push(id); };
+  const hasProviderAct = async () => false;
+  const reopened = await reopenOrganizationCompetence(admin, { competence, organizationKey: `org:${ids.orgB}`, expectedVersion: 1, reason: 'Revisão do ensaio' }, { ...deps, deleteDocument, hasProviderAct });
+  assert.deepEqual(reopened.cancellations, { requested: 1, cancelled: 0, failed: 1 });
+  assert.equal((await pack(2, ids.mover).get()).get('status'), 'sent');
+  assert.equal((await pack(1, ids.stayer).get()).get('status'), 'signed');
+
+  fail = false;
+  await checkOverdueClosingPackages(ids.workspaceId, { hrDb: hrDbAdmin, mainDb: dbAdmin, deleteDocument, hasProviderAct, now: () => new Date('2026-10-17T13:00:00.000Z'),
+    notices: { open: async () => {}, resolve: async () => {} } });
+  assert.deepEqual(deleted, ['doc-mover']);
+  assert.equal((await pack(2, ids.mover).get()).get('status'), 'cancelled');
+  assert.equal((await request(`${ids.workspaceId}-mover`).get()).get('status'), 'cancelled');
+  assert.equal((await pack(1, ids.stayer).get()).get('status'), 'signed');
+});
+
+test('documento com assinatura ou recusa nunca é excluído, mesmo com o retorno atrasado', async () => {
+  const { ids, deps, admin, documentRef, close } = await scenario('org-keep');
+  await close(ids.orgB, 0);
+  await close(ids.orgA, 1);
+  const cases = [
+    // O webhook ainda não chegou, mas o provedor já tem a assinatura.
+    { label: 'provider-signed', request: 'sent', providerActed: true },
+    // Assinatura aceita, documento ainda não finalizado.
+    { label: 'partial', request: 'partially_signed', providerActed: false },
+    // Sem conseguir consultar o provedor, nada é excluído e a intenção continua.
+    { label: 'unknown', request: 'sent', providerActed: null },
+  ];
+  for (const [index, item] of cases.entries()) {
+    const { cancelRequestedPackage } = await import('../../src/features/dp/time-adjustments/closing-package-cancel.server.ts');
+    const id = `${ids.workspaceId}-${item.label}`;
+    const pack = documentRef.collection('versions').doc('2').collection('packages').doc(`${ids.mover}-${index}`);
+    await pack.set({ status: 'sent', signatureRequestId: id, providerDocumentId: `doc-${item.label}`, cancelRequestedAt: '2026-10-17T12:00:00.000Z' });
+    await hrDbAdmin.collection('hrSignatureRequests').doc(id).set({ status: item.request });
+    const outcome = await cancelRequestedPackage(pack, { hrDb: hrDbAdmin, now: () => new Date('2026-10-17T13:00:00.000Z'),
+      deleteDocument: async () => assert.fail('não pode excluir'),
+      hasProviderAct: async () => { if (item.providerActed === null) throw new Error('fora do ar'); return item.providerActed; } });
+    const stored = (await pack.get()).data();
+    assert.equal(stored.status, 'sent');
+    assert.equal(outcome, item.providerActed === null ? 'failed' : 'skipped');
+    assert.equal(Boolean(stored.cancelRequestedAt), item.providerActed === null);
+  }
+});
+
 test('os dois modos não se misturam e fechar exige todas as unidades da organização', async () => {
   const { ids, deps, admin, close } = await scenario('org-modes');
   const permissions = structuredClone(defaultGuestPermissions);
@@ -270,11 +366,15 @@ test('os dois modos não se misturam e fechar exige todas as unidades da organiz
   const onlyA = { ...admin, isDefaultAdmin: false, permissions, userDoc: { id: admin.decoded.uid, unitAccessScope: 'selected', unitAccessUnitIds: [ids.unitA] } };
   await assert.rejects(close(ids.orgB, 0, onlyA), { code: 'PTRP_CLOSURE_ORGANIZATION_FORBIDDEN' });
   await close(ids.orgA, 0, onlyA);
-  await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), { code: 'PTRP_CLOSURE_MODE_CONFLICT' });
+  await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), (error) => error.code === 'PTRP_CLOSURE_MODE_CONFLICT');
   await assert.rejects(close(ids.orgA, 1), { code: 'PTRP_CLOSURE_ALREADY_CLOSED' });
 
   const other = await scenario('org-legacy');
+  await assert.rejects(closeCompetence(other.admin, { competence, expectedVersion: 0 }, other.deps), { code: 'PTRP_CLOSURE_BY_ORGANIZATION' });
+  process.env.DP_TIME_ORGANIZATION_CLOSURE_ENABLED = 'false';
+  await assert.rejects(other.close(other.ids.orgA, 0), { code: 'PTRP_CLOSURE_ORGANIZATION_PENDING' });
   await closeCompetence(other.admin, { competence, expectedVersion: 0 }, other.deps);
+  process.env.DP_TIME_ORGANIZATION_CLOSURE_ENABLED = 'true';
   await assert.rejects(other.close(other.ids.orgA, 0), { code: 'PTRP_CLOSURE_ALREADY_CLOSED' });
   assert.equal((await other.state(other.ids.mover, '20')).closed, true);
   const lock = await personClosureLock({ hrDb: hrDbAdmin, mainDb: dbAdmin }, other.ids.workspaceId, other.ids.mover, competence);
