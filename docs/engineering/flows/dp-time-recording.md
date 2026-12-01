@@ -596,3 +596,7 @@ Modelo na seção 9 do plano. **Nada muda para quem usa**: o único fechamento d
 - E2E em observação: `tests/e2e/hr/time-closure-record.spec.ts` (servidor simulado).
 
 **Ligado em 01/12/2026** (`DP_TIME_ORGANIZATION_CLOSURE_ENABLED="true"`), por decisão do programador (“finalize até o passo 3”), após revisão final sem bloqueante para a participação de uma pessoa. Vale para toda competência que ainda não teve fechamento geral. Desligar devolve o fechamento geral somente enquanto a competência não tiver entrada de organização gravada. As seções acima que dizem “sem rota”, “sem tela” ou “chave desligada” descrevem os passos anteriores.
+
+## Quando o mês pode ser fechado (01/12/2026)
+
+Decisão do programador: o fechamento depende só de não haver pendência, sem prazo de espera. A conferência de “mês terminado” (`competenceEnded`, `closureMonthEnded`) passou a usar o fuso de São Luís (`America/Fortaleza`) e a data do próprio instante: o mês fecha assim que termina lá. Antes, usava o fuso do Acre e um dia de margem (novembro só fechava às 2h de 02/12, Brasília). **Mês em andamento continua sem fechar**, porque congelaria dias que não aconteceram. **Pendência registrada:** a margem servia ao turno que passa da meia-noite (chave desligada); reavaliar antes de ligá-lo, porque fechar logo após a virada pode travar a saída de madrugada do último dia.

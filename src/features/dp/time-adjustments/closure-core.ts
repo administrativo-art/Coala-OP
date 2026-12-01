@@ -56,12 +56,14 @@ export function normalizeClosurePerson(value: ClosurePerson): ClosurePerson {
 export const OPEN_ABSENCE_STATUSES = ['submitted', 'in_review', 'adjustments_requested'] as const;
 
 /**
- * O mês só fecha depois de terminado em todo o Brasil e com um dia de margem para o turno que cruza a meia-noite:
- * a data civil de referência é a do fuso mais a oeste (Rio Branco, UTC−5) um dia antes do instante do fechamento.
+ * O mês está terminado quando o instante já está em outro mês no fuso da operação (São Luís, `America/Fortaleza`).
+ * Não há prazo de espera: o fechamento depende só de não haver pendência. Mês ainda em andamento não fecha, porque
+ * congelaria dias que não aconteceram. (Quando o turno que passa da meia-noite for ligado, reavaliar uma margem.)
  */
+export const BUSINESS_TIME_ZONE = 'America/Fortaleza';
 export function competenceEnded(competence: string, atIso: string) {
-  const reference = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Rio_Branco', year: 'numeric', month: '2-digit', day: '2-digit' })
-    .format(new Date(Date.parse(atIso) - 86_400_000));
+  const reference = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date(Date.parse(atIso)));
   return competence < reference.slice(0, 7);
 }
 

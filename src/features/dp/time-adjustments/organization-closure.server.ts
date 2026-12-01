@@ -209,7 +209,7 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
   await assertOrganizationClosureEnabled(deps.hrDb, context.workspace_id, competence);
   const unitIds = await assertOrganizationAccess(context, deps.mainDb, key);
   const { at, clockSource } = await actInstant(deps.clock);
-  if (!competenceEnded(competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês encerrado há pelo menos um dia em todos os fusos.', 'VALIDATION');
+  if (!competenceEnded(competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês que já terminou.', 'VALIDATION');
   const workspaceId = context.workspace_id;
   const ref = competenceDocument(deps.hrDb, workspaceId, competence);
   const roster = await deps.readRoster(deps.mainDb, workspaceId, competence);
