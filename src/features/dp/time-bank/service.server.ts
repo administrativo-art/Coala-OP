@@ -12,6 +12,7 @@ import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workf
 import { competenceRange, OPEN_ABSENCE_STATUSES, sha256, type ClosureAdjustment, type ClosurePerson } from '@/features/dp/time-adjustments/closure-core';
 import { canReadEmployeeTimeRecording } from '@/features/dp/rep-p/employee-time-access.server';
 import { assertClosureAccess, canDecideForPerson, readCompetenceClosure, type ClosureRecord } from '@/features/dp/time-adjustments/closure.server';
+import { completedPeople, organizationClosureView, personClosureView, usesOrganizations } from '@/features/dp/time-adjustments/closure-view';
 import { ADJUSTMENTS, CLOSURES, closureKey, adjustmentOperations, type AdjustmentRecord } from '@/features/dp/time-adjustments/service.server';
 import { AUTOMATIC_ABSENCES, type AutomaticAbsenceRecord } from '@/features/dp/time-adjustments/automatic-absence.server';
 import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from '@/features/dp/time-adjustments/automatic-absence-core';
@@ -186,7 +187,7 @@ async function liveDeclaration(deps: Dependencies, workspaceId: string, competen
 async function previousMonthSpan(deps: Dependencies, workspaceId: string, start: string, uid: string): Promise<{ span: PreviousDaySpan; closureVersion: number | null; pending?: boolean }> {
   const date = new Date(Date.parse(`${start}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const competence = date.slice(0, 7);
-  const closure = (await competenceRef(deps, workspaceId, competence).get()).data() as ClosureRecord | undefined;
+  const closure = personClosureView((await competenceRef(deps, workspaceId, competence).get()).data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') return { span: 'unavailable', closureVersion: null };
   const month = (await bankRef(deps, workspaceId, competence, closure.version, uid).get()).data() as BankMonthDocument | undefined;
   if (!month) {
@@ -310,11 +311,11 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
 /** Lê a apuração gravada para a versão vigente do fechamento ou, no mês fechado, apura uma vez e grava. */
 async function bankMonthFor(deps: Dependencies, workspaceId: string, competence: string, uid: string, actorUid: string, expectedVersion?: number) {
   const closureRef = competenceRef(deps, workspaceId, competence);
-  const version = expectedVersion ?? (await closureRef.get()).get('version');
+  const version = expectedVersion ?? personClosureView((await closureRef.get()).data() as ClosureRecord | undefined, uid)?.version;
   if (!version) throw fail('PTRP_BANK_NOT_CLOSED', 'O banco de horas do mês é apurado depois do fechamento.', 'CONFLICT');
   const target = bankRef(deps, workspaceId, competence, version, uid);
   const [current, saved] = await deps.hrDb.getAll(closureRef, target);
-  const closure = current.data() as ClosureRecord | undefined;
+  const closure = personClosureView(current.data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') throw fail('PTRP_BANK_NOT_CLOSED', 'O banco de horas do mês é apurado depois do fechamento.', 'CONFLICT');
   if (closure.version !== version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.', 'CONFLICT');
   const existing = saved.data() as BankMonthDocument | undefined;
@@ -333,7 +334,8 @@ async function bankMonthFor(deps: Dependencies, workspaceId: string, competence:
     ...computed, generatedAt: deps.now().toISOString(), createdBy: actorUid };
   return deps.hrDb.runTransaction(async (tx) => {
     const [again, current] = await Promise.all([tx.get(target), tx.get(closureRef)]);
-    if (current.get('status') !== 'closed' || current.get('version') !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante a apuração. Atualize e confira.', 'CONFLICT');
+    const fresh = personClosureView(current.data() as ClosureRecord | undefined, uid);
+    if (fresh?.status !== 'closed' || fresh.version !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante a apuração. Atualize e confira.', 'CONFLICT');
     if (again.exists) return again.data() as BankMonthDocument;
     tx.create(target, record);
     const errorField = new FieldPath('bankCalculationErrors', uid);
@@ -357,7 +359,8 @@ async function calculateForPayroll(deps: Dependencies, context: ServerUserContex
     const ref = competenceRef(deps, context.workspace_id, competence);
     await deps.hrDb.runTransaction(async (tx) => {
       const [current, bank] = await tx.getAll(ref, bankRef(deps, context.workspace_id, competence, version, uid));
-      if (bank.exists || current.get('status') !== 'closed' || current.get('version') !== version) return;
+      const own = personClosureView(current.data() as ClosureRecord | undefined, uid);
+      if (bank.exists || own?.status !== 'closed' || own.version !== version) return;
       const message = cause instanceof AppError ? cause.safeMessage : 'A apuração falhou. Tente novamente.';
       tx.update(ref, new FieldPath('bankCalculationErrors', uid), message.slice(0, 500));
     });
@@ -370,6 +373,11 @@ export async function retryPayrollCalculation(context: ServerUserContext,
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'close');
   const uid = await subject(deps, context, input.employeeUid, 'close');
+  const competenceDocument = (await competenceRef(deps, context.workspace_id, input.competence).get()).data();
+  // Por organização, estar na versão não basta: a parte incompleta também fica nela.
+  if (usesOrganizations(competenceDocument) && (personClosureView(competenceDocument as ClosureRecord, uid)?.version !== input.expectedVersion)) {
+    throw fail('PTRP_BANK_SUBJECT_INVALID', 'Pessoa fora da equipe desta versão.', 'NOT_FOUND');
+  }
   const version = competenceRef(deps, context.workspace_id, input.competence).collection('versions').doc(String(input.expectedVersion));
   if (!(await frozenPeople(version).doc(uid).get()).exists) throw fail('PTRP_BANK_SUBJECT_INVALID', 'Pessoa fora da equipe desta versão.', 'NOT_FOUND');
   return calculateForPayroll(deps, context, input.competence, input.expectedVersion, uid);
@@ -396,17 +404,22 @@ async function expiredCreditReview(deps: Dependencies, tx: Transaction, workspac
   return null;
 }
 
-export async function readPayrollReadiness(context: ServerUserContext, competence: string, injected: Partial<Dependencies> = {}): Promise<PayrollReadiness> {
+/** Com o fechamento por organização, `organizationKey` escolhe a equipe; sem ele não há prontidão geral. */
+export async function readPayrollReadiness(context: ServerUserContext, competence: string, injected: Partial<Dependencies> = {},
+  organizationKey?: string): Promise<PayrollReadiness> {
   assertClosureAccess(context, 'read');
   const deps = { ...defaults, ...injected };
   const ref = competenceRef(deps, context.workspace_id, competence);
   return deps.hrDb.runTransaction(async (tx) => {
     const current = await tx.get(ref);
-    const version = Number(current.get('version') ?? 0);
-    if (current.get('status') !== 'closed') return { competence, version: null, ready: false, total: 0, readyCount: 0, people: [] };
-    const frozen = ref.collection('versions').doc(String(version));
-    const roster = await tx.get(frozenPeople(frozen).select('breakReviewDates').limit(451));
-    if (roster.size > 450 || roster.size !== current.get('peopleCount')) throw fail('PTRP_BANK_ROSTER_INCOMPLETE', 'A lista congelada está incompleta. Confira o fechamento.', 'CONFLICT');
+    const stored = current.data() as ClosureRecord | undefined;
+    const byOrganization = stored?.status !== 'closed' && usesOrganizations(stored);
+    const team = byOrganization ? organizationKey ? organizationClosureView(stored, organizationKey) : undefined : stored;
+    const version = Number(team?.version ?? 0);
+    if (team?.status !== 'closed') return { competence, version: null, ready: false, total: 0, readyCount: 0, people: [] };
+    const teamVersion = ref.collection('versions').doc(String(version));
+    const roster = await tx.get(frozenPeople(teamVersion).select('breakReviewDates').limit(451));
+    if (roster.size > 450 || roster.size !== team.peopleCount) throw fail('PTRP_BANK_ROSTER_INCOMPLETE', 'A lista congelada está incompleta. Confira o fechamento.', 'CONFLICT');
     const first = new Date(competence + '-01T00:00:00Z');
     const initialWeekDays = (8 - (first.getUTCDay() || 7)) % 7;
     first.setUTCDate(0);
@@ -417,20 +430,29 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
     const people: PayrollPersonStatus[] = [];
     for (let offset = 0; offset < roster.size; offset += 12) {
       const group = roster.docs.slice(offset, offset + 12);
-      const docs = await tx.getAll(...group.map((doc) => bankMonths(frozen).doc(doc.id)), {
+      // Por organização, o resultado de quem mudou fica na versão que completou o mês, com os intervalos reunidos.
+      const completedAt = new Map(byOrganization ? completedPeople(stored).map((person) => [person.uid, person.version]) : []);
+      const versionOf = (uid: string) => byOrganization ? completedAt.get(uid) : version;
+      const frozenOf = (uid: string) => ref.collection('versions').doc(String(versionOf(uid) ?? version));
+      const docs = await tx.getAll(...group.map((doc) => bankMonths(frozenOf(doc.id)).doc(doc.id)), {
         fieldMask: ['uid', 'competence', 'closureVersion', 'algorithmVersion', 'days'],
       });
+      const moved = group.filter((doc) => byOrganization && versionOf(doc.id) !== undefined && versionOf(doc.id) !== version);
+      const merged = new Map((moved.length ? await tx.getAll(...moved.map((doc) => frozenPeople(frozenOf(doc.id)).doc(doc.id)),
+        { fieldMask: ['breakReviewDates'] }) : []).map((doc) => [doc.id, doc.get('breakReviewDates') as string[] | undefined]));
       const statuses = await Promise.all(docs.map(async (doc, index): Promise<PayrollPersonStatus> => {
         const uid = doc.id;
+        const personVersion = versionOf(uid);
+        if (personVersion === undefined) return { uid, status: 'review', reason: 'Aguarda o fechamento das outras organizações em que a pessoa teve dias neste mês.' };
         if (!doc.exists) {
           const error = current.get(new FieldPath('bankCalculationErrors', uid));
           return error ? { uid, status: 'failed', reason: String(error) } : { uid, status: 'missing', reason: 'Ainda sem apuração gravada nesta versão.' };
         }
         const month = doc.data() as BankMonthDocument;
-        if (!isReadableTimeBankAlgorithmVersion(month.algorithmVersion) || month.closureVersion !== version || month.competence !== competence || month.uid !== uid || !Array.isArray(month.days)) {
+        if (!isReadableTimeBankAlgorithmVersion(month.algorithmVersion) || month.closureVersion !== personVersion || month.competence !== competence || month.uid !== uid || !Array.isArray(month.days)) {
           return { uid, status: 'outdated', reason: 'Apuração incompatível. Reabra e feche a competência para gerar uma nova versão.' };
         }
-        const breakDates = group[index].get('breakReviewDates') as string[] | undefined;
+        const breakDates = merged.has(uid) ? merged.get(uid) : group[index].get('breakReviewDates') as string[] | undefined;
         const needsDecision = Boolean(breakDates?.length) || month.days.some((day) => day.issues.includes('BREAK_REVIEW'));
         let movements: BankManualMovement[] = [];
         if (needsDecision || month.days.some((day) => day.lines.some((line) => line.reason === 'pending_approval'))) {
@@ -445,15 +467,16 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
         let previous: BankMonthDocument | undefined;
         const crossesWeek = month.days.some((day) => Number(day.date.slice(-2)) <= initialWeekDays &&
           day.policy?.weeklyOvertimeLimitMinutes && day.lines.some((line) => line.categoryId && ['worked_more', 'rest_day_work', 'sunday_work', 'holiday_work', 'unplanned_work', 'pending_approval'].includes(line.reason)));
-        if (crossesWeek && prior?.get('status') !== 'closed') {
+        const priorOwn = personClosureView(prior?.data() as ClosureRecord | undefined, uid);
+        if (crossesWeek && priorOwn?.status !== 'closed') {
           openPriorTeam ??= readCompetenceClosure(context, priorMonth, deps).then((state) => {
             if (state.truncated) throw fail('PTRP_BANK_ROSTER_INCOMPLETE', 'Não foi possível conferir a equipe do mês anterior.', 'CONFLICT');
             return new Set(state.people.map((person) => person.uid));
           });
           if ((await openPriorTeam).has(uid)) return { uid, status: 'review', reason: 'O limite semanal depende da apuração do mês anterior, que está aberto.' };
         }
-        if (crossesWeek && prior?.get('status') === 'closed') {
-          const priorVersion = Number(prior.get('version'));
+        if (crossesWeek && prior && priorOwn?.status === 'closed') {
+          const priorVersion = Number(priorOwn.version);
           const priorRef = prior.ref.collection('versions').doc(String(priorVersion));
           const [bank, member] = await tx.getAll(bankMonths(priorRef).doc(uid), frozenPeople(priorRef).doc(uid));
           previous = bank.data() as BankMonthDocument | undefined;
@@ -495,8 +518,14 @@ export async function generateBankClosedCompetence(context: ServerUserContext, c
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'close');
   const frozen = competenceRef(deps, context.workspace_id, competence).collection('versions').doc(String(version));
-  const people = await frozenPeople(frozen).limit(451).get();
-  if (people.size > 450) throw fail('PTRP_BANK_ROSTER_TOO_LARGE', 'Há pessoas demais para apurar a competência numa única execução.', 'CONFLICT');
+  const stored = await frozenPeople(frozen).limit(451).get();
+  if (stored.size > 450) throw fail('PTRP_BANK_ROSTER_TOO_LARGE', 'Há pessoas demais para apurar a competência numa única execução.', 'CONFLICT');
+  const competenceDocument = (await competenceRef(deps, context.workspace_id, competence).get()).data();
+  // Por organização, só quem teve o mês completado por esta versão tem apuração nela.
+  const completedHere = usesOrganizations(competenceDocument)
+    ? new Set(completedPeople(competenceDocument).filter((person) => person.version === version).map((person) => person.uid)) : null;
+  const docs = completedHere ? stored.docs.filter((doc) => completedHere.has(doc.id)) : stored.docs;
+  const people = { docs, size: docs.length };
   const failures: Array<{ uid: string; code: string }> = [];
   let generated = 0;
   for (let index = 0; index < people.docs.length; index += 8) {
@@ -567,7 +596,8 @@ async function statementFor(deps: Dependencies, workspaceId: string, uid: string
   const allCompetences = competencesBetween(carryFrom && carryFrom < start ? carryFrom : start, end).slice(-CARRY_LOOKBACK_MONTHS);
   const closureRefs = allCompetences.map((competence) => competenceRef(deps, workspaceId, competence));
   const closures = tx ? await tx.getAll(...closureRefs) : await deps.hrDb.getAll(...closureRefs);
-  const closed = new Map(allCompetences.flatMap((competence, index) => closures[index].get('status') === 'closed' ? [[competence, Number(closures[index].get('version'))] as const] : []));
+  const own = closures.map((snapshot) => personClosureView(snapshot.data() as ClosureRecord | undefined, uid));
+  const closed = new Map(allCompetences.flatMap((competence, index) => own[index]?.status === 'closed' ? [[competence, Number(own[index]!.version)] as const] : []));
   const stored = await Promise.all([...closed].map(([competence, version]) => {
     const ref = bankRef(deps, workspaceId, competence, version, uid);
     return tx ? tx.get(ref) : ref.get();
@@ -767,9 +797,9 @@ const BREAK_DEFAULT_RATE = 50;
 /** O que o fechamento da pessoa deixou para o DP: intervalos apontados, valores calculados e descansos não calculados. */
 async function breakSubject(deps: Dependencies, workspaceId: string, competence: string, uid: string, tx?: Transaction) {
   const closureRef = competenceRef(deps, workspaceId, competence);
-  const current = await (tx ? tx.get(closureRef) : closureRef.get());
-  if (current.get('status') !== 'closed') return null;
-  const version = Number(current.get('version'));
+  const current = personClosureView((await (tx ? tx.get(closureRef) : closureRef.get())).data() as ClosureRecord | undefined, uid);
+  if (current?.status !== 'closed') return null;
+  const version = Number(current.version);
   const frozen = closureRef.collection('versions').doc(String(version));
   const refs = [frozenPeople(frozen).doc(uid), bankRef(deps, workspaceId, competence, version, uid)];
   const [person, bank] = tx ? await tx.getAll(...refs) : await deps.hrDb.getAll(...refs);

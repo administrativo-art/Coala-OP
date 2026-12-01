@@ -13,6 +13,7 @@ import { readStaffClosureRelease } from '@/features/service-portal/closure-serve
 import type { ProviderClosureRelease, ClosureReleaseDependencies } from '@/features/service-portal/closure-types';
 import { assertClosureAccess } from './closure.server';
 import { canReview, closureKey } from './service.server';
+import { personClosureView } from './closure-view';
 import { sha256 } from './closure-core';
 import { isOverdue } from './closing-package';
 import {
@@ -205,14 +206,15 @@ export async function submitPayslipReconciliation(context: ServerUserContext, ra
 
 async function assertClosedPerson(deps: PayslipReconciliationDependencies, context: ServerUserContext, query: Query) {
   const ref = reconciliationClosures(deps.hrDb).doc(closureKey(context.workspace_id, query.competence));
-  const closure = await ref.get();
-  const version = Number(closure.get('version'));
-  if (!closure.exists || closure.get('workspaceId') !== context.workspace_id || closure.get('competence') !== query.competence || !Number.isSafeInteger(version) || version < 1) throw failure('A pessoa precisa pertencer a uma versão fechada desta competência.', 'NOT_FOUND');
+  const stored = await ref.get();
+  const closure = personClosureView(stored.data() as { workspaceId?: string; competence?: string; status?: string; version?: number } | undefined, query.employeeUid);
+  const version = Number(closure?.version);
+  if (!closure || closure.workspaceId !== context.workspace_id || closure.competence !== query.competence || !Number.isSafeInteger(version) || version < 1) throw failure('A pessoa precisa pertencer a uma versão fechada desta competência.', 'NOT_FOUND');
   const [frozen, person] = await Promise.all([ref.collection('versions').doc(String(version)).get(),
     reconciliationPeople(ref.collection('versions').doc(String(version))).doc(query.employeeUid).get()]);
   if (!frozen.exists || frozen.get('workspaceId') !== context.workspace_id || frozen.get('competence') !== query.competence || frozen.get('status') !== 'closed'
     || !person.exists || person.get('uid') !== query.employeeUid) throw failure('A pessoa não pertence ao fechamento deste workspace.', 'NOT_FOUND');
-  return { version, closed: closure.get('status') === 'closed' };
+  return { version, closed: closure.status === 'closed' };
 }
 async function validateRevision(deps: PayslipReconciliationDependencies, context: ServerUserContext, revision: PayslipReconciliationRevision, tx?: Transaction) {
   if (revision.workspaceId !== context.workspace_id) throw failure('Conferência indisponível.', 'NOT_FOUND');

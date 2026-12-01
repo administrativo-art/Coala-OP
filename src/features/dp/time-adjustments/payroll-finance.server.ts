@@ -1,4 +1,5 @@
 import 'server-only';
+import { personClosureView } from './closure-view';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Firestore, Transaction, DocumentReference } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
@@ -43,7 +44,7 @@ function expenseFingerprint(row: Row) {
 }
 async function hrProof(deps: ReturnType<typeof dependencies>, context: ServerUserContext, query: PayrollFinanceQuery) {
   const injected = { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now, readStorage: deps.readStorage, ...deps.reconciliation };
-  const proof = await assertCurrentPayslipReconciliation(context, { ...query, closureVersion: await closureVersion(deps, context, query.competence) }, injected);
+  const proof = await assertCurrentPayslipReconciliation(context, { ...query, closureVersion: (await closureVersions(deps, context, query.competence, [query.employeeUid]))[0] }, injected);
   const release = await readStaffClosureRelease(context, proof.stamp.releaseId, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now, readStorage: deps.readStorage, ...deps.reconciliation?.releaseDependencies });
   return { proof, release };
 }
@@ -51,11 +52,15 @@ const FINANCE_CLOSURES = 'ptrp_competenceClosures';
 const FINANCE_PEOPLE = 'people';
 function financeClosures(db: Firestore) { return db.collection(FINANCE_CLOSURES); }
 function financePeople(ref: DocumentReference) { return ref.collection(FINANCE_PEOPLE); }
-async function closureVersion(deps: ReturnType<typeof dependencies>, context: ServerUserContext, competence: string) {
+/** Versão fechada de cada pessoa: a da competência ou, por organização, a que completou o mês dela. */
+async function closureVersions(deps: ReturnType<typeof dependencies>, context: ServerUserContext, competence: string, employeeUids: string[]) {
   // Exact workspace/month record; source proof below validates the immutable version and participant.
   const record = await financeClosures(deps.hrDb).doc(context.workspace_id + '_' + competence).get();
-  if (record.get('workspaceId') !== context.workspace_id || record.get('status') !== 'closed' || !Number.isSafeInteger(record.get('version'))) throw fail('Feche e confira esta competência antes da conciliação.');
-  return record.get('version') as number;
+  return employeeUids.map((uid) => {
+    const closure = personClosureView(record.data() as { workspaceId?: string; status?: string; version?: number } | undefined, uid);
+    if (closure?.workspaceId !== context.workspace_id || closure.status !== 'closed' || !Number.isSafeInteger(closure.version)) throw fail('Feche e confira esta competência antes da conciliação.');
+    return closure.version as number;
+  });
 }
 async function expenseSource(deps: ReturnType<typeof dependencies>, context: ServerUserContext, query: PayrollFinanceQuery, tx?: Transaction) {
   const ref = deps.financialDb.collection('expenses').doc(query.expenseId);
@@ -168,9 +173,9 @@ async function guidePeople(deps: ReturnType<typeof dependencies>, context: Serve
     }
     if (!matched) throw fail('Uma pessoa da guia não tem vínculo demonstrado na competência.');
   }
-  const version = await closureVersion(deps, context, query.competence);
-  const frozen = financeClosures(deps.hrDb).doc(context.workspace_id + '_' + query.competence).collection('versions').doc(String(version));
-  const roster = await deps.hrDb.getAll(...unique.map((person) => financePeople(frozen).doc(person.uid)));
+  const versions = await closureVersions(deps, context, query.competence, unique.map((person) => person.uid));
+  const competenceDocument = financeClosures(deps.hrDb).doc(context.workspace_id + '_' + query.competence);
+  const roster = await deps.hrDb.getAll(...unique.map((person, index) => financePeople(competenceDocument.collection('versions').doc(String(versions[index]))).doc(person.uid)));
   if (roster.some((doc, index) => !doc.exists || doc.get('uid') !== unique[index].uid)) throw fail('Uma pessoa individualizada não pertence à equipe congelada desta versão.');
   let allocationCents = 0;
   try { for (const line of lines) allocationCents += strictMoneyCents(line.amount); }

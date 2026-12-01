@@ -37,6 +37,8 @@ export type OrganizationClosureEntry = {
   manifestHash: string; peopleCount: number; frozenDays: FrozenDays; lockedDays: FrozenDays; reopenings: ClosureReopening[];
   /** Unidades da organização no fechamento: reabrir exige alcançá-las, mesmo que saiam dela depois. */
   unitIds: string[];
+  /** Fechamento geral da organização, depois de todas as assinaturas. */
+  finalization?: { at: string; by: string; people: number; signed: number } | null;
   counts: { adjustments: number; absences: number; shiftSwaps: number }; changes: ClosureChanges | null;
   participation?: { rule: string; excludedCount: number };
 };
@@ -106,21 +108,26 @@ const STALE_CLOSING_MS = 15 * 60_000;
  */
 async function reconcileOrganizationFence(deps: ClosureDependencies, workspaceId: string, competence: string,
   key: ClosureOrganizationKey, at: string) {
-  const stored = ((await competenceDocument(deps.hrDb, workspaceId, competence).get()).data() as OrganizationClosureDocument | undefined)
-    ?.organizations?.[key];
   const ref = repPCompetenceFenceRef(deps.repDb, workspaceId, competence);
   await deps.repDb.runTransaction(async (tx) => {
-    const entry = ((await tx.get(ref)).get('organizations') as Record<string, FenceEntry> | undefined)?.[key];
-    if (!entry) return;
+    const fence = await tx.get(ref);
+    // O RH é relido a cada tentativa, depois da trava: um valor lido antes da transação envelhece justamente quando
+    // outra operação está mexendo na trava, que é quando a transação se repete.
+    const stored = ((await competenceDocument(deps.hrDb, workspaceId, competence).get()).data() as OrganizationClosureDocument | undefined)
+      ?.organizations?.[key];
+    const entry = (fence.get('organizations') as Record<string, FenceEntry> | undefined)?.[key];
     if (stored?.status === 'closed') {
-      if (entry.status !== 'closed' || entry.version !== stored.version) {
-        tx.update(ref, fencePath(key), sealedEntry(stored, at), 'updatedAt', at);
-      }
+      if (entry?.status === 'closed' && entry.version === stored.version) return;
+      if (!fence.exists) tx.create(ref, { schemaVersion: 1, workspaceId, competence, status: 'open', token: null,
+        organizations: { [key]: sealedEntry(stored, at) }, updatedAt: at });
+      else tx.update(ref, fencePath(key), sealedEntry(stored, at), 'updatedAt', at);
       return;
     }
+    if (!entry) return;
     const interrupted = entry.status === 'closing' && Date.parse(at) - Date.parse(entry.updatedAt) > STALE_CLOSING_MS;
-    // `closed` na trava com o RH aberto é a segunda metade de uma reabertura que não terminou.
-    if (entry.status === 'closed' || interrupted) {
+    // Fechada na trava e aberta no RH só se solta com a prova: a reabertura gravada daquela mesma versão.
+    const reopened = entry.status === 'closed' && stored?.reopenings.at(-1)?.fromVersion === entry.version;
+    if (reopened || interrupted) {
       tx.update(ref, fencePath(key), { status: 'open', token: null, version: stored?.version ?? null, updatedAt: at }, 'updatedAt', at);
     }
   });
@@ -350,7 +357,9 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
     // conseguir reler, ela fica em `closing`, que bloqueia, até a próxima tentativa igualar os dois.
     const committed = ((await ref.get()).data() as OrganizationClosureDocument | undefined)?.organizations?.[key];
     if (committed?.status !== 'closed' || committed.closedAt !== at || committed.closedBy !== context.decoded.uid) {
-      await releaseOrganizationFence(deps, workspaceId, competence, key, token, previousFence, at);
+      // Fechada por outra tentativa: a trava segue o que o RH gravou, nunca é solta.
+      if (committed?.status === 'closed') await reconcileOrganizationFence(deps, workspaceId, competence, key, at);
+      else await releaseOrganizationFence(deps, workspaceId, competence, key, token, previousFence, at);
       throw cause;
     }
     result = { entry: committed };
@@ -380,10 +389,15 @@ export async function reopenOrganizationCompetence(context: ServerUserContext, i
     const found = current.organizations?.[key];
     if (found?.status !== 'closed') throw fail('PTRP_CLOSURE_NOT_CLOSED', 'Esta organização não está fechada.');
     if (found.version !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.');
-    const next: OrganizationClosureEntry = { ...found, status: 'open',
+    const next: OrganizationClosureEntry = { ...found, status: 'open', finalization: null,
       reopenings: [...found.reopenings, { at, by: context.decoded.uid, reason: input.reason.trim(), fromVersion: found.version, clockSource }] };
     const undone = Object.entries(current.completions ?? {}).filter(([, completion]) => completion?.parts[key] !== undefined);
-    tx.update(ref, fencePath(key), next, 'updatedAt', at, ...undone.flatMap(([uid]) => [new FieldPath('completions', uid), null]));
+    // Quem tinha parte aqui terá novo resultado: o fechamento geral das outras organizações dele também volta a faltar.
+    const affected = [...new Set(undone.flatMap(([, completion]) => Object.keys(completion!.parts)))]
+      .filter((other) => other !== key && current.organizations?.[other]?.finalization);
+    tx.update(ref, fencePath(key), next, 'updatedAt', at,
+      ...undone.flatMap(([uid]) => [new FieldPath('completions', uid), null]),
+      ...affected.flatMap((other) => [new FieldPath('organizations', other, 'finalization'), null]));
     return next;
   });
   // A ARP só volta a aceitar a organização depois que o PTRP já está aberto. Se esta etapa falhar, a próxima
