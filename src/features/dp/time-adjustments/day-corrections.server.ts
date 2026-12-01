@@ -157,8 +157,13 @@ export async function actOnDayCorrection(actor: ServerUserContext, input: DayCor
   }
   return result;
 }
-export async function assertNoPendingDayCorrections(db: Firestore, tx: Transaction, workspaceId: string, competence: string) {
+/** `inScope` restringe às pessoas e dias de um fechamento por organização; sem ele, vale o mês inteiro. */
+export async function assertNoPendingDayCorrections(db: Firestore, tx: Transaction, workspaceId: string, competence: string,
+  inScope?: (uid: string, date: string) => boolean) {
+  const limit = inScope ? 1000 : 1;
   const docs = await tx.get(corrections(db).where('workspaceId', '==', workspaceId).where('competence', '==', competence)
-    .where('status', 'in', ['requested', 'responded']).limit(1));
-  if (!docs.empty) throw fail('Há dias devolvidos ao colaborador ainda sem conclusão do RH.');
+    .where('status', 'in', ['requested', 'responded']).limit(limit + 1));
+  const pending = inScope ? docs.size > limit || docs.docs.some((doc) => inScope(String(doc.get('employeeUid')), String(doc.get('workDate'))))
+    : !docs.empty;
+  if (pending) throw fail('Há dias devolvidos ao colaborador ainda sem conclusão do RH.');
 }

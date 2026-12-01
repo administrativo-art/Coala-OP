@@ -279,3 +279,26 @@ Decisões do programador. Onde divergirem das seções anteriores, valem estas.
 **Pontos abertos do banco** (revisão de ponto de 30/11, sem conclusão): se crédito posterior pode abater saldo negativo e em que prazo; ordem de consumo e proporção previstas no instrumento coletivo; base de pagamento na rescisão (art. 59, § 3º); percentual coletivo maior que o gravado no crédito.
 
 **30/11 — hora noturna reduzida (implementada, início 01/11/2026):** o programador autorizou ligar tudo; foi avisado da data e do efeito em novembro (mais extra ou menos débito em dias após as 22h; escolhas de extra desses dias a refazer). Pontos abertos, sem conclusão: aplicação da hora ficta aos limites de 4h/6h do intervalo e ao limite de 2h de extra; quais minutos contam como extra quando a sobra vem da chegada antecipada (hoje, os últimos); prorrogação depois das 5h; adicional noturno sobre hora de banco paga depois.
+
+## 9. Fechamento por organização: modelo no servidor (01/12/2026)
+
+O programador mandou concluir o pacote 6 (“pode finalizar”). Regras de negócio já aceitas em 29/11 (seção 3.1 e conversa): fechamento e fechamento geral por organização; quem muda de organização aparece em cada uma só com os dias dela, com um espelho e um contracheque; organização pelo vínculo na data (cobertura não muda); bloqueio retroativo só para as pessoas daquela organização; “sem unidade financeira” é grupo próprio com aviso; publicação de escala bloqueada só para a organização que está fechando; AEJ depois de todas as organizações do estabelecimento; reabrir cancela só envios não assinados daquela organização; confirmação por botão.
+
+Decisões técnicas (revisor técnico, 01/12; passam pela revisão de ponto e de segurança em cada fatia):
+
+1. **O que foi fechado manda sobre o cadastro.** A ligação unidade→organização não tem data. No fechamento, o registro da organização grava, por pessoa, a máscara dos dias congelados. A trava de um dia é avaliada nesta ordem: fechamento geral antigo (`status: closed` no topo) → dia coberto por uma máscara gravada → organização atual da pessoa naquela data fechando ou fechada → aberto. Se não for possível resolver a organização, o dia é tratado como travado quando houver alguma organização fechando ou fechada. Sem nenhuma organização no registro, nada além do documento da competência é lido.
+2. **Um registro só.** As organizações ficam no mesmo documento `ptrp_competenceClosures/{workspace}_{AAAA-MM}`, que as transações já leem. Um fechamento por organização grava só a entrada dela e nunca o `status` do topo. Os dois modos não se misturam na competência: com entrada de organização, o fechamento geral antigo é recusado, e com fechamento geral antigo fechado, o por organização é recusado. As versões usam um contador próprio, comum a todas as organizações, e cada versão registra a organização.
+3. **Resultado da pessoa no mês** (banco, espelho, pacote de assinatura, liberação ao contador, retorno e financeiro) só existe quando todas as organizações em que ela teve dias estão fechadas. Fica na versão que a completou, com o mês inteiro reunido das partes. Reabrir uma parte desfaz a conclusão da pessoa e cancela o envio dela ainda não assinado (leitura adotada de “cancela só os envios daquela organização”).
+4. **Batidas:** o banco do REP-P não lê o do RH na mesma transação. A trava dele repete, por organização fechada, as máscaras de dias por pessoa. A batida é recusada, e preservada para o DP, se o dia estiver numa máscara ou se a organização atual da pessoa naquela data estiver fechando ou fechada. (A proposta inicial guardava só o conjunto de pessoas e bloqueava a mais quem mudou de organização; as máscaras evitam isso.)
+5. **Liberação:** o fechamento por organização fica sem rota e sem tela até todos os consumidores da versão fechada estarem prontos. Fechar uma organização exige, no servidor, acesso a todas as unidades dela.
+
+Ordem: 6b (registro e travas), 6c (consumidores da versão fechada), 6d (telas e liberação).
+
+### 9.1 Pendências antes de liberar o fechamento por organização (revisão de ponto e segurança, 01/12/2026)
+
+- Turno que cruza a meia-noite (chave desligada): a trava da batida usa a data civil; com o dia D fechado e D+1 aberto em outra organização, a saída de madrugada alteraria D.
+- Turno de escala gravado com o identificador alternativo do colaborador (`hrEmployeeId`) não acha cadastro e é barrado sempre que houver organização travada. Não medido nos dados.
+- Batida offline recusada em dia travado não avança a sequência: as seguintes da mesma autorização ficam retidas (já vale para o fechamento geral).
+- Justificativa e prévia de alertas, versão do topo e `reopenings` do documento criado por organização; justificativa de alerta inalterado sobrevive à reabertura. Competência que usou o modo por organização não aceita mais o fechamento geral, mesmo reaberta.
+- Medir com a equipe completa o tempo da transação e o tamanho do documento (máscaras, mudanças, reaberturas e conclusões; limite de 1 MiB).
+- Cobertura de consulta por titular e ator nos mapas do documento e da trava (`document-person-traceability.md`).

@@ -42,7 +42,8 @@ export type ClosureChanges = { added: string[]; changed: string[]; removed: stri
  * extra não saem daqui: só a apuração as lê, direto da versão, e telas e espelho não recebem motivo nem autor.
  */
 export function normalizeClosurePerson(value: ClosurePerson): ClosurePerson {
-  const { overtimeDecisions: _decisions, ...person } = value;
+  // `part` é a cópia da parte no fechamento por organização e carrega as mesmas escolhas: também não sai daqui.
+  const { overtimeDecisions: _decisions, part: _part, ...person } = value as ClosurePerson & { part?: unknown };
   return {
     ...person,
     adjustments: Array.isArray(value.adjustments) ? value.adjustments : [],

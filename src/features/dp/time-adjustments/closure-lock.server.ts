@@ -2,6 +2,10 @@ import 'server-only';
 
 import type { DocumentReference, DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 
+import type { ClosureOrganizationKey } from './closure-organization';
+import { hasLockingOrganization, monthDates, personDaysLock, type ClosureLockDocument, type OrganizationEntries } from './closure-organization-state';
+import { readClosureOrganizations } from './closure-organization.server';
+
 /** Documento da competência fechada, gravado por `closure.server.ts`. Período fechado não aceita pedido nem decisão. */
 export const CLOSURES = 'ptrp_competenceClosures';
 
@@ -19,23 +23,44 @@ export type PersonClosureLock = {
   stateOf(snapshot: DocumentSnapshot): PersonClosureState;
 };
 
+/** Um dia (`AAAA-MM-DD`), o mês inteiro (`AAAA-MM`) ou alguns dias de um mesmo mês. */
+export type ClosurePeriod = string | ReadonlyArray<string>;
+
+const periodDates = (period: ClosurePeriod) => typeof period !== 'string' ? [...period]
+  : period.length === 7 ? monthDates(period) : [period];
+
+const documentOf = (snapshot: DocumentSnapshot): ClosureLockDocument => ({ status: snapshot.get('status'),
+  version: snapshot.get('version'), organizations: snapshot.get('organizations') as OrganizationEntries | undefined });
+
+async function prepare(deps: { hrDb: Firestore; mainDb: Firestore }, workspaceId: string, uid: string, period: ClosurePeriod) {
+  const dates = periodDates(period);
+  const ref = deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, dates[0] ?? ''));
+  const before = await ref.get();
+  const seen = documentOf(before);
+  // O cadastro só é lido quando há organização travando; sem isso o fechamento continua sendo só o documento.
+  let organizations: Map<string, ClosureOrganizationKey> | undefined;
+  if (seen.status !== 'closed' && hasLockingOrganization(seen.organizations)) {
+    const found = (await readClosureOrganizations(deps.mainDb, workspaceId, [{ uid, dates }])).get(uid);
+    if (found && 'byDate' in found) organizations = found.byDate;
+  }
+  const lock: PersonClosureLock = { ref,
+    // Sem organização resolvida (cadastro inconsistente, ou fechamento surgido depois deste preparo), trava.
+    stateOf: (snapshot) => personDaysLock(documentOf(snapshot), uid, dates, (date) => organizations?.get(date)) };
+  return { lock, before };
+}
+
 /**
- * Único caminho para perguntar se o ponto de uma pessoa está travado num dia (`AAAA-MM-DD`) ou no mês (`AAAA-MM`).
- * Não recusa nada: cada chamador decide o que fazer com o estado.
- * Preparar antes da transação: o fechamento por organização vai precisar do cadastro, que fica em outro banco.
- * Hoje o fechamento é um só por competência, e `uid` e `mainDb` ainda não mudam o resultado.
+ * Único caminho para perguntar se o ponto de uma pessoa está travado. Não recusa por causa do estado: cada chamador
+ * decide o que fazer com ele. Preparar antes da transação, porque o cadastro fica em outro banco.
  */
 export async function personClosureLock(deps: { hrDb: Firestore; mainDb: Firestore }, workspaceId: string,
-  uid: string, period: string): Promise<PersonClosureLock> {
-  return {
-    ref: deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, period)),
-    stateOf: (snapshot) => ({ closed: snapshot.get('status') === 'closed', version: snapshot.get('version') }),
-  };
+  uid: string, period: ClosurePeriod): Promise<PersonClosureLock> {
+  return (await prepare(deps, workspaceId, uid, period)).lock;
 }
 
 /** Atalho para a leitura fora de transação. */
 export async function readPersonClosure(deps: { hrDb: Firestore; mainDb: Firestore }, workspaceId: string,
-  uid: string, period: string): Promise<PersonClosureState> {
-  const lock = await personClosureLock(deps, workspaceId, uid, period);
-  return lock.stateOf(await lock.ref.get());
+  uid: string, period: ClosurePeriod): Promise<PersonClosureState> {
+  const { lock, before } = await prepare(deps, workspaceId, uid, period);
+  return lock.stateOf(before);
 }
