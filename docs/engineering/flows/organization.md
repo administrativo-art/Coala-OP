@@ -17,3 +17,7 @@ Cada PATCH substitui apenas seu documento de catálogo com `updatedAt`; não atu
 ## Evidências da etapa 2
 
 A [verificação por grupo](../flow-verification.md) aponta testes disponíveis e lacunas na main. Execuções do worktree de correções não certificam esta base; funções ou regras isoladas não certificam o percurso completo.
+
+## Remuneração por função — 01/12/2026
+
+O [histórico de remuneração](function-remuneration.md) congela valores e regras por vigência, exige permissão salarial e registra os dependentes da base na mesma transação. O PATCH de metadados não altera salário; o detalhe da função oferece Registrar reajuste. Os valores são referências do catálogo, sem migração automática do salário contratual individual.

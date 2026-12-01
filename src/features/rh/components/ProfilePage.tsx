@@ -11,6 +11,7 @@ import { SectionEditModal } from './SectionEditModal';
 import { ImageVoiceConsentCard } from './ImageVoiceConsentCard';
 import { EmployeeProbationCard } from './EmployeeProbationCard';
 import { ProfileChangeRequestsCard } from './ProfileChangeRequestsCard';
+import { EmployeeSalaryHistory } from '@/features/hr/compensation/salary-history-view';
 import { canEditField } from '@/types/rh';
 import type { FieldMapEntry, EmployeeFieldValue, FieldVisibilityContext, RhRole } from '@/types/rh';
 
@@ -264,9 +265,7 @@ export function ProfilePage({ bizneoEmployeeId }: Props) {
 
         {/* Tab: Remunerações */}
         {tab === 'remuneracoes' && (
-          <div className="flex items-center justify-center py-20 text-gray-400">
-            <p className="text-sm">Histórico salarial — em breve.</p>
-          </div>
+          <EmployeeSalaryHistory key={`${cache.auth_uid}:${employee.bizneo_employee_id}`} employeeId={employee.bizneo_employee_id} />
         )}
       </div>
 

@@ -69,6 +69,7 @@ const env = {
   GOOGLE_CLOUD_PROJECT: TEST_PROJECT_ID,
   GCLOUD_PROJECT: TEST_PROJECT_ID,
   NEXT_DIST_DIR: ".next-e2e",
+  ...(process.argv.includes('--salary-history') ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '18087', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '19087' } : {}),
 };
 
 const child = spawn(
@@ -78,10 +79,12 @@ const child = spawn(
     "--project",
     TEST_PROJECT_ID,
     "--config",
-    "firebase.e2e.json",
+    process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
     "--only",
     "auth,firestore",
-    process.argv.includes('--asset-maintenance')
+    process.argv.includes('--salary-history')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/function-salary-history.spec.ts'
+      : process.argv.includes('--asset-maintenance')
       ? 'npm run test:e2e:playwright -- tests/e2e/assets/maintenance.spec.ts'
       : process.argv.includes('--time-closure-record')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/time-closure-record.spec.ts'

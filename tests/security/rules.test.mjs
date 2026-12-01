@@ -37,6 +37,24 @@ const rules = {
   storage: await readFile(new URL("storage.rules", root), "utf8"),
 };
 
+test("histórico de remuneração só pode ser consultado ou criado pelo servidor", async () => {
+  const env = await initializeTestEnvironment({ projectId: "demo-security-salary-history", firestore: { rules: rules.rh } });
+  try {
+    await env.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), "jobFunctionSalaryHistory/private"), { functionId: "attendant", actorUserId: "owner", after: { amount: 1894.54 } });
+      await setDoc(doc(context.firestore(), "rh_access_cache/owner"), { rh_role: "admin", profile_compliance_status: "complete", profile_compliance_policy_version: 1 });
+    });
+    for (const context of [env.unauthenticatedContext(), env.authenticatedContext("owner", { isDefaultAdmin: true })]) {
+      const reference = doc(context.firestore(), "jobFunctionSalaryHistory/private");
+      await assertFails(getDoc(reference));
+      await assertFails(getDocs(collection(context.firestore(), "jobFunctionSalaryHistory")));
+      await assertFails(setDoc(reference, { forged: true }));
+      await assertFails(updateDoc(reference, { "after.amount": 1 }));
+      await assertFails(deleteDoc(reference));
+    }
+  } finally { await env.cleanup(); }
+});
+
 test("ARP do REP-P no banco dedicado não é acessível a nenhum cliente, nem administrador", async () => {
   const env = await initializeTestEnvironment({ projectId: "demo-security-rep-p-arp", firestore: { rules: rules.rep } });
   const collections = ["repP_establishments", "repP_employees", "repP_events", "repP_attempts", "repP_receipts", "repP_offlinePermits", "repP_exportAudit",
