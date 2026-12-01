@@ -159,8 +159,35 @@ test('resposta com erro depois do commit não solta a trava', async () => {
     const value = Reflect.get(target, property, target);
     return typeof value === 'function' ? value.bind(target) : value;
   } });
-  const entry = await closeOrganizationCompetence(admin, { competence, organizationKey: `org:${ids.orgB}`, expectedVersion: 0 }, { ...deps, hrDb, repDb: hrDbAdmin.collection('x').firestore });
+  const entry = await closeOrganizationCompetence(admin, { competence, organizationKey: `org:${ids.orgB}`, expectedVersion: 0 }, { ...deps, hrDb });
   assert.equal(entry.status, 'closed');
+  await assert.rejects(punch(ids.mover, '20'), { code: 'REP_P_COMPETENCE_CLOSED' });
+});
+
+test('reaberta, a versão da pessoa continua a da organização que congelou o dia', async () => {
+  const { ids, state, close, reopen } = await scenario('org-version');
+  await close(ids.orgB, 0);
+  await reopen(ids.orgB, 1);
+  assert.deepEqual(await state(ids.stayer, '20'), { closed: false, version: 1 });
+});
+
+test('trava solta por outra tentativa no meio do fechamento é selada pelo que o RH gravou', async () => {
+  const { ids, deps, admin, punch } = await scenario('org-stolen');
+  const { FieldPath } = await import('firebase-admin/firestore');
+  const fence = repPCompetenceFenceRef(hrDbAdmin, ids.workspaceId, competence);
+  const key = `org:${ids.orgB}`;
+  // Depois do commit no RH, e antes do selo, a trava aparece aberta, como se outra tentativa a tivesse soltado.
+  const hrDb = new Proxy(hrDbAdmin, { get: (target, property) => {
+    if (property === 'runTransaction') return async (work) => {
+      const value = await target.runTransaction(work);
+      await fence.update(new FieldPath('organizations', key), { status: 'open', token: null, version: null, updatedAt: '2026-10-17T12:00:00.000Z' });
+      return value;
+    };
+    const member = Reflect.get(target, property, target);
+    return typeof member === 'function' ? member.bind(target) : member;
+  } });
+  await closeOrganizationCompetence(admin, { competence, organizationKey: key, expectedVersion: 0 }, { ...deps, hrDb });
+  assert.equal((await fence.get()).get('organizations')[key].status, 'closed');
   await assert.rejects(punch(ids.mover, '20'), { code: 'REP_P_COMPETENCE_CLOSED' });
 });
 

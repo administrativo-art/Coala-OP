@@ -171,18 +171,6 @@ async function noteFenceDays(deps: ClosureDependencies, workspaceId: string, com
   });
 }
 
-async function sealOrganizationFence(deps: ClosureDependencies, workspaceId: string, competence: string,
-  key: ClosureOrganizationKey, token: string, entry: OrganizationClosureEntry, at: string) {
-  const ref = repPCompetenceFenceRef(deps.repDb, workspaceId, competence);
-  await deps.repDb.runTransaction(async (tx) => {
-    const current = (await tx.get(ref)).get('organizations') as Record<string, FenceEntry> | undefined;
-    if (current?.[key]?.status !== 'closing' || current[key].token !== token) {
-      throw fail('PTRP_CLOSURE_FENCE_CONFLICT', 'A trava fiscal do fechamento mudou durante a operação.');
-    }
-    tx.update(ref, fencePath(key), sealedEntry(entry, at), 'updatedAt', at);
-  });
-}
-
 /** Pessoas e dias que a organização congela, já sem os dias congelados por outra. Cadastro duvidoso para tudo. */
 async function organizationTeam(deps: ClosureDependencies, workspaceId: string, competence: string, key: ClosureOrganizationKey,
   candidates: ClosurePerson[], entries: OrganizationEntries, found: Map<string, ClosureOrganizationResult>) {
@@ -367,8 +355,9 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
     }
     result = { entry: committed };
   }
-  // Como no fechamento geral: se falhar aqui, a trava fica em `closing`, que também bloqueia.
-  await sealOrganizationFence(deps, workspaceId, competence, key, token, result.entry, at);
+  // A trava é selada a partir do que ficou gravado no RH, mesmo que outra tentativa tenha mexido nela no meio do
+  // caminho. Se falhar aqui, ela segue em `closing`, que bloqueia, e a próxima tentativa iguala os dois.
+  await reconcileOrganizationFence(deps, workspaceId, competence, key, at);
   return result.entry;
 }
 
