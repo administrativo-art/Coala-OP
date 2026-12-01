@@ -19,9 +19,13 @@ async function batchRead(db: Firestore, refs: DocumentReference[], fields?: stri
   }
   return result;
 }
-export async function readClosingProgress(context: ServerUserContext, competence: string, injected: Partial<Dependencies> = {}) {
+export async function readClosingProgress(context: ServerUserContext, competence: string, injected: Partial<Dependencies> = {},
+  organizationKey?: string) {
   const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date(), summary: readClosingSummary, ...injected };
-  const summary = await deps.summary(context, competence, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now });
+  const summary = await deps.summary(context, competence, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now }, organizationKey);
+  // Por organização cada pessoa tem a própria versão: a que completou o mês dela.
+  const versions = new Map(summary.people.map((person) => [person.uid, person.closureVersion ?? summary.closure?.version ?? 0]));
+  const sharedVersion = summary.people.every((person) => person.closureVersion === undefined && !person.awaitingOrganization);
   const finance = context.permissions.financial;
   let canReview = true;
   try { assertPayslipReconciliationManager(context); }
@@ -33,9 +37,13 @@ export async function readClosingProgress(context: ServerUserContext, competence
   if (summary.people.length > 450) throw new AppError({ code: 'PTRP_PROGRESS_LIMIT', kind: 'CONFLICT', safeMessage: 'O acompanhamento admite até 450 pessoas por competência.' });
   const uids = summary.people.map((person) => person.uid);
   // Há entrega ao contador nesta versão? Consulta única do mês; acima do limite, a informação é omitida em vez de errada.
-  const delivered = await deps.hrDb.collection('providerClosureReleases').where('workspaceId', '==', context.workspace_id)
-    .where('competence', '==', competence).where('closureVersion', '==', summary.closure?.version ?? 0).select('employeeUid').limit(RELEASE_LIMIT + 1).get();
-  const releasedUids = delivered.size > RELEASE_LIMIT ? null : new Set(delivered.docs.map((doc) => String(doc.get('employeeUid'))));
+  const monthReleases = deps.hrDb.collection('providerClosureReleases').where('workspaceId', '==', context.workspace_id)
+    .where('competence', '==', competence);
+  const delivered = await (sharedVersion ? monthReleases.where('closureVersion', '==', summary.closure?.version ?? 0) : monthReleases)
+    .select('employeeUid', 'closureVersion').limit(RELEASE_LIMIT + 1).get();
+  const releasedUids = delivered.size > RELEASE_LIMIT ? null : new Set(delivered.docs
+    .filter((doc) => sharedVersion || doc.get('closureVersion') === versions.get(String(doc.get('employeeUid'))))
+    .map((doc) => String(doc.get('employeeUid'))));
   const [users, states] = await Promise.all([
     batchRead(deps.mainDb, uids.map((uid) => deps.mainDb.collection('users').doc(uid)), ['hrEmployeeId', 'email', 'username']),
     batchRead(deps.hrDb, uids.map((uid) => deps.hrDb.collection('ptrp_payslipReconciliationState').doc(sha256([context.workspace_id, competence, uid])))),
@@ -73,10 +81,10 @@ export async function readClosingProgress(context: ServerUserContext, competence
     let review: 'missing' | 'match' | 'divergent' | 'stale' = revision ? revision.get('comparison.status') === 'match' ? 'match' : 'divergent' : 'missing';
     const ambiguous = active[1] && active[1].get('version') === latest?.get('version') && date(active[1].get('createdAt') ?? active[1].get('uploadedAt')) === date(latest?.get('createdAt') ?? latest?.get('uploadedAt'));
     if (!linked || allDocs.length > 20 || ambiguous || revision && (revision.get('workspaceId') !== context.workspace_id || revision.get('employeeUid') !== person.uid
-      || revision.get('competence') !== competence || revision.get('employeeId') !== employeeId || revision.get('closureVersion') !== summary.closure?.version
+      || revision.get('competence') !== competence || revision.get('employeeId') !== employeeId || revision.get('closureVersion') !== versions.get(person.uid)
       || revision.get('documentId') !== latest?.id || revision.get('documentHash') !== latest?.get('contentHash') || revision.get('documentVersion') !== latest?.get('version')
       || !release?.exists || release.get('workspaceId') !== context.workspace_id || release.get('employeeUid') !== person.uid || release.get('competence') !== competence
-      || release.get('closureVersion') !== summary.closure?.version || release.get('contentHash') !== revision.get('releaseContentHash')
+      || release.get('closureVersion') !== versions.get(person.uid) || release.get('contentHash') !== revision.get('releaseContentHash')
       || pointer?.get('workspaceId') !== context.workspace_id || pointer.get('employeeUid') !== person.uid || pointer.get('releaseId') !== release.id)) review = 'stale';
     return { ...person, ...(releasedUids ? { released: releasedUids.has(person.uid) } : {}), phase: closingPhase({ packageStatus: person.packageStatus, overdue: person.overdue, identity: Boolean(linked), document: Boolean(linked && latest?.get('storagePath')), contact: typeof user.get('email') === 'string' && Boolean(user.get('email').trim()) && typeof user.get('username') === 'string' && Boolean(user.get('username').trim()), review }) };
   }) };

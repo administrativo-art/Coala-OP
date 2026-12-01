@@ -21,7 +21,7 @@ const ALLOWED: Record<string, number> = {
   'features/dp/time-adjustments/service.server.ts': 2,
   // Consomem a versão fechada.
   'features/dp/time-adjustments/aej.server.ts': 3,
-  'features/dp/time-adjustments/closing-package.server.ts': 10,
+  'features/dp/time-adjustments/closing-package.server.ts': 9,
   'features/dp/time-adjustments/mirror.server.ts': 5,
   'features/dp/time-adjustments/payroll-finance.server.ts': 2,
   'features/dp/time-adjustments/payslip-reconciliation.server.ts': 5,
@@ -50,5 +50,15 @@ test('nenhum leitor novo consulta o documento do fechamento fora da lista confer
   assert.deepEqual(Object.keys(found).sort(), Object.keys(ALLOWED).sort());
   for (const [file, expected] of Object.entries(ALLOWED)) {
     if (expected >= 0) assert.equal(found[file], expected, file);
+  }
+});
+
+/** Quem consome a versão fechada pergunta pelo fechamento da pessoa ou da organização, não pelo topo do documento. */
+test('todo consumidor da versão fechada usa as visões por pessoa e organização', () => {
+  for (const file of ['features/dp/time-adjustments/aej.server.ts', 'features/dp/time-adjustments/closing-package.server.ts',
+    'features/dp/time-adjustments/mirror.server.ts', 'features/dp/time-adjustments/payroll-finance.server.ts',
+    'features/dp/time-adjustments/payslip-reconciliation.server.ts', 'features/dp/time-bank/service.server.ts',
+    'features/service-portal/closure-server.ts']) {
+    assert.match(readFileSync(join(process.cwd(), 'src', file), 'utf8'), /from '[^']*closure-view'/, file);
   }
 });

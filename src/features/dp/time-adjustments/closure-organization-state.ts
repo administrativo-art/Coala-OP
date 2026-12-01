@@ -62,8 +62,11 @@ export function personDaysLock(document: ClosureLockDocument, uid: string, dates
   const locks = dates.map((date) => organizationLockOn(entries, uid, date, organizationOn(date)))
     .filter((entry): entry is OrganizationLockEntry => entry !== null);
   if (locks.length) return { closed: true, version: Math.max(...locks.map((entry) => Number(entry.version ?? 0))) };
-  // Depois de reabrir, vale a última versão da organização da pessoa, como no fechamento geral reaberto.
-  const own = dates.map((date) => organizationOn(date)).map((key) => key ? entries![key]?.version : undefined)
-    .filter((version): version is number => typeof version === 'number');
+  // Depois de reabrir, vale a última versão que congelou os dias, como no fechamento geral reaberto. As máscaras
+  // ficam guardadas, e por isso não dependem de ler o cadastro; sem máscara, vale a organização da pessoa.
+  const versions = (values: Array<number | null | undefined>) => values.filter((version): version is number => typeof version === 'number');
+  const frozen = versions(Object.values(entries!).filter((entry) => dates.some((date) =>
+    maskCovers(entry?.frozenDays?.[uid], date) || maskCovers(entry?.lockedDays?.[uid], date))).map((entry) => entry!.version));
+  const own = frozen.length ? frozen : versions(dates.map((date) => organizationOn(date)).map((key) => key ? entries![key]?.version : undefined));
   return { closed: false, version: own.length ? Math.max(...own) : document.version };
 }
