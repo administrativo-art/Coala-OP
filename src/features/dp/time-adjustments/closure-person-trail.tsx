@@ -42,7 +42,8 @@ function destinationOf(line: BankStatementLine["line"]): { label: string; varian
  * Trilha de fechamento de uma pessoa: cada etapa só abre quando a anterior termina, e a tela abre na primeira etapa
  * ainda não concluída. A situação das etapas vem da consulta do ponto e do extrato do banco de horas do mês.
  */
-export function ClosurePersonTrail({ firebaseUser, competence, person, closed, payrollStatus, onBankUpdated, canManage, alerts, onDecided, requests, closing }: {
+export function ClosurePersonTrail({ firebaseUser, competence, person, closed, payrollStatus, onBankUpdated, canManage, alerts, onDecided, requests, closing, ownDays }: {
+  ownDays?: ReadonlySet<string>;
   firebaseUser: FirebaseUser | null;
   competence: string;
   person: ClosurePerson;
@@ -83,7 +84,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
       status: closed ? payrollStatus?.reason ?? "Consultando apuração" : !sanitized ? "Depois do saneamento" : bankDone ? "Destinos definidos (prévia)" : bank ? `${toDecide} a decidir` : "Lendo extrato…" },
     { title: "Resumo do colaborador", state: closed && bankDone ? "done" : bankDone ? "current" : "locked",
       status: closed && bankDone ? "Apuração conferida" : bankDone ? "Conferir e fechar" : "Depois do banco" },
-    { title: "Fechamento da folha", state: closed ? "done" : "locked", status: closed ? "Competência fechada (todas as pessoas)" : "Hoje fecha a competência de todos" },
+    { title: "Fechamento da folha", state: closed ? "done" : "locked", status: ownDays ? closed ? "Mês da pessoa fechado" : "Fecha com as organizações da pessoa"
+      : closed ? "Competência fechada (todas as pessoas)" : "Hoje fecha a competência de todos" },
   ];
   const current = Math.max(0, steps.findIndex((step) => step.state === "current"));
   const automatic = closed && bankDone ? steps.length - 1 : current;
@@ -124,7 +126,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
       {/* As duas primeiras etapas ficam montadas para alimentar a situação da trilha; só a ativa aparece. */}
       <section className={cn("space-y-4", active !== 0 && "hidden")}>
         <ClosurePersonRecord firebaseUser={firebaseUser} competence={competence} person={person} alerts={alerts} onSummary={onSummary} onDecided={onDecided}
-          overtime={overtime} dataKey={dataKey} onDataChanged={dataChanged} />
+          overtime={overtime} dataKey={dataKey} onDataChanged={dataChanged} ownDays={ownDays} />
         <div className="space-y-1">
           <h4 className="text-sm font-black text-ds-ink">Solicitações do mês</h4>
           <p className="text-xs text-ds-ink-muted">Pedidos a tratar e já finalizados; revise também os finalizados.</p>

@@ -381,7 +381,15 @@ export async function readCompetenceClosure(context: ServerUserContext, competen
   const snapshot = await ref.get();
   const stored = snapshot.data();
   if (stored) delete stored.bankCalculationErrors;
-  const closure = stored ? stored as ClosureRecord : null;
+  // Competência por organização: o documento guarda dias, unidades e pessoas de todas elas. Quem consulta recebe só o
+  // registro comum e a situação de cada uma; a equipe por organização sai da leitura própria, que confere o acesso.
+  const organizations = stored?.status !== 'closed' ? stored?.organizations as Record<string, { status: 'closed' | 'open' }> | undefined : undefined;
+  const closure = !stored ? null : !organizations ? stored as ClosureRecord : {
+    workspaceId: stored.workspaceId, competence: stored.competence, status: 'open', version: Number(stored.version ?? 0),
+    closedAt: null, closedBy: null, clockSource: null, manifestHash: null, peopleCount: 0, counts: { adjustments: 0, absences: 0, shiftSwaps: 0 },
+    changes: null, reopenings: (stored.reopenings ?? []) as ClosureReopening[], updatedAt: String(stored.updatedAt ?? ''),
+  } satisfies ClosureRecord;
+  const organizationStatuses = Object.fromEntries(Object.entries(organizations ?? {}).map(([key, entry]) => [key, entry.status]));
   const { people, truncated } = closure?.status === 'closed'
     ? { people: (await ref.collection('versions').doc(String(closure.version)).collection('people').limit(PEOPLE_LIMIT + 1).get()).docs
       .map((doc) => normalizeClosurePerson(doc.data() as ClosurePerson)), truncated: false }
@@ -393,7 +401,9 @@ export async function readCompetenceClosure(context: ServerUserContext, competen
       const people = closureTeam(declaration.people, swaps.items, roster, competence);
       return { people, truncated: declaration.truncated || swaps.truncated || people.length > PEOPLE_LIMIT };
     });
-  return { competence, closure, people, pending: pendingOf(people), counts: counts(people), truncated, can: permissions(context) };
+  return { competence, closure, people, pending: pendingOf(people), counts: counts(people), truncated, can: permissions(context),
+    // Ligada, ou competência que já é por organização (volta atrás): a tela separa por organização.
+    organizationEnabled: organizationClosureEnabled() || Boolean(organizations), organizationStatuses };
 }
 
 /**

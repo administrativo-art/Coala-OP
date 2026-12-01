@@ -13,7 +13,7 @@ const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
 const { defaultAdminPermissions, defaultGuestPermissions } = await import('../../src/types/index.ts');
 const { personClosureLock, readPersonClosure } = await import('../../src/features/dp/time-adjustments/closure-lock.server.ts');
 const { assertRepPCompetenceAcceptsMarking, holdRepPCompetenceForSchedulePublication, readRepPMarkingOrganization, repPCompetenceFenceRef } = await import('../../src/features/dp/rep-p/competence-fence.server.ts');
-const { closeCompetence } = await import('../../src/features/dp/time-adjustments/closure.server.ts');
+const { closeCompetence, readCompetenceClosure } = await import('../../src/features/dp/time-adjustments/closure.server.ts');
 const { closeOrganizationCompetence, reopenOrganizationCompetence } = await import('../../src/features/dp/time-adjustments/organization-closure.server.ts');
 const { generateBankClosedCompetence, generateBankMonth, readBankStatement, readPayrollReadiness } = await import('../../src/features/dp/time-bank/service.server.ts');
 const { generateMirror, readMirrorStatus } = await import('../../src/features/dp/time-adjustments/mirror.server.ts');
@@ -309,10 +309,12 @@ test('reabrir cancela só os envios sem assinatura de quem perdeu o resultado, e
   const put = async (version, uid, status, label) => {
     const id = `${ids.workspaceId}-${label}`;
     await pack(version, uid).set({ uid, competence, closureVersion: version, status, signatureRequestId: id, providerDocumentId: `doc-${label}`, createdAt: '2026-10-17T12:00:00.000Z', sentAt: '2026-10-17T12:00:00.000Z' });
-    await request(id).set({ status, workspaceId: ids.workspaceId });
+    await request(id).set({ status, workspaceId: ids.workspaceId, purpose: 'time_closing_package', employeeUid: uid, competence, closureVersion: version });
   };
   await put(2, ids.mover, 'sent', 'mover');
   await put(1, ids.stayer, 'signed', 'stayer');
+  // Uma tentativa anterior sem ato nenhum e outra recusada.
+  await pack(2, ids.mover).update({ attempts: [{ providerDocumentId: 'doc-old', endedStatus: 'sent' }, { providerDocumentId: 'doc-refused', endedStatus: 'refused' }] });
   const deleted = [];
   let fail = true;
   const deleteDocument = async (id) => { if (fail) throw new Error('provedor fora do ar'); deleted.push(id); };
@@ -325,7 +327,7 @@ test('reabrir cancela só os envios sem assinatura de quem perdeu o resultado, e
   fail = false;
   await checkOverdueClosingPackages(ids.workspaceId, { hrDb: hrDbAdmin, mainDb: dbAdmin, deleteDocument, hasProviderAct, now: () => new Date('2026-10-17T13:00:00.000Z'),
     notices: { open: async () => {}, resolve: async () => {} } });
-  assert.deepEqual(deleted, ['doc-mover']);
+  assert.deepEqual(deleted, ['doc-old', 'doc-mover']);
   assert.equal((await pack(2, ids.mover).get()).get('status'), 'cancelled');
   assert.equal((await request(`${ids.workspaceId}-mover`).get()).get('status'), 'cancelled');
   assert.equal((await pack(1, ids.stayer).get()).get('status'), 'signed');
@@ -347,8 +349,8 @@ test('documento com assinatura ou recusa nunca é excluído, mesmo com o retorno
     const { cancelRequestedPackage } = await import('../../src/features/dp/time-adjustments/closing-package-cancel.server.ts');
     const id = `${ids.workspaceId}-${item.label}`;
     const pack = documentRef.collection('versions').doc('2').collection('packages').doc(`${ids.mover}-${index}`);
-    await pack.set({ status: 'sent', signatureRequestId: id, providerDocumentId: `doc-${item.label}`, cancelRequestedAt: '2026-10-17T12:00:00.000Z' });
-    await hrDbAdmin.collection('hrSignatureRequests').doc(id).set({ status: item.request });
+    await pack.set({ status: 'sent', uid: ids.mover, competence, closureVersion: 2, signatureRequestId: id, providerDocumentId: `doc-${item.label}`, cancelRequestedAt: '2026-10-17T12:00:00.000Z' });
+    await hrDbAdmin.collection('hrSignatureRequests').doc(id).set({ status: item.request, purpose: 'time_closing_package', employeeUid: ids.mover, competence, closureVersion: 2 });
     const outcome = await cancelRequestedPackage(pack, { hrDb: hrDbAdmin, now: () => new Date('2026-10-17T13:00:00.000Z'),
       deleteDocument: async () => assert.fail('não pode excluir'),
       hasProviderAct: async () => { if (item.providerActed === null) throw new Error('fora do ar'); return item.providerActed; } });
@@ -357,6 +359,43 @@ test('documento com assinatura ou recusa nunca é excluído, mesmo com o retorno
     assert.equal(outcome, item.providerActed === null ? 'failed' : 'skipped');
     assert.equal(Boolean(stored.cancelRequestedAt), item.providerActed === null);
   }
+});
+
+test('solicitação de outra pessoa não autoriza excluir documento', async () => {
+  const { ids, documentRef } = await scenario('org-foreign');
+  const { cancelRequestedPackage } = await import('../../src/features/dp/time-adjustments/closing-package-cancel.server.ts');
+  const id = `${ids.workspaceId}-foreign`;
+  const pack = documentRef.collection('versions').doc('2').collection('packages').doc(ids.mover);
+  await pack.set({ status: 'sent', uid: ids.mover, competence, closureVersion: 2, signatureRequestId: id, providerDocumentId: 'doc-x', cancelRequestedAt: '2026-10-17T12:00:00.000Z' });
+  await hrDbAdmin.collection('hrSignatureRequests').doc(id).set({ status: 'sent', purpose: 'time_closing_package', employeeUid: ids.stayer, competence, closureVersion: 2 });
+  assert.equal(await cancelRequestedPackage(pack, { hrDb: hrDbAdmin, now: () => new Date('2026-10-17T13:00:00.000Z'),
+    deleteDocument: async () => assert.fail('não pode excluir'), hasProviderAct: async () => false }), 'failed');
+  assert.equal((await pack.get()).get('status'), 'sent');
+});
+
+test('volta atrás: com a chave desligada, a competência por organização ainda reabre e fecha; as outras, não', async () => {
+  const used = await scenario('org-rollback');
+  const fresh = await scenario('org-rollback-new');
+  await used.close(used.ids.orgB, 0);
+  process.env.DP_TIME_ORGANIZATION_CLOSURE_ENABLED = 'false';
+  try {
+    await used.reopen(used.ids.orgB, 1);
+    assert.equal((await used.close(used.ids.orgB, 1)).version, 2);
+    assert.equal((await readOrganizationOverview(used.admin, competence, used.deps)).mode, 'organization');
+    await assert.rejects(fresh.close(fresh.ids.orgB, 0), { code: 'PTRP_CLOSURE_ORGANIZATION_PENDING' });
+    await assert.rejects(readOrganizationOverview(fresh.admin, competence, fresh.deps), { code: 'PTRP_CLOSURE_ORGANIZATION_PENDING' });
+  } finally { process.env.DP_TIME_ORGANIZATION_CLOSURE_ENABLED = 'true'; }
+});
+
+test('a consulta comum do mês não expõe os dados internos das organizações', async () => {
+  const { ids, deps, admin, close } = await scenario('org-projection');
+  await close(ids.orgB, 0);
+  const view = await readCompetenceClosure(admin, competence, deps);
+  assert.equal(view.organizationEnabled, true);
+  assert.deepEqual(view.organizationStatuses, { [`org:${ids.orgB}`]: 'closed' });
+  const text = JSON.stringify(view.closure);
+  for (const internal of ['frozenDays', 'lockedDays', 'completions', 'unitIds', 'organizations']) assert.equal(text.includes(internal), false, internal);
+  assert.equal(view.closure.status, 'open');
 });
 
 test('os dois modos não se misturam e fechar exige todas as unidades da organização', async () => {

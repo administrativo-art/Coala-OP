@@ -318,7 +318,7 @@ export async function sendClosingPackage(context: ServerUserContext, input: Extr
     }
     // Criado na Autentique: daqui em diante nada marca "failed", para um novo envio não duplicar o documento.
     const sentAt = deps.now().toISOString();
-    return await deps.hrDb.runTransaction(async (tx) => {
+    const saved = await deps.hrDb.runTransaction(async (tx) => {
       const requestRef = deps.hrDb.collection(SIGNATURE_REQUESTS).doc(signatureRequestId);
       const [latest, request] = await Promise.all([tx.get(target), tx.get(requestRef)]);
       const fresh = latest.data() as ClosingPackageRecord | undefined;
@@ -335,6 +335,12 @@ export async function sendClosingPackage(context: ServerUserContext, input: Extr
       const attempts = [...fresh.attempts!]; attempts[index] = { ...attempts[index], providerDocumentId: created.document.id, sentAt };
       tx.update(target, { attempts }); return { ...fresh, attempts };
     });
+    // A organização foi reaberta enquanto o documento era criado: ele já nasce a cancelar.
+    if (saved.cancelRequestedAt) {
+      await cancelRequestedPackage(target, { hrDb: deps.hrDb, now: deps.now, deleteDocument: deps.deleteDocument, hasProviderAct: deps.hasProviderAct })
+        .catch(() => undefined);
+    }
+    return saved;
   } finally { await gate.release(context, gateQuery, reservation.lease); }
 }
 
@@ -579,8 +585,16 @@ export async function checkOverdueClosingPackages(workspaceId: string, injected:
     // Cancelamento pedido por reabertura e ainda não confirmado: tenta de novo, e não conta como atraso de assinatura.
     if (doc.get('cancelRequestedAt')) {
       // Falha de um cancelamento não derruba a rodada nem os avisos dos demais.
-      await cancelRequestedPackage(doc.ref, { hrDb: deps.hrDb, now: deps.now, deleteDocument: deps.deleteDocument, hasProviderAct: deps.hasProviderAct })
-        .catch(() => undefined);
+      const outcome = await cancelRequestedPackage(doc.ref, { hrDb: deps.hrDb, now: deps.now, deleteDocument: deps.deleteDocument, hasProviderAct: deps.hasProviderAct })
+        .catch(() => 'failed' as const);
+      // Parado há mais de uma hora, entra no aviso do fechamento daquela versão.
+      if (outcome === 'failed' && now.getTime() - Date.parse(String(doc.get('cancelRequestedAt'))) > 60 * 60_000) {
+        const stale = doc.data() as ClosingPackageRecord;
+        const key = closureNoticeKey(workspaceId, stale.competence, stale.closureVersion);
+        const entry = overdueByClosure.get(key) ?? { competence: stale.competence, version: stale.closureVersion, count: 0 };
+        entry.count += 1;
+        overdueByClosure.set(key, entry);
+      }
       continue;
     }
     const record = await withRefusal(deps, doc.data() as ClosingPackageRecord);

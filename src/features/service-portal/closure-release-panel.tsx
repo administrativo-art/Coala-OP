@@ -7,7 +7,7 @@ import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 import type { ClosureReleasePreview } from "./closure-types";
 import { ProviderClosureContentView } from "./closure-content";
 
-type Candidates = { competence: string; closureVersion: number; people: { uid: string; name: string; releaseId: string | null; hasOtherEmployer?: boolean }[] };
+type Candidates = { competence: string; closureVersion: number; people: { uid: string; name: string; releaseId: string | null; hasOtherEmployer?: boolean; closureVersion?: number }[] };
 export function ClosureReleasePanel({ grantId, firebaseUser, fixedEmployeeUid, onReleased }: {
   grantId: string; firebaseUser: User | null;
   /** Dentro do fechamento a pessoa já está escolhida: a lista só confirma se este acesso vale para o vínculo dela. */
@@ -61,7 +61,10 @@ export function ClosureReleasePanel({ grantId, firebaseUser, fixedEmployeeUid, o
       {error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}
       {message ? <p role="status" className="text-sm">{message}</p> : null}
       {candidates ? <>
-        <p className="text-sm">Competência fechada · versão {candidates.closureVersion}</p>
+        {/* Por organização cada pessoa tem a própria versão. */}
+        <p className="text-sm">{candidates.people.some((person) => person.closureVersion !== undefined)
+          ? (() => { const own = candidates.people.find((person) => person.uid === (fixedEmployeeUid ?? employeeUid))?.closureVersion; return own ? `Mês fechado · versão ${own}` : "Fechamento por organização"; })()
+          : `Competência fechada · versão ${candidates.closureVersion}`}</p>
         {fixedEmployeeUid ? (() => {
           const person = candidates.people.find((item) => item.uid === fixedEmployeeUid);
           return <p className="text-sm">{!person ? "Este acesso não vale para esta pessoa no mês. Confira o vínculo dela e a empresa do acesso."

@@ -22,7 +22,7 @@ env:
       - RUNTIME
   # Fechamento por organização: ligado, competência nova só fecha por organização.
   - variable: DP_TIME_ORGANIZATION_CLOSURE_ENABLED
-    value: "false"
+    value: "true"
     availability:
       - RUNTIME
   - variable: DP_TIME_NIGHT_SHIFT_ENABLED

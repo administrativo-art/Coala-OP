@@ -293,3 +293,97 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.screenshot({ path: testInfo.outputPath('mes-fechado-por-etapa.png'), fullPage: true });
   expect(alertCalls).not.toContain(closedMonth);
 });
+
+test('Fechamento por organização: escolher a organização, dias de quem mudou, fechar e reabrir só ela', async ({ page }, testInfo) => {
+  test.setTimeout(420_000);
+  const month = monthsAgo(2);
+  const date = (day: number) => `${month}-${String(day).padStart(2, '0')}`;
+  const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  const days = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => date(from + index));
+  const people = [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', adjustments: [], absences: [], shiftSwaps: [] }];
+  const counts = { adjustments: 0, absences: 0, shiftSwaps: 0 };
+  const sent: Array<{ method: string; body: Record<string, unknown> }> = [];
+  let firstClosed = false;
+  const organization = (key: string, own: string[], closed: boolean, awaiting: boolean) => ({ key, status: closed ? 'closed' : 'open', version: closed ? 1 : null,
+    closedAt: closed ? `${month}-28T12:00:00.000Z` : null, finalizedAt: null, pending: counts,
+    people: [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', days: own, pending: 0, awaiting }] });
+
+  await page.goto('/login', { waitUntil: 'domcontentloaded' });
+  await page.getByLabel('E-mail').fill(E2E_USER.email);
+  await page.getByLabel('Senha').fill(E2E_USER.password);
+  await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+  await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
+
+  // Respostas simuladas do servidor: travas, recortes e permissões são cobertos nos testes de integração.
+  await page.route('**/api/dp/time-recording/**', (route) => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.pathname.endsWith('/closures')) {
+      if (method === 'POST' && route.request().postDataJSON()?.action === 'closeOrganization') {
+        sent.push({ method, body: route.request().postDataJSON() });
+        firstClosed = true;
+        return json({ organization: { status: 'closed', version: 1 }, timeBank: { total: 0, generated: 0, failures: [] } });
+      }
+      if (url.searchParams.get('organizations')) return json({ competence: month, mode: 'organization', organizationVersion: firstClosed ? 1 : 0, hiddenOrganizations: 0, inconsistent: [],
+        can: { close: true, reopen: true }, organizations: [organization('org:norte-e2e', days(1, 15), firstClosed, true), organization('unit:sul-e2e', days(16, lastDay), false, !firstClosed)] });
+      if (url.searchParams.get('alerts')) return json({ expectedVersion: 0, pendingOutsideScope: 0, alerts: [] });
+      if (url.searchParams.get('payroll')) return json({ competence: month, version: 1, ready: false, total: 0, readyCount: 0, people: [] });
+      if (url.searchParams.get('marksOf')) return json({ competence: month, closed: false, revision: 0, canMark: false, canAbonar: false, monthChecked: null, warnings: {}, abonos: {} });
+      if (url.searchParams.get('overtimeOf')) return json({ enabled: false, competence: month, closed: false, closureVersion: 0, canDecide: false, revision: 0, days: [] });
+      return json({ competence: month, closure: null, people, pending: counts, counts, truncated: false, can: { close: true, reopen: true }, organizationEnabled: true, organizationStatuses: {} });
+    }
+    if (/\/closures\/\d{4}-\d{2}$/.test(url.pathname) && method === 'PATCH') {
+      sent.push({ method, body: route.request().postDataJSON() });
+      firstClosed = false;
+      return json({ organization: { status: 'open', version: 1 }, cancellations: { requested: 2, cancelled: 1, failed: 1 } });
+    }
+    if (url.pathname.includes('/employees/')) return json({ employee: { uid: 'org-bia-e2e', name: 'Bia Organização E2E' },
+      schedule: { month, shifts: [], truncated: false }, history: { truncated: false, markings: [] }, absences: [], adjustments: [], treatments: [], unitNames: {} });
+    if (url.pathname.endsWith('/closing-progress')) return json({ closure: { status: 'closed', version: 1 }, counts: { total: 1, closed: 0, pending: 1, overdue: 0 }, overdue: [], finalization: null,
+      people: [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', status: 'pending', packageStatus: 'not_sent', awaitingOrganization: true, sentAt: null, closedAt: null, overdue: false }] });
+    if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: null, closures: {}, previewCompetences: [] });
+    if (url.pathname.endsWith('/day-corrections')) return json({ items: [] });
+    if (url.pathname.endsWith('/options')) return json({ workDate: date(1), eligible: false, markingEnabled: false, executionUnits: [],
+      officialClock: { available: true, instant: `${date(1)}T12:00:00.000Z`, timeZone: 'America/Belem' } });
+    return route.fallback();
+  });
+
+  await page.goto('/dashboard/dp/fechamento', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: 'Fechamento do ponto' })).toBeVisible({ timeout: 180_000 });
+  if (month.slice(0, 4) !== String(new Date().getUTCFullYear())) await page.getByRole('button', { name: /encerrado/ }).click();
+  await page.getByRole('button', { name: cardName(month) }).click();
+
+  // Abre numa pessoa da primeira organização; os dias da outra ficam avisados.
+  await expect(page.getByRole('heading', { name: 'Bia Organização E2E', exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/Nesta organização: 01\/\d{2} a 15\/\d{2}\./)).toBeVisible();
+  // Sem nada a tratar, a pessoa abre na etapa seguinte: os dias ficam na primeira.
+  await page.getByRole('button', { name: /Saneamento da folha/ }).click();
+  await expect(page.locator('tr[data-outside-organization]').first()).toBeVisible();
+  // Dia de outra organização não tem ação do DP.
+  await expect(page.locator('tr[data-outside-organization]').getByRole('button')).toHaveCount(0);
+  await expect(page.locator('aside').getByText('Trocar organização')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('organizacao-pessoa.png'), fullPage: true });
+
+  await page.getByRole('button', { name: 'Visão da organização' }).click();
+  await expect(page.getByRole('heading', { name: 'Fechar a organização' })).toBeVisible();
+  // Fechar: a conferência de alertas termina num botão, sem digitar nada.
+  await page.getByRole('button', { name: /^Conferir e fechar Organização sem nome/ }).first().click();
+  await page.getByRole('button', { name: /^Fechar .* · Organização sem nome/ }).click();
+  await expect(page.getByText('Fechada · versão 1').first()).toBeVisible();
+  expect(sent[0]).toMatchObject({ method: 'POST', body: { action: 'closeOrganization', competence: month, organizationKey: 'org:norte-e2e', expectedVersion: 0 } });
+  await expect(page.getByText(/aguarda o fechamento dela\./)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('organizacao-fechada.png'), fullPage: true });
+
+  // A outra organização continua aberta.
+  await page.locator('aside').getByRole('combobox').selectOption({ label: 'Unidade sem nome' });
+  await expect(page.getByText('Aberta', { exact: true }).first()).toBeVisible();
+  await page.locator('aside').getByRole('combobox').selectOption({ label: 'Organização sem nome' });
+
+  await page.getByRole('textbox', { name: 'Motivo da reabertura' }).fill('Correção conferida com a unidade.');
+  await page.getByRole('button', { name: 'Reabrir organização' }).click();
+  await expect(page.getByText(/envios ainda sem assinatura são cancelados/)).toBeVisible();
+  await page.getByRole('button', { name: 'Reabrir organização' }).last().click();
+  await expect(page.getByText(/1 de 2 envio\(s\) sem assinatura cancelado\(s\)/)).toBeVisible();
+  expect(sent[1]).toMatchObject({ method: 'PATCH', body: { action: 'reopen', organizationKey: 'org:norte-e2e', expectedVersion: 1 } });
+});
