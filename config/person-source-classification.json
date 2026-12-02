@@ -152,6 +152,12 @@
       "functionSha256": "25fd21488a05575ac562b3141012670c79355916ed04f25e421ddc3081432ab8"
     },
     {
+      "file": "src/features/dp/time-adjustments/closing-package.server.ts",
+      "function": "storedPackageFiles",
+      "call": "deps.hrDb.collection(CLOSURES)",
+      "functionSha256": "8d245b67197c78fe8e1ee2b2130f7ad37b5add2d0c6d7c867fd13dfab6aa8c1f"
+    },
+    {
       "file": "src/features/dp/time-adjustments/payroll-finance.server.ts",
       "function": "financeClosures",
       "call": "db.collection(FINANCE_CLOSURES)",

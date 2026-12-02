@@ -518,7 +518,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/time-recording/page.tsx`](../../src/app/dashboard/collaborator/time-recording/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/time-recording/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/time-recording/page.tsx), [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx).
 
-Arquivos locais percorridos: 142.
+Arquivos locais percorridos: 183.
 
 Chamadas candidatas encontradas:
 
@@ -533,6 +533,7 @@ Chamadas candidatas encontradas:
 - `/api/dp/time-recording/adjustments` — interface [`src/features/dp/time-adjustments/adjustment-panel.tsx`](../../src/features/dp/time-adjustments/adjustment-panel.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/route.ts`](../../src/app/api/dp/time-recording/adjustments/route.ts)
 - `/api/dp/time-recording/adjustments/` — interface [`src/features/dp/time-adjustments/closure-focus-mode.tsx`](../../src/features/dp/time-adjustments/closure-focus-mode.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/[adjustmentId]/route.ts`](../../src/app/api/dp/time-recording/adjustments/%5BadjustmentId%5D/route.ts)
 - `/api/dp/time-recording/closing-packages` — interface [`src/features/dp/time-adjustments/closing-package-card.tsx`](../../src/features/dp/time-adjustments/closing-package-card.tsx); rota candidata [`src/app/api/dp/time-recording/closing-packages/route.ts`](../../src/app/api/dp/time-recording/closing-packages/route.ts)
+- `/api/dp/time-recording/closing-packages/files` — interface [`src/features/dp/time-adjustments/closing-package-files.tsx`](../../src/features/dp/time-adjustments/closing-package-files.tsx); rota candidata [`src/app/api/dp/time-recording/closing-packages/files/route.ts`](../../src/app/api/dp/time-recording/closing-packages/files/route.ts)
 - `/api/dp/time-recording/closing-progress` — interface [`src/features/dp/time-adjustments/closure-section.tsx`](../../src/features/dp/time-adjustments/closure-section.tsx); rota candidata [`src/app/api/dp/time-recording/closing-progress/route.ts`](../../src/app/api/dp/time-recording/closing-progress/route.ts)
 - `/api/dp/time-recording/closures` — interface [`src/features/dp/time-adjustments/bank-review-step.tsx`](../../src/features/dp/time-adjustments/bank-review-step.tsx); rota candidata [`src/app/api/dp/time-recording/closures/route.ts`](../../src/app/api/dp/time-recording/closures/route.ts)
 - `/api/dp/time-recording/closures/` — interface [`src/features/dp/time-adjustments/closure-section.tsx`](../../src/features/dp/time-adjustments/closure-section.tsx); rota candidata [`src/app/api/dp/time-recording/closures/[competence]/route.ts`](../../src/app/api/dp/time-recording/closures/%5Bcompetence%5D/route.ts)
@@ -555,8 +556,13 @@ Chamadas candidatas encontradas:
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
 
+- `actionLogs` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
+- `dp_journeys` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
+- `dp_schedules` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
+- `dp_shiftDefinitions` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
 - `dp_unitGroups` — [`src/features/dp/absences/requests/target.server.ts`](../../src/features/dp/absences/requests/target.server.ts)
 - `dp_units` — [`src/features/dp/absences/requests/target.server.ts`](../../src/features/dp/absences/requests/target.server.ts)
+- `userNotifications` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
 - `users` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
@@ -568,6 +574,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.collaborators.ownProfileOnly` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.collaborators.view` — [`src/features/dp/employment-reference/service.server.ts`](../../src/features/dp/employment-reference/service.server.ts)
 - `dp.requests.review` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
+- `dp.settings.manageTime` — [`src/features/dp/rep-p/location-policy.server.ts`](../../src/features/dp/rep-p/location-policy.server.ts)
 - `dp.timeClosure` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
 - `dp.timeClosure.close` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
 - `dp.timeClosure.reopen` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
@@ -575,6 +582,8 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `financial.expenses.edit` — [`src/features/dp/time-adjustments/payroll-finance.server.ts`](../../src/features/dp/time-adjustments/payroll-finance.server.ts)
 - `financial.inbox.view` — [`src/features/dp/time-adjustments/payroll-finance.server.ts`](../../src/features/dp/time-adjustments/payroll-finance.server.ts)
 - `settings.manageUsers` — [`src/features/dp/employment-reference/service.server.ts`](../../src/features/dp/employment-reference/service.server.ts)
+- `settings.view` — [`src/features/system-notices/core.ts`](../../src/features/system-notices/core.ts)
+- `settings.viewSystemNotices` — [`src/features/system-notices/core.ts`](../../src/features/system-notices/core.ts)
 
 ## `dre`
 
