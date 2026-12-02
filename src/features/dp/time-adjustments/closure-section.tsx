@@ -23,6 +23,7 @@ import type { ClosurePerson } from "./closure-core";
 import { rosterReasons } from "./closure-roster";
 import { ClosureAlertsPanel } from "./closure-alerts-panel";
 import { ClosingPackageCard } from "./closing-package-card";
+import { ClosingPackageFiles } from "./closing-package-files";
 import { MirrorCard } from "./mirror-card";
 import { ADJUSTMENT_KIND_LABELS, ADJUSTMENT_STATUS_LABELS } from "./types";
 import { belongsToTimeClosureRoster } from "@/lib/hr/employment-relationship";
@@ -597,7 +598,8 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
           </PanelSection>
             </div>
             </>}
-            closing={personClosed ? <>
+            // Os arquivos já enviados continuam disponíveis mesmo com o mês reaberto.
+            closing={<>{personClosed ? <>
               <MirrorCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} />
               <ClosingPackageCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} onChanged={() => setPackagesKey((value) => value + 1)} />
             </> : <div className="space-y-2 rounded-ds-card border border-ds-border bg-ds-surface px-4 py-3">
@@ -607,7 +609,8 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
               {!closed && data?.can.close && confirming !== "close" ? <Button variant="primary-page" disabled={blocked}
                 onClick={() => { setActionError(null); setConfirming("close"); }}>{closeButtonLabel}</Button> : null}
               {!closed && blocked ? <p className="text-xs text-ds-caution">Há pedidos sem decisão {orgMode ? "nesta organização" : "no mês (em alguma pessoa)"}. Decida-os antes de fechar.</p> : null}
-            </div>} />
+            </div>}
+              <ClosingPackageFiles firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} reloadKey={packagesKey} /></>} />
         </div>;
       })() : null}
     </div>
