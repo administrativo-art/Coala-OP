@@ -77,6 +77,9 @@ describe('Contrato central do dia', () => {
       // 4: cobertura sem horário fixo (01/12/2026). A referência não tem dia de cobertura, então a impressão repete a 3;
       // a regra nova é coberta em dp-rep-p-coverage-day.test.ts e na paridade com o banco em dp-time-bank.test.ts.
       4: 'c2f713879a8cbca80cc75c707bec9152d03b1c6ff3854a041a00c0f94e4b6c59',
+      // 5: tolerância do intervalo na jornada (01/12/2026). A referência não tem excesso nem redução de intervalo, então a
+      // impressão repete a 4; a regra nova é coberta em dp-journey-break-tolerance.test.ts.
+      5: 'c2f713879a8cbca80cc75c707bec9152d03b1c6ff3854a041a00c0f94e4b6c59',
     };
     const actual = createHash('sha256').update(JSON.stringify(assembleMonthDays(input).days)).digest('hex');
     assert.equal(actual, fingerprints[DAY_ALGORITHM_VERSION],

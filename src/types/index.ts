@@ -3888,6 +3888,13 @@ export type DPJourney = {
    */
   toleranceMinutes?: number;
   /**
+   * Tolerância do intervalo (01/12/2026), separada da tolerância do dia. Redução: minutos a menos aceitos no intervalo de
+   * 1h ou mais (TST Tema 14, até 5 no total); intervalos de 15 e 30 min não têm tolerância na redução. Excesso: minutos a
+   * mais no intervalo que contam como trabalhados; passou disso, todo o excesso desconta. Ausentes = 5 e 5.
+   */
+  breakReductionToleranceMinutes?: number;
+  breakExcessToleranceMinutes?: number;
+  /**
    * Política de jornada de cobertura: para quem tem um destes cargos ou funções, um turno menor que a carga marca o
    * início e a cobertura mínima, e a pessoa pode estender até completar a carga. Só vale com
    * `useDefinedShiftWhenShorter` ligado. Ausente ou vazia = ninguém.

@@ -293,3 +293,27 @@ describe('Banco na Política de jornada de cobertura (25/11/2026)', () => {
     assert.equal(at8(attendant, '09:00', '12:00', '13:00', '18:03').deltaMinutes, 3);
   });
 });
+
+describe('Tolerância do intervalo da jornada (excesso)', () => {
+  const equal: BankShift = { ...shift, referenceMinutes: 360, toleranceMinutes: 0, breakMinutes: 15, journeyBreak: { reductionMinutes: 5, excessMinutes: 5 } };
+  const dayShift = (excess: number): DayShift => ({ type: 'work', startTime: '10:00', endTime: '16:15', overnight: false, unitId: 'u', unitName: 'U',
+    breakType: 'fixed', breakDurationMinutes: 15, toleranceMinutes: 0, journeyBreak: { reductionMinutes: 5, excessMinutes: excess } } as unknown as DayShift);
+
+  it('intervalo 3 min acima do previsto, dentro de 5, não gera débito no banco', () => {
+    const inside = computeBankDay(day({ shift: equal, markings: punches('2026-10-14', '10:00', '13:00', '13:18', '16:15') }));
+    assert.deepEqual(inside.lines, []);
+  });
+
+  it('intervalo 6 min acima do previsto, fora de 5, desconta todo o excesso', () => {
+    const outside = computeBankDay(day({ shift: equal, markings: punches('2026-10-14', '10:00', '13:00', '13:21', '16:15') }));
+    assert.deepEqual(outside.lines, [{ nature: 'bank_debit', minutes: 6, reason: 'worked_less' }]);
+  });
+
+  it('a tela do ponto e o banco concordam no saldo do dia com excesso tolerado', () => {
+    const markings = punches('2026-10-14', '10:00', '13:00', '13:18', '16:15');
+    const bank = computeBankDay(day({ shift: equal, markings }));
+    const view = buildDayView({ date: '2026-10-14', today: '2026-10-20', shift: dayShift(5), shifts: [], markings: markings.map((markedAt, index) => ({ receiptId: String(index), markedAt, nsr: index + 1, executionUnitId: 'u', receiptStatus: 'available' as const })), absences: [], adjustments: [] } as never);
+    assert.equal(view.incidents.includes('long_break'), false);
+    assert.equal(view.balanceMinutes ?? 0, bank.deltaMinutes);
+  });
+});

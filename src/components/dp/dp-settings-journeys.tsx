@@ -60,6 +60,8 @@ type JourneyForm = {
   expectedBreakMinutes: string;
   useDefinedShiftWhenShorter: boolean;
   toleranceMinutes: string;
+  breakReductionToleranceMinutes: string;
+  breakExcessToleranceMinutes: string;
   maxConsecutiveWorkDays: string;
   sundayCadenceWeeks: string;
   allowedShiftDefinitionIds: string[];
@@ -69,7 +71,9 @@ type JourneyForm = {
 };
 
 // Tolerância da jornada: vale enquanto a política de hora extra do dia não definir as próprias.
-const TOLERANCE_NOTE = 'Se a política de hora extra da pessoa definir tolerâncias, valem as da política. Sem isso, este valor vale para a entrada e a saída; o intervalo segue o previsto no turno.';
+const BREAK_REDUCTION_NOTE = 'Minutos a menos aceitos no intervalo de 1h ou mais (TST, Tema 14: até 5 no total, só se eventual). Intervalo de 15 e 30 min não tem tolerância na redução. Acima disso, todo o tempo suprimido vira indenização.';
+const BREAK_EXCESS_NOTE = 'Minutos a mais no intervalo que ainda contam como trabalhados. Passou disso, todo o excesso desconta no saldo do dia.';
+const TOLERANCE_NOTE = 'Se a política de hora extra da pessoa definir tolerâncias, valem as da política. Sem isso, este valor vale para a entrada e a saída; o intervalo tem as tolerâncias próprias abaixo.';
 
 type PanelState =
   | { mode: 'view'; item: DPJourney }
@@ -120,6 +124,8 @@ function formFor(item?: DPJourney): JourneyForm {
     expectedBreakMinutes: String(item?.expectedBreakMinutes ?? defaultExpectedBreakMinutes(firstWorkdayMinutes)),
     useDefinedShiftWhenShorter: item ? item.useDefinedShiftWhenShorter ?? true : false,
     toleranceMinutes: item ? item.toleranceMinutes === undefined ? '' : String(item.toleranceMinutes) : '5',
+    breakReductionToleranceMinutes: String(item?.breakReductionToleranceMinutes ?? 5),
+    breakExcessToleranceMinutes: String(item?.breakExcessToleranceMinutes ?? 5),
     maxConsecutiveWorkDays: String(item?.weeklyRest?.maxConsecutiveWorkDays ?? 5),
     sundayCadenceWeeks: item?.weeklyRest?.sundayCadenceWeeks ? String(item.weeklyRest.sundayCadenceWeeks) : '',
     allowedShiftDefinitionIds: item?.allowedShiftDefinitionIds ?? [],
@@ -260,6 +266,14 @@ function buildPayload(form: JourneyForm) {
   if (toleranceMinutes !== undefined && (!Number.isInteger(toleranceMinutes) || toleranceMinutes < 0 || toleranceMinutes > 10)) {
     throw new Error('A tolerância vai de 0 a 10 minutos por dia (art. 58 §1º da CLT).');
   }
+  const breakReductionToleranceMinutes = Number(form.breakReductionToleranceMinutes);
+  if (!Number.isInteger(breakReductionToleranceMinutes) || breakReductionToleranceMinutes < 0 || breakReductionToleranceMinutes > 5) {
+    throw new Error('A redução tolerada do intervalo vai de 0 a 5 minutos (TST, Tema 14).');
+  }
+  const breakExcessToleranceMinutes = Number(form.breakExcessToleranceMinutes);
+  if (!Number.isInteger(breakExcessToleranceMinutes) || breakExcessToleranceMinutes < 0 || breakExcessToleranceMinutes > 10) {
+    throw new Error('O excesso tolerado do intervalo vai de 0 a 10 minutos.');
+  }
 
   return {
     name: form.name.trim(),
@@ -283,6 +297,8 @@ function buildPayload(form: JourneyForm) {
     expectedBreakMinutes,
     useDefinedShiftWhenShorter: form.useDefinedShiftWhenShorter,
     ...(toleranceMinutes !== undefined ? { toleranceMinutes } : {}),
+    breakReductionToleranceMinutes,
+    breakExcessToleranceMinutes,
     ...(form.allowedShiftDefinitionIds.length ? { allowedShiftDefinitionIds: form.allowedShiftDefinitionIds } : {}),
     applicability: form.applicability,
     validFrom: form.validFrom,
@@ -346,6 +362,8 @@ export function DPSettingsJourneys() {
             description: form.description.trim() || null,
             allowedShiftDefinitionIds: form.allowedShiftDefinitionIds,
             toleranceMinutes: payload.toleranceMinutes ?? null,
+            breakReductionToleranceMinutes: payload.breakReductionToleranceMinutes,
+            breakExcessToleranceMinutes: payload.breakExcessToleranceMinutes,
             // Esvaziar cargos e funções remove a política do rascunho (null apaga o campo na mescla).
             coveragePolicy: null, // a política de cobertura agora é por pessoa, no cadastro do colaborador
             validTo: form.validTo || null,
@@ -536,6 +554,8 @@ export function DPSettingsJourneys() {
               <PanelField label="Tolerância do dia">
                 {item.toleranceMinutes ? `${item.toleranceMinutes} min` : 'Sem tolerância'}
               </PanelField>
+              <PanelField label="Redução tolerada do intervalo">{`${item.breakReductionToleranceMinutes ?? 5} min (1h ou mais)`}</PanelField>
+              <PanelField label="Excesso tolerado do intervalo">{`${item.breakExcessToleranceMinutes ?? 5} min`}</PanelField>
               <p className="text-[13px] text-ds-ink-muted">{TOLERANCE_NOTE}</p>
             </PanelSection>
             <PanelSection title="Expediente menor que o esperado">
@@ -696,6 +716,16 @@ export function DPSettingsJourneys() {
                   value={form.toleranceMinutes}
                   onChange={(event) => setForm((current) => ({ ...current, toleranceMinutes: event.target.value }))}
                 />
+              </Field>
+              <Field label="Redução tolerada do intervalo" htmlFor="journey-break-reduction" hint={BREAK_REDUCTION_NOTE}>
+                <Input id="journey-break-reduction" type="number" min={0} max={5} className={fieldInputClass}
+                  value={form.breakReductionToleranceMinutes}
+                  onChange={(event) => setForm((current) => ({ ...current, breakReductionToleranceMinutes: event.target.value }))} />
+              </Field>
+              <Field label="Excesso tolerado do intervalo" htmlFor="journey-break-excess" hint={BREAK_EXCESS_NOTE}>
+                <Input id="journey-break-excess" type="number" min={0} max={10} className={fieldInputClass}
+                  value={form.breakExcessToleranceMinutes}
+                  onChange={(event) => setForm((current) => ({ ...current, breakExcessToleranceMinutes: event.target.value }))} />
               </Field>
             </PanelSection>
             <PanelSection
