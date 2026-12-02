@@ -53,6 +53,7 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security: { act
     const index = attachments?.findIndex((file) => file.id === resource.fileId) ?? -1;
     const file = index >= 0 ? attachments![index] : null;
     if (!file || !file.storagePath || file.sha256 !== input.expectedSha256 || !["application/pdf", "image/jpeg", "image/png", "application/xml", "text/xml"].includes(String(file.contentType))) throw new AppError({ code: "INVOICE_FILE_CHANGED", kind: "CONFLICT", safeMessage: "O anexo mudou ou não está disponível. Atualize a cobrança." });
+    if (input.kind === "non_asset_invoice" && Array.isArray(file.expenseInvoiceRefs) && file.expenseInvoiceRefs.length) throw new AppError({ code: "INVOICE_LINKED_TO_EXPENSE", kind: "CONFLICT", safeMessage: "A nota está vinculada a uma despesa e deve ser preservada." });
     const barcode = String(message.get("classification")?.barcode ?? "").replace(/\D/g, "");
     const fileBarcode = String((file.extractedHints as { barcode?: string } | undefined)?.barcode ?? "").replace(/\D/g, "");
     if (input.kind === "non_asset_invoice" && message.get("linkedExpenseId") && barcode && fileBarcode === barcode) throw new AppError({ code: "INVOICE_IS_BOLETO", kind: "CONFLICT", safeMessage: "Este anexo contém o boleto vinculado à despesa." });

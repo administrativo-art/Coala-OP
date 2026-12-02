@@ -22,6 +22,7 @@ export async function disposeNonAssetInvoice(input: { workspaceId: string; messa
   const destination = attachment?.destination as InvoiceDestination | undefined;
   if (!current.exists || current.get("workspaceId") !== input.workspaceId || current.get("provider") !== "resend" || !attachment || !destination
     || !sameInvoiceDestination(destination, "non_asset_invoice", [], input.expectedSha256) || destination.version !== input.expectedVersion) throw conflict("A decisão ou o anexo mudou. Atualize a cobrança.");
+  if (Array.isArray(attachment.expenseInvoiceRefs) && attachment.expenseInvoiceRefs.length) throw conflict("O documento está vinculado a uma despesa e não pode ser descartado.");
   if (files?.some((item) => item.id !== input.fileId && item.sha256 === input.expectedSha256)) throw conflict("Outro anexo deste e-mail tem os mesmos bytes. Revise ambos antes de excluir.");
   if (destination.deletionState === "deleted") return publicDestination(destination);
   const active = current.get("rawArchiveOperation") as Operation | null | undefined;
@@ -96,7 +97,8 @@ export async function disposeNonAssetInvoice(input: { workspaceId: string; messa
         if (pending || snapshot.get("documentAnalysisOperation") || snapshot.get("workspaceId") !== input.workspaceId || snapshot.get("rawStoragePath") !== priorRawPath
           || snapshot.updateTime?.toMillis() !== current.updateTime?.toMillis() || (file?.extractedTextStoragePath ?? null) !== sidecarPath
           || !state || !sameInvoiceDestination(state, "non_asset_invoice", [], input.expectedSha256)
-          || state.version !== input.expectedVersion || state.deletionState === "deleted" || file.storagePath !== targetPath) throw conflict("A recepção mudou ou outro descarte foi iniciado. Atualize e tente novamente.");
+          || state.version !== input.expectedVersion || state.deletionState === "deleted" || file.storagePath !== targetPath
+          || Array.isArray(file.expenseInvoiceRefs) && file.expenseInvoiceRefs.length) throw conflict("A recepção mudou ou outro descarte foi iniciado. Atualize e tente novamente.");
         const next: InvoiceDestination = { ...state, deletionState: "deleting", deletedStoragePath: targetPath, storageGeneration: targetGeneration, recoveryUntil: operation!.recoveryUntil };
         tx.update(ref, { attachments: list.map((item, position) => position === index ? { ...item, storagePath: null, extractedTextStoragePath: null, extractedHints: null, extractionStatus: "not_attempted", destination: next } : item), rawArchiveState: "redacting", rawArchiveOperation: operation, updatedAt: new Date().toISOString() });
         tx.create(ref.collection("audit").doc(`${input.fileId}_delete_claim_v${state.version}`), { action: "INVOICE_DELETE_CLAIMED", fileId: input.fileId, sha256: input.expectedSha256, actorId: input.actorId, at: new Date().toISOString(), recoveryUntil: operation!.recoveryUntil });

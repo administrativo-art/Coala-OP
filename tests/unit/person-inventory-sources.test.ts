@@ -4,6 +4,23 @@ import { readFileSync } from 'node:fs';
 import { PERSON_SOURCES, sourceById } from '../../src/features/privacy/person-inventory';
 import { canViewPersonSource, canViewPersonRecord } from '../../src/features/privacy/person-inventory.server';
 
+test('vínculo privado de nota descobre o ator exato, respeita workspace e tem índice de grupo', () => {
+  const source = sourceById('financial-expense-invoice-link-actors')!;
+  assert.equal(source.parentCollection, 'expenses');
+  assert.equal(source.collection, 'invoiceFiles');
+  assert.equal(source.field, 'linkedBy');
+  assert.equal(source.namespace, 'main.users');
+  assert.equal(source.role, 'actor');
+  const actor = { workspace_id: 'coala', isDefaultAdmin: true, permissions: {}, userDoc: {} } as Parameters<typeof canViewPersonRecord>[0];
+  assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala' }), true);
+  assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'outra' }), false);
+  const config = JSON.parse(readFileSync('firestore.financial.indexes.json', 'utf8'));
+  const field = config.fieldOverrides.find((entry: { collectionGroup: string; fieldPath: string }) =>
+    entry.collectionGroup === source.collection && entry.fieldPath === source.field);
+  assert.ok(field?.indexes.some((entry: { order?: string; queryScope: string }) =>
+    entry.order === 'ASCENDING' && entry.queryScope === 'COLLECTION_GROUP'));
+});
+
 test('consulta do operador da indicação Pix tem índice de grupo implantável', () => {
   const source = sourceById('financial-purchase-pix-event-confirmers')!;
   const config = JSON.parse(readFileSync('firestore.financial.indexes.json', 'utf8'));
