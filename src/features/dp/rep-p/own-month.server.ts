@@ -230,7 +230,7 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
   ]);
   const policyRulesOn = ownIds.length ? await policyDayRulesFor(db, ownIds[0]) : () => null;
   const journeyById = new Map(journeys.filter((doc) => doc.exists).map((doc) => [doc.id, doc]));
-  const breakByJourney = new Map([...journeyById].map(([id, doc]) => [id, journeyBreakTolerance({ breakReductionToleranceMinutes: doc.get('breakReductionToleranceMinutes'), breakExcessToleranceMinutes: doc.get('breakExcessToleranceMinutes') })]));
+  const breakByJourney = new Map([...journeyById].map(([id, doc]) => [id, journeyBreakTolerance({ breakReductionToleranceMinutes: doc.get('breakReductionToleranceMinutes'), breakExcessToleranceMinutes: doc.get('breakExcessToleranceMinutes'), shortBreakReductionToleranceMinutes: doc.get('shortBreakReductionToleranceMinutes') })]));
   const toleranceByJourney = new Map([...journeyById].map(([id, doc]) => [id, minutes(doc.get('toleranceMinutes'))]));
   // Feriados do calendário das escalas oficiais do mês, só para o banco de horas (um calendário por ano, até 200 datas).
   const calendarIds = !options.holidays ? [] : [...new Set(schedules.docs.filter((doc) => official.has(doc.id)).map((doc) => text(doc.get('calendarId'))).filter((value): value is string => Boolean(value)))].slice(0, 10);

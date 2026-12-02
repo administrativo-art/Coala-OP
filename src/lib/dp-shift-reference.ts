@@ -107,6 +107,7 @@ export function buildDPShiftReference(params: {
       toleranceMinutes: journey.toleranceMinutes ?? null,
       // Só aparecem quando cadastradas, para não mudar a forma das referências já congeladas.
       ...(journey.breakReductionToleranceMinutes !== undefined ? { breakReductionToleranceMinutes: journey.breakReductionToleranceMinutes } : {}),
+      ...(journey.shortBreakReductionToleranceMinutes !== undefined ? { shortBreakReductionToleranceMinutes: journey.shortBreakReductionToleranceMinutes } : {}),
       ...(journey.breakExcessToleranceMinutes !== undefined ? { breakExcessToleranceMinutes: journey.breakExcessToleranceMinutes } : {}),
       allowedShiftDefinitionIds: [...(journey.allowedShiftDefinitionIds ?? [])],
       // Só aparece quando cadastrada, para não mudar a forma das referências já congeladas.

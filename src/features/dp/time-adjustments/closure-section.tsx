@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User as FirebaseUser } from "firebase/auth";
 
 import { cn } from "@/lib/utils";
+import { ArrowLeft } from "lucide-react";
+import { PersonAvatar } from "@/components/patterns/person-avatar";
 import { InlineConfirm } from "@/components/patterns/inline-confirm";
 import { LiftRow } from "@/components/patterns/lift-row";
 import { errorMessageOf } from "@/components/patterns/panel-form";
@@ -65,7 +67,7 @@ function previousCompetence() {
 
 /** Fechamento do ponto por competência: declaração por pessoa, bloqueio com pedido pendente, versão e reabertura. */
 
-export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUser: FirebaseUser | null; people: Array<{ id: string; username?: string; jobRoleName?: string; employmentRelationshipType?: string | null; unitId?: string | null; employerUnitId?: string | null }> }) {
+export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUser: FirebaseUser | null; people: Array<{ id: string; username?: string; avatarUrl?: string; color?: string; jobRoleName?: string; employmentRelationshipType?: string | null; unitId?: string | null; employerUnitId?: string | null }> }) {
   const [competence, setCompetence] = useState(previousCompetence);
   // Visão geral do ano (cards por mês) até o usuário abrir uma competência.
   const [detailOpen, setDetailOpen] = useState(false);
@@ -378,10 +380,9 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     <div className="min-w-0 flex-1 space-y-3">
       {!detailOpen ? <ClosureYearOverview firebaseUser={firebaseUser} people={people} organization={activeOrg} onOpen={(value) => { setOrgName(activeOrg); setCompetence(value); setDetailOpen(true); }} /> : null}
       {detailOpen ? <div className="flex flex-wrap items-center gap-3">
-        <Button variant="ds-secondary" size="sm" onClick={() => { setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}>← Todos os meses</Button>
+        <Button variant="ds-secondary" size="sm" onClick={() => { setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Todos os meses</Button>
         <h2 className="text-lg font-black text-ds-ink">{competenceLabel(competence)}</h2>
-        {selected ? <Button variant="ds-secondary" size="sm" onClick={() => setSelected(null)}>Visão da organização</Button> : null}
-        {selected && data && !closed && data.can.close && confirming !== "close" ? <Button variant="ds-secondary" disabled={blocked}
+        {selected && data && !closed && data.can.close && confirming !== "close" ? <Button variant="primary-page" disabled={blocked}
           onClick={() => { setActionError(null); setConfirming("close"); }}>{orgMode ? closeButtonLabel : "Conferir e fechar (todas as organizações)"}</Button> : null}
         {data ? <StatusPill variant={closed ? "ok" : "neutral"}>{closed ? `Fechada · versão ${closedVersion}` : data.closure?.reopenings?.length ? "Reaberta" : "Aberta"}</StatusPill> : null}
       </div> : null}
@@ -532,6 +533,8 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
         const pending = orgMode ? member?.pending ?? 0 : pendingOfPerson(person);
         return <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-ds-card border border-ds-border bg-ds-surface px-4 py-3">
+            <div className="flex min-w-0 items-center gap-3">
+            <PersonAvatar name={person.name ?? nameOf(person.uid)} avatarUrl={people.find((item) => item.id === person.uid)?.avatarUrl} color={people.find((item) => item.id === person.uid)?.color} size={56} />
             <div className="min-w-0">
               <span className="block text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-ds-ink-muted">{competenceLabel(competence)} · {closed ? orgMode ? "organização fechada" : "competência fechada" : orgMode ? "organização aberta" : "competência aberta"}</span>
               <span className="flex flex-wrap items-center gap-2">
@@ -541,6 +544,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
                   {[closingStageStep(individualByUid.get(person.uid)!.phase!, Boolean(stagedSummary.finalization), individualByUid.get(person.uid)!.released), CLOSING_PHASES[individualByUid.get(person.uid)!.phase!]].filter(Boolean).join(" · ")}</StatusPill> : null}
               </span>
               <span className="block text-sm text-ds-ink-muted">{[people.find((item) => item.id === person.uid)?.jobRoleName, activeOrg].filter(Boolean).join(" · ")}</span>
+            </div>
             </div>
             <div className="flex gap-2">
               {([["‹ Anterior", -1], ["Próxima pessoa ›", 1]] as const).map(([label, step]) => {

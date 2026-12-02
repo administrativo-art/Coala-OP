@@ -80,6 +80,8 @@ describe('Contrato central do dia', () => {
       // 5: tolerância do intervalo na jornada (01/12/2026). A referência não tem excesso nem redução de intervalo, então a
       // impressão repete a 4; a regra nova é coberta em dp-journey-break-tolerance.test.ts.
       5: 'c2f713879a8cbca80cc75c707bec9152d03b1c6ff3854a041a00c0f94e4b6c59',
+      // 6: tolerância de 2 min na redução dos intervalos de 15 e 30 min (02/12/2026). A referência não tem intervalo curto, então a impressão repete a 5; a regra é coberta em dp-journey-break-tolerance.test.ts.
+      6: 'c2f713879a8cbca80cc75c707bec9152d03b1c6ff3854a041a00c0f94e4b6c59',
     };
     const actual = createHash('sha256').update(JSON.stringify(assembleMonthDays(input).days)).digest('hex');
     assert.equal(actual, fingerprints[DAY_ALGORITHM_VERSION],

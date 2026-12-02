@@ -32,11 +32,11 @@ import { workSpanOf, type RestReview, type WorkSpan } from './rest';
 // v8: guarda a primeira e a última batida do dia e apura o descanso de 11h entre jornadas.
 // v9: hora noturna reduzida, quando a data de início está configurada.
 // v10 (01/12/2026): cobertura sem horário fixo; tolerância líquida do dia sobre a carga, no lugar da tolerância por ponta.
-export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v11' as const;
-export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | 'time-bank-v8' | 'time-bank-v9' | 'time-bank-v10' | typeof TIME_BANK_ALGORITHM_VERSION;
+export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v12' as const;
+export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | 'time-bank-v8' | 'time-bank-v9' | 'time-bank-v10' | 'time-bank-v11' | typeof TIME_BANK_ALGORITHM_VERSION;
 /** Saved calculations remain immutable and readable after an implementation update. */
 export function isReadableTimeBankAlgorithmVersion(value: unknown): value is TimeBankAlgorithmVersion {
-  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === 'time-bank-v8' || value === 'time-bank-v9' || value === 'time-bank-v10' || value === TIME_BANK_ALGORITHM_VERSION;
+  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === 'time-bank-v8' || value === 'time-bank-v9' || value === 'time-bank-v10' || value === 'time-bank-v11' || value === TIME_BANK_ALGORITHM_VERSION;
 }
 export const MARKING_TOLERANCE_LIMIT = 5;
 
