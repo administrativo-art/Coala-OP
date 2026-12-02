@@ -493,6 +493,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
         else if (section == "bank") BankTab(state, feedback.busy, vm) { openDay(it, "bank") }
         else if (section == "day" && detailDate != null) DayDetail(state, detailDate!!, feedback.busy,
             onReceipt = { receipt = it to markedAtOf(it) }, onAdjust = { asking = it }, onAbsence = onInformAbsence, focus = if (detailSource == "home") "records" else detailSource)
+            .also { DayCorrectionsList(state, feedback.busy, vm, detailDate) }
         else MirrorYearTab(state, feedback.busy, vm) { competence -> vm.openMirror(competence) { selectedMirror = true } }
     }
 }
@@ -780,7 +781,8 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     else days.filter { it.toString() !in state.automaticAbsences
         && readings[it]?.first in setOf(com.coalaone.go.domain.RecordDayState.MISSING, com.coalaone.go.domain.RecordDayState.REVIEW) }
     val openReviews = state.reviewRequests.filter { it.status == "open" }.associateBy { it.date }
-    if (openReviews.isNotEmpty()) CardBlock {
+    if (state.pendingDays.isNotEmpty()) PendingDaysCard(state, busy, vm, onDay)
+    if (openReviews.isNotEmpty() && (state.pendingDays.isEmpty() || openReviews.values.any { it.origin == "dp" })) CardBlock {
         Text("${openReviews.size} ${if (openReviews.size == 1) "dia" else "dias"} para revisar", style = MaterialTheme.typography.titleMedium)
         Text("Confira as batidas e peça ajuste se houver erro. A revisão pode ser feita em horário de trabalho.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
         Action(if (filter == "to_review") "Mostrar todos" else "Ver dias para revisar", secondary = true, enabled = !busy) {
@@ -835,7 +837,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                 DayActions(buildList {
                     add("Detalhar dia" to { onDay(key) })
                     add((if (pilotDay) "Simular ajuste" else "Pedir ajuste") to { onAdjust(key) })
-                    if (punches.isEmpty() && shift?.type == "work") add("Informar ausência" to { onAbsence(key) })
+                    if (punches.isEmpty() && (shift?.type == "work" || key in state.automaticAbsences)) add("Informar ausência" to { onAbsence(key) })
                 }, !busy)
                 if (pilotDay) Text("Simulação: se aprovada, muda só este dia de teste, sem efeito fiscal.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
             }
@@ -860,8 +862,27 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     }
 }
 
-@Composable private fun DayCorrectionsList(state: TimeState, busy: Boolean, vm: TimeViewModel) {
-    state.dayCorrections.forEach { item ->
+/** Só os dias com pendência; abrir o dia mostra as opções de sempre (ajuste, ausência, classificação, resposta ao RH). */
+@Composable private fun PendingDaysCard(state: TimeState, busy: Boolean, vm: TimeViewModel, onDay: (String) -> Unit) {
+    CardBlock {
+        Text("Pendências · ${state.pendingDays.size} ${if (state.pendingDays.size == 1) "dia" else "dias"}", style = MaterialTheme.typography.titleMedium)
+        Text("Cada dia fica aqui até ser tratado.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+        state.pendingDays.forEach { item ->
+            HorizontalDivider(color = Tokens.border)
+            Text(dayTitle(LocalDate.parse(item.date)), style = MaterialTheme.typography.titleSmall)
+            Text(item.day?.markings?.joinToString(" · ") { TimeRules.minuteOf(it.markedAt) }?.ifBlank { null } ?: "Sem batidas", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+            Text(item.labels().joinToString(" · "), color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
+            Action("Abrir dia", secondary = true, enabled = !busy) {
+                val month = java.time.YearMonth.from(LocalDate.parse(item.date))
+                if (month != state.month) vm.month(month)
+                onDay(item.date)
+            }
+        }
+    }
+}
+
+@Composable private fun DayCorrectionsList(state: TimeState, busy: Boolean, vm: TimeViewModel, only: String? = null) {
+    state.dayCorrections.filter { only == null || it.workDate == only }.forEach { item ->
         var response by rememberSaveable(item.id, item.version) { mutableStateOf("") }
         var adjustmentId by rememberSaveable(item.id, item.version) { mutableStateOf("") }
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1065,7 +1086,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     if (pilotDay) Text("Simulação: se aprovada, muda só este dia de teste; não altera ponto oficial, banco, espelho ou folha.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
     DayActions(buildList {
         add((if (pilotDay) "Simular ajuste" else "Pedir ajuste") to { onAdjust(workDate) })
-        if (punches.isEmpty() && shift?.type == "work") add("Informar ausência" to { onAbsence(workDate) })
+        if (punches.isEmpty() && (shift?.type == "work" || workDate in state.automaticAbsences)) add("Informar ausência" to { onAbsence(workDate) })
     }, !busy)
 }
 

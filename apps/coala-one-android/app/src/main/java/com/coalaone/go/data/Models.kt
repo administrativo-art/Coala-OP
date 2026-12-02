@@ -109,6 +109,14 @@ import kotlinx.serialization.Serializable
     val reason: String, val response: String? = null, val history: List<DayCorrectionEvent> = emptyList()
 )
 @Serializable data class DayCorrections(val items: List<DayCorrection> = emptyList())
+/** Dia com pendência de ponto: erros (`odd`, `missing`, `misclassified`) ou devolvido pelo RH. */
+@Serializable data class PendingMarking(val markedAt: String)
+@Serializable data class PendingDayView(val markings: List<PendingMarking> = emptyList())
+@Serializable data class PendingDayItem(val date: String, val reasons: List<String> = emptyList(), val returned: Boolean = false, val day: PendingDayView? = null) {
+    fun labels() = reasons.map { when (it) { "odd" -> "Batidas ímpares"; "missing" -> "Escalado e sem batidas"; "misclassified" -> "Tipo de batida errado"; else -> "A conferir" } } +
+        if (returned) listOf("Devolvido pelo RH") else emptyList()
+}
+@Serializable data class PendingDaysResponse(val items: List<PendingDayItem> = emptyList())
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable data class DayCorrectionResponse(
     val action: String = "respond", val id: String, val expectedVersion: Int,

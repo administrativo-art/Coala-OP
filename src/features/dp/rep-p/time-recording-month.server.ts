@@ -104,6 +104,7 @@ export async function readPersonMonthDays(input: { workspaceId: string; uid: str
   ]);
   return {
     adjustments: adjustmentPayload.adjustments,
+    automaticAbsences: schedule.automaticAbsences ?? [],
     monthDays: assembleMonthDays({ month: input.month, today: input.today, shifts: schedule.shifts, markings: history.markings,
       absences, treatments: adjustmentPayload.treatments }),
   };

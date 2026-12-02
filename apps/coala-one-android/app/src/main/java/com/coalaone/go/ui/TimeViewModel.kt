@@ -32,6 +32,7 @@ data class TimeState(val options: TimeOptions? = null, val clockOffset: Long? = 
     val today: LocalDate = LocalDate.now(), val month: YearMonth = YearMonth.now(), val markings: List<OwnMarking> = emptyList(), val shifts: List<OwnShift> = emptyList(),
     val automaticAbsences: Set<String> = emptySet(),
     val dayCorrections: List<DayCorrection> = emptyList(),
+    val pendingDays: List<PendingDayItem> = emptyList(),
     val adjustments: List<Adjustment> = emptyList(), val treatments: List<Treatment> = emptyList(), val truncated: Boolean = false, val last: MarkingResponse? = null, val sentAdjustment: Adjustment? = null,
     val bank: TimeBankResponse? = null, val bankDate: String? = null, val mirror: MirrorStatus? = null, val mirrorCompetence: String? = null,
     val mirrorYear: Int? = null, val mirrors: Map<String, MirrorStatus> = emptyMap(),
@@ -235,6 +236,8 @@ data class PendingAttempt(val purpose: String?, val unitId: String?, val firstTr
         val dayCorrections = api.dayCorrections(key)
         // Contrato central: a falha não impede o mês; o app volta ao cálculo local até a próxima leitura.
         val view = try { api.monthView(key) } catch (cause: CancellationException) { throw cause } catch (_: Exception) { null }
+        // A lista junta vários meses; falha nela não impede o mês.
+        val pending = try { api.pendingDays() } catch (cause: CancellationException) { throw cause } catch (_: Exception) { null }
         mutable.update { current ->
             val date = current.today.toString()
             val segments = TimeRules.manualSegments(shifts.shifts, date)
@@ -247,6 +250,7 @@ data class PendingAttempt(val purpose: String?, val unitId: String?, val firstTr
                 reviewRequests = view?.reviewRequests ?: emptyList(),
                 serverToday = view?.monthDays?.takeIf { it.month == key }?.today,
                 adjustments = adjustments.adjustments, treatments = adjustments.treatments, dayCorrections = dayCorrections.items,
+                pendingDays = pending?.items ?: current.pendingDays,
                 dayLoad = if (month == YearMonth.from(current.today)) DayLoad.READ else DayLoad.PENDING,
                 // The unit is never chosen by hand: the shift's unit when it is released, otherwise the person's first unit.
                 unitId = if (attempt != null) current.unitId else scheduledUnit?.takeIf { id -> current.options?.executionUnits?.any { it.id == id } == true }
