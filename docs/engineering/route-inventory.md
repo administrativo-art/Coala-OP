@@ -19,7 +19,7 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
 | `dashboard/collaborator/documents` | [page.tsx](../../src/app/dashboard/collaborator/documents/page.tsx) | [own-documents-page.tsx](../../src/features/hr/documents/own-documents-page.tsx) |
-| `dashboard/collaborator` | [page.tsx](../../src/app/dashboard/collaborator/page.tsx) | [collaborator-dashboard-panel.tsx](../../src/components/collaborator-dashboard-panel.tsx) |
+| `dashboard/collaborator` | [page.tsx](../../src/app/dashboard/collaborator/page.tsx) | [collaborator-dashboard-panel.tsx](../../src/components/collaborator-dashboard-panel.tsx), [returned-days-notice.tsx](../../src/features/dp/time-adjustments/returned-days-notice.tsx) |
 | `dashboard/collaborator/requests` | [page.tsx](../../src/app/dashboard/collaborator/requests/page.tsx) | [collaborator-requests-page.tsx](../../src/features/hr/requests/collaborator-requests-page.tsx) |
 | `dashboard/collaborator/schedule` | [page.tsx](../../src/app/dashboard/collaborator/schedule/page.tsx) | [collaborator-schedule-page.tsx](../../src/components/collaborator-schedule-page.tsx) |
 | `dashboard/collaborator/time-recording` | [page.tsx](../../src/app/dashboard/collaborator/time-recording/page.tsx) | [my-time-recording-page.tsx](../../src/features/dp/rep-p/my-time-recording-page.tsx) |

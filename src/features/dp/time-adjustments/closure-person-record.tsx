@@ -20,13 +20,12 @@ import { cn } from "@/lib/utils";
 import type { ClosurePerson } from "./closure-core";
 import { queueTag } from "./closure-day-view";
 import { ClosureFocusMode } from "./closure-focus-mode";
-import { dayCheckState, MonthCheckedControl, useClosureMarks } from "./closure-marks-cards";
+import { dayCheckState, useClosureMarks } from "./closure-marks-cards";
 import { competenceLabel } from "./closure-year-overview";
 import {
   applyAutomaticAbsences, automaticAbsenceDates, closureDayRow, closureRecordHours, closureRecordIndicators, closureTrailProblemDays,
   type ClosureDayKind, type ClosureDayRow, type ClosureDayTone, type PersonServerAlerts,
 } from "./closure-person-record-model";
-import { DayCorrectionBatch } from "./day-corrections-panel";
 import { OvertimeDaysList, type OvertimeMonthState } from "./overtime-decision-card";
 import type { AdjustmentView, TreatmentView } from "./types";
 
@@ -150,7 +149,6 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   // Depois de uma decisão, o que trava só volta a ser afirmado quando o servidor for relido.
   const [alertsOutdated, setAlertsOutdated] = useState(false);
   const changedInDay = useCallback(() => { decided.current = true; setAlertsOutdated(true); onDataChanged(); }, [onDataChanged]);
-  const returned = useCallback(() => { onDataChanged(); onDecided(); }, [onDataChanged, onDecided]);
   // Só volta a afirmar quando a releitura começa (os alertas ficam vazios até a resposta nova); se ela falhar, continua calado.
   useEffect(() => { if (alerts === null) setAlertsOutdated(false); }, [alerts]);
   const focusChanged = (next: boolean) => {
@@ -195,9 +193,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   if (!payload) return <p role="status" className="text-sm text-ds-ink-muted">Carregando o ponto do mês…</p>;
 
   const name = payload.employee.name;
-  const first = name.split(" ")[0];
   const open = (date: string) => setFocus({ open: true, date });
-  const returnable = rows.filter((row) => row.needsTreatment && row.kind === "alert" && !row.released).map((row) => row.day.date);
   // Revisão antecipada: pedidos abertos do mês (vazio com a chave DP_TIME_REVIEW_ENABLED desligada).
   const reviewDates = new Set((payload.reviewRequests ?? []).filter((item) => item.status === "open").map((item) => item.date));
   const adjustmentDates = new Set(adjustments.filter((item) => item.status === "in_review").map((item) => item.workDate));
@@ -211,6 +207,17 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
     const row = rows.find((item) => item.day.date === date);
     return date < today ? dayCheckState(marks.view, date, row ? { kind: row.kind, incidents: row.day.incidents } : null) : null;
   };
+  // Tratado: dia sem ocorrência conta sozinho; alerta, aviso, pedido e falta vão sendo tratados. Dia sem tratamento (folga, futuro) fica de fora.
+  const treatedOf = (row: ClosureDayRow): boolean | null => {
+    if (row.kind === "future" || row.kind === "today" || row.kind === "day_off" || row.kind === "unscheduled") return null;
+    if (row.kind === "clear" || row.kind === "absence") return true;
+    if (row.kind === "alert") return row.released && !row.needsTreatment;
+    if (row.kind === "request") return false;
+    const state = checkOf(row.day.date);
+    return row.kind === "automatic_absence" ? Boolean(state?.kind === "absence" && state.abono) : Boolean(state?.kind === "warning" && state.checked);
+  };
+  const treatable = rows.filter((row) => treatedOf(row) !== null);
+  const treatedCount = treatable.filter((row) => treatedOf(row)).length;
   const checks = rows.flatMap((row) => { const state = checkOf(row.day.date); return state ? [state] : []; });
   const checkedWarnings = checks.filter((item) => item.kind === "warning" && item.checked).length;
   const abonos = checks.filter((item) => item.kind === "absence" && item.abono).length;
@@ -257,6 +264,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
 
       <div className="grid items-start gap-3 lg:grid-cols-2">
         <Collapsible title="Mês em um olhar" summary={<>
+          <StatusPill variant={treatable.length && treatedCount === treatable.length ? "ok" : "neutral"}>{treatedCount} de {treatable.length} tratados</StatusPill>
           <StatusPill variant="ok">{indicators.clearDays} ok</StatusPill>
           {indicators.alertDays ? <StatusPill variant="danger">{indicators.alertDays} {indicators.alertDays === 1 ? "alerta" : "alertas"}</StatusPill> : null}
           {indicators.automaticAbsences - abonos > 0 ? <StatusPill variant="neutral">{indicators.automaticAbsences - abonos} {indicators.automaticAbsences - abonos === 1 ? "falta" : "faltas"}</StatusPill> : null}
@@ -269,11 +277,11 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
               const situation = situationOf(row);
               return <button key={row.day.date} type="button" disabled={row.kind === "future" || row.kind === "today"} onClick={() => open(row.day.date)}
                 style={index === 0 ? { gridColumnStart: weekdayOf(row.day.date) + 1 } : undefined}
-                aria-label={`${row.day.date.split("-").reverse().join("/")}: ${situation.label || "ainda não aconteceu"}`}
+                aria-label={`${row.day.date.split("-").reverse().join("/")}: ${situation.label || "ainda não aconteceu"}${treatedOf(row) ? ", tratado" : ""}`}
                 className={cn("flex h-11 flex-col items-center justify-center rounded-ds-sm border text-[12px] font-extrabold",
                   row.kind === "future" || row.kind === "day_off" || row.kind === "unscheduled" ? "border-ds-border bg-transparent text-ds-ink-muted" : cn("border-transparent", TONE_CELL[situation.tone]),
                   row.kind === "today" && "border-ds-accent-ink")}>
-                {Number(row.day.date.slice(8, 10))}<span className="text-[9px] font-bold">{situation.short}</span>
+                {Number(row.day.date.slice(8, 10))}<span className="text-[9px] font-bold">{treatedOf(row) ? "✓ " : ""}{situation.short}</span>
               </button>;
             })}
           </div>
@@ -351,7 +359,8 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 font-ds-mono">{day.markings.length ? durationLabel(day.workedMinutes) : "—"}</td>
                   <td className="whitespace-nowrap px-3 py-2 font-ds-mono">{odd || day.balanceMinutes === null || row.kind === "future" || row.kind === "today" ? "—" : durationLabel(day.balanceMinutes, true)}</td>
-                  <td className="px-3 py-2">{situation.label ? <StatusPill variant={situation.tone} className="h-auto min-h-[21px] whitespace-normal py-0.5">{situation.label}</StatusPill> : null}</td>
+                  <td className="px-3 py-2"><span className="flex flex-wrap items-center gap-1.5">{situation.label ? <StatusPill variant={situation.tone} className="h-auto min-h-[21px] whitespace-normal py-0.5">{situation.label}</StatusPill> : null}
+                    {treatedOf(row) && row.kind !== "clear" ? <StatusPill variant="ok" className="h-auto min-h-[21px] py-0.5">✓ Tratado</StatusPill> : null}</span></td>
                   <td className="whitespace-nowrap px-3 py-2">{action ? <Button type="button" variant="ds-secondary" size="sm" onClick={() => open(day.date)} aria-label={`${action} ${day.date.split("-").reverse().join("/")}`}>{action}</Button> : null}</td>
                 </tr>
                 </Fragment>;
@@ -363,20 +372,6 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
       </section>
 
       <OvertimeDaysList overtime={overtime} onOpen={open} />
-
-      <section className="space-y-2 rounded-ds-card border border-ds-border bg-ds-surface px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-black text-ds-ink">Conferência de {name}</h3>
-            <p className="text-xs text-ds-ink-muted">{indicators.toTreat ? `${indicators.toTreat} ${indicators.toTreat === 1 ? "dia a tratar" : "dias a tratar"} neste mês.` : "Nenhum dia a tratar neste mês."} O ponto é de uso exclusivo de {first}.</p>
-          </div>
-          <Button variant="primary-page" size="sm" disabled={!indicators.toTreat} onClick={() => setFocus({ open: true, date: queue[0] ?? null })}>
-            {indicators.toTreat === 1 ? "Tratar 1 dia" : `Tratar ${indicators.toTreat} dias em sequência`}
-          </Button>
-        </div>
-        <DayCorrectionBatch key={person.uid + competence} firebaseUser={firebaseUser} employeeUid={person.uid} dates={returnable} onChanged={returned} />
-        {marks.view ? <MonthCheckedControl view={marks.view} act={marks.act} ended={competence < today.slice(0, 7)} /> : null}
-      </section>
 
       <ClosureFocusMode open={focus.open} onOpenChange={focusChanged} startDate={focus.date} queueDates={queue}
         competenceLabel={competenceLabel(competence)}

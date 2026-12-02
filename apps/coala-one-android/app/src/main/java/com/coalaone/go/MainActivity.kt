@@ -422,9 +422,19 @@ private fun installUpdate(context: android.content.Context, file: File) {
         }
     }
 }
+/** Aviso fixo na tela inicial: fica até a pessoa responder todos os dias que o RH devolveu. */
+@Composable private fun ReturnedDaysNotice(dates: List<String>, readOnly: Boolean, onOpen: () -> Unit) {
+    val label = dates.joinToString(", ") { it.substring(8, 10) + "/" + it.substring(5, 7) }
+    Column(Modifier.fillMaxWidth().background(Tokens.warningBg, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(if (dates.size == 1) "O RH devolveu 1 dia do seu ponto" else "O RH devolveu ${dates.size} dias do seu ponto", color = Tokens.warning, style = MaterialTheme.typography.titleSmall)
+        Text("$label. Confira, justifique ou corrija. Este aviso some quando você responder a todos.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
+        if (!readOnly) Action("Tratar agora", false) { onOpen() }
+    }
+}
 @Composable internal fun HomeModuleContent(modules: Modules?, visibleToday: HomeToday, visiblePendingCount: Int,
     navigate: (String) -> Unit, readOnly: Boolean = false, onRecord: () -> Unit = { navigate("time/register") }) {
     modules ?: return
+    if (modules.timeRecording && visibleToday.returnedDays.isNotEmpty()) ReturnedDaysNotice(visibleToday.returnedDays, readOnly) { navigate("time") }
     if (modules.timeRecording) HomeTimeSummary(visibleToday, if (readOnly) null else onRecord) { date -> navigate("time/day/$date") }
     val journey = listOf(Triple(modules.timeRecording, "Ponto", "time"), Triple(modules.schedule, "Escala", "schedule")).filter { it.first }
     if (journey.isNotEmpty()) {

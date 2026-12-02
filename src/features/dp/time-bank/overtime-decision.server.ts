@@ -172,7 +172,9 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
     return [{ date, sourceMinutes, options, suggestion, decision,
       previous: sourceMinutes ? previousDecision(document, date, item, decision) : null,
       outdated: decision && sourceMinutes ? decisionProblem(item.day, item.policy, decision) : null,
-      blockedReason: sourceMinutes ? blockedReason(date, today, pending(date), pilot.has(date), options) : null }];
+      blockedReason: sourceMinutes ? blockedReason(date, today, pending(date), pilot.has(date), options) : null,
+      basis: { workedMinutes: item.day.workedMinutes, referenceMinutes: item.day.referenceMinutes, deltaMinutes: item.day.deltaMinutes, toleranceApplied: item.day.toleranceApplied,
+        breakMinutes: item.day.breakInfo?.pauses.length ? item.day.breakInfo.pauses.reduce((total, pause) => total + pause, 0) : null } }];
   });
   const visible = [...raw.values()].filter((item) => reachesDay(context, dayUnits(item, employee)));
   const decisions = document?.days ?? {};
