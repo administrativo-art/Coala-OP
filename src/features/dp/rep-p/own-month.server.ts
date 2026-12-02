@@ -13,6 +13,7 @@ import { journeyReferenceMinutes, type BankJourney } from '@/features/dp/time-ba
 import { AUTOMATIC_ABSENCES } from '@/features/dp/time-adjustments/automatic-absence.server';
 import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from '@/features/dp/time-adjustments/automatic-absence-core';
 
+import { journeyBreakReductionTable, journeyBreakTolerance, type JourneyBreakTolerance } from '@/features/dp/time-config/policy-rules';
 import { policyDayRulesFor } from '@/features/dp/time-config/policy-tolerance.server';
 import { nightShiftEnabled, nightToleranceEnabled, timeParticipation } from '@/features/dp/time-config/rollout.server';
 import { participatesOn } from '@/features/dp/time-config/participation';
@@ -56,6 +57,8 @@ export type RepPOwnScheduledShift = {
   breakMinPauseMinutes: number | null;
   /** Tolerância da versão da jornada resolvida na escrita do turno; null = sem jornada ou sem tolerância. */
   toleranceMinutes: number | null;
+  /** Tolerância do intervalo da jornada do turno (redução e excesso); ausente sem jornada lida. */
+  journeyBreak?: JourneyBreakTolerance;
   /** Da política vigente no dia, quando ela define tolerâncias. */
   policyTolerances?: { markingMinutes: number; dailyMinutes: number; breakMinutes: { upTo15: number; upTo30: number; upTo60: number } };
   intrajornada?: boolean;
@@ -227,6 +230,7 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
   ]);
   const policyRulesOn = ownIds.length ? await policyDayRulesFor(db, ownIds[0]) : () => null;
   const journeyById = new Map(journeys.filter((doc) => doc.exists).map((doc) => [doc.id, doc]));
+  const breakByJourney = new Map([...journeyById].map(([id, doc]) => [id, journeyBreakTolerance({ breakReductionToleranceMinutes: doc.get('breakReductionToleranceMinutes'), breakExcessToleranceMinutes: doc.get('breakExcessToleranceMinutes') })]));
   const toleranceByJourney = new Map([...journeyById].map(([id, doc]) => [id, minutes(doc.get('toleranceMinutes'))]));
   // Feriados do calendário das escalas oficiais do mês, só para o banco de horas (um calendário por ano, até 200 datas).
   const calendarIds = !options.holidays ? [] : [...new Set(schedules.docs.filter((doc) => official.has(doc.id)).map((doc) => text(doc.get('calendarId'))).filter((value): value is string => Boolean(value)))].slice(0, 10);
@@ -296,11 +300,13 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
       breakPauseCount: minutes(definition?.get('breakPauseCount')),
       breakMinPauseMinutes: minutes(definition?.get('breakMinPauseMinutes')),
       toleranceMinutes,
+      journeyBreak: breakByJourney.get(text(doc.get('journeyResolution.journeyId')) ?? '') ?? journeyBreakTolerance(null),
       ...(policyRulesOn(String(doc.get('date'))) ? {
         policyTolerances: {
           markingMinutes: policyRulesOn(String(doc.get('date')))!.tolerances.markingMinutes,
           dailyMinutes: policyRulesOn(String(doc.get('date')))!.tolerances.dailyMinutes,
-          breakMinutes: policyRulesOn(String(doc.get('date')))!.tolerances.breakMinutes },
+          // A jornada decide a tolerância do intervalo (01/12/2026); a tabela da política fica sem efeito.
+          breakMinutes: journeyBreakReductionTable(breakByJourney.get(text(doc.get('journeyResolution.journeyId')) ?? '') ?? journeyBreakTolerance(null)) },
         intrajornada: policyRulesOn(String(doc.get('date')))!.intrajornada,
       } : {}),
       journeyId: journeyById.has(text(doc.get('journeyResolution.journeyId')) ?? '') ? text(doc.get('journeyResolution.journeyId')) : null,

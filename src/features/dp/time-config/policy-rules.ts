@@ -92,3 +92,33 @@ export function assessBreak(input: {
   }
   return { status: 'pay', expectedMinutes: required, minutes: required - whole };
 }
+
+/**
+ * Tolerância do intervalo decidida pela jornada (01/12/2026). Redução: 15 e 30 min sem tolerância; de 1h em diante, o
+ * valor da jornada (até 5, TST Tema 14). Excesso: minutos a mais que contam como trabalhados. Ausentes = 5 e 5.
+ */
+export const JOURNEY_BREAK_TOLERANCE_DEFAULT = { reductionMinutes: 5, excessMinutes: 5 } as const;
+export type JourneyBreakTolerance = { reductionMinutes: number; excessMinutes: number };
+const toleranceField = (value: unknown, fallback: number, ceiling: number) =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? Math.min(value, ceiling) : fallback;
+
+export function journeyBreakTolerance(journey: { breakReductionToleranceMinutes?: unknown; breakExcessToleranceMinutes?: unknown } | null | undefined): JourneyBreakTolerance {
+  return {
+    reductionMinutes: toleranceField(journey?.breakReductionToleranceMinutes, JOURNEY_BREAK_TOLERANCE_DEFAULT.reductionMinutes, 5),
+    excessMinutes: toleranceField(journey?.breakExcessToleranceMinutes, JOURNEY_BREAK_TOLERANCE_DEFAULT.excessMinutes, 10),
+  };
+}
+
+/** Tabela de redução do intervalo da jornada, no formato que a apuração já consome. */
+export const journeyBreakReductionTable = (tolerance: JourneyBreakTolerance): DPPolicyTolerances['breakMinutes'] =>
+  ({ upTo15: 0, upTo30: 0, upTo60: tolerance.reductionMinutes });
+
+/**
+ * Minutos de excesso do intervalo que deixam de descontar: todo o excesso se couber na tolerância; senão, nenhum.
+ * `shortfallMinutes` é o que falta para a carga do dia: o excesso perdoado nunca vira crédito, só tira o débito.
+ */
+export function absorbedBreakExcessMinutes(expectedMinutes: number, takenMinutes: number, excessToleranceMinutes: number, shortfallMinutes: number) {
+  const excess = takenMinutes - expectedMinutes;
+  if (!(expectedMinutes > 0 && excess > 0 && excess <= excessToleranceMinutes)) return 0;
+  return Math.max(0, Math.min(excess, shortfallMinutes));
+}

@@ -23,7 +23,7 @@
 import type { DPAbsenceType, DPOvertimeCategory, DPOvertimePolicy, DPPolicyTolerances } from '@/types';
 
 import { coverageDayBalance, coverageToleranceCap } from '../time-config/coverage-day-rule';
-import { absorbedEdgeMinutes, assessBreak } from '../time-config/policy-rules';
+import { absorbedBreakExcessMinutes, absorbedEdgeMinutes, assessBreak, type JourneyBreakTolerance } from '../time-config/policy-rules';
 import { consideredMarkings, reducedNightMinutes, splitNight, type NightSplit } from './night-hour';
 import { walkBankLots, type BankOrigin } from './bank-lots';
 import { workSpanOf, type RestReview, type WorkSpan } from './rest';
@@ -32,11 +32,11 @@ import { workSpanOf, type RestReview, type WorkSpan } from './rest';
 // v8: guarda a primeira e a última batida do dia e apura o descanso de 11h entre jornadas.
 // v9: hora noturna reduzida, quando a data de início está configurada.
 // v10 (01/12/2026): cobertura sem horário fixo; tolerância líquida do dia sobre a carga, no lugar da tolerância por ponta.
-export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v10' as const;
-export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | 'time-bank-v8' | 'time-bank-v9' | typeof TIME_BANK_ALGORITHM_VERSION;
+export const TIME_BANK_ALGORITHM_VERSION = 'time-bank-v11' as const;
+export type TimeBankAlgorithmVersion = 'time-bank-v3' | 'time-bank-v4' | 'time-bank-v5' | 'time-bank-v6' | 'time-bank-v7' | 'time-bank-v8' | 'time-bank-v9' | 'time-bank-v10' | typeof TIME_BANK_ALGORITHM_VERSION;
 /** Saved calculations remain immutable and readable after an implementation update. */
 export function isReadableTimeBankAlgorithmVersion(value: unknown): value is TimeBankAlgorithmVersion {
-  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === 'time-bank-v8' || value === 'time-bank-v9' || value === TIME_BANK_ALGORITHM_VERSION;
+  return value === 'time-bank-v3' || value === 'time-bank-v4' || value === 'time-bank-v5' || value === 'time-bank-v6' || value === 'time-bank-v7' || value === 'time-bank-v8' || value === 'time-bank-v9' || value === 'time-bank-v10' || value === TIME_BANK_ALGORITHM_VERSION;
 }
 export const MARKING_TOLERANCE_LIMIT = 5;
 
@@ -55,6 +55,8 @@ export type BankShift = {
   breakMinutes?: number | null;
   breakSplit?: 'single' | 'multiple' | null;
   breakMinPauseMinutes?: number | null;
+  /** Tolerância do intervalo da jornada (excesso conta como trabalhado dentro dela). */
+  journeyBreak?: JourneyBreakTolerance;
   /** Dia com turno manual em partes. */
   manual?: boolean;
 };
@@ -352,22 +354,27 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
   }
 
   // Tolerância: entrada e saída dentro de 5 min cada e da tolerância da jornada somadas contam como no horário.
-  let considered = worked;
   const policyTolerances = policy?.tolerances;
+  // Excesso do intervalo dentro da tolerância da jornada conta como trabalhado (mesma regra da tela do ponto).
+  const excessAbsorbed = shift!.journeyBreak && !shift!.manual ? absorbedBreakExcessMinutes(
+    isCoverageShift(shift!) && worked > 360 + MARKING_TOLERANCE_LIMIT * 2 ? COVERAGE_BREAK_MINUTES : shift!.breakMinutes ?? 0,
+    pausesOf(markings).reduce((total, value) => total + value, 0), shift!.journeyBreak.excessMinutes, Math.max(0, reference - worked)) : 0;
+  const workedBalance = worked + excessAbsorbed;
+  let considered = workedBalance;
   const tolerance = Math.min(shift!.toleranceMinutes ?? 0, 2 * MARKING_TOLERANCE_LIMIT);
   const coverageDay = isCoverageShift(shift!);
   if (coverageDay) {
     // Cobertura (01/12/2026): sem horário fixo; tolerância líquida do dia sobre a carga, igual à tela do ponto.
-    const balance = coverageDayBalance(worked, reference, coverageToleranceCap(policyTolerances, shift!.toleranceMinutes));
-    considered = balance === 0 ? reference : worked;
-    day.toleranceApplied = balance === 0 && worked !== reference;
+    const balance = coverageDayBalance(workedBalance, reference, coverageToleranceCap(policyTolerances, shift!.toleranceMinutes));
+    considered = balance === 0 ? reference : workedBalance;
+    day.toleranceApplied = balance === 0 && workedBalance !== reference;
   } else if (markings.length && shift!.startTime && shift!.endTime && (policyTolerances || tolerance > 0)) {
     // Turno que passa da meia-noite: 00:02 contra um fim às 23:59 são 3 minutos, não quase um dia.
     const nearest = (minutes: number) => shift!.workDateRule ? ((minutes + 720) % 1440 + 1440) % 1440 - 720 : minutes;
     const early = nearest(clockMinutes(shift!.startTime) - localMinutes(markings[0]));
     const late = nearest(localMinutes(markings[markings.length - 1]) - clockMinutes(shift!.endTime));
     const absorbed = edgeTolerance(early, late, shift!.toleranceMinutes, policyTolerances);
-    considered = worked - absorbed.minutes;
+    considered = workedBalance - absorbed.minutes;
     day.toleranceApplied = absorbed.applied;
     if (input.reducedNight && absorbed.applied) {
       // Com as duas pontas absorvidas a soma é a das duas; senão, só o que faltou (negativo) foi absorvido.

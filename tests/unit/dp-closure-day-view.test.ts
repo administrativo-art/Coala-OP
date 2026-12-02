@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { breakSummary, dayTimeline, queueTag } from '../../src/features/dp/time-adjustments/closure-day-view';
+import { breakSummary, dayTimeline, queueTag, suppressedBreakNote } from '../../src/features/dp/time-adjustments/closure-day-view';
 import type { DayView } from '../../src/features/dp/rep-p/day-model';
 
 const marking = (time: string, index: number) => ({ receiptId: `r${index}`, markedAt: `2026-10-07T${time}:00-0300` });
@@ -51,4 +51,17 @@ test('linha do dia distingue batida incluída por ajuste e não desenha jornada 
   (included.markings[1] as { treatment?: string }).treatment = 'included';
   assert.deepEqual(dayTimeline(included)!.marks.map((mark) => mark.included), [false, true]);
   assert.equal(dayTimeline(day(['10:00'], { manualSegments: [{}] })), null);
+});
+
+test("suppressedBreakNote mostra a indenização quando a apuração lançou a parcela", () => {
+  const note = suppressedBreakNote({ incidents: ["short_break"] } as never, [{ nature: "payroll_indemnity", reason: "break_suppressed", minutes: 42, ratePercent: 50 }]);
+  assert.equal(note?.pays, true);
+  assert.match(note!.text, /42 min/);
+  assert.match(note!.text, /\+50%/);
+});
+
+test("suppressedBreakNote usa a prévia do dia, avisa quando a política não paga e some sem o alerta", () => {
+  assert.equal(suppressedBreakNote({ incidents: ["short_break"], suppressedBreakMinutes: 30 } as never, [])?.pays, true);
+  assert.equal(suppressedBreakNote({ incidents: ["short_break"] } as never, [])?.pays, false);
+  assert.equal(suppressedBreakNote({ incidents: [] } as never, []), null);
 });
