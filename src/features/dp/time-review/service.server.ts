@@ -1,5 +1,5 @@
 import 'server-only';
-import { assertTimeReviewEnabled, policyRulesEnabled, timeParticipation, timeReviewEnabled } from '@/features/dp/time-config/rollout.server';
+import { assertTimeReviewEnabled, timeParticipation, timeReviewEnabled } from '@/features/dp/time-config/rollout.server';
 import { participatesOn } from '@/features/dp/time-config/participation';
 
 import { createHash } from 'node:crypto';
@@ -23,9 +23,10 @@ import { isWindowlessFlexibleShift } from '@/features/dp/schedules/split-journey
 import { automaticAbsenceDayDeadline } from '@/features/dp/time-adjustments/automatic-absence-core';
 import { sendUserPush } from '@/features/mobile/push/send.server';
 
+import { dayErrors } from './pending-days';
+
 import {
-  addDays, canMarkReviewed, DP_REVIEW_REASONS, dailyNoticeBody, monthlyNoticeBody, reopenedNoticeBody, previousMonth, reminderWeek, resolutionOf,
-  seriousIncidents, toReviewView, triggersFor, weeklyNoticeBody,
+  addDays, canMarkReviewed, DP_REVIEW_REASONS, dailyNoticeBody, reopenedNoticeBody, resolutionOf, toReviewView,
   type AbsenceDue, type DPReviewReason, type TimeReviewRequest,
 } from './core';
 
@@ -97,7 +98,7 @@ async function publishedWorkShifts(month: string) {
 
 /**
  * Quem tem turno de trabalho publicado na data (define só o push). Falha na leitura deixa os avisos no sino, sem parar
- * a rotina nem desfazer o pedido: no dia 1º a escala do mês novo é uma leitura à parte, e o resumo do mês só sai nesse dia.
+ * a rotina nem desfazer o pedido: a escala do mês novo é uma leitura à parte.
  */
 async function peopleOnShift(date: string, shifts?: Shift[]) {
   try {
@@ -130,24 +131,22 @@ function personMonthCache(workspaceId: string, today: string) {
 }
 
 /**
- * Rotina diária (08:00, horário de São Luís). Sempre: abre pedidos para os dias de ontem com erro grave e reavalia
- * os pedidos abertos (resolve quando há ajuste, ausência ou o erro sumiu). Sábado: lembrete da semana. Dia 1º:
- * resumo do mês anterior. Só avisa; não cria batida, ajuste nem falta.
+ * Rotina diária (08:00, horário de São Luís): abre pedidos para os dias de ontem com um dos três erros e reavalia os
+ * pedidos abertos (resolve quando há ajuste, ausência ou o erro sumiu). Sem lembrete de sábado ou de dia 1º: o aviso
+ * fixo na tela inicial acumula o que falta. Só avisa; não cria batida, ajuste nem falta.
  */
 export async function runTimeReviewJob(workspaceId: string, injected: { now?: Date } = {}) {
   if (!timeReviewEnabled()) return { evaluated: 0, opened: 0, reopened: 0, resolved: 0, notified: 0, skipped: true };
   const now = injected.now ?? new Date();
   const today = businessToday(now);
   const yesterday = addDays(today, -1);
-  const triggers = triggersFor(today);
   const monthOf = personMonthCache(workspaceId, today);
   const at = now.toISOString();
   const stats = { evaluated: 0, opened: 0, reopened: 0, resolved: 0, notified: 0 };
   // Fora da participação no ponto nada é aberto, reavaliado ou avisado; pedidos guardados ficam como estão.
   const participation = timeParticipation();
-  const policyRules = policyRulesEnabled();
 
-  // 1. Dias de ontem com erro grave.
+  // 1. Dias de ontem com um dos três erros.
   const yesterdayMonth = await publishedWorkShifts(yesterday.slice(0, 7));
   const shifts = yesterdayMonth.filter((shift) => shift.date === yesterday && participatesOn(participation, shift.uid, yesterday));
   const onShiftToday = await peopleOnShift(today, today.slice(0, 7) === yesterday.slice(0, 7) ? yesterdayMonth : undefined);
@@ -168,8 +167,8 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
     const day = month?.days.get(yesterday);
     if (!month || !day) continue;
     stats.evaluated += 1;
-    const serious = seriousIncidents(day, policyRules);
-    if (!serious.length || resolutionOf({ origin: 'system' }, day, month.adjustments.get(yesterday) ?? [], policyRules)) continue;
+    if (!dayErrors(day).length || resolutionOf({ origin: 'system' }, day, month.adjustments.get(yesterday) ?? [])) continue;
+    const serious = day.incidents.filter((incident) => incident === 'odd' || incident === 'missing');
     const ref = requests().doc(reviewRequestId(workspaceId, uid, yesterday));
     const outcome = await hrDbAdmin.runTransaction(async (tx) => {
       const current = await tx.get(ref);
@@ -211,7 +210,7 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
     const month = await monthOf(request.employeeUid, request.date.slice(0, 7));
     const day = month?.days.get(request.date);
     if (!month || !day) continue;
-    const resolution = resolutionOf(request, day, month.adjustments.get(request.date) ?? [], policyRules);
+    const resolution = resolutionOf(request, day, month.adjustments.get(request.date) ?? []);
     if (!resolution) continue;
     // Transação com pré-condição: um "Revisei" feito no meio da rotina não é sobrescrito.
     const changed = await hrDbAdmin.runTransaction(async (tx) => {
@@ -233,9 +232,9 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
     const month = await monthOf(request.employeeUid, request.date.slice(0, 7));
     const day = month?.days.get(request.date);
     if (!month || !day) continue;
-    const serious = seriousIncidents(day, policyRules);
-    if ((request.origin === 'system' && !serious.length)
-      || resolutionOf(request, day, month.adjustments.get(request.date) ?? [], policyRules)) continue;
+    const serious = day.incidents.filter((incident) => incident === 'odd' || incident === 'missing');
+    if ((request.origin === 'system' && !dayErrors(day).length)
+      || resolutionOf(request, day, month.adjustments.get(request.date) ?? [])) continue;
     const reopened = await hrDbAdmin.runTransaction(async (tx) => {
       const current = await tx.get(doc.ref);
       if (current.get('status') !== 'resolved') return false;
@@ -254,28 +253,7 @@ export async function runTimeReviewJob(workspaceId: string, injected: { now?: Da
   for (const [uid, days] of openedYesterday) {
     if (await notify(workspaceId, uid, `daily:${yesterday}`, dailyNoticeBody(days), now, onShiftToday.has(uid))) stats.notified += 1;
   }
-  const remind = async (kind: string, start: string, end: string, body: (count: number) => string) => {
-    const pending = await requests().where('workspaceId', '==', workspaceId).where('status', '==', 'open')
-      .where('date', '>=', start).where('date', '<=', end).orderBy('date').limit(OPEN_LIMIT).get();
-    truncated(kind, pending.size);
-    const counts = new Map<string, number>();
-    for (const doc of pending.docs) {
-      const uid = String(doc.get('employeeUid'));
-      if (participatesOn(participation, uid, String(doc.get('date')))) counts.set(uid, (counts.get(uid) ?? 0) + 1);
-    }
-    for (const [uid, count] of counts) {
-      if (await notify(workspaceId, uid, `${kind}:${start}`, body(count), now, onShiftToday.has(uid))) stats.notified += 1;
-    }
-  };
-  if (triggers.weekly) {
-    const week = reminderWeek(today);
-    await remind('weekly', week.start, week.end, weeklyNoticeBody);
-  }
-  if (triggers.monthly) {
-    const month = previousMonth(today);
-    await remind('monthly', `${month}-01`, `${month}-31`, (count) => monthlyNoticeBody(count, month));
-  }
-  return { today, ...stats, triggers };
+  return { today, ...stats };
 }
 
 /** "Revisei este dia": só a titular, só pedido aberto, nunca em dia ímpar ou sem batidas. Não altera batida. */
@@ -293,7 +271,7 @@ export async function markReviewRequestReviewed(context: ServerUserContext, requ
     month: request.date.slice(0, 7), today: businessToday() });
   const day = month.monthDays.days.find((item) => item.date === request.date);
   if (!day || !canMarkReviewed(day)) {
-    throw fail('TIME_REVIEW_NEEDS_ADJUSTMENT', 'Dia com batida faltando: peça ajuste ou solicite ausência.', 'CONFLICT');
+    throw fail('TIME_REVIEW_NEEDS_ADJUSTMENT', 'Este dia ainda tem erro nas batidas: peça ajuste, solicite ausência ou corrija o tipo.', 'CONFLICT');
   }
   const at = new Date().toISOString();
   await hrDbAdmin.runTransaction(async (tx) => {

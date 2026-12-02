@@ -1,5 +1,7 @@
 "use client";
 import { DayCorrectionsPanel, DayCorrectionBatch } from "@/features/dp/time-adjustments/day-corrections-panel";
+import { PendingDaysList } from "@/features/dp/time-review/pending-days-list";
+import { usePendingDays } from "@/features/dp/time-review/use-pending-days";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarPlus, ChevronDown, ChevronLeft, ChevronRight, Eye, Info } from "lucide-react";
@@ -124,6 +126,9 @@ export function MyTimeRecordingPage({ employeeUid, initialView = "records", embe
   const [filter, setFilter] = useState("all");
   const [showFuture, setShowFuture] = useState(false);
   const [openDate, setOpenDate] = useState<string | null>(null);
+  // Pendências do próprio colaborador, de vários meses; relê depois de cada pedido enviado.
+  const pending = usePendingDays(!embedded && !employeeUid, reloadKey);
+  const openPending = (date: string) => { setMonth(date.slice(0, 7)); setFilter("all"); setOpenDate(date); };
   // Pedido de ausência aberto na própria tela: undefined = fechado; "" = sem data; AAAA-MM-DD = vindo do dia.
   const [absenceDate, setAbsenceDate] = useState<string | undefined>(undefined);
   const [busyReceipt, setBusyReceipt] = useState<string | null>(null);
@@ -444,7 +449,8 @@ export function MyTimeRecordingPage({ employeeUid, initialView = "records", embe
             <AdjustmentsHistory adjustments={adjustments} onOpen={setReportId} onOpenDay={(date) => setOpenDate(date)} />
           ) : (
             <>
-              {openReviewDates.size ? (
+              <PendingDaysList items={pending} onOpen={openPending} />
+              {openReviewDates.size && (readOnly || reviewRequests.some((item) => item.status === "open" && item.origin === "dp")) ? (
                 <div className="flex flex-wrap items-center gap-3 rounded-ds-btn-lg border border-ds-info/20 bg-ds-info-bg px-4 py-2.5">
                   <p className="min-w-0 flex-1 text-sm text-ds-ink-2">
                     <strong className="text-ds-ink">{openReviewDates.size} {openReviewDates.size === 1 ? "dia" : "dias"} {readOnly ? "com revisão pedida" : "para revisar"}</strong>
