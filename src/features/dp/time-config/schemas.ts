@@ -100,6 +100,7 @@ const journeyFieldsObjectSchema = z.object({
   useDefinedShiftWhenShorter: z.boolean().optional(),
   toleranceMinutes: z.number().int().min(0, 'A tolerância não pode ser negativa.').max(10, 'A tolerância vai até 10 minutos por dia (art. 58 §1º da CLT).').optional(),
   breakReductionToleranceMinutes: z.number().int().min(0).max(5, 'A redução do intervalo vai até 5 minutos (TST, Tema 14).').optional(),
+  shortBreakReductionToleranceMinutes: z.number().int().min(0).max(5, 'A redução do intervalo curto vai até 5 minutos.').optional(),
   breakExcessToleranceMinutes: z.number().int().min(0).max(10, 'O excesso do intervalo vai até 10 minutos.').optional(),
   coveragePolicy: z.object({
     jobRoleIds: z.array(idSchema).max(50),

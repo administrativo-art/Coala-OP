@@ -3894,6 +3894,8 @@ export type DPJourney = {
    */
   breakReductionToleranceMinutes?: number;
   breakExcessToleranceMinutes?: number;
+  /** Redução tolerada nos intervalos de 15 e 30 min (02/12/2026). Ausente = 2. */
+  shortBreakReductionToleranceMinutes?: number;
   /**
    * Política de jornada de cobertura: para quem tem um destes cargos ou funções, um turno menor que a carga marca o
    * início e a cobertura mínima, e a pessoa pode estender até completar a carga. Só vale com

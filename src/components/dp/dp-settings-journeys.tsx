@@ -62,6 +62,7 @@ type JourneyForm = {
   toleranceMinutes: string;
   breakReductionToleranceMinutes: string;
   breakExcessToleranceMinutes: string;
+  shortBreakReductionToleranceMinutes: string;
   maxConsecutiveWorkDays: string;
   sundayCadenceWeeks: string;
   allowedShiftDefinitionIds: string[];
@@ -71,7 +72,7 @@ type JourneyForm = {
 };
 
 // Tolerância da jornada: vale enquanto a política de hora extra do dia não definir as próprias.
-const BREAK_REDUCTION_NOTE = 'Minutos a menos aceitos no intervalo de 1h ou mais (TST, Tema 14: até 5 no total, só se eventual). Intervalo de 15 e 30 min não tem tolerância na redução. Acima disso, todo o tempo suprimido vira indenização.';
+const BREAK_REDUCTION_NOTE = 'Minutos a menos aceitos no intervalo de 1h ou mais (TST, Tema 14: até 5 no total, só se eventual). Acima disso, todo o tempo suprimido vira indenização.';
 const BREAK_EXCESS_NOTE = 'Minutos a mais no intervalo que ainda contam como trabalhados. Passou disso, todo o excesso desconta no saldo do dia.';
 const TOLERANCE_NOTE = 'Se a política de hora extra da pessoa definir tolerâncias, valem as da política. Sem isso, este valor vale para a entrada e a saída; o intervalo tem as tolerâncias próprias abaixo.';
 
@@ -126,6 +127,7 @@ function formFor(item?: DPJourney): JourneyForm {
     toleranceMinutes: item ? item.toleranceMinutes === undefined ? '' : String(item.toleranceMinutes) : '5',
     breakReductionToleranceMinutes: String(item?.breakReductionToleranceMinutes ?? 5),
     breakExcessToleranceMinutes: String(item?.breakExcessToleranceMinutes ?? 5),
+    shortBreakReductionToleranceMinutes: String(item?.shortBreakReductionToleranceMinutes ?? 2),
     maxConsecutiveWorkDays: String(item?.weeklyRest?.maxConsecutiveWorkDays ?? 5),
     sundayCadenceWeeks: item?.weeklyRest?.sundayCadenceWeeks ? String(item.weeklyRest.sundayCadenceWeeks) : '',
     allowedShiftDefinitionIds: item?.allowedShiftDefinitionIds ?? [],
@@ -270,6 +272,10 @@ function buildPayload(form: JourneyForm) {
   if (!Number.isInteger(breakReductionToleranceMinutes) || breakReductionToleranceMinutes < 0 || breakReductionToleranceMinutes > 5) {
     throw new Error('A redução tolerada do intervalo vai de 0 a 5 minutos (TST, Tema 14).');
   }
+  const shortBreakReductionToleranceMinutes = Number(form.shortBreakReductionToleranceMinutes);
+  if (!Number.isInteger(shortBreakReductionToleranceMinutes) || shortBreakReductionToleranceMinutes < 0 || shortBreakReductionToleranceMinutes > 5) {
+    throw new Error('A redução do intervalo de 15 e 30 minutos vai de 0 a 5 minutos.');
+  }
   const breakExcessToleranceMinutes = Number(form.breakExcessToleranceMinutes);
   if (!Number.isInteger(breakExcessToleranceMinutes) || breakExcessToleranceMinutes < 0 || breakExcessToleranceMinutes > 10) {
     throw new Error('O excesso tolerado do intervalo vai de 0 a 10 minutos.');
@@ -299,6 +305,7 @@ function buildPayload(form: JourneyForm) {
     ...(toleranceMinutes !== undefined ? { toleranceMinutes } : {}),
     breakReductionToleranceMinutes,
     breakExcessToleranceMinutes,
+    shortBreakReductionToleranceMinutes,
     ...(form.allowedShiftDefinitionIds.length ? { allowedShiftDefinitionIds: form.allowedShiftDefinitionIds } : {}),
     applicability: form.applicability,
     validFrom: form.validFrom,
@@ -364,6 +371,7 @@ export function DPSettingsJourneys() {
             toleranceMinutes: payload.toleranceMinutes ?? null,
             breakReductionToleranceMinutes: payload.breakReductionToleranceMinutes,
             breakExcessToleranceMinutes: payload.breakExcessToleranceMinutes,
+            shortBreakReductionToleranceMinutes: payload.shortBreakReductionToleranceMinutes,
             // Esvaziar cargos e funções remove a política do rascunho (null apaga o campo na mescla).
             coveragePolicy: null, // a política de cobertura agora é por pessoa, no cadastro do colaborador
             validTo: form.validTo || null,
@@ -555,6 +563,7 @@ export function DPSettingsJourneys() {
                 {item.toleranceMinutes ? `${item.toleranceMinutes} min` : 'Sem tolerância'}
               </PanelField>
               <PanelField label="Redução tolerada do intervalo">{`${item.breakReductionToleranceMinutes ?? 5} min (1h ou mais)`}</PanelField>
+              <PanelField label="Redução tolerada (intervalo de 15 e 30 min)">{`${item.shortBreakReductionToleranceMinutes ?? 2} min`}</PanelField>
               <PanelField label="Excesso tolerado do intervalo">{`${item.breakExcessToleranceMinutes ?? 5} min`}</PanelField>
               <p className="text-[13px] text-ds-ink-muted">{TOLERANCE_NOTE}</p>
             </PanelSection>
@@ -721,6 +730,11 @@ export function DPSettingsJourneys() {
                 <Input id="journey-break-reduction" type="number" min={0} max={5} className={fieldInputClass}
                   value={form.breakReductionToleranceMinutes}
                   onChange={(event) => setForm((current) => ({ ...current, breakReductionToleranceMinutes: event.target.value }))} />
+              </Field>
+              <Field label="Redução tolerada do intervalo de 15 e 30 min" htmlFor="journey-break-short-reduction" hint="Minutos a menos aceitos nos intervalos de 15 e 30 min. Padrão 2. Acima disso, o intervalo vira alerta e o suprimido vai para indenização.">
+                <Input id="journey-break-short-reduction" type="number" min={0} max={5} className={fieldInputClass}
+                  value={form.shortBreakReductionToleranceMinutes}
+                  onChange={(event) => setForm((current) => ({ ...current, shortBreakReductionToleranceMinutes: event.target.value }))} />
               </Field>
               <Field label="Excesso tolerado do intervalo" htmlFor="journey-break-excess" hint={BREAK_EXCESS_NOTE}>
                 <Input id="journey-break-excess" type="number" min={0} max={10} className={fieldInputClass}
