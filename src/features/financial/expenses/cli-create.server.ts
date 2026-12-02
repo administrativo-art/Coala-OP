@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { matchesPersonWorkspace } from "@/features/privacy/person-workspace";
 import { normalizeBrazilianDocument, validBrazilianTaxId } from "../beneficiaries/normalization";
 import { financialExpenseAccountingFields, financialExpenseCompetenceMonth } from "../lib/expense-accounting-contract";
-import type { CliExpenseCreateInput } from "./cli-create-contract";
+import type { CliExpenseCreateInput, CliExpenseRateioInput } from "./cli-create-contract";
 
 const dueTimestamp = (date: string) => Timestamp.fromDate(new Date(`${date}T12:00:00-03:00`));
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -15,17 +15,32 @@ const dateKey = (value: unknown) => value && typeof value === "object" && "toDat
   : typeof value === "string" ? value.slice(0, 10) : "";
 
 function businessKey(input: CliExpenseCreateInput, workspaceId: string) {
+  if (input.forecast) {
+    return hash({ workspaceId, seriesKey: input.forecast.seriesKey, competenceMonth: input.competenceMonth });
+  }
   return hash({ workspaceId, supplierId: input.supplierEntityId, unitId: input.unitId,
     competenceMonth: input.competenceMonth, totalCents: input.totalCents });
 }
 
 function sameBusinessExpense(data: FirebaseFirestore.DocumentData, input: CliExpenseCreateInput, workspaceId: string) {
+  if (input.forecast) {
+    return (data.workspaceId === workspaceId || (!data.workspaceId && data.sourceType === "recurring_expense_forecast"))
+      && data.provisionSeriesKey === input.forecast.seriesKey
+      && financialExpenseCompetenceMonth(data) === input.competenceMonth
+      && data.status !== "cancelled";
+  }
+  if (data.provisionType === "forecast" && data.cliCreationFingerprint) return false;
   return data.workspaceId === workspaceId && data.supplierId === input.supplierEntityId
     && data.unitId === input.unitId && financialExpenseCompetenceMonth(data) === input.competenceMonth
     && Math.round(Number(data.totalValue) * 100) === input.totalCents;
 }
 
 function expenseCandidates(input: CliExpenseCreateInput, workspaceId: string) {
+  if (input.forecast) {
+    return [financialDbAdmin.collection("expenses")
+      .where("provisionSeriesKey", "==", input.forecast.seriesKey)
+      .where("provisionCompetence", "==", input.competenceMonth).limit(11)];
+  }
   const base = financialDbAdmin.collection("expenses")
     .where("supplierId", "==", input.supplierEntityId)
     .where("workspaceId", "==", workspaceId)
@@ -35,21 +50,60 @@ function expenseCandidates(input: CliExpenseCreateInput, workspaceId: string) {
 }
 
 function candidateRows(rows: FirebaseFirestore.QuerySnapshot[], input: CliExpenseCreateInput, workspaceId: string, ownId: string) {
-  if (rows.some(row => row.size >= 101)) throw new CliExpenseConflict("Histórico equivalente excede o limite de conferência; revise manualmente.");
+  if (rows.some(row => row.size >= (input.forecast ? 11 : 101))) {
+    throw new CliExpenseConflict("Histórico equivalente excede o limite de conferência; revise manualmente.");
+  }
   const unique = new Map(rows.flatMap(row => row.docs).map(row => [row.id, row]));
   return [...unique.values()].filter(row => row.id !== ownId && sameBusinessExpense(row.data(), input, workspaceId));
 }
 
+type RateioInput = CliExpenseRateioInput["apportionments"];
+
+function rateioReferences(rows: RateioInput = []) {
+  return rows.map(row => financialDbAdmin.collection("resultCenters").doc(row.resultCenterId));
+}
+
+function rateioRows(rows: RateioInput, centers: FirebaseFirestore.DocumentSnapshot[], workspaceId: string) {
+  const stored = rows.map((row, index) => {
+    const center = centers[index];
+    const name = String(center.get("name") ?? "").trim();
+    if (!center.exists || center.id !== row.resultCenterId || !name
+      || center.get("active") === false || center.get("status") === "inactive"
+      || (center.get("workspaceId") ?? workspaceId) !== workspaceId) {
+      throw new CliExpenseConflict("O rateio contém um centro indisponível.");
+    }
+    return { resultCenterId: center.id, resultCenter: name, resultCenterName: name, percentage: row.percentageBasisPoints / 100 };
+  });
+  if (new Set(stored.map(row => row.resultCenter)).size !== stored.length) {
+    throw new CliExpenseConflict("Os centros do rateio devem ter nomes distintos.");
+  }
+  return stored;
+}
+
+function rateioFields(rows: ReturnType<typeof rateioRows>, competenceMonth: string) {
+  const effectiveFrom = `${competenceMonth}-01`;
+  const rateioVersionId = randomUUID();
+  return {
+    isApportioned: true, apportionments: rows, resultCenterId: null, resultCenterName: null, resultCenter: null,
+    rateioCriterion: "fixed", rateioFirstMonthMode: "full", rateioEffectiveFrom: dueTimestamp(effectiveFrom), rateioVersionId,
+    rateioPolicy: {
+      criterion: "fixed", firstMonthMode: "full", effectiveFrom, versionId: rateioVersionId,
+      participants: rows.map(({ resultCenter, percentage }) => ({ resultCenter, percentage })),
+    },
+  };
+}
+
 export async function preflightCliExpense(input: CliExpenseCreateInput, workspaceId: string) {
   const expenseId = `expense_cli_${createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 40)}`;
-  const [modernQuery, legacyQuery] = expenseCandidates(input, workspaceId);
-  const [modernRows, legacyRows, entity, unit, account, children, center] = await Promise.all([
-    modernQuery.get(), legacyQuery.get(),
+  const refs = rateioReferences(input.apportionments);
+  const [rows, entity, unit, account, children, center, allocationCenters] = await Promise.all([
+    Promise.all(expenseCandidates(input, workspaceId).map(query => query.get())),
     dbAdmin.collection("entities").doc(input.supplierEntityId).get(),
     dbAdmin.collection("kiosks").doc(input.unitId).get(),
     financialDbAdmin.collection("accounts").doc(input.accountPlanId).get(),
     financialDbAdmin.collection("accounts").where("parentId", "==", input.accountPlanId).limit(1).get(),
     financialDbAdmin.collection("resultCenters").doc(input.referenceResultCenterId).get(),
+    refs.length ? financialDbAdmin.getAll(...refs) : [],
   ]);
   const document = normalizeBrazilianDocument(entity.get("document") ?? entity.get("cnpj"));
   const person = document.length === 11;
@@ -67,7 +121,8 @@ export async function preflightCliExpense(input: CliExpenseCreateInput, workspac
     || (Array.isArray(center.get("unitIds")) && !center.get("unitIds").includes(input.unitId))) {
     throw new CliExpenseConflict("Fornecedor, unidade, conta ou centro indisponível para esta despesa.");
   }
-  const candidates = candidateRows([modernRows, legacyRows], input, workspaceId, expenseId);
+  if (input.apportionments) rateioRows(input.apportionments, allocationCenters, workspaceId);
+  const candidates = candidateRows(rows, input, workspaceId, expenseId);
   const likelyDuplicates = candidates.map(row => row.id);
   const duplicateDetails = candidates.map(row => ({
     expenseId: row.id, description: String(row.get("description") ?? "").slice(0, 140),
@@ -105,22 +160,23 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
   const expenseRef = financialDbAdmin.collection("expenses").doc(expenseId);
   const accountRef = financialDbAdmin.collection("accounts").doc(input.accountPlanId);
   const centerRef = financialDbAdmin.collection("resultCenters").doc(input.referenceResultCenterId);
-  const [modernQuery, legacyQuery] = expenseCandidates(input, workspaceId);
+  const refs = rateioReferences(input.apportionments);
   return financialDbAdmin.runTransaction(async transaction => {
-    const [existing, claim, modernRows, legacyRows, account, accountChildren, center] = await Promise.all([
+    const [existing, claim, rows, account, accountChildren, center, allocationCenters] = await Promise.all([
       transaction.get(expenseRef),
       transaction.get(claimRef),
-      transaction.get(modernQuery), transaction.get(legacyQuery),
+      Promise.all(expenseCandidates(input, workspaceId).map(query => transaction.get(query))),
       transaction.get(accountRef),
       transaction.get(financialDbAdmin.collection("accounts").where("parentId", "==", input.accountPlanId).limit(1)),
       transaction.get(centerRef),
+      refs.length ? transaction.getAll(...refs) : [],
     ]);
     if (existing.exists) {
       if (existing.get("workspaceId") !== workspaceId || existing.get("cliCreationFingerprint") !== fingerprint
         || existing.get("supplierId") !== input.supplierEntityId) throw new CliExpenseConflict("Chave de idempotência usada com outros dados.");
       return { expenseId, duplicate: true };
     }
-    const likelyDuplicates = candidateRows([modernRows, legacyRows], input, workspaceId, expenseId).map(row => row.id);
+    const likelyDuplicates = candidateRows(rows, input, workspaceId, expenseId).map(row => row.id);
     if (claim.exists) throw new CliExpenseConflict("Reserva de despesa equivalente já existe; confira o ID anterior.");
     if (likelyDuplicates.length > 0 && (!input.overrideDuplicate || !likelyDuplicates.includes(input.overrideDuplicate.expenseId))) {
       throw new CliExpenseConflict("Despesa equivalente encontrada; confira antes de criar outra.");
@@ -139,7 +195,8 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
     const now = Timestamp.now();
     const competenceDate = dueTimestamp(`${input.competenceMonth}-01`);
     const installments = input.installments.map(item => ({
-      number: item.number, dueDate: dueTimestamp(item.dueDate), value: item.amountCents / 100, status: "pending",
+      number: item.number, dueDate: dueTimestamp(item.dueDate), value: item.amountCents / 100,
+      status: input.forecast ? "provisioned" : "pending",
     }));
     const centerName = String(center.get("name"));
     transaction.create(expenseRef, {
@@ -149,12 +206,17 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
       totalValue: input.totalCents / 100, competenceDate, provisionCompetence: input.competenceMonth,
       dueDate: installments[0].dueDate, paymentMethod: installments.length > 1 ? "installments" : "single",
       installmentType: installments.length > 1 ? "varied" : null,
-      installments, status: "pending", provisionType: "actual",
+      installments, status: input.forecast ? "provisioned" : "pending",
+      provisionType: input.forecast ? "forecast" : "actual",
+      ...(input.forecast ? {
+        provisionSeriesKey: input.forecast.seriesKey, sourceType: "recurring_expense_forecast",
+      } : {}),
       accountPlan: input.accountPlanId, accountId: input.accountPlanId,
       accountPlanName: String(account.get("name") ?? input.accountPlanId),
       referenceResultCenterId: input.referenceResultCenterId, referenceResultCenterName: centerName,
       resultCenterId: input.referenceResultCenterId, resultCenterName: centerName, resultCenter: centerName,
       isApportioned: false, apportionments: null, hasAccountAllocations: false, accountAllocations: null,
+      ...(input.apportionments ? rateioFields(rateioRows(input.apportionments, allocationCenters, workspaceId), input.competenceMonth) : {}),
       hasPersonAllocations: false, personAllocations: null,
       obligationId: `obl_${expenseId}`, cliCreationFingerprint: fingerprint,
       ...(input.overrideDuplicate ? { duplicateOverride: { ...input.overrideDuplicate, actorId: actor.uid, at: now } } : {}),
@@ -162,5 +224,61 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
     });
     transaction.create(claimRef, { workspaceId, expenseId, createdAt: now });
     return { expenseId, duplicate: false };
+  });
+}
+
+function assessRateio(input: CliExpenseRateioInput, workspaceId: string, snapshot: FirebaseFirestore.DocumentSnapshot,
+  centers: FirebaseFirestore.DocumentSnapshot[]) {
+  const expense = snapshot.data();
+  if (!expense || expense.workspaceId !== workspaceId || expense.unitId !== input.unitId
+    || expense.provisionType !== "actual" || expense.status !== "pending"
+    || expense.accountPlan !== input.accountPlanId || expense.referenceResultCenterId !== input.referenceResultCenterId
+    || financialExpenseCompetenceMonth(expense) !== input.competenceMonth
+    || Math.round(Number(expense.totalValue) * 100) !== input.totalCents
+    || expense.sourceSettlement || expense.sourceSettlementReversal || expense.supplierPixInstallmentLock
+    || expense.paidAt || expense.linkedBankTransactionId || expense.hasPersonAllocations === true
+    || expense.competenceClosed === true || expense.periodStatus === "closed") {
+    throw new CliExpenseConflict("A despesa não está aberta ou diverge da identificação confirmada.");
+  }
+  const next = rateioRows(input.apportionments, centers, workspaceId);
+  const before = Array.isArray(expense.apportionments) ? expense.apportionments : [];
+  const changed = expense.isApportioned !== true || expense.resultCenter != null || expense.resultCenterId != null
+    || before.length !== next.length
+    || next.some(row => !before.some(current => current.resultCenterId === row.resultCenterId
+      && current.percentage === row.percentage && current.resultCenter === row.resultCenter));
+  const preflightToken = hash({ input, workspaceId, next, changed, before, rateioVersionId: expense.rateioVersionId ?? null,
+    directCenter: expense.resultCenterId ?? expense.resultCenter ?? null });
+  return {
+    expenseId: input.expenseId, preflightToken, changed, next, before,
+    previousCenterId: expense.resultCenterId ?? expense.resultCenter ?? null,
+  };
+}
+
+export async function preflightCliRateio(input: CliExpenseRateioInput, workspaceId: string) {
+  const [expense, centers] = await Promise.all([
+    financialDbAdmin.collection("expenses").doc(input.expenseId).get(),
+    financialDbAdmin.getAll(...rateioReferences(input.apportionments)),
+  ]);
+  const { expenseId, preflightToken, changed, next } = assessRateio(input, workspaceId, expense, centers);
+  return { expenseId, preflightToken, changed, apportionments: next };
+}
+
+export async function updateCliRateio(input: CliExpenseRateioInput, preflightToken: string, workspaceId: string, actor: { uid: string }) {
+  const ref = financialDbAdmin.collection("expenses").doc(input.expenseId);
+  return financialDbAdmin.runTransaction(async transaction => {
+    const [expense, centers] = await Promise.all([transaction.get(ref), transaction.getAll(...rateioReferences(input.apportionments))]);
+    const assessment = assessRateio(input, workspaceId, expense, centers);
+    if (assessment.changed && assessment.preflightToken !== preflightToken) {
+      throw new CliExpenseConflict("O rateio mudou desde a prévia. Confira a despesa novamente.");
+    }
+    if (assessment.changed) {
+      const now = Timestamp.now();
+      transaction.update(ref, { ...rateioFields(assessment.next, input.competenceMonth), updatedAt: now, updatedBy: actor.uid });
+      transaction.create(ref.collection("events").doc(), {
+        type: "EXPENSE_RATEIO_UPDATED", at: now, actorId: actor.uid,
+        previousCenterId: assessment.previousCenterId, before: assessment.before, after: assessment.next,
+      });
+    }
+    return { expenseId: input.expenseId, changed: assessment.changed, apportionments: assessment.next };
   });
 }
