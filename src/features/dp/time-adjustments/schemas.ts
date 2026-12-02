@@ -130,6 +130,10 @@ export const mirrorActionSchema = z.object({ action: z.literal('generate'), comp
 // Sem pessoa: resumo do mês (situação dos pacotes, atrasados e finalização).
 export const closingPackageQuerySchema = z.object({ competence, employeeUid: uid.optional(), organizationKey: organizationKey.optional() }).strict();
 const packageVersion = z.number().int().positive();
+/** Sem `file`, lista os arquivos; com `file`, baixa o de uma versão e tentativa. */
+export const closingPackageFilesQuerySchema = z.object({ competence, employeeUid: uid, version: z.coerce.number().int().positive().optional(),
+  attempt: z.coerce.number().int().positive().optional(), file: z.enum(['sent', 'signed', 'company_signature']).optional() }).strict()
+  .refine((value) => !value.file || (value.version && value.attempt), 'Informe a versão e o envio do arquivo.');
 export const closingPackageActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('send'), competence, expectedVersion: packageVersion, employeeUid: uid }).strict(),
   z.object({ action: z.literal('finalize'), competence, expectedVersion: packageVersion, organizationKey: organizationKey.optional() }).strict(),

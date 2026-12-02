@@ -614,3 +614,64 @@ export async function checkOverdueClosingPackages(workspaceId: string, injected:
   await deps.notices.resolve(workspaceId, [...overdueByClosure.keys()], false);
   return { checked: packs.size, overdueClosures: overdueByClosure.size };
 }
+
+export type ClosingPackageFileKind = 'sent' | 'signed' | 'company_signature';
+/** Uma tentativa de envio de uma versão do fechamento, com os arquivos que podem ser entregues. */
+export type ClosingPackageFileEntry = { version: number; attempt: number; current: boolean; status: string; sentAt: string | null;
+  signedAt: string | null; files: ClosingPackageFileKind[] };
+type StoredFile = ClosingPackageFileEntry & { paths: Partial<Record<ClosingPackageFileKind, { path: string; sha256: string | null }>> };
+
+/** O pacote traz o contracheque: mesmo recorte de quem confere a folha (fechar, revisar e todas as unidades). */
+function assertPackageAudit(context: ServerUserContext) {
+  assertClosureAccess(context, 'close');
+  if (!canReadReconciliation(context)) {
+    throw new AppError({ code: 'PTRP_PACKAGE_AUDIT_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para baixar os arquivos do pacote.' });
+  }
+}
+
+async function storedPackageFiles(deps: Dependencies, workspaceId: string, competence: string, uid: string): Promise<StoredFile[]> {
+  const versions = await deps.hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence)).collection('versions').listDocuments();
+  const records = await Promise.all(versions.map(async (version) => (await closingPackages(version).doc(uid).get()).data() as ClosingPackageRecord | undefined));
+  const entry = (record: ClosingPackageRecord, attempt: number, current: boolean, status: string, sentAt: string | null, signedAt: string | null,
+    sent: { storagePath: string; sha256: string } | null, company: string | null, signedPath?: string | null, signedHash?: string | null): StoredFile => {
+    const paths: StoredFile['paths'] = {};
+    if (sent) paths.sent = { path: sent.storagePath, sha256: sent.sha256 };
+    if (signedPath) paths.signed = { path: signedPath, sha256: signedHash ?? null };
+    if (company) paths.company_signature = { path: company, sha256: null };
+    return { version: record.closureVersion, attempt, current, status, sentAt, signedAt, files: Object.keys(paths) as ClosingPackageFileKind[], paths };
+  };
+  return records.filter((record): record is ClosingPackageRecord => Boolean(record)).flatMap((record) => [
+    entry(record, record.attempt ?? 1, true, record.status, record.sentAt, record.signedAt, record.bundle ?? null,
+      record.employerSignature?.storagePath ?? null, record.signedStoragePath, record.signedSha256),
+    ...(record.attempts ?? []).map((old) => entry(record, old.attempt, false, old.endedStatus, old.sentAt, old.signedAt ?? null, old.bundle,
+      old.employerSignaturePath, old.signedStoragePath, old.signedSha256)),
+  ]).sort((left, right) => right.version - left.version || right.attempt - left.attempt);
+}
+
+/** GET: pacotes enviados de todas as versões do mês, inclusive de antes de uma reabertura. */
+export async function listClosingPackageFiles(context: ServerUserContext, query: { competence: string; employeeUid: string }, injected: Partial<Dependencies> = {}) {
+  const deps = { ...defaults, ...injected };
+  assertPackageAudit(context);
+  const entries = await storedPackageFiles(deps, context.workspace_id, query.competence, query.employeeUid);
+  return { entries: entries.map(({ paths: _paths, ...view }) => view) };
+}
+
+/** GET de um arquivo: confere o hash gravado e registra quem baixou antes de entregar. */
+export async function readClosingPackageFile(context: ServerUserContext,
+  query: { competence: string; employeeUid: string; version: number; attempt: number; file: ClosingPackageFileKind }, injected: Partial<Dependencies> = {}) {
+  const deps = { ...defaults, ...injected };
+  assertPackageAudit(context);
+  const found = (await storedPackageFiles(deps, context.workspace_id, query.competence, query.employeeUid))
+    .find((item) => item.version === query.version && item.attempt === query.attempt)?.paths[query.file];
+  if (!found) throw fail('PTRP_PACKAGE_FILE_NOT_FOUND', 'Arquivo não encontrado neste pacote.', 'NOT_FOUND');
+  const bytes = await deps.storage.download(found.path);
+  if (found.sha256 && sha256(bytes) !== found.sha256) throw fail('PTRP_PACKAGE_FILE_INTEGRITY', 'O arquivo guardado falhou na conferência de integridade.', 'DATA_INTEGRITY');
+  const at = deps.now();
+  await deps.mainDb.collection('actionLogs').add({ workspace_id: context.workspace_id, user_id: context.decoded.uid, module: 'dp.timeClosure',
+    action: 'closing_package_downloaded', metadata: { employeeUid: query.employeeUid, competence: query.competence, version: query.version,
+      attempt: query.attempt, file: query.file, sha256: sha256(bytes) }, timestamp: at });
+  const label = { sent: 'enviado', signed: 'assinado', company_signature: 'assinatura-da-empresa' }[query.file];
+  const extension = query.file === 'company_signature' ? 'pdf.p7s' : 'pdf';
+  return { bytes, contentType: query.file === 'company_signature' ? 'application/pkcs7-signature' : 'application/pdf',
+    filename: `fechamento-${query.competence}-v${query.version}-envio${query.attempt}-${label}.${extension}` };
+}
