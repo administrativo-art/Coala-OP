@@ -419,3 +419,46 @@ test('os dois modos não se misturam e fechar exige todas as unidades da organiz
   const lock = await personClosureLock({ hrDb: hrDbAdmin, mainDb: dbAdmin }, other.ids.workspaceId, other.ids.mover, competence);
   assert.equal(lock.stateOf(await lock.ref.get()).closed, true);
 });
+
+test('hora extra sem destino trava só a organização do dia, e quem tem parte fechada ainda decide o resto', async (t) => {
+  const previous = process.env.DP_TIME_OVERTIME_DECISION_ENABLED;
+  t.after(() => { if (previous === undefined) delete process.env.DP_TIME_OVERTIME_DECISION_ENABLED; else process.env.DP_TIME_OVERTIME_DECISION_ENABLED = previous; });
+  process.env.DP_TIME_OVERTIME_DECISION_ENABLED = 'true';
+  const { ids, deps, admin, close } = await scenario('org-extra');
+  const { actOnBankReview, readOvertimeMonth } = await import('../../src/features/dp/time-bank/overtime-decision.server.ts');
+  const reviewDeps = { ...deps, now: () => new Date('2026-10-17T12:00:00.000Z') };
+  const journeyId = `${ids.workspaceId}-journey`;
+  const days = [['A', ids.unitA, `${competence}-04`], ['B', ids.unitB, `${competence}-18`]];
+  await Promise.all([
+    dbAdmin.collection('dp_journeys').doc(journeyId).set({ lineageId: journeyId, version: 1, status: 'published', validFrom: `${competence}-01`, cycleLengthDays: 7,
+      days: [1, 2, 3, 4, 5, 6, 7].map((dayIndex) => ({ dayIndex, plannedMinutes: 240, isRestDay: false })), toleranceMinutes: 0 }),
+    dbAdmin.collection('dp_overtimePolicies').doc(`${ids.workspaceId}-policy`).set({ lineageId: `${ids.workspaceId}-policy`, version: 1, status: 'published', name: 'Extra',
+      applicability: { scope: { kind: 'company' }, collaboratorIds: [ids.mover] }, validFrom: '2026-01-01', externalCoverageRule: 'origin',
+      categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true }],
+      timeBank: { enabled: true, allowNegativeBalance: true, expiredBalanceDestination: 'review' } }),
+    ...days.flatMap(([label, unitId, date], index) => {
+      const schedule = dbAdmin.collection('dp_schedules').doc(`${ids.workspaceId}-${label}`);
+      return [schedule.set({ year: 2026, month: 8, unitId, locked: true, createdAt: new Date('2026-07-20T00:00:00Z') }),
+        schedule.collection('shifts').doc(`${ids.workspaceId}-${date}`).set({ scheduleId: schedule.id, unitId, userId: ids.mover, type: 'work', date,
+          startTime: '08:00', endTime: '12:00', journeyResolution: { journeyId, lineageId: journeyId, version: 1 } }),
+        ...['08:00', '13:00'].map((time, half) => hrDbAdmin.collection('repP_receipts').doc(`${ids.workspaceId}-${date}-${half}`).set({ workspaceId: ids.workspaceId,
+          employeeId: ids.mover, recordedDate: date, status: 'issued', snapshot: { nsr: index * 2 + half + 1, markedAt: `${date}T${time}:00-0300`, executionUnitId: unitId } }))];
+    }),
+  ]);
+
+  await assert.rejects(close(ids.orgB, 0), (error) => error.code === 'PTRP_CLOSURE_OVERTIME_UNDECIDED' && /18\/08/.test(error.safeMessage) && !/04\/08/.test(error.safeMessage));
+  const query = { competence, employeeUid: ids.mover };
+  const batch = async (reason) => actOnBankReview(admin, { action: 'decideOvertimeBatch', employeeUid: ids.mover, competence, operationId: randomUUID(),
+    expectedRevision: (await readOvertimeMonth(admin, query, reviewDeps)).revision, destination: 'time_bank', reason }, reviewDeps);
+  assert.equal((await batch('Cobertura de colega')).approved, 2);
+  const decisionRef = (await hrDbAdmin.collection('dp_timeOvertimeDecisions').where('employeeUid', '==', ids.mover).get()).docs[0].ref;
+  const saved = (await decisionRef.get()).get('days');
+  // Sem a escolha do dia de A, fechar B continua possível: o dia é de outra organização.
+  await decisionRef.update({ days: { [`${competence}-18`]: saved[`${competence}-18`] } });
+  await close(ids.orgB, 0);
+  const view = await readOvertimeMonth(admin, query, reviewDeps);
+  assert.deepEqual([view.closed, view.days.map((item) => item.date), view.review.undecided.map((item) => item.date)], [false, [`${competence}-04`], [`${competence}-04`]]);
+  await assert.rejects(close(ids.orgA, 1), { code: 'PTRP_CLOSURE_OVERTIME_UNDECIDED' });
+  assert.equal((await batch('Fechamento do caixa')).approved, 1);
+  assert.equal((await close(ids.orgA, 1)).version, 2);
+});

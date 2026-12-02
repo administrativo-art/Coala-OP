@@ -44,7 +44,7 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
       options: [overtimeOption, { ...overtimeOption, destination: 'time_bank', factor: 1 }],
       decision: overtimeSaved.length ? { date: date(5), sourceMinutes: 27, policy: { id: 'p', version: 1 }, parts: overtimeSaved[0].parts, reason: overtimeSaved[0].reason,
         decidedBy: E2E_USER.uid, decidedAt: `${date(8)}T12:00:00.000Z` } : null }],
-    review: { fingerprint: 'a'.repeat(64), confirmation: null, confirmEnabled: false, toApprove: 0, confirmBlockers: [],
+    review: { fingerprint: 'a'.repeat(64), confirmation: null, confirmEnabled: false, undecided: [], openMinutes: 0, confirmBlockers: [],
       policies: [{ id: 'p', version: 1, name: 'Política E2E', validFrom: `${openMonth}-01`, timeBank: { enabled: true }, dailyLimitMinutes: null, weeklyLimitMinutes: null,
         categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true }] }],
       lines: [{ date: date(5), line: overtimeSaved.length ? { nature: 'payroll_overtime', minutes: 27, reason: 'worked_more', categoryId: 'he1', ratePercent: 50, decided: true }

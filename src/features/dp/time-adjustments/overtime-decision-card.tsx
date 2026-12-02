@@ -16,7 +16,7 @@ import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 
 export type OvertimeMonthState = { view: OvertimeMonthView | null; error: string | null };
 
-const REASONS = ["Extensão combinada com a liderança", "Cobertura de colega", "Fechamento do caixa"];
+export const OVERTIME_REASON_OPTIONS = ["Extensão combinada com a liderança", "Cobertura de colega", "Fechamento do caixa"];
 const OTHER = "other";
 const dateBR = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
 // Instante gravado em UTC: a data mostrada é a do fuso do negócio.
@@ -59,7 +59,7 @@ export function OvertimeDaysList({ overtime, onOpen }: { overtime: OvertimeMonth
     <section aria-label="Hora extra por dia" className="overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface">
       <header className="border-b border-ds-divider px-4 py-3">
         <h3 className="text-sm font-black text-ds-ink">Hora extra por dia</h3>
-        <p className="text-xs text-ds-ink-muted">Dia sem escolha segue a regra da política. Isso não trava o fechamento.</p>
+        <p className="text-xs text-ds-ink-muted">Extra que pede aprovação precisa de destino, folha ou banco, antes de fechar o mês.</p>
       </header>
       <ul className="divide-y divide-ds-divider">
         {view.days.map((item) => {
@@ -173,7 +173,7 @@ function OvertimeForm({ date, employeeUid, firebaseUser, onSaved, view, item }: 
           {item.options.length > 1 && parts.length < Math.min(item.options.length, 8) && item.sourceMinutes > 1 ? <Button type="button" variant="ds-ghost" size="sm" onClick={() => setParts((current) => [...current, { option: "", minutes: "" }])}>Dividir em partes</Button> : null}
           <Select value={reason} onValueChange={(value) => { setReason(value); setError(null); }}>
             <SelectTrigger aria-label="Motivo da conferência"><SelectValue placeholder="Motivo da conferência" /></SelectTrigger>
-            <SelectContent>{REASONS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}<SelectItem value={OTHER}>Outro (descrever)</SelectItem></SelectContent>
+            <SelectContent>{OVERTIME_REASON_OPTIONS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}<SelectItem value={OTHER}>Outro (descrever)</SelectItem></SelectContent>
           </Select>
           {reason === OTHER ? <Textarea aria-label="Descreva o motivo" value={otherReason} maxLength={1000} className="min-h-16" placeholder="Motivo com ao menos 10 caracteres"
             onChange={(event) => { setOtherReason(event.target.value); setError(null); }} /> : null}

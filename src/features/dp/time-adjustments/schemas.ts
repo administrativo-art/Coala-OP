@@ -99,7 +99,9 @@ const bankReviewAct = { employeeUid: overtimeTarget, competence, operationId: z.
 export const bankReviewConfirmSchema = z.object({ action: z.literal('confirmBankReview'), ...bankReviewAct,
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export const bankReviewReopenSchema = z.object({ action: z.literal('reopenBankReview'), ...bankReviewAct }).strict();
-export type BankReviewInput = z.infer<typeof bankReviewConfirmSchema> | z.infer<typeof bankReviewReopenSchema>;
+export const overtimeBatchSchema = z.object({ action: z.literal('decideOvertimeBatch'), ...bankReviewAct,
+  destination: z.enum(['payroll', 'time_bank']), reason: z.string().trim().min(10, 'O motivo precisa ter ao menos 10 caracteres.').max(1000) }).strict();
+export type BankReviewInput = z.infer<typeof bankReviewConfirmSchema> | z.infer<typeof bankReviewReopenSchema> | z.infer<typeof overtimeBatchSchema>;
 export type OvertimeDecisionInput = z.infer<typeof overtimeDecisionSchema>;
 export type OvertimeRevokeInput = z.infer<typeof overtimeRevokeSchema>;
 const markAct = { employeeUid: overtimeTarget, operationId: z.string().uuid(), expectedRevision: z.number().int().min(0), checked: z.boolean() };
@@ -111,7 +113,7 @@ export const closureMarkSchema = z.discriminatedUnion('action', [
   if (value.action === 'markAbono' && value.checked && !value.reason) context.addIssue({ code: z.ZodIssueCode.custom, path: ['reason'], message: 'Informe o motivo do abono.' });
 });
 export type ClosureMarkInput = z.infer<typeof closureMarkSchema>;
-export const closureSubmitSchema = z.union([organizationCloseSchema, closureMarkSchema, closureCloseSchema, closureAlertReviewSchema, overtimeDecisionSchema, overtimeRevokeSchema, bankReviewConfirmSchema, bankReviewReopenSchema]);
+export const closureSubmitSchema = z.union([organizationCloseSchema, closureMarkSchema, closureCloseSchema, closureAlertReviewSchema, overtimeDecisionSchema, overtimeRevokeSchema, bankReviewConfirmSchema, bankReviewReopenSchema, overtimeBatchSchema]);
 export type ClosureAlertReviewInput = z.infer<typeof closureAlertReviewSchema>;
 export const closureRouteSchema = z.object({ competence }).strict();
 export const closureActionSchema = z.object({ action: z.literal('reopen'), expectedVersion: z.number().int().positive(),

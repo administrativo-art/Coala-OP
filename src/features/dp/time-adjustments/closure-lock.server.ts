@@ -21,6 +21,8 @@ export type PersonClosureLock = {
   /** Ler dentro da transação do chamador, quando houver: é o documento que o fechamento grava. */
   ref: DocumentReference;
   stateOf(snapshot: DocumentSnapshot): PersonClosureState;
+  /** Um dia do período preparado, para quem tem parte do mês fechada em uma organização e parte aberta em outra. */
+  lockedOn(snapshot: DocumentSnapshot, date: string): boolean;
 };
 
 /** Um dia (`AAAA-MM-DD`), o mês inteiro (`AAAA-MM`) ou alguns dias de um mesmo mês. */
@@ -45,7 +47,8 @@ async function prepare(deps: { hrDb: Firestore; mainDb: Firestore }, workspaceId
   }
   const lock: PersonClosureLock = { ref,
     // Sem organização resolvida (cadastro inconsistente, ou fechamento surgido depois deste preparo), trava.
-    stateOf: (snapshot) => personDaysLock(documentOf(snapshot), uid, dates, (date) => organizations?.get(date)) };
+    stateOf: (snapshot) => personDaysLock(documentOf(snapshot), uid, dates, (date) => organizations?.get(date)),
+    lockedOn: (snapshot, date) => personDaysLock(documentOf(snapshot), uid, [date], (day) => organizations?.get(day)).closed };
   return { lock, before };
 }
 
@@ -63,4 +66,11 @@ export async function readPersonClosure(deps: { hrDb: Firestore; mainDb: Firesto
   uid: string, period: ClosurePeriod): Promise<PersonClosureState> {
   const { lock, before } = await prepare(deps, workspaceId, uid, period);
   return lock.stateOf(before);
+}
+
+/** Preparo único com a leitura atual: o estado do período e o de cada dia dele. */
+export async function readPersonClosureDays(deps: { hrDb: Firestore; mainDb: Firestore }, workspaceId: string,
+  uid: string, period: ClosurePeriod) {
+  const { lock, before } = await prepare(deps, workspaceId, uid, period);
+  return { version: lock.stateOf(before).version, lockedOn: (date: string) => lock.lockedOn(before, date), dates: periodDates(period) };
 }

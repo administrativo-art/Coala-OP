@@ -6,6 +6,7 @@ import type { User as FirebaseUser } from "firebase/auth";
 import { InlineConfirm } from "@/components/patterns/inline-confirm";
 import { errorMessageOf } from "@/components/patterns/panel-form";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StatusPill } from "@/components/ui/status-pill";
 import { durationLabel } from "@/features/dp/rep-p/day-list";
 import { REASON_LABELS } from "@/features/dp/time-bank/time-bank-card";
@@ -14,7 +15,7 @@ import type { MonthReview, ReviewPolicy } from "@/features/dp/time-bank/overtime
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 
 import { bankSplit, confirmationMessage, destinationLabel } from "./bank-review-model";
-import { OvertimeDayCard, type OvertimeMonthState } from "./overtime-decision-card";
+import { OVERTIME_REASON_OPTIONS, OvertimeDayCard, type OvertimeMonthState } from "./overtime-decision-card";
 
 const TRIGGERS: Record<ReviewPolicy["categories"][number]["trigger"], string> = {
   workday: "Dia útil escalado, além do turno", specific_weekdays: "Dias da semana escolhidos", rest_day: "Trabalho em folga",
@@ -55,6 +56,63 @@ function PolicyDetails({ policy }: { policy: ReviewPolicy }) {
       </p>
     </div>
   </details>;
+}
+
+/** Mesma escolha para todos os dias ainda sem destino; cada dia continua podendo ser mudado depois. */
+function OvertimeBatch({ review, employeeUid, competence, revision, firebaseUser, onSaved }: {
+  review: MonthReview; employeeUid: string; competence: string; revision: number; firebaseUser: FirebaseUser | null; onSaved: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [asking, setAsking] = useState<"payroll" | "time_bank" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const attempt = useRef<{ body: string; id: string } | null>(null);
+  const total = review.undecided.reduce((sum, item) => sum + item.minutes, 0);
+  const short = (items: MonthReview["undecided"]) => items.map((item) => dateBR(item.date).slice(0, 5)).join(", ");
+  const days = short(review.undecided);
+  const eligible = (destination: "payroll" | "time_bank") => review.undecided.filter((item) => item.destinations.includes(destination));
+  const noOption = review.undecided.filter((item) => !item.destinations.length);
+  const question = (destination: "payroll" | "time_bank") => {
+    const out = review.undecided.filter((item) => !item.destinations.includes(destination));
+    return `${destination === "payroll" ? "Pagar na folha" : "Mandar para o banco de horas"} a hora extra de ${short(eligible(destination))}, em seu nome?`
+      + (out.length ? ` Ficam de fora, para escolher no dia: ${short(out)}.` : "");
+  };
+
+  async function send(destination: "payroll" | "time_bank") {
+    if (!firebaseUser) return;
+    const payload = { action: "decideOvertimeBatch", employeeUid, competence, destination, reason, expectedRevision: revision };
+    const body = JSON.stringify(payload);
+    if (attempt.current?.body !== body) attempt.current = { body, id: crypto.randomUUID() };
+    setBusy(true); setError(null);
+    try {
+      await authenticatedApiRequest("/api/dp/time-recording/closures", { method: "POST", json: { ...payload, operationId: attempt.current.id },
+        getIdToken: () => firebaseUser.getIdToken(), fallbackError: "Não foi possível registrar a hora extra." });
+      attempt.current = null;
+      onSaved();
+    } catch (cause) {
+      setError(errorMessageOf(cause, "Não foi possível registrar a hora extra."));
+    } finally {
+      setBusy(false); setAsking(null);
+    }
+  }
+
+  return <Panel title="Hora extra sem destino" aside={<StatusPill variant="warn">{review.undecided.length} {review.undecided.length === 1 ? "dia" : "dias"} · {durationLabel(total)}</StatusPill>}>
+    <div className="space-y-2 px-4 py-3">
+      <p className="text-sm text-ds-ink-2">{days}. Aplique a mesma escolha a todos ou ajuste dia a dia na tabela acima.</p>
+      {noOption.length ? <p className="text-sm font-semibold text-ds-danger">{short(noOption)}: a política não define folha nem banco. Corrija a faixa na política de hora extra para poder fechar o mês.</p> : null}
+      <Select value={reason} onValueChange={(value) => { setReason(value); setError(null); }}>
+        <SelectTrigger aria-label="Motivo da escolha em lote" className="max-w-sm"><SelectValue placeholder="Motivo da conferência" /></SelectTrigger>
+        <SelectContent>{OVERTIME_REASON_OPTIONS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+      </Select>
+      {error ? <p role="alert" className="text-xs font-semibold text-ds-danger">{error}</p> : null}
+      {asking ? <InlineConfirm message={question(asking)}
+        confirmLabel="Confirmar" loadingLabel="Registrando…" loading={busy} onConfirm={() => void send(asking)} onCancel={() => setAsking(null)} />
+        : <div className="flex flex-wrap gap-2">
+          <Button variant="ds-secondary" size="sm" disabled={!reason || !eligible("payroll").length} onClick={() => setAsking("payroll")}>Pagar todas na folha</Button>
+          <Button variant="ds-secondary" size="sm" disabled={!reason || !eligible("time_bank").length} onClick={() => setAsking("time_bank")}>Mandar todas para o banco</Button>
+        </div>}
+    </div>
+  </Panel>;
 }
 
 /** Etapa 2: o DP revisa o que as escolhas do dia e a política produziram no mês. */
@@ -138,6 +196,8 @@ export function BankReviewStep({ overtime, review, employeeUid, employeeName, co
         })}</tbody>
       </table></div> : <p className="px-4 py-6 text-center text-sm text-ds-ink-muted">Nenhum lançamento neste mês.</p>}
     </Panel>
+    {view.canDecide && review.undecided.length ? <OvertimeBatch review={review} employeeUid={employeeUid} competence={competence}
+      revision={view.revision} firebaseUser={firebaseUser} onSaved={onSaved} /> : null}
     {confirmation || review.confirmEnabled ? <Panel title={`Concluir a etapa 2 de ${first}`}
       aside={confirmation ? <StatusPill variant={confirmation.current ? "ok" : "danger"}>{confirmation.current ? "Confirmado" : "Conferir de novo"}</StatusPill> : null}>
       <div className="space-y-2 px-4 py-3">
@@ -152,9 +212,9 @@ export function BankReviewStep({ overtime, review, employeeUid, employeeName, co
         </div> : null}
         {asking === "confirmBankReview" ? <InlineConfirm message={confirmationMessage(review, durationLabel)}
           confirmLabel="Confirmar" loadingLabel="Confirmando…" loading={busy} onConfirm={() => void send("confirmBankReview")} onCancel={() => setAsking(null)} /> : null}
-        {asking === "reopenBankReview" ? <InlineConfirm message="A confirmação sai. As escolhas de cada dia, inclusive as aprovadas na confirmação, continuam." confirmLabel="Reabrir" loadingLabel="Reabrindo…" loading={busy}
+        {asking === "reopenBankReview" ? <InlineConfirm message="A confirmação sai. As escolhas de cada dia, inclusive as feitas em lote, continuam." confirmLabel="Reabrir" loadingLabel="Reabrindo…" loading={busy}
           onConfirm={() => void send("reopenBankReview")} onCancel={() => setAsking(null)} /> : null}
-        <p className="text-xs text-ds-ink-muted">A confirmação não fecha o mês nem cria bloqueio no fechamento.</p>
+        <p className="text-xs text-ds-ink-muted">A confirmação não fecha o mês. Extra sem destino impede a confirmação e o fechamento.</p>
       </div>
     </Panel> : null}
   </div>;
