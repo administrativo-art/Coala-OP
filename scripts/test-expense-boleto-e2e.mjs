@@ -9,7 +9,9 @@ if (!java && process.platform === "darwin") {
 }
 java ||= ["/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home", "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home"].find(path => existsSync(`${path}/bin/java`));
 if (!java || !existsSync(`${java}/bin/java`)) throw new Error("Java 11+ é necessário.");
-const tests = process.argv.includes("--supplier-pix-installments")
+const tests = process.argv.includes("--invoice-file-link")
+  ? "tests/e2e-api/expense-invoice-file-link.test.mts"
+  : process.argv.includes("--supplier-pix-installments")
   ? "tests/e2e-api/expense-supplier-pix-installments.test.mts"
   : process.argv.includes("--supplier-pix")
   ? "tests/e2e-api/expense-supplier-pix.test.mts"
