@@ -57,6 +57,22 @@ export function breakSummary(day: DayView) {
   return { expected, done: day.breakMinutes, difference: day.breakMinutes - expected };
 }
 
+/**
+ * Destino do intervalo suprimido (intrajornada, art. 71 §4º) para o alerta "Intervalo menor que o previsto". É parcela
+ * própria de indenização, na folha, fora do banco e da hora extra comum. Mostra o que a política vigente fará; sem
+ * pagamento na política (ou dia em conferência), diz que nada será lançado, para o DP não supor o contrário.
+ */
+export function suppressedBreakNote(day: DayView, lines: Array<{ nature: string; reason: string; minutes: number; ratePercent?: number }>) {
+  if (!day.incidents.includes("short_break")) return null;
+  const line = lines.find((item) => item.nature === "payroll_indemnity" && item.reason === "break_suppressed");
+  const minutes = line?.minutes ?? day.suppressedBreakMinutes ?? 0;
+  if (minutes > 0) {
+    const rate = line?.ratePercent;
+    return { pays: true as const, text: `Intervalo suprimido: ${minutes} min. Vai para a folha como indenização intrajornada${rate ? ` (+${rate}%)` : ""}, fora do banco e da hora extra.` };
+  }
+  return { pays: false as const, text: "A política vigente não paga o intervalo suprimido neste dia (ou o dia está em conferência). Nada será lançado por este intervalo." };
+}
+
 export type QueueTag = { label: "pedido" | "ausência" | "alerta" | "liberado" | "aviso" | "noite"; tone: "warn" | "info" | "danger" | "neutral" };
 
 /** Rótulo da fila a partir da situação que o registro já calculou com a resposta do servidor. */

@@ -6,6 +6,7 @@ import { FieldPath, type Firestore, type Transaction } from 'firebase-admin/fire
 import { readRepPMonthOfPerson } from '@/features/dp/rep-p/own-month.server';
 import { policyTargetOf } from '@/features/dp/time-config/policy-tolerance.server';
 import { activeOvertimePolicy, nightShiftEnabled, overtimeDecisionEnabled, reducedNightFrom, restRuleFrom, timeParticipation } from '@/features/dp/time-config/rollout.server';
+import { journeyBreakReductionTable } from '@/features/dp/time-config/policy-rules';
 import { participatesOn } from '@/features/dp/time-config/participation';
 import { readRepPMarkingsForMirror, readRepPPilotMarkingsForBank } from '@/features/dp/rep-p/service.server';
 import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workflow-types';
@@ -264,6 +265,7 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
       ...(raw.nightToleranceRule ? { nightToleranceRule: true } : {}),
       plannedMinutes: pieces.length ? pieces.reduce((total, item) => total + (plannedMinutesOf(item) ?? 0), 0) : plannedMinutesOf(raw),
       referenceMinutes: raw.referenceMinutes, toleranceMinutes: raw.toleranceMinutes, journeyId: raw.journeyId,
+      ...(raw.journeyBreak ? { journeyBreak: raw.journeyBreak } : {}),
       // Dia manual tem pausas próprias: o intervalo previsto do turno não se aplica.
       ...(!pieces.length ? { breakMinutes: raw.breakDurationMinutes, breakSplit: raw.breakSplit, breakMinPauseMinutes: raw.breakMinPauseMinutes } : { manual: true }),
       // Dia manual prevalece sobre a política de cobertura.
@@ -278,7 +280,8 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
     if (policy) usedPolicies.set(`${policy.id}:${policy.version}`, { id: policy.id, version: policy.version });
     const bankPolicy = policy ? { id: policy.id, version: policy.version, categories: policy.categories, timeBank: policy.timeBank,
       dailyOvertimeLimitMinutes: policy.dailyOvertimeLimitMinutes, weeklyOvertimeLimitMinutes: policy.weeklyOvertimeLimitMinutes,
-      ...(policy.tolerances ? { tolerances: policy.tolerances } : {}), ...(policy.intrajornada ? { intrajornada: policy.intrajornada } : {}) } satisfies BankPolicy : null;
+      // A jornada decide a tolerância do intervalo (01/12/2026); a tabela da política fica sem efeito.
+      ...(policy.tolerances ? { tolerances: raw?.journeyBreak ? { ...policy.tolerances, breakMinutes: journeyBreakReductionTable(raw.journeyBreak) } : policy.tolerances } : {}), ...(policy.intrajornada ? { intrajornada: policy.intrajornada } : {}) } satisfies BankPolicy : null;
     const rawDay = computeBankDay({
       date, shift, markings, holiday: holidays.has(date),
       ...(nightFrom && date >= nightFrom ? { reducedNight: true } : {}),

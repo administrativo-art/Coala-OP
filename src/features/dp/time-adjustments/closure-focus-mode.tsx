@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 import { DayCheckCard, type ClosureMarkChange, type DayCheckState } from "./closure-marks-cards";
 import { DayReleaseCard, type DayReleaseState } from "./day-release-card";
 import { OvertimeDayCard, type OvertimeMonthState } from "./overtime-decision-card";
-import { breakSummary, dayTimeline, type QueueTag } from "./closure-day-view";
+import { breakSummary, dayTimeline, suppressedBreakNote, type QueueTag } from "./closure-day-view";
 import { dayNeedsTreatment } from "./closure-person-record-model";
 import { ADJUSTMENT_KIND_LABELS, ADJUSTMENT_STATUS_LABELS, type AdjustmentView } from "./types";
 
@@ -292,7 +292,10 @@ function FocusDay({ day, adjustments, bank, unitNames, employeeName, employeeUid
                   <p className="text-sm font-bold text-ds-ink">{label}</p>
                   {incidentFact(day, incident, unitNames) ? <p className="text-xs font-semibold text-ds-ink-2">{incidentFact(day, incident, unitNames)}</p> : null}
                   <p className="text-xs text-ds-ink-muted">{detail}</p>
-
+                  {incident === "short_break" ? (() => {
+                    const note = suppressedBreakNote(day, lines.map((item) => item.line));
+                    return note ? <p className={cn("text-xs font-bold", note.pays ? "text-ds-ink" : "text-ds-ink-muted")}>{note.text}</p> : null;
+                  })() : null}
                 </div>
               </div>
             );

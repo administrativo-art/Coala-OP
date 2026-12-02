@@ -1,7 +1,7 @@
 import { applyTreatments } from "@/features/dp/time-adjustments/effective";
 import { pairedNightMinutes, toleratedNightMinutes } from "@/features/dp/time-bank/core";
 import { coverageDayBalance, coverageToleranceCap } from "@/features/dp/time-config/coverage-day-rule";
-import { absorbedEdgeMinutes, assessBreak, breakToleranceFor, LEGAL_EDGE_TOLERANCE, suppressedBreakMinutes, type BreakReviewReason } from "@/features/dp/time-config/policy-rules";
+import { absorbedBreakExcessMinutes, absorbedEdgeMinutes, assessBreak, breakToleranceFor, journeyBreakReductionTable, type JourneyBreakTolerance, LEGAL_EDGE_TOLERANCE, suppressedBreakMinutes, type BreakReviewReason } from "@/features/dp/time-config/policy-rules";
 import type { DPPolicyTolerances } from "@/types";
 
 import { repPInstantMs } from "./time-zones";
@@ -46,6 +46,8 @@ export type DayShift = {
   toleranceMinutes?: number | null;
   /** Política do dia com tolerância de intervalo; ausente = o intervalo não tem tolerância. */
   policyTolerances?: Pick<DPPolicyTolerances, 'markingMinutes' | 'dailyMinutes' | 'breakMinutes'> | null;
+  /** Tolerância do intervalo da jornada (redução e excesso); ausente = só o que a política do dia trouxer. */
+  journeyBreak?: JourneyBreakTolerance;
   /** A política do dia apura o intervalo intrajornada suprimido. */
   intrajornada?: boolean;
   /** Política de jornada de cobertura, congelada na escrita do turno. */
@@ -285,14 +287,15 @@ export function buildDayView(input: { date: string; today: string; shift: DayShi
   // O intervalo nunca usa a tolerância de entrada e saída: só a tolerância total do intervalo, que vem da política.
   if (intrajornada) {
     if (intrajornada.status !== 'ok') incidents.push("short_break");
-    if (breakMinutes !== null && expectedBreak && breakMinutes > expectedBreak) incidents.push("long_break");
+    if (breakMinutes !== null && expectedBreak && breakMinutes > expectedBreak + (shift?.journeyBreak?.excessMinutes ?? 0)) incidents.push("long_break");
   } else if (breakMinutes !== null && expectedBreak) {
     // Sem fracionamento no cadastro do turno, a 1h da cobertura precisa ser uma pausa só.
     const counted = longCoverageDay && shift?.breakSplit !== "multiple" ? Math.max(0, ...pauseLengths(markings)) : breakMinutes;
-    const breakTolerance = shift?.policyTolerances ? breakToleranceFor(expectedBreak, shift.policyTolerances) : 0;
+    const breakTolerance = shift?.policyTolerances ? breakToleranceFor(expectedBreak, shift.policyTolerances)
+      : shift?.journeyBreak ? breakToleranceFor(expectedBreak, { breakMinutes: journeyBreakReductionTable(shift.journeyBreak) }) : 0;
     const missing = suppressedBreakMinutes(expectedBreak, counted, breakTolerance);
     if (missing) incidents.push("short_break");
-    if (breakMinutes > expectedBreak) incidents.push("long_break");
+    if (breakMinutes > expectedBreak + (shift?.journeyBreak?.excessMinutes ?? 0)) incidents.push("long_break");
   } else if (longCoverageDay && expectedBreak && breakMinutes === null && markings.length % 2 === 0) {
     incidents.push("short_break");
   }
@@ -305,20 +308,25 @@ export function buildDayView(input: { date: string; today: string; shift: DayShi
   if (shift?.unitId && shift.executionUnitPolicy !== "free" && !shift.coverage && markings.some((marking) => !scheduledUnits.has(marking.executionUnitId))) {
     incidents.push("other_unit");
   }
+  // Excesso do intervalo dentro da tolerância da jornada conta como trabalhado (a tela mostra o trabalhado real).
+  const loadTarget = coverage ? coverage.reference : plannedWorkMinutes;
+  const excessAbsorbed = shift?.journeyBreak && expectedBreak && breakMinutes !== null && loadTarget !== null
+    ? absorbedBreakExcessMinutes(expectedBreak, breakMinutes, shift.journeyBreak.excessMinutes, Math.max(0, loadTarget - worked)) : 0;
+  const workedForBalance = worked + excessAbsorbed;
   const comparable = past && shift && !absence && markings.length % 2 === 0 && plannedWorkMinutes !== null;
   // Cobertura: o saldo do dia é o tempo trabalhado contra a carga, com a tolerância líquida do dia (mesma regra do banco).
   const coverageBalance = coverage && comparable
-    ? coverageDayBalance(worked, coverage.reference, coverageToleranceCap(shift?.policyTolerances, shift?.toleranceMinutes)) : null;
-  const difference = !comparable ? null : coverage ? coverageBalance : worked - plannedWorkMinutes!;
+    ? coverageDayBalance(workedForBalance, coverage.reference, coverageToleranceCap(shift?.policyTolerances, shift?.toleranceMinutes)) : null;
+  const difference = !comparable ? null : coverage ? coverageBalance : workedForBalance - plannedWorkMinutes!;
   // Com tolerâncias na política, a prévia usa a mesma função do banco: as pontas são absorvidas no tempo trabalhado
   // ANTES de comparar. Sem elas, vale a tolerância da jornada sobre a diferença. Na cobertura a regra é a líquida acima.
   let balanceMinutes = difference === null ? null : coverage ? difference : Math.abs(difference) <= tolerance ? 0 : difference;
   if (!coverage && difference !== null && shift?.policyTolerances) {
-    let considered = worked;
+    let considered = workedForBalance;
     if (shift.startTime && shift.endTime && !manualSegments.length) {
       const early = markings.length ? minutesOf(shift.startTime) - minutesSince(input.date, markings[0].markedAt) : 0;
       const late = markings.length ? minutesSince(input.date, markings[markings.length - 1].markedAt) - minutesOf(shift.endTime) : 0;
-      if (markings.length) considered = worked - absorbedEdgeMinutes([early, late], shift.policyTolerances).minutes;
+      if (markings.length) considered = workedForBalance - absorbedEdgeMinutes([early, late], shift.policyTolerances).minutes;
     }
     balanceMinutes = considered - plannedWorkMinutes!;
   }
