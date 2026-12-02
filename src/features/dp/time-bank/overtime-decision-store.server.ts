@@ -11,7 +11,7 @@ import type { OvertimeDecision, OvertimeDecisions } from './overtime-decision';
 export type OvertimeDecisionAct = {
   operationId: string; requestHash: string; action: 'decided' | 'revoked' | 'confirmed' | 'unconfirmed'; date: string; by: string; at: string;
   decision: OvertimeDecision | null;
-  /** Na confirmação, as extras aprovadas de uma vez: um ato só no histórico. */
+  /** Escolhas em lote (e, antes de 02/12/2026, aprovações na confirmação): um ato só no histórico. */
   approved?: OvertimeDecision[];
 };
 export type OvertimeDecisionDocument = {

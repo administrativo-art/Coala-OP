@@ -59,7 +59,7 @@
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",
       "function": "prepare",
       "call": "deps.hrDb.collection(CLOSURES)",
-      "functionSha256": "cc53677dfefd545e7ef7b24aa6dfddec064e680cc3442a8889a21e16b7c33e5d"
+      "functionSha256": "7fc5e02197c8889c22280b2ec9c79a918bbcad52a72b4925b07f16a6a479fa67"
     },
     {
       "file": "src/features/dp/time-adjustments/closure-organization.server.ts",

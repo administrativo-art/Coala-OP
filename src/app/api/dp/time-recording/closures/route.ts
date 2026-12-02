@@ -83,7 +83,7 @@ export const POST = secureRoute({ contract: postContract, enforcer: postEnforcer
   if ('action' in security.input) return NextResponse.json(security.input.action === 'justifyAlert'
     ? await justifyClosureAlert(security.actor, security.input)
     : security.input.action === 'markMonth' || security.input.action === 'markWarning' || security.input.action === 'markAbono' ? await actOnClosureMark(security.actor, security.input)
-    : security.input.action === 'confirmBankReview' || security.input.action === 'reopenBankReview' ? await actOnBankReview(security.actor, security.input)
+    : security.input.action === 'confirmBankReview' || security.input.action === 'reopenBankReview' || security.input.action === 'decideOvertimeBatch' ? await actOnBankReview(security.actor, security.input)
       : await actOnOvertimeDecision(security.actor, security.input),
   { headers: { 'Cache-Control': 'private, no-store' } });
   const closure = await closeCompetence(security.actor, security.input);

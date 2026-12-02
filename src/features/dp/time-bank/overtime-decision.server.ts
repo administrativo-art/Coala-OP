@@ -4,8 +4,8 @@ import type { Firestore } from 'firebase-admin/firestore';
 
 import { businessToday } from '@/features/dp/rep-p/month-days';
 import { assertClosureAccess, readCompetenceClosure } from '@/features/dp/time-adjustments/closure.server';
-import { readRepPPilotMarkingsForBank } from '@/features/dp/rep-p/service.server';
-import { competenceEnded, competenceRange, sha256 } from '@/features/dp/time-adjustments/closure-core';
+import { competenceEnded, sha256 } from '@/features/dp/time-adjustments/closure-core';
+import { monthDates } from '@/features/dp/time-adjustments/closure-organization-state';
 import { canReview } from '@/features/dp/time-adjustments/service.server';
 import { bankReviewConfirmEnabled, overtimeDecisionEnabled } from '@/features/dp/time-config/rollout.server';
 import type { ServerUserContext } from '@/lib/auth-server';
@@ -16,11 +16,12 @@ import { AppError } from '@/lib/observability/app-error';
 import { canAccessUnit, canAccessUserByUnit, getLinkedUnitIds } from '@/lib/unit-access';
 
 import { applyWeeklyOvertimeLimits, type BankDay, type BankPolicy } from './core';
-import { applyOvertimeDecision, decidableOvertimeMinutes, decisionProblem, overtimeOptions, type MonthReview, type OvertimeDecisions, type OvertimeDayView, type OvertimeDecision, type OvertimeMonthView, type OvertimeOption } from './overtime-decision';
+import { applyOvertimeDecision, batchOption, decidableOvertimeMinutes, decisionProblem, overtimeOptions, undecidedOvertime, type MonthReview, type OvertimeDecisions, type OvertimeDayView, type OvertimeDecision, type OvertimeMonthView, type OvertimeOption } from './overtime-decision';
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from './overtime-decision-store.server';
 import type { BankReviewInput, OvertimeDecisionInput, OvertimeRevokeInput } from '@/features/dp/time-adjustments/schemas';
-import { computeBankMonth, pendingRequestDates } from './service.server';
-import { personClosureLock, readPersonClosure } from '../time-adjustments/closure-lock.server';
+import { pilotDates, rawMonth, type RawDay } from './overtime-month.server';
+import { pendingRequestDates } from './service.server';
+import { personClosureLock, readPersonClosureDays } from '../time-adjustments/closure-lock.server';
 
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; now: () => Date };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, now: () => new Date() };
@@ -48,18 +49,6 @@ const reachesDay = (context: ServerUserContext, unitIds: string[]) =>
 const allowedToDecide = (context: ServerUserContext, employeeUid: string) =>
   (context.isDefaultAdmin || context.permissions.dp.timeClosure?.close === true) && canReview(context) && context.decoded.uid !== employeeUid;
 
-type RawDay = { day: BankDay; policy: BankPolicy | null; unitIds: string[] };
-/**
- * A prévia da tela soma as batidas de ensaio e o fechamento não: nesses dias a escolha valeria num cálculo e no
- * outro não, então ela fica indisponível.
- */
-async function pilotDates(deps: Dependencies, workspaceId: string, competence: string, employeeUid: string) {
-  const { start, end } = competenceRange(competence);
-  const pilot = await readRepPPilotMarkingsForBank(workspaceId, employeeUid, start, end, { pilotDb: deps.hrDb });
-  if (pilot.truncated) throw fail('PTRP_OVERTIME_INPUT_LIMIT', 'Há batidas de ensaio demais para conferir a hora extra com segurança.', 'CONFLICT');
-  return new Set(pilot.markings.map((marking) => marking.workDate));
-}
-
 /** Os lançamentos do mês com um conjunto de escolhas, pela mesma conta da apuração. */
 function reviewLines(raw: Map<string, RawDay>, decisions: OvertimeDecisions) {
   const days = [...raw.values()].sort((left, right) => left.day.date.localeCompare(right.day.date))
@@ -73,33 +62,22 @@ const reviewFingerprint = (lines: MonthReview['lines'], raw: Map<string, RawDay>
 /** Minutos que continuam sem destino. */
 const openMinutes = (lines: MonthReview['lines']) => lines.reduce((total, item) => total + (item.line.nature === 'review' ? item.line.minutes : 0), 0);
 
-/** O que a confirmação aprovaria e o que a impede. */
-function confirmationPlan(raw: Map<string, RawDay>, decisions: OvertimeDecisions, context: { today: string; ended: boolean;
-  pending: (date: string) => string | null; pilot: Set<string> }) {
+/** O que impede a confirmação: ela não escolhe nada (decisão de 02/12/2026). */
+function confirmationBlockers(raw: Map<string, RawDay>, decisions: OvertimeDecisions, context: { ended: boolean; pilot: Set<string> }) {
   const blockers: string[] = [];
   if (!context.ended) blockers.push('O mês ainda não terminou.');
-  const outdated: string[] = [];
-  const blocked: string[] = [];
-  const approvals: Array<{ item: RawDay; sourceMinutes: number; option: OvertimeOption }> = [];
-  for (const [date, item] of raw) {
-    const sourceMinutes = decidableOvertimeMinutes(item.day, item.policy);
-    const decision = decisions[date];
-    if (decision && sourceMinutes && decisionProblem(item.day, item.policy, decision)) outdated.push(date);
-    if (decision || !sourceMinutes || !item.day.lines.some((line) => line.reason === 'pending_approval')) continue;
-    const { suggestion, options } = overtimeOptions(item.day, item.policy);
-    if (blockedReason(date, context.today, context.pending(date), context.pilot.has(date), options) || !suggestion) blocked.push(date);
-    else approvals.push({ item, sourceMinutes, option: suggestion });
-  }
+  const outdated = [...raw].flatMap(([date, item]) => decisions[date] && decidableOvertimeMinutes(item.day, item.policy)
+    && decisionProblem(item.day, item.policy, decisions[date]) ? [date] : []);
+  const undecided = undecidedOvertime(raw.values(), decisions, (date) => context.pilot.has(date)).map((item) => item.date).filter((date) => !outdated.includes(date));
   const list = (dates: string[]) => dates.sort().map((date) => `${date.slice(8, 10)}/${date.slice(5, 7)}`).join(', ');
   if (outdated.length) blockers.push(`Confira de novo a hora extra de ${list(outdated)}.`);
-  if (blocked.length) blockers.push(`Há hora extra que não pode ser aprovada agora em ${list(blocked)}.`);
-  return { approvals, blockers };
+  if (undecided.length) blockers.push(`Escolha folha ou banco para a hora extra de ${list(undecided)}.`);
+  return blockers;
 }
 
-const approvalOf = (item: RawDay, sourceMinutes: number, option: OvertimeOption, by: string, at: string): OvertimeDecision => ({
+const approvalOf = (item: RawDay, sourceMinutes: number, option: OvertimeOption, reason: string, by: string, at: string): OvertimeDecision => ({
   date: item.day.date, sourceMinutes, policy: { id: item.policy!.id, version: item.policy!.version },
-  parts: [{ destination: option.destination, categoryId: option.categoryId, minutes: sourceMinutes }],
-  reason: 'Aprovada na confirmação do banco e extras do mês.', decidedBy: by, decidedAt: at });
+  parts: [{ destination: option.destination, categoryId: option.categoryId, minutes: sourceMinutes }], reason, decidedBy: by, decidedAt: at });
 
 const sameParts = (left: OvertimeDecision | null, right: OvertimeDecision) => Boolean(left) && sha256(left!.parts) === sha256(right.parts);
 
@@ -114,22 +92,6 @@ function previousDecision(document: OvertimeDecisionDocument | undefined, date: 
   const trail = history.slice(since).flatMap((act) => [...(act.decision ? [act.decision] : []), ...(act.approved ?? [])])
     .filter((decision) => decision.date === date);
   return trail.reverse().find((decision) => !sameParts(current, decision) && !decisionProblem(item.day, item.policy, decision)) ?? null;
-}
-
-/** O mesmo cálculo da prévia, só com batidas oficiais e antes de qualquer escolha. */
-async function rawMonth(deps: Dependencies, workspaceId: string, competence: string, employeeUid: string) {
-  const days = new Map<string, RawDay>();
-  const computed = await computeBankMonth(deps, workspaceId, competence, null, employeeUid,
-    { officialOnly: true, onRawDay: (day, policy, unitIds) => days.set(day.date, { day, policy, unitIds }) });
-  // O descanso de 11h depende de dois dias e entra depois de todos: aqui ele volta ao dia bruto, sem mexer na hora extra.
-  for (const result of computed.days) {
-    const item = days.get(result.date);
-    const rest = result.lines.filter((line) => line.reason === 'rest_suppressed');
-    if (!item || !rest.length && !result.restReview) continue;
-    days.set(result.date, { ...item, day: { ...item.day, lines: [...item.day.lines, ...rest],
-      ...(result.restReview ? { restReview: result.restReview } : {}) } });
-  }
-  return days;
 }
 
 function blockedReason(date: string, today: string, pending: string | null, pilot: boolean, options: OvertimeOption[]) {
@@ -151,8 +113,10 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   const deps = { ...defaults, ...injected };
   // O escopo vem antes: a situação do fechamento passa a depender da organização da pessoa.
   const employee = await employeeInScope(deps, context, query.employeeUid);
-  const closure = await readPersonClosure(deps, context.workspace_id, query.employeeUid, query.competence);
-  const closed = closure.closed;
+  const closure = await readPersonClosureDays(deps, context.workspace_id, query.employeeUid, query.competence);
+  // Com o mês dividido entre organizações, os dias ainda abertos continuam podendo ser decididos.
+  const closed = closure.dates.every((date) => closure.lockedOn(date));
+  const partlyClosed = !closed && closure.dates.some((date) => closure.lockedOn(date));
   const base = { enabled: overtimeDecisionEnabled(), competence: query.competence, closed, closureVersion: Number(closure.version ?? 0),
     revision: 0, canDecide: false, days: [] as OvertimeDayView[] };
   if (!base.enabled || closed) return base;
@@ -167,7 +131,7 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   const days: OvertimeDayView[] = [...raw.entries()].flatMap(([date, item]) => {
     const sourceMinutes = decidableOvertimeMinutes(item.day, item.policy);
     const decision = document?.days?.[date] ?? null;
-    if ((!sourceMinutes && !decision) || !reachesDay(context, dayUnits(item, employee))) return [];
+    if (closure.lockedOn(date) || (!sourceMinutes && !decision) || !reachesDay(context, dayUnits(item, employee))) return [];
     const { options, suggestion } = overtimeOptions(item.day, item.policy);
     return [{ date, sourceMinutes, options, suggestion, decision,
       previous: sourceMinutes ? previousDecision(document, date, item, decision) : null,
@@ -180,15 +144,18 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   const decisions = document?.days ?? {};
   const lines = reviewLines(raw, decisions);
   const fingerprint = reviewFingerprint(lines, raw);
-  const plan = confirmationPlan(raw, decisions, { today, ended: competenceEnded(query.competence, deps.now().toISOString()), pending, pilot });
+  let blockers = confirmationBlockers(raw, decisions, { ended: competenceEnded(query.competence, deps.now().toISOString()), pilot });
   const seen = new Set(visible.map((item) => item.day.date));
   // A confirmação vale para o mês inteiro: quem não vê todos os dias não confirma, nem recebe datas ou totais deles.
   const partial = visible.length !== raw.size;
-  if (partial) plan.blockers.splice(0, plan.blockers.length, 'Há dias de unidades que você não acessa.');
-  const approvals = partial ? [] : plan.approvals;
-  // O resultado depois de aprovar: o teto semanal pode mandar parte para conferência.
-  const approved = approvals.map(({ item, sourceMinutes, option }) => approvalOf(item, sourceMinutes, option, context.decoded.uid, deps.now().toISOString()));
-  const after = reviewLines(raw, { ...decisions, ...Object.fromEntries(approved.map((decision) => [decision.date, decision])) });
+  if (partial) blockers = ['Há dias de unidades que você não acessa.'];
+  else if (partlyClosed) blockers = ['Parte do mês já está fechada em outra organização.'];
+  const undecided = undecidedOvertime(raw.values(), decisions, (date) => pilot.has(date) || closure.lockedOn(date)).map((entry) => {
+    const item = raw.get(entry.date)!;
+    const destinations = (['payroll', 'time_bank'] as const).filter((destination) => batchOption(item.day, item.policy, destination)
+      && !blockedReason(entry.date, today, pending(entry.date), false, item.policy ? overtimeOptions(item.day, item.policy).options : []));
+    return { ...entry, destinations };
+  });
   const confirmation = document?.confirmation ?? null;
   const review: MonthReview = {
     lines: lines.filter((item) => seen.has(item.date)),
@@ -200,9 +167,8 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
     policies: await reviewPolicies(deps, new Map([...raw].filter(([date]) => seen.has(date)))),
     fingerprint: partial ? '' : fingerprint,
     confirmation: confirmation && !partial ? { by: confirmation.by, at: confirmation.at, current: confirmation.fingerprint === fingerprint } : null,
-    confirmEnabled: bankReviewConfirmEnabled(), toApprove: approvals.length,
-    toApproveMinutes: approvals.reduce((total, item) => total + item.sourceMinutes, 0),
-    openMinutesAfter: partial ? 0 : openMinutes(after), confirmBlockers: plan.blockers,
+    confirmEnabled: bankReviewConfirmEnabled(), undecided: partial ? [] : undecided,
+    openMinutes: partial ? 0 : openMinutes(lines), confirmBlockers: blockers,
   };
   return { ...base, revision: document?.revision ?? 0, canDecide: allowedToDecide(context, query.employeeUid), days, review };
 }
@@ -217,20 +183,23 @@ async function reviewPolicies(deps: Dependencies, raw: Map<string, RawDay>) {
 }
 
 /**
- * "Confirmar banco e extras" (decisão de 25/11/2026): registra a revisão do mês da pessoa e aprova, na faixa sugerida,
- * as extras que ainda pediam aprovação. As aprovações usam as mesmas escolhas por dia, num único ato do histórico.
- * Não cria bloqueio de fechamento. "Reabrir conferência" retira a confirmação e mantém as escolhas.
+ * Atos do mês da pessoa. "Confirmar banco e extras" registra a revisão e não escolhe nada: com extra sem destino, é recusada
+ * (decisão de 02/12/2026). "Pagar todas" ou "banco todas" grava de uma vez a escolha dos dias ainda sem destino, num único
+ * ato do histórico. "Reabrir conferência" retira a confirmação e mantém as escolhas.
  */
 export async function actOnBankReview(context: ServerUserContext, input: BankReviewInput, injected: Partial<Dependencies> = {}) {
   assertClosureAccess(context, 'close');
-  if (!bankReviewConfirmEnabled()) throw fail('PTRP_BANK_REVIEW_PENDING', 'A confirmação de banco e extras está desligada.', 'CONFLICT');
+  if (input.action === 'decideOvertimeBatch') {
+    if (!overtimeDecisionEnabled()) throw fail('PTRP_OVERTIME_DECISION_PENDING', 'A escolha da hora extra por dia está desligada.', 'CONFLICT');
+  } else if (!bankReviewConfirmEnabled()) throw fail('PTRP_BANK_REVIEW_PENDING', 'A confirmação de banco e extras está desligada.', 'CONFLICT');
   if (!allowedToDecide(context, input.employeeUid)) throw fail('PTRP_BANK_REVIEW_FORBIDDEN', 'Sem permissão para confirmar o banco e as extras desta pessoa.', 'AUTHORIZATION');
   const deps = { ...defaults, ...injected };
   const employee = await employeeInScope(deps, context, input.employeeUid);
   const { competence } = input;
   const ref = overtimeDecisionRef(deps.hrDb, context.workspace_id, competence, input.employeeUid);
   const closureLock = await personClosureLock(deps, context.workspace_id, input.employeeUid, competence);
-  const requestHash = sha256([input.action, input.employeeUid, competence, input.action === 'confirmBankReview' ? input.fingerprint : null]);
+  const requestHash = sha256([input.action, input.employeeUid, competence, input.action === 'confirmBankReview' ? input.fingerprint
+    : input.action === 'decideOvertimeBatch' ? [input.destination, input.reason] : null]);
   const settled = (closed: boolean, current: OvertimeDecisionDocument | undefined) => {
     const replay = current?.history.find((act) => act.operationId === input.operationId);
     if (replay) {
@@ -242,7 +211,10 @@ export async function actOnBankReview(context: ServerUserContext, input: BankRev
     return null;
   };
   const [closureBefore, documentBefore] = await deps.hrDb.getAll(closureLock.ref, ref);
-  const done = settled(closureLock.stateOf(closureBefore).closed, documentBefore.data() as OvertimeDecisionDocument | undefined);
+  const lockedMonth = (snapshot: Parameters<typeof closureLock.stateOf>[0]) => input.action === 'decideOvertimeBatch'
+    // O lote vale para os dias abertos: só é recusado inteiro quando o mês todo está fechado.
+    ? monthDates(competence).every((date) => closureLock.lockedOn(snapshot, date)) : closureLock.stateOf(snapshot).closed;
+  const done = settled(lockedMonth(closureBefore), documentBefore.data() as OvertimeDecisionDocument | undefined);
   const state = await readCompetenceClosure(context, competence, deps);
   if (state.truncated || !state.people.some((person) => person.uid === input.employeeUid)) {
     throw fail('PTRP_OVERTIME_SUBJECT_INVALID', 'Pessoa fora da equipe deste mês.', 'NOT_FOUND');
@@ -267,16 +239,25 @@ export async function actOnBankReview(context: ServerUserContext, input: BankRev
     if (reviewFingerprint(reviewLines(raw, decisions), raw) !== input.fingerprint) {
       throw fail('PTRP_BANK_REVIEW_CHANGED', 'Os lançamentos mudaram desde a leitura. Atualize e confira.', 'CONFLICT');
     }
-    const plan = confirmationPlan(raw, decisions, { today: businessToday(deps.now()), ended: competenceEnded(competence, at), pending, pilot });
-    if (plan.blockers.length) throw fail('PTRP_BANK_REVIEW_BLOCKED', plan.blockers.join(' '), 'CONFLICT');
-    approved = plan.approvals.map(({ item, sourceMinutes, option }) => approvalOf(item, sourceMinutes, option, context.decoded.uid, at));
-    for (const decision of approved) decisions[decision.date] = decision;
+    const blockers = confirmationBlockers(raw, decisions, { ended: competenceEnded(competence, at), pilot });
+    if (blockers.length) throw fail('PTRP_BANK_REVIEW_BLOCKED', blockers.join(' '), 'CONFLICT');
     confirmation = { by: context.decoded.uid, at, fingerprint: reviewFingerprint(reviewLines(raw, decisions), raw), policies: policyKeys(raw) };
+  } else if (input.action === 'decideOvertimeBatch') {
+    const today = businessToday(deps.now());
+    approved = undecidedOvertime(raw.values(), decisions, (date) => pilot.has(date) || closureLock.lockedOn(closureBefore, date)).flatMap(({ date }) => {
+      const item = raw.get(date)!;
+      const option = batchOption(item.day, item.policy, input.destination);
+      if (!option || blockedReason(date, today, pending(date), false, overtimeOptions(item.day, item.policy).options)) return [];
+      return [approvalOf(item, decidableOvertimeMinutes(item.day, item.policy), option, input.reason, context.decoded.uid, at)];
+    });
+    if (!approved.length) throw fail('PTRP_OVERTIME_BATCH_EMPTY', 'Nenhum dia pendente aceita esse destino agora.', 'CONFLICT');
+    for (const decision of approved) decisions[decision.date] = decision;
+    confirmation = current?.confirmation ?? null;
   } else if (!current?.confirmation) throw fail('PTRP_BANK_REVIEW_NOT_FOUND', 'Não há confirmação neste mês.', 'NOT_FOUND');
   return deps.hrDb.runTransaction(async (tx) => {
     const [closure, snapshot] = await tx.getAll(closureLock.ref, ref);
     const latest = snapshot.data() as OvertimeDecisionDocument | undefined;
-    const repeated = settled(closureLock.stateOf(closure).closed, latest);
+    const repeated = settled(lockedMonth(closure) || approved.some((decision) => closureLock.lockedOn(closure, decision.date)), latest);
     if (repeated) return repeated;
     if ((latest?.history.length ?? 0) >= HISTORY_LIMIT) throw fail('PTRP_OVERTIME_HISTORY_LIMIT', 'Há alterações demais neste mês. Fale com o desenvolvimento.', 'CONFLICT');
     const record: OvertimeDecisionDocument = {
@@ -285,7 +266,7 @@ export async function actOnBankReview(context: ServerUserContext, input: BankRev
       actorUids: [...new Set([...(latest?.actorUids ?? []), context.decoded.uid])].sort(),
       revision: (latest?.revision ?? 0) + 1, days: decisions, confirmation,
       history: [...(latest?.history ?? []), { operationId: input.operationId, requestHash,
-        action: input.action === 'confirmBankReview' ? 'confirmed' : 'unconfirmed', date: competence, by: context.decoded.uid, at, decision: null,
+        action: input.action === 'confirmBankReview' ? 'confirmed' : input.action === 'decideOvertimeBatch' ? 'decided' : 'unconfirmed', date: competence, by: context.decoded.uid, at, decision: null,
         ...(approved.length ? { approved } : {}) }],
       updatedAt: at,
     };
