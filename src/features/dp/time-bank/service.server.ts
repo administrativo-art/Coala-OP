@@ -37,6 +37,7 @@ import { applyAbono } from '@/features/dp/time-adjustments/closure-marks';
 import { readAbonos } from '@/features/dp/time-adjustments/closure-marks-store.server';
 import { payrollReviewReason, undecidedBreakDates, type PayrollPersonStatus, type PayrollReadiness } from './payroll-readiness';
 import { cycleOf } from './cycle';
+import { overtimeOptions } from './overtime-decision';
 import type { TimeBankActionInput } from './schemas';
 
 const OVERTIME_POLICIES = 'dp_overtimePolicies';
@@ -693,10 +694,14 @@ type ManualAction = Extract<TimeBankActionInput, { action: 'approve_overtime' | 
 export async function createBankMovement(context: ServerUserContext, input: ManualAction, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'close');
+  // Como na escolha por dia: ninguém decide a própria hora extra, e quem decide também analisa ajustes.
+  if (input.action === 'approve_overtime' && !canDecideForPerson(context, input.employeeUid)) {
+    throw new AppError({ code: 'PTRP_BANK_APPROVAL_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para decidir a hora extra desta pessoa.' });
+  }
   await subject(deps, context, input.employeeUid, 'close');
   const competence = input.date.slice(0, 7);
   const requestHash = sha256(JSON.stringify(input.action === 'approve_overtime'
-    ? [input.action, input.employeeUid, input.date, input.categoryId, input.minutes, input.reason]
+    ? [input.action, input.employeeUid, input.date, input.categoryId, input.destination, input.minutes, input.reason]
     : [input.action, input.employeeUid, input.date, input.kind, input.minutes, input.expectedBalance, input.reason]));
   const operationTarget = movementOperationRef(deps, context.workspace_id, input.employeeUid, input.operationId);
   const priorOperation = (await operationTarget.get()).data() as { requestHash?: string; competence?: string; movementId?: string } | undefined;
@@ -718,17 +723,25 @@ export async function createBankMovement(context: ServerUserContext, input: Manu
     const pending = current.statement.lines.find((item) => item.date === input.date && item.line.reason === 'pending_approval'
       && item.line.categoryId === input.categoryId && item.line.minutes === input.minutes);
     if (!pending) throw fail('PTRP_BANK_APPROVAL_CHANGED', 'A hora extra pendente mudou ou já foi aprovada. Atualize o extrato.', 'CONFLICT');
+    // Mês aberto: a escolha é feita no fechamento; um movimento aqui não contaria para fechar e se perderia.
+    if (!pending.closureVersion) throw fail('PTRP_BANK_APPROVAL_OPEN_MONTH', 'Com o mês aberto, escolha folha ou banco no fechamento do ponto.', 'CONFLICT');
     const { policyOn } = await policiesAndTarget(deps, input.employeeUid);
-    const category = policyOn(input.date)?.categories.find((item) => item.id === input.categoryId);
+    const policy = policyOn(input.date);
+    const category = policy?.categories.find((item) => item.id === input.categoryId);
     if (!category?.requiresApproval) throw fail('PTRP_BANK_APPROVAL_INVALID', 'A faixa não exige mais aprovação.', 'CONFLICT');
-    const line = category.destination === 'time_bank'
-      ? { nature: 'bank_credit' as const, minutes: Math.round(input.minutes * (category.bankCreditFactor ?? 1)), reason: 'approved_overtime' as const,
-        categoryId: category.id, ratePercent: category.ratePercent, factor: category.bankCreditFactor ?? 1 }
-      : category.destination === 'payroll'
-        ? { nature: 'payroll_overtime' as const, minutes: input.minutes, reason: 'approved_overtime' as const,
-          categoryId: category.id, ratePercent: category.ratePercent }
-        : { nature: 'review' as const, minutes: input.minutes, reason: 'approved_overtime' as const,
-          categoryId: category.id, ratePercent: category.ratePercent };
+    // O destino é escolha de quem aprova (decisão de 02/12/2026), entre as mesmas opções da escolha por dia.
+    const stored = await bankMonths(competenceRef(deps, context.workspace_id, competence).collection('versions')
+      .doc(String(pending.closureVersion))).doc(input.employeeUid).get();
+    const day = (stored.get('days') as BankDay[] | undefined)?.find((item) => item.date === input.date);
+    if (!day) throw fail('PTRP_BANK_APPROVAL_CHANGED', 'A apuração deste dia mudou. Atualize o extrato.', 'CONFLICT');
+    const options = overtimeOptions(day, policy as unknown as BankPolicy).options.filter((item) => item.destination === input.destination);
+    const option = options.find((item) => item.categoryId === category.id) ?? (input.destination === 'time_bank' && options.length === 1 ? options[0] : undefined);
+    if (!option) throw fail('PTRP_BANK_APPROVAL_DESTINATION', 'A política não permite esse destino para esta hora extra.', 'CONFLICT');
+    const line = option.destination === 'time_bank'
+      ? { nature: 'bank_credit' as const, minutes: Math.round(input.minutes * (option.factor ?? 1)), reason: 'approved_overtime' as const,
+        categoryId: option.categoryId, ratePercent: option.ratePercent, factor: option.factor ?? 1 }
+      : { nature: 'payroll_overtime' as const, minutes: input.minutes, reason: 'approved_overtime' as const,
+        categoryId: option.categoryId, ratePercent: option.ratePercent };
     // operationId preserva a idempotência do mesmo clique, mas uma nova operação pode reaprovar depois de um estorno.
     // A guarda transacional continua impedindo duas aprovações concorrentes da mesma pendência.
     const id = movementKey(context.workspace_id, input.employeeUid, input.operationId);

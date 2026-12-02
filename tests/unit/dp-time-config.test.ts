@@ -141,6 +141,8 @@ test('política de hora extra persiste regras sem aceitar banco desativado como 
     externalCoverageRule: 'origin' as const,
   };
   assert.equal(createOvertimePolicySchema.safeParse(policy).success, true);
+  // Faixa que pede aprovação precisa de destino, para o DP ter o que escolher antes de fechar.
+  assert.equal(createOvertimePolicySchema.safeParse({ ...policy, categories: [{ ...policy.categories[0], destination: 'review' }] }).success, false);
   // A tolerância é única e fica na jornada; a política não a aceita mais.
   assert.equal(createOvertimePolicySchema.safeParse({ ...policy, dailyToleranceMinutes: 10 }).success, false);
   // Ciclo do banco: unidade e tamanho guardados; em meses vai até 12 e o marco até o dia 28.
