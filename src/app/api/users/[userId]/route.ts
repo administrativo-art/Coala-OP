@@ -6,6 +6,7 @@ import { currentOperationalPatch } from '@/lib/operational-unit-periods.server';
 import { prepareContractChange, applyContractChange, cancelContractChange } from '@/lib/contractual-data.server';
 import { contractualDiff } from '@/lib/contractual-data';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
+import { parsePersonFlexPeriod } from '@/lib/dp-person-flex';
 
 import { resolveCollaboratorCore } from "@/features/hr/lib/collaborator-core.server";
 import { assertPersonIdentityWriteAllowed } from "@/features/privacy/person-identity-maintenance.server";
@@ -107,6 +108,8 @@ const COLLABORATOR_CORE_FIELDS = new Set([
   "unitAccessScope",
   "unitAccessUnitIds",
   "shiftDefinitionId",
+  "coveragePeriod",
+  "crossUnitPeriod",
   "operational",
   "operacional",
   "participatesInGoals",
@@ -285,6 +288,19 @@ export const PATCH = secureRoute({ contract, enforcer }, async ({ security }) =>
     delete payload.contractEffectiveDate;
     for (const field of SERVER_ONLY_FIELDS) {
       delete payload[field];
+    }
+    // Política de cobertura e "Entre unidades" por pessoa (01/12/2026): valor limpo e permissão de quem edita o colaborador.
+    for (const [field, label] of [['coveragePeriod', 'Política de cobertura'], ['crossUnitPeriod', 'Entre unidades']] as const) {
+      if (!hasOwn(payload, field)) continue;
+      let cleaned: ReturnType<typeof parsePersonFlexPeriod>;
+      try { cleaned = parsePersonFlexPeriod(payload[field], label); }
+      catch (invalid) { throw new AppError({ code: 'USER_UPDATE_PERSON_FLEX_INVALID', kind: 'VALIDATION', safeMessage: invalid instanceof Error ? invalid.message : 'Confira a vigência.' }); }
+      if (valuesDiffer(cleaned, existingUser[field] ?? null)) {
+        if (!canManageUsers && actor.permissions.dp.collaborators.edit !== true) {
+          throw new AppError({ code: 'USER_UPDATE_PERSON_FLEX_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para alterar a jornada do colaborador.' });
+        }
+        payload[field] = cleaned;
+      } else delete payload[field];
     }
     const operationalHistoryChanged = hasOwn(payload, 'operationalUnitPeriods')
       && valuesDiffer(payload.operationalUnitPeriods, existingUser.operationalUnitPeriods);

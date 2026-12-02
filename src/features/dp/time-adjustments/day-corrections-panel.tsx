@@ -47,7 +47,9 @@ export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate
   async function act(input: DayCorrectionInput) {
     setBusy(true);
     try {
-      await request("/api/dp/time-recording/day-corrections", { method: "POST", body: JSON.stringify(input) });
+      // Devolução sem orientação: o servidor usa o texto padrão (01/12/2026).
+      const body = input.action === "request" && !input.reason.trim() ? { ...input, reason: undefined } : input;
+      await request("/api/dp/time-recording/day-corrections", { method: "POST", body: JSON.stringify(body) });
       setReason("");
       await load();
       onChanged();
@@ -101,11 +103,11 @@ export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate
       </div>;
     })}
     {employeeUid && workDate && loaded && !open ? <>
-      <p className="text-sm">Informe ao colaborador o que precisa justificar ou corrigir neste dia.</p>
-      <Button variant="ds-secondary" size="sm" disabled={busy || reason.trim().length < 10}
+      <p className="text-sm">O colaborador vê os alertas do dia. A orientação é opcional: escreva só se quiser dizer algo a mais.</p>
+      <Button variant="ds-secondary" size="sm" disabled={busy || (reason.trim().length > 0 && reason.trim().length < 10)}
         onClick={() => void act({ action: "request", employeeUid, workDate, reason })}>Devolver dia ao colaborador</Button>
     </> : null}
-    {(!employeeUid && open || employeeUid && workDate) ? <label className="block text-sm">Justificativa ou orientação
+    {(!employeeUid && open || employeeUid && workDate) ? <label className="block text-sm">{employeeUid ? "Orientação (opcional)" : "Justificativa ou orientação"}
       <Textarea value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} disabled={busy} />
     </label> : null}
   </section>;
@@ -127,7 +129,7 @@ export function DayCorrectionBatch({ firebaseUser, employeeUid, dates, onChanged
       try {
         await authenticatedApiRequest("/api/dp/time-recording/day-corrections", {
           getIdToken: () => firebaseUser?.getIdToken() ?? Promise.resolve(null),
-          method: "POST", body: JSON.stringify({ action: "request", employeeUid, workDate, reason }),
+          method: "POST", body: JSON.stringify({ action: "request", employeeUid, workDate, ...(reason.trim() ? { reason } : {}) }),
         });
         sent++;
       } catch (cause) {
@@ -143,11 +145,11 @@ export function DayCorrectionBatch({ firebaseUser, employeeUid, dates, onChanged
       Devolver dias com alerta grave
     </Button>
     {expanded ? <>
-      <p className="text-sm">A mesma orientação será enviada para {dates.length} dia(s) desta pessoa.</p>
-      <label className="block text-sm">Orientação ao colaborador
+      <p className="text-sm">O colaborador vê os alertas de cada dia. A orientação é opcional e, se escrita, vale para os {dates.length} dia(s).</p>
+      <label className="block text-sm">Orientação ao colaborador (opcional)
         <Textarea maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} disabled={busy} />
       </label>
-      <Button variant="ds-secondary" disabled={busy || reason.trim().length < 10} onClick={() => void send()}>
+      <Button variant="ds-secondary" disabled={busy || (reason.trim().length > 0 && reason.trim().length < 10)} onClick={() => void send()}>
         {busy ? "Devolvendo…" : "Confirmar devolução dos dias"}
       </Button>
     </> : null}
