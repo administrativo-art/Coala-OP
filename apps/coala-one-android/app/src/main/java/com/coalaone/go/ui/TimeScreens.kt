@@ -782,7 +782,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
         && readings[it]?.first in setOf(com.coalaone.go.domain.RecordDayState.MISSING, com.coalaone.go.domain.RecordDayState.REVIEW) }
     val openReviews = state.reviewRequests.filter { it.status == "open" }.associateBy { it.date }
     if (state.pendingDays.isNotEmpty()) PendingDaysCard(state, busy, vm, onDay)
-    if (openReviews.isNotEmpty() && state.pendingDays.isEmpty()) CardBlock {
+    if (openReviews.isNotEmpty() && (state.pendingDays.isEmpty() || openReviews.values.any { it.origin == "dp" })) CardBlock {
         Text("${openReviews.size} ${if (openReviews.size == 1) "dia" else "dias"} para revisar", style = MaterialTheme.typography.titleMedium)
         Text("Confira as batidas e peça ajuste se houver erro. A revisão pode ser feita em horário de trabalho.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
         Action(if (filter == "to_review") "Mostrar todos" else "Ver dias para revisar", secondary = true, enabled = !busy) {
@@ -837,7 +837,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                 DayActions(buildList {
                     add("Detalhar dia" to { onDay(key) })
                     add((if (pilotDay) "Simular ajuste" else "Pedir ajuste") to { onAdjust(key) })
-                    if (punches.isEmpty() && shift?.type == "work") add("Informar ausência" to { onAbsence(key) })
+                    if (punches.isEmpty() && (shift?.type == "work" || key in state.automaticAbsences)) add("Informar ausência" to { onAbsence(key) })
                 }, !busy)
                 if (pilotDay) Text("Simulação: se aprovada, muda só este dia de teste, sem efeito fiscal.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
             }
@@ -1086,7 +1086,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     if (pilotDay) Text("Simulação: se aprovada, muda só este dia de teste; não altera ponto oficial, banco, espelho ou folha.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
     DayActions(buildList {
         add((if (pilotDay) "Simular ajuste" else "Pedir ajuste") to { onAdjust(workDate) })
-        if (punches.isEmpty() && shift?.type == "work") add("Informar ausência" to { onAbsence(workDate) })
+        if (punches.isEmpty() && (shift?.type == "work" || workDate in state.automaticAbsences)) add("Informar ausência" to { onAbsence(workDate) })
     }, !busy)
 }
 

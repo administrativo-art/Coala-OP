@@ -1,5 +1,6 @@
 "use client";
 import { DayCorrectionsPanel, DayCorrectionBatch } from "@/features/dp/time-adjustments/day-corrections-panel";
+import type { DayIncident } from "@/features/dp/rep-p/day-model";
 import { PendingDaysList } from "@/features/dp/time-review/pending-days-list";
 import { usePendingDays } from "@/features/dp/time-review/use-pending-days";
 
@@ -128,6 +129,10 @@ export function MyTimeRecordingPage({ employeeUid, initialView = "records", embe
   const [openDate, setOpenDate] = useState<string | null>(null);
   // Pendências do próprio colaborador, de vários meses; relê depois de cada pedido enviado.
   const pending = usePendingDays(!embedded && !employeeUid, reloadKey);
+  // Falta automática tira o turno da escala; a pendência "sem batidas" mantém a opção de pedir ausência no dia.
+  const withPendingMissing = <T extends { date: string; incidents: DayIncident[] } | null | undefined>(day: T) =>
+    day && !day.incidents.includes("missing") && pending.some((item) => item.date === day.date && item.reasons.includes("missing"))
+      ? { ...day, incidents: [...day.incidents, "missing" as const] } : day ?? null;
   const openPending = (date: string) => { setMonth(date.slice(0, 7)); setFilter("all"); setOpenDate(date); };
   // Pedido de ausência aberto na própria tela: undefined = fechado; "" = sem data; AAAA-MM-DD = vindo do dia.
   const [absenceDate, setAbsenceDate] = useState<string | undefined>(undefined);
@@ -586,7 +591,7 @@ export function MyTimeRecordingPage({ employeeUid, initialView = "records", embe
         days={days} today={today} adjustments={adjustments} unitNames={unitNames} employeeName={employeeName ?? "Colaborador"} employeeUid={employeeUid!} firebaseUser={firebaseUser}
         bank={bank ? { policyName: bank.policy?.name ?? null, lines: bank.statement?.lines ?? [] } : null}
         onChanged={() => setReloadKey((current) => current + 1)} /> : null}
-      <DayDetailPanel day={openDate ? days.find((day) => day.date === openDate) ?? (openDate === today ? todayView : null) : null}
+      <DayDetailPanel day={openDate ? withPendingMissing(days.find((day) => day.date === openDate) ?? (openDate === today ? todayView : null)) : null}
         employeeUid={employeeUid ?? firebaseUser?.uid ?? ""}
         review={openDate ? reviewByDate.get(openDate) ?? null : null}
         onMarkReviewed={readOnly ? undefined : markReviewed}

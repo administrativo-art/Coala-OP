@@ -4,8 +4,10 @@ import { participatesOn } from '@/features/dp/time-config/participation';
 import { timeParticipation } from '@/features/dp/time-config/rollout.server';
 import { businessToday } from '@/features/dp/rep-p/month-days';
 import { readPersonMonthDays } from '@/features/dp/rep-p/time-recording-month.server';
+import { readPersonClosure } from '@/features/dp/time-adjustments/closure-lock.server';
 import { listDayCorrections } from '@/features/dp/time-adjustments/day-corrections.server';
 import type { ServerUserContext } from '@/lib/auth-server';
+import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { reportSystemError } from '@/lib/observability/reporter';
 
@@ -40,7 +42,11 @@ export async function readOwnPendingDays(context: ServerUserContext, now = new D
     const view = await readPersonMonthDays({ workspaceId, uid, hrEmployeeId, month, today });
     for (const { day, reasons } of pendingDays({ days: view.monthDays.days, today, nowMinutes, adjustments: view.adjustments,
       classificationInReview: classification, automaticAbsences: view.automaticAbsences })) {
-      if (participatesOn(participation, uid, day.date)) found.set(day.date, { date: day.date, day, reasons, returned: false });
+      if (!participatesOn(participation, uid, day.date)) continue;
+      // Mês fechado não aceita ajuste nem ausência: só o tipo de batida ainda pode ser pedido, o resto não fica cobrando.
+      const closed = (await readPersonClosure({ hrDb: hrDbAdmin, mainDb: dbAdmin }, workspaceId, uid, day.date)).closed;
+      const open = closed ? reasons.filter((reason) => reason === 'misclassified') : reasons;
+      if (open.length) found.set(day.date, { date: day.date, day, reasons: open, returned: false });
     }
     // Falha só na leitura das devoluções não esconde os erros de batida.
     const corrections = await listDayCorrections(context, month).catch((error) => {
