@@ -346,3 +346,4 @@ Homologação real e rollout de índices/regras pendentes. Ver [Patrimônio](flo
 ### Histórico de remuneração por função — 01/12/2026
 
 Entrada localizada em Cargos e funções e perfis DP/RH; contrato e dependências traçados em [function-remuneration](flows/function-remuneration.md). Valor por função não é vínculo salarial individual. Resultado de testes e publicação deve ser conferido no registro do chamado antes de anunciar implantação.
+2026-12-01: mapa financeiro → `flows/financial-inbox.md` e `flows/expenses.md` → rotas de caixa e despesa, serviço e CLI. Implementação local de vínculo documental adicional entre despesa efetiva e PDF de NF já arquivado, com referência recíproca por IDs/hash, sem alterar obrigação ou pagamento. E2E local em emulador cobre despesa paga, concorrência, permissões, hash, download e escopo; publicação/operação reais pendentes. Grupos `expenses` e `financial-inbox` permanecem Traçados.
