@@ -449,22 +449,29 @@ test('fechamento da competência: pendência bloqueia, declaração congela, mê
     const bankRecord = (await bankRecordRef.get()).data();
     await bankRecordRef.update({ days: bankRecord.days.map((item) => item.date === '2026-08-12' ? { ...item,
       lines: [{ nature: 'review', minutes: 60, reason: 'pending_approval', categoryId: 'banco', ratePercent: 50, requiresApproval: true }] } : item) });
+    // Decidir a extra exige analisar ajustes e não vale para o próprio ponto, como na escolha por dia.
+    const approval = { action: 'approve_overtime', operationId: randomUUID(), employeeUid: userId, date: '2026-08-12', categoryId: 'banco',
+      destination: 'time_bank', minutes: 60, reason: 'Extra conferida no ensaio.' };
+    await assert.rejects(createBankMovement(closer, approval, bankDeps), { code: 'PTRP_BANK_APPROVAL_FORBIDDEN' });
+    await assert.rejects(createBankMovement({ ...admin, decoded: { uid: userId } }, approval, bankDeps), { code: 'PTRP_BANK_APPROVAL_FORBIDDEN' });
+    await assert.rejects(createBankMovement(admin, { ...approval, destination: 'payroll' }, bankDeps), { code: 'PTRP_BANK_APPROVAL_DESTINATION' });
+    const decider = actor(`${prefix}-closer`, { ...structuredClone(closerPermissions), dp: { ...structuredClone(closerPermissions).dp, requests: { ...closerPermissions.dp.requests, review: true } } });
     const firstOperationId = randomUUID();
-    const firstApproval = await createBankMovement(closer, { action: 'approve_overtime', operationId: firstOperationId,
-      employeeUid: userId, date: '2026-08-12', categoryId: 'banco', minutes: 60, reason: 'Extra conferida no ensaio.' }, bankDeps);
+    const firstApproval = await createBankMovement(decider, { action: 'approve_overtime', operationId: firstOperationId,
+      employeeUid: userId, date: '2026-08-12', categoryId: 'banco', destination: 'time_bank', minutes: 60, reason: 'Extra conferida no ensaio.' }, bankDeps);
     await reverseBankMovement(closer, { action: 'reverse', employeeUid: userId, date: '2026-08-12', movementId: firstApproval.id,
       reason: 'A aprovação precisava ser refeita.' }, bankDeps);
     const secondOperationId = randomUUID();
-    const secondApproval = await createBankMovement(closer, { action: 'approve_overtime', operationId: secondOperationId,
-      employeeUid: userId, date: '2026-08-12', categoryId: 'banco', minutes: 60, reason: 'Extra reconferida no ensaio.' }, bankDeps);
+    const secondApproval = await createBankMovement(decider, { action: 'approve_overtime', operationId: secondOperationId,
+      employeeUid: userId, date: '2026-08-12', categoryId: 'banco', destination: 'time_bank', minutes: 60, reason: 'Extra reconferida no ensaio.' }, bankDeps);
     assert.notEqual(secondApproval.id, firstApproval.id);
     assert.equal(secondApproval.status, 'active');
-    assert.equal((await createBankMovement(closer, { action: 'approve_overtime', operationId: secondOperationId,
-      employeeUid: userId, date: '2026-08-12', categoryId: 'banco', minutes: 60, reason: 'Extra reconferida no ensaio.' }, bankDeps)).id, secondApproval.id);
-    await assert.rejects(createBankMovement(closer, { action: 'approve_overtime', operationId: secondOperationId,
-      employeeUid: userId, date: '2026-08-12', categoryId: 'banco', minutes: 60, reason: 'Payload diferente.' }, bankDeps), { code: 'PTRP_BANK_OPERATION_CONFLICT' });
-    await assert.rejects(createBankMovement(closer, { action: 'approve_overtime', operationId: secondOperationId,
-      employeeUid: userId, date: '2026-09-12', categoryId: 'banco', minutes: 60, reason: 'Extra reconferida no ensaio.' }, bankDeps), { code: 'PTRP_BANK_OPERATION_CONFLICT' });
+    assert.equal((await createBankMovement(decider, { action: 'approve_overtime', operationId: secondOperationId,
+      employeeUid: userId, date: '2026-08-12', categoryId: 'banco', destination: 'time_bank', minutes: 60, reason: 'Extra reconferida no ensaio.' }, bankDeps)).id, secondApproval.id);
+    await assert.rejects(createBankMovement(decider, { action: 'approve_overtime', operationId: secondOperationId,
+      employeeUid: userId, date: '2026-08-12', categoryId: 'banco', destination: 'time_bank', minutes: 60, reason: 'Payload diferente.' }, bankDeps), { code: 'PTRP_BANK_OPERATION_CONFLICT' });
+    await assert.rejects(createBankMovement(decider, { action: 'approve_overtime', operationId: secondOperationId,
+      employeeUid: userId, date: '2026-09-12', categoryId: 'banco', destination: 'time_bank', minutes: 60, reason: 'Extra reconferida no ensaio.' }, bankDeps), { code: 'PTRP_BANK_OPERATION_CONFLICT' });
 
     // A liquidação que materializa o encerramento do ciclo não pode ser estornada separadamente.
     const lockedMovementRef = hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_${competence}`).collection('timeBankMovements').doc('locked-payroll');
@@ -747,6 +754,9 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
     permissions: (() => { const value = structuredClone(defaultGuestPermissions); value.dp.timeClosure = { close: false, reopen: true }; return value; })() };
   await assert.rejects(readOvertimeMonth(otherUnit, query, deps), { code: 'PTRP_OVERTIME_SUBJECT_FORBIDDEN' });
 
+  // Extra que pede aprovação sem destino escolhido impede fechar o mês.
+  await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), { code: 'PTRP_CLOSURE_OVERTIME_UNDECIDED' });
+
   const first = request();
   assert.equal((await actOnOvertimeDecision(admin, first, deps)).revision, 1);
   assert.equal((await actOnOvertimeDecision(admin, first, deps)).revision, 1, 'o mesmo envio não grava duas vezes');
@@ -798,8 +808,9 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
   const off = await reviewOf();
   assert.deepEqual(off.lines.map((item) => `${item.date}:${item.line.nature}:${item.line.minutes}:${item.line.reason}`),
     [`${tuesday}:review:90:pending_approval`, `${sunday}:payroll_overtime:60:worked_more`]);
-  assert.deepEqual([off.confirmEnabled, off.toApprove, off.toApproveMinutes, off.openMinutesAfter, off.confirmBlockers, off.confirmation, off.policies.map((item) => item.name)],
-    [false, 1, 90, 0, [], null, ['Ensaio da extra']]);
+  const choose = [`Escolha folha ou banco para a hora extra de ${tuesday.slice(8, 10)}/${tuesday.slice(5, 7)}.`];
+  assert.deepEqual([off.confirmEnabled, off.undecided, off.openMinutes, off.confirmBlockers, off.confirmation, off.policies.map((item) => item.name)],
+    [false, [{ date: tuesday, minutes: 90, destinations: ['payroll', 'time_bank'] }], 90, choose, null, ['Ensaio da extra']]);
   // Quem não acessa a unidade de um dos dias não recebe o dia, o carimbo, a confirmação nem totais calculados com ele.
   const restricted = { ...guest, userDoc: { id: guest.userDoc.id, unitIds: [unitId] },
     permissions: (() => { const value = structuredClone(defaultGuestPermissions); value.dp.timeClosure = { close: true, reopen: false }; value.dp.requests.review = true; return value; })() };
@@ -807,8 +818,8 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
   await hrDbAdmin.collection('repP_receipts').doc(`${prefix}-d`).update({ 'snapshot.executionUnitId': `${prefix}-other-unit` });
   const partial = (await readOvertimeMonth(restricted, query, deps)).review;
   assert.deepEqual(partial.lines.map((item) => item.date), [tuesday]);
-  assert.deepEqual([partial.fingerprint, partial.confirmation, partial.toApprove, partial.toApproveMinutes, partial.openMinutesAfter, partial.confirmBlockers],
-    ['', null, 0, 0, 0, ['Há dias de unidades que você não acessa.']]);
+  assert.deepEqual([partial.fingerprint, partial.confirmation, partial.undecided, partial.openMinutes, partial.confirmBlockers],
+    ['', null, [], 0, ['Há dias de unidades que você não acessa.']]);
   process.env.DP_TIME_BANK_REVIEW_CONFIRM_ENABLED = 'true';
   await assert.rejects(actOnBankReview(restricted, { action: 'confirmBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 2, fingerprint: off.fingerprint }, deps),
     { code: 'PTRP_BANK_REVIEW_FORBIDDEN' });
@@ -821,16 +832,19 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
   await assert.rejects(actOnBankReview({ ...admin, decoded: { uid } }, confirm(), deps), { code: 'PTRP_BANK_REVIEW_FORBIDDEN' });
   await assert.rejects(actOnBankReview(admin, confirm({ fingerprint: 'f'.repeat(64) }), deps), { code: 'PTRP_BANK_REVIEW_CHANGED' });
   await assert.rejects(actOnBankReview(admin, confirm(), { ...deps, now: () => new Date('2026-04-20T12:00:00.000Z') }), { code: 'PTRP_BANK_REVIEW_BLOCKED' }, 'mês em andamento');
-  const confirmed = confirm();
-  assert.deepEqual(await actOnBankReview(admin, confirmed, deps), { revision: 3, approved: 1 });
-  assert.deepEqual(await actOnBankReview(admin, confirmed, deps), { revision: 3, approved: 1 }, 'repetição não aprova duas vezes');
+  await assert.rejects(actOnBankReview(admin, confirm(), deps), { code: 'PTRP_BANK_REVIEW_BLOCKED' }, 'confirmar não escolhe o destino');
+  const batch = { action: 'decideOvertimeBatch', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 2, destination: 'payroll', reason: 'Cobertura de colega' };
+  assert.deepEqual(await actOnBankReview(admin, batch, deps), { revision: 3, approved: 1 });
+  assert.deepEqual(await actOnBankReview(admin, batch, deps), { revision: 3, approved: 1 }, 'repetição não grava duas vezes');
+  const act = (await stored[0].ref.get()).get('history').at(-1);
+  assert.deepEqual([act.action, act.approved.length, act.approved[0].decidedBy], ['decided', 1, admin.decoded.uid]);
+  const confirmed = confirm({ expectedRevision: 3, fingerprint: (await reviewOf()).fingerprint });
+  assert.deepEqual(await actOnBankReview(admin, confirmed, deps), { revision: 4, approved: 0 });
   const done = await reviewOf();
   assert.deepEqual(done.lines.map((item) => `${item.line.nature}:${item.line.minutes}`), ['payroll_overtime:90', 'payroll_overtime:60']);
-  assert.deepEqual([done.confirmation.current, done.confirmation.by, done.toApprove], [true, admin.decoded.uid, 0]);
-  const act = (await stored[0].ref.get()).get('history').at(-1);
-  assert.deepEqual([act.action, act.approved.length, act.approved[0].decidedBy], ['confirmed', 1, admin.decoded.uid]);
+  assert.deepEqual([done.confirmation.current, done.confirmation.by, done.undecided], [true, admin.decoded.uid, []]);
   // Mudar uma escolha deixa a confirmação desatualizada; reabrir a retira e mantém as escolhas.
-  await actOnOvertimeDecision(admin, request({ expectedRevision: 3, sourceMinutes: 90, parts: [{ destination: 'time_bank', categoryId: 'he1', minutes: 90 }] }), deps);
+  await actOnOvertimeDecision(admin, request({ expectedRevision: 4, sourceMinutes: 90, parts: [{ destination: 'time_bank', categoryId: 'he1', minutes: 90 }] }), deps);
   assert.equal((await reviewOf()).confirmation.current, false);
   const back = (await readOvertimeMonth(admin, query, deps)).days.find((item) => item.date === tuesday);
   assert.deepEqual(back.previous.parts, [{ destination: 'payroll', categoryId: 'he1', minutes: 90 }], 'volta à aprovada na confirmação');
@@ -838,7 +852,7 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
   assert.equal(beforeConfirm.previous.parts.length, 1, 'a escolha removida antes não é oferecida de novo');
   assert.equal(beforeConfirm.previous.parts[0].minutes, 90);
   assert.equal((await reviewOf()).nightMinutes, 0);
-  assert.equal((await actOnBankReview(admin, { action: 'reopenBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 4 }, deps)).revision, 5);
+  assert.equal((await actOnBankReview(admin, { action: 'reopenBankReview', employeeUid: uid, competence, operationId: randomUUID(), expectedRevision: 5 }, deps)).revision, 6);
   const reopenedReview = await reviewOf();
   assert.deepEqual([reopenedReview.confirmation, reopenedReview.lines[0].line.nature], [null, 'bank_credit']);
 });

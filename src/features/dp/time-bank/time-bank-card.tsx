@@ -130,12 +130,12 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
     }
   }
 
-  async function approveOvertime(workDate: string, categoryId: string, minutes: number) {
+  async function approveOvertime(workDate: string, categoryId: string, minutes: number, destination: "payroll" | "time_bank") {
     if (!employeeUid) return;
     setBusy(true); setError(null);
     try {
       await request("/api/dp/time-recording/time-bank", { method: "POST", json: { action: "approve_overtime", operationId: crypto.randomUUID(), employeeUid,
-        date: workDate, categoryId, minutes, reason: "Hora extra conferida e aprovada pelo Departamento Pessoal." }, fallbackError: "Não foi possível aprovar a hora extra." });
+        date: workDate, categoryId, minutes, destination, reason: "Hora extra conferida e aprovada pelo Departamento Pessoal." }, fallbackError: "Não foi possível aprovar a hora extra." });
       onUpdated?.(); await load();
     } catch (cause) { setError(errorMessageOf(cause, "Não foi possível aprovar a hora extra.")); } finally { setBusy(false); }
   }
@@ -217,8 +217,10 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
               <span className={`shrink-0 font-ds-mono font-semibold ${item.line.nature === "bank_debit" ? "text-ds-danger" : "text-ds-ink"}`}>
                 {item.line.nature === "bank_credit" ? hm(item.line.minutes, true) : item.line.nature === "bank_debit" ? hm(-item.line.minutes) : `${hm(item.line.minutes)} ${item.line.nature === "payroll_overtime" ? `folha ${item.line.origin?.ratePercent ?? item.line.ratePercent ?? "· faixa a conferir"}${item.line.origin || item.line.ratePercent !== undefined ? "%" : ""}` : item.line.nature === "payroll_discount" ? "desconto na folha" : item.line.nature === "payroll_indemnity" ? `${item.line.categoryId ?? "intrajornada"} · folha` : "revisão"}`}
               </span>
-              {employeeUid && canManage && item.line.reason === "pending_approval" && item.line.categoryId ? <Button size="sm" variant="ds-secondary" disabled={busy}
-                onClick={() => void approveOvertime(item.date, item.line.categoryId!, item.line.minutes)}>Aprovar extra</Button> : null}
+              {employeeUid && canManage && item.closureVersion > 0 && item.line.reason === "pending_approval" && item.line.categoryId ? <span className="flex flex-wrap gap-1">
+                <Button size="sm" variant="ds-secondary" disabled={busy} onClick={() => void approveOvertime(item.date, item.line.categoryId!, item.line.minutes, "payroll")}>Pagar na folha</Button>
+                <Button size="sm" variant="ds-secondary" disabled={busy} onClick={() => void approveOvertime(item.date, item.line.categoryId!, item.line.minutes, "time_bank")}>Mandar para o banco</Button>
+              </span> : null}
             </li>
           ))}
         </ul>

@@ -16,7 +16,7 @@ export const timeBankActionSchema = z.discriminatedUnion('action', [
   // Encerramento do ciclo pelo DP: grava o residual conferido (minutos esperados) com o destino da política.
   z.object({ action: z.literal('settle'), date, employeeUid: uid, expectedMinutes: z.number().int().min(-100000).max(100000) }).strict(),
   z.object({ action: z.literal('approve_overtime'), operationId, employeeUid: uid, date, categoryId: movementId,
-    minutes: z.number().int().positive().max(24 * 60), reason }).strict(),
+    destination: z.enum(['payroll', 'time_bank']), minutes: z.number().int().positive().max(24 * 60), reason }).strict(),
   z.object({ action: z.literal('movement'), operationId, employeeUid: uid, date,
     kind: z.enum(['compensation', 'adjustment', 'payroll']), minutes: z.number().int().min(-100000).max(100000).refine((value) => value !== 0),
     expectedBalance: z.number().int().min(-100000).max(100000), reason }).strict(),

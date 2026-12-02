@@ -6,7 +6,7 @@
 import type { RestReview } from './rest';
 import type { DPOvertimeCategory, DPOvertimePolicy } from '@/types';
 
-import { categoriesOfDay, categoryFor, type BankDay, type BankLine, type BankLineReason, type BankPolicy } from './core';
+import { applyWeeklyOvertimeLimits, categoriesOfDay, categoryFor, type BankDay, type BankLine, type BankLineReason, type BankPolicy } from './core';
 
 export type OvertimeDestination = 'payroll' | 'time_bank';
 export type OvertimeOption = { destination: OvertimeDestination; categoryId: string; name: string; ratePercent: number; factor?: number };
@@ -46,8 +46,8 @@ export type MonthReview = {
   /** Há dias de unidades que quem consulta não acessa. */
   partialAccess?: boolean;
   confirmation: BankReviewConfirmation | null; confirmEnabled: boolean;
-  /** Dias cujas extras a confirmação aprovaria pela sugestão da política, o total deles e o que seguiria em conferência. */
-  toApprove: number; toApproveMinutes: number; openMinutesAfter: number; confirmBlockers: string[];
+  /** Dias cuja hora extra ainda espera o DP escolher entre folha e banco (decisão de 02/12/2026) e o que está em conferência. */
+  undecided: Array<{ date: string; minutes: number; destinations: OvertimeDestination[] }>; openMinutes: number; confirmBlockers: string[];
 };
 export type OvertimeMonthView = { enabled: boolean; competence: string; closed: boolean; closureVersion: number; revision: number; canDecide: boolean;
   days: OvertimeDayView[]; review?: MonthReview | null };
@@ -145,4 +145,30 @@ export function applyOvertimeDecision(day: BankDay, policy: BankPolicy | null, d
       : { ...base, nature: 'payroll_overtime', minutes: part.minutes };
   });
   return { ...day, lines: [...kept, ...lines] };
+}
+
+const UNDECIDED = new Set<BankLineReason>(['pending_approval', 'decision_outdated']);
+
+/**
+ * Dias em que a hora extra ainda não tem destino escolhido pelo DP (decisão do programador de 02/12/2026): a faixa pede
+ * aprovação, ou a escolha deixou de valer. Pagamento automático da política (domingo, feriado) não entra. Dia sem opção
+ * (política antiga com faixa sem destino) também entra: o mês só fecha depois de a política ser corrigida. `exempt` tira os
+ * dias que não são hora trabalhada de verdade (batida de ensaio).
+ */
+export function undecidedOvertime(items: Iterable<{ day: BankDay; policy: BankPolicy | null }>, decisions: OvertimeDecisions,
+  exempt: (date: string) => boolean = () => false): Array<{ date: string; minutes: number }> {
+  const list = [...items].sort((left, right) => left.day.date.localeCompare(right.day.date));
+  return applyWeeklyOvertimeLimits(list.map((item) => applyOvertimeDecision(item.day, item.policy, decisions[item.day.date])))
+    .flatMap((day) => {
+      const minutes = day.lines.filter((line) => line.nature === 'review' && UNDECIDED.has(line.reason)).reduce((total, line) => total + line.minutes, 0);
+      return minutes && !exempt(day.date) ? [{ date: day.date, minutes }] : [];
+    });
+}
+
+/** A opção que o lote aplica: a sugerida pela política ou a única do destino. Com duas faixas e sem sugestão, o DP decide no dia. */
+export function batchOption(day: BankDay, policy: BankPolicy | null, destination: OvertimeDestination): OvertimeOption | null {
+  const { options, suggestion } = overtimeOptions(day, policy);
+  if (suggestion?.destination === destination) return suggestion;
+  const matches = options.filter((option) => option.destination === destination);
+  return matches.length === 1 ? matches[0] : null;
 }

@@ -39,12 +39,10 @@ export function bankSplit(review: Pick<MonthReview, "lines" | "policies">): Bank
     .map(({ order: _order, ...row }) => row);
 }
 
-/** Texto do pedido de confirmação: quantos dias, quanto tempo e o que continua sem destino. */
-export function confirmationMessage(review: Pick<MonthReview, "toApprove" | "toApproveMinutes" | "openMinutesAfter">, duration: (minutes: number) => string) {
-  const approval = review.toApprove
-    ? `Ao confirmar, as extras pendentes de ${review.toApprove} ${review.toApprove === 1 ? "dia" : "dias"} (${duration(review.toApproveMinutes)} apuradas) ficam aprovadas em seu nome, na faixa sugerida pela política. O que passar de um limite vai para conferência.`
-    : "Registrar que o banco e as extras deste mês foram revisados?";
-  return review.openMinutesAfter ? `${approval} Atenção: ${duration(review.openMinutesAfter)} continuam em conferência, sem destino na folha ou no banco.` : approval;
+/** Texto do pedido de confirmação: ela não escolhe nada, e avisa o que continua sem destino. */
+export function confirmationMessage(review: Pick<MonthReview, "openMinutes">, duration: (minutes: number) => string) {
+  const question = "Registrar que o banco e as extras deste mês foram revisados?";
+  return review.openMinutes ? `${question} Atenção: ${duration(review.openMinutes)} continuam em conferência, sem destino na folha ou no banco.` : question;
 }
 
 /** Hora extra paga direto leva o percentual dela; a do banco, o da faixa de origem, quando conhecida. */

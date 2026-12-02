@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { bankSplit, confirmationMessage, destinationLabel } from '../../src/features/dp/time-adjustments/bank-review-model';
-import type { BankLine } from '../../src/features/dp/time-bank/core';
-import type { ReviewPolicy } from '../../src/features/dp/time-bank/overtime-decision';
+import type { BankDay, BankLine, BankPolicy } from '../../src/features/dp/time-bank/core';
+import { undecidedOvertime, type ReviewPolicy } from '../../src/features/dp/time-bank/overtime-decision';
 
 const policies = [{ id: 'p', version: 1, name: 'P', validFrom: '2026-01-01', timeBank: { enabled: true }, dailyLimitMinutes: null, weeklyLimitMinutes: null,
   categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true }] }] as unknown as ReviewPolicy[];
@@ -31,10 +31,25 @@ test('destino em palavras, com a aprovação pendente separada da conferência',
   assert.equal(destinationLabel({ nature: 'payroll_overtime', minutes: 1, reason: 'worked_more', ratePercent: 100 }), 'Folha · 100%');
 });
 
-test('o pedido de confirmação separa dias de tempo e avisa o que segue sem destino', () => {
+test('o pedido de confirmação não escolhe nada e avisa o que segue sem destino', () => {
   const duration = (minutes: number) => `${minutes} min`;
-  assert.equal(confirmationMessage({ toApprove: 1, toApproveMinutes: 90, openMinutesAfter: 0 }, duration),
-    'Ao confirmar, as extras pendentes de 1 dia (90 min apuradas) ficam aprovadas em seu nome, na faixa sugerida pela política. O que passar de um limite vai para conferência.');
-  assert.match(confirmationMessage({ toApprove: 2, toApproveMinutes: 120, openMinutesAfter: 30 }, duration), /2 dias \(120 min apuradas\).*30 min continuam em conferência/);
-  assert.match(confirmationMessage({ toApprove: 0, toApproveMinutes: 0, openMinutesAfter: 0 }, duration), /^Registrar que/);
+  assert.equal(confirmationMessage({ openMinutes: 0 }, duration), 'Registrar que o banco e as extras deste mês foram revisados?');
+  assert.match(confirmationMessage({ openMinutes: 30 }, duration), /30 min continuam em conferência/);
+});
+
+test('sem destino: só a extra que pede aprovação sem escolha; automática e dia isento não entram', () => {
+  const policy = { id: 'p', version: 1, timeBank: { enabled: true },
+    categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true }] } as unknown as BankPolicy;
+  const day = (date: string, line: BankLine, extra: Partial<BankDay> = {}) => ({ policy, day: { date, kind: 'workday', holiday: false, sunday: false,
+    deltaMinutes: line.minutes, issues: [], lines: [line], policy, ...extra } as unknown as BankDay });
+  const pending: BankLine = { nature: 'review', minutes: 40, reason: 'pending_approval', categoryId: 'he1', ratePercent: 50 };
+  const items = [day('2026-11-03', pending), day('2026-11-04', { nature: 'payroll_overtime', minutes: 60, reason: 'holiday_work', ratePercent: 100 }, { holiday: true })];
+  assert.deepEqual(undecidedOvertime(items, {}), [{ date: '2026-11-03', minutes: 40 }]);
+  assert.deepEqual(undecidedOvertime(items, {}, (date) => date === '2026-11-03'), []);
+  const decision = { date: '2026-11-03', sourceMinutes: 40, policy: { id: 'p', version: 1 }, reason: 'Cobertura de colega', decidedBy: 'a', decidedAt: '2026-12-01T00:00:00Z',
+    parts: [{ destination: 'time_bank' as const, categoryId: 'he1', minutes: 40 }] };
+  assert.deepEqual(undecidedOvertime(items, { '2026-11-03': decision }), []);
+  assert.deepEqual(undecidedOvertime(items, { '2026-11-03': { ...decision, sourceMinutes: 39 } }), [{ date: '2026-11-03', minutes: 40 }], 'escolha vencida volta a pedir decisão');
+  const noDestination = { ...policy, categories: [{ ...policy.categories[0], destination: 'review' }], timeBank: { enabled: false } } as unknown as BankPolicy;
+  assert.deepEqual(undecidedOvertime(items.map((item) => ({ ...item, policy: noDestination })), {}), [{ date: '2026-11-03', minutes: 40 }], 'sem opção de destino também impede o fechamento');
 });
