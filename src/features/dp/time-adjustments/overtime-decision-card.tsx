@@ -147,6 +147,11 @@ function OvertimeForm({ date, employeeUid, firebaseUser, onSaved, view, item }: 
           <ul>{item.decision.parts.map((part) => <li key={keyOf(part)} className="font-bold text-ds-ink">{partLabel(part, item.options)}</li>)}</ul>
           <p className="text-xs text-ds-ink-muted">Definida em {dateBR(item.decision.decidedAt)} · {item.decision.reason}</p>
         </div> : null}
+        {item.sourceMinutes && item.basis && item.basis.referenceMinutes !== null ? <dl aria-label="Como chegou a esse tempo" className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 rounded-ds-sm bg-ds-page px-3 py-2 text-xs text-ds-ink-muted">
+          <dt>Trabalhado{item.basis.breakMinutes ? ` (já sem ${durationLabel(item.basis.breakMinutes)} de intervalo)` : ""}</dt><dd className="font-ds-mono font-bold text-ds-ink">{durationLabel(item.basis.workedMinutes)}</dd>
+          <dt>Carga da jornada</dt><dd className="font-ds-mono font-bold text-ds-ink">{durationLabel(item.basis.referenceMinutes)}</dd>
+          <dt>Diferença{item.basis.toleranceApplied ? " (dentro da tolerância, não conta)" : " (passou da tolerância, conta tudo)"}</dt><dd className="font-ds-mono font-bold text-ds-ink">{durationLabel(item.basis.deltaMinutes ?? item.sourceMinutes)}</dd>
+        </dl> : null}
         {item.blockedReason ? <p className="text-sm text-ds-ink-muted">{item.blockedReason}</p> : null}
         {!item.blockedReason && !view.canDecide ? <p className="text-sm text-ds-ink-muted">Definir a hora extra exige permissão de fechamento e de análise de ajustes, e não vale para o próprio ponto.</p> : null}
         {showForm ? <>

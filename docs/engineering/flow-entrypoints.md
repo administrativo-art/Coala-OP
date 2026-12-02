@@ -156,11 +156,12 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/page.tsx`](../../src/app/dashboard/collaborator/page.tsx).
 
-Arquivos locais percorridos: 59.
+Arquivos locais percorridos: 63.
 
 Chamadas candidatas encontradas:
 
 - `/api/collaborator/dashboard` — interface [`src/components/collaborator-dashboard-panel.tsx`](../../src/components/collaborator-dashboard-panel.tsx); rota candidata [`src/app/api/collaborator/dashboard/route.ts`](../../src/app/api/collaborator/dashboard/route.ts)
+- `/api/dp/time-recording/day-corrections` — interface [`src/features/dp/time-adjustments/returned-days-notice.tsx`](../../src/features/dp/time-adjustments/returned-days-notice.tsx); rota candidata [`src/app/api/dp/time-recording/day-corrections/route.ts`](../../src/app/api/dp/time-recording/day-corrections/route.ts)
 - `/api/dp/time-recording/markings` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/markings/route.ts`](../../src/app/api/dp/time-recording/markings/route.ts)
 - `/api/dp/time-recording/month` — interface [`src/features/dp/rep-p/use-today-journey.ts`](../../src/features/dp/rep-p/use-today-journey.ts); rota candidata [`src/app/api/dp/time-recording/month/route.ts`](../../src/app/api/dp/time-recording/month/route.ts)
 - `/api/dp/time-recording/options` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/options/route.ts`](../../src/app/api/dp/time-recording/options/route.ts)
