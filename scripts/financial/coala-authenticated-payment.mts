@@ -8,7 +8,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import { financialExpenseCompetenceMonth, financialCompetenceMonthSchema } from "../../src/features/financial/lib/expense-accounting-contract";
-import { cliExpenseCreateSchema } from "../../src/features/financial/expenses/cli-create-contract";
+import { cliExpenseCreateSchema, cliExpenseRateioSchema, type CliExpenseRateioInput } from "../../src/features/financial/expenses/cli-create-contract";
 import { validBrazilianTaxId, normalizeBrazilianDocument } from "../../src/features/financial/beneficiaries/normalization";
 import { firebaseClientConfig } from "../../src/lib/firebase-client-config";
 import { interOverdueMinimumCents } from "../../src/features/financial/payment-requests/inter-overdue-quote";
@@ -49,6 +49,12 @@ function requireOption(name: string) {
   return value;
 }
 
+function matchesConfirmedRateio(value: unknown, expected: CliExpenseRateioInput["apportionments"]) {
+  return Array.isArray(value) && value.length === expected.length && expected.every(row => (
+    value.some(saved => saved?.resultCenterId === row.resultCenterId && saved?.percentage === row.percentageBasisPoints / 100)
+  ));
+}
+
 function documentConfirmationOptions(): ConfirmedInboxDocumentInput {
   const fiscalKind = option("fiscal-kind");
   if (fiscalKind && !["das", "dare", "darf", "dctfweb", "municipal_tax"].includes(fiscalKind)) throw new PaymentCliError("Natureza da guia inválida.");
@@ -81,6 +87,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts create-dare-expense --email EMAIL --id INBOX_ID --manifest JSON --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts expense-create --email EMAIL --manifest JSON --dry-run
   npx tsx scripts/financial/coala-authenticated-payment.mts expense-create --email EMAIL --manifest JSON --confirm-financial-actions
+  npx tsx scripts/financial/coala-authenticated-payment.mts expense-rateio --email EMAIL --manifest JSON --dry-run|--confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts reconcile-vivo --email EMAIL --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts document --email EMAIL --collection expenses|bankPaymentRequests|transactions --id ID
   npx tsx scripts/financial/coala-authenticated-payment.mts lookup --email EMAIL --kind expense-amount|expense-supplier|expense-purchase-order|expense-due-date|expense-account|expense-account-center|expense-unit-month|expense-center-due-month --value VALOR
@@ -713,7 +720,7 @@ function printStatus(request: Record<string, unknown>) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (!["login", "session", "find", "inspect", "analyze", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "reconcile-vivo", "document", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (!["login", "session", "find", "inspect", "analyze", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   const email = command === "login" ? await loginEmail() : requireOption("email").toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PaymentCliError("E-mail inválido.");
   if (command === "login") return login(email);
@@ -736,7 +743,9 @@ async function main() {
       || !Array.isArray(preflight.likelyDuplicates)) throw new PaymentCliError("Preflight inconsistente; confira a despesa.");
     stdout.write(`${JSON.stringify({ preflight: true, expenseId, ...preflight })}\n`);
     if (dryRun) return;
-    if (!preflight.canCreate) throw new PaymentCliError("Despesa equivalente identificada; confira o preflight e registre overrideDuplicate com justificativa apenas se legítima.");
+    if (!preflight.canCreate) throw new PaymentCliError(input.forecast
+      ? "A série já possui lançamento para essa competência. Confira os candidatos da prévia."
+      : "Despesa equivalente identificada; confira o preflight e registre overrideDuplicate com justificativa apenas se legítima.");
     const response = await paymentCliFetch(`${COALA_URL}/api/financial/expenses/cli-create`, {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ ...input, preflightToken: preflight.preflightToken }), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30_000),
@@ -750,6 +759,9 @@ async function main() {
       || saved.description !== input.description || financialExpenseCompetenceMonth(saved) !== input.competenceMonth
       || saved.accountPlan !== input.accountPlanId || saved.referenceResultCenterId !== input.referenceResultCenterId
       || Math.round(Number(saved.totalValue) * 100) !== input.totalCents
+      || (input.forecast && (saved.provisionType !== "forecast" || saved.status !== "provisioned"
+        || saved.provisionSeriesKey !== input.forecast.seriesKey))
+      || (input.apportionments && (saved.isApportioned !== true || !matchesConfirmedRateio(saved.apportionments, input.apportionments)))
       || !Array.isArray(installments) || installments.length !== input.installments.length
       || installments.some((item, index) => item.number !== input.installments[index].number
         || Math.round(Number(item.value) * 100) !== input.installments[index].amountCents
@@ -757,7 +769,43 @@ async function main() {
         || new Date(String(item.dueDate)).toISOString().slice(0, 10) !== input.installments[index].dueDate)) {
       throw new PaymentCliError("A despesa gravada diverge do manifesto. Confira antes de continuar.");
     }
-    stdout.write(`${JSON.stringify({ expenseId, duplicate: result.duplicate === true, totalCents: input.totalCents, installmentCount: installments.length })}\n`);
+    stdout.write(`${JSON.stringify({ expenseId, duplicate: result.duplicate === true, totalCents: input.totalCents,
+      installmentCount: installments.length, ...(input.forecast ? { provisionType: saved.provisionType, status: saved.status } : {}) })}\n`);
+    return;
+  }
+  if (command === "expense-rateio") {
+    const dryRun = process.argv.includes("--dry-run");
+    if (!dryRun && !process.argv.includes("--confirm-financial-actions")) throw new PaymentCliError("Confirme o rateio com --confirm-financial-actions.");
+    const parsed = cliExpenseRateioSchema.safeParse(await jsonFile(requireOption("manifest")));
+    if (!parsed.success) throw new PaymentCliError("Manifesto inválido: confirme a despesa e o rateio em centésimos de percentual.");
+    const input = parsed.data;
+    const token = await commandToken(email);
+    const patch = (payload: Record<string, unknown>) => paymentCliFetch(`${COALA_URL}/api/financial/expenses/cli-create`, {
+      method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...input, ...payload }),
+    });
+    const preview = await patch({ dryRun: true });
+    if (!preview.ok) throw new PaymentCliError(`O Coala recusou a prévia do rateio (HTTP ${preview.status}).`);
+    const { expenseId, preflightToken, changed, apportionments } = await paymentCliJson<{
+      expenseId?: string; preflightToken?: string; changed?: boolean; apportionments?: unknown;
+    }>(preview);
+    if (expenseId !== input.expenseId || !/^[a-f0-9]{64}$/.test(preflightToken ?? "")
+      || typeof changed !== "boolean" || !matchesConfirmedRateio(apportionments, input.apportionments)) {
+      throw new PaymentCliError("A prévia do Coala diverge do manifesto.");
+    }
+    if (dryRun) {
+      stdout.write(`${JSON.stringify({ expenseId, changed, apportionments })}\n`);
+      return;
+    }
+    const response = await patch({ preflightToken });
+    if (!response.ok) throw new PaymentCliError(`O Coala não confirmou o rateio (HTTP ${response.status}). Consulte a despesa antes de repetir.`);
+    const result = await paymentCliJson<{ expenseId?: string; changed?: boolean; apportionments?: unknown }>(response);
+    const saved = (await coalaRead(token, paymentReadPath({ command: "document", collection: "expenses", id: input.expenseId }))).doc as Record<string, unknown> | undefined;
+    if (result.expenseId !== input.expenseId || typeof result.changed !== "boolean" || !saved || saved.isApportioned !== true
+      || saved.referenceResultCenterId !== input.referenceResultCenterId || !matchesConfirmedRateio(saved.apportionments, input.apportionments)) {
+      throw new PaymentCliError("O rateio gravado diverge do valor confirmado. Confira a despesa.");
+    }
+    stdout.write(`${JSON.stringify({ expenseId: input.expenseId, changed: result.changed, apportionments: saved.apportionments })}\n`);
     return;
   }
   if (command === "reconcile-vivo") {
