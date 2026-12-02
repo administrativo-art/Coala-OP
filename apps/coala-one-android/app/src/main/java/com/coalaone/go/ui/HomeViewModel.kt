@@ -19,9 +19,13 @@ data class HomeToday(val contextKey: String? = null, val loaded: Boolean = false
     val timeOptions: TimeOptions? = null, val timeClockOffset: Long? = null, val timePunches: List<OwnMarking> = emptyList(), val timeShift: OwnShift? = null,
     val timeWorkDate: String? = null, val timeShifts: List<OwnShift> = emptyList(), val timeMarkingsAvailable: Boolean? = null,
     val timeTreatments: List<Treatment> = emptyList(),
+    /** Dias que o RH devolveu e que ainda esperam a resposta da pessoa (datas AAAA-MM-DD, em ordem). */
+    val returnedDays: List<String> = emptyList(),
     val timeTreatmentsAvailable: Boolean? = null, val timeOfflinePending: Int = 0,
     val timeClockSource: com.coalaone.go.domain.ClockSource = com.coalaone.go.domain.ClockSource.NONE,
     val goalUnit: String? = null, val goalToday: Double? = null, val goalDaily: Double? = null, val goalPercent: Double? = null, val openCounts: List<String> = emptyList(), val repositions: Int? = null)
+/** Dias devolvidos que seguem pedidos: respondido ou concluído sai do aviso fixo da tela inicial. */
+fun pendingReturnedDays(items: List<DayCorrection>) = items.filter { it.status == "requested" }.map { it.workDate }.distinct().sorted()
 /** Never expose a summary loaded for another owner while Compose schedules the next reload. */
 fun HomeToday.visibleFor(contextKey: String) = takeIf { it.contextKey == contextKey } ?: HomeToday(contextKey = contextKey)
 /** Profile and module grants must never be rendered for a different real/view-as identity. */
@@ -164,6 +168,14 @@ fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean):
                     if (reads.any { it == null }) null else reads.filterNotNull().flatten()
                 }
             }
+            // Aviso fixo: dias devolvidos pelo RH no mês atual e nos dois anteriores, até a pessoa responder.
+            val returnedDays = async {
+                if (!modules.timeRecording) null else {
+                    val months = listOf(0L, 1L, 2L).map { now.minusMonths(it).toString().take(7) }.distinct()
+                    val reads = months.map { month -> quiet { repository.api.dayCorrections(month).items } }
+                    if (reads.any { it == null }) null else pendingReturnedDays(reads.filterNotNull().flatten())
+                }
+            }
             val time = async {
                 if (!modules.timeRecording) null else {
                     val elapsed = android.os.SystemClock.elapsedRealtime()
@@ -216,6 +228,7 @@ fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean):
             val treatments = timeTreatments.await()
             next = if (treatments == null) next.copy(timeTreatmentsAvailable = false)
                 else next.copy(timeTreatments = treatments, timeTreatmentsAvailable = true)
+            returnedDays.await()?.let { next = next.copy(returnedDays = it) }
             publishToday(contextKey, generation, next)
             counts.await()?.let { next = next.copy(openCounts = it) }
             repositions.await()?.let { next = next.copy(repositions = it) }

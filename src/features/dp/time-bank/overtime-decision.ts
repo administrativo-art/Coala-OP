@@ -25,6 +25,8 @@ export type OvertimeDayView = {
   /** A escolha gravada deixou de valer para o dia calculado agora. */
   outdated: string | null;
   blockedReason: string | null;
+  /** A conta do dia, só para o DP entender de onde vem o tempo extra. Não entra na decisão. */
+  basis?: { workedMinutes: number; referenceMinutes: number | null; deltaMinutes: number | null; toleranceApplied: boolean; breakMinutes: number | null };
 };
 export type ReviewPolicy = {
   id: string; version: number; name: string; validFrom: string; categories: DPOvertimeCategory[];
