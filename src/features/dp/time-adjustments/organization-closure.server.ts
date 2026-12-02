@@ -28,8 +28,7 @@ import { readClosureOrganizations, type ClosureOrganizationResult } from './clos
 import { dayMask, maskCovers, monthDates, type ClosureDayMask, type FrozenDays, type OrganizationEntries } from './closure-organization-state';
 import {
   assertClosureAccess, CLASSIFICATION_LIMIT, closureDefaults, closureTeam, counts, PEOPLE_LIMIT, readDeclaration, readShiftSwaps,
-  reviewDays, withShiftSwaps, type ClosureDependencies, type ClosureReopening,
-} from './closure.server';
+  reviewDays, withShiftSwaps, type ClosureDependencies, type ClosureReopening, assertOvertimeDecided, assertSameDeclaration, readOvertimeGates } from './closure.server';
 import { actInstant } from './service.server';
 import { mergePersonParts, personPart, type FrozenPersonPart, type OrganizationPersonRecord } from './organization-closure-core';
 import { participatesOn } from '../time-config/participation';
@@ -245,6 +244,7 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
         sources.set(uid, await readPersonAlertSources(deps, workspaceId, competence, uid));
       }));
     }
+    const gates = await readOvertimeGates(deps, workspaceId, competence, members.map((person) => person.uid), at);
     result = await deps.hrDb.runTransaction(async (tx: Transaction) => {
       const classificationQuery = deps.hrDb.collection('ptrp_markingClassificationRequests')
         .where('workspaceId', '==', workspaceId).where('status', '==', 'in_review')
@@ -283,6 +283,9 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
       await tx.getAll(...full.map((person) => closureMarksRef(deps.hrDb, workspaceId, competence, person.uid)));
       const decisionDocs = overtimeDecisionEnabled()
         ? await tx.getAll(...full.map((person) => overtimeDecisionRef(deps.hrDb, workspaceId, competence, person.uid))) : [];
+      assertSameDeclaration(subjects.filter(({ uid }) => masks.has(uid)), full);
+      assertOvertimeDecided(gates, full.map((person, index) => ({ uid: person.uid, name: person.name,
+        decisions: (decisionDocs[index]?.data() as OvertimeDecisionDocument | undefined)?.days ?? {} })), inScope);
       const parts: FrozenPersonPart[] = full.map((person, index) => {
         const days = (decisionDocs[index]?.data() as OvertimeDecisionDocument | undefined)?.days;
         const part = personPart(days && Object.keys(days).length ? { ...person, overtimeDecisions: days } : person, masks.get(person.uid)!, competence);

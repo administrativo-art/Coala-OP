@@ -26,6 +26,7 @@ import { AUTOMATIC_ABSENCES, type AutomaticAbsenceRecord } from './automatic-abs
 import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from './automatic-absence-core';
 import { belongsToTimeClosureRoster } from '@/lib/hr/employment-relationship';
 
+import type { OvertimeDecisions } from '../time-bank/overtime-decision';
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
 import { organizationClosureEnabled, overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
 import { participatesInCompetence, participatesOn } from '../time-config/participation';
@@ -410,6 +411,46 @@ export async function readCompetenceClosure(context: ServerUserContext, competen
  * Fecha a competência numa transação: relê os pedidos do mês, recusa com pedido pendente, lista truncada ou versão
  * diferente da esperada, e grava documento, versão e declaração por pessoa com carimbo SHA-256 da declaração.
  */
+type OvertimeGates = Map<string, (decisions: OvertimeDecisions) => string[]>;
+
+/**
+ * Hora extra sem destino impede o fechamento (decisão do programador de 02/12/2026). Uma prévia do banco por pessoa, em lotes
+ * de 8 e só no ato de fechar; com a escolha por dia desligada nada é lido, porque não haveria como escolher.
+ */
+export async function readOvertimeGates(deps: Pick<Dependencies, 'mainDb' | 'hrDb' | 'repDb'>, workspaceId: string, competence: string,
+  uids: string[], at: string): Promise<OvertimeGates> {
+  const gates: OvertimeGates = new Map();
+  if (!overtimeDecisionEnabled()) return gates;
+  // Carregado aqui para não fechar um ciclo entre o fechamento e o banco de horas.
+  const { overtimeGate } = await import('../time-bank/overtime-month.server');
+  const bank = { mainDb: deps.mainDb, hrDb: deps.hrDb, repDb: deps.repDb, now: () => new Date(at) };
+  for (let offset = 0; offset < uids.length; offset += 8) {
+    await Promise.all(uids.slice(offset, offset + 8).map(async (uid) => { gates.set(uid, await overtimeGate(bank, workspaceId, competence, uid)); }));
+  }
+  return gates;
+}
+
+/** A hora extra foi lida antes da transação: se um pedido foi decidido nesse intervalo, a leitura não vale mais. */
+export function assertSameDeclaration(before: ClosurePerson[], current: ClosurePerson[]) {
+  if (!overtimeDecisionEnabled()) return;
+  const seen = itemDigests(before); const now = itemDigests(current);
+  if (sha256(seen) !== sha256(now)) throw fail('PTRP_CLOSURE_ROSTER_CHANGED', 'O mês mudou durante a conferência. Tente fechar novamente.', 'CONFLICT');
+}
+
+export function assertOvertimeDecided(gates: OvertimeGates, people: Array<{ uid: string; name: string | null; decisions: OvertimeDecisions }>,
+  inScope: (uid: string, date: string) => boolean = () => true) {
+  if (!overtimeDecisionEnabled()) return;
+  const open = people.flatMap((person) => {
+    const check = gates.get(person.uid);
+    if (!check) throw fail('PTRP_CLOSURE_ROSTER_CHANGED', 'A equipe mudou durante a conferência. Atualize e tente novamente.', 'CONFLICT');
+    const dates = check(person.decisions).filter((date) => inScope(person.uid, date));
+    return dates.length ? [`${person.name ?? 'Pessoa sem nome no cadastro'} (${dates.map((date) => `${date.slice(8, 10)}/${date.slice(5, 7)}`).join(', ')})`] : [];
+  });
+  if (open.length) {
+    throw fail('PTRP_CLOSURE_OVERTIME_UNDECIDED', `Falta escolher folha ou banco para a hora extra de ${open.slice(0, 5).join('; ')}${open.length > 5 ? ` e mais ${open.length - 5} pessoa(s)` : ''}. Escolha antes de fechar; se o dia não oferecer a escolha, corrija o destino da faixa na política de hora extra.`, 'CONFLICT');
+  }
+}
+
 export async function closeCompetence(context: ServerUserContext, input: ClosureCloseInput, injected: Partial<Dependencies> = {}) {
   assertClosureAccess(context, 'close');
   const deps = { ...defaults, ...injected };
@@ -444,6 +485,7 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
         sources.set(uid, await readPersonAlertSources(deps, context.workspace_id, input.competence, uid));
       }));
     }
+    const gates = await readOvertimeGates(deps, context.workspace_id, input.competence, subjects.map((person) => person.uid), at);
     record = await deps.hrDb.runTransaction(async (tx: Transaction) => {
     const [snapshot, classificationPending] = await Promise.all([tx.get(ref), tx.get(classificationPendingQuery)]);
     await assertNoPendingDayCorrections(deps.hrDb, tx, context.workspace_id, input.competence);
@@ -481,6 +523,9 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
     // Escolhas da hora extra entram na versão e no carimbo; a apuração oficial usa só o que foi congelado aqui.
     const decisionDocs = overtimeDecisionEnabled() && people.length
       ? await tx.getAll(...people.map((person) => overtimeDecisionRef(deps.hrDb, context.workspace_id, input.competence, person.uid))) : [];
+    assertSameDeclaration(subjects, people);
+    assertOvertimeDecided(gates, people.map((person, index) => ({ uid: person.uid, name: person.name,
+      decisions: (decisionDocs[index]?.data() as OvertimeDecisionDocument | undefined)?.days ?? {} })));
     const frozen: ClosurePerson[] = people.map((person, index) => {
       const days = (decisionDocs[index]?.data() as OvertimeDecisionDocument | undefined)?.days;
       return days && Object.keys(days).length ? { ...person, overtimeDecisions: days } : person;
