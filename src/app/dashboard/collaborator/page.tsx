@@ -4,6 +4,7 @@ import { CollaboratorDashboardPanel } from "@/components/collaborator-dashboard-
 import { useAuth } from "@/hooks/use-auth";
 import { CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { GlassCard } from "@/components/ui/glass-card";
+import { ReturnedDaysNotice } from "@/features/dp/time-adjustments/returned-days-notice";
 
 export default function CollaboratorDashboardPage() {
   const { permissions } = useAuth();
@@ -26,6 +27,7 @@ export default function CollaboratorDashboardPage() {
 
   return (
     <div className="space-y-8 pb-8 font-ds">
+      <ReturnedDaysNotice />
       <CollaboratorDashboardPanel />
     </div>
   );

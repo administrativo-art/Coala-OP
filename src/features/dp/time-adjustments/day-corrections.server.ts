@@ -7,6 +7,8 @@ import { repPDbAdmin } from '@/lib/firebase-rep-p-admin';
 import { readPersonAlertSources } from './closure-alert-check.server';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { AppError } from '@/lib/observability/app-error';
+import { reportSystemError } from '@/lib/observability/reporter';
+import { sendUserPush } from '@/features/mobile/push/send.server';
 import { canAccessUnit } from '@/lib/unit-access';
 import { personClosureLock } from './closure-lock.server';
 import { canReview, type AdjustmentRecord } from './service.server';
@@ -144,16 +146,27 @@ export async function actOnDayCorrection(actor: ServerUserContext, input: DayCor
   });
   if (input.action === 'request' || input.action === 'return') {
     const notification = deps.mainDb.collection('userNotifications').doc('day-correction-' + result.id + '-' + result.version);
-    await deps.mainDb.runTransaction(async (tx) => {
+    const created = await deps.mainDb.runTransaction(async (tx) => {
       const existing = await tx.get(notification);
-      if (!existing.exists) tx.create(notification, {
+      if (existing.exists) return false;
+      tx.create(notification, {
         ownerUid: uid, workspaceId: actor.workspace_id,
         eventId: result.id + '-' + result.version, sourceEventId: result.id,
         title: 'Correção de ponto solicitada',
         body: 'O RH pediu que você confira o dia ' + workDate.split('-').reverse().join('/') + '.',
         path: '/dashboard/collaborator/time-recording', readAt: null, createdAt: result.updatedAt,
       });
+      return true;
     });
+    // Push genérico para o Coala Go ("Você tem uma atualização no Coala"), uma vez por devolução; falha do push não desfaz a devolução.
+    if (created) {
+      const hex = createHash('sha256').update('day-correction:' + result.id + ':' + result.version).digest('hex');
+      const eventId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+      await sendUserPush({ workspaceId: actor.workspace_id, recipientUid: uid, eventId, path: '/dashboard/collaborator' }).catch((error) => {
+        reportSystemError({ error, source: 'day-corrections', operation: 'push', code: 'DAY_CORRECTION_PUSH_FAILED', kind: 'TRANSIENT_EXTERNAL',
+          severity: 'low', isTerminal: false, metadata: { correctionId: result.id } });
+      });
+    }
   }
   return result;
 }
