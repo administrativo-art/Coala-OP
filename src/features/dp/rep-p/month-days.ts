@@ -9,7 +9,7 @@ import { repPDateInZone } from "./time-zones";
  * subir a versão, para que pedidos de revisão e conferências saibam com qual cálculo o resultado foi produzido.
  */
 // v4 (01/12/2026): cobertura sem horário fixo (sem ocorrências de horário; saldo e limite de 6h com tolerância líquida).
-export const DAY_ALGORITHM_VERSION = 4;
+export const DAY_ALGORITHM_VERSION = 5;
 
 /** Fuso do negócio para "hoje" no servidor; o mesmo da falta automática. */
 export const BUSINESS_TIME_ZONE = "America/Fortaleza";
