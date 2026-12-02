@@ -385,6 +385,10 @@ service cloud.firestore {
     }
 
     match /expenses/{expenseId} {
+      // Private documentary links are accessed exclusively through the scoped APIs.
+      match /invoiceFiles/{fileId} {
+        allow read, write: if false;
+      }
       allow read: if canViewExpenses() || canViewDashboard() || canViewFinancialFlow() || canViewDre()
         || canViewAudits() || canViewCardStatements() || canViewPersonnelCosts();
       allow create: if !request.resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock']) && (isCardStatementImportCreate(request.resource.data)
@@ -401,7 +405,8 @@ service cloud.firestore {
         && (isCardStatementAuditUpdate() || (canEditExpenses()
           && (!expenseAccountChanged() || hasValidExpenseAccount(request.resource.data))
           && (!expenseIndividualizationChanged() || (canEditPersonnelCosts() && hasValidExpenseIndividualization(request.resource.data)))));
-      allow delete: if canDeleteExpenses() && !resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock']);
+      allow delete: if canDeleteExpenses() && !resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock'])
+        && !exists(/databases/$(database)/documents/expenses/$(expenseId)/invoiceFiles/_link-state);
     }
 
     // Server transaction claim for manual CLI expense creation. No SDK access.
