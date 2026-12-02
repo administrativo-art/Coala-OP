@@ -449,7 +449,9 @@ export function MyTimeRecordingPage({ employeeUid, initialView = "records", embe
             <AdjustmentsHistory adjustments={adjustments} onOpen={setReportId} onOpenDay={(date) => setOpenDate(date)} />
           ) : (
             <>
-              <PendingDaysList items={pending} onOpen={openPending} />
+              <PendingDaysList items={pending} onOpen={openPending}
+                // A resposta ao RH fica no painel de devoluções do mês, acima da lista.
+                onAnswer={(date) => { setMonth(date.slice(0, 7)); setFilter("all"); setOpenDate(null); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
               {openReviewDates.size && (readOnly || reviewRequests.some((item) => item.status === "open" && item.origin === "dp")) ? (
                 <div className="flex flex-wrap items-center gap-3 rounded-ds-btn-lg border border-ds-info/20 bg-ds-info-bg px-4 py-2.5">
                   <p className="min-w-0 flex-1 text-sm text-ds-ink-2">

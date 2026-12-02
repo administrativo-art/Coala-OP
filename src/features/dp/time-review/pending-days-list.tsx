@@ -10,7 +10,7 @@ import type { PendingItem } from "./use-pending-days";
 const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
 /** Só os dias com pendência, no formato da lista do ponto; "Abrir dia" mostra as opções de sempre do dia. */
-export function PendingDaysList({ items, onOpen }: { items: PendingItem[]; onOpen: (date: string) => void }) {
+export function PendingDaysList({ items, onOpen, onAnswer }: { items: PendingItem[]; onOpen: (date: string) => void; onAnswer: (date: string) => void }) {
   if (!items.length) return null;
   return (
     <section aria-label="Pendências do ponto" className="overflow-hidden rounded-ds-card border border-ds-warn/30 bg-ds-surface">
@@ -27,6 +27,7 @@ export function PendingDaysList({ items, onOpen }: { items: PendingItem[]; onOpe
               {item.reasons.map((reason) => <StatusPill key={reason} variant="warn">{PENDING_REASON_LABELS[reason]}</StatusPill>)}
               {item.returned ? <StatusPill variant="danger">Devolvido pelo RH</StatusPill> : null}
             </span>
+            {item.returned ? <Button type="button" variant="ds-secondary" size="sm" onClick={() => onAnswer(item.date)}>Responder ao RH</Button> : null}
             <Button type="button" variant="ds-secondary" size="sm" onClick={() => onOpen(item.date)}>Abrir dia</Button>
           </li>
         ))}
