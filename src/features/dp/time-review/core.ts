@@ -1,5 +1,6 @@
 import type { DayIncident, DayView } from '@/features/dp/rep-p/day-model';
-import { blockingClosureIncidents } from '@/features/dp/time-adjustments/closure-alerts';
+
+import { dayErrors } from './pending-days';
 
 /**
  * Revisão antecipada das batidas (plano de revisão antecipada do ponto). O pedido é organizacional: pede que a
@@ -44,27 +45,19 @@ export type TimeReviewView = Pick<TimeReviewRequest, 'date' | 'status' | 'origin
   & { id: string; reasonLabel: string | null };
 
 /**
- * Só ocorrências graves abrem pedido e geram aviso; as leves ficam na lista (decisão de 25/11/2026). Usa o mesmo
- * critério que trava o fechamento, para não avisar sobre intervalo curto que o fechamento ainda não cobra.
+ * Só três erros abrem pedido e geram aviso (decisão de 02/12/2026): batidas ímpares, escalado sem batidas e tipo de
+ * batida errado. Nenhum deles se resolve com "Revisei".
  */
-export function seriousIncidents(day: DayView, policyRulesActive: boolean) {
-  return blockingClosureIncidents(day, policyRulesActive);
-}
-
-/**
- * Dia ímpar ou sem batidas não se resolve com "Revisei": precisa de ajuste ou ausência, e o fechamento continua
- * travado nesses casos (Doc Brown, R5).
- */
-export function canMarkReviewed(day: Pick<DayView, 'incidents'>) {
-  return !day.incidents.includes('odd') && !day.incidents.includes('missing');
+export function canMarkReviewed(day: Parameters<typeof dayErrors>[0]) {
+  return !dayErrors(day).length;
 }
 
 /** O pedido some quando há ajuste em análise ou decidido, ausência, ou (só os da rotina) quando o erro sumiu. */
 export function resolutionOf(request: Pick<TimeReviewRequest, 'origin'>, day: DayView,
-  adjustmentStatuses: string[], policyRulesActive: boolean): TimeReviewResolution | null {
+  adjustmentStatuses: string[]): TimeReviewResolution | null {
   if (adjustmentStatuses.some((status) => status === 'in_review' || status === 'approved')) return 'adjustment';
   if (day.absence) return 'absence';
-  if (request.origin === 'system' && !seriousIncidents(day, policyRulesActive).length) return 'incident_cleared';
+  if (request.origin === 'system' && !dayErrors(day).length) return 'incident_cleared';
   return null;
 }
 
@@ -72,27 +65,6 @@ export function addDays(date: string, days: number) {
   return new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-const weekdayOf = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
-
-/** Quais avisos a rotina diária (08:00) emite na data do negócio: sempre o do dia anterior; sábado e dia 1º somam. */
-export function triggersFor(businessDate: string) {
-  return { daily: true, weekly: weekdayOf(businessDate) === 6, monthly: businessDate.endsWith('-01') };
-}
-
-/** Semana do lembrete de sábado: segunda a sexta anteriores. */
-export function reminderWeek(businessDate: string) {
-  const offset = (weekdayOf(businessDate) + 6) % 7;
-  const monday = addDays(businessDate, -offset);
-  return { start: monday, end: addDays(monday, 4) };
-}
-
-export function previousMonth(businessDate: string) {
-  const [year, month] = businessDate.slice(0, 7).split('-').map(Number);
-  const value = new Date(Date.UTC(year, month - 2, 1));
-  return value.toISOString().slice(0, 7);
-}
-
-const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const short = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 const long = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`;
 
@@ -124,15 +96,6 @@ export function dailyNoticeBody(days: Array<{ date: string; incidents: DayIncide
 /** Pedido reaberto porque o ajuste ou a ausência que o resolveu caiu, ou o erro voltou. */
 export function reopenedNoticeBody(date: string) {
   return `O dia ${short(date)} voltou a ter um ponto a revisar no Registro de ponto. A revisão pode ser feita em horário de trabalho.`;
-}
-
-export function weeklyNoticeBody(count: number) {
-  return `${count === 1 ? 'Há 1 dia' : `Há ${count} dias`} desta semana para revisar no Registro de ponto. A revisão pode ser feita em horário de trabalho.`;
-}
-
-export function monthlyNoticeBody(count: number, month: string) {
-  const name = MONTHS[Number(month.slice(5, 7)) - 1];
-  return `${count === 1 ? 'Há 1 dia' : `Há ${count} dias`} de ${name} para revisar antes do fechamento. A revisão pode ser feita em horário de trabalho.`;
 }
 
 export function toReviewView(id: string, request: TimeReviewRequest): TimeReviewView {

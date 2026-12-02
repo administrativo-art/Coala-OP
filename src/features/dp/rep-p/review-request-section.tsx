@@ -81,7 +81,7 @@ export function ReviewRequestSection({ day, today, review, readOnly, onMarkRevie
             onClick={() => onMarkReviewed && void run(() => onMarkReviewed(review.id))}>Revisei este dia</Button>
         </>
       ) : (
-        <p className="text-xs text-ds-ink-muted">Falta batida neste dia: peça a correção das batidas ou justifique com uma ausência.</p>
+        <p className="text-xs text-ds-ink-muted">Este dia ainda tem erro nas batidas: peça ajuste, justifique com uma ausência ou corrija o tipo da batida.</p>
       )}
       {error ? <p role="alert" className="text-xs font-semibold text-ds-danger">{error}</p> : null}
     </div>

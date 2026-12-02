@@ -1,54 +1,60 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import {
-  canMarkReviewed, dailyNoticeBody, DP_REVIEW_REASONS, monthlyNoticeBody, previousMonth, reminderWeek, resolutionOf, seriousIncidents,
-  triggersFor, weeklyNoticeBody,
-} from '../../src/features/dp/time-review/core';
+import { canMarkReviewed, dailyNoticeBody, DP_REVIEW_REASONS, resolutionOf } from '../../src/features/dp/time-review/core';
+import { dayErrors, isMisclassified, pendingDays, todayErrors } from '../../src/features/dp/time-review/pending-days';
 import type { DayView } from '../../src/features/dp/rep-p/day-model';
+
+const punches = (...list: Array<[string, string?]>) => list.map(([time, purpose]) => ({ markedAt: `2026-11-24T${time}:00-03:00`,
+  classification: purpose ? { purpose, source: 'declared', status: 'applied' } : null })) as unknown as DayView['markings'];
+const work = { type: 'work', startTime: '08:00', endTime: '14:00' };
 
 const dayOf = (over: Record<string, unknown> = {}) =>
   ({ incidents: [], absence: null, shift: null, markings: [], breakMinutes: null, workedMinutes: 0, ...over }) as unknown as DayView;
 
 describe('Revisão antecipada do ponto', () => {
-  it('só ocorrências graves abrem pedido; leves ficam só na lista', () => {
-    assert.deepEqual(seriousIncidents(dayOf({ incidents: ['late_exit', 'odd', 'long_break', 'coverage_early_exit'] }), false),
-      ['odd', 'coverage_early_exit']);
-    assert.deepEqual(seriousIncidents(dayOf({ incidents: ['late_exit', 'late_start', 'early_exit', 'other_unit'] }), false), []);
+  it('só três erros contam: ímpar, sem batidas e tipo errado', () => {
+    assert.deepEqual(dayErrors(dayOf({ incidents: ['late_exit', 'short_break', 'long_break', 'coverage_early_exit', 'other_unit'] })), []);
+    assert.deepEqual(dayErrors(dayOf({ incidents: ['missing'] })), ['missing']);
+    assert.deepEqual(dayErrors(dayOf({ incidents: ['odd', 'late_exit'] })), ['odd']);
+    assert.equal(isMisclassified(punches(['08:00', 'journey_start'], ['14:00', 'journey_end'])), false);
+    assert.equal(isMisclassified(punches(['08:00', 'journey_start'], ['11:00', 'break_start'], ['11:15', 'break_end'], ['14:00', 'journey_end'])), false);
+    assert.equal(isMisclassified(punches(['08:00', 'journey_start'], ['14:00', 'journey_start'])), true);
+    assert.equal(isMisclassified(punches(['08:00'], ['14:00'])), false, 'sem classificação não é erro');
+    assert.deepEqual(dayErrors(dayOf({ markings: punches(['08:00', 'break_start'], ['14:00', 'journey_end']) })), ['misclassified']);
   });
 
-  it('intervalo curto segue o mesmo critério que trava o fechamento', () => {
-    const shift = { type: 'work', breakType: 'fixed', startTime: '08:00', endTime: '17:00', breakStart: '12:00', breakEnd: '13:00', toleranceMinutes: 5 };
-    const within = dayOf({ incidents: ['short_break'], shift, breakMinutes: 57, workedMinutes: 483 });
-    assert.deepEqual(seriousIncidents(within, false), [], 'dentro da tolerância da jornada não gera aviso enquanto o fechamento não cobra');
-    assert.deepEqual(seriousIncidents(within, true), ['short_break']);
-    assert.deepEqual(seriousIncidents(dayOf({ incidents: ['short_break'], shift, breakMinutes: 50, workedMinutes: 490 }), false), ['short_break']);
-    assert.equal(resolutionOf({ origin: 'system' }, within, [], false), 'incident_cleared');
-    assert.equal(resolutionOf({ origin: 'system' }, within, [], true), null);
+  it('a jornada de hoje é sinalizada assim que termina', () => {
+    const open = dayOf({ shift: work });
+    assert.deepEqual(todayErrors(open, 14 * 60 + 30), [], 'ainda dentro da folga depois do fim previsto');
+    assert.deepEqual(todayErrors(open, 15 * 60), ['missing']);
+    assert.deepEqual(todayErrors(dayOf({ shift: work, markings: punches(['08:00', 'journey_start']) }), 9 * 60), []);
+    assert.deepEqual(todayErrors(dayOf({ shift: work, markings: punches(['08:00', 'journey_start'], ['12:00', 'break_start'], ['14:00', 'journey_end']) }), 14 * 60), ['odd']);
   });
 
-  it('gatilhos da rotina das 08:00: todo dia; sábado soma a semana; dia 1º soma o mês', () => {
-    assert.deepEqual(triggersFor('2026-11-26'), { daily: true, weekly: false, monthly: false });
-    assert.deepEqual(triggersFor('2026-11-28'), { daily: true, weekly: true, monthly: false });
-    assert.deepEqual(triggersFor('2026-12-01'), { daily: true, weekly: false, monthly: true });
-    assert.deepEqual(reminderWeek('2026-11-28'), { start: '2026-11-23', end: '2026-11-27' });
-    assert.equal(previousMonth('2026-12-01'), '2026-11');
-    assert.equal(previousMonth('2027-01-01'), '2026-12');
+  it('pendências acumulam e só saem quando tratadas; falta automática não trata', () => {
+    const days = [dayOf({ date: '2026-11-20', incidents: ['odd'] }), dayOf({ date: '2026-11-21', incidents: ['missing'] }),
+      dayOf({ date: '2026-11-23', incidents: ['odd'] }), dayOf({ date: '2026-11-24', shift: work })];
+    const found = pendingDays({ days, today: '2026-11-25', nowMinutes: 600, adjustments: [{ workDate: '2026-11-20', status: 'rejected' },
+      { workDate: '2026-11-23', status: 'in_review' }], automaticAbsences: ['2026-11-24'] });
+    assert.deepEqual(found.map((item) => [item.day.date, item.reasons]), [['2026-11-20', ['odd']], ['2026-11-21', ['missing']], ['2026-11-24', ['missing']]]);
+    const wrong = dayOf({ date: '2026-11-20', markings: punches(['08:00', 'break_start'], ['14:00', 'journey_end']) });
+    assert.equal(pendingDays({ days: [wrong], today: '2026-11-25', nowMinutes: 0, adjustments: [], classificationInReview: new Set(['2026-11-20']) }).length, 0);
   });
 
   it('resolve com ajuste em análise ou aprovado, com ausência, ou (só da rotina) quando o erro sumiu', () => {
     const clean = dayOf();
-    assert.equal(resolutionOf({ origin: 'system' }, clean, [], false), 'incident_cleared');
-    assert.equal(resolutionOf({ origin: 'dp' }, clean, [], false), null, 'pedido do DP espera a colaboradora');
-    assert.equal(resolutionOf({ origin: 'dp' }, clean, ['rejected', 'in_review'], false), 'adjustment');
-    assert.equal(resolutionOf({ origin: 'system' }, dayOf({ incidents: ['odd'], absence: { id: 'a', typeName: 'Atestado', status: 'approved', startDate: '', endDate: '' } }), [], false), 'absence');
-    assert.equal(resolutionOf({ origin: 'system' }, dayOf({ incidents: ['odd'] }), ['rejected'], false), null);
+    assert.equal(resolutionOf({ origin: 'system' }, clean, []), 'incident_cleared');
+    assert.equal(resolutionOf({ origin: 'dp' }, clean, []), null, 'pedido do DP espera a colaboradora');
+    assert.equal(resolutionOf({ origin: 'dp' }, clean, ['rejected', 'in_review']), 'adjustment');
+    assert.equal(resolutionOf({ origin: 'system' }, dayOf({ incidents: ['odd'], absence: { id: 'a', typeName: 'Atestado', status: 'approved', startDate: '', endDate: '' } }), []), 'absence');
+    assert.equal(resolutionOf({ origin: 'system' }, dayOf({ incidents: ['odd'] }), ['rejected']), null);
   });
 
-  it('"Revisei este dia" não vale para dia ímpar ou sem batidas', () => {
-    assert.equal(canMarkReviewed({ incidents: ['odd'] }), false);
-    assert.equal(canMarkReviewed({ incidents: ['missing'] }), false);
-    assert.equal(canMarkReviewed({ incidents: ['short_break'] }), true);
+  it('"Revisei este dia" não vale para dia com um dos três erros', () => {
+    assert.equal(canMarkReviewed({ incidents: ['odd'], markings: [] }), false);
+    assert.equal(canMarkReviewed({ incidents: ['missing'], markings: [] }), false);
+    assert.equal(canMarkReviewed({ incidents: ['short_break'], markings: [] }), true);
   });
 
   it('textos: informativos; dia sem batidas cita o prazo da falta automática, inclusive vencido', () => {
@@ -58,9 +64,6 @@ describe('Revisão antecipada do ponto', () => {
       /prazo para justificar já passou/);
     assert.equal(dailyNoticeBody([{ date: '2026-11-24', incidents: ['odd'] }]),
       'Há um dia para revisar no Registro de ponto (24/11). A revisão pode ser feita em horário de trabalho.');
-    assert.match(weeklyNoticeBody(2), /^Há 2 dias desta semana/);
-    assert.match(monthlyNoticeBody(1, '2026-11'), /^Há 1 dia de novembro para revisar antes do fechamento/);
-    for (const body of [weeklyNoticeBody(1), monthlyNoticeBody(2, '2026-11')]) assert.doesNotMatch(body, /^Revise|^Você tem/);
   });
 
   it('motivos do DP não trazem horário nem valor', () => {

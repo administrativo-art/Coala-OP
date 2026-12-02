@@ -93,23 +93,23 @@ test('quem não participa do ponto não é lido, não ganha pedido nem aviso; se
 test('com turno publicado no dia do envio o aviso também vai para o celular, inclusive na virada do mês', async () => {
   const run = await runJob({ participants: 'tester@2026-11-01', now: '2026-12-01T11:00:00.000Z',
     shifts: [{ userId: 'tester', date: '2026-11-30' }, { userId: 'tester', date: '2026-12-01' }] });
-  assert.deepEqual(run.bells, ['tester|time-review:daily:2026-11-30', 'tester|time-review:monthly:2026-11-01']);
-  assert.deepEqual(run.pushes, ['tester', 'tester']);
+  assert.deepEqual(run.bells, ['tester|time-review:daily:2026-11-30']);
+  assert.deepEqual(run.pushes, ['tester']);
 });
 
-test('pedidos guardados de quem não participa ficam intactos e fora do lembrete', async () => {
+test('pedidos guardados de quem não participa ficam intactos e sábado não tem lembrete', async () => {
   const run = await runJob({ participants: 'tester@2026-11-24', now: '2026-11-28T11:00:00.000Z', shifts: [],
     requests: [{ uid: 'tester', date: '2026-11-23' }, { uid: 'tester', date: '2026-11-25' }, { uid: 'outsider', date: '2026-11-25' }] });
   assert.deepEqual(run.evaluated, ['tester']);
-  assert.deepEqual(run.bells, ['tester|time-review:weekly:2026-11-23']);
-  assert.equal(run.result.notified, 1);
+  assert.deepEqual(run.bells, [], 'sem lembrete de sábado');
+  assert.equal(run.result.notified, 0);
   assert.ok(run.requests.every((item) => item.status === 'open'));
 });
 
-test('no dia 1º, falha ao ler a escala do mês novo não impede os pedidos nem o resumo; os avisos ficam no sino', async () => {
+test('no dia 1º, falha ao ler a escala do mês novo não impede os pedidos; os avisos ficam no sino', async () => {
   const run = await runJob({ participants: 'tester@2026-11-01', now: '2026-12-01T11:00:00.000Z', failingSchedule: 'december',
     shifts: [{ userId: 'tester', date: '2026-11-30' }, { userId: 'tester', date: '2026-12-01' }] });
   assert.equal(run.result.opened, 1);
-  assert.deepEqual(run.bells, ['tester|time-review:daily:2026-11-30', 'tester|time-review:monthly:2026-11-01']);
+  assert.deepEqual(run.bells, ['tester|time-review:daily:2026-11-30']);
   assert.deepEqual(run.pushes, []);
 });
