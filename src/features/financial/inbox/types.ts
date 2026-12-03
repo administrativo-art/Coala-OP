@@ -135,7 +135,7 @@ export type FinancialInboxAttachment = {
   sourceDomain?: string | null;
   sourceUrl?: string | null;
   sourceFingerprint?: string | null;
-  extractionStatus?: "not_attempted" | "extracted" | "ocr_extracted" | "needs_ocr" | "empty" | "unsupported" | "failed";
+  extractionStatus?: "not_attempted" | "extracted" | "ocr_extracted" | "password_required" | "needs_ocr" | "empty" | "unsupported" | "failed";
   extractionMethod?: "pdf_text" | "xml_text" | "plain_text" | "ai_document" | null;
   extractionVersion?: string | null;
   extractedTextStoragePath?: string | null;
@@ -280,6 +280,7 @@ export type FinancialInboxExpenseSuggestion = {
   matchedDocumentReferences?: string[];
   matchStrength?: "document" | "identity" | "attributes" | null;
   automaticLinkEligible?: boolean;
+  manualLinkEligible?: boolean;
   automaticLinkPolicyVersion?: number | null;
   automaticLinkReasons?: string[];
   alternatives?: FinancialInboxExpenseAlternative[];
@@ -377,6 +378,7 @@ export type FinancialInboxMessage = {
   obligationId?: string | null;
   thread?: FinancialInboxThread | null;
   paymentRequestId?: string | null;
+  paymentRequestSourceType?: "expense_boleto" | "financial_inbox";
   provisionSuggestion?: FinancialInboxProvisionSuggestion | null;
   existingExpenseSuggestion?: FinancialInboxExpenseSuggestion | null;
   creationSuggestion?: FinancialInboxCreationSuggestion | null;

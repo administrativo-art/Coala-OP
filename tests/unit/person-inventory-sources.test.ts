@@ -21,6 +21,19 @@ test('vínculo privado de nota descobre o ator exato, respeita workspace e tem �
     entry.order === 'ASCENDING' && entry.queryScope === 'COLLECTION_GROUP'));
 });
 
+test('boleto anexado identifica o operador por UID com autorização administrativa e workspace estrito', () => {
+  const source = sourceById('financial-expense-boleto-uploaders')!;
+  assert.equal(source.collection, 'expenseBoletoAttachments');
+  assert.equal(source.field, 'uploadedBy');
+  assert.equal(source.namespace, 'main.users');
+  assert.equal(source.role, 'actor');
+  const admin = { workspace_id: 'coala', isDefaultAdmin: true, permissions: {}, userDoc: {} } as Parameters<typeof canViewPersonRecord>[0];
+  assert.equal(canViewPersonRecord(admin, source, { workspaceId: 'coala', uploadedBy: 'financeiro-demo' }), true);
+  assert.equal(canViewPersonRecord(admin, source, { workspaceId: 'other', uploadedBy: 'financeiro-demo' }), false);
+  assert.equal(canViewPersonRecord(admin, source, { uploadedBy: 'financeiro-demo' }), false);
+  assert.equal(canViewPersonRecord({ ...admin, isDefaultAdmin: false }, source, { workspaceId: 'coala', uploadedBy: 'financeiro-demo' }), false);
+});
+
 test('consulta do operador da indicação Pix tem índice de grupo implantável', () => {
   const source = sourceById('financial-purchase-pix-event-confirmers')!;
   const config = JSON.parse(readFileSync('firestore.financial.indexes.json', 'utf8'));
