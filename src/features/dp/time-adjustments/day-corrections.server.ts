@@ -12,13 +12,15 @@ import { sendUserPush } from '@/features/mobile/push/send.server';
 import { canAccessUnit } from '@/lib/unit-access';
 import { personClosureLock } from './closure-lock.server';
 import { canReview, type AdjustmentRecord } from './service.server';
-import type { DayCorrection, DayCorrectionInput } from './day-corrections';
+import { settleByAdjustments, type CorrectionAdjustment, type DayCorrection, type DayCorrectionInput } from './day-corrections';
 
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; now: () => Date };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, now: () => new Date() };
 const corrections = (db: Firestore) => db.collection('ptrp_dayCorrections');
 const events = (db: Firestore) => db.collection('ptrp_dayCorrectionEvents');
 const adjustments = (db: Firestore) => db.collection('ptrp_adjustmentRequests');
+const ofPerson = (db: Firestore, workspaceId: string, uid: string) => adjustments(db).where('workspaceId', '==', workspaceId)
+  .where('employeeUid', '==', uid);
 function fail(message: string, kind: 'AUTHORIZATION' | 'CONFLICT' | 'NOT_FOUND' = 'CONFLICT') {
   return new AppError({ code: 'PTRP_DAY_CORRECTION_' + kind, kind, safeMessage: message });
 }
@@ -64,7 +66,15 @@ export async function listDayCorrections(actor: ServerUserContext, month: string
   if (uid !== actor.decoded.uid) reviewer(actor, uid);
   const docs = await corrections(deps.hrDb).where('workspaceId', '==', actor.workspace_id)
     .where('employeeUid', '==', uid).where('competence', '==', month).limit(32).get();
-  return { items: docs.docs.map((doc) => doc.data() as DayCorrection).filter((item) =>
+  const stored = docs.docs.map((doc) => doc.data() as DayCorrection);
+  const dates = [...new Set(stored.filter((item) => item.status !== 'resolved').map((item) => item.workDate))];
+  // Leitura não grava: a situação pelo ajuste é calculada aqui e gravada quando alguém age ou fecha o mês.
+  const sent: CorrectionAdjustment[] = [];
+  for (let offset = 0; offset < dates.length; offset += 30) {
+    const found = await ofPerson(deps.hrDb, actor.workspace_id, uid).where('workDate', 'in', dates.slice(offset, offset + 30)).get();
+    sent.push(...found.docs.map((doc) => doc.data() as CorrectionAdjustment));
+  }
+  return { items: stored.map((item) => settleByAdjustments(item, sent)).filter((item) =>
     uid === actor.decoded.uid || item.unitIds.every((unit) => canAccessUnit(actor.userDoc, unit, { isDefaultAdmin: actor.isDefaultAdmin }))) };
 }
 export async function actOnDayCorrection(actor: ServerUserContext, input: DayCorrectionInput, injected: Partial<Dependencies> = {}) {
@@ -101,7 +111,11 @@ export async function actOnDayCorrection(actor: ServerUserContext, input: DayCor
   const closureLock = await personClosureLock(deps, actor.workspace_id, uid, workDate);
   const result = await deps.hrDb.runTransaction(async (tx) => {
     const [fresh, closure] = await Promise.all([tx.get(ref), tx.get(closureLock.ref)]);
-    const current = fresh.data() as DayCorrection | undefined;
+    const saved = fresh.data() as DayCorrection | undefined;
+    const sentForDay = saved && saved.status !== 'resolved'
+      ? (await tx.get(ofPerson(deps.hrDb, actor.workspace_id, uid).where('workDate', '==', saved.workDate))).docs.map((doc) => doc.data() as CorrectionAdjustment) : [];
+    // A ação parte da situação que a tela mostrou, já considerando o ajuste.
+    const current = saved && settleByAdjustments(saved, sentForDay);
     if (closureLock.stateOf(closure).closed) throw fail('Reabra a competência antes de devolver ou responder este dia.');
     if (input.action === 'request' && current?.status === 'requested' && current.reason === input.reason) return current;
     const last = current?.history.at(-1);
@@ -136,6 +150,8 @@ export async function actOnDayCorrection(actor: ServerUserContext, input: DayCor
       requestedBy: input.action === 'request' ? actor.decoded.uid : current!.requestedBy, updatedAt: at,
       history: [...(current?.history ?? []).slice(-99), { action: input.action, actorUid: actor.decoded.uid, reason: input.reason, at, adjustmentId }],
     };
+    // Se o ajuste já tinha encerrado a devolução e ninguém tinha gravado, o evento dele entra antes desta ação.
+    if (saved && current && saved.status !== 'resolved' && current.status === 'resolved') createSettlementEvent(tx, deps.hrDb, current);
     tx.create(events(deps.hrDb).doc(id + '_' + value.version), {
       id: id + '_' + value.version, correctionId: id, workspaceId: actor.workspace_id,
       employeeUid: uid, actorUid: actor.decoded.uid, unitIds: value.unitIds, workDate,
@@ -169,6 +185,34 @@ export async function actOnDayCorrection(actor: ServerUserContext, input: DayCor
     }
   }
   return result;
+}
+/** Evento do encerramento automático, na mesma transação que grava o registro. */
+function createSettlementEvent(tx: Transaction, db: Firestore, settled: DayCorrection) {
+  const entry = settled.history.at(-1)!;
+  const eventId = `${settled.id}_${settled.version}`;
+  tx.create(events(db).doc(eventId), { id: eventId, correctionId: settled.id, workspaceId: settled.workspaceId, employeeUid: settled.employeeUid,
+    actorUid: entry.actorUid, unitIds: settled.unitIds, workDate: settled.workDate, version: settled.version, action: entry.action,
+    reason: entry.reason, adjustmentId: entry.adjustmentId, at: entry.at });
+}
+/**
+ * Grava o encerramento das devoluções já tratadas pelo ajuste, antes de fechar o mês: o bloqueio continua olhando só o
+ * que está gravado. Idempotente; cada devolução na própria transação.
+ */
+export async function persistSettledDayCorrections(db: Firestore, workspaceId: string, competence: string) {
+  const open = await corrections(db).where('workspaceId', '==', workspaceId).where('competence', '==', competence)
+    .where('status', 'in', ['requested', 'responded']).limit(500).get();
+  for (const doc of open.docs) {
+    await db.runTransaction(async (tx) => {
+      const item = (await tx.get(doc.ref)).data() as DayCorrection | undefined;
+      if (!item) return;
+      const sent = (await tx.get(ofPerson(db, workspaceId, item.employeeUid).where('workDate', '==', item.workDate))).docs
+        .map((entry) => entry.data() as CorrectionAdjustment);
+      const settled = settleByAdjustments(item, sent);
+      if (settled.status !== 'resolved' || item.status === 'resolved') return;
+      createSettlementEvent(tx, db, settled);
+      tx.set(doc.ref, settled);
+    });
+  }
 }
 /** `inScope` restringe às pessoas e dias de um fechamento por organização; sem ele, vale o mês inteiro. */
 export async function assertNoPendingDayCorrections(db: Firestore, tx: Transaction, workspaceId: string, competence: string,
