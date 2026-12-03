@@ -24,6 +24,7 @@ import { rosterReasons } from "./closure-roster";
 import { ClosureAlertsPanel } from "./closure-alerts-panel";
 import { ClosingPackageCard } from "./closing-package-card";
 import { ClosingPackageFiles } from "./closing-package-files";
+import { saveFile } from "@/features/dp/rep-p/marking-ui";
 import { MirrorCard } from "./mirror-card";
 import { ADJUSTMENT_KIND_LABELS, ADJUSTMENT_STATUS_LABELS } from "./types";
 import { belongsToTimeClosureRoster } from "@/lib/hr/employment-relationship";
@@ -187,6 +188,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const [retryError, setRetryError] = useState("");
   const [bankReload, setBankReload] = useState(0);
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [listing, setListing] = useState(false);
   const [payrollRevision, setPayrollRevision] = useState(0);
   const refreshPayroll = useCallback(() => setPayrollRevision((revision) => revision + 1), []);
   const currentPayroll = payroll?.competence === competence && payroll.version === closedVersion ? payroll : null;
@@ -204,6 +206,16 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     return () => { active = false; };
   }, [closedVersion, competence, organizationQuery, payrollRevision, request]);
 
+  async function downloadAccountantList() {
+    setListing(true); setRetryError("");
+    try {
+      const blob = await authenticatedApiRequest<Blob>(`/api/dp/time-recording/closing-packages/accountant?competence=${competence}${organizationQuery}`,
+        { getIdToken: () => firebaseUser?.getIdToken() ?? Promise.resolve(null), responseType: "blob", fallbackError: "Não foi possível gerar a lista do contador." });
+      saveFile(new File([blob], `lancamentos-folha-${competence}.pdf`, { type: blob.type }));
+    } catch (cause) {
+      setRetryError(errorMessageOf(cause, "Não foi possível gerar a lista do contador."));
+    } finally { setListing(false); }
+  }
   async function retryCalculation(uid: string) {
     if (!closedVersion) return;
     setRetrying(uid); setRetryError("");
@@ -398,7 +410,11 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
       {detailOpen && closedVersion ? <section aria-label="Apuração para a folha" className="space-y-2 rounded-ds-card border border-ds-border bg-ds-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">Apuração para a folha</h3>
-          <Button variant="ds-secondary" size="sm" disabled={Boolean(retrying)} onClick={refreshPayroll}>Atualizar apuração</Button>
+          <div className="flex flex-wrap gap-2">
+            {data?.can.close && currentPayroll?.total ? <Button variant="ds-secondary" size="sm" disabled={listing} loading={listing} loadingLabel="Gerando…"
+              onClick={() => void downloadAccountantList()}>Baixar lista do contador</Button> : null}
+            <Button variant="ds-secondary" size="sm" disabled={Boolean(retrying)} onClick={refreshPayroll}>Atualizar apuração</Button>
+          </div>
         </div>
         {payrollError || retryError ? <p role="alert" className="text-sm text-ds-danger">{payrollError || retryError}</p> : null}
         {currentPayroll ? <>

@@ -13,6 +13,7 @@ import { getStorage } from 'firebase-admin/storage';
 import { PDFDocument } from 'pdf-lib';
 
 import { signPtrpDetached } from '@/features/dp/rep-p/service.server';
+import { readClosedMonthHours } from '@/features/dp/time-bank/service.server';
 import { autoPublishDocument } from '@/features/hr/documents/publication.server';
 import { buildSignatureDocumentName, buildSignatureFileName } from '@/features/hr/documents/signature-document-name';
 import { signaturePersonFields } from '@/features/privacy/signature-person-fields';
@@ -25,7 +26,8 @@ import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { getHrEmployeeId } from '@/lib/hr/person-link';
 import { AppError } from '@/lib/observability/app-error';
 
-import { closingPackagePath, composeClosingPackage, isOverdue } from './closing-package';
+import { closingPackagePath, composeClosingPackage, isOverdue, SIGNATURE_POSITION } from './closing-package';
+import { buildClosingHours } from './closing-hours';
 import { assertClosureAccess, type ClosureRecord } from './closure.server';
 import { mirrorIncompleteReason } from './mirror-core';
 import { generateMirror, mirrorPdf } from './mirror.server';
@@ -183,7 +185,10 @@ async function readiness(deps: Dependencies, workspaceId: string, competence: st
   return { closure, user, employeeId, payslip, subject: Boolean(subject?.exists), pack: record ? await withRefusal(deps, record) : null };
 }
 
-/** GET: o que falta para enviar o pacote da pessoa (mês fechado, contracheque, e-mail) e a situação do envio. Sem escrita. */
+async function closingHours(deps: Dependencies, workspaceId: string, competence: string, uid: string, version: number) {
+  const found = await readClosedMonthHours(workspaceId, uid, competence, version, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now });
+  return found ? buildClosingHours(found) : null;
+}
 function reconciliationDependencies(deps: Dependencies): Partial<PayslipReconciliationDependencies> {
   return { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now, readStorage: (path) => deps.storage.download(path), ...deps.reconciliationDependencies };
 }
@@ -201,6 +206,7 @@ function canReadReconciliation(context: ServerUserContext) {
   return !context.viewAs && (context.isDefaultAdmin || context.permissions.dp?.timeClosure?.close === true)
     && canReview(context) && resolveUnitAccess(context.userDoc, { isDefaultAdmin: context.isDefaultAdmin }).allUnits;
 }
+/** GET: o que falta para enviar o pacote da pessoa (mês fechado, contracheque, e-mail) e a situação do envio. Sem escrita. */
 export async function readClosingPackage(context: ServerUserContext, query: { competence: string; employeeUid: string }, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'read');
@@ -243,7 +249,9 @@ export async function sendClosingPackage(context: ServerUserContext, input: Extr
     const mirror = await generateMirror(context, { action: 'generate', competence: input.competence, expectedVersion: closure.version, employeeUid: input.employeeUid }, deps.mirror);
     const incomplete = mirrorIncompleteReason(mirror.snapshot);
     if (incomplete) throw fail('PTRP_PACKAGE_MIRROR_INCOMPLETE', `${incomplete} Corrija antes de enviar.`);
-    const mirrorFile = await mirrorPdf(context, input.competence, input.employeeUid, deps.mirror);
+    // O resumo das horas usa os mesmos lançamentos da lista do contador; sem o extrato desta versão, o pacote não sai.
+    const hours = await closingHours(deps, context.workspace_id, input.competence, input.employeeUid, closure.version);
+    const mirrorFile = await mirrorPdf(context, input.competence, input.employeeUid, deps.mirror, { hours });
     const payslipBytes = await deps.storage.download(String(payslip.get('storagePath')));
     const expectedHash = text(payslip.get('contentHash'));
     if (expectedHash !== reservation.stamp.documentHash || Number(payslip.get('version')) !== reservation.stamp.documentVersion) throw fail('PTRP_PACKAGE_RECONCILIATION_STALE', 'O contracheque mudou depois da conferência.');
@@ -302,7 +310,7 @@ export async function sendClosingPackage(context: ServerUserContext, input: Extr
       created = await deps.createDocument({
         buffer: bundle.bytes, fileName: buildSignatureFileName(providerDocumentName, 'pdf'), documentName: providerDocumentName,
         message: `Olá, ${name}. Este documento traz o seu espelho de ponto e o contracheque de ${monthLabel(input.competence)}. Confira e assine. Se discordar do espelho, fale com o Departamento Pessoal antes de assinar.`,
-        signers: [{ email, name, action: 'SIGN', positions: [{ x: '50.0', y: '60.0', z: bundle.pageCount, element: 'SIGNATURE' }] }],
+        signers: [{ email, name, action: 'SIGN', positions: [{ x: SIGNATURE_POSITION.x.toFixed(1), y: SIGNATURE_POSITION.y.toFixed(1), z: bundle.pageCount, element: 'SIGNATURE' }] }],
       });
     } catch (cause) {
       const failedAt = deps.now().toISOString();
@@ -622,7 +630,7 @@ export type ClosingPackageFileEntry = { version: number; attempt: number; curren
 type StoredFile = ClosingPackageFileEntry & { paths: Partial<Record<ClosingPackageFileKind, { path: string; sha256: string | null }>> };
 
 /** O pacote traz o contracheque: mesmo recorte de quem confere a folha (fechar, revisar e todas as unidades). */
-function assertPackageAudit(context: ServerUserContext) {
+export function assertPackageAudit(context: ServerUserContext) {
   assertClosureAccess(context, 'close');
   if (!canReadReconciliation(context)) {
     throw new AppError({ code: 'PTRP_PACKAGE_AUDIT_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para baixar os arquivos do pacote.' });

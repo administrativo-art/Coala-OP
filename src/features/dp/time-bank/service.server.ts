@@ -575,6 +575,24 @@ export async function readBankStatementForProvider(
   } };
 }
 
+/**
+ * Lançamentos efetivos do mês fechado e os dias congelados da apuração, para os documentos do fechamento: os mesmos da
+ * entrega ao contador no portal. Nulo para quem não tem política de hora extra.
+ */
+export async function readClosedMonthHours(workspaceId: string, uid: string, competence: string, version: number, injected: Partial<Dependencies> = {}) {
+  const deps = { ...defaults, ...injected };
+  const found = await readBankStatementForProvider(workspaceId, uid, competence, undefined, injected);
+  if (!found.statement) return null;
+  const stored = await bankMonths(competenceRef(deps, workspaceId, competence).collection('versions').doc(String(version))).doc(uid).get();
+  const month = stored.data() as BankMonthDocument | undefined;
+  if (found.closures[competence] !== version || !month || month.closureVersion !== version || !Array.isArray(month.days)) {
+    throw fail('PTRP_BANK_CLOSED_MONTH_MISSING', 'A apuração desta versão do fechamento ainda não está gravada. Confira o banco de horas.', 'CONFLICT');
+  }
+  return { lines: found.statement.lines.filter((line) => line.competence === competence),
+    days: month.days.map((day) => ({ date: day.date, unjustifiedAbsence: day.unjustifiedAbsence, nightMinutes: day.nightMinutes,
+      ...(day.nightSplit ? { nightSplit: day.nightSplit } : {}) })) };
+}
+
 export async function readBankStatement(context: ServerUserContext, query: { employeeUid?: string; date?: string }, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   const found = await statementFor(deps, context.workspace_id, await subject(deps, context, query.employeeUid, 'read'), query.date);
