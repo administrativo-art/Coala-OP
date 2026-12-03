@@ -25,3 +25,29 @@ export type DayCorrection = {
   requestedBy: string; updatedAt: string;
   history: { action: DayCorrectionInput['action']; actorUid: string; reason: string; at: string; adjustmentId: string | null }[];
 };
+
+/** Do ajuste, só o que decide a devolução. */
+export type CorrectionAdjustment = { id: string; employeeUid: string; workDate: string; scope?: string;
+  status: 'in_review' | 'approved' | 'rejected' | 'cancelled'; createdAt: string; decidedAt?: string; decidedBy?: string };
+
+/**
+ * Dia devolvido tratado pelo próprio pedido de ajuste (decisão do programador de 03/12/2026): ajuste enviado depois da
+ * última devolução vale como resposta; decididos todos, a devolução está encerrada. Sem ajuste, ou só cancelado, nada
+ * muda. Devolve o registro como ele fica, ou o mesmo objeto.
+ */
+export function settleByAdjustments(item: DayCorrection, adjustments: CorrectionAdjustment[]): DayCorrection {
+  if (item.status === 'resolved') return item;
+  const since = [...item.history].reverse().find((entry) => entry.action === 'request' || entry.action === 'return')?.at;
+  if (!since) return item;
+  const sent = adjustments.filter((entry) => entry.employeeUid === item.employeeUid && entry.workDate === item.workDate && entry.scope !== 'pilot'
+    && entry.status !== 'cancelled' && entry.createdAt >= since).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  if (!sent.length) return item;
+  const waiting = sent.filter((entry) => entry.status === 'in_review').at(-1);
+  if (waiting) return { ...item, status: 'responded', adjustmentId: waiting.id };
+  const last = [...sent].sort((left, right) => (left.decidedAt ?? '').localeCompare(right.decidedAt ?? '')).at(-1)!;
+  if (!last.decidedAt || !last.decidedBy) return item;
+  const reason = `Encerrada pelo pedido de ajuste ${last.status === 'approved' ? 'aprovado' : 'recusado'}.`;
+  return { ...item, status: 'resolved', adjustmentId: last.id, version: item.version + 1, updatedAt: last.decidedAt,
+    actorKeys: [...new Set([...item.actorKeys, 'main.users:' + last.decidedBy])],
+    history: [...item.history.slice(-99), { action: 'accept', actorUid: last.decidedBy, reason, at: last.decidedAt, adjustmentId: last.id }] };
+}

@@ -22,7 +22,7 @@ import { useOvertimeMonth } from "./overtime-decision-card";
 import type { PersonServerAlerts } from "./closure-person-record-model";
 import { pendingOfPerson } from "./closure-year-overview";
 
-type StepState = "done" | "current" | "open" | "locked";
+type StepState = "done" | "current" | "blocked" | "locked";
 type Step = { title: string; status: string; state: StepState };
 
 const hm = (minutes: number) => `${Math.floor(Math.abs(minutes) / 60)}h${String(Math.abs(minutes) % 60).padStart(2, "0")}`;
@@ -58,8 +58,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   onDecided: () => void;
   /** Solicitações do mês (a tratar e finalizadas), exibidas no saneamento. */
   requests: ReactNode;
-  /** Ação de fechamento da etapa final. */
-  closing: ReactNode;
+  /** Ação de fechamento da etapa final; recebe o que falta resolver antes de fechar. */
+  closing: (blockers: string[]) => ReactNode;
 }) {
   const [summary, setSummary] = useState<TimeRecordingMonthSummary | null>(null);
   const [bank, setBank] = useState<TimeBankStatementResponse | null>(null);
@@ -79,16 +79,31 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   const toDecide = lines.filter((item) => item.line.reason === "pending_approval" || item.line.nature === "review").length;
   const issues = (summary?.problemDays ?? 0) + (summary?.toTreat ?? 0) + pending + (closed ? 0 : returned ?? 0);
   const sanitized = closed || Boolean(summary?.loaded && returned !== null && issues === 0);
-  const bankDone = closed ? payrollStatus?.status === "ready" : sanitized && bank !== null && toDecide === 0;
+  // Aberto, vale o que o sistema exige para fechar: sem pendência na etapa 1 e toda hora extra com destino.
+  const undecided = review?.undecided.length ?? 0;
+  const bankDone = closed ? payrollStatus?.status === "ready" : sanitized && bank !== null && (review ? undecided === 0 : toDecide === 0);
+  // Só o que o servidor certamente recusa, nos dias desta organização. Alerta é conferido e liberado no próprio fechamento,
+  // e leitura que falhou não cria trava.
+  const mine = (date: string) => !ownDays || ownDays.has(date);
+  const openRequests = person.adjustments.filter((item) => item.status === "in_review" && mine(item.workDate)).length
+    + person.absences.filter((item) => ["submitted", "in_review", "adjustments_requested"].includes(item.status)
+      && (!ownDays || [...ownDays].some((date) => date >= item.startDate && date <= item.endDate))).length
+    + person.shiftSwaps.filter((item) => item.status === "pending" && mine(item.date)).length;
+  const openOvertime = review?.undecided.filter((item) => mine(item.date)).length ?? 0;
+  const blockers = closed ? [] : [
+    returned === null || (!overtime.view && !overtime.error) ? "Aguarde a conferência dos dias." : null,
+    returned ? `${returned} ${returned === 1 ? "dia devolvido em aberto" : "dias devolvidos em aberto"} (etapa 1).` : null,
+    openRequests ? `${openRequests} ${openRequests === 1 ? "pedido sem decisão" : "pedidos sem decisão"} (etapa 1).` : null,
+    openOvertime ? `${openOvertime} ${openOvertime === 1 ? "dia" : "dias"} de hora extra sem destino (etapa 2).` : null,
+  ].filter((item): item is string => item !== null);
 
   const steps: Step[] = [
     { title: "Saneamento da folha", state: sanitized ? "done" : "current",
       status: closed ? "Ponto fechado" : sanitized ? "Sem pedido nem alerta que trave" : !summary?.loaded || returned === null ? "Conferindo…" : `${issues} ${issues === 1 ? "pendência" : "pendências"}` },
     { title: "Banco de horas e extras", state: bankDone ? "done" : sanitized ? "current" : "locked",
-      status: closed ? payrollStatus?.reason ?? "Consultando apuração" : !sanitized ? "Depois do saneamento" : bankDone ? "Destinos definidos (prévia)" : bank ? `${toDecide} a decidir` : "Lendo extrato…" },
-    // O fechar mora só aqui: com o mês aberto a etapa sempre abre, e quem recusa o que falta é o servidor.
-    { title: "Resumo e fechamento", state: closed ? bankDone ? "done" : "locked" : bankDone ? "current" : "open",
-      status: closed ? bankDone ? "Apuração conferida" : "Depois do banco" : "Conferir e fechar o mês" },
+      status: closed ? payrollStatus?.reason ?? "Consultando apuração" : !sanitized ? "Depois do saneamento" : bankDone ? "Destinos definidos (prévia)" : bank ? `${undecided || toDecide} a decidir` : "Lendo extrato…" },
+    { title: "Resumo e fechamento", state: closed ? bankDone ? "done" : "locked" : blockers.length ? "blocked" : "current",
+      status: closed ? bankDone ? "Apuração conferida" : "Depois do banco" : blockers.length ? "Ainda não dá para fechar" : "Conferir e fechar o mês" },
     { title: "Documentos do mês", state: closed ? "done" : "locked", status: ownDays ? closed ? "Mês da pessoa fechado" : "Fecha com as organizações da pessoa"
       : closed ? "Competência fechada (todas as pessoas)" : "Hoje fecha a competência de todos" },
   ];
@@ -117,7 +132,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
                   step.state === "locked" && "cursor-not-allowed bg-ds-surface/60")}>
                 <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-full font-ds-mono text-sm font-black",
                   step.state === "done" ? "bg-ds-ok text-white" : step.state === "current" ? "bg-ds-accent-ink text-white" : "border border-dashed border-ds-ink-faint text-ds-ink-faint")}>
-                  {step.state === "done" ? <Check className="h-4 w-4" strokeWidth={3} aria-hidden /> : step.state === "locked" ? <Lock className="h-3.5 w-3.5" aria-hidden /> : index + 1}
+                  {step.state === "done" ? <Check className="h-4 w-4" strokeWidth={3} aria-hidden /> : step.state === "locked" || step.state === "blocked" ? <Lock className="h-3.5 w-3.5" aria-hidden /> : index + 1}
                 </span>
                 <span className="min-w-0">
                   <span className="block text-[10px] font-extrabold uppercase tracking-[0.14em] text-ds-ink-faint">Etapa {index + 1}</span>
@@ -221,7 +236,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
         </section>
       ) : null}
 
-      {active === 3 || (active === 2 && !closed) ? <section className="space-y-3">{closing}</section> : null}
+      {active === 3 || (active === 2 && !closed) ? <section className="space-y-3">{closing(blockers)}</section> : null}
     </div>
   );
 }

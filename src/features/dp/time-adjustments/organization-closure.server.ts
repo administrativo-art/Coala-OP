@@ -15,7 +15,7 @@ import { AppError } from '@/lib/observability/app-error';
 
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
 import { organizationClosureEnabled, overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
-import { assertNoPendingDayCorrections } from './day-corrections.server';
+import { assertNoPendingDayCorrections, persistSettledDayCorrections } from './day-corrections.server';
 import { assertOrganizationAccess } from './organization-access.server';
 import { cancelRequestedPackage, readCancellationIntents } from './closing-package-cancel.server';
 import { usesOrganizations } from './closure-view';
@@ -209,6 +209,7 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
   const unitIds = await assertOrganizationAccess(context, deps.mainDb, key);
   const { at, clockSource } = await actInstant(deps.clock);
   if (!competenceEnded(competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês que já terminou.', 'VALIDATION');
+  await persistSettledDayCorrections(deps.hrDb, context.workspace_id, competence);
   const workspaceId = context.workspace_id;
   const ref = competenceDocument(deps.hrDb, workspaceId, competence);
   const roster = await deps.readRoster(deps.mainDb, workspaceId, competence);
