@@ -23,7 +23,7 @@ import { ClosureFocusMode } from "./closure-focus-mode";
 import { dayCheckState, useClosureMarks } from "./closure-marks-cards";
 import { competenceLabel } from "./closure-year-overview";
 import {
-  applyAutomaticAbsences, automaticAbsenceDates, closureDayRow, closureRecordHours, closureRecordIndicators, closureTrailProblemDays,
+  applyAutomaticAbsences, automaticAbsenceDates, closureDayRow, closureDayStatus, closureRecordHours, closureRecordIndicators, closureTrailProblemDays,
   type ClosureDayKind, type ClosureDayRow, type ClosureDayTone, type PersonServerAlerts,
 } from "./closure-person-record-model";
 import { OvertimeDaysList, type OvertimeMonthState } from "./overtime-decision-card";
@@ -41,7 +41,7 @@ type EmployeeMonth = {
   reviewRequests?: TimeReviewView[];
 };
 
-type DayFilter = "all" | "to_treat" | "clear" | "marks" | "absence" | "adjustment" | "to_review" | "warnings";
+type DayFilter = "all" | "to_treat" | "ok" | "clear" | "marks" | "absence" | "adjustment" | "to_review" | "warnings";
 const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const OPEN_ABSENCE = ["submitted", "in_review", "adjustments_requested"];
 const weekdayOf = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
@@ -61,7 +61,7 @@ function situationOf(row: ClosureDayRow): { label: string; short: string; tone: 
     case "today": return { label: "Em curso", short: "hoje", tone: "info" };
     case "request": return { label: day.absence && OPEN_ABSENCE.includes(day.absence.status) ? `${day.absence.typeName} sem decisão` : "Ajuste em análise", short: "pedido", tone: "warn" };
     case "automatic_absence": return { label: "Falta automática", short: "falta", tone: "neutral" };
-    case "alert": return { label: `${incidents || "Alerta do fechamento"}${row.released ? " · liberado pelo RH" : row.blocks ? " · trava o fechamento" : ""}`, short: "alerta", tone: row.released ? "neutral" : "danger" };
+    case "alert": return { label: `${incidents || "Alerta do fechamento"}${row.blocks ? " · trava o fechamento" : ""}`, short: "alerta", tone: row.released ? "neutral" : "danger" };
     case "warning": return { label: incidents, short: "aviso", tone: "warn" };
     case "absence": return { label: `${day.absence!.typeName} · ${absenceStatus(day.absence!.status, day.absence!.approvedByInaction).label}`, short: "ausência", tone: "info" };
     case "overnight": return { label: "Turno da noite · conferir", short: "noite", tone: "warn" };
@@ -110,7 +110,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   const [bank, setBank] = useState<TimeBankStatementResponse | null>(null);
   const [bankUnavailable, setBankUnavailable] = useState(false);
   const [filter, setFilter] = useState<DayFilter>("all");
-  const [focus, setFocus] = useState<{ open: boolean; date: string | null }>({ open: false, date: null });
+  const [focus, setFocus] = useState<{ open: boolean; date: string | null; queue: string[] }>({ open: false, date: null, queue: [] });
   const [collapsedWeeks, setCollapsedWeeks] = useState<ReadonlySet<string>>(() => new Set());
   const marks = useClosureMarks(firebaseUser, competence, person.uid, dataKey);
 
@@ -193,43 +193,42 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   if (!payload) return <p role="status" className="text-sm text-ds-ink-muted">Carregando o ponto do mês…</p>;
 
   const name = payload.employee.name;
-  const open = (date: string) => setFocus({ open: true, date });
+  const open = (date: string) => setFocus({ open: true, date, queue: rows.filter((row) => statusOf(row) === "to_treat").map((row) => row.day.date) });
   // Revisão antecipada: pedidos abertos do mês (vazio com a chave DP_TIME_REVIEW_ENABLED desligada).
   const reviewDates = new Set((payload.reviewRequests ?? []).filter((item) => item.status === "open").map((item) => item.date));
   const adjustmentDates = new Set(adjustments.filter((item) => item.status === "in_review").map((item) => item.workDate));
-  const matches: Record<DayFilter, (row: ClosureDayRow) => boolean> = {
-    all: () => true, to_treat: (row) => row.needsTreatment, clear: (row) => row.kind === "clear", marks: (row) => row.day.markings.length > 0,
-    absence: (row) => row.day.absence !== null || row.kind === "automatic_absence", adjustment: (row) => adjustmentDates.has(row.day.date),
-    to_review: (row) => reviewDates.has(row.day.date), warnings: (row) => row.kind === "warning" || row.kind === "overnight",
-  };
-  const visible = rows.filter(matches[filter]);
   const checkOf = (date: string) => {
     const row = rows.find((item) => item.day.date === date);
     return date < today ? dayCheckState(marks.view, date, row ? { kind: row.kind, incidents: row.day.incidents } : null) : null;
   };
-  // Tratado: dia sem ocorrência conta sozinho; alerta, aviso, pedido e falta vão sendo tratados. Dia sem tratamento (folga, futuro) fica de fora.
-  const treatedOf = (row: ClosureDayRow): boolean | null => {
-    if (row.kind === "future" || row.kind === "today" || row.kind === "day_off" || row.kind === "unscheduled") return null;
-    if (row.kind === "clear" || row.kind === "absence") return true;
-    if (row.kind === "alert") return row.released && !row.needsTreatment;
-    if (row.kind === "request") return false;
-    const state = checkOf(row.day.date);
-    return row.kind === "automatic_absence" ? Boolean(state?.kind === "absence" && state.abono) : Boolean(state?.kind === "warning" && state.checked);
+  const statusOf = (row: ClosureDayRow) => closureDayStatus(row, checkOf(row.day.date),
+    { outside: Boolean(ownDays && !ownDays.has(row.day.date)), alertsOutdated });
+  const statusOfDate = (date: string) => { const row = rows.find((item) => item.day.date === date); return row ? statusOf(row) : null; };
+  const countStatus = (items: ClosureDayRow[], status: "ok" | "to_treat") => items.filter((item) => statusOf(item) === status).length;
+  const okCount = countStatus(rows, "ok");
+  const pendingCount = countStatus(rows, "to_treat");
+  const matches: Record<DayFilter, (row: ClosureDayRow) => boolean> = {
+    all: () => true, to_treat: (row) => statusOf(row) === "to_treat", ok: (row) => statusOf(row) === "ok", clear: (row) => row.kind === "clear", marks: (row) => row.day.markings.length > 0,
+    absence: (row) => row.day.absence !== null || row.kind === "automatic_absence", adjustment: (row) => adjustmentDates.has(row.day.date),
+    to_review: (row) => reviewDates.has(row.day.date), warnings: (row) => row.kind === "warning" || row.kind === "overnight",
   };
-  const treatable = rows.filter((row) => treatedOf(row) !== null);
-  const treatedCount = treatable.filter((row) => treatedOf(row)).length;
+  const visible = rows.filter(matches[filter]);
   const checks = rows.flatMap((row) => { const state = checkOf(row.day.date); return state ? [state] : []; });
-  const checkedWarnings = checks.filter((item) => item.kind === "warning" && item.checked).length;
+  const pendingWarnings = countStatus(rows.filter((row) => row.kind === "warning" || row.kind === "overnight"), "to_treat");
   const abonos = checks.filter((item) => item.kind === "absence" && item.abono).length;
-  const queue = rows.filter((row) => row.needsTreatment && row.kind !== "future" && row.kind !== "today").map((row) => row.day.date);
+  const pendingDates = rows.filter((row) => statusOf(row) === "to_treat").map((row) => row.day.date);
+  // A fila guarda o que estava pendente ao abrir o modal: o dia resolvido continua nela, marcado "ok".
+  const queue = [...new Set([...focus.queue, ...pendingDates])].sort();
   const extraFilters = ([["warnings", "Com aviso"], ["marks", "Com batida"], ["absence", "Com ausência ou falta"], ["adjustment", "Ajuste em análise"]] as const)
     .map(([value, label]) => ({ value, label, count: rows.filter(matches[value]).length })).filter((item) => item.count);
   const weekStart = (date: string) => new Date(Date.parse(`${date}T12:00:00Z`) - weekdayOf(date) * 86_400_000).toISOString().slice(0, 10);
   const shortDate = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
   const weekSummary = (date: string) => {
     const week = rows.filter((row) => weekStart(row.day.date) === weekStart(date));
-    const toCheck = week.filter((row) => row.kind === "alert" || row.kind === "warning" || row.kind === "overnight").length;
-    return `${shortDate(week[0].day.date)} a ${shortDate(week[week.length - 1].day.date)} · ${durationLabel(week.reduce((total, row) => total + row.day.workedMinutes, 0))} registradas · ${toCheck ? `${toCheck} ${toCheck === 1 ? "dia a conferir" : "dias a conferir"}` : "nada a conferir"}`;
+    const pending = countStatus(week, "to_treat");
+    const ok = countStatus(week, "ok");
+    const state = pending ? `${pending} a tratar${ok ? ` · ${ok} OK` : ""}` : ok ? "✓ tudo OK" : "nada a tratar";
+    return `${shortDate(week[0].day.date)} a ${shortDate(week[week.length - 1].day.date)} · ${durationLabel(week.reduce((total, row) => total + row.day.workedMinutes, 0))} registradas · ${state}`;
   };
   const until = competence < today.slice(0, 7) ? "no mês" : "até ontem";
   const cards: Array<{ value: number; label: string; hint: string; tone: string; filter: DayFilter | null }> = [
@@ -237,7 +236,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
     { value: indicators.alertDays, label: "Dias com alerta grave", hint: alerts === null ? "a conferir" : `${indicators.blockingDays} ${indicators.blockingDays === 1 ? "trava" : "travam"} o fechamento`, tone: "text-ds-danger", filter: "to_treat" },
     { value: indicators.automaticAbsences, label: "Faltas automáticas", hint: abonos ? `${abonos} ${abonos === 1 ? "abonada" : "abonadas"}` : "lançadas pelo sistema", tone: "text-ds-ink", filter: null },
     { value: indicators.openRequests, label: "Pedidos sem decisão", hint: "travam o fechamento", tone: "text-ds-warn", filter: "to_treat" },
-    { value: indicators.warningDays, label: "Dias com aviso", hint: checkedWarnings ? `${checkedWarnings} ${checkedWarnings === 1 ? "conferido" : "conferidos"}` : "para conferir", tone: "text-ds-caution", filter: "warnings" },
+    { value: indicators.warningDays, label: "Dias com aviso", hint: pendingWarnings ? `${pendingWarnings} a tratar` : indicators.warningDays ? "tudo OK" : "nenhum", tone: "text-ds-caution", filter: "warnings" },
     { value: indicators.approvedAbsences, label: "Ausências aprovadas", hint: "no mês", tone: "text-ds-info", filter: null },
   ];
   const signed = (minutes: number | null) => minutes === null ? "—" : durationLabel(minutes, true);
@@ -264,24 +263,22 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
 
       <div className="grid items-start gap-3 lg:grid-cols-2">
         <Collapsible title="Mês em um olhar" summary={<>
-          <StatusPill variant={treatable.length && treatedCount === treatable.length ? "ok" : "neutral"}>{treatedCount} de {treatable.length} tratados</StatusPill>
-          <StatusPill variant="ok">{indicators.clearDays} ok</StatusPill>
-          {indicators.alertDays ? <StatusPill variant="danger">{indicators.alertDays} {indicators.alertDays === 1 ? "alerta" : "alertas"}</StatusPill> : null}
-          {indicators.automaticAbsences - abonos > 0 ? <StatusPill variant="neutral">{indicators.automaticAbsences - abonos} {indicators.automaticAbsences - abonos === 1 ? "falta" : "faltas"}</StatusPill> : null}
-          {abonos ? <StatusPill variant="ok">{abonos} {abonos === 1 ? "abonada" : "abonadas"}</StatusPill> : null}
+          <StatusPill variant="ok">{okCount} OK</StatusPill>
+          {pendingCount ? <StatusPill variant="danger">{pendingCount} a tratar</StatusPill> : null}
         </>}>
           <p className="mb-2 text-xs text-ds-ink-muted">Clique num dia para abrir.</p>
           <div className="grid grid-cols-7 gap-1">
             {WEEKDAYS.map((weekday) => <span key={weekday} className="text-center text-[10px] font-extrabold uppercase text-ds-ink-faint">{weekday}</span>)}
             {rows.map((row, index) => {
               const situation = situationOf(row);
+              const status = statusOf(row);
               return <button key={row.day.date} type="button" disabled={row.kind === "future" || row.kind === "today"} onClick={() => open(row.day.date)}
                 style={index === 0 ? { gridColumnStart: weekdayOf(row.day.date) + 1 } : undefined}
-                aria-label={`${row.day.date.split("-").reverse().join("/")}: ${situation.label || "ainda não aconteceu"}${treatedOf(row) ? ", tratado" : ""}`}
+                aria-label={`${row.day.date.split("-").reverse().join("/")}: ${[status === "ok" ? "OK" : status ? "A tratar" : "", situation.label || "ainda não aconteceu"].filter(Boolean).join(", ")}`}
                 className={cn("flex h-11 flex-col items-center justify-center rounded-ds-sm border text-[12px] font-extrabold",
-                  row.kind === "future" || row.kind === "day_off" || row.kind === "unscheduled" ? "border-ds-border bg-transparent text-ds-ink-muted" : cn("border-transparent", TONE_CELL[situation.tone]),
-                  row.kind === "today" && "border-ds-accent-ink")}>
-                {Number(row.day.date.slice(8, 10))}<span className="text-[9px] font-bold">{treatedOf(row) ? "✓ " : ""}{situation.short}</span>
+                  status ? cn("border-transparent", TONE_CELL[status === "ok" ? "ok" : "danger"])
+                    : row.kind === "today" ? cn("border-ds-accent-ink", TONE_CELL.info) : "border-ds-border bg-transparent text-ds-ink-muted")}>
+                {Number(row.day.date.slice(8, 10))}<span className="text-[9px] font-bold">{status === "ok" ? "✓ ok" : status ? "a tratar" : situation.short}</span>
               </button>;
             })}
           </div>
@@ -312,7 +309,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
       <section className="overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-divider px-4 py-3">
           <div role="group" aria-label="Filtrar dias" className="flex flex-wrap gap-1.5">
-            {([["all", `Todos os dias · ${rows.length}`], ["to_treat", `A tratar · ${indicators.toTreat}`], ["clear", `Sem ocorrência · ${indicators.withoutOccurrence}`]] as const).map(([value, label]) =>
+            {([["all", `Todos os dias · ${rows.length}`], ["to_treat", `A tratar · ${pendingCount}`], ["ok", `OK · ${okCount}`]] as const).map(([value, label]) =>
               <Button key={value} type="button" size="sm" variant={filter === value ? "primary-page" : "ds-secondary"} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</Button>)}
             {extraFilters.map((item) => <Button key={item.value} type="button" size="sm" variant={filter === item.value ? "primary-page" : "ds-secondary"} aria-pressed={filter === item.value}
               onClick={() => setFilter(filter === item.value ? "all" : item.value)}>{item.label} · {item.count}</Button>)}
@@ -333,8 +330,8 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
                 const { day } = row;
                 const check = checkOf(day.date);
                 const base = situationOf(row);
-                const situation = check?.kind === "absence" && check.abono ? { ...base, label: "Falta abonada", tone: "ok" as const }
-                  : check?.kind === "warning" && check.checked ? { ...base, label: `${base.label} · conferido` } : base;
+                const situation = check?.kind === "absence" && check.abono ? { ...base, label: "Falta abonada" } : base;
+                const status = statusOf(row);
                 const work = day.shift?.type === "work" ? day.shift : null;
                 const outside = Boolean(ownDays && !ownDays.has(day.date));
                 const action = outside || row.kind === "future" || row.kind === "today" ? null : ROW_ACTION[row.kind] ?? null;
@@ -359,8 +356,9 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 font-ds-mono">{day.markings.length ? durationLabel(day.workedMinutes) : "—"}</td>
                   <td className="whitespace-nowrap px-3 py-2 font-ds-mono">{odd || day.balanceMinutes === null || row.kind === "future" || row.kind === "today" ? "—" : durationLabel(day.balanceMinutes, true)}</td>
-                  <td className="px-3 py-2"><span className="flex flex-wrap items-center gap-1.5">{situation.label ? <StatusPill variant={situation.tone} className="h-auto min-h-[21px] whitespace-normal py-0.5">{situation.label}</StatusPill> : null}
-                    {treatedOf(row) && row.kind !== "clear" ? <StatusPill variant="ok" className="h-auto min-h-[21px] py-0.5">✓ Tratado</StatusPill> : null}</span></td>
+                  <td className="px-3 py-2"><span className="flex items-center gap-2.5">
+                    <span className="flex w-[68px] shrink-0 justify-center">{status ? <StatusPill variant={status === "ok" ? "ok" : "danger"}>{status === "ok" ? "✓ OK" : "A tratar"}</StatusPill> : <span aria-hidden className="text-ds-ink-faint">—</span>}</span>
+                    <span className={cn("text-[12.5px]", status === "to_treat" ? "font-bold text-ds-danger" : "text-ds-ink-muted")}>{situation.label}</span></span></td>
                   <td className="whitespace-nowrap px-3 py-2">{action ? <Button type="button" variant="ds-secondary" size="sm" onClick={() => open(day.date)} aria-label={`${action} ${day.date.split("-").reverse().join("/")}`}>{action}</Button> : null}</td>
                 </tr>
                 </Fragment>;
@@ -373,9 +371,9 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
 
       <OvertimeDaysList overtime={overtime} onOpen={open} />
 
-      <ClosureFocusMode open={focus.open} onOpenChange={focusChanged} startDate={focus.date} queueDates={queue}
+      <ClosureFocusMode open={focus.open} onOpenChange={focusChanged} startDate={focus.date} queueDates={queue} statusOf={statusOfDate}
         competenceLabel={competenceLabel(competence)}
-        tagOf={(date) => { const row = rows.find((item) => item.day.date === date); return row ? queueTag(row) : null; }}
+        tagOf={(date) => queueTag(statusOfDate(date))}
         dayState={(date) => {
           const row = rows.find((item) => item.day.date === date);
           if (!row) return null;
