@@ -115,7 +115,9 @@ function OvertimeBatch({ review, employeeUid, competence, revision, firebaseUser
 }
 
 /** Etapa 2: o DP revisa o que as escolhas do dia e a política produziram no mês. */
-export function BankReviewStep({ overtime, review, employeeUid, employeeName, competence, firebaseUser, onSaved }: {
+export function BankReviewStep({ overtime, review, employeeUid, employeeName, competence, firebaseUser, onSaved, bankCard }: {
+  /** Cartão do banco de horas: vem antes da conclusão, para a confirmação ser a última coisa da etapa. */
+  bankCard: React.ReactNode;
   overtime: OvertimeMonthState; review: MonthReview; employeeUid: string; employeeName: string; competence: string;
   firebaseUser: FirebaseUser | null; onSaved: () => void;
 }) {
@@ -167,6 +169,7 @@ export function BankReviewStep({ overtime, review, employeeUid, employeeName, co
     <BankMonthDays review={review} />
     {view.canDecide && review.undecided.length ? <OvertimeBatch review={review} employeeUid={employeeUid} competence={competence}
       revision={view.revision} firebaseUser={firebaseUser} onSaved={onSaved} /> : null}
+    {bankCard}
     {confirmation || review.confirmEnabled ? <Panel title={`Concluir a etapa 2 de ${first}`}
       aside={confirmation ? <StatusPill variant={confirmation.current ? "ok" : "danger"}>{confirmation.current ? "Confirmado" : "Conferir de novo"}</StatusPill> : null}>
       <div className="space-y-2 px-4 py-3">
