@@ -75,6 +75,9 @@ export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate
     {openOnly ? <p className="text-xs text-ds-ink-muted">Escreva a justificativa (mínimo de 10 caracteres) e conclua ou encerre cada dia.</p> : null}
     {error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}
     {!loaded && !error ? <p role="status">Consultando devoluções…</p> : null}
+    {openOnly && open ? <label className="block text-sm">{openOnly ? "Justificativa (obrigatória)" : employeeUid ? "Orientação (opcional)" : "Justificativa ou orientação"}
+      <Textarea value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} disabled={busy} />
+    </label> : null}
     {visible.map((item) => {
       const related = adjustments.filter((adjustment) => adjustment.workDate === item.workDate && adjustment.scope !== "pilot");
       const adjustment = related.find((entry) => entry.id === selectedAdjustments[item.id]);
@@ -83,7 +86,7 @@ export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate
         <p>{item.reason}</p>
         {item.response ? <p>Resposta do colaborador · {item.response}</p> : null}
         {!employeeUid && item.status === "requested" ? <>
-          <p>Se precisar corrigir horários, envie primeiro o pedido em “Pedir ajuste”. Depois registre sua resposta aqui.</p>
+          <p>Se precisar corrigir horários, envie o pedido em “Pedir ajuste”: ele já vale como resposta. Sem ajuste, escreva a justificativa aqui.</p>
           <label className="block">Pedido de ajuste relacionado
             <select className="ml-2 rounded border p-1" value={selectedAdjustments[item.id] ?? ""} onChange={(event) => setSelectedAdjustments((current) => ({ ...current, [item.id]: event.target.value }))}>
               <option value="">Somente justificativa</option>
@@ -115,7 +118,7 @@ export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate
       <Button variant="ds-secondary" size="sm" disabled={busy || (reason.trim().length > 0 && reason.trim().length < 10)}
         onClick={() => void act({ action: "request", employeeUid, workDate, reason })}>Devolver dia ao colaborador</Button>
     </> : null}
-    {(!employeeUid && open || employeeUid && workDate || openOnly && open) ? <label className="block text-sm">{openOnly ? "Justificativa (obrigatória)" : employeeUid ? "Orientação (opcional)" : "Justificativa ou orientação"}
+    {!openOnly && (!employeeUid && open || employeeUid && workDate) ? <label className="block text-sm">{openOnly ? "Justificativa (obrigatória)" : employeeUid ? "Orientação (opcional)" : "Justificativa ou orientação"}
       <Textarea value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} disabled={busy} />
     </label> : null}
   </section>;

@@ -1,5 +1,5 @@
 import 'server-only';
-import { assertNoPendingDayCorrections } from './day-corrections.server';
+import { assertNoPendingDayCorrections, persistSettledDayCorrections } from './day-corrections.server';
 
 import { randomUUID } from 'node:crypto';
 
@@ -456,6 +456,7 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
   const deps = { ...defaults, ...injected };
   const { at, clockSource } = await actInstant(deps.clock);
   if (!competenceEnded(input.competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês que já terminou.');
+  await persistSettledDayCorrections(deps.hrDb, context.workspace_id, input.competence);
   const roster = await deps.readRoster(deps.mainDb, context.workspace_id, input.competence);
   // A competência já terminou: novas trocas não podem ser abertas. Uma troca pendente lida aqui só pode caminhar
   // para um estado terminal, então uma leitura concorrente no máximo bloqueia conservadoramente esta tentativa.
