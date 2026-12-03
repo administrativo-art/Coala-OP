@@ -162,7 +162,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
         </div>}
         {closed ? <BreakDecisionCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} refreshKey={dataKey}
           onSaved={() => { dataChanged(); onBankUpdated(); }} /> : null}
-        <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />
+        <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed hideLines={Boolean(review)} onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />
       </section>
 
       {active === 2 ? (

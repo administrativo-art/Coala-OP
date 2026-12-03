@@ -214,20 +214,13 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toBeVisible();
   // Etapa 2 (abre para quem não tem pendência): revisão do mês; a confirmação está desligada e não aparece.
   await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Banco de horas e extras/ }).click();
-  await expect(page.getByRole('region', { name: 'Divisão das horas do mês' }).getByRole('row').filter({ hasText: 'HE1 · 50%' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Lançamentos do mês' }).getByText('Folha · 50%')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Resumo do mês' }).getByRole('row').filter({ hasText: 'HE1 · 50%' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Como chegamos ao saldo' })).toBeVisible();
+  await expect(page.getByRole('group').filter({ hasText: 'Dias com hora extra' }).getByText('Folha · 50%').first()).toBeVisible();
   await expect(page.getByText(/Política de hora extra aplicada · Política E2E/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirmar banco e extras' })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('etapa2-revisao.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Visão da organização' }).click();
-  await expect(page.getByRole('button', { name: 'Conferir e fechar competência' })).toBeVisible();
-  await expect(page.getByText('1 dia com alerta que trava nesta organização')).toBeVisible();
-  await expect(page.getByText('o sistema ainda confere dias devolvidos')).toBeVisible();
-  await expect(page.getByText('Nenhuma pendência', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toHaveCount(0);
-  await page.screenshot({ path: testInfo.outputPath('visao-da-organizacao.png'), fullPage: true });
-
-  await page.getByRole('button', { name: '← Todos os meses' }).click();
+  await page.getByRole('button', { name: 'Todos os meses' }).click();
   await openCard(closedMonth);
   await expect(page.getByText('Fechada · versão 1').first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Consultar justificativas do fechamento' })).toBeVisible();

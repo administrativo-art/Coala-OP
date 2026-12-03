@@ -32,6 +32,11 @@ const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDb
 type Employer = { legalName: string; cnpj: string };
 const digits = (value: unknown) => String(value ?? '').replace(/\D/g, '');
 
+/** Só leitura do documento do mês, para saber qual organização completou cada pessoa. */
+async function storedClosure(hrDb: Firestore, workspaceId: string, competence: string) {
+  return (await hrDb.collection(CLOSURES).doc(closureKey(workspaceId, competence)).get()).data() as ClosureRecord | undefined;
+}
+
 /**
  * GET: PDF da lista do contador, gerado na hora e não armazenado. Usa os mesmos lançamentos e a mesma conferência por
  * rubrica do portal; só entra quem está "pronto", e cada download fica registrado com o hash do arquivo.
@@ -43,7 +48,7 @@ export async function readAccountantList(context: ServerUserContext, query: { co
   if (organizationKey) await assertOrganizationReadAccess(context, competence, organizationKey, { mainDb: deps.mainDb, hrDb: deps.hrDb });
   const readiness = await deps.readiness(context, competence, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now }, organizationKey);
   if (readiness.version === null) throw new AppError({ code: 'PTRP_ACCOUNTANT_NOT_CLOSED', kind: 'CONFLICT', safeMessage: 'A lista do contador sai depois do fechamento do mês.' });
-  const closure = (await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined;
+  const closure = await storedClosure(deps.hrDb, context.workspace_id, competence);
   const { start, end } = competenceRange(competence);
 
   // Quem teve o mês completado por outra organização sai só na lista dela: a mesma pessoa não pode ser lançada duas vezes.

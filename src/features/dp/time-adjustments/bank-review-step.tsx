@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { User as FirebaseUser } from "firebase/auth";
 
 import { InlineConfirm } from "@/components/patterns/inline-confirm";
@@ -9,13 +9,13 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StatusPill } from "@/components/ui/status-pill";
 import { durationLabel } from "@/features/dp/rep-p/day-list";
-import { REASON_LABELS } from "@/features/dp/time-bank/time-bank-card";
 import { restReviewText } from "@/features/dp/time-bank/rest";
 import type { MonthReview, ReviewPolicy } from "@/features/dp/time-bank/overtime-decision";
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 
-import { bankSplit, confirmationMessage, destinationLabel } from "./bank-review-model";
-import { OVERTIME_REASON_OPTIONS, OvertimeDayCard, type OvertimeMonthState } from "./overtime-decision-card";
+import { confirmationMessage } from "./bank-review-model";
+import { BankMonthDays, BankMonthSummary, BankOvertimeDays } from "./bank-review-month";
+import { OVERTIME_REASON_OPTIONS, type OvertimeMonthState } from "./overtime-decision-card";
 
 const TRIGGERS: Record<ReviewPolicy["categories"][number]["trigger"], string> = {
   workday: "Dia útil escalado, além do turno", specific_weekdays: "Dias da semana escolhidos", rest_day: "Trabalho em folga",
@@ -23,7 +23,6 @@ const TRIGGERS: Record<ReviewPolicy["categories"][number]["trigger"], string> = 
 };
 const DESTINATIONS = { payroll: "Pagar na folha", time_bank: "Banco de horas", review: "Conferência do DP" } as const;
 const dateBR = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
-const cell = (minutes: number) => minutes ? durationLabel(minutes) : "—";
 const TH = "px-3 py-2 text-left text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-ds-ink-faint";
 
 function Panel({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) {
@@ -98,7 +97,7 @@ function OvertimeBatch({ review, employeeUid, competence, revision, firebaseUser
 
   return <Panel title="Hora extra sem destino" aside={<StatusPill variant="warn">{review.undecided.length} {review.undecided.length === 1 ? "dia" : "dias"} · {durationLabel(total)}</StatusPill>}>
     <div className="space-y-2 px-4 py-3">
-      <p className="text-sm text-ds-ink-2">{days}. Aplique a mesma escolha a todos ou ajuste dia a dia na tabela acima.</p>
+      <p className="text-sm text-ds-ink-2">{days}. Aplique a mesma escolha a todos ou ajuste dia a dia em "Dias com hora extra".</p>
       {noOption.length ? <p className="text-sm font-semibold text-ds-danger">{short(noOption)}: a política não define folha nem banco. Corrija a faixa na política de hora extra para poder fechar o mês.</p> : null}
       <Select value={reason} onValueChange={(value) => { setReason(value); setError(null); }}>
         <SelectTrigger aria-label="Motivo da escolha em lote" className="max-w-sm"><SelectValue placeholder="Motivo da conferência" /></SelectTrigger>
@@ -120,13 +119,11 @@ export function BankReviewStep({ overtime, review, employeeUid, employeeName, co
   overtime: OvertimeMonthState; review: MonthReview; employeeUid: string; employeeName: string; competence: string;
   firebaseUser: FirebaseUser | null; onSaved: () => void;
 }) {
-  const [editing, setEditing] = useState<string | null>(null);
   const [asking, setAsking] = useState<"confirmBankReview" | "reopenBankReview" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef<{ body: string; id: string } | null>(null);
   const view = overtime.view!;
-  const split = bankSplit(review);
   const first = employeeName.split(" ")[0];
   const confirmation = review.confirmation;
 
@@ -159,43 +156,15 @@ export function BankReviewStep({ overtime, review, employeeUid, employeeName, co
 
   return <div className="space-y-4">
     {review.policies.map((policy) => <PolicyDetails key={`${policy.id}:${policy.version}`} policy={policy} />)}
-    <Panel title="Divisão das horas do mês" aside={<span className="text-xs text-ds-ink-faint">prévia das batidas oficiais</span>}>
-      {split.length ? <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm">
-        <thead><tr className="border-b border-ds-divider">{["Faixa", "Apurado", "Folha", "Banco de horas", "Sem destino"].map((title) => <th key={title} scope="col" className={TH}>{title}</th>)}</tr></thead>
-        <tbody>{split.map((row) => <tr key={row.key} className="border-b border-ds-divider last:border-0">
-          <th scope="row" className="px-3 py-2 text-left font-bold text-ds-ink">{row.label}</th>
-          {[row.worked, row.payroll, row.bank, row.open].map((minutes, index) => <td key={index} className="px-3 py-2 font-ds-mono">{cell(minutes)}</td>)}
-        </tr>)}</tbody>
-      </table></div> : <p className="px-4 py-6 text-center text-sm text-ds-ink-muted">Nenhum lançamento de banco ou hora extra neste mês.</p>}
+    <BankMonthSummary review={review} notes={<>
       {review.restReviews?.length ? <ul aria-label="Descanso de 11h a conferir" className="space-y-1 border-t border-ds-divider px-4 py-2 text-sm text-ds-caution">
         {review.restReviews.map((item) => <li key={item.date}><strong>{dateBR(item.date).slice(0, 5)}</strong> · {restReviewText(item)}</li>)}
       </ul> : null}
       {review.nightMinutes ? <p className="border-t border-ds-divider px-4 py-2 text-sm text-ds-ink-2">Trabalho entre 22h e 5h{review.partialAccess ? " (só nos dias que você acessa)" : ""}: <strong className="font-ds-mono text-ds-ink">{durationLabel(review.nightMinutes)}</strong>. Já descontada a tolerância do turno que termina às 22h; {review.nightBonusMinutes === undefined ? "não inclui hora reduzida, adicional nem o que passar das 5h." : `a hora reduzida acrescenta ${durationLabel(review.nightBonusMinutes)} ao cálculo nos dias em que vale; não inclui o adicional de 20% nem o que passar das 5h.`}</p> : null}
-      <p className="border-t border-ds-divider px-4 py-2 text-xs text-ds-ink-muted">Em débito e desconto, o apurado são minutos a menos. Não entram aqui os movimentos manuais, o ensaio nem a parte da semana que começou no mês anterior; o extrato abaixo pode mostrar números diferentes.</p>
-    </Panel>
-    <Panel title="Lançamentos do mês">
-      {review.lines.length ? <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-sm">
-        <thead><tr className="border-b border-ds-divider">{["Dia", "Motivo", "Horas", "Destino", "Definida em", "Ação do DP"].map((title) => <th key={title} scope="col" className={TH}>{title}</th>)}</tr></thead>
-        <tbody>{review.lines.map((item, index) => {
-          const adjustable = view.days.some((day) => day.date === item.date) && review.lines.findIndex((other) => other.date === item.date) === index;
-          const last = review.lines.map((other) => other.date).lastIndexOf(item.date) === index;
-          return <Fragment key={`${item.date}-${index}`}>
-            <tr className="border-b border-ds-divider">
-              <td className="whitespace-nowrap px-3 py-2 font-ds-mono font-bold">{dateBR(item.date).slice(0, 5)}</td>
-              <td className="px-3 py-2 text-ds-ink-2">{REASON_LABELS[item.line.reason]}</td>
-              <td className="whitespace-nowrap px-3 py-2 font-ds-mono font-bold">{durationLabel(item.line.minutes)}</td>
-              <td className="whitespace-nowrap px-3 py-2"><StatusPill variant={item.line.nature === "review" ? "warn" : item.line.nature === "bank_debit" || item.line.nature === "payroll_discount" ? "danger" : item.line.nature === "bank_credit" ? "ok" : "info"}>{destinationLabel(item.line)}</StatusPill></td>
-              <td className="px-3 py-2 text-xs text-ds-ink-muted">{definedIn(item.date, item.line)}</td>
-              <td className="whitespace-nowrap px-3 py-2">{adjustable ? <Button type="button" variant="ds-secondary" size="sm" aria-expanded={editing === item.date}
-                onClick={() => setEditing(editing === item.date ? null : item.date)} aria-label={`Ajustar a hora extra de ${dateBR(item.date)}`}>{editing === item.date ? "Fechar" : "Ajustar"}</Button> : null}</td>
-            </tr>
-            {last && editing === item.date ? <tr className="border-b border-ds-divider bg-ds-warm/40"><td colSpan={6} className="px-3 py-3">
-              <OvertimeDayCard overtime={overtime} date={item.date} employeeUid={employeeUid} firebaseUser={firebaseUser} onSaved={onSaved} />
-            </td></tr> : null}
-          </Fragment>;
-        })}</tbody>
-      </table></div> : <p className="px-4 py-6 text-center text-sm text-ds-ink-muted">Nenhum lançamento neste mês.</p>}
-    </Panel>
+      <p className="border-t border-ds-divider px-4 py-2 text-xs text-ds-ink-muted">Em débito e desconto, o apurado são minutos a menos. Não entram aqui os movimentos manuais, o ensaio nem a parte da semana que começou no mês anterior; o saldo acumulado do Banco de horas, abaixo, pode mostrar números diferentes.</p>
+    </>} />
+    <BankOvertimeDays review={review} overtime={overtime} definedIn={definedIn} employeeUid={employeeUid} firebaseUser={firebaseUser} onSaved={onSaved} />
+    <BankMonthDays review={review} />
     {view.canDecide && review.undecided.length ? <OvertimeBatch review={review} employeeUid={employeeUid} competence={competence}
       revision={view.revision} firebaseUser={firebaseUser} onSaved={onSaved} /> : null}
     {confirmation || review.confirmEnabled ? <Panel title={`Concluir a etapa 2 de ${first}`}

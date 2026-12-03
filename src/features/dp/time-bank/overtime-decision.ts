@@ -35,7 +35,11 @@ export type ReviewPolicy = {
 /** Confirmação "banco e extras" da pessoa no mês. `current` é falso quando os lançamentos mudaram depois dela. */
 export type BankReviewConfirmation = { by: string; at: string; current: boolean };
 /** Etapa 2: os lançamentos do mês já com as escolhas, como o fechamento os calcularia agora. */
+/** Horas de um dia apurado, para a etapa 2 mostrar a conta do mês. `deltaMinutes` nulo: dia sem cálculo. */
+export type ReviewDay = { date: string; workedMinutes: number; plannedMinutes: number | null; referenceMinutes: number | null; deltaMinutes: number | null };
 export type MonthReview = {
+  /** Dias visíveis a quem consulta. */
+  days: ReviewDay[];
   lines: Array<{ date: string; line: BankLine }>; policies: ReviewPolicy[]; fingerprint: string;
   /** Minutos entre 22h e 5h nos dias visíveis, já descontada a tolerância do turno das 22h; sem hora reduzida nem adicional. */
   nightMinutes?: number;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { bankSplit, confirmationMessage, destinationLabel } from '../../src/features/dp/time-adjustments/bank-review-model';
+import { bankSplit, confirmationMessage, destinationLabel, monthLedger } from '../../src/features/dp/time-adjustments/bank-review-model';
 import type { BankDay, BankLine, BankPolicy } from '../../src/features/dp/time-bank/core';
 import { undecidedOvertime, type ReviewPolicy } from '../../src/features/dp/time-bank/overtime-decision';
 
@@ -52,4 +52,27 @@ test('sem destino: só a extra que pede aprovação sem escolha; automática e d
   assert.deepEqual(undecidedOvertime(items, { '2026-11-03': { ...decision, sourceMinutes: 39 } }), [{ date: '2026-11-03', minutes: 40 }], 'escolha vencida volta a pedir decisão');
   const noDestination = { ...policy, categories: [{ ...policy.categories[0], destination: 'review' }], timeBank: { enabled: false } } as unknown as BankPolicy;
   assert.deepEqual(undecidedOvertime(items.map((item) => ({ ...item, policy: noDestination })), {}), [{ date: '2026-11-03', minutes: 40 }], 'sem opção de destino também impede o fechamento');
+});
+
+test('conta do mês: trabalhadas menos jornada, depois folha e sem destino, fecha no saldo do banco sem sobra', () => {
+  const day = (date: string, workedMinutes: number, referenceMinutes: number, deltaMinutes: number | null) =>
+    ({ date, workedMinutes, plannedMinutes: referenceMinutes, referenceMinutes, deltaMinutes });
+  // 184h30 trabalhadas, 183h20 de jornada; 6 min de tolerância; 7h00 de extra (5h25 folha, 0h50 sem destino, 0h45 banco) e 5h56 de débito.
+  const ledger = monthLedger({ days: [day('2026-11-02', 11070, 11000, 64)], lines: [
+    { date: '2026-11-02', line: { nature: 'payroll_overtime', minutes: 325, reason: 'worked_more' } },
+    { date: '2026-11-02', line: { nature: 'review', minutes: 50, reason: 'pending_approval' } },
+    { date: '2026-11-02', line: { nature: 'bank_credit', minutes: 45, factor: 1, reason: 'worked_more' } },
+    { date: '2026-11-02', line: { nature: 'bank_debit', minutes: 356, reason: 'worked_less' } }] });
+  assert.deepEqual(ledger.totals, { worked: 11070, planned: 11000, reference: 11000, extra: 420, debit: 356 });
+  assert.equal(ledger.result.adjust, -6);
+  assert.deepEqual(ledger.destination, { payroll: 325, open: 50, factorBonus: 0, other: 0, bank: -311 });
+});
+
+test('conta do mês: dia sem cálculo fica fora e saldo pago do banco não vira hora extra', () => {
+  const ledger = monthLedger({ days: [{ date: '2026-11-02', workedMinutes: 300, plannedMinutes: null, referenceMinutes: null, deltaMinutes: null }],
+    lines: [{ date: '2026-11-02', line: { nature: 'payroll_overtime', minutes: 60, reason: 'payroll_settlement' } }] });
+  assert.equal(ledger.result.uncomputed, 1);
+  assert.equal(ledger.result.worked, 0);
+  assert.equal(ledger.totals.extra, 0);
+  assert.equal(ledger.destination.payroll, 0);
 });
