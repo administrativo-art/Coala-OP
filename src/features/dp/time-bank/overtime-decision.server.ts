@@ -161,7 +161,7 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
     lines: lines.filter((item) => seen.has(item.date)),
     days: visible.map((item) => ({ date: item.day.date,
       status: item.day.deltaMinutes !== null ? 'computed' as const : item.day.date >= today && !item.day.workedMinutes ? 'future' as const
-        : !item.day.workedMinutes && item.day.kind !== 'workday' && !item.day.issues.includes('MISSING_DAY') ? 'off' as const : 'unresolved' as const,
+        : !item.day.workedMinutes && item.day.kind !== 'workday' && !item.day.issues.includes('MISSING_DAY') && !item.day.issues.includes('ODD_MARKINGS') ? 'off' as const : 'unresolved' as const,
       workedMinutes: item.day.workedMinutes, plannedMinutes: item.day.plannedMinutes,
       referenceMinutes: item.day.referenceMinutes, deltaMinutes: item.day.deltaMinutes }))
       .sort((left, right) => left.date.localeCompare(right.date)),
