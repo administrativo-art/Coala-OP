@@ -207,7 +207,7 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
       {detailed && employeeUid && canManage && statement.restReviews?.length ? <ul aria-label="Descanso de 11h a conferir" className="space-y-1 text-xs text-ds-caution">
         {statement.restReviews.map((item) => <li key={item.date}><strong>{dateBR(item.date).slice(0, 5)}</strong> · {restReviewText(item)}</li>)}
       </ul> : null}
-      {statement.reviewDays.length ? <p className="break-words text-xs text-ds-ink-muted">{statement.reviewDays.length} {statement.reviewDays.length === 1 ? "dia exige" : "dias exigem"} revisão do DP{detailed ? "; os lançamentos seguros permanecem no extrato." : "."}</p> : null}
+      {statement.reviewDays.length ? <p className="break-words text-xs text-ds-ink-muted">{statement.reviewDays.length} {statement.reviewDays.length === 1 ? "dia exige" : "dias exigem"} revisão do DP{!detailed ? "." : !hideMonth ? "; os lançamentos seguros permanecem no extrato." : statement.reviewDays.every((item) => item.date.startsWith(hideMonth)) ? "; os lançamentos deste mês estão na lista dia a dia." : "."}</p> : null}
       {open.length ? <p className="text-xs text-ds-ink-muted">O mês em andamento entra no banco depois do fechamento pelo DP.</p> : null}
       {detailed && lines.length ? (
         <ul className="divide-y divide-ds-divider text-xs">
@@ -229,7 +229,7 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
       {detailed && lines.length > VISIBLE_LINES ? <Button variant="ds-ghost" size="sm" onClick={() => setExpanded((value) => !value)}>{expanded ? "Mostrar menos" : `Ver os ${lines.length} lançamentos`}</Button> : null}
       {!detailed && detailHref ? <Button asChild variant="ds-secondary" size="sm" className="w-full"><Link href={detailHref}>Ver banco de horas detalhado</Link></Button> : null}
       {detailed && employeeUid && canManage ? <div className="space-y-2 border-t border-ds-divider pt-2">
-        {!movementOpen ? <Button variant="ds-secondary" size="sm" onClick={() => setMovementOpen(true)}>Lançar movimento</Button> : <div className="grid gap-2 md:grid-cols-2">
+        {!movementOpen ? <Button variant="ds-secondary" size="sm" onClick={() => setMovementOpen(true)}>Ajustar saldo manualmente (exceção)</Button> : <div className="grid gap-2 md:grid-cols-2">
           <Select value={movementKind} onValueChange={setMovementKind}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
             <SelectItem value="compensation">Compensação (débito)</SelectItem><SelectItem value="adjustment:credit">Ajuste de crédito</SelectItem>
             <SelectItem value="adjustment:debit">Ajuste de débito</SelectItem><SelectItem value="payroll:credit">Pagar saldo na folha</SelectItem>
