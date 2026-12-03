@@ -280,7 +280,7 @@ test("identificadores do catálogo são únicos e só os documentos de ponto dis
   assert.deepEqual(
     SYSTEM_DOCUMENT_TEMPLATES.filter((template) => template.letterheadVersion !== "coala-letterhead-v2")
       .map((template) => template.id),
-    ["system-rep-p-marking-receipt", "system-rep-p-pilot-receipt", "system-ptrp-time-mirror"],
+    ["system-rep-p-marking-receipt", "system-rep-p-pilot-receipt"],
   );
 });
 

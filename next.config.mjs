@@ -12,7 +12,13 @@ const documentPdfRuntimeAssets = [
   './node_modules/@fontsource/caladea/files/caladea-latin-400-normal.woff',
   './node_modules/@fontsource/caladea/files/caladea-latin-700-normal.woff',
 ];
+// Logotipo e timbrado lidos do disco pelos PDFs do fechamento do ponto; sem isto a geração falha em produção.
+const timeClosingPdfAssets = [
+  './src/features/hr/documents/assets/coala-shakes-letterhead-overlay-a4-v2.png',
+  './src/features/hr/documents/assets/coala-shakes-letterhead-mark-v1.png',
+];
 const systemDocumentTemplateAssets = [
+  ...timeClosingPdfAssets,
   './docs/modelos-documentos/**/*.docx',
   './src/features/hr/documents/assets/coala-shakes-letterhead-a4-v2.png',
   ...documentPdfRuntimeAssets,
@@ -61,6 +67,9 @@ const nextConfig = {
     '/api/documents/generate': systemDocumentTemplateAssets,
     '/api/documents/generated/*': documentPdfRuntimeAssets,
     '/api/documents/templates/**': systemDocumentTemplateAssets,
+    '/api/dp/time-recording/mirrors/pdf': timeClosingPdfAssets,
+    '/api/dp/time-recording/closing-packages': timeClosingPdfAssets,
+    '/api/dp/time-recording/closing-packages/accountant': timeClosingPdfAssets,
   },
   async headers() {
     return [

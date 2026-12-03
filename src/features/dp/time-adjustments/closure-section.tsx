@@ -9,7 +9,6 @@ import { PersonAvatar } from "@/components/patterns/person-avatar";
 import { InlineConfirm } from "@/components/patterns/inline-confirm";
 import { LiftRow } from "@/components/patterns/lift-row";
 import { errorMessageOf } from "@/components/patterns/panel-form";
-import { PanelSection } from "@/components/patterns/side-panel";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
@@ -24,6 +23,7 @@ import { rosterReasons } from "./closure-roster";
 import { ClosureAlertsPanel } from "./closure-alerts-panel";
 import { ClosingPackageCard } from "./closing-package-card";
 import { ClosingPackageFiles } from "./closing-package-files";
+import { saveFile } from "@/features/dp/rep-p/marking-ui";
 import { MirrorCard } from "./mirror-card";
 import { ADJUSTMENT_KIND_LABELS, ADJUSTMENT_STATUS_LABELS } from "./types";
 import { belongsToTimeClosureRoster } from "@/lib/hr/employment-relationship";
@@ -187,6 +187,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const [retryError, setRetryError] = useState("");
   const [bankReload, setBankReload] = useState(0);
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [listing, setListing] = useState(false);
   const [payrollRevision, setPayrollRevision] = useState(0);
   const refreshPayroll = useCallback(() => setPayrollRevision((revision) => revision + 1), []);
   const currentPayroll = payroll?.competence === competence && payroll.version === closedVersion ? payroll : null;
@@ -204,6 +205,16 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     return () => { active = false; };
   }, [closedVersion, competence, organizationQuery, payrollRevision, request]);
 
+  async function downloadAccountantList() {
+    setListing(true); setRetryError("");
+    try {
+      const blob = await authenticatedApiRequest<Blob>(`/api/dp/time-recording/closing-packages/accountant?competence=${competence}${organizationQuery}`,
+        { getIdToken: () => firebaseUser?.getIdToken() ?? Promise.resolve(null), responseType: "blob", fallbackError: "Não foi possível gerar a lista do contador." });
+      saveFile(new File([blob], `lancamentos-folha-${competence}.pdf`, { type: blob.type }));
+    } catch (cause) {
+      setRetryError(errorMessageOf(cause, "Não foi possível gerar a lista do contador."));
+    } finally { setListing(false); }
+  }
   async function retryCalculation(uid: string) {
     if (!closedVersion) return;
     setRetrying(uid); setRetryError("");
@@ -398,7 +409,11 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
       {detailOpen && closedVersion ? <section aria-label="Apuração para a folha" className="space-y-2 rounded-ds-card border border-ds-border bg-ds-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">Apuração para a folha</h3>
-          <Button variant="ds-secondary" size="sm" disabled={Boolean(retrying)} onClick={refreshPayroll}>Atualizar apuração</Button>
+          <div className="flex flex-wrap gap-2">
+            {data?.can.close && currentPayroll?.total ? <Button variant="ds-secondary" size="sm" disabled={listing} loading={listing} loadingLabel="Gerando…"
+              onClick={() => void downloadAccountantList()}>Baixar lista do contador</Button> : null}
+            <Button variant="ds-secondary" size="sm" disabled={Boolean(retrying)} onClick={refreshPayroll}>Atualizar apuração</Button>
+          </div>
         </div>
         {payrollError || retryError ? <p role="alert" className="text-sm text-ds-danger">{payrollError || retryError}</p> : null}
         {currentPayroll ? <>
@@ -563,7 +578,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
           <ClosurePersonTrail key={`${person.uid}-${bankReload}-${current?.key ?? ""}`} firebaseUser={firebaseUser} competence={competence} person={person} closed={personClosed} ownDays={member ? new Set(member.days) : undefined} payrollStatus={currentPayroll?.people.find((item) => item.uid === person.uid)} onBankUpdated={refreshPayroll} canManage={data?.can.close ?? false} alerts={alertsOf(person.uid)} onDecided={refreshAfterDecision}
             requests={<>
             <div className="space-y-4">
-              <PanelSection title="Ajustes de ponto">
+              <RequestGroup title="Ajustes de ponto" count={person.adjustments.length}>
             {person.adjustments.length ? person.adjustments.map((item) => (
               <div key={item.id} className="space-y-0.5 border-b border-ds-border py-2 text-sm last:border-0">
                 <p className="font-bold text-ds-ink">{dateBR(item.workDate)} · {ADJUSTMENT_KIND_LABELS[item.kind].title} · {ADJUSTMENT_STATUS_LABELS[item.status]}</p>
@@ -571,16 +586,16 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
                 <p className="text-xs text-ds-ink-muted">Pedido por {nameOf(item.requestedBy)} em {whenBR(item.requestedAt)}: {item.reason}</p>
                 {item.decidedBy ? <p className="text-xs text-ds-ink-muted">Decidido por {nameOf(item.decidedBy)} em {whenBR(item.decidedAt)}{item.decisionReason ? `: ${item.decisionReason}` : ""}</p> : null}
               </div>)) : <p className="text-sm text-ds-ink-muted">Nenhum ajuste no mês.</p>}
-          </PanelSection>
-              <PanelSection title="Ausências" aside="sem motivo nem anexo">
+          </RequestGroup>
+              <RequestGroup title="Ausências" aside="sem motivo nem anexo" count={person.absences.length}>
             {person.absences.length ? person.absences.map((item) => (
               <div key={item.id} className="space-y-0.5 border-b border-ds-border py-2 text-sm last:border-0">
                 <p className="font-bold text-ds-ink">{item.typeName} · {ABSENCE_STATUS[item.status] ?? item.status}{item.approval === "tacit_timeout" ? " por decurso de prazo" : ""}</p>
                 <p className="text-ds-ink">{item.startDate === item.endDate ? dateBR(item.startDate) : `${dateBR(item.startDate)} a ${dateBR(item.endDate)}`}{item.startTime && item.endTime ? ` · ${item.startTime}–${item.endTime}` : ""} · {item.quantity} {item.unit === "hour" ? "h" : item.quantity === 1 ? "dia" : "dias"}</p>
                 <p className="text-xs text-ds-ink-muted">{item.attachmentCount ? `${item.attachmentCount} comprovante(s) no pedido` : "Sem comprovante"}{item.decidedBy ? ` · decidido por ${nameOf(item.decidedBy)} em ${whenBR(item.decidedAt)}` : ""}</p>
               </div>)) : <p className="text-sm text-ds-ink-muted">Nenhuma ausência no mês.</p>}
-          </PanelSection>
-              <PanelSection title="Trocas de turno" aside="aceite autenticado">
+          </RequestGroup>
+              <RequestGroup title="Trocas de turno" aside="aceite autenticado" count={person.shiftSwaps.length}>
             {person.shiftSwaps.length ? person.shiftSwaps.map((item) => {
               const requester = item.requesterUid === person.uid;
               const own = requester ? item.offeredShift : item.requestedShift;
@@ -595,7 +610,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
                 </p>)}
               </div>;
             }) : <p className="text-sm text-ds-ink-muted">Nenhuma troca de turno no mês.</p>}
-          </PanelSection>
+          </RequestGroup>
             </div>
             </>}
             // Os arquivos já enviados continuam disponíveis mesmo com o mês reaberto.
@@ -616,6 +631,14 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     </div>
     </div>
   );
+}
+
+/** Pedidos do mês recolhidos; a contagem no título mostra o que há para abrir. */
+function RequestGroup({ title, aside, count, children }: { title: string; aside?: string; count: number; children: React.ReactNode }) {
+  return <details className="rounded-ds-btn-lg border border-ds-border bg-ds-surface">
+    <summary className="cursor-pointer px-4 py-2.5 text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-ds-ink-faint">{title} · {count}{aside ? <span className="ml-2 font-semibold normal-case tracking-normal">{aside}</span> : null}</summary>
+    <div className="border-t border-ds-divider px-4 py-2.5">{children}</div>
+  </details>;
 }
 
 type TrailState = "done" | "active" | "locked";

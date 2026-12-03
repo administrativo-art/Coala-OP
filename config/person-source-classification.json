@@ -38,6 +38,12 @@
   ],
   "dynamicCollectionReaders": [
     {
+      "file": "src/features/dp/time-adjustments/closing-accountant.server.ts",
+      "function": "storedClosure",
+      "call": "hrDb.collection(CLOSURES)",
+      "functionSha256": "eb24005e33a18e03391d4fce0f4a64ffbcf30870d15b47388289fe32a0a59146"
+    },
+    {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",

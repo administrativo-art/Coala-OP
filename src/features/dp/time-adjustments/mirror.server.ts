@@ -13,6 +13,7 @@ import { repPDbAdmin } from '@/lib/firebase-rep-p-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { canAccessUserByUnit } from '@/lib/unit-access';
 
+import type { ClosingHours } from './closing-hours';
 import { competenceRange, normalizeClosurePerson, type ClosurePerson } from './closure-core';
 import { assertClosureAccess, type ClosureRecord } from './closure.server';
 import { buildMirrorSnapshot, MIRROR_RENDERER_VERSION, mirrorSnapshotHash, type MirrorAgreement, type MirrorSnapshot } from './mirror-core';
@@ -127,12 +128,13 @@ export async function generateMirror(context: ServerUserContext, input: MirrorAc
 }
 
 /** PDF do espelho já gerado, sem gravar nada; o arquivo é sempre derivado do instantâneo. */
-export async function mirrorPdf(context: ServerUserContext, competence: string, employeeUid?: string, injected: Partial<Dependencies> = {}) {
+export async function mirrorPdf(context: ServerUserContext, competence: string, employeeUid?: string, injected: Partial<Dependencies> = {},
+  options: { hours?: ClosingHours | null } = {}) {
   const deps = { ...defaults, ...injected };
   const uid = await subject(deps, context, employeeUid);
   const closure = personClosureView((await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') throw fail('PTRP_MIRROR_NOT_CLOSED', 'O espelho sai depois do fechamento do mês.', 'NOT_FOUND');
   const record = (await refs(deps, context.workspace_id, competence, closure.version, uid).mirror.get()).data() as MirrorRecord | undefined;
   if (!record) throw fail('PTRP_MIRROR_NOT_FOUND', 'Espelho ainda não gerado.', 'NOT_FOUND');
-  return { filename: mirrorFileName(record.snapshot), bytes: await renderMirrorPdf(record.snapshot, record.snapshotHash, record.agreement) };
+  return { filename: mirrorFileName(record.snapshot), bytes: await renderMirrorPdf(record.snapshot, record.snapshotHash, record.agreement, options) };
 }

@@ -71,6 +71,30 @@ export function closureDayRow(day: DayView, input: { today: string; adjustments:
   return row("clear");
 }
 
+export type ClosureDayStatus = 'ok' | 'to_treat';
+
+/**
+ * Situação que o DP enxerga (decisão de 02/12/2026): só "OK" ou "A tratar"; o que foi resolvido vira OK.
+ * `check` é o aviso conferido ou o abono do dia. Folga, dia sem escala, hoje e futuro não têm situação.
+ * Não decide o que trava o fechamento: isso continua sendo do servidor.
+ */
+export function closureDayStatus(row: Pick<ClosureDayRow, 'kind' | 'released' | 'needsTreatment'>,
+  check: { kind: 'warning'; checked: unknown } | { kind: 'absence'; abono: unknown } | null,
+  scope: { outside?: boolean; alertsOutdated?: boolean } = {}): ClosureDayStatus | null {
+  // Dia de outra organização não entra na contagem; com os alertas desatualizados, alerta liberado ainda não vale como OK.
+  if (scope.outside) return null;
+  if (scope.alertsOutdated && row.kind === 'alert') return 'to_treat';
+  const when = (ok: unknown): ClosureDayStatus => (ok ? 'ok' : 'to_treat');
+  switch (row.kind) {
+    case 'future': case 'today': case 'day_off': case 'unscheduled': return null;
+    case 'clear': case 'absence': return 'ok';
+    case 'alert': return when(row.released && !row.needsTreatment);
+    case 'warning': return when(check?.kind === 'warning' && check.checked);
+    case 'automatic_absence': return when(check?.kind === 'absence' && check.abono);
+    default: return 'to_treat';
+  }
+}
+
 /** Dias que seguram a etapa de saneamento. Pedido sem decisão é contado à parte pela trilha. */
 export function closureTrailProblemDays(rows: ClosureDayRow[]) {
   return rows.filter((item) => item.blocks || (item.kind === "alert" && !item.released)).length;

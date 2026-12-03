@@ -51,31 +51,6 @@ const dayStatus = (item: OvertimeDayView) => !item.sourceMinutes ? { label: "Sem
   : item.decision ? { label: "Definida", variant: "ok" as const }
     : item.blockedReason ? { label: "Ainda não dá para definir", variant: "neutral" as const } : { label: "A definir", variant: "warn" as const };
 
-export function OvertimeDaysList({ overtime, onOpen }: { overtime: OvertimeMonthState; onOpen: (date: string) => void }) {
-  if (overtime.error) return <p role="alert" className="text-sm font-semibold text-ds-danger">{overtime.error}</p>;
-  const view = overtime.view;
-  if (!view?.enabled || view.closed || !view.days.length) return null;
-  return (
-    <section aria-label="Hora extra por dia" className="overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface">
-      <header className="border-b border-ds-divider px-4 py-3">
-        <h3 className="text-sm font-black text-ds-ink">Hora extra por dia</h3>
-        <p className="text-xs text-ds-ink-muted">Extra que pede aprovação precisa de destino, folha ou banco, antes de fechar o mês.</p>
-      </header>
-      <ul className="divide-y divide-ds-divider">
-        {view.days.map((item) => {
-          const status = dayStatus(item);
-          return <li key={item.date} className="flex flex-wrap items-center gap-3 px-4 py-2 text-sm">
-            <span className="font-ds-mono font-extrabold text-ds-ink">{dateBR(item.date).slice(0, 5)}</span>
-            <span className="font-ds-mono text-ds-ink-2">{item.sourceMinutes ? durationLabel(item.sourceMinutes) : "—"}</span>
-            <StatusPill variant={status.variant}>{status.label}</StatusPill>
-            <Button type="button" variant="ds-secondary" size="sm" className="ml-auto" onClick={() => onOpen(item.date)} aria-label={`Ver hora extra de ${dateBR(item.date)}`}>Abrir dia</Button>
-          </li>;
-        })}
-      </ul>
-    </section>
-  );
-}
-
 type DraftPart = { option: string; minutes: string };
 
 type CardProps = { overtime: OvertimeMonthState; date: string; employeeUid: string; firebaseUser: FirebaseUser | null; onSaved: () => void };
