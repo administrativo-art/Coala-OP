@@ -582,6 +582,11 @@ object TimeRules {
 
     fun monthRange(month: YearMonth): Pair<String, String> = month.atDay(1).toString() to month.atEndOfMonth().toString()
     fun secondsOf(markedAt: String): String = markingDateTime(markedAt)?.format(clockFormat) ?: markedAt.drop(11).take(8)
+    /** Pedidos recusados que ainda valem como devolutiva: o último pedido oficial do dia foi recusado. */
+    fun rejectedWithoutNewer(adjustments: List<Adjustment>): List<Adjustment> = adjustments.filter { it.scope != "pilot" }
+        .groupBy { it.workDate }.values.mapNotNull { ofDay -> ofDay.maxByOrNull { it.createdAt }?.takeIf { it.status == "rejected" } }
+        .sortedBy { it.workDate }
+
     fun minuteOf(markedAt: String): String = markingDateTime(markedAt)?.format(minuteFormat) ?: markedAt.drop(11).take(5)
     /** A day as the DP treated it: discarded punches stay visible and struck, included ones are marked. */
     fun day(date: String, markings: List<OwnMarking>, treatments: List<Treatment>): List<DayPunch> {

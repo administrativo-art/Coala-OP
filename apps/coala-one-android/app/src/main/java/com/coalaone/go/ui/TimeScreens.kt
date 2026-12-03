@@ -285,7 +285,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
     }
 }
 
-@Composable fun TimeScreen(vm: TimeViewModel, onBack: () -> Unit, startConfirming: Boolean = false, startDayDetail: String? = null,
+@Composable fun TimeScreen(vm: TimeViewModel, onBack: () -> Unit, startConfirming: Boolean = false, startPending: Boolean = false, startDayDetail: String? = null,
     onInformAbsence: (String) -> Unit = {}) {
     val state by vm.state.collectAsState(); val feedback by vm.feedback.collectAsState()
     val viewAsActive = LocalDeveloperViewAsActive.current
@@ -310,7 +310,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
         }
         lifecycle.addObserver(observer); onDispose { lifecycle.removeObserver(observer) }
     }
-    var section by rememberSaveable { mutableStateOf(if (startDayDetail == null) "today" else "day") }
+    var section by rememberSaveable { mutableStateOf(if (startPending) "pending" else if (startDayDetail == null) "today" else "day") }
     var confirming by rememberSaveable { mutableStateOf(false) }
     var pendingDirectRecord by rememberSaveable { mutableStateOf(startConfirming && !viewAsActive) }
     LaunchedEffect(viewAsActive) { if (viewAsActive) { confirming = false; pendingDirectRecord = false } }
@@ -372,6 +372,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
             "comprovantes-ponto-$start-a-$end-${if (complete) "completo" else "incompleto"}.zip", "application/zip",
             { _, then -> vm.receiptArchive(context.cacheDir, then) }) { selectedReceiptArchive = false }
     }
+    LaunchedEffect(section, state.pendingDays, state.dayCorrections, state.adjustments) { if (section == "pending") vm.loadPendingDetails() }
     LaunchedEffect(section, state.month, detailDate) {
         when (section) {
             // Back on today from another month of the records: today's punches are read again.
@@ -401,12 +402,12 @@ private fun breakColors(level: BreakLevel) = when (level) {
                     else !pendingAttempt && canPreserveOffline) { confirming = true }
         }
     } }
-    val screenTitle = when (section) { "records" -> "Registros"; "adjustments" -> "Histórico de ajustes"; "bank" -> "Banco de horas"; "mirror" -> "Espelhos mensais"; "day" -> "Detalhe do dia"; else -> "Registro de ponto" }
-    val leave: () -> Unit = { when (section) { "today" -> onBack(); "day" -> if (detailSource == "home") onBack() else section = detailSource
+    val screenTitle = when (section) { "records" -> "Registros"; "adjustments" -> "Histórico de ajustes"; "bank" -> "Banco de horas"; "mirror" -> "Espelhos mensais"; "day" -> "Detalhe do dia"; "pending" -> "Pendências do ponto"; else -> "Registro de ponto" }
+    val leave: () -> Unit = { when (section) { "today" -> onBack(); "pending" -> if (startPending) onBack() else section = "today"; "day" -> if (detailSource == "home") onBack() else section = detailSource
         else -> { section = "today"; java.time.YearMonth.from(state.today).let { if (state.month != it) vm.month(it) } } } }
     fun openDay(date: String, source: String) { detailDate = date; detailSource = source; section = "day"; confirming = false }
     Page(screenTitle, feedback, leave, footer = footer, onRefresh = {
-        when (section) { "today" -> vm.load(online); "records", "adjustments" -> vm.month(state.month); "bank" -> vm.loadBank();
+        when (section) { "today" -> vm.load(online); "records", "adjustments" -> vm.month(state.month); "pending" -> { vm.month(state.month); vm.loadPendingDetails() }; "bank" -> vm.loadBank();
             "day" -> detailDate?.let { if (detailSource == "home") vm.loadDay(it) else vm.loadBank(it) }; "mirror" -> vm.loadMirrorYear(state.month.year) }
     }, showConnectivityNotice = false, header = {
         TopBar(screenTitle, busy = screenBusy, onBack = leave)
@@ -478,6 +479,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
             else Action("Pedir ajuste de ponto", secondary = true, enabled = !feedback.busy) { asking = today }
             Text("CONSULTAS", color = Tokens.wine, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.2.sp), modifier = Modifier.padding(top = 4.dp))
             listOf(
+                Triple("pending", "Pendências do ponto", "Devolutivas do RH e o que falta resolver"),
                 Triple("records", "Registros", "Batidas e detalhes de cada dia"),
                 Triple("adjustments", "Histórico de ajustes", "Pedidos, decisões e antes × depois"),
                 Triple("bank", "Banco de horas", "Saldo e lançamentos detalhados"),
@@ -489,11 +491,12 @@ private fun breakColors(level: BreakLevel) = when (level) {
             }
         } else if (section == "records") RecordsTab(state, feedback.busy, vm,
             onReceipt = { receipt = it to markedAtOf(it) }, onAdjust = { asking = it }, onAbsence = onInformAbsence, onDay = { openDay(it, "records") }, onArchive = { selectedReceiptArchive = true })
+        else if (section == "pending") PendingScreen(state, feedback.busy, vm, onAdjust = { asking = it }, onDay = { openDay(it, "pending") })
         else if (section == "adjustments") AdjustmentHistoryTab(state, feedback.busy, vm) { openDay(it, "adjustments") }
         else if (section == "bank") BankTab(state, feedback.busy, vm) { openDay(it, "bank") }
         else if (section == "day" && detailDate != null) DayDetail(state, detailDate!!, feedback.busy,
-            onReceipt = { receipt = it to markedAtOf(it) }, onAdjust = { asking = it }, onAbsence = onInformAbsence, focus = if (detailSource == "home") "records" else detailSource)
-            .also { DayCorrectionsList(state, feedback.busy, vm, detailDate) }
+            onReceipt = { receipt = it to markedAtOf(it) }, onAdjust = { asking = it }, onAbsence = onInformAbsence, focus = if (detailSource == "home" || detailSource == "pending") "records" else detailSource)
+            .also { DayCorrectionsList(state.dayCorrections, state.adjustments, feedback.busy, vm, detailDate) }
         else MirrorYearTab(state, feedback.busy, vm) { competence -> vm.openMirror(competence) { selectedMirror = true } }
     }
 }
@@ -781,8 +784,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     else days.filter { it.toString() !in state.automaticAbsences
         && readings[it]?.first in setOf(com.coalaone.go.domain.RecordDayState.MISSING, com.coalaone.go.domain.RecordDayState.REVIEW) }
     val openReviews = state.reviewRequests.filter { it.status == "open" }.associateBy { it.date }
-    if (state.pendingDays.isNotEmpty()) PendingDaysCard(state, busy, vm, onDay)
-    if (openReviews.isNotEmpty() && (state.pendingDays.isEmpty() || openReviews.values.any { it.origin == "dp" })) CardBlock {
+    if (openReviews.isNotEmpty()) CardBlock {
         Text("${openReviews.size} ${if (openReviews.size == 1) "dia" else "dias"} para revisar", style = MaterialTheme.typography.titleMedium)
         Text("Confira as batidas e peça ajuste se houver erro. A revisão pode ser feita em horário de trabalho.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
         Action(if (filter == "to_review") "Mostrar todos" else "Ver dias para revisar", secondary = true, enabled = !busy) {
@@ -862,27 +864,44 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     }
 }
 
-/** Só os dias com pendência; abrir o dia mostra as opções de sempre (ajuste, ausência, classificação, resposta ao RH). */
-@Composable private fun PendingDaysCard(state: TimeState, busy: Boolean, vm: TimeViewModel, onDay: (String) -> Unit) {
-    CardBlock {
-        Text("Pendências · ${state.pendingDays.size} ${if (state.pendingDays.size == 1) "dia" else "dias"}", style = MaterialTheme.typography.titleMedium)
-        Text("Cada dia fica aqui até ser tratado.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
-        state.pendingDays.forEach { item ->
-            HorizontalDivider(color = Tokens.border)
-            Text(dayTitle(LocalDate.parse(item.date)), style = MaterialTheme.typography.titleSmall)
-            Text(item.day?.markings?.joinToString(" · ") { TimeRules.minuteOf(it.markedAt) }?.ifBlank { null } ?: "Sem batidas", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
-            Text(item.labels().joinToString(" · "), color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
+/** Devolutivas do ponto: dias com pendência e pedidos recusados, cada um com o que fazer. Aberta pelo aviso do início. */
+@Composable private fun PendingScreen(state: TimeState, busy: Boolean, vm: TimeViewModel, onAdjust: (String) -> Unit, onDay: (String) -> Unit) {
+    val pending = state.pendingDays.associateBy { it.date }
+    val rejected = state.rejectedAdjustments.associateBy { it.workDate }
+    val corrections = (state.dayCorrections + state.pendingCorrections).distinctBy { it.id }
+    val dates = (pending.keys + rejected.keys).sorted()
+    if (state.pendingDetailsFailed) Text("Não foi possível ler as respostas do RH. Puxe para atualizar.", color = Tokens.warning, style = MaterialTheme.typography.bodyMedium)
+    if (dates.isEmpty()) {
+        if (state.pendingRead && state.pendingDetailsRead && !state.pendingDetailsFailed && !busy) EmptyState("Nada pendente no ponto", "Quando o RH devolver um dia ou faltar algo, aparece aqui.")
+        else if (!busy) EmptyState("Pendências ainda não consultadas", "Puxe para atualizar quando houver conexão.")
+        return
+    }
+    dates.forEach { date ->
+        val item = pending[date]
+        val refusal = rejected[date]
+        CardBlock {
+            Text(dayTitle(LocalDate.parse(date)), style = MaterialTheme.typography.titleMedium)
+            item?.let {
+                Text(it.labels().joinToString(" · "), color = Tokens.warning, style = MaterialTheme.typography.titleMedium)
+                Text(it.day?.markings?.joinToString(" · ") { mark -> TimeRules.minuteOf(mark.markedAt) }?.ifBlank { null } ?: "Sem batidas", style = MaterialTheme.typography.bodyLarge)
+            }
+            refusal?.let {
+                Text("Pedido recusado", color = Tokens.danger, style = MaterialTheme.typography.titleMedium)
+                it.acts.lastOrNull { act -> act.action == "rejected" }?.reason?.let { reason -> Text(reason, style = MaterialTheme.typography.bodyLarge) }
+            }
+            DayCorrectionsList(corrections, (state.adjustments + state.pendingAdjustments).distinctBy { it.id }, busy, vm, date)
+            Action("Pedir ajuste", enabled = !busy) { onAdjust(date) }
             Action("Abrir dia", secondary = true, enabled = !busy) {
-                val month = java.time.YearMonth.from(LocalDate.parse(item.date))
+                val month = java.time.YearMonth.from(LocalDate.parse(date))
                 if (month != state.month) vm.month(month)
-                onDay(item.date)
+                onDay(date)
             }
         }
     }
 }
 
-@Composable private fun DayCorrectionsList(state: TimeState, busy: Boolean, vm: TimeViewModel, only: String? = null) {
-    state.dayCorrections.filter { only == null || it.workDate == only }.forEach { item ->
+@Composable private fun DayCorrectionsList(items: List<DayCorrection>, adjustments: List<Adjustment>, busy: Boolean, vm: TimeViewModel, only: String? = null) {
+    items.filter { only == null || it.workDate == only }.forEach { item ->
         var response by rememberSaveable(item.id, item.version) { mutableStateOf("") }
         var adjustmentId by rememberSaveable(item.id, item.version) { mutableStateOf("") }
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -897,7 +916,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
             if (item.status == "requested") {
                 Text("Se precisar corrigir horários, envie primeiro o pedido de ajuste e selecione-o abaixo.", color = Tokens.ink)
                 TextButton({ adjustmentId = "" }, enabled = !busy) { Text(if (adjustmentId.isEmpty()) "✓ Somente justificativa" else "Somente justificativa") }
-                state.adjustments.filter { it.workDate == item.workDate && it.scope != "pilot" }.forEach { adjustment ->
+                adjustments.filter { it.workDate == item.workDate && it.scope != "pilot" }.forEach { adjustment ->
                     TextButton({ adjustmentId = adjustment.id }, enabled = !busy) {
                         Text((if (adjustmentId == adjustment.id) "✓ " else "") + "Vincular ajuste " + adjustment.status + " · " + adjustment.id.takeLast(8))
                     }
@@ -915,7 +934,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
         EmptyState("Ajustes ainda não consultados", "Puxe para atualizar quando a consulta estiver disponível.")
         return
     }
-    DayCorrectionsList(state, busy, vm)
+    DayCorrectionsList(state.dayCorrections, state.adjustments, busy, vm)
     var filter by rememberSaveable { mutableStateOf("all") }
     if (state.adjustments.isEmpty() && !busy) EmptyState("Nenhum ajuste neste mês", "Os pedidos enviados aparecem aqui com a decisão do gestor ou do DP.")
     if (state.adjustments.isNotEmpty()) {
