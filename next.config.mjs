@@ -23,7 +23,13 @@ const systemDocumentTemplateAssets = [
   './src/features/hr/documents/assets/coala-shakes-letterhead-a4-v2.png',
   ...documentPdfRuntimeAssets,
 ];
-const financialPdfWorkerRuntimeAssets = ['./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs'];
+const financialPdfRuntimeAssets = [
+  './node_modules/pdfjs-dist/package.json',
+  './node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+  './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+  './node_modules/@napi-rs/canvas/*.{js,json}',
+  './node_modules/@napi-rs/canvas-*/{package.json,*.node}',
+];
 
 const nextConfig = {
   // O E2E usa um diretório separado para não disputar o lock/cache com o
@@ -49,10 +55,10 @@ const nextConfig = {
     webpackBuildWorker: useWebpackBuildWorker,
   },
   outputFileTracingIncludes: {
-    '/api/financial/inbox/*/analyze': financialPdfWorkerRuntimeAssets,
-    '/api/financial/inbox/mobile-upload': financialPdfWorkerRuntimeAssets,
-    '/api/jobs/inter/reconcile': financialPdfWorkerRuntimeAssets,
-    '/api/webhooks/resend': financialPdfWorkerRuntimeAssets,
+    '/api/financial/inbox/*/analyze': financialPdfRuntimeAssets,
+    '/api/financial/inbox/mobile-upload': financialPdfRuntimeAssets,
+    '/api/jobs/inter/reconcile': financialPdfRuntimeAssets,
+    '/api/webhooks/resend': financialPdfRuntimeAssets,
     '/api/hr/onboarding/*/aso-workflow': [
       './public/coala-email-logo.jpg',
       './public/email/icons/file-text-pink.png',
@@ -119,8 +125,6 @@ const nextConfig = {
     '@google/genai',
     'handlebars',
     'express',
-    // PDF.js resolves its fake worker relative to the native ESM module in Node.
-    'pdfjs-dist',
   ],
   images: {
     remotePatterns: [

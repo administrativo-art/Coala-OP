@@ -18,7 +18,8 @@ function isPlainTextDocument(contentType: string, filename: string) {
 }
 
 async function pdfText(buffer: Buffer) {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  // Node resolves the worker relative to the native PDF.js module.
+  const pdfjs = await import(/* webpackIgnore: true */ "pdfjs-dist/legacy/build/pdf.mjs");
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer), useSystemFonts: true });
   try {
     const document = await loadingTask.promise;
