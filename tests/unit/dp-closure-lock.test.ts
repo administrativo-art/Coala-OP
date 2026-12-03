@@ -21,6 +21,8 @@ const ALLOWED: Record<string, number> = {
   'features/dp/time-adjustments/service.server.ts': 2,
   // Consomem a versão fechada.
   'features/dp/time-adjustments/aej.server.ts': 3,
+  // Lista do contador: só leitura, para saber qual organização completou cada pessoa.
+  'features/dp/time-adjustments/closing-accountant.server.ts': 2,
   'features/dp/time-adjustments/closing-package.server.ts': 10,
   'features/dp/time-adjustments/mirror.server.ts': 5,
   'features/dp/time-adjustments/payroll-finance.server.ts': 2,

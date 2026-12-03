@@ -45,6 +45,7 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
       decision: overtimeSaved.length ? { date: date(5), sourceMinutes: 27, policy: { id: 'p', version: 1 }, parts: overtimeSaved[0].parts, reason: overtimeSaved[0].reason,
         decidedBy: E2E_USER.uid, decidedAt: `${date(8)}T12:00:00.000Z` } : null }],
     review: { fingerprint: 'a'.repeat(64), confirmation: null, confirmEnabled: false, undecided: [], openMinutes: 0, confirmBlockers: [],
+      days: [{ date: date(5), status: 'computed', workedMinutes: 507, plannedMinutes: 480, referenceMinutes: 480, deltaMinutes: 27 }],
       policies: [{ id: 'p', version: 1, name: 'Política E2E', validFrom: `${openMonth}-01`, timeBank: { enabled: true }, dailyLimitMinutes: null, weeklyLimitMinutes: null,
         categories: [{ id: 'he1', name: 'HE1', trigger: 'workday', ratePercent: 50, destination: 'payroll', requiresApproval: true }] }],
       lines: [{ date: date(5), line: overtimeSaved.length ? { nature: 'payroll_overtime', minutes: 27, reason: 'worked_more', categoryId: 'he1', ratePercent: 50, decided: true }
@@ -140,14 +141,14 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
 
   await expect(page.locator('aside').getByText('sem pedido nem alerta que trave').first()).toBeVisible();
   await expect(page.getByText('1 de 2 sem pedido nem alerta que trave')).toBeVisible();
-  // A fila do modal é a mesma do botão.
-  await page.getByRole('button', { name: 'Tratar 1 dia', exact: true }).click();
-  await expect(page.getByRole('dialog').getByText('Dia 1 de 1 a tratar')).toBeVisible();
+  // A fila do modal traz os dias "A tratar": a falta automática sem abono (06) e o alerta que trava (07).
+  await page.getByRole('button', { name: new RegExp(`^Abrir dia 07/${openMonth.slice(5, 7)}`) }).click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('navigation', { name: 'Dias a tratar' }).getByRole('button')).toHaveCount(2);
+  await expect(dialog.getByText('Dia 2 de 2 a tratar')).toBeVisible();
   await expect(dialog.getByText('1 · Evidências do dia')).toBeVisible();
   await expect(dialog.getByText('2 · Decisão do DP')).toBeVisible();
   await expect(dialog.getByText('Trava o fechamento', { exact: true })).toBeVisible();
-  await expect(dialog.getByRole('navigation', { name: 'Dias a tratar' }).getByRole('button')).toHaveCount(1);
   await expect(dialog.getByRole('img', { name: 'Batidas às 09:57, 13:02, 13:18' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Devolver dia ao colaborador' })).toBeVisible();
   // Liberar fica recolhido, exige motivo e justificativa, e envia a impressão e a versão que o servidor devolveu.
@@ -188,16 +189,13 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.screenshot({ path: testInfo.outputPath('falta-abonada.png') });
   await absenceDialog.getByRole('button', { name: 'Fechar' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Falta abonada' })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Marcar mês como conferido' }).click();
-  await expect(page.getByText(/^Mês conferido em /)).toBeVisible();
-  expect(marked).toHaveLength(2);
+  expect(marked).toHaveLength(1);
   expect(marked[0]).toMatchObject({ action: 'markAbono', employeeUid: 'closure-bia-e2e', date: date(6), checked: true, expectedRevision: 0, reason: 'Falha do equipamento comprovada.' });
-  expect(marked[1]).toMatchObject({ action: 'markMonth', competence: openMonth, checked: true, expectedRevision: 1 });
 
   // Hora extra do dia: a escolha é enviada com o tempo e a revisão lidos, sem reler os alertas da equipe.
-  const overtimeList = page.getByRole('region', { name: 'Hora extra por dia' });
-  await expect(overtimeList.getByText('A definir')).toBeVisible();
-  await overtimeList.getByRole('button', { name: /^Ver hora extra de 05/ }).click();
+  // A lista saiu da etapa 1 (a etapa 2 trata a extra); o modal do dia continua definindo o destino.
+  await expect(page.getByRole('region', { name: 'Hora extra por dia' })).toHaveCount(0);
+  await page.getByRole('button', { name: new RegExp(`^05/${openMonth.slice(5, 7)}/`) }).click();
   const card = page.getByRole('dialog').getByRole('region', { name: 'Hora extra do dia' });
   await card.getByRole('button', { name: 'Conferir dia e definir a extra' }).click();
   await expect(card.getByRole('alert')).toContainText('motivo');
@@ -212,26 +210,18 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
     reason: 'Cobertura de colega', parts: [{ destination: 'payroll', categoryId: 'he1', minutes: 27 }] });
   await page.screenshot({ path: testInfo.outputPath('hora-extra-definida.png') });
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
-  await expect(overtimeList.getByText('Definida', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Anterior' }).click();
   await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toBeVisible();
   // Etapa 2 (abre para quem não tem pendência): revisão do mês; a confirmação está desligada e não aparece.
   await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Banco de horas e extras/ }).click();
-  await expect(page.getByRole('region', { name: 'Divisão das horas do mês' }).getByRole('row').filter({ hasText: 'HE1 · 50%' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Lançamentos do mês' }).getByText('Folha · 50%')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Resumo do mês' }).getByRole('row').filter({ hasText: 'HE1 · 50%' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Como chegamos ao saldo' })).toBeVisible();
+  await expect(page.getByRole('group').filter({ hasText: 'Dias com hora extra' }).getByText('Folha · 50%').first()).toBeVisible();
   await expect(page.getByText(/Política de hora extra aplicada · Política E2E/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirmar banco e extras' })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('etapa2-revisao.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Visão da organização' }).click();
-  await expect(page.getByRole('button', { name: 'Conferir e fechar competência' })).toBeVisible();
-  await expect(page.getByText('1 dia com alerta que trava nesta organização')).toBeVisible();
-  await expect(page.getByText('o sistema ainda confere dias devolvidos')).toBeVisible();
-  await expect(page.getByText('Nenhuma pendência', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toHaveCount(0);
-  await page.screenshot({ path: testInfo.outputPath('visao-da-organizacao.png'), fullPage: true });
-
-  await page.getByRole('button', { name: '← Todos os meses' }).click();
+  await page.getByRole('button', { name: 'Todos os meses' }).first().click();
   await openCard(closedMonth);
   await expect(page.getByText('Fechada · versão 1').first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Consultar justificativas do fechamento' })).toBeVisible();
@@ -365,13 +355,14 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   await expect(page.locator('aside').getByText('Trocar organização')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('organizacao-pessoa.png'), fullPage: true });
 
-  await page.getByRole('button', { name: 'Visão da organização' }).click();
-  await expect(page.getByRole('heading', { name: 'Fechar a organização' })).toBeVisible();
   // Fechar: a conferência de alertas termina num botão, sem digitar nada.
   await page.getByRole('button', { name: /^Conferir e fechar Organização sem nome/ }).first().click();
   await page.getByRole('button', { name: /^Fechar .* · Organização sem nome/ }).click();
   await expect(page.getByText('Fechada · versão 1').first()).toBeVisible();
   expect(sent[0]).toMatchObject({ method: 'POST', body: { action: 'closeOrganization', competence: month, organizationKey: 'org:norte-e2e', expectedVersion: 0 } });
+  // A visão da organização (com a reabertura) fica na entrada do mês, fora do registro da pessoa.
+  await page.getByRole('button', { name: 'Todos os meses' }).first().click();
+  await page.getByRole('button', { name: cardName(month) }).click();
   await expect(page.getByText(/aguarda o fechamento dela\./)).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('organizacao-fechada.png'), fullPage: true });
 

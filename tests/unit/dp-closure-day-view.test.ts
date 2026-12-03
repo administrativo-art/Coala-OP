@@ -23,15 +23,10 @@ test('linha do dia não é desenhada em turno da noite nem sem batida e sem hor�
   assert.equal(dayTimeline(day([]))!.marks.length, 0);
 });
 
-test('rótulo da fila segue a situação do registro: o que o servidor não aponta é aviso, liberado não é alerta', () => {
-  const absence = { absence: { id: 'a', status: 'in_review' } };
-  const tag = (kind: string, released: boolean, extra = {}) => queueTag({ kind, released, day: day([], extra) } as never).label;
-  assert.equal(tag('request', false), 'pedido');
-  assert.equal(tag('request', false, absence), 'ausência');
-  assert.equal(tag('alert', false), 'alerta');
-  assert.equal(tag('alert', true), 'liberado');
-  assert.equal(tag('warning', false, { incidents: ['short_break'] }), 'aviso');
-  assert.equal(tag('overnight', false), 'noite');
+test('fila do modal mostra só "ok" ou "a tratar"', () => {
+  assert.deepEqual(queueTag('ok'), { label: 'ok', tone: 'ok' });
+  assert.deepEqual(queueTag('to_treat'), { label: 'a tratar', tone: 'danger' });
+  assert.equal(queueTag(null), null);
 });
 
 test('quadro do intervalo só aparece quando o alerta vem da mesma conta', () => {
