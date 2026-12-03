@@ -747,6 +747,7 @@ export async function resetFinancialE2EFixtures() {
       amountCents: 24990,
       dueDate: currentMonthDate(15),
       reasons: ["mesmo valor", "mesmo vencimento", "mesmo favorecido", "mesma linha telefônica"],
+      manualLinkEligible: true,
       paymentState: "needs_scheduling",
       existingBankPayment: null,
       existingSettlement: null,
@@ -899,6 +900,31 @@ export async function resetFinancialE2EFixtures() {
     updatedInLastRun: 0,
   });
   await financialBatch.commit();
+}
+
+export async function existingBoletoInboxE2EFixture() {
+  assertFirestoreEmulatorSafety({ projectId: PROJECT_ID });
+  const app = getApps().find((entry) => entry.name === "coala-e2e-seed")
+    ?? initializeApp({ projectId: PROJECT_ID }, "coala-e2e-seed");
+  const inbox = getFirestore(app, "coala-financeiro").collection("financialInboxMessages");
+  const base = (await inbox.doc(E2E_FINANCIAL_INBOX_IDS.message).get()).data();
+  if (!base) throw new Error("Fixture da Caixa Financeira indisponível.");
+  return {
+    ...base,
+    id: "e2e-existing-boleto",
+    providerEmailId: "e2e-existing-boleto",
+    providerEventId: "e2e-existing-boleto-event",
+    subject: "Boleto direto com falha E2E",
+    status: "payment_failed",
+    bankState: "failed",
+    paymentRequestId: "e2e-existing-boleto-request",
+    paymentRequestSourceType: "expense_boleto",
+    resolution: {
+      status: "identified", kind: "reminder", targetType: "expense", targetId: "e2e-existing-boleto-expense",
+      installmentNumber: null, financialState: "payment_prepared", mode: "manual",
+      confidence: "high", reasons: ["pdf_sha256"], resolvedAt: new Date().toISOString(), resolvedBy: E2E_USER.uid,
+    },
+  };
 }
 
 export async function seedInvoiceDestinationE2EFixtures() {

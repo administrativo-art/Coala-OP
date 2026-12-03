@@ -10,8 +10,12 @@ import { validatedTrustedInboxSuppliers } from "./triage-policy";
 export const FINANCIAL_INBOX_AUTOMATION_POLICY_VERSION = 1;
 const COLLECTION = "financialInboxSettings";
 
+export function financialInboxSettingsReference(workspaceId: string) {
+  return financialDbAdmin.collection(COLLECTION).doc(workspaceId);
+}
+
 export async function getTrustedInboxSuppliers(workspaceId: string) {
-  const snapshot = await financialDbAdmin.collection(COLLECTION).doc(workspaceId).get();
+  const snapshot = await financialInboxSettingsReference(workspaceId).get();
   if (!snapshot.exists || snapshot.get("trustedSuppliersPolicyVersion") !== 1) return [];
   return validatedTrustedInboxSuppliers(snapshot.get("trustedSuppliers"));
 }
@@ -28,7 +32,7 @@ export function defaultFinancialInboxAutomationSettings(): FinancialInboxAutomat
 export async function getFinancialInboxAutomationSettings(
   workspaceId: string,
 ): Promise<FinancialInboxAutomationSettings> {
-  const snapshot = await financialDbAdmin.collection(COLLECTION).doc(workspaceId).get();
+  const snapshot = await financialInboxSettingsReference(workspaceId).get();
   if (!snapshot.exists) return defaultFinancialInboxAutomationSettings();
   const data = snapshot.data() ?? {};
   return {
@@ -45,7 +49,7 @@ export async function updateFinancialInboxAutomationSettings(params: {
   actorId: string;
   actorEmail?: string | null;
 }) {
-  const reference = financialDbAdmin.collection(COLLECTION).doc(params.workspaceId);
+  const reference = financialInboxSettingsReference(params.workspaceId);
   const eventReference = reference.collection("events").doc();
   const updatedAt = new Date().toISOString();
   return financialDbAdmin.runTransaction(async (transaction) => {

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { linkInboxChargeToExistingExpense, linkSuggestedInboxCharge } from "@/features/financial/inbox/workflow.server";
+import { existingExpenseBoletoConfirmationSchema } from "@/features/financial/inbox/existing-expense-boleto";
+import { recognizeExistingExpenseBoleto } from "@/features/financial/inbox/existing-expense-boleto.server";
 import { getFinancialInboxMessage } from "@/features/financial/inbox/repository.server";
 import { requireUser } from "@/lib/auth-server";
 import { AppError } from "@/lib/observability";
@@ -11,7 +13,7 @@ import { secureRoute } from "@/lib/security/secure-route.server";
 
 export const runtime = "nodejs";
 
-const schema = z.object({
+const standardLinkSchema = z.object({
   expenseId: z.string().trim().min(1).max(180).optional(),
   provisionExpenseId: z.string().trim().min(1).max(180).optional(),
   installmentNumber: z.number().int().positive().nullable().optional(),
@@ -61,6 +63,11 @@ const schema = z.object({
   message: "A identificação sem vínculo não aceita confirmação documental.",
 });
 
+const schema = z.union([
+  z.object({ existingExpenseBoleto: existingExpenseBoletoConfirmationSchema }).strict(),
+  standardLinkSchema,
+]);
+
 type RouteContext = { params: Promise<{ id: string }> };
 type Actor = Awaited<ReturnType<typeof requireUser>>;
 type Input = z.infer<typeof schema>;
@@ -102,7 +109,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, Acto
       throw new AppError({ code: "FINANCIAL_INBOX_IDENTIFICATION_FORBIDDEN", kind: "AUTHORIZATION",
         safeMessage: "Sem permissão para identificar cobranças recebidas." });
     }
-    if (!actor.isDefaultAdmin && parsed.data.resolutionOnly !== true
+    if (!actor.isDefaultAdmin && !("existingExpenseBoleto" in parsed.data) && parsed.data.resolutionOnly !== true
       && (!actor.permissions.financial?.expenses?.create || !actor.permissions.financial?.expenses?.edit)) {
       throw new AppError({ code: "FINANCIAL_INBOX_LINK_FORBIDDEN", kind: "AUTHORIZATION",
         safeMessage: "Sem permissão para criar ou alterar a despesa vinculada." });
@@ -124,6 +131,14 @@ export const POST = secureRoute({ contract, enforcer,
 }, async ({ security }) => {
   const { actor, input } = security;
   const id = security.resource.id;
+  if ("existingExpenseBoleto" in input) {
+    const result = await recognizeExistingExpenseBoleto({
+      messageId: id, workspaceId: actor.workspace_id, actorId: actor.decoded.uid,
+      confirmation: input.existingExpenseBoleto,
+    });
+    const status = result.outcome === "matched" || result.outcome === "already_applied" ? 200 : 409;
+    return NextResponse.json(result, { status, headers: { "Cache-Control": "private, no-store" } });
+  }
   const paymentActor = {
     uid: actor.decoded.uid,
     email: actor.decoded.email,

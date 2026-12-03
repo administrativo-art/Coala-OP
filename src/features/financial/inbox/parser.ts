@@ -8,10 +8,12 @@ import type {
   FinancialInboxFiscalRevenueItem,
   FinancialInboxServiceType,
 } from "./types";
+import { trustedFinancialDocumentProvider } from "./trusted-document-providers";
 
 const MAX_LINKS = 20;
 const MAX_TEXT_LENGTH = 80_000;
-const BILLING_SUBJECT_TERMS = /(?:boleto|fatura|cobran[cç]a|conta\s+(?:digital|mensal)|vencimento|nota\s+fiscal|guia|recibo|demonstrativo)/i;
+const PAYMENT_OFFER_SUBJECT_TERMS = /(?:\b(?:purple|black|cyber)\s+friday\b|\boferta\b.*\bboleto\b|\bpague\s+(?:no|com)\s+boleto\s+e\s+economize\b|\bpague\s+(?:(?:os\s+)?seus\s+)?boletos\s+(?:(?:com|pela?|na)\s+(?:a\s+)?(?:sua\s+)?(?:conta|stone)|sem\s+(?:comprometer|mexer|impactar))\b)/i;
+const BILLING_DOCUMENT_SUBJECT_TERMS = /(?:fatura|cobran[cç]a|sua\s+conta|vencimento|nota\s+fiscal|guia|recibo|demonstrativo)/i;
 const MARKETING_SUBJECT_TERMS = /(?:\b(?:oferta|promo[cç][aã]o|ganhe|benef[ií]cios?|assine|contrate|carrinho|produtividade)\b|por\s+apenas|faltou\s+pouco|volte\s+aqui|ainda\s+d[aá]\s+tempo|tenha\s+a\s+melhor|gerencie\s+os\s+dados|microsoft\s*365.*(?:nuvem|arquivos|clique)|plano\s+standard)/i;
 
 function decodeBasicEntities(value: string) {
@@ -146,6 +148,15 @@ function validatedBankSlipBarcode(digits: string) {
   const barcode = digits.slice(0, 4) + digits[32] + digits.slice(33) + digits.slice(4, 9)
     + digits.slice(10, 20) + digits.slice(21, 31);
   return bankSlipOverallDigitIsValid(barcode) ? barcode : null;
+}
+
+export function normalizedBankSlipLine(value: string) {
+  const digits = value.replace(/\D/g, "");
+  const barcode = validatedBankSlipBarcode(digits);
+  if (!barcode) return null;
+  if (digits.length === 47) return digits;
+  const fields = [barcode.slice(0, 4) + barcode.slice(19, 24), barcode.slice(24, 34), barcode.slice(34)];
+  return fields.map((field) => `${field}${bankSlipMod10(field)}`).join("") + barcode[4] + barcode.slice(5, 19);
 }
 
 export function bankSlipAmountCents(value: string | null) {
@@ -481,16 +492,16 @@ function supplierName(senderDomain: string | null, value: string) {
 
 function isLikelyMarketingEmail(input: {
   subject: string;
-  combined: string;
   documentText: string;
   hints: FinancialInboxDocumentHints[];
   barcode: string | null;
+  links: string[];
 }) {
-  if (BILLING_SUBJECT_TERMS.test(input.subject)) return false;
+  const paymentOffer = PAYMENT_OFFER_SUBJECT_TERMS.test(input.subject);
+  if (BILLING_DOCUMENT_SUBJECT_TERMS.test(input.subject)) return false;
   const hasBillingEvidence = Boolean(
     input.barcode
-    || extractDueDate(input.combined)
-    || extractCompetence(input.combined)
+    || input.links.some((link) => trustedFinancialDocumentProvider(link))
     || input.hints.some((hint) => (
       hint.barcode
       || hint.dueDate
@@ -499,7 +510,7 @@ function isLikelyMarketingEmail(input: {
     ))
     || /(?:total\s+a\s+pagar|valor\s+da\s+fatura|linha\s+digit[aá]vel|data\s+de\s+vencimento)/i.test(input.documentText)
   );
-  return !hasBillingEvidence && MARKETING_SUBJECT_TERMS.test(input.subject);
+  return !hasBillingEvidence && (paymentOffer || MARKETING_SUBJECT_TERMS.test(input.subject));
 }
 
 function agreedDocumentHint<T extends string | number>(
@@ -554,12 +565,13 @@ export function classifyFinancialEmail(input: {
       }
     : extractedBillingIdentity;
   const installment = extractFinancialInstallmentReference(combined);
+  const links = extractExternalLinks(input.text ?? "", input.html ?? "");
   const marketingLikely = isLikelyMarketingEmail({
     subject: input.subject,
-    combined,
-    documentText,
+    documentText: documentEvidence,
     hints,
     barcode,
+    links,
   });
   return {
     textContent,
@@ -572,9 +584,9 @@ export function classifyFinancialEmail(input: {
       supplierName: fiscalIdentity?.collectorName
         || documentSupplier
         || (fiscalIdentity ? null : supplierName(input.senderDomain ?? null, combined)),
-      competence: documentCompetence || extractCompetence(combined),
-      dueDate: documentDueDate || extractDueDate(combined),
-      amountCents: barcodeAmountCents ?? documentAmountCents ?? extractAmount(combined),
+      competence: marketingLikely ? null : documentCompetence || extractCompetence(combined),
+      dueDate: marketingLikely ? null : documentDueDate || extractDueDate(combined),
+      amountCents: marketingLikely ? null : barcodeAmountCents ?? documentAmountCents ?? extractAmount(combined),
       barcode,
       barcodeMasked: maskPaymentBarcode(barcode),
       documentReferences: [...new Set([
@@ -584,7 +596,7 @@ export function classifyFinancialEmail(input: {
       ].filter((reference) => reference.length >= 3))].slice(0, 20),
       installmentNumber: installment.installmentNumber,
       installmentTotal: installment.installmentTotal,
-      links: extractExternalLinks(input.text ?? "", input.html ?? ""),
+      links,
       billingIdentity,
       fiscalIdentity,
     },
