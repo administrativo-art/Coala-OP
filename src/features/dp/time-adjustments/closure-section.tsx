@@ -381,7 +381,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const blocked = orgMode ? Boolean(data?.truncated || !current || organizationBlocked(current, overview?.inconsistent.length ?? 0))
     : Boolean(data && (data.pending.adjustments || data.pending.absences || data.pending.shiftSwaps || data.truncated));
   const monthPending = orgMode ? current?.pending : data?.pending;
-  const closeButtonLabel = orgMode ? `Conferir e fechar ${activeOrg ?? "a organização"}` : "Conferir e fechar competência";
+  const closeButtonLabel = orgMode ? `Fechar o mês · ${activeOrg ?? "a organização"}` : "Fechar o mês (todas as organizações)";
   return (
     <div className="flex flex-col gap-[14px] lg:flex-row lg:items-start">
     <ClosureSidebar mode={detailOpen ? "people" : "organizations"} title={detailOpen ? activeOrg ?? "Fechamento" : "Fechamento · DP"} subtitle={detailOpen ? competenceLabel(competence) : "Organizações"}
@@ -394,8 +394,6 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
       {detailOpen ? <div className="flex flex-wrap items-center gap-3">
         <Button variant="ds-secondary" size="sm" onClick={() => { setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Todos os meses</Button>
         <h2 className="text-lg font-black text-ds-ink">{competenceLabel(competence)}</h2>
-        {selected && data && !closed && data.can.close && confirming !== "close" ? <Button variant="primary-page" disabled={blocked}
-          onClick={() => { setActionError(null); setConfirming("close"); }}>{orgMode ? closeButtonLabel : "Conferir e fechar (todas as organizações)"}</Button> : null}
         {data ? <StatusPill variant={closed ? "ok" : "neutral"}>{closed ? `Fechada · versão ${closedVersion}` : data.closure?.reopenings?.length ? "Reaberta" : "Aberta"}</StatusPill> : null}
       </div> : null}
       {detailOpen && notice ? <p role="status" className="rounded-ds-btn bg-ds-caution-bg px-3 py-2 text-sm font-semibold text-ds-caution">{notice}</p> : null}
@@ -437,7 +435,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
         competence={competence} expectedVersion={data.closure?.version ?? 0} closed={orgMode ? false : Boolean(closed)} nameOf={(uid) => names.get(uid) ?? uid}
         inScope={orgMode ? (alert) => Boolean(memberOf(alert.employeeUid)?.days.includes(alert.date)) : undefined}
         closeLabel={orgMode ? `Fechar ${competenceLabel(competence)} · ${activeOrg}` : undefined}
-        busy={busy} onClose={() => act("close")} onCancel={() => { setConfirming(null); if (releasedInPanel.current) { releasedInPanel.current = false; setAlertsRevision((revision) => revision + 1); } }}
+        busy={busy} closeError={actionError} onClose={() => act("close")} onCancel={() => { setConfirming(null); if (releasedInPanel.current) { releasedInPanel.current = false; setAlertsRevision((revision) => revision + 1); } }}
         onReleased={() => { releasedInPanel.current = true; }} /> : null}
       {detailOpen && error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}
       {detailOpen && !data && !error ? <p className="text-sm text-ds-ink-muted">Carregando fechamento…</p> : null}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import { Button } from "@/components/ui/button";
 import { errorMessageOf } from "@/components/patterns/panel-form";
@@ -9,7 +9,9 @@ import { alertLabels, type ReviewableAlert } from "./closure-alerts";
 
 type Review = { expectedVersion: number; alerts: ReviewableAlert[]; pendingOutsideScope: number };
 
-export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, closed, nameOf, busy, onClose, onCancel, onReleased, inScope, closeLabel }: {
+export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, closed, nameOf, busy, onClose, onCancel, onReleased, inScope, closeLabel, closeError }: {
+  /** Recusa do servidor ao fechar: aparece aqui, onde o clique foi dado. */
+  closeError?: string | null;
   /** Fechamento por organização: só os dias dela aparecem e travam; o servidor confere de novo ao fechar. */
   inScope?: (alert: { employeeUid: string; date: string }) => boolean; closeLabel?: string;
   firebaseUser: User | null; competence: string; expectedVersion: number; closed: boolean;
@@ -17,6 +19,9 @@ export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, 
 }) {
   const [result, setResult] = useState<Review | null>(null);
   const [error, setError] = useState("");
+  // O botão que abre fica no fim da etapa 3 e este quadro no alto: sem rolar até ele, o clique parece não fazer nada.
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => { panel.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, []);
   const [refresh, setRefresh] = useState(0);
   const [saving, setSaving] = useState(false);
   const [reasons, setReasons] = useState<Record<string, string>>({});
@@ -49,8 +54,8 @@ export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, 
   // Por organização, o que está fora do alcance de quem consulta é de outra organização: quem decide é o servidor.
   const outside = inScope ? 0 : result?.pendingOutsideScope ?? 0;
   const pending = result ? outside + alerts.filter((item) => !item.decision).length : 0;
-  return <section className="space-y-3 rounded-ds-card border border-ds-border p-4" aria-label="Conferência de alertas">
-    <h3 className="font-bold">{closed ? "Justificativas aplicadas no fechamento" : "Alertas que impedem o fechamento"}</h3>
+  return <section ref={panel} className="scroll-mt-24 space-y-3 rounded-ds-card border border-ds-border p-4" aria-label="Conferência de alertas">
+    <h3 className="font-bold">{closed ? "Justificativas aplicadas no fechamento" : result && !pending ? "Último passo antes de fechar: nenhum alerta pendente" : "Alertas que impedem o fechamento"}</h3>
     {error ? <p role="alert">{error}</p> : null}
     {!result && !error ? <p role="status">Conferindo a competência…</p> : null}
     {result && !alerts.length && !outside ? <p>{closed ? "Nenhuma justificativa no seu escopo." : "Nenhum alerta grave pendente."}</p> : null}
@@ -65,8 +70,10 @@ export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, 
           : <p>Aguardando justificativa de um revisor autorizado.</p>}
     </div>)}
     {outside ? <p>Há {outside} dia(s) aguardando revisão em outras unidades.</p> : null}
+    {closeError ? <p role="alert" className="text-sm font-semibold text-ds-danger">{closeError}</p> : null}
     <div className="flex flex-wrap gap-2">
-      {!closed && result ? <Button disabled={busy || saving || pending > 0} onClick={() => void onClose()}>{closeLabel ?? "Fechar competência de todas as organizações"}</Button> : null}
+      {!closed && result && !pending ? <p className="w-full text-xs text-ds-ink-muted">Ao fechar, o sistema ainda confere pedidos, dias devolvidos e destino da hora extra.</p> : null}
+      {!closed && result ? <Button disabled={busy || saving || pending > 0} loading={busy} loadingLabel="Fechando…" onClick={() => void onClose()}>{closeLabel ?? "Fechar competência de todas as organizações"}</Button> : null}
       {error || result ? <Button variant="ds-secondary" disabled={busy || saving} onClick={reload}>Atualizar conferência</Button> : null}
       <Button variant="ds-secondary" disabled={busy || saving} onClick={onCancel}>Voltar</Button>
     </div>

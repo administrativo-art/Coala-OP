@@ -173,10 +173,12 @@ export async function actOnDayCorrection(actor: ServerUserContext, input: DayCor
 /** `inScope` restringe às pessoas e dias de um fechamento por organização; sem ele, vale o mês inteiro. */
 export async function assertNoPendingDayCorrections(db: Firestore, tx: Transaction, workspaceId: string, competence: string,
   inScope?: (uid: string, date: string) => boolean) {
-  const limit = inScope ? 1000 : 1;
+  const limit = inScope ? 1000 : 20;
   const docs = await tx.get(corrections(db).where('workspaceId', '==', workspaceId).where('competence', '==', competence)
     .where('status', 'in', ['requested', 'responded']).limit(limit + 1));
-  const pending = inScope ? docs.size > limit || docs.docs.some((doc) => inScope(String(doc.get('employeeUid')), String(doc.get('workDate'))))
-    : !docs.empty;
-  if (pending) throw fail('Há dias devolvidos ao colaborador ainda sem conclusão do RH.');
+  const open = inScope ? docs.docs.filter((doc) => inScope(String(doc.get('employeeUid')), String(doc.get('workDate')))) : docs.docs;
+  if (!open.length && !(inScope && docs.size > limit)) return;
+  const dates = [...new Set(open.map((doc) => String(doc.get('workDate'))))].sort().map((date) => `${date.slice(8, 10)}/${date.slice(5, 7)}`);
+  const which = dates.length ? ` Dias: ${dates.slice(0, 5).join(', ')}${dates.length > 5 ? ' e outros' : ''}.` : '';
+  throw fail(`Há dias devolvidos ao colaborador ainda sem conclusão do RH.${which} Conclua na etapa 1.`);
 }
