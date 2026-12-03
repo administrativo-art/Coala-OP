@@ -63,6 +63,10 @@ import {
   sourceAndFingerprintDuplicateCheck,
 } from "./inbox-deduplication";
 import { barcodeBankPreflight } from "./barcode-bank-preflight";
+import {
+  enqueueExpenseBoletoInboxProjection,
+  projectExpenseBoletoInboxAfterCommit,
+} from "@/features/financial/inbox/expense-boleto-projection.server";
 import { planFinancialInboxPaymentProjection } from "@/features/financial/inbox/payment-projection";
 import type { FinancialInboxMessage } from "@/features/financial/inbox/types";
 
@@ -729,7 +733,7 @@ export async function createCorrectedInboxBarcodePaymentRequest(id: string, acto
     updatedAt: now,
   };
 
-  return financialDbAdmin.runTransaction(async (transaction) => {
+  const result = await financialDbAdmin.runTransaction(async (transaction) => {
     const [currentSnapshot, currentMessage, currentExpense, existingReplacement] = await Promise.all([
       transaction.get(paymentRequestRef(initial.id)),
       transaction.get(messageRef),
@@ -776,8 +780,11 @@ export async function createCorrectedInboxBarcodePaymentRequest(id: string, acto
       actorEmail: actor.email ?? null, paymentRequestId: replacement.id,
       supersedesPaymentRequestId: initial.id,
     });
+    enqueueExpenseBoletoInboxProjection(transaction, current, now);
     return replacement;
   });
+  await projectExpenseBoletoInboxAfterCommit(initial);
+  return result;
 }
 
 function inactiveInterBarcodeStatus(status: unknown) {
@@ -946,7 +953,7 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
   }
 
   const confirmedAt = new Date().toISOString();
-  return financialDbAdmin.runTransaction(async (transaction) => {
+  const replacement = await financialDbAdmin.runTransaction(async (transaction) => {
     const [snapshot, expense, expectedDebit] = await Promise.all([
       transaction.get(requestRef),
       transaction.get(expenseRef),
@@ -1101,8 +1108,11 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
       paymentRequestId: replacement.id,
       scheduledFor: replacementScheduledFor,
     });
+    enqueueExpenseBoletoInboxProjection(transaction, current, confirmedAt);
     return replacement;
   });
+  await projectExpenseBoletoInboxAfterCommit(initial);
+  return replacement;
 }
 
 type SupplierPixActorScope = { user: FirebaseFirestore.DocumentData; isDefaultAdmin: boolean };
@@ -1231,7 +1241,7 @@ export async function reviseAndAuthorizeOverdueBarcodePaymentRequest(
   const messageRef = financialDbAdmin.collection("financialInboxMessages").doc(initial.sourceId);
   if (!initial.expenseId) throw new Error("A solicitação não possui despesa vinculada.");
   const expenseRef = financialDbAdmin.collection("expenses").doc(initial.expenseId);
-  return financialDbAdmin.runTransaction(async (transaction) => {
+  const result = await financialDbAdmin.runTransaction(async (transaction) => {
     const [requestSnapshot, messageSnapshot, expenseSnapshot] = await Promise.all([
       transaction.get(ref),
       transaction.get(messageRef),
@@ -1272,8 +1282,11 @@ export async function reviseAndAuthorizeOverdueBarcodePaymentRequest(
       scheduledFor: input.scheduledFor,
       previousSubmissionAttemptCount: paymentSubmissionAttemptCount(current),
     });
+    enqueueExpenseBoletoInboxProjection(transaction, current, now);
     return { ...current, ...patch } as BankPaymentRequest;
   });
+  await projectExpenseBoletoInboxAfterCommit(result);
+  return result;
 }
 
 /**
@@ -1306,7 +1319,7 @@ async function commitBankSubmissionResult(params: {
   const expectedStatus = requestPatch.status === "awaiting_statement" ? "awaiting_statement" : "active";
   const requestEventId = randomUUID();
   const messageEventId = randomUUID();
-  return financialDbAdmin.runTransaction(async (transaction) => {
+  const request = await financialDbAdmin.runTransaction(async (transaction) => {
     const [currentSnapshot, currentMessageSnapshot] = await Promise.all([
       transaction.get(requestRef),
       pending.sourceType === "financial_inbox" ? transaction.get(messageRef) : Promise.resolve(null),
@@ -1370,8 +1383,12 @@ async function commitBankSubmissionResult(params: {
       interRequestId,
       ...params.requestEvent.details,
     });
-    return { ...pending, ...requestPatch } as BankPaymentRequest;
+    const request = { ...pending, ...requestPatch } as BankPaymentRequest;
+    enqueueExpenseBoletoInboxProjection(transaction, request, submittedAt);
+    return request;
   });
+  await projectExpenseBoletoInboxAfterCommit(request);
+  return request;
 }
 
 // Optional callback runs only in process after reservation; it cannot bypass server checks.
@@ -1671,6 +1688,7 @@ export async function submitPaymentRequest(
       updatedAt: submissionStartedAt,
     };
     transaction.set(requestRef, patch, { merge: true });
+    enqueueExpenseBoletoInboxProjection(transaction, current, submissionStartedAt);
     transaction.set(requestRef.collection("events").doc(submissionEventId), {
       type: retryingDefinitiveRejection ? "INTER_SUBMISSION_RETRY_STARTED" : "INTER_SUBMISSION_STARTED",
       at: submissionStartedAt,
@@ -1689,6 +1707,7 @@ export async function submitPaymentRequest(
     };
   });
   const { pending, prior } = reserved;
+  await projectExpenseBoletoInboxAfterCommit(pending);
   let bankCallStarted = false;
   try {
     if (pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") await onReserved?.();
@@ -2028,6 +2047,7 @@ export async function submitPaymentRequest(
       const messageSnapshot = messageRef ? await transaction.get(messageRef) : null;
       const failedRequest = { ...current, status: "failed" as const, lastError, updatedAt: failedAt };
       transaction.set(requestRef, { status: "failed", lastError, updatedAt: failedAt }, { merge: true });
+      enqueueExpenseBoletoInboxProjection(transaction, failedRequest, failedAt);
       transaction.set(requestRef.collection("events").doc(), {
         type: "INTER_SUBMISSION_FAILED",
         at: failedAt,
@@ -2052,6 +2072,7 @@ export async function submitPaymentRequest(
         });
       }
     });
+    await projectExpenseBoletoInboxAfterCommit(pending);
     throw new Error(lastError.safeMessage);
   }
 }
@@ -2427,7 +2448,7 @@ export async function markStalePaymentSubmissionForReview(
   staleBefore: Date,
 ) {
   const eventId = randomUUID();
-  return financialDbAdmin.runTransaction(async (transaction) => {
+  const result = await financialDbAdmin.runTransaction(async (transaction) => {
     const ref = paymentRequestRef(id);
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists || snapshot.get("status") !== "submitting") return null;
@@ -2449,6 +2470,7 @@ export async function markStalePaymentSubmissionForReview(
       lastError,
       updatedAt: occurredAt,
     }, { merge: true });
+    enqueueExpenseBoletoInboxProjection(transaction, current, occurredAt);
     transaction.set(ref.collection("events").doc(eventId), {
       type: "INTER_SUBMISSION_RESULT_UNKNOWN",
       at: occurredAt,
@@ -2470,8 +2492,11 @@ export async function markStalePaymentSubmissionForReview(
         reasonCode: lastError.code,
       });
     }
-    return { id, status: "failed" as const };
+    return current;
   });
+  if (!result) return null;
+  await projectExpenseBoletoInboxAfterCommit(result);
+  return { id, status: "failed" as const };
 }
 
 async function persistBarcodeBankObservation(params: {
@@ -2488,7 +2513,7 @@ async function persistBarcodeBankObservation(params: {
   observedAt: string;
 }) {
   const eventId = randomUUID();
-  return financialDbAdmin.runTransaction(async (transaction) => {
+  const result = await financialDbAdmin.runTransaction(async (transaction) => {
     const requestRef = paymentRequestRef(params.id);
     const snapshot = await transaction.get(requestRef);
     if (!snapshot.exists) throw new Error("Solicitação de pagamento não encontrada.");
@@ -2524,6 +2549,8 @@ async function persistBarcodeBankObservation(params: {
     );
     if (!observation.changed && !amountChanged) return current;
     const settlementKnown = params.bankSettlementAmountCents != null || current.bankSettlementAmount != null;
+    const preserveStatementReview = current.statementReconciliationStatus === "divergent"
+      && current.lastError?.code === "STATEMENT_BOLETO_DIVERGENCE";
     const patch = {
       status: params.nextStatus,
       updatedAt: params.observedAt,
@@ -2538,17 +2565,18 @@ async function persistBarcodeBankObservation(params: {
       ...(params.bankSettlementAmountCents != null
         ? { bankLateChargeAmount: (params.bankLateChargeAmountCents ?? 0) / 100 }
         : {}),
-      ...(params.nextStatus === "awaiting_statement" ? { statementReconciliationStatus: "expected" as const } : {}),
+      ...(params.nextStatus === "awaiting_statement" && !preserveStatementReview ? { statementReconciliationStatus: "expected" as const } : {}),
       ...(params.nextStatus === "awaiting_statement" && !settlementKnown
         ? { nextBankStatusCheckAt: new Date(new Date(params.observedAt).getTime() + 5 * 60_000).toISOString() }
         : {}),
     };
     transaction.set(requestRef, patch, { merge: true });
     if (observation.statusChanged || observation.bankStatusChanged || amountChanged) {
+      enqueueExpenseBoletoInboxProjection(transaction, current, params.observedAt);
       transaction.set(financialDbAdmin.collection("expectedBankDebits").doc(`request_${params.id}`), {
         workspaceId: current.workspaceId ?? WORKSPACE_ID,
-        status: params.nextStatus === "awaiting_statement"
-          ? "awaiting_statement"
+        status: preserveStatementReview ? "review"
+          : params.nextStatus === "awaiting_statement" ? "awaiting_statement"
           : ["rejected", "approval_expired"].includes(params.nextStatus)
             ? "cancelled"
             : "active",
@@ -2625,6 +2653,8 @@ async function persistBarcodeBankObservation(params: {
     }
     return { ...current, ...patch } as BankPaymentRequest;
   });
+  await projectExpenseBoletoInboxAfterCommit(result);
+  return result;
 }
 
 async function preflightUnidentifiedInboxBarcodeRequest(
@@ -2804,7 +2834,7 @@ async function blockBankReconciliationDivergence(params: {
 }) {
   const eventId = randomUUID();
   const observedAt = new Date().toISOString();
-  await financialDbAdmin.runTransaction(async (transaction) => {
+  const request = await financialDbAdmin.runTransaction(async (transaction) => {
     const requestRef = paymentRequestRef(params.id);
     const snapshot = await transaction.get(requestRef);
     if (!snapshot.exists || snapshot.get("status") === "paid") return;
@@ -2842,6 +2872,7 @@ async function blockBankReconciliationDivergence(params: {
         updatedAt: observedAt,
       }, { merge: true });
     }
+    enqueueExpenseBoletoInboxProjection(transaction, current, observedAt);
     transaction.set(requestRef.collection("events").doc(eventId), {
       type: "BANK_RECONCILIATION_DIVERGENCE",
       at: observedAt,
@@ -2850,7 +2881,9 @@ async function blockBankReconciliationDivergence(params: {
       field: params.field,
       bankStatus: params.rawBankStatus ?? null,
     });
+    return current;
   });
+  if (request) await projectExpenseBoletoInboxAfterCommit(request);
 }
 
 export async function refreshPaymentRequest(id: string, actor: PaymentActor | "system") {

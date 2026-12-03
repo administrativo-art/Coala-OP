@@ -25,6 +25,7 @@ async function pdfText(buffer: Buffer) {
     const pageCount = Math.min(document.numPages, MAX_PDF_PAGES);
     const pages: string[] = [];
     let extractedLength = 0;
+    let pagesRead = 0;
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
@@ -41,10 +42,15 @@ async function pdfText(buffer: Buffer) {
       if (current) lines.push(current);
       const pageText = lines.join("\n");
       pages.push(pageText);
-      extractedLength += pageText.length;
+      pagesRead += 1;
+      extractedLength += pageText.length + (pagesRead > 1 ? 2 : 0);
       if (extractedLength >= MAX_EXTRACTED_TEXT) break;
     }
-    return { text: pages.join("\n\n").slice(0, MAX_EXTRACTED_TEXT).trim(), pageCount: document.numPages };
+    return {
+      text: pages.join("\n\n").slice(0, MAX_EXTRACTED_TEXT).trim(),
+      pageCount: document.numPages,
+      complete: pagesRead === document.numPages && extractedLength <= MAX_EXTRACTED_TEXT,
+    };
   } finally {
     await loadingTask.destroy().catch(() => undefined);
   }
@@ -74,15 +80,16 @@ export async function extractDeterministicFinancialDocumentText(params: {
     return { ...extracted, method: "pdf_text" as const, supported: true };
   }
   if (isXmlDocument(params.contentType, params.filename)) {
-    return { text: xmlText(params.buffer), pageCount: null, method: "xml_text" as const, supported: true };
+    return { text: xmlText(params.buffer), pageCount: null, complete: false, method: "xml_text" as const, supported: true };
   }
   if (isPlainTextDocument(params.contentType, params.filename)) {
     return {
       text: params.buffer.toString("utf8").slice(0, MAX_EXTRACTED_TEXT).trim(),
       pageCount: null,
+      complete: false,
       method: "plain_text" as const,
       supported: true,
     };
   }
-  return { text: "", pageCount: null, method: null, supported: isImageDocument(params.contentType, params.filename) };
+  return { text: "", pageCount: null, complete: false, method: null, supported: isImageDocument(params.contentType, params.filename) };
 }
