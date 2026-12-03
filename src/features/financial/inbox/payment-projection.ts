@@ -23,9 +23,18 @@ export type FinancialInboxPaymentProjection = {
 export function projectFinancialInboxPaymentRequest(
   request: Pick<
     BankPaymentRequest,
-    "status" | "interRequestId" | "statementReconciliationStatus"
+    "status" | "interRequestId" | "statementReconciliationStatus" | "statementTransactionId"
   >,
 ): FinancialInboxPaymentProjection {
+  if (request.statementReconciliationStatus === "divergent") {
+    return {
+      status: "divergent",
+      bankState: "divergent",
+      financialState: request.interRequestId ? "scheduled" : "payment_prepared",
+      handoffConfirmed: false,
+      requiresAction: true,
+    };
+  }
   if (["failed", "rejected", "approval_expired", "cancelled"].includes(request.status)) {
     return {
       status: "payment_failed",
@@ -59,7 +68,7 @@ export function projectFinancialInboxPaymentRequest(
       status: reconciled ? "reconciled" : "awaiting_statement",
       bankState: reconciled ? "reconciled" : "awaiting_statement",
       financialState: reconciled ? "reconciled" : "scheduled",
-      handoffConfirmed: Boolean(request.interRequestId),
+      handoffConfirmed: Boolean(request.interRequestId || (reconciled && request.statementTransactionId)),
       requiresAction: false,
     };
   }
@@ -135,14 +144,37 @@ export function planFinancialInboxPaymentProjection(params: {
     | "status"
     | "interRequestId"
     | "statementReconciliationStatus"
+    | "statementTransactionId"
+    | "bankStatus"
     | "sourceType"
     | "sourceId"
     | "expenseId"
     | "workspaceId"
   >;
   observedAt: string;
+  reciprocalStatementMatch?: boolean;
+  provenReminderHandoff?: boolean;
 }): FinancialInboxPaymentProjectionPlan {
-  const projection = projectFinancialInboxPaymentRequest(params.request);
+  const request = params.request;
+  const directBoleto = request.sourceType === "expense_boleto";
+  const bankStatus = request.bankStatus?.replace(/[^a-z0-9]/gi, "").toUpperCase();
+  const projectedRequest = { ...request };
+  const proofRequired = directBoleto || params.provenReminderHandoff !== undefined;
+  if (proofRequired && request.status !== "paid") {
+    if (bankStatus === "CANCELADO") projectedRequest.status = "cancelled";
+    else if (bankStatus && ["REJEITADO", "RECUSADO", "EXPIRADO", "PRAZOEXPIRADO"].includes(bankStatus)) {
+      projectedRequest.status = "rejected";
+    } else if (request.status === "scheduled" && !request.interRequestId?.trim()) {
+      projectedRequest.status = "submitting";
+    }
+  }
+  const unverifiedSettlement = request.status === "paid" && params.reciprocalStatementMatch !== true;
+  if (unverifiedSettlement && request.statementReconciliationStatus !== "divergent") {
+    projectedRequest.statementReconciliationStatus = "expected";
+    projectedRequest.interRequestId = undefined;
+  }
+  const projection = projectFinancialInboxPaymentRequest(projectedRequest);
+  if (params.provenReminderHandoff === false) projection.handoffConfirmed = false;
   const resolution = resolutionForDisplay(params.message);
   const basePatch: Record<string, unknown> = {
     bankState: projection.bankState,
@@ -153,16 +185,21 @@ export function planFinancialInboxPaymentProjection(params: {
   const nextThread = threadWithStatus(params.message, projection.status);
   if (nextThread) basePatch.thread = nextThread;
 
-  if (projection.requiresAction && matchesMessageExpense(params.message, params.request)) {
+  const reopeningHandoff = (proofRequired || unverifiedSettlement)
+    && params.message.status === "archived"
+    && (params.message.paymentRequestSourceType === request.sourceType
+      || params.message.archivedBy === "system:financial-inbox-handoff")
+    && !projection.handoffConfirmed;
+  if ((projection.requiresAction || reopeningHandoff) && matchesMessageExpense(params.message, params.request)) {
     return {
-      transition: "action_required",
+      transition: projection.requiresAction ? "action_required" : "update",
       patch: {
         ...basePatch,
-        status: "payment_failed",
+        status: projection.status,
         resolution: {
           ...resolution,
           status: "identified",
-          financialState: "payment_prepared",
+          financialState: projection.financialState,
         },
         archivedAt: null,
         archivedBy: null,

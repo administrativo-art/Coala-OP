@@ -35,6 +35,10 @@ import {
   resolutionForDisplay,
   restoredFinancialInboxResolution,
 } from "./resolution-contract";
+import type { BankPaymentRequest } from "../payment-requests/types";
+import { currentExpenseBoletoTarget } from "./existing-expense-boleto";
+import { financialInboxExpensePaymentTarget, hasReciprocalInboxStatementEvidence } from "./payment-evidence.server";
+import { readInboxReminderPayment } from "./settled-reminder.server";
 import { financialInboxArchiveEligibility } from "./archive-policy";
 import { financialInboxManualArchivePlan, FINANCIAL_INBOX_RETENTION_POLICY_VERSION } from "./retention-policy";
 import { classificationWithPaymentSnapshot } from "./payment-snapshot";
@@ -552,9 +556,11 @@ export async function archiveSelectedFinancialInboxMessages(params: {
     const paymentIdByMessage = new Map(messages.map((message) => {
       const expenseId = message.linkedExpenseId || (message.resolution?.targetType === "expense"
         ? message.resolution.targetId : null);
-      const expense = expenseId ? expenses.get(expenseId) : null;
+      const expense = expenseId ? expenses.get(expenseId)?.data() : null;
+      const installmentNumber = message.linkedExpenseInstallmentNumber ?? message.resolution?.installmentNumber ?? null;
+      const inboxTarget = expense ? financialInboxExpensePaymentTarget(expense, installmentNumber) : null;
       const paymentId = message.paymentRequestId
-        || (expense?.exists ? String(expense.get("paymentRequestId") ?? "").trim() : "")
+        || String((inboxTarget ? inboxTarget.requestId : expense?.paymentRequestId) ?? "").trim()
         || null;
       return [message.id, paymentId] as const;
     }));
@@ -563,7 +569,7 @@ export async function archiveSelectedFinancialInboxMessages(params: {
       ? await transaction.getAll(...paymentIds.map((id) => financialDbAdmin.collection("bankPaymentRequests").doc(id)))
       : [];
     const payments = new Map(paymentSnapshots.map((snapshot) => [snapshot.id, snapshot]));
-    const decisions = messages.map((message) => {
+    const decisions = await Promise.all(messages.map(async (message) => {
       const paymentId = paymentIdByMessage.get(message.id) ?? null;
       const payment = paymentId ? payments.get(paymentId) : null;
       const obligation = message.obligationId ? obligations.get(message.obligationId) : null;
@@ -571,15 +577,47 @@ export async function archiveSelectedFinancialInboxMessages(params: {
         ? message.resolution.targetId : null);
       const expense = expenseId ? expenses.get(expenseId) : null;
       const settlementSummary = expense?.get("settlementSummary") as Record<string, unknown> | undefined;
+      const expenseData = expense?.data();
+      const direct = payment?.get("sourceType") === "expense_boleto";
+      const installmentNumber = message.linkedExpenseInstallmentNumber ?? message.resolution?.installmentNumber ?? null;
+      const target = direct && expenseData ? currentExpenseBoletoTarget(expenseData, installmentNumber) : null;
+      const directStatementMatch = Boolean(payment?.exists && expenseData && target
+        && await hasReciprocalInboxStatementEvidence({
+          transaction, request: { ...payment.data(), id: payment.id } as BankPaymentRequest,
+          expense: expenseData, target, installment: installmentNumber != null,
+        }));
+      const inboxPayment = !direct && (!paymentId || payment?.get("sourceType") === "financial_inbox")
+        && expenseId && expenseData && message.status !== "archived"
+        ? await readInboxReminderPayment({
+          transaction, workspaceId: message.workspaceId, expenseId, expense: expenseData,
+          installmentNumber, legacyReminder: message,
+        }) : null;
+      if (inboxPayment?.kind === "blocked" || inboxPayment?.kind === "invalid"
+        || (inboxPayment?.kind === "matched" && paymentId && inboxPayment.request.id !== paymentId)) {
+        return { eligible: false, reasonCode: "EXPENSE_LINK_CONFLICT" };
+      }
+      const installments: FirebaseFirestore.DocumentData[] = Array.isArray(expenseData?.installments) ? expenseData.installments : [];
+      const installmentDeclaresInbox = installments.some((installment, index) => (
+        Number(installment.number ?? index + 1) === (installmentNumber ?? (installments.length === 1 ? 1 : null))
+        && Boolean(installment.financialInboxMessageId)
+      ));
+      const inboxOrigin = Boolean(expenseData?.financialInboxMessageId || installmentDeclaresInbox
+        || expenseData?.originModule === "financial_inbox" || message.paymentRequestSourceType === "financial_inbox");
+      const currentInboxPayment = inboxPayment?.kind === "matched" ? inboxPayment : null;
+      const request = currentInboxPayment?.request
+        ?? (payment?.exists ? { ...payment.data(), id: payment.id } as BankPaymentRequest : null);
+      const reciprocalStatementMatch = directStatementMatch || currentInboxPayment?.reciprocalStatementMatch === true;
       return financialInboxArchiveEligibility(message, {
-        paymentRequestId: payment?.exists ? payment.id : null,
-        paymentRequestStatus: payment?.exists ? String(payment.get("status") ?? "") : null,
-        paymentWorkspaceId: payment?.exists ? String(payment.get("workspaceId") ?? "") : null,
-        paymentInterRequestId: payment?.exists ? String(payment.get("interRequestId") ?? "") : null,
-        paymentStatementStatus: payment?.exists ? String(payment.get("statementReconciliationStatus") ?? "") : null,
-        paymentSourceType: payment?.exists ? String(payment.get("sourceType") ?? "") : null,
-        paymentSourceId: payment?.exists ? String(payment.get("sourceId") ?? "") : null,
-        paymentExpenseId: payment?.exists ? String(payment.get("expenseId") ?? "") : null,
+        reciprocalStatementMatch,
+        inboxOrigin: inboxOrigin && !direct,
+        paymentRequestId: request?.id ?? null,
+        paymentRequestStatus: request?.status ?? null,
+        paymentWorkspaceId: request?.workspaceId ?? null,
+        paymentInterRequestId: request?.interRequestId ?? null,
+        paymentStatementStatus: request?.statementReconciliationStatus ?? null,
+        paymentSourceType: request?.sourceType ?? null,
+        paymentSourceId: request?.sourceId ?? null,
+        paymentExpenseId: request?.expenseId ?? null,
         obligationStatus: obligation?.exists ? String(obligation.get("status") ?? "") : null,
         obligationSourceId: obligation?.exists ? String(obligation.get("sourceId") ?? "") : null,
         expenseId: expense?.exists ? expense.id : null,
@@ -589,9 +627,10 @@ export async function archiveSelectedFinancialInboxMessages(params: {
         expenseObligationId: expense?.exists ? String(expense.get("obligationId") ?? "") : null,
         expenseReconciliationStatus: expense?.exists
           ? String(settlementSummary?.reconciliationStatus ?? "") : null,
-        expensePaymentRequestId: expense?.exists ? String(expense.get("paymentRequestId") ?? "") : null,
+        expensePaymentRequestId: direct ? target?.paymentRequestId ?? null
+          : currentInboxPayment?.request.id ?? (expense?.exists ? String(expense.get("paymentRequestId") ?? "") : null),
       });
-    });
+    }));
     if (decisions.some((decision) => !decision.eligible)) throw new FinancialInboxReviewError("STATE_CONFLICT");
     let archived = 0;
     messages.forEach((message, index) => {

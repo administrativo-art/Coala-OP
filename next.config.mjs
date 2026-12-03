@@ -23,6 +23,14 @@ const systemDocumentTemplateAssets = [
   './src/features/hr/documents/assets/coala-shakes-letterhead-a4-v2.png',
   ...documentPdfRuntimeAssets,
 ];
+const financialPdfRuntimeAssets = [
+  './node_modules/pdfjs-dist/package.json',
+  './node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+  './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+  './node_modules/@napi-rs/canvas/*.{js,json}',
+  './node_modules/@napi-rs/canvas-*/{package.json,*.node}',
+];
+
 const nextConfig = {
   // O E2E usa um diretório separado para não disputar o lock/cache com o
   // servidor de desenvolvimento que o time pode manter aberto na porta 3000.
@@ -47,6 +55,10 @@ const nextConfig = {
     webpackBuildWorker: useWebpackBuildWorker,
   },
   outputFileTracingIncludes: {
+    '/api/financial/inbox/*/analyze': financialPdfRuntimeAssets,
+    '/api/financial/inbox/mobile-upload': financialPdfRuntimeAssets,
+    '/api/jobs/inter/reconcile': financialPdfRuntimeAssets,
+    '/api/webhooks/resend': financialPdfRuntimeAssets,
     '/api/hr/onboarding/*/aso-workflow': [
       './public/coala-email-logo.jpg',
       './public/email/icons/file-text-pink.png',

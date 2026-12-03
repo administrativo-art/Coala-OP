@@ -105,6 +105,7 @@ export async function queueMatchedBankPayment(params: {
   batch: WriteBatch;
   expenseId: string;
   expense: RawRecord;
+  expenseUpdateTime?: Timestamp;
   bankTransactionId: string;
   reportedPaymentId?: string | null;
   reportedLinkId?: string | null;
@@ -126,11 +127,16 @@ export async function queueMatchedBankPayment(params: {
   assertExpenseAllowsNewPayment(params.expense);
   // This legacy writer uses a batch, not a transaction. Protect its later
   // commit against a concurrent source settlement after this fresh read.
-  const targetExpense = await financialDbAdmin.collection("expenses").doc(params.expenseId).get();
-  if (targetExpense.exists) {
-    if (targetExpense.get("supplierPixInstallmentLock")) throw new Error("EXPENSE_SUPPLIER_PIX_INSTALLMENT_LOCKED");
-    assertExpenseAllowsNewPayment(targetExpense.data() ?? {});
-    params.batch.update(targetExpense.ref, { updatedAt: Timestamp.now() }, { lastUpdateTime: targetExpense.updateTime! });
+  const targetExpenseRef = financialDbAdmin.collection("expenses").doc(params.expenseId);
+  if (params.expenseUpdateTime) {
+    params.batch.update(targetExpenseRef, { updatedAt: Timestamp.now() }, { lastUpdateTime: params.expenseUpdateTime });
+  } else {
+    const targetExpense = await targetExpenseRef.get();
+    if (targetExpense.exists) {
+      if (targetExpense.get("supplierPixInstallmentLock")) throw new Error("EXPENSE_SUPPLIER_PIX_INSTALLMENT_LOCKED");
+      assertExpenseAllowsNewPayment(targetExpense.data() ?? {});
+      params.batch.update(targetExpense.ref, { updatedAt: Timestamp.now() }, { lastUpdateTime: targetExpense.updateTime! });
+    }
   }
   const actualAmountCents = params.expense.provisionType === "forecast"
     ? null

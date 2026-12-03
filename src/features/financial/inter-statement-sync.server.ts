@@ -32,7 +32,13 @@ import {
   planLateChargeBreakdown,
 } from "@/features/financial/payment-requests/barcode-amounts";
 import { financialExpenseAccountingFields } from "@/features/financial/lib/expense-accounting-contract";
+import {
+  enqueueExpenseBoletoInboxProjection,
+  projectExpenseBoletoInboxAfterCommit,
+} from "@/features/financial/inbox/expense-boleto-projection.server";
+import { currentExpenseBoletoTarget } from "@/features/financial/inbox/existing-expense-boleto";
 import { planFinancialInboxPaymentProjection } from "@/features/financial/inbox/payment-projection";
+import { financialInboxExpensePaymentTarget, matchesFinancialInboxPaymentSource } from "@/features/financial/inbox/payment-evidence.server";
 import type { FinancialInboxMessage } from "@/features/financial/inbox/types";
 
 const TIME_ZONE = "America/Belem";
@@ -675,7 +681,11 @@ async function loadExpectedBankDebits() {
   };
 }
 
-class ExpectedBankDebitReviewError extends Error {}
+class ExpectedBankDebitReviewError extends Error {
+  constructor(message: string, readonly divergentRequest?: BankPaymentRequest) {
+    super(message);
+  }
+}
 class ExpectedBankDebitPendingError extends Error {}
 
 async function loadLateChargesAccount() {
@@ -748,16 +758,18 @@ async function reconcileExpectedBankDebit(params: {
     const inboxMessageRef = params.expected.financialInboxMessageId
       ? financialDbAdmin.collection("financialInboxMessages").doc(params.expected.financialInboxMessageId)
       : null;
-    const [expenseSnapshot, paymentRequestSnapshot, expectedDebitSnapshot, inboxMessageSnapshot] = await Promise.all([
-      expenseRef.get(),
-      paymentRequestRef.get(),
-      expectedDebitRef.get(),
-      inboxMessageRef ? inboxMessageRef.get() : Promise.resolve(null),
-    ]);
-    if (!expenseSnapshot.exists) {
+    const statementRef = financialDbAdmin.collection("transactions").doc(params.transactionId);
+    const statementEventRef = financialDbAdmin.collection("bankStatementEvents").doc(params.transactionId);
+    // A seleção anterior é só candidata. Todos os documentos que sustentam a baixa
+    // são lidos na mesma versão e protegidos por precondição no commit.
+    const [expenseSnapshot, paymentRequestSnapshot, expectedDebitSnapshot, statementSnapshot, statementEventSnapshot, inboxMessageSnapshot] =
+      await financialDbAdmin.runTransaction((transaction) => transaction.getAll(
+        expenseRef, paymentRequestRef, expectedDebitRef, statementRef, statementEventRef, ...(inboxMessageRef ? [inboxMessageRef] : []),
+      ), { readOnly: true });
+    if (!expenseSnapshot.updateTime) {
       throw new ExpectedBankDebitReviewError("A despesa esperada para o débito bancário não foi encontrada.");
     }
-    if (!paymentRequestSnapshot.exists) {
+    if (!paymentRequestSnapshot.updateTime) {
       throw new ExpectedBankDebitReviewError("A solicitação bancária esperada para o débito não foi encontrada.");
     }
     if (
@@ -766,6 +778,39 @@ async function reconcileExpectedBankDebit(params: {
       || !expectedDebitSnapshot.updateTime
     ) {
       return { isDivergent: false, skipped: true };
+    }
+    const cash = Math.abs(params.entry.amount);
+    const workspaceId = expenseSnapshot.get("workspaceId");
+    if (!statementSnapshot.updateTime || !statementEventSnapshot.updateTime
+      || params.entry.amount >= 0 || statementSnapshot.get("auditStatus") !== "pending"
+      || statementSnapshot.get("expenseId") || statementSnapshot.get("linkedExpenseId") || statementSnapshot.get("paymentRequestId")
+      || statementSnapshot.get("type") !== "expense_payment" || statementSnapshot.get("direction") !== "out"
+      || statementSnapshot.get("externalTransactionId") !== params.entry.externalId
+      || statementSnapshot.get("importSource") !== "inter_api"
+      || !statementSnapshot.get("accountId") || statementSnapshot.get("accountId") !== statementEventSnapshot.get("accountId")
+      || (statementSnapshot.get("workspaceId") != null && statementSnapshot.get("workspaceId") !== workspaceId)
+      || (statementEventSnapshot.get("workspaceId") != null && statementEventSnapshot.get("workspaceId") !== workspaceId)
+      || asDate(statementSnapshot.get("date"))?.getTime() !== statementDate(params.entry.date).getTime()
+      || cents(statementSnapshot.get("amount")) !== cents(cash)
+      || statementEventSnapshot.get("linkedTransactionId") !== statementRef.id || statementEventSnapshot.get("linkedExpenseId")
+      || statementEventSnapshot.get("provider") !== "inter"
+      || statementEventSnapshot.get("externalTransactionId") !== params.entry.externalId) {
+      throw new ExpectedBankDebitPendingError("A movimentação mudou durante a conciliação.");
+    }
+    const principalCents = Number(expectedDebitSnapshot.get("principalAmountCents") ?? expectedDebitSnapshot.get("amountCents"));
+    const expectedAmountCents = Number(expectedDebitSnapshot.get("amountCents"));
+    const expectedDate = asDate(expectedDebitSnapshot.get("expectedDate"));
+    const references: string[] = [expectedDebitSnapshot.get("bankTransactionCode"), expectedDebitSnapshot.get("paymentRequestId")]
+      .filter((reference): reference is string => typeof reference === "string" && Boolean(reference.trim()));
+    if (!["active", "awaiting_statement"].includes(expectedDebitSnapshot.get("status"))
+      || expectedDebitSnapshot.get("expenseId") !== params.expected.expenseId
+      || expectedDebitSnapshot.get("paymentRequestId") !== params.expected.paymentRequestId
+      || (expectedDebitSnapshot.get("financialInboxMessageId") ?? "") !== params.expected.financialInboxMessageId
+      || !Number.isSafeInteger(expectedAmountCents) || expectedAmountCents !== cents(params.expected.amount)
+      || !Number.isSafeInteger(principalCents) || principalCents !== cents(params.expected.principalAmount)
+      || !expectedDate || expectedDate.getTime() !== params.expected.expectedDate.getTime()
+      || !isDeepStrictEqual(references, params.expected.references)) {
+      throw new ExpectedBankDebitPendingError("O débito esperado mudou durante a conciliação.");
     }
     const expense = expenseSnapshot.data() || {};
     const paymentRequest = {
@@ -787,29 +832,43 @@ async function reconcileExpectedBankDebit(params: {
       || (paymentRequest.sourceType === "financial_inbox"
         ? paymentRequest.sourceId !== params.expected.financialInboxMessageId
         : paymentRequest.sourceId !== params.expected.expenseId || Boolean(params.expected.financialInboxMessageId))
-      || Math.abs((Number(paymentRequest.amount) || 0) - params.expected.principalAmount) > 0.01
+      || !paymentRequest.workspaceId || paymentRequest.workspaceId !== workspaceId
+      || expectedDebitSnapshot.get("workspaceId") !== paymentRequest.workspaceId
+      || expectedDebitSnapshot.get("sourceType") !== paymentRequest.sourceType
+      || expectedDebitSnapshot.get("bankTransactionCode") !== paymentRequest.interRequestId
+      || paymentRequest.supersededByPaymentRequestId || paymentRequest.statementTransactionId
+      || cents(paymentRequest.amount) !== principalCents
       || !paymentRequestStatusAllowed
     ) {
       throw new ExpectedBankDebitReviewError(
         "A solicitação bancária diverge do débito esperado; a baixa automática foi bloqueada.",
       );
     }
-    if (paymentRequest.sourceType === "financial_inbox" && !inboxMessage) {
-      throw new ExpectedBankDebitReviewError("A cobrança de origem do pagamento não foi encontrada.");
-    }
     const installmentNumber = paymentRequest.installmentNumber ?? null;
     const expensePrincipal = expectedDebitPrincipalForExpense(expense, installmentNumber);
-    const principal = params.expected.principalAmount;
-    if (expensePrincipal === null || Math.abs(expensePrincipal - principal) > 0.01) {
+    const principal = principalCents / 100;
+    if (expensePrincipal === null || cents(expensePrincipal) !== principalCents) {
       throw new ExpectedBankDebitReviewError(
         "O principal da despesa diverge da solicitação bancária; a baixa automática foi bloqueada.",
       );
     }
-    const cash = Math.abs(params.entry.amount);
+    const inboxTarget = paymentRequest.sourceType === "financial_inbox"
+      ? financialInboxExpensePaymentTarget(expense, installmentNumber) : null;
+    if (paymentRequest.sourceType === "financial_inbox") {
+      if (!inboxTarget || !inboxMessage || !matchesFinancialInboxPaymentSource({
+        expenseId: params.expected.expenseId, workspaceId: expense.workspaceId, source: inboxTarget,
+        request: paymentRequest, primary: inboxMessage, primaryId: inboxMessage.id,
+      })) {
+        throw new ExpectedBankDebitPendingError("A origem da cobrança mudou durante a conciliação.");
+      }
+      if (inboxMessage.documentAnalysisOperation || inboxMessage.rawArchiveOperation) {
+        throw new ExpectedBankDebitPendingError("A cobrança de origem está em processamento.");
+      }
+    }
     const settlementObservation = observeBarcodeStatementSettlement({
       principalAmount: principal,
       cashAmount: cash,
-      expectedAmount: params.expected.amount,
+      expectedAmount: expectedAmountCents / 100,
       bankSettlementAmount: paymentRequest.bankSettlementAmount,
       dueDate: paymentRequest.paymentRail === "pix_copy_paste"
         ? paymentRequest.pixCopyPasteSnapshot.dueDate
@@ -832,6 +891,7 @@ async function reconcileExpectedBankDebit(params: {
     if (settlementObservation.divergence) {
       throw new ExpectedBankDebitReviewError(
         "O débito do extrato diverge do valor e do vencimento confirmados pelo banco; a baixa automática foi bloqueada.",
+        paymentRequest,
       );
     }
     const difference = settlementObservation.differenceCents / 100;
@@ -855,6 +915,7 @@ async function reconcileExpectedBankDebit(params: {
       batch,
       expenseId: params.expected.expenseId,
       expense,
+      expenseUpdateTime: expenseSnapshot.updateTime,
       bankTransactionId: params.transactionId,
       principalAmount: principal,
       cashAmount: cash,
@@ -939,16 +1000,16 @@ async function reconcileExpectedBankDebit(params: {
           paidAt,
           params.transactionId,
         )
-      : expense.installments;
+      : null;
     batch.set(expenseRef, {
       ...match.expensePatch,
-      installments,
+      ...(installments ? { installments } : {}),
       linkedBankTransactionId: params.transactionId,
       paymentRequestId: params.expected.paymentRequestId,
       paidAt: match.summary.obligationStatus === "PAID" ? paidAt : expense.paidAt || null,
       ...(chargeExpenseId ? { bankChargesExpenseId: chargeExpenseId } : {}),
     }, { merge: true });
-    batch.set(financialDbAdmin.collection("transactions").doc(params.transactionId), {
+    batch.update(statementRef, {
       expenseId: params.expected.expenseId,
       linkedExpenseId: params.expected.expenseId,
       paymentRequestId: params.expected.paymentRequestId,
@@ -957,15 +1018,16 @@ async function reconcileExpectedBankDebit(params: {
       autoMatchConfidence: params.groupMatched ? "expected_bank_debit_group" : "expected_bank_debit",
       expectedBankDebitMatchMode: params.groupMatched ? "set" : "individual",
       bankReconciledAt: now,
-    }, { merge: true });
-    batch.set(financialDbAdmin.collection("bankStatementEvents").doc(params.transactionId), {
+    }, { lastUpdateTime: statementSnapshot.updateTime });
+    batch.update(statementEventRef, {
       linkedExpenseId: params.expected.expenseId,
       reconciliationMode: params.groupMatched ? "expected_bank_debit_group" : "expected_bank_debit",
       reconciliationError: FieldValue.delete(),
       updatedAt: now,
-    }, { merge: true });
+    }, { lastUpdateTime: statementEventSnapshot.updateTime });
     batch.update(expectedDebitRef, {
       status: isDivergent ? "divergent" : "matched",
+      ...(isDivergent ? {} : { principalAmountCents: principalCents }),
       statementTransactionId: params.transactionId,
       matchedAt: now,
       matchMode: params.groupMatched ? "set" : "individual",
@@ -974,7 +1036,7 @@ async function reconcileExpectedBankDebit(params: {
       reconciliationLeaseUntil: null,
       updatedAt: now,
     }, { lastUpdateTime: expectedDebitSnapshot.updateTime });
-    batch.set(paymentRequestRef, isDivergent ? {
+    batch.update(paymentRequestRef, isDivergent ? {
       status: "awaiting_statement",
       bankStatus: "STATEMENT_DIVERGENT",
       statementReconciliationStatus: "divergent",
@@ -986,8 +1048,8 @@ async function reconcileExpectedBankDebit(params: {
       ...statementSettlement!.patch,
       bankStatus: "STATEMENT_MATCHED",
       sourceCompletedAt: now.toDate().toISOString(),
-    }, { merge: true });
-    if (paymentRequest.sourceType === "financial_inbox" && inboxMessageRef && inboxMessage) {
+    }, { lastUpdateTime: paymentRequestSnapshot.updateTime });
+    if (paymentRequest.sourceType === "financial_inbox" && inboxMessageRef && inboxMessage && inboxMessageSnapshot?.updateTime) {
       const inboxPatch = isDivergent
         ? {
             status: "divergent",
@@ -1002,14 +1064,16 @@ async function reconcileExpectedBankDebit(params: {
               message: inboxMessage,
               request: {
                 ...paymentRequest,
-                status: "paid",
-                statementReconciliationStatus: "matched",
+                ...statementSettlement!.patch,
               },
+              // Os vínculos do extrato, baixa, débito e pedido entram no mesmo batch.
+              reciprocalStatementMatch: match.summary.reconciliationStatus === "MATCHED"
+                && (inboxTarget?.single === false || match.summary.obligationStatus === "PAID"),
               observedAt: now.toDate().toISOString(),
             }).patch,
             statementTransactionId: params.transactionId,
           };
-      batch.set(inboxMessageRef, inboxPatch, { merge: true });
+      batch.update(inboxMessageRef, inboxPatch, { lastUpdateTime: inboxMessageSnapshot.updateTime });
     }
     batch.set(paymentRequestRef.collection("events").doc(`statement-payment-${params.transactionId}`), isDivergent ? {
       type: "STATEMENT_DIVERGENCE_FOUND",
@@ -1024,31 +1088,155 @@ async function reconcileExpectedBankDebit(params: {
       ...statementSettlement!.event,
       principalAmount: principal,
     });
+    enqueueExpenseBoletoInboxProjection(batch, paymentRequest, now.toDate().toISOString());
     await batch.commit();
+    await projectExpenseBoletoInboxAfterCommit(paymentRequest);
     return { isDivergent, skipped: false };
   } catch (error) {
-    if (error instanceof ExpectedBankDebitPendingError) {
-      await releaseExpectedBankDebitLease(params.expected.id, leaseId).catch(() => undefined);
-      return { isDivergent: false, skipped: true };
-    }
     if (error instanceof ExpectedBankDebitReviewError) {
       const reviewAt = Timestamp.now();
-      await financialDbAdmin.runTransaction(async (transaction) => {
+      const divergence = error.divergentRequest;
+      const review = await financialDbAdmin.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(expectedDebitRef);
-        if (!snapshot.exists || snapshot.get("reconciliationLeaseId") !== leaseId) return;
-        transaction.set(expectedDebitRef, {
+        if (!snapshot.exists || snapshot.get("reconciliationLeaseId") !== leaseId) return { retry: true, request: null };
+        const release = { reconciliationLeaseId: null, reconciliationLeaseUntil: null, updatedAt: reviewAt };
+        let confirmed: BankPaymentRequest | null = null;
+        if (divergence) {
+          const requestRef = financialDbAdmin.collection("bankPaymentRequests").doc(divergence.id);
+          const primaryRef = divergence.sourceType === "financial_inbox" && params.expected.financialInboxMessageId
+            ? financialDbAdmin.collection("financialInboxMessages").doc(params.expected.financialInboxMessageId) : null;
+          const [requestSnapshot, expenseSnapshot, primarySnapshot] = await Promise.all([
+            transaction.get(requestRef),
+            transaction.get(financialDbAdmin.collection("expenses").doc(params.expected.expenseId)),
+            primaryRef ? transaction.get(primaryRef) : null,
+          ]);
+          const request = requestSnapshot.exists ? { ...requestSnapshot.data(), id: requestSnapshot.id } as BankPaymentRequest : null;
+          const expense = expenseSnapshot.data();
+          const source = request?.sourceType === "financial_inbox" ? request.sourceId : null;
+          const primary = primarySnapshot?.exists ? { ...primarySnapshot.data(), id: primarySnapshot.id } as FinancialInboxMessage : null;
+          const direct = request?.sourceType === "expense_boleto";
+          const target = direct && expense && currentExpenseBoletoTarget(expense,
+            expense.paymentMethod === "installments" ? request.installmentNumber ?? null : null);
+          const inboxTarget = !direct && expense && request
+            ? financialInboxExpensePaymentTarget(expense, request.installmentNumber ?? null) : null;
+          const principal = Number(snapshot.get("principalAmountCents") ?? snapshot.get("amountCents")) / 100;
+          const dueDate = request?.paymentRail === "barcode" ? request.barcodeSnapshot?.dueDate
+            : request?.paymentRail === "pix_copy_paste" ? request.pixCopyPasteSnapshot?.dueDate : null;
+          const samePayment = request && request.workspaceId && request.interRequestId && dueDate
+            && ["active", "awaiting_statement"].includes(snapshot.get("status"))
+            && request.sourceType === divergence.sourceType && (direct || request.sourceType === "financial_inbox")
+            && request.paymentRail === divergence.paymentRail
+            && (request.paymentRail === "barcode" && divergence.paymentRail === "barcode"
+              ? request.barcodeSnapshot?.code === divergence.barcodeSnapshot?.code
+                && request.barcodeSnapshot?.beneficiaryDocument === divergence.barcodeSnapshot?.beneficiaryDocument
+                && dueDate === divergence.barcodeSnapshot?.dueDate
+              : request.paymentRail === "pix_copy_paste" && divergence.paymentRail === "pix_copy_paste"
+                && request.pixCopyPasteSnapshot?.payloadHash === divergence.pixCopyPasteSnapshot?.payloadHash
+                && dueDate === divergence.pixCopyPasteSnapshot?.dueDate)
+            && (request.paymentRail === "barcode" || request.paymentRail === "pix_copy_paste" && !direct)
+            && request.sourceId === divergence.sourceId && request.expenseId === params.expected.expenseId
+            && request.installmentNumber === divergence.installmentNumber
+            && request.interRequestId === divergence.interRequestId
+            && snapshot.id === `request_${request.id}` && snapshot.get("paymentRequestId") === request.id
+            && snapshot.get("workspaceId") === request.workspaceId && snapshot.get("expenseId") === request.expenseId
+            && snapshot.get("sourceType") === request.sourceType
+            && (snapshot.get("financialInboxMessageId") ?? null) === source
+            && snapshot.get("bankTransactionCode") === request.interRequestId
+            && asDate(snapshot.get("expectedDate"))?.getTime() === params.expected.expectedDate.getTime()
+            && !request.supersededByPaymentRequestId && !request.statementTransactionId
+            && (["awaiting_bank_approval", "scheduled", "processing", "awaiting_statement"].includes(request.status)
+              || request.status === "failed" && request.lastError?.code === "BANK_RECONCILIATION_DIVERGENCE")
+            && expense?.workspaceId === request.workspaceId
+            && (direct ? request.sourceId === request.expenseId && target && target.paymentRequestId === request.id
+              : inboxTarget && primary && !primary.documentAnalysisOperation && !primary.rawArchiveOperation
+                && matchesFinancialInboxPaymentSource({
+                  expenseId: params.expected.expenseId, workspaceId: expense.workspaceId, source: inboxTarget,
+                  request, primary, primaryId: primary.id,
+                }))
+            && principal > 0 && Math.round(request.amount * 100) === Math.round(principal * 100)
+            && Math.round(Number(expectedDebitPrincipalForExpense(expense!, request.installmentNumber ?? null)) * 100) === Math.round(principal * 100);
+          const observed = samePayment ? observeBarcodeStatementSettlement({
+            principalAmount: principal,
+            cashAmount: Math.abs(params.entry.amount),
+            expectedAmount: Number(snapshot.get("amountCents")) / 100,
+            bankSettlementAmount: request.bankSettlementAmount,
+            dueDate,
+            paidOn: params.entry.date,
+          }) : null;
+          if (!request || !observed?.divergence || observed.divergence === "expected_amount"
+            || (observed.divergence === "bank_settlement" && request.bankSettlementAmount == null)) {
+            // Evidence changed during import. Keep the debit eligible for the next statement pass.
+            transaction.update(expectedDebitRef, release);
+            return { retry: true, request: null };
+          }
+          const at = reviewAt.toDate().toISOString();
+          const patch = {
+            statementReconciliationStatus: "divergent" as const,
+            bankReconciliationDivergenceField: "amount",
+            lastError: { code: "STATEMENT_BOLETO_DIVERGENCE", safeMessage: "O débito importado exige revisão.", occurredAt: at },
+            updatedAt: at,
+          };
+          transaction.update(requestRef, patch);
+          transaction.set(requestRef.collection("events").doc(`statement-review-${params.transactionId}`), {
+            type: "STATEMENT_DIVERGENCE_FOUND",
+            at, actorId: SYSTEM_ACTOR, statementTransactionId: params.transactionId,
+            reasonCode: patch.lastError.code,
+          }, { merge: true });
+          if (primaryRef && primary) {
+            const plan = planFinancialInboxPaymentProjection({ message: primary, request: { ...request, ...patch }, observedAt: at });
+            transaction.update(primaryRef, plan.patch);
+            transaction.set(primaryRef.collection("events").doc(`statement-review-${params.transactionId}`), {
+              type: "BANK_PAYMENT_ACTION_REQUIRED", at, actorId: SYSTEM_ACTOR, paymentRequestId: request.id,
+              previousStatus: primary.status, reasonCode: patch.lastError.code,
+            }, { merge: true });
+          }
+          enqueueExpenseBoletoInboxProjection(transaction, request, at);
+          confirmed = request;
+        }
+        transaction.update(expectedDebitRef, {
+          ...release,
           status: "review",
           reconciliationError: "A conciliação do débito esperado exige revisão.",
-          reconciliationLeaseId: null,
-          reconciliationLeaseUntil: null,
-          updatedAt: reviewAt,
-        }, { merge: true });
-      }).catch(() => undefined);
+        });
+        return { retry: false, request: confirmed };
+      });
+      if (review.request) await projectExpenseBoletoInboxAfterCommit(review.request);
+      if (review.retry) throw new ExpectedBankDebitPendingError("Os dados do débito esperado mudaram durante a conciliação.");
     } else {
       await releaseExpectedBankDebitLease(params.expected.id, leaseId).catch(() => undefined);
     }
     throw error;
   }
+}
+
+async function recordExpectedBankDebitDiagnostic(params: {
+  transactionId: string;
+  accountId: string;
+  externalTransactionId: string;
+  requiresReview: boolean;
+}) {
+  const { transactionId, accountId, externalTransactionId, requiresReview } = params;
+  const eventRef = financialDbAdmin.collection("bankStatementEvents").doc(transactionId);
+  const ledgerRef = financialDbAdmin.collection("transactions").doc(transactionId);
+  return financialDbAdmin.runTransaction(async (transaction) => {
+    const [event, ledger] = await transaction.getAll(eventRef, ledgerRef);
+    if (!event.exists || !ledger.exists || event.get("linkedTransactionId") !== ledger.id
+      || event.get("provider") !== "inter" || ledger.get("importSource") !== "inter_api"
+      || event.get("accountId") !== accountId || ledger.get("accountId") !== accountId
+      || event.get("externalTransactionId") !== externalTransactionId || ledger.get("externalTransactionId") !== externalTransactionId
+      || ledger.get("type") !== "expense_payment" || ledger.get("auditStatus") !== "pending"
+      || event.get("linkedExpenseId") || ledger.get("linkedExpenseId") || ledger.get("expenseId") || ledger.get("paymentRequestId")) return;
+    const mode = event.get("reconciliationMode");
+    if (!["statement_entry", "existing_statement_transaction", "expected_bank_debit_retry", "expected_bank_debit_review"].includes(mode)
+      || (!requiresReview && mode === "expected_bank_debit_review")) return;
+    transaction.update(eventRef, {
+      reconciliationMode: requiresReview ? "expected_bank_debit_review" : "expected_bank_debit_retry",
+      reconciliationError: requiresReview
+        ? "A conciliação do débito esperado exige revisão."
+        : "A conciliação automática será tentada novamente.",
+      updatedAt: Timestamp.now(),
+    });
+  });
 }
 
 export async function registerEntry(params: {
@@ -1614,14 +1802,12 @@ export async function syncInterStatement(
           autoMatched += 1;
         }
       } catch (error) {
-        const requiresReview = error instanceof ExpectedBankDebitReviewError;
-        await financialDbAdmin.collection("bankStatementEvents").doc(result.transactionId).set({
-          reconciliationMode: requiresReview ? "expected_bank_debit_review" : "expected_bank_debit_retry",
-          reconciliationError: requiresReview
-            ? "A conciliação do débito esperado exige revisão."
-            : "A conciliação automática será tentada novamente.",
-          updatedAt: Timestamp.now(),
-        }, { merge: true }).catch(() => undefined);
+        await recordExpectedBankDebitDiagnostic({
+          transactionId: result.transactionId,
+          accountId,
+          externalTransactionId: entry.externalId,
+          requiresReview: error instanceof ExpectedBankDebitReviewError,
+        }).catch(() => undefined);
         expectedDebit = null;
       }
     }

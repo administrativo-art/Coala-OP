@@ -8,6 +8,7 @@
     "expenseCliBusinessClaims",
     "feeAutoPendingMonths",
     "financialAcquirerFeeBatches",
+    "financialSystemState",
     "kiosks",
     "pixRefundReviewDates",
     "profiles",

@@ -1,3 +1,4 @@
+import { boletoFixture } from "../helpers/boleto-fixture";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -371,4 +372,45 @@ test("separa campanha comercial da Vivo de uma cobrança", () => {
   assert.equal(promotion.classification.financeLikely, false);
   assert.equal(billing.classification.marketingLikely, false);
   assert.equal(billing.classification.financeLikely, true);
+});
+
+test("identifica campanhas sobre boletos ou internet sem extrair ofertas como obrigações", () => {
+  for (const subject of [
+    "💜 Purple Friday - 400 Mega de Internet",
+    "Oferta: pague no boleto e economize",
+    "Promoção: pague no boleto e ganhe 10% de desconto",
+    "Promoção: pague no boleto até 15/12/2026",
+    "Ganhe 15% de desconto ao pagar no boleto",
+    "Pague no boleto e economize",
+    "Pague seus boletos com a conta Stone",
+    "Pague boletos sem comprometer o seu fluxo de caixa",
+  ]) {
+    const { classification } = classifyFinancialEmail({ subject, text: "Aproveite por R$ 79,90." });
+    assert.equal(classification.marketingLikely, true);
+    assert.equal(classification.financeLikely, false);
+    assert.equal(classification.amountCents, null);
+    assert.equal(classification.dueDate, null);
+  }
+  const { classification } = classifyFinancialEmail({
+    subject: "Sua fatura Vivo chegou", text: "No rodapé: promoção, pague no boleto até 20/12/2026",
+    documentText: "Valor total a pagar R$ 249,90\nVencimento: 15/12/2026",
+  });
+  assert.equal(classification.marketingLikely, false);
+  assert.equal(classification.financeLikely, true);
+  assert.equal(classification.dueDate, "2026-12-15");
+  const documentBarcode = boletoFixture("2026-12-15", 24990);
+  const billed = classifyFinancialEmail({
+    subject: "Oferta para pagar no boleto",
+    documentText: `Linha digitável: ${documentBarcode}\nVencimento: 15/12/2026`,
+  }).classification;
+  assert.equal(billed.marketingLikely, false);
+  assert.equal(billed.barcode, documentBarcode);
+  const linked = classifyFinancialEmail({
+    subject: "Promoção no boleto",
+    text: "Consulte o documento em https://portal.totalbank.com.br/boleto/download?fixture=1",
+  }).classification;
+  assert.equal(linked.marketingLikely, false);
+  assert.equal(linked.financeLikely, true);
+  const overdue = classifyFinancialEmail({ subject: "Pague seus boletos em atraso" }).classification;
+  assert.equal(overdue.marketingLikely, false);
 });

@@ -188,3 +188,5 @@ Itens 6/7 do fechamento implementados localmente: grade por situação e closing
 ### Remuneração de referência por função — 01/12/2026
 
 [Fluxo](flows/function-remuneration.md): catálogo → API transacional → eventos imutáveis e referências atuais; leitura protegida na ficha DP e RH. Testes direcionados incluem base/líder, concorrência, replay, cursor, escopo e entrada BRL. Evidências de execução no chamado; implantação depende de CI e conferência do rollout.
+
+03/12/2026 — O [reconhecimento de boleto direto](flows/financial-inbox.md#reconhecimento-de-boleto-já-tratado) liga mensagens existentes ao pedido atual com prova documental. As projeções da Caixa acompanham observação do banco, substituição e conciliação. Aplicação local com publicação e conferência real pendentes.

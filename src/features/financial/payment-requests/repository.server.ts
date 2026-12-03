@@ -1,3 +1,4 @@
+import { enqueueExpenseBoletoInboxProjection, projectExpenseBoletoInboxAfterCommit } from "../inbox/expense-boleto-projection.server";
 import { randomUUID } from "node:crypto";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import type { BankPaymentRequest, BankPaymentRequestStatus, PaymentActor } from "./types";
@@ -81,7 +82,7 @@ export async function addPaymentEvent(requestId: string, type: string, actor: Pa
 export async function transitionPaymentRequest(id: string, allowedFrom: BankPaymentRequestStatus[], next: BankPaymentRequestStatus, patch: Record<string, unknown> = {},
   guard?: (transaction: FirebaseFirestore.Transaction, current: BankPaymentRequest) => Promise<void>) {
   const ref = paymentRequestRef(id);
-  return financialDbAdmin.runTransaction(async (transaction) => {
+  const request = await financialDbAdmin.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) throw new Error("Solicitação de pagamento não encontrada.");
     const current = snapshot.data() as BankPaymentRequest;
@@ -89,6 +90,10 @@ export async function transitionPaymentRequest(id: string, allowedFrom: BankPaym
     if (guard) await guard(transaction, { ...current, id: snapshot.id });
     const updatedAt = new Date().toISOString();
     transaction.set(ref, { status: next, updatedAt, ...patch }, { merge: true });
-    return { ...current, id: snapshot.id, status: next, updatedAt, ...patch } as BankPaymentRequest;
+    const request = { ...current, id: snapshot.id, status: next, updatedAt, ...patch } as BankPaymentRequest;
+    enqueueExpenseBoletoInboxProjection(transaction, request, updatedAt);
+    return request;
   });
+  await projectExpenseBoletoInboxAfterCommit(request);
+  return request;
 }
