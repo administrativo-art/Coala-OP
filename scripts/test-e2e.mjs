@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { FIREBASE_TEST_CREDENTIAL_ENV_KEYS } from "../tests/helpers/firestore-emulator-safety.mjs";
 
 const TEST_PROJECT_ID = "demo-coala-e2e";
+const inboxTreatmentOnly = process.argv.includes("--inbox-treatment");
 
 function javaHomeFromMac() {
   if (process.platform !== "darwin") return null;
@@ -70,6 +71,7 @@ const env = {
   GCLOUD_PROJECT: TEST_PROJECT_ID,
   NEXT_DIST_DIR: ".next-e2e",
   ...(process.argv.includes('--salary-history') ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '18087', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '19087' } : {}),
+  ...(inboxTreatmentOnly ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '8180', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '9190' } : {}),
 };
 
 const child = spawn(
@@ -79,7 +81,7 @@ const child = spawn(
     "--project",
     TEST_PROJECT_ID,
     "--config",
-    process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
+    inboxTreatmentOnly ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
     "--only",
     "auth,firestore",
     process.argv.includes('--salary-history')
@@ -104,6 +106,8 @@ const child = spawn(
       ? 'npm run test:e2e:playwright -- tests/e2e/settings/person-inventory.spec.ts'
       : process.argv.includes('--archive-company')
       ? 'npm run test:e2e:playwright -- tests/e2e/documents/archive.spec.ts --grep "Acervo mantém"'
+      : inboxTreatmentOnly
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/inbox.spec.ts --grep "boleto direto com falha"'
       : process.argv.includes('--billing-invoice-destinations')
       ? 'npm run test:e2e:playwright -- tests/e2e/financial/inbox.spec.ts --grep "confirma NF sem patrimônio|NF patrimonial confirmada"'
       : process.argv.includes('--archive-sources')

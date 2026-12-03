@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { rootCertificates } from "node:tls";
 import test from "node:test";
 import axios, { AxiosHeaders } from "axios";
+import { boletoFixture } from "../helpers/boleto-fixture.ts";
 import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-safety.mjs";
 
 assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository" });
 const { financialDbAdmin: db } = await import("../../src/lib/firebase-financial-admin.ts");
-const { cancelAndReplaceExpenseBoletoPaymentRequest, refreshPaymentRequest } = await import("../../src/features/financial/payment-requests/service.server.ts");
+const { authorizePaymentRequest, cancelAndReplaceExpenseBoletoPaymentRequest, createInboxBarcodePaymentRequest,
+  refreshPaymentRequest, submitPaymentRequest } = await import("../../src/features/financial/payment-requests/service.server.ts");
 const { clearInterTokenCache } = await import("../../src/lib/integrations/inter/client.server.ts");
 
 const actor = { uid: "operator", email: "operator@example.test" };
@@ -62,6 +64,44 @@ async function fixture(suffix, overrides = {}) {
     attachmentRef.set({ workspaceId: "coala", barcode: request.barcodeSnapshot.code, amountCents: 10000, dueDate, beneficiaryDocument: request.barcodeSnapshot.beneficiaryDocument }),
   ]);
   return { id, expenseId, requestRef, expenseRef, debitRef, attachmentRef };
+}
+
+async function prepareScheduledInboxFixture(suffix, amount, paymentDueDate = dueDate) {
+  const expenseId = `expense-${suffix}`;
+  const sourceId = `primary-${suffix}`;
+  const interRequestId = `inter-${suffix}`;
+  const code = boletoFixture(paymentDueDate, Math.round(amount * 100));
+  const expenseRef = db.collection("expenses").doc(expenseId);
+  const primary = db.collection("financialInboxMessages").doc(sourceId);
+  await Promise.all([
+    expenseRef.set({ workspaceId: "coala", status: "pending", paymentState: "pending",
+      paymentMethod: "single", totalValue: amount, dueDate: paymentDueDate, financialInboxMessageId: sourceId }),
+    primary.set({ workspaceId: "coala", status: "linked", linkedExpenseId: expenseId,
+      subject: "Boleto sintético da Caixa", rawSha256: createHash("sha256").update(sourceId).digest("hex"),
+      classification: { barcode: code, dueDate: paymentDueDate, amountCents: Math.round(amount * 100) },
+      resolution: { targetType: "expense", targetId: expenseId, kind: "new_charge", status: "identified", financialState: "open" } }),
+  ]);
+  const request = await createInboxBarcodePaymentRequest({ inboxMessageId: sourceId, workspaceId: "coala",
+    scheduledFor, beneficiaryDocument: "11222333000181" }, actor);
+  assert.equal((await primary.get()).get("paymentRequestId"), request.id);
+  assert.equal((await expenseRef.get()).get("paymentRequestId"), undefined);
+  await authorizePaymentRequest(request.id, actor);
+  let submitted = 0;
+  await withBank(async (config) => {
+    if (config.method === "get") return ok(config, []);
+    assert.equal(config.method, "post");
+    submitted += 1;
+    return ok(config, { statusPagamento: "AGENDADO", codigoTransacao: interRequestId, dataAgendamento: scheduledFor });
+  }, async () => {
+    assert.equal((await submitPaymentRequest(request.id, actor)).status, "scheduled");
+  });
+  assert.equal(submitted, 1);
+  assert.equal((await primary.get()).get("status"), "archived");
+  const debitRef = db.collection("expectedBankDebits").doc(`request_${request.id}`);
+  assert.equal((await debitRef.get()).get("financialInboxMessageId"), sourceId);
+  assert.equal((await expenseRef.get()).get("paymentRequestId"), undefined);
+  return { id: request.id, expenseId, expenseRef, sourceId, primary, interRequestId, debitRef,
+    requestRef: db.collection("bankPaymentRequests").doc(request.id) };
 }
 
 test("concorrência de cancelamento chama DELETE uma vez e cria uma versão", async () => {
@@ -190,7 +230,26 @@ test("workspace, anexo e pagamento já conciliado impedem DELETE", async () => {
 });
 
 test("boleto de despesa única usa anexo base mesmo com installmentNumber 1", async () => {
-  const target = await fixture("singleton-installment-one", { installmentNumber: 1 });
+  const barcode = boletoFixture(dueDate, 10000);
+  const target = await fixture("singleton-installment-one", {
+    installmentNumber: 1,
+    barcodeSnapshot: { type: "barcode", code: barcode, dueDate, scheduledFor: dueDate, beneficiaryDocument: "11222333000181" },
+  });
+  const competenceMonth = dueDate.slice(0, 7);
+  const sha256 = "a".repeat(64);
+  await target.expenseRef.update({ competenceMonth });
+  await target.attachmentRef.update({ expenseId: target.expenseId, sha256, confirmed: true, competenceMonth,
+    documentReference: "fixture", storagePath: `financial/expense-boletos/coala/${target.expenseId}/single/${sha256}.pdf` });
+  await target.debitRef.update({ financialInboxMessageId: null });
+  const message = db.collection("financialInboxMessages").doc("reminder-cancel-singleton");
+  await message.set({
+    workspaceId: "coala", status: "archived", archivedBy: "system:financial-inbox-handoff", bankState: "scheduled",
+    bankTransactionId: "inter-singleton-installment-one",
+    paymentRequestId: target.id, paymentRequestSourceType: "expense_boleto",
+    classification: { documentType: "charge", financeLikely: true, barcode, competence: competenceMonth, dueDate, amountCents: 10000 },
+    resolution: { status: "archived", kind: "reminder", targetType: "expense", targetId: target.expenseId,
+      installmentNumber: null, financialState: "scheduled", reasons: ["pdf_sha256"] },
+  });
   let deletes = 0;
   await withBank(async (config) => {
     if (config.method === "delete") deletes++;
@@ -198,7 +257,464 @@ test("boleto de despesa única usa anexo base mesmo com installmentNumber 1", as
   }, async () => {
     const replacement = await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor);
     assert.equal(replacement.installmentNumber, 1);
+    const currentMessage = await message.get();
+    assert.equal(currentMessage.get("paymentRequestId"), replacement.id);
+    assert.equal(currentMessage.get("status"), "awaiting_authorization");
+    assert.equal(currentMessage.get("archivedAt"), null);
+    assert.equal((await target.debitRef.get()).get("financialInboxMessageId"), null);
     assert.equal((await target.expenseRef.get()).get("paymentRequestId"), replacement.id);
     assert.equal(deletes, 1);
   });
+});
+
+for (const [sourceType, amountChanged] of [["expense_boleto", false], ["financial_inbox", false], ["financial_inbox", true]]) {
+  const scenario = amountChanged ? "a importação seguinte concilia o débito cuja evidência foi corrigida"
+    : `divergência por extrato reabre a Caixa (${sourceType})`;
+  test(scenario, async (t) => {
+    const { syncInterStatement } = await import("../../src/features/financial/inter-statement-sync.server.ts");
+    const { interStatementTransactionDocumentId, normalizeInterStatementEntries } = await import("../../src/lib/integrations/inter/statements.server.ts");
+    const direct = sourceType === "expense_boleto";
+    const amount = direct ? 100 : amountChanged ? 123 : 122;
+    const amountCents = amount * 100;
+    const code = boletoFixture(dueDate, amountCents);
+    const suffix = `statement-divergence-${sourceType}${amountChanged ? "-retried" : ""}`;
+    const competenceMonth = scheduledFor.slice(0, 7);
+    const target = direct ? await fixture(suffix, {
+      installmentNumber: 1, bankSettlementAmount: amount + 1,
+      barcodeSnapshot: { type: "barcode", code, dueDate, scheduledFor, beneficiaryDocument: "11222333000181" },
+    }) : await prepareScheduledInboxFixture(suffix, amount);
+    const primary = "primary" in target ? target.primary : null;
+    const primaryId = primary?.id ?? null;
+    const interRequestId = `inter-${suffix}`;
+    if (direct) {
+      const sha256 = "d".repeat(64);
+      await target.expenseRef.update({ competenceMonth });
+      await target.attachmentRef.update({
+        expenseId: target.expenseId, sha256, confirmed: true, competenceMonth, documentReference: "divergence-fixture",
+        storagePath: `financial/expense-boletos/coala/${target.expenseId}/single/${sha256}.pdf`,
+      });
+      await target.debitRef.update({
+        sourceType, expectedDate: scheduledFor, amountCents, principalAmountCents: amountCents,
+        financialInboxMessageId: null,
+      });
+    } else {
+      // Observação monetária defasada em relação ao extrato. O preparo e o aceite gravaram a relação real.
+      await target.requestRef.update({ bankSettlementAmount: amount + 1 });
+    }
+    const expenseBefore = (await target.expenseRef.get()).data();
+    const archived = db.collection("financialInboxMessages").doc(`reminder-${suffix}`);
+    await archived.set({
+      workspaceId: "coala", status: "archived", archivedBy: "system:financial-inbox-handoff", bankState: "scheduled",
+      bankTransactionId: interRequestId, ...(direct ? { paymentRequestId: target.id, paymentRequestSourceType: sourceType } : {}),
+      classification: { documentType: "charge", financeLikely: true, barcode: code, competence: competenceMonth, dueDate, amountCents },
+      resolution: { status: "archived", kind: "reminder", targetType: "expense", targetId: target.expenseId,
+        installmentNumber: null, financialState: "scheduled", reasons: ["pdf_sha256"] },
+    });
+    const accountId = `account-demo-${suffix}`;
+    await db.collection("bankAccounts").doc(accountId).set({ name: "Banco Inter", paymentMethods: [] });
+    const entry = normalizeInterStatementEntries([{
+      dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+      descricao: "PAGAMENTO BOLETO TESTE", detalhes: { codigoSolicitacao: interRequestId },
+    }])[0];
+    assert.ok(entry.references.includes(interRequestId));
+    const transactionPrototype = await db.runTransaction(async (transaction) => Object.getPrototypeOf(transaction), { readOnly: true });
+    const read = transactionPrototype.getAll;
+    const deferredCheck = new Date(Date.now() + 180_000).toISOString();
+    let refreshed = false;
+    t.mock.method(transactionPrototype, "getAll", async function (...refs) {
+      const snapshots = await read.apply(this, refs);
+      if (!refreshed && snapshots.some((snapshot) => snapshot.ref.path === target.debitRef.path)) {
+        refreshed = true;
+        await target.requestRef.update({ nextBankStatusCheckAt: deferredCheck, updatedAt: new Date().toISOString(),
+          ...(amountChanged ? { bankSettlementAmount: amount } : {}) });
+      }
+      return snapshots;
+    });
+    const priorAccount = process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
+    process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = accountId;
+    try {
+      await syncInterStatement(async () => [entry]);
+    } finally {
+      if (priorAccount == null) delete process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
+      else process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = priorAccount;
+    }
+    assert.equal(refreshed, true);
+    const debit = await target.debitRef.get();
+    const request = await target.requestRef.get();
+    const reminder = await archived.get();
+    const statementId = interStatementTransactionDocumentId(accountId, entry.externalId);
+    assert.equal(debit.get("status"), amountChanged ? "active" : "review");
+    assert.equal(debit.get("financialInboxMessageId"), primaryId);
+    assert.equal(debit.get("reconciliationLeaseId"), null);
+    assert.equal(request.get("status"), "scheduled");
+    assert.equal(request.get("statementReconciliationStatus"), amountChanged ? "expected" : "divergent");
+    assert.equal(request.get("paidAt"), undefined);
+    assert.equal(request.get("nextBankStatusCheckAt"), deferredCheck);
+    assert.equal(request.get("bankSettlementAmount"), amountChanged ? amount : amount + 1);
+    assert.equal(reminder.get("status"), amountChanged ? "archived" : "divergent");
+    if (!amountChanged) assert.equal(reminder.get("archivedAt"), null);
+    if (primary) assert.equal((await primary.get()).get("status"), amountChanged ? "archived" : "divergent");
+    assert.equal((await db.collection("bankStatementEvents").doc(statementId).get()).get("reconciliationMode"),
+      amountChanged ? "expected_bank_debit_retry" : "expected_bank_debit_review");
+    assert.deepEqual((await target.expenseRef.get()).data(), expenseBefore);
+    assert.equal((await db.collection("transactions").doc(statementId).get()).get("paymentRequestId"), undefined);
+    if (amountChanged) {
+      process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = accountId;
+      try {
+        await syncInterStatement(async () => [entry]);
+      } finally {
+        if (priorAccount == null) delete process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
+        else process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = priorAccount;
+      }
+      const reconciled = await target.requestRef.get();
+      assert.equal(reconciled.get("statementReconciliationStatus"), "matched");
+      assert.equal(reconciled.get("statementTransactionId"), statementId);
+      assert.equal((await target.debitRef.get()).get("status"), "matched");
+      assert.equal((await target.expenseRef.get()).get("status"), "paid");
+      assert.equal((await db.collection("transactions").doc(statementId).get()).get("paymentRequestId"), target.id);
+      assert.equal((await primary.get()).get("resolution.financialState"), "reconciled");
+      assert.equal((await archived.get()).get("resolution.financialState"), "reconciled");
+    }
+  });
+}
+
+for (const stage of ["during-read", "before-commit"]) {
+  test(`refresh que muda pedido e débito impede baixa com evidência defasada (${stage})`, async (t) => {
+    const { syncInterStatement } = await import("../../src/features/financial/inter-statement-sync.server.ts");
+    const { interStatementTransactionDocumentId, normalizeInterStatementEntries } = await import("../../src/lib/integrations/inter/statements.server.ts");
+    const amount = stage === "during-read" ? 129 : 130;
+    const previousDueDate = new Date(Date.parse(`${scheduledFor}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const target = await prepareScheduledInboxFixture(`race-${stage}`, amount, previousDueDate);
+    async function refreshObservedAmount(value) {
+      await withBank(async (config) => {
+        assert.equal(config.method, "get");
+        return ok(config, [{ statusPagamento: "PAGO", valorNominal: amount, valorPago: value, dataPagamento: scheduledFor }]);
+      }, () => refreshPaymentRequest(target.id, actor));
+      assert.equal((await target.requestRef.get()).get("bankSettlementAmount"), value);
+      assert.equal((await target.debitRef.get()).get("amountCents"), value * 100);
+    }
+    await refreshObservedAmount(amount);
+    const expenseBefore = (await target.expenseRef.get()).data();
+    const account = `account-expected-race-${stage}`;
+    const entry = normalizeInterStatementEntries([{
+      dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+      descricao: "PAGAMENTO BOLETO TESTE", detalhes: { codigoSolicitacao: target.interRequestId },
+    }])[0];
+    await db.collection("bankAccounts").doc(account).set({ name: "Inter de teste", paymentMethods: [] });
+    const statementId = interStatementTransactionDocumentId(account, entry.externalId);
+    let injected = false;
+    if (stage === "during-read") {
+      const prototype = await db.runTransaction(async (transaction) => Object.getPrototypeOf(transaction), { readOnly: true });
+      const read = prototype.getAll;
+      t.mock.method(prototype, "getAll", async function (...refs) {
+        if (injected || !refs.some((ref) => ref.path === target.debitRef.path)) return read.apply(this, refs);
+        const [initial] = await read.call(this, target.requestRef);
+        assert.equal(initial.get("bankSettlementAmount"), amount);
+        injected = true;
+        await refreshObservedAmount(amount + 1);
+        const snapshots = await read.apply(this, refs);
+        const debit = snapshots.find((snapshot) => snapshot.ref.path === target.debitRef.path);
+        assert.equal(debit.get("amountCents"), amount * 100);
+        return snapshots;
+      });
+    } else {
+      const prototype = Object.getPrototypeOf(db.batch());
+      const commit = prototype.commit;
+      t.mock.method(prototype, "commit", async function (...args) {
+        if (!injected) {
+          injected = true;
+          await refreshObservedAmount(amount + 1);
+        }
+        return commit.apply(this, args);
+      });
+    }
+    const priorAccount = process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
+    process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = account;
+    try {
+      await syncInterStatement(async () => [entry]);
+      assert.equal(injected, true);
+      const request = await target.requestRef.get();
+      const debit = await target.debitRef.get();
+      assert.equal(request.get("status"), "awaiting_statement");
+      assert.equal(request.get("statementReconciliationStatus"), "expected");
+      assert.equal(request.get("bankSettlementAmount"), amount + 1);
+      assert.equal(debit.get("amountCents"), (amount + 1) * 100);
+      assert.equal(debit.get("status"), "awaiting_statement");
+      assert.equal(debit.get("reconciliationLeaseId"), null);
+      assert.deepEqual((await target.expenseRef.get()).data(), expenseBefore);
+      assert.equal((await target.primary.get()).get("resolution.financialState"), "scheduled");
+      assert.equal((await db.collection("transactions").doc(statementId).get()).get("paymentRequestId"), undefined);
+      assert.equal((await db.collection("bankStatementEvents").doc(statementId).get()).get("reconciliationMode"), "expected_bank_debit_retry");
+      await refreshObservedAmount(amount);
+      if (stage === "before-commit") {
+        const ledgerRef = db.collection("transactions").doc(statementId);
+        const eventRef = db.collection("bankStatementEvents").doc(statementId);
+        for (const record of [ledgerRef, eventRef]) {
+          await record.update({ workspaceId: "other" });
+          assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 0);
+          assert.equal((await target.requestRef.get()).get("statementReconciliationStatus"), "expected");
+          assert.equal((await ledgerRef.get()).get("paymentRequestId"), undefined);
+          await record.update({ workspaceId: "coala" });
+        }
+      }
+      assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 1);
+      assert.equal((await target.requestRef.get()).get("status"), "paid");
+      assert.equal((await target.debitRef.get()).get("status"), "matched");
+      assert.equal((await target.expenseRef.get()).get("status"), "paid");
+      assert.equal((await target.primary.get()).get("resolution.financialState"), "reconciled");
+    } finally {
+      if (priorAccount == null) delete process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
+      else process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = priorAccount;
+    }
+  });
+}
+
+async function withStatementAccount(accountId, run) {
+  await db.collection("bankAccounts").doc(accountId).set({ name: "Inter de teste", paymentMethods: [] });
+  const priorAccount = process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
+  process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = accountId;
+  try { return await run(); } finally {
+    if (priorAccount == null) delete process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
+    else process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = priorAccount;
+  }
+}
+
+test("a baixa automática exige centavos exatos e preserva juros e multa confirmados", async () => {
+  const { syncInterStatement } = await import("../../src/features/financial/inter-statement-sync.server.ts");
+  const { interStatementTransactionDocumentId, normalizeInterStatementEntries } = await import("../../src/lib/integrations/inter/statements.server.ts");
+  const account = "account-statement-exact-cents";
+  const overdue = new Date(Date.parse(`${scheduledFor}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const cases = [
+    { name: "principal-plus", expenseCents: 12800, principalCents: 12801, cashCents: 12800 },
+    { name: "principal-minus", expenseCents: 13100, principalCents: 13099, cashCents: 13099 },
+    { name: "cash-minus", expenseCents: 13200, principalCents: 13200, cashCents: 13199 },
+    { name: "cash-plus", expenseCents: 13300, principalCents: 13300, cashCents: 13301 },
+    { name: "late-charges", expenseCents: 13500, principalCents: 13500, cashCents: 13503, validCharges: true },
+  ];
+  await db.collection("accounts").doc("fixture-default-late-charges").set({
+    name: "Juros e multas", active: true, isGroup: false, is_dre_account: true,
+  });
+  await withStatementAccount(account, async () => {
+    for (const item of cases) {
+      const principal = item.principalCents / 100;
+      const direct = item.expenseCents !== item.principalCents;
+      const target = direct ? await fixture(`statement-${item.name}`, {
+        amount: principal,
+        barcodeSnapshot: { type: "barcode", code: boletoFixture(overdue, item.principalCents),
+          dueDate: overdue, scheduledFor, beneficiaryDocument: "11222333000181" },
+      }) : await prepareScheduledInboxFixture(`statement-${item.name}`, principal, overdue);
+      if (direct) {
+        await target.expenseRef.update({ totalValue: item.expenseCents / 100 });
+        await target.debitRef.update({ status: "active", expectedDate: scheduledFor, sourceType: "expense_boleto",
+          financialInboxMessageId: null, principalAmountCents: item.principalCents, amountCents: item.principalCents });
+      }
+      if (item.validCharges) await withBank(async (config) => ok(config, [{
+        statusPagamento: "PAGO", valorNominal: principal, valorPago: item.cashCents / 100, dataPagamento: scheduledFor,
+      }]), () => refreshPaymentRequest(target.id, actor));
+      const expenseBefore = (await target.expenseRef.get()).data();
+      const [entry] = normalizeInterStatementEntries([{
+        dataEntrada: scheduledFor, valor: item.cashCents / 100, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+        descricao: "PAGAMENTO BOLETO TESTE", detalhes: {
+          codigoSolicitacao: target.interRequestId ?? `inter-statement-${item.name}`,
+          ...(item.validCharges ? { juros: 0.01, multa: 0.02 } : {}),
+        },
+      }]);
+      const id = interStatementTransactionDocumentId(account, entry.externalId);
+      const importResult = await syncInterStatement(async () => [entry]);
+      const [expense, request, debit, ledger] = await Promise.all([
+        target.expenseRef.get(), target.requestRef.get(), target.debitRef.get(), db.collection("transactions").doc(id).get(),
+      ]);
+      if (!item.validCharges) {
+        assert.equal(importResult.autoMatched, 0, item.name);
+        assert.equal(request.get("paidAt"), undefined, item.name);
+        assert.notEqual(request.get("statementReconciliationStatus"), "matched", item.name);
+        assert.notEqual(debit.get("status"), "matched", item.name);
+        assert.equal(ledger.get("paymentRequestId"), undefined, item.name);
+        assert.deepEqual(expense.data(), expenseBefore, item.name);
+        if (target.primary) assert.notEqual((await target.primary.get()).get("resolution.financialState"), "reconciled", item.name);
+      } else {
+        assert.equal(importResult.autoMatched, 1);
+        assert.equal(request.get("status"), "paid");
+        assert.equal(debit.get("status"), "matched");
+        assert.equal(debit.get("amountCents"), item.cashCents);
+        assert.equal(ledger.get("amount"), item.cashCents / 100);
+        assert.equal(ledger.get("paymentRequestId"), target.id);
+        assert.equal(expense.get("status"), "paid");
+        assert.equal((await target.primary.get()).get("resolution.financialState"), "reconciled");
+        const charges = await db.collection("expenses").doc(expense.get("bankChargesExpenseId")).get();
+        assert.equal(charges.get("totalValue"), 0.03);
+      }
+    }
+  });
+});
+
+test("baixa de débito legado grava o principal comprovado e concilia as duas mensagens", async () => {
+  const { FieldValue } = await import("firebase-admin/firestore");
+  const { syncInterStatement } = await import("../../src/features/financial/inter-statement-sync.server.ts");
+  const { interStatementTransactionDocumentId, normalizeInterStatementEntries } = await import("../../src/lib/integrations/inter/statements.server.ts");
+  const account = "account-legacy-statement-principal";
+  await withStatementAccount(account, async () => {
+    for (const differenceCents of [0, 1]) {
+      const principal = differenceCents ? 140 : 139;
+      const principalCents = principal * 100;
+      const amountCents = principalCents + differenceCents;
+      const target = await prepareScheduledInboxFixture(`legacy-statement-principal-${differenceCents}`, principal);
+      await target.debitRef.update({ principalAmountCents: FieldValue.delete(), amountCents });
+      assert.equal((await target.debitRef.get()).get("principalAmountCents"), undefined);
+      const reminder = db.collection("financialInboxMessages").doc(`reminder-legacy-principal-${differenceCents}`);
+      await reminder.set({
+        workspaceId: "coala", status: "identified", bankState: "scheduled",
+        classification: { documentType: "charge", financeLikely: true },
+        resolution: { status: "identified", kind: "reminder", targetType: "expense", targetId: target.expenseId,
+          installmentNumber: null, financialState: "scheduled", reasons: [] },
+      });
+      const [entry] = normalizeInterStatementEntries([{
+        dataEntrada: scheduledFor, valor: amountCents / 100, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+        descricao: "PAGAMENTO BOLETO LEGADO TESTE", detalhes: { codigoSolicitacao: target.interRequestId },
+      }]);
+      const statementId = interStatementTransactionDocumentId(account, entry.externalId);
+      const result = await syncInterStatement(async () => [entry]);
+      const [debit, expense, request, primary, secondary, ledger] = await Promise.all([
+        target.debitRef.get(), target.expenseRef.get(), target.requestRef.get(), target.primary.get(),
+        reminder.get(), db.collection("transactions").doc(statementId).get(),
+      ]);
+      assert.equal(debit.get("amountCents"), amountCents);
+      assert.equal(expense.get("totalValue"), principal);
+      assert.equal(request.get("amount"), principal);
+      if (differenceCents) {
+        assert.equal(result.autoMatched, 0);
+        assert.equal(debit.get("principalAmountCents"), undefined);
+        assert.equal(debit.get("status"), "review");
+        assert.equal(request.get("status"), "scheduled");
+        assert.equal(expense.get("status"), "pending");
+        assert.equal(ledger.get("paymentRequestId"), undefined);
+        assert.equal(primary.get("resolution.financialState"), "scheduled");
+        assert.equal(secondary.get("status"), "identified");
+        continue;
+      }
+      assert.equal(result.autoMatched, 1);
+      assert.equal(debit.get("principalAmountCents"), principalCents);
+      assert.equal(debit.get("status"), "matched");
+      assert.equal(debit.get("statementTransactionId"), statementId);
+      assert.equal(request.get("status"), "paid");
+      assert.equal(request.get("statementReconciliationStatus"), "matched");
+      assert.equal(request.get("statementTransactionId"), statementId);
+      assert.equal(expense.get("status"), "paid");
+      assert.equal(expense.get("linkedBankTransactionId"), statementId);
+      assert.equal(ledger.get("amount"), principal);
+      assert.equal(ledger.get("paymentRequestId"), target.id);
+      assert.equal(ledger.get("expenseId"), target.expenseId);
+      assert.equal(ledger.get("linkedExpenseId"), target.expenseId);
+      for (const message of [primary, secondary]) {
+        assert.equal(message.get("status"), "archived");
+        assert.equal(message.get("resolution.financialState"), "reconciled");
+        assert.equal(message.get("statementTransactionId"), statementId);
+      }
+    }
+  });
+});
+
+test("diagnóstico tardio não sobrescreve a baixa concluída pela tentativa concorrente", async (t) => {
+  const { syncInterStatement } = await import("../../src/features/financial/inter-statement-sync.server.ts");
+  const { interStatementTransactionDocumentId, normalizeInterStatementEntries } = await import("../../src/lib/integrations/inter/statements.server.ts");
+  const amount = 137;
+  const target = await prepareScheduledInboxFixture("statement-retry-concurrent", amount);
+  const account = "account-statement-retry-concurrent";
+  const [entry] = normalizeInterStatementEntries([{
+    dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+    descricao: "PAGAMENTO BOLETO TESTE", detalhes: { codigoSolicitacao: target.interRequestId },
+  }]);
+  const id = interStatementTransactionDocumentId(account, entry.externalId);
+  const eventRef = db.collection("bankStatementEvents").doc(id);
+  const ledgerRef = db.collection("transactions").doc(id);
+  await withStatementAccount(account, async () => {
+    await target.primary.update({ documentAnalysisOperation: { id: "fixture-brief-analysis", startedAt: new Date().toISOString() } });
+    assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 0);
+    assert.equal((await eventRef.get()).get("reconciliationMode"), "expected_bank_debit_retry");
+    await target.primary.update({ documentAnalysisOperation: null });
+
+    let firstCommit = true;
+    let preconditionError;
+    let runConcurrentImport = false;
+    let concurrentImport;
+    let stateBeforeConcurrentImport;
+    const prototype = Object.getPrototypeOf(db.batch());
+    const commit = prototype.commit;
+    t.mock.method(prototype, "commit", async function (...args) {
+      if (!firstCommit) return commit.apply(this, args);
+      firstCommit = false;
+      await target.requestRef.update({ nextBankStatusCheckAt: new Date(Date.now() + 180000).toISOString() });
+      try {
+        return await commit.apply(this, args);
+      } catch (error) {
+        preconditionError = error;
+        runConcurrentImport = true;
+        throw error;
+      }
+    });
+    const runTransaction = db.runTransaction;
+    t.mock.method(db, "runTransaction", async function (...args) {
+      const result = await runTransaction.apply(this, args);
+      if (runConcurrentImport) {
+        runConcurrentImport = false;
+        stateBeforeConcurrentImport = {
+          leaseId: (await target.debitRef.get()).get("reconciliationLeaseId"),
+          paymentRequestId: (await ledgerRef.get()).get("paymentRequestId"),
+        };
+        concurrentImport = await syncInterStatement(async () => [entry]).catch((error) => error);
+      }
+      return result;
+    });
+    assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 0);
+    assert.match(preconditionError?.message ?? "", /precondition|version|update.time|timestamp/i);
+    assert.deepEqual(stateBeforeConcurrentImport, { leaseId: null, paymentRequestId: undefined });
+    assert.equal(concurrentImport?.autoMatched, 1, concurrentImport instanceof Error ? concurrentImport.message : undefined);
+    assert.equal((await eventRef.get()).get("reconciliationMode"), "expected_bank_debit");
+    assert.equal((await eventRef.get()).get("reconciliationError"), undefined);
+    assert.equal((await eventRef.get()).get("linkedExpenseId"), target.expenseId);
+    assert.equal((await ledgerRef.get()).get("paymentRequestId"), target.id);
+    assert.equal((await target.requestRef.get()).get("statementReconciliationStatus"), "matched");
+    assert.equal((await target.debitRef.get()).get("status"), "matched");
+  });
+});
+
+test("rejeição aguarda a análise da primária antes de reabrir lembrete associado", async () => {
+  const target = await prepareScheduledInboxFixture("inbox-state-transition", 124);
+  const inbox = db.collection("financialInboxMessages");
+  const reminder = inbox.doc("reminder-financial-inbox-state-transition");
+  const resolution = { status: "archived", kind: "reminder", targetType: "expense", targetId: target.expenseId,
+    installmentNumber: null, financialState: "scheduled", reasons: [] };
+  await Promise.all([
+    reminder.set({ workspaceId: "coala", status: "archived", bankState: "scheduled",
+      archivedBy: "system:financial-inbox-handoff", resolution }),
+    inbox.doc("inbox-unrelated-installment").set({ workspaceId: "coala", status: "archived", bankState: "scheduled",
+      resolution: { ...resolution, installmentNumber: 2 } }),
+  ]);
+  await target.primary.update({ documentAnalysisOperation: { id: "analysis-lock-fixture", startedAt: new Date().toISOString() } });
+  const queue = db.collection("financialSystemState").doc(`expense-boleto-inbox-projection_${target.id}`);
+  await withBank(async (config) => ok(config, [{ statusPagamento: "REJEITADO", valorNominal: 124 }]), async () => {
+    await refreshPaymentRequest(target.id, actor);
+  });
+  const current = await target.requestRef.get();
+  assert.equal(current.get("status"), "rejected");
+  assert.equal((await target.primary.get()).get("status"), "payment_failed");
+  assert.equal((await target.expenseRef.get()).get("paymentRequestId"), undefined);
+  const pending = await queue.get();
+  assert.equal(pending.exists, true);
+  assert.equal(pending.get("cursor"), null);
+  assert.equal((await reminder.get()).get("status"), "archived");
+  const availableAt = new Date(pending.get("expenseBoletoInboxProjectionAvailableAt"));
+  assert.ok(availableAt.getTime() > Date.now());
+  await target.primary.update({ documentAnalysisOperation: null });
+  const { resumeExpenseBoletoInboxProjections } = await import("../../src/features/financial/inbox/expense-boleto-projection.server.ts");
+  const retried = await resumeExpenseBoletoInboxProjections({ now: new Date(availableAt.getTime() + 1), dryRun: false });
+  assert.equal(retried.projected, 1);
+  assert.equal((await queue.get()).exists, false);
+  const reopened = await reminder.get();
+  assert.equal(reopened.get("paymentRequestId"), target.id);
+  assert.equal(reopened.get("status"), "payment_failed");
+  assert.equal(reopened.get("archivedAt"), null);
+  assert.equal(reopened.get("resolution.targetId"), target.expenseId);
+  assert.equal((await inbox.doc("inbox-unrelated-installment").get()).get("status"), "archived");
+  assert.equal((await reminder.collection("events").get()).size, 1);
 });

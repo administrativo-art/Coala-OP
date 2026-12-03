@@ -1,3 +1,4 @@
+import { resumeExpenseBoletoInboxProjections } from "./expense-boleto-projection.server";
 import { FieldPath } from "firebase-admin/firestore";
 
 import {
@@ -22,7 +23,8 @@ import {
   FINANCIAL_INBOX_PAYMENT_PROJECTION_VERSION,
   planFinancialInboxPaymentProjection,
 } from "./payment-projection";
-import type { BankPaymentRequest } from "../payment-requests/types";
+import { isConfirmedSecondaryInboxReminder, planInboxReminderPayment, readInboxReminderPayment } from "./settled-reminder.server";
+import { financialInboxExpensePaymentTarget } from "./payment-evidence.server";
 
 const COLLECTION = "financialInboxMessages";
 const STATE_COLLECTION = "financialSystemState";
@@ -142,129 +144,86 @@ async function backfillPaymentProjection(params: { dryRun: boolean; batchSize: n
   if (cursor) query = query.startAfter(cursor);
   const snapshot = await query.get();
   const complete = snapshot.size < pageSize;
-  if (params.dryRun) {
-    const messages = snapshot.docs
-      .map((document) => ({ id: document.id, ...document.data() }) as FinancialInboxMessage)
-      .filter((message) => message.paymentProjectionVersion !== FINANCIAL_INBOX_PAYMENT_PROJECTION_VERSION);
-    const expenseIds = [...new Set(messages.map((message) => (
-      message.linkedExpenseId
-      || (message.resolution?.targetType === "expense" ? message.resolution.targetId : null)
-    )).filter((id): id is string => Boolean(id)))];
-    const expenseSnapshots = expenseIds.length
-      ? await financialDbAdmin.getAll(...expenseIds.map((id) => financialDbAdmin.collection("expenses").doc(id)))
-      : [];
-    const expenses = new Map(expenseSnapshots.map((document) => [document.id, document]));
-    const requestIdByMessage = new Map(messages.map((message) => {
-      const expenseId = message.linkedExpenseId
-        || (message.resolution?.targetType === "expense" ? message.resolution.targetId : null);
-      const expense = expenseId ? expenses.get(expenseId) : null;
-      const requestId = message.paymentRequestId
-        || (expense?.exists ? String(expense.get("paymentRequestId") ?? "").trim() : "")
-        || null;
-      return [message.id, requestId] as const;
-    }));
-    const requestIds = [...new Set([...requestIdByMessage.values()].filter((id): id is string => Boolean(id)))];
-    const requestSnapshots = requestIds.length
-      ? await financialDbAdmin.getAll(...requestIds.map((id) => financialDbAdmin.collection("bankPaymentRequests").doc(id)))
-      : [];
-    const requests = new Map(requestSnapshots
-      .filter((document) => document.exists)
-      .map((document) => [document.id, { id: document.id, ...document.data() } as BankPaymentRequest]));
-    const plans = messages.flatMap((message) => {
-      const requestId = requestIdByMessage.get(message.id);
-      const request = requestId ? requests.get(requestId) : null;
-      return request ? [planFinancialInboxPaymentProjection({
-        message,
-        request,
-        observedAt: params.now.toISOString(),
-      })] : [];
-    });
-    return {
-      scanned: snapshot.size,
-      updated: plans.length,
-      archived: plans.filter((plan) => plan.transition === "archive").length,
-      actionRequired: plans.filter((plan) => plan.transition === "action_required").length,
-      complete,
-    };
-  }
+  const observedAt = params.now.toISOString();
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
     const currentState = await transaction.get(stateRef);
     const currentCursor = typeof currentState.get("cursor") === "string"
       ? String(currentState.get("cursor")) : null;
-    if (currentCursor !== cursor) return { applied: false, updated: 0, archived: 0, actionRequired: 0 };
+    if (currentCursor !== cursor || currentState.get("complete") === true) {
+      return { applied: false, updated: 0, archived: 0, actionRequired: 0 };
+    }
     const currentMessages = snapshot.docs.length
       ? await transaction.getAll(...snapshot.docs.map((document) => document.ref))
       : [];
-    const messages = currentMessages
-      .filter((document) => document.exists)
-      .map((document) => ({ id: document.id, ...document.data() }) as FinancialInboxMessage);
-    const expenseIds = [...new Set(messages.map((message) => (
-      message.linkedExpenseId
-      || (message.resolution?.targetType === "expense" ? message.resolution.targetId : null)
-    )).filter((id): id is string => Boolean(id)))];
+    const resolvedExpenseId = (message: FinancialInboxMessage) => message.linkedExpenseId
+      ?? (message.resolution?.targetType === "expense" ? message.resolution.targetId : null);
+    const messages = currentMessages.filter((document) => document.exists)
+      .map((document) => ({ ...document.data(), id: document.id }) as FinancialInboxMessage)
+      .filter((message) => message.classification && message.paymentProjectionVersion !== FINANCIAL_INBOX_PAYMENT_PROJECTION_VERSION
+        && message.paymentRequestSourceType !== "expense_boleto" && message.status !== "ignored"
+        && !message.documentAnalysisOperation && !message.rawArchiveOperation);
+    const expenseIds = [...new Set(messages.map(resolvedExpenseId).filter((id): id is string => Boolean(id && /^[a-zA-Z0-9_-]{1,180}$/.test(id))))];
     const expenseSnapshots = expenseIds.length
       ? await transaction.getAll(...expenseIds.map((id) => financialDbAdmin.collection("expenses").doc(id)))
       : [];
-    const expenses = new Map(expenseSnapshots.map((document) => [document.id, document]));
-    const requestIdByMessage = new Map(messages.map((message) => {
-      const expenseId = message.linkedExpenseId
-        || (message.resolution?.targetType === "expense" ? message.resolution.targetId : null);
+    const expenses = new Map(expenseSnapshots.map((document) => [document.id, document.data()]));
+    const payments = new Map<string, ReturnType<typeof readInboxReminderPayment>>();
+    const plans = await Promise.all(messages.map(async (message) => {
+      const expenseId = resolvedExpenseId(message);
       const expense = expenseId ? expenses.get(expenseId) : null;
-      const requestId = message.paymentRequestId
-        || (expense?.exists ? String(expense.get("paymentRequestId") ?? "").trim() : "")
-        || null;
-      return [message.id, requestId] as const;
+      if (!expenseId || !expense || expense.workspaceId !== message.workspaceId) return null;
+      const installmentNumber = message.linkedExpenseInstallmentNumber ?? message.resolution?.installmentNumber ?? null;
+      const source = financialInboxExpensePaymentTarget(expense, installmentNumber);
+      if (!source) return null;
+      const legacyReminder = isConfirmedSecondaryInboxReminder(message, source.sourceId, expenseId, expense, installmentNumber, source.single)
+        ? message : undefined;
+      // A prova histórica pertence ao lembrete que passou nas guardas, nunca à primária ou a outro lembrete.
+      const key = `${expenseId}:${installmentNumber ?? "single"}:${legacyReminder?.id ?? ""}`;
+      let pending = payments.get(key);
+      if (!pending) {
+        pending = readInboxReminderPayment({ transaction, workspaceId: message.workspaceId, expenseId, expense, installmentNumber, legacyReminder });
+        payments.set(key, pending);
+      }
+      const payment = await pending;
+      if (payment?.kind !== "matched" || (message.paymentRequestId && message.paymentRequestId !== payment.request.id)) return null;
+      const plan = payment.sourceMessageId === message.id ? planFinancialInboxPaymentProjection({
+        message, request: payment.request, observedAt, reciprocalStatementMatch: payment.reciprocalStatementMatch,
+        provenReminderHandoff: payment.provenReminderHandoff,
+      }) : planInboxReminderPayment(message, payment, observedAt);
+      return plan ? { message, plan, requestId: payment.request.id } : null;
     }));
-    const requestIds = [...new Set([...requestIdByMessage.values()].filter((id): id is string => Boolean(id)))];
-    const requestSnapshots = requestIds.length
-      ? await transaction.getAll(...requestIds.map((id) => financialDbAdmin.collection("bankPaymentRequests").doc(id)))
-      : [];
-    const requests = new Map(requestSnapshots
-      .filter((document) => document.exists)
-      .map((document) => [document.id, { id: document.id, ...document.data() } as BankPaymentRequest]));
     let updated = 0;
     let archived = 0;
     let actionRequired = 0;
-    messages.forEach((message) => {
-      if (message.paymentProjectionVersion === FINANCIAL_INBOX_PAYMENT_PROJECTION_VERSION) return;
-      const requestId = requestIdByMessage.get(message.id);
-      const request = requestId ? requests.get(requestId) : null;
-      if (!request) return;
-      const plan = planFinancialInboxPaymentProjection({
-        message,
-        request,
-        observedAt: params.now.toISOString(),
-      });
-      const reference = financialDbAdmin.collection(COLLECTION).doc(message.id);
-      transaction.set(reference, plan.patch, { merge: true });
-      transaction.set(reference.collection("events").doc(`payment-projection-v${FINANCIAL_INBOX_PAYMENT_PROJECTION_VERSION}`), {
-        type: plan.transition === "archive"
-          ? "MESSAGE_ARCHIVED_AFTER_FINANCIAL_HANDOFF"
-          : plan.transition === "action_required"
-            ? "BANK_PAYMENT_ACTION_REQUIRED"
-            : "PAYMENT_PROJECTION_BACKFILLED",
-        at: params.now.toISOString(),
-        actorId: "system:financial-inbox-maintenance",
-        paymentRequestId: request.id,
-        interRequestId: request.interRequestId ?? null,
-        previousStatus: message.status,
-        projectionVersion: FINANCIAL_INBOX_PAYMENT_PROJECTION_VERSION,
-      }, { merge: true });
+    for (const item of plans) {
+      if (!item) continue;
+      const { message, plan, requestId } = item;
       updated += 1;
       if (plan.transition === "archive") archived += 1;
       if (plan.transition === "action_required") actionRequired += 1;
-    });
-    transaction.set(stateRef, {
+      if (params.dryRun) continue;
+      const reference = financialDbAdmin.collection(COLLECTION).doc(message.id);
+      transaction.set(reference, plan.patch, { merge: true });
+      transaction.set(reference.collection("events").doc(`payment-projection-v${FINANCIAL_INBOX_PAYMENT_PROJECTION_VERSION}`), {
+        type: plan.transition === "archive" ? "MESSAGE_ARCHIVED_AFTER_FINANCIAL_HANDOFF"
+          : plan.transition === "action_required" ? "BANK_PAYMENT_ACTION_REQUIRED" : "PAYMENT_PROJECTION_BACKFILLED",
+        at: observedAt,
+        actorId: "system:financial-inbox-maintenance",
+        paymentRequestId: requestId,
+        previousStatus: message.status,
+      }, { merge: true });
+    }
+    if (!params.dryRun) transaction.set(stateRef, {
       version: FINANCIAL_INBOX_PAYMENT_PROJECTION_VERSION,
       cursor: complete ? null : snapshot.docs.at(-1)?.id ?? cursor,
       complete,
-      lastRunAt: params.now.toISOString(),
+      lastRunAt: observedAt,
       updatedInLastRun: updated,
       archivedInLastRun: archived,
       actionRequiredInLastRun: actionRequired,
     }, { merge: true });
     return { applied: true, updated, archived, actionRequired };
-  });
+  }, params.dryRun ? { readOnly: true } : {});
   if (!result.applied) {
     return { scanned: 0, updated: 0, archived: 0, actionRequired: 0, complete: false };
   }
@@ -356,6 +315,7 @@ export async function maintainFinancialInbox(params: {
   const searchIndex = await backfillSearchIndex({ dryRun, batchSize, now });
   const resolutionContract = await backfillResolutionContract({ dryRun, batchSize, now });
   const paymentProjection = await backfillPaymentProjection({ dryRun, batchSize, now });
+  const expenseBoletoProjections = await resumeExpenseBoletoInboxProjections({ dryRun, now });
   const retention = await archiveTreatedMessages({ dryRun, batchSize, now });
   return {
     mode: dryRun ? "dry-run" : "execute",
@@ -363,6 +323,7 @@ export async function maintainFinancialInbox(params: {
     searchIndex,
     resolutionContract,
     paymentProjection,
+    expenseBoletoProjections,
     retention,
     generatedAt: now.toISOString(),
   };

@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Reconhecimento de cobranças tratadas na Caixa Financeira](plano-caixa-tratamento-existente.md) | Financeiro, despesas e Caixa Financeira |
 | [Histórico de remuneração por função](plano-historico-remuneracao.md) | RH, referências salariais, vigência e auditoria |
 | [Linha do tempo do patrimônio](plano-linha-tempo-patrimonio.md) | Patrimônio, histórico, busca e retificações |
 | [Pix de fornecedor por parcela](plano-pix-fornecedor-parcelas.md) | Financeiro, despesas e Banco Inter |
