@@ -125,7 +125,7 @@ export function BankMonthDays({ review }: { review: MonthReview }) {
   const plainFactor = review.policies.every((policy) => policy.categories.every((category) => (category.bankCreditFactor ?? 1) === 1));
   const ifBank = destination.bank + destination.open;
   const afterBank = ifBank ? `${hm(ifBank)} ${ifBank < 0 ? "de dívida" : "de crédito"}` : "zero";
-  return <Fold title="Horas do mês, dia a dia" aside={`${rows.length} dias · saldo do banco ${signed(destination.bank)}`}>
+  return <Fold title="Horas do mês, dia a dia" aside={`${rows.length} ${rows.length === 1 ? "dia" : "dias"} · saldo do banco ${signed(destination.bank)}`}>
     <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-sm">
       <thead><tr className="border-b border-ds-divider">{["Dia", "Trabalhadas", "Turno", "Jornada", "Ajustes", "Extra", "Débito", "Saldo do dia", "Destino"].map((title) => <th key={title} scope="col" className={TH}>{title}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={row.date} className="border-b border-ds-divider">
@@ -175,7 +175,7 @@ export function BankMonthDays({ review }: { review: MonthReview }) {
       </div>
       {review.partialAccess ? null : <p className="rounded-ds-btn border-l-4 border-ds-accent-ink bg-ds-surface px-3 py-2">
         {destination.bank ? <>A pessoa <strong>{owes ? "fica devendo" : "fica com"} {hm(destination.bank)}</strong> {owes ? "ao banco" : "de crédito no banco"} neste mês.</> : "O banco fica zerado neste mês."}
-        {destination.payroll ? ` ${hm(destination.payroll)} serão pagas em dinheiro e, por isso, não entram no banco.` : ""}
+        {destination.payroll ? ` ${hm(destination.payroll)} de hora extra vão para pagamento em dinheiro e, por isso, não entram no banco.` : ""}
         {destination.open ? <span className="block text-ds-caution">Falta decidir {hm(destination.open)}: se for para a folha, o banco não muda; se for para o banco, {plainFactor ? `o resultado passa a ${afterBank}` : "o saldo aumenta pelo crédito da faixa"}.</span> : null}
       </p>}
     </section>
