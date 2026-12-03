@@ -18,7 +18,7 @@ import { completedPeople, personClosureView, usesOrganizations } from '@/feature
 import { canReview, closureKey } from '@/features/dp/time-adjustments/service.server';
 import { competenceRange, sha256, type ClosurePerson } from '@/features/dp/time-adjustments/closure-core';
 import { MIRROR_RENDERER_VERSION, mirrorSnapshotHash, type MirrorSnapshot } from '@/features/dp/time-adjustments/mirror-core';
-import { buildPayrollRubrics } from './payroll-rubrics';
+import { checkedPayrollRubrics } from './payroll-rubrics';
 import type { PortalPrincipal, ProviderGrant, ProviderOffice, StoredProviderMember } from './types';
 import type { ClosureAccessInput, ClosureReleaseDependencies, ClosureReleaseInput, ClosureReleaseSelection, ProviderClosureAccess, ProviderClosureContent, ProviderClosureRelease, ProviderClosureRow } from './closure-types';
 
@@ -255,13 +255,11 @@ export function buildProviderClosureContent(input: {
     if (!ABSENCE_EFFECTS.has(absence.effect)) throw fail('Confira o efeito da ausência antes de liberar.');
     effects.set(day.date + ':' + absence.effect, { date: day.date, effect: absence.effect });
   }
-  const rubrics = buildPayrollRubrics({ lines: effective,
+  const rubrics = checkedPayrollRubrics({ lines: effective,
     days: month.days.map((day) => ({ date: day.date, unjustifiedAbsence: day.unjustifiedAbsence, nightMinutes: minutes(day.nightMinutes),
       ...(day.nightSplit ? { nightSplit: { normal: minutes(day.nightSplit.normal), overtime: minutes(day.nightSplit.overtime) } } : {}) })) });
-  const sum = (...items: string[]) => rubrics.filter((rubric) => items.includes(rubric.item)).reduce((total, rubric) => total + rubric.minutes, 0);
   // As linhas que o contador lança têm de fechar com os totais da apuração; divergência bloqueia a entrega.
-  if (sum('overtime', 'expired_credit', 'bank_payroll') !== payrollOvertimeMinutes
-    || sum('absence_day', 'absence_hours', 'settlement_discount') !== discountMinutes) throw fail('As linhas por rubrica não fecham com os totais da apuração.');
+  if (!rubrics) throw fail('As linhas por rubrica não fecham com os totais da apuração.');
   const cpf = digits(mirror.employee.cpf);
   return {
     schemaVersion: 4, employee: { uid: mirror.employee.uid, name: mirror.employee.name,

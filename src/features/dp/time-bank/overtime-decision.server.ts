@@ -159,6 +159,12 @@ export async function readOvertimeMonth(context: ServerUserContext, query: { com
   const confirmation = document?.confirmation ?? null;
   const review: MonthReview = {
     lines: lines.filter((item) => seen.has(item.date)),
+    days: visible.map((item) => ({ date: item.day.date,
+      status: item.day.deltaMinutes !== null ? 'computed' as const : item.day.date >= today && !item.day.workedMinutes ? 'future' as const
+        : !item.day.workedMinutes && item.day.kind !== 'workday' && !item.day.issues.includes('MISSING_DAY') && !item.day.issues.includes('ODD_MARKINGS') ? 'off' as const : 'unresolved' as const,
+      workedMinutes: item.day.workedMinutes, plannedMinutes: item.day.plannedMinutes,
+      referenceMinutes: item.day.referenceMinutes, deltaMinutes: item.day.deltaMinutes }))
+      .sort((left, right) => left.date.localeCompare(right.date)),
     nightMinutes: visible.reduce((total, item) => total + item.day.nightMinutes, 0), partialAccess: partial,
     ...(visible.some((item) => item.day.nightSplit) ? { nightBonusMinutes: visible.reduce((total, item) => total + (item.day.nightBonusMinutes ?? 0), 0) } : {}),
     restReviews: visible.flatMap((item) => item.day.restReview ? [{ date: item.day.date, ...item.day.restReview }] : [])

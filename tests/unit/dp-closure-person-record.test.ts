@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  alertsByPerson, applyAutomaticAbsences, automaticAbsenceDates, closureDayRow, closureMonthEnded, closureRecordHours, closureRecordIndicators,
+  alertsByPerson, applyAutomaticAbsences, automaticAbsenceDates, closureDayRow, closureDayStatus, closureMonthEnded, closureRecordHours, closureRecordIndicators,
   closureTrailProblemDays, firstPersonToOpen, type ClosureDayRow,
 } from '../../src/features/dp/time-adjustments/closure-person-record-model';
 import type { DayView } from '../../src/features/dp/rep-p/day-model';
@@ -141,4 +141,19 @@ test('turno que atravessa a meia-noite sem alerta nunca é "sem ocorrência"; co
 test('dia com falta automática não mostra saldo, como o servidor em dia com ausência', () => {
   const [applied] = applyAutomaticAbsences([day('2026-11-04', { incidents: ['missing'], balanceMinutes: -360 })], new Set(['2026-11-04']));
   assert.equal(applied.balanceMinutes, null);
+});
+
+test('situação do dia é só OK ou A tratar: o resolvido vira OK', () => {
+  const state = (kind: string, extra: Record<string, unknown> = {}, check: Parameters<typeof closureDayStatus>[1] = null) =>
+    closureDayStatus({ kind, released: false, needsTreatment: false, ...extra } as never, check);
+  assert.deepEqual([state('clear'), state('absence')], ['ok', 'ok']);
+  assert.deepEqual([state('warning'), state('warning', {}, { kind: 'warning', checked: null }), state('warning', {}, { kind: 'warning', checked: {} })], ['to_treat', 'to_treat', 'ok']);
+  assert.deepEqual([state('alert'), state('alert', { released: true }), state('alert', { released: true, needsTreatment: true })], ['to_treat', 'ok', 'to_treat']);
+  assert.deepEqual([state('automatic_absence'), state('automatic_absence', {}, { kind: 'absence', abono: {} })], ['to_treat', 'ok']);
+  assert.deepEqual([state('request'), state('overnight')], ['to_treat', 'to_treat']);
+  const released = { kind: 'alert', released: true, needsTreatment: false } as never;
+  assert.equal(closureDayStatus(released, null, { alertsOutdated: true }), 'to_treat');
+  assert.equal(closureDayStatus(released, null, { outside: true }), null);
+  assert.equal(closureDayStatus({ kind: 'clear' } as never, null, { alertsOutdated: true }), 'ok');
+  assert.deepEqual(['future', 'today', 'day_off', 'unscheduled'].map((kind) => state(kind)), [null, null, null, null]);
 });

@@ -1,9 +1,8 @@
 /** Apresentação do dia no modal do fechamento: linha do dia e rótulo na fila. Puro e só de leitura. */
 import { fiscalClock, plannedBreakMinutesOf, type DayView } from "../rep-p/day-model";
 
-import type { ClosureDayRow } from "./closure-person-record-model";
+import type { ClosureDayStatus } from "./closure-person-record-model";
 
-const OPEN_ABSENCE = ["submitted", "in_review", "adjustments_requested"];
 const toMinutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
 const toClock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}h`;
 
@@ -73,13 +72,10 @@ export function suppressedBreakNote(day: DayView, lines: Array<{ nature: string;
   return { pays: false as const, text: "A política vigente não paga o intervalo suprimido neste dia (ou o dia está em conferência). Nada será lançado por este intervalo." };
 }
 
-export type QueueTag = { label: "pedido" | "ausência" | "alerta" | "liberado" | "aviso" | "noite"; tone: "warn" | "info" | "danger" | "neutral" };
+export type QueueTag = { label: "ok" | "a tratar"; tone: "ok" | "danger" };
 
-/** Rótulo da fila a partir da situação que o registro já calculou com a resposta do servidor. */
-export function queueTag(row: Pick<ClosureDayRow, "kind" | "released" | "day">): QueueTag {
-  if (row.kind === "request") return row.day.absence && OPEN_ABSENCE.includes(row.day.absence.status) ? { label: "ausência", tone: "info" } : { label: "pedido", tone: "warn" };
-  if (row.released) return { label: "liberado", tone: "neutral" };
-  if (row.kind === "alert") return { label: "alerta", tone: "danger" };
-  if (row.kind === "overnight") return { label: "noite", tone: "warn" };
-  return { label: "aviso", tone: "neutral" };
+/** Rótulo de cada dia na fila do modal: só "ok" ou "a tratar". */
+export function queueTag(status: ClosureDayStatus | null): QueueTag | null {
+  if (!status) return null;
+  return status === "ok" ? { label: "ok", tone: "ok" } : { label: "a tratar", tone: "danger" };
 }

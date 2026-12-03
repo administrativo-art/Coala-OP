@@ -342,3 +342,56 @@ Pendentes que não impediram ligar: cancelamento que pode ficar preso quando uma
 Decisões do programador: extra que pede aprovação exige a escolha entre folha e banco; sem ela o mês não fecha; “Confirmar banco e extras” deixa de aprovar pela sugestão. Substitui, para este item, o “não cria bloqueio” de 8.5 e 8.6. Domingo e feriado continuam automáticos. Implementação local em `feat/he-exige-decisao`, revisada por Doc Brown em duas rodadas (parecer orientativo, sem bloqueio na segunda). Confirmado pelo programador em 02/12: toda extra que pede aprovação precisa de destino; faixa sem destino trava o mês e o cadastro passa a recusá-la; só o dia com batida de ensaio não trava. Limite diário ou semanal, dia fora da escala e sem faixa seguem sem travar o fechamento.
 
 Decisões da mesma data sobre os documentos, ainda não implementadas: o do contador leva só a lista do que entra no contracheque (sem banco de horas); o documento interno, assinado, discrimina tudo; assinatura sem campos de data e hora.
+
+## 10. Como retomar (pausa pedida pelo programador em 02/12/2026)
+
+### 10.1 No ar
+
+Hora extra exige destino (8.9): publicada em 02/12/2026 (PR #1088 na `main`, #1089 em `production`). O texto de 8.9 que fala em “implementação local” está superado.
+
+### 10.2 PDFs do fechamento: implementados em 03/12/2026, não publicados
+
+Em 03/12/2026 ("PDF's pode finalizar") os itens 1, 2, 3 e 5 abaixo foram implementados; revisão de ponto apontou lista em dobro entre organizações e máscara de CPF diferente da do portal, ambas corrigidas. Falta conferir o carimbo da Autentique em envio real, o programador aprovar os exemplos e publicar. O texto abaixo é o estado de 02/12, para histórico.
+
+Decisões já tomadas, não perguntar de novo:
+
+- Estilo Coala: logotipo, papel timbrado, visual dinâmico, mês inteiro.
+- Dois documentos diferentes. **Contador:** só a lista, por colaborador, do que entra no contracheque (extra paga por escolha, extra obrigatória, intervalo com adicional e demais rubricas da folha); sem banco de horas e sem detalhamento. **Individual, assinado:** tudo discriminado.
+- Assinatura sem campos de data e hora (a assinatura eletrônica registra); sem campo de assinatura da empresa na folha. A assinatura automática `.p7s` da empresa continua.
+
+Estado na worktree `Coala-OP-intrajornada-modal`, branch `feat/pdf-fechamento-coala`, **sem commit** e sem revisão de ponto:
+
+- Escrito: base visual (`closing-pdf-kit.ts`); “para onde foi cada hora” (`closing-hours.ts`, `closing-hours-pdf.ts`); espelho no visual novo com o mesmo conteúdo legal (`mirror-pdf.ts`); página do termo com campo de assinatura na posição da Autentique (`closing-package.ts`); envio do pacote com o resumo das horas; `checkedPayrollRubrics`, usada também pelo portal; `readClosedMonthHours`.
+- Verificado: só `typecheck` e `tests/unit/dp-time-mirror.test.ts` (8/8). Nenhum PDF conferido visualmente.
+
+Falta, na ordem:
+
+1. PDF do contador: servidor, rota e botão no Fechamento. Mesmos lançamentos do portal (`readBankStatementForProvider` + `checkedPayrollRubrics`); só pessoas “prontas” em `readPayrollReadiness`, as demais listadas como “conferir”; separado por CNPJ do empregador (mais de um no mês: “conferir”); CPF mascarado; acesso igual ao de baixar arquivos do pacote; cada download em `actionLogs` com o hash; gerado na hora, sem armazenar.
+2. Incluir logotipo e timbrado em `outputFileTracingIncludes` do `next.config` para as rotas de pacote, espelho, prévia do modelo e PDF do contador. **Sem isso o envio falha em produção.**
+3. `MIRROR_RENDERER_VERSION` não pode mudar: o portal do contador exige o valor atual.
+4. Testes (pacote, portal, fechamento), classificação de coleções, `docs/engineering/document-trails.md`.
+5. Gerar os dois exemplos com dados fictícios e mostrar ao programador.
+6. Revisão Doc Brown, commit e publicação (já autorizada em 02/12).
+
+Documentos enviados para assinatura antes da publicação saem no visual antigo.
+
+### 10.3 Telas do plano que ainda faltam
+
+Conferir no código antes de programar; a lista vem deste plano e da trilha atual da pessoa.
+
+| Tela | Situação |
+|---|---|
+| Etapa 1: “Marcar mês conferido” (7 etapas, 3.1) | não implementada |
+| Etapa 2: “Voltar ao da etapa 1”, interjornada e noturno na divisão das horas (8.6) | não implementados |
+| Etapa 3: conferência antes de fechar a organização, com tabela por pessoa e totais (3.4) | não implementada como desenhada; hoje há a trilha da competência |
+| Trilha da pessoa: “Resumo do colaborador” e “Fechamento da folha” | só os passos na trilha; sem tela própria de resumo |
+| Fase 5 (tela I2): etapas por pessoa depois do fechamento — contador, retorno, assinatura, fechamento geral | só o agrupamento por etapa (8.7) |
+| Modal do dia: liberação do dia dentro do modal (8.4) | pendente; conferir |
+
+### 10.4 Outras pendências
+
+- Aprovar ajuste que deixa o dia com número ímpar de batidas não gera aviso (visto em 02/12: ajuste somou batidas já registradas). Proposta, ainda sem decisão: avisar na aprovação.
+- Limite diário ou semanal, dia fora da escala e sem faixa ficam em conferência e não travam o fechamento; não há ação para resolvê-los.
+- Jurídico, sem resposta: base do banco de horas (CLT art. 59, §§ 2º e 5º; Súmula 85, V), escolha unilateral entre folha e banco, valor no banco de domingo e feriado.
+- Riscos da revisão de ponto da hora extra: correção de política não alcança o primeiro dia de vigência; aprovação depois de fechar usa a política atual e aprova a linha inteira acima do limite; estorno não impede a própria pessoa.
+- Menores: posição do botão voltar; editores de Jornadas, Turnos e Ausências em modal por etapas; confirmar código da intrajornada (`HEI`) na folha; paridade de tolerância no Coala Go.

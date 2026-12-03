@@ -60,7 +60,7 @@ export function absenceCoverage(dayAbsence: DayView["absence"], request: { unit:
  * O ponto é de uso exclusivo do colaborador: aqui o DP só decide pedidos feitos por ele (ajuste e ausência) e consulta
  * batidas e política; nada grava batida ou pedido em nome da pessoa. Clicar fora não fecha (Esc e "Fechar" fecham).
  */
-export function ClosureFocusMode({ open, onOpenChange, startDate, queueDates, dayState, tagOf, competenceLabel, days, today, adjustments, bank, unitNames, employeeName, employeeUid, firebaseUser, onChanged, overtime, onOvertimeSaved, release, checks }: {
+export function ClosureFocusMode({ open, onOpenChange, startDate, queueDates, dayState, tagOf, statusOf, competenceLabel, days, today, adjustments, bank, unitNames, employeeName, employeeUid, firebaseUser, onChanged, overtime, onOvertimeSaved, release, checks }: {
   /** Aviso conferido e abono de falta automática. */
   checks?: DayChecks;
   /** Liberação de alerta dentro do modal; ausente onde não se fecha competência. */
@@ -78,6 +78,8 @@ export function ClosureFocusMode({ open, onOpenChange, startDate, queueDates, da
   competenceLabel?: string;
   /** Rótulo de cada dia na fila, calculado por quem conhece a resposta do servidor. */
   tagOf?: (date: string) => QueueTag | null;
+  /** Situação do dia no cabeçalho (OK ou A tratar); ocorrência de dia OK fica sem cor. */
+  statusOf?: (date: string) => "ok" | "to_treat" | null;
   days: DayView[];
   today: string;
   adjustments: AdjustmentView[];
@@ -93,6 +95,7 @@ export function ClosureFocusMode({ open, onOpenChange, startDate, queueDates, da
   useEffect(() => { if (open) setDate(startDate ?? queue[0] ?? null); }, [open, startDate]); // eslint-disable-line react-hooks/exhaustive-deps
   const day = days.find((item) => item.date === date) ?? null;
   const position = date ? queue.indexOf(date) : -1;
+  const status = date ? statusOf?.(date) ?? null : null;
   const next = position >= 0 ? queue[position + 1] : queue.find((item) => item > (date ?? ""));
   const previous = position > 0 ? queue[position - 1] : null;
 
@@ -108,10 +111,11 @@ export function ClosureFocusMode({ open, onOpenChange, startDate, queueDates, da
                 <span className="basis-full text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-ds-ink-muted">{[employeeName, competenceLabel, "tratar o dia"].filter(Boolean).join(" · ")}</span>
                 <DialogPrimitive.Title className="text-xl font-black text-ds-ink">{WEEKDAYS[new Date(`${day.date}T12:00:00Z`).getUTCDay()]}, {dateBR(day.date)}</DialogPrimitive.Title>
                 <DialogPrimitive.Description className="sr-only">Tratamento do dia de {employeeName} no saneamento da folha.</DialogPrimitive.Description>
-                {day.incidents.map((incident) => <StatusPill key={incident} variant={INCIDENT_SEVERITY[incident] === "danger" ? "danger" : "warn"}>{INCIDENTS[incident].label}</StatusPill>)}
+                {status ? <StatusPill variant={status === "ok" ? "ok" : "danger"}>{status === "ok" ? "✓ OK" : "A tratar"}</StatusPill> : null}
+                {day.incidents.map((incident) => <StatusPill key={incident} variant={status === "ok" ? "neutral" : INCIDENT_SEVERITY[incident] === "danger" ? "danger" : "warn"}>{INCIDENTS[incident].label}</StatusPill>)}
                 {day.absence ? <StatusPill variant={absenceStatus(day.absence.status, day.absence.approvedByInaction).variant}>{day.absence.typeName} · {absenceStatus(day.absence.status, day.absence.approvedByInaction).label}</StatusPill> : null}
                 {dayState?.(day.date) === "blocks" ? <StatusPill variant="danger">Trava o fechamento</StatusPill> : null}
-                {dayState?.(day.date) === "released" ? <StatusPill variant="neutral">Liberado pelo RH</StatusPill> : null}
+                {!statusOf && dayState?.(day.date) === "released" ? <StatusPill variant="neutral">Liberado pelo RH</StatusPill> : null}
                 <span className="ml-auto text-xs font-bold text-ds-ink-muted">{position >= 0 ? `Dia ${position + 1} de ${queue.length} a tratar` : `${queue.length} ${queue.length === 1 ? "dia" : "dias"} a tratar`}</span>
                 <DialogPrimitive.Close asChild><Button variant="ds-secondary" size="sm"><X className="h-4 w-4" aria-hidden /> Fechar</Button></DialogPrimitive.Close>
               </div>
@@ -122,7 +126,7 @@ export function ClosureFocusMode({ open, onOpenChange, startDate, queueDates, da
                     className={cn("flex min-w-[74px] shrink-0 flex-col items-start rounded-ds-md border bg-ds-surface px-2.5 py-1.5 text-left",
                       item === day.date ? "border-ds-ink shadow-[inset_0_0_0_1px_var(--ds-ink)]" : "border-ds-border hover:border-ds-ink-faint")}>
                     <span className="font-ds-mono text-[12px] font-extrabold text-ds-ink">{item.slice(8, 10)}/{item.slice(5, 7)}</span>
-                    <span className={cn("text-[10.5px] font-extrabold", tag?.tone === "danger" ? "text-ds-danger" : tag?.tone === "warn" ? "text-ds-warn" : tag?.tone === "info" ? "text-ds-info" : "text-ds-ink-muted")}>{tag?.label}</span>
+                    <span className={cn("text-[10.5px] font-extrabold", tag?.tone === "ok" ? "text-ds-ok" : "text-ds-danger")}>{tag?.label}</span>
                   </button>;
                 })}
               </nav> : null}

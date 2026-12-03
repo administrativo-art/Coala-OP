@@ -136,6 +136,7 @@ const packageVersion = z.number().int().positive();
 export const closingPackageFilesQuerySchema = z.object({ competence, employeeUid: uid, version: z.coerce.number().int().positive().optional(),
   attempt: z.coerce.number().int().positive().optional(), file: z.enum(['sent', 'signed', 'company_signature']).optional() }).strict()
   .refine((value) => !value.file || (value.version && value.attempt), 'Informe a versão e o envio do arquivo.');
+export const closingAccountantQuerySchema = z.object({ competence, organizationKey: organizationKey.optional() }).strict();
 export const closingPackageActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('send'), competence, expectedVersion: packageVersion, employeeUid: uid }).strict(),
   z.object({ action: z.literal('finalize'), competence, expectedVersion: packageVersion, organizationKey: organizationKey.optional() }).strict(),
