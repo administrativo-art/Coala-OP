@@ -430,11 +430,12 @@ private fun installUpdate(context: android.content.Context, file: File) {
 @Composable private fun PendingDaysNotice(dates: List<String>, readOnly: Boolean, onOpen: () -> Unit) {
     val label = dates.joinToString(", ") { it.substring(8, 10) + "/" + it.substring(5, 7) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Tokens.warningBg)
-        .then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Ver pendências do ponto") { onOpen() })
+        .clickable(role = Role.Button, onClickLabel = "Ver pendências do ponto") { onOpen() }
         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(if (dates.size == 1) "1 dia com pendência no ponto" else "${dates.size} dias com pendência no ponto", color = Tokens.warning, style = MaterialTheme.typography.titleMedium)
         Text(label, color = Tokens.ink, style = MaterialTheme.typography.bodyLarge)
-        if (!readOnly) Text("Toque para resolver", color = Tokens.warning, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+        // Em "Visualizar como" a tela abre para consulta; o servidor recusa qualquer envio.
+        Text(if (readOnly) "Toque para ver · somente consulta" else "Toque para resolver", color = Tokens.warning, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
     }
 }
 @Composable internal fun HomeModuleContent(modules: Modules?, visibleToday: HomeToday, visiblePendingCount: Int,
