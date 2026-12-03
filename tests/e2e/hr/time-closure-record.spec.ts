@@ -220,6 +220,9 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByRole('group').filter({ hasText: 'Dias com hora extra' }).getByText('Folha · 50%').first()).toBeVisible();
   await expect(page.getByText(/Política de hora extra aplicada · Política E2E/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirmar banco e extras' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Continuar para o resumo' }).click();
+  await expect(page.getByRole('button', { name: 'Fechar o mês (todas as organizações)' })).toHaveCount(1);
+  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Banco de horas e extras/ }).click();
   await page.screenshot({ path: testInfo.outputPath('etapa2-revisao.png'), fullPage: true });
   await page.getByRole('button', { name: 'Todos os meses' }).first().click();
   await openCard(closedMonth);
@@ -264,7 +267,7 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
     payroll: { rubrics: [{ ...rubric, item: 'overtime', label: 'Hora extra', nature: '1003', minutes: 60, ratePercent: 50, additional: 'included', launchMinutes: 90, explanation: 'O adicional já está incluído na quantidade.' }],
       overtime: [], absenceEffects: [], unjustifiedAbsenceDates: [], scheduledDays: 1, workedDays: 1, creditMinutes: 0, debitMinutes: 0, monthBalanceMinutes: 0,
       discountMinutes: 0, nightMinutes: 0, expiredCreditMinutes: 0, bankPayrollMinutes: 0, payrollOvertimeMinutes: 60 } } };
-  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Fechamento da folha/ }).click();
+  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Documentos do mês/ }).click();
   const accountant = page.getByRole('region', { name: 'Liberar ao contador' });
   await accountant.getByRole('button', { name: 'Liberar ao contador' }).click();
   await expect(accountant.getByRole('combobox', { name: 'Acesso do contador' })).toHaveValue('g');
@@ -356,7 +359,8 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   await page.screenshot({ path: testInfo.outputPath('organizacao-pessoa.png'), fullPage: true });
 
   // Fechar: a conferência de alertas termina num botão, sem digitar nada.
-  await page.getByRole('button', { name: /^Conferir e fechar Organização sem nome/ }).first().click();
+  await page.getByRole('button', { name: /Resumo e fechamento/ }).click();
+  await page.getByRole('button', { name: /^Fechar o mês · Organização sem nome/ }).click();
   await page.getByRole('button', { name: /^Fechar .* · Organização sem nome/ }).click();
   await expect(page.getByText('Fechada · versão 1').first()).toBeVisible();
   expect(sent[0]).toMatchObject({ method: 'POST', body: { action: 'closeOrganization', competence: month, organizationKey: 'org:norte-e2e', expectedVersion: 0 } });
