@@ -123,6 +123,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
         })}
       </ol>
 
+      {overtime.error && active < 2 ? <p role="alert" className="text-sm font-semibold text-ds-danger">{overtime.error} Sem essa leitura não dá para ver nem ajustar a hora extra por dia.</p> : null}
+
       {/* As duas primeiras etapas ficam montadas para alimentar a situação da trilha; só a ativa aparece. */}
       <section className={cn("space-y-4", active !== 0 && "hidden")}>
         <ClosurePersonRecord firebaseUser={firebaseUser} competence={competence} person={person} alerts={alerts} onSummary={onSummary} onDecided={onDecided}
@@ -162,7 +164,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
         </div>}
         {closed ? <BreakDecisionCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} refreshKey={dataKey}
           onSaved={() => { dataChanged(); onBankUpdated(); }} /> : null}
-        <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed hideLines={Boolean(review)} onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />
+        <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed hideMonth={review ? competence : undefined} onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />
       </section>
 
       {active === 2 ? (

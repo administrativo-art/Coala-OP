@@ -56,7 +56,7 @@ test('sem destino: só a extra que pede aprovação sem escolha; automática e d
 
 test('conta do mês: trabalhadas menos jornada, depois folha e sem destino, fecha no saldo do banco sem sobra', () => {
   const day = (date: string, workedMinutes: number, referenceMinutes: number, deltaMinutes: number | null) =>
-    ({ date, workedMinutes, plannedMinutes: referenceMinutes, referenceMinutes, deltaMinutes });
+    ({ date, status: 'computed' as const, workedMinutes, plannedMinutes: referenceMinutes, referenceMinutes, deltaMinutes });
   // 184h30 trabalhadas, 183h20 de jornada; 6 min de tolerância; 7h00 de extra (5h25 folha, 0h50 sem destino, 0h45 banco) e 5h56 de débito.
   const ledger = monthLedger({ days: [day('2026-11-02', 11070, 11000, 64)], lines: [
     { date: '2026-11-02', line: { nature: 'payroll_overtime', minutes: 325, reason: 'worked_more' } },
@@ -65,14 +65,26 @@ test('conta do mês: trabalhadas menos jornada, depois folha e sem destino, fech
     { date: '2026-11-02', line: { nature: 'bank_debit', minutes: 356, reason: 'worked_less' } }] });
   assert.deepEqual(ledger.totals, { worked: 11070, planned: 11000, reference: 11000, extra: 420, debit: 356 });
   assert.equal(ledger.result.adjust, -6);
-  assert.deepEqual(ledger.destination, { payroll: 325, open: 50, factorBonus: 0, other: 0, bank: -311 });
+  assert.deepEqual(ledger.destination, { payroll: 325, open: 50, held: 0, factorBonus: 0, other: 0, bank: -311 });
 });
 
 test('conta do mês: dia sem cálculo fica fora e saldo pago do banco não vira hora extra', () => {
-  const ledger = monthLedger({ days: [{ date: '2026-11-02', workedMinutes: 300, plannedMinutes: null, referenceMinutes: null, deltaMinutes: null }],
+  const ledger = monthLedger({ days: [{ date: '2026-11-02', status: 'unresolved', workedMinutes: 300, plannedMinutes: null, referenceMinutes: null, deltaMinutes: null }],
     lines: [{ date: '2026-11-02', line: { nature: 'payroll_overtime', minutes: 60, reason: 'payroll_settlement' } }] });
   assert.equal(ledger.result.uncomputed, 1);
   assert.equal(ledger.result.worked, 0);
   assert.equal(ledger.totals.extra, 0);
   assert.equal(ledger.destination.payroll, 0);
+});
+
+test('conta do mês: banco desligado retém a falta sem virar extra, faixa em conferência é extra a decidir e folga não conta', () => {
+  const ledger = monthLedger({ days: [
+    { date: '2026-11-02', status: 'computed', workedMinutes: 450, plannedMinutes: 480, referenceMinutes: 480, deltaMinutes: -30 },
+    { date: '2026-11-03', status: 'computed', workedMinutes: 520, plannedMinutes: 480, referenceMinutes: 480, deltaMinutes: 40 },
+    { date: '2026-11-04', status: 'off', workedMinutes: 0, plannedMinutes: null, referenceMinutes: 0, deltaMinutes: null }],
+  lines: [{ date: '2026-11-02', line: { nature: 'review', minutes: 30, reason: 'needs_review' } },
+    { date: '2026-11-03', line: { nature: 'review', minutes: 40, reason: 'worked_more' } }] });
+  assert.equal(ledger.totals.extra, 40);
+  assert.equal(ledger.result.uncomputed, 0);
+  assert.deepEqual(ledger.destination, { payroll: 0, open: 40, held: 30, factorBonus: 0, other: 0, bank: 0 });
 });

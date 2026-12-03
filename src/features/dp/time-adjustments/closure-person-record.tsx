@@ -210,7 +210,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   const matches: Record<DayFilter, (row: ClosureDayRow) => boolean> = {
     all: () => true, to_treat: (row) => statusOf(row) === "to_treat", ok: (row) => statusOf(row) === "ok", clear: (row) => row.kind === "clear", marks: (row) => row.day.markings.length > 0,
     absence: (row) => row.day.absence !== null || row.kind === "automatic_absence", adjustment: (row) => adjustmentDates.has(row.day.date),
-    to_review: (row) => reviewDates.has(row.day.date), warnings: (row) => row.kind === "warning" || row.kind === "overnight",
+    to_review: (row) => reviewDates.has(row.day.date), warnings: (row) => (row.kind === "warning" || row.kind === "overnight") && statusOf(row) !== null,
   };
   const visible = rows.filter(matches[filter]);
   const checks = rows.flatMap((row) => { const state = checkOf(row.day.date); return state ? [state] : []; });

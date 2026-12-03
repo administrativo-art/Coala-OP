@@ -39,6 +39,8 @@ function Card({ label, value, hint, className }: { label: string; value: string;
   </div>;
 }
 
+const PARTIAL = "Você não acessa todos os dias deste mês: os números abaixo são só dos dias que você vê, não o mês inteiro.";
+
 function Line({ label, value, total, className }: { label: string; value: string; total?: boolean; className?: string }) {
   return <div className={cn("flex items-baseline justify-between gap-3 py-1.5", total ? "border-t-2 border-ds-ink font-black" : "border-b border-dashed border-ds-divider")}>
     <dt>{label}</dt><dd className={cn("whitespace-nowrap font-ds-mono font-bold", total && "text-lg", className)}>{value}</dd>
@@ -52,10 +54,11 @@ export function BankMonthSummary({ review, notes }: { review: MonthReview; notes
     <header className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-divider px-4 py-3">
       <h4 className="text-sm font-black text-ds-ink">Resumo do mês</h4><span className="text-xs text-ds-ink-faint">prévia das batidas oficiais</span>
     </header>
+    {review.partialAccess ? <p role="alert" className="border-b border-ds-divider px-4 py-2 text-sm font-semibold text-ds-caution">{PARTIAL}</p> : null}
     <div className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-3">
       <Card label="Horas trabalhadas" value={hm(totals.worked)} hint="batidas do mês" />
-      <Card label="Esperadas pelo turno" value={hm(totals.planned)} hint="escala definida" />
-      <Card label="Esperadas pela jornada" value={hm(totals.reference)} hint="base do saldo" />
+      <Card label="Esperadas pelo turno" value={hm(totals.planned)} hint="escala, dias calculados" />
+      <Card label="Esperadas pela jornada" value={hm(totals.reference)} hint="base do saldo, dias calculados" />
       <Card label="Horas extras" value={hm(totals.extra)} hint="detalhe abaixo" />
       <Card label="Débitos" value={totals.debit ? `−${hm(totals.debit)}` : "—"} hint="trabalhou menos" className={totals.debit ? "text-ds-danger" : undefined} />
       <Card label="Saldo do banco no mês" value={signed(destination.bank)} hint="crédito no banco menos débitos" className={tone(destination.bank)} />
@@ -77,12 +80,13 @@ export function BankOvertimeDays({ review, overtime, definedIn, employeeUid, fir
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const view = overtime.view!;
-  const lines = review.lines.filter((item) => isOvertimeLine(item.line));
+  const delta = new Map(review.days.map((day) => [day.date, day.deltaMinutes]));
+  const lines = review.lines.filter((item) => isOvertimeLine(item.line, delta.get(item.date)));
   // Escolha que perdeu o efeito não gera lançamento, mas continua ajustável.
   const silent = view.days.filter((day) => !lines.some((item) => item.date === day.date));
   const items = [...lines.map((item) => ({ date: item.date, line: item.line as MonthReview["lines"][number]["line"] | null })),
     ...silent.map((day) => ({ date: day.date, line: null }))].sort((left, right) => left.date.localeCompare(right.date));
-  const total = lines.reduce((sum, item) => sum + overtimeMinutes(item.line), 0);
+  const total = lines.reduce((sum, item) => sum + overtimeMinutes(item.line, delta.get(item.date)), 0);
   const open = lines.reduce((sum, item) => sum + (item.line.nature === "review" ? item.line.minutes : 0), 0);
   const days = new Set(lines.map((item) => item.date)).size;
   return <Fold title="Dias com hora extra" aside={`${days} ${days === 1 ? "dia" : "dias"} · ${hm(total)}${open ? ` · ${durationLabel(open)} sem destino` : ""}`}>
@@ -98,7 +102,7 @@ export function BankOvertimeDays({ review, overtime, definedIn, employeeUid, fir
             <td className="whitespace-nowrap px-3 py-2 font-ds-mono font-bold">{dayMonth(item.date)}</td>
             <td className="px-3 py-2 font-bold">{item.line ? name ? `${name} · ${item.line.ratePercent ?? 0}%` : "Sem faixa definida" : "—"}</td>
             <td className="px-3 py-2 text-ds-ink-2">{item.line ? REASON_LABELS[item.line.reason] : "Escolha sem efeito"}</td>
-            <td className="whitespace-nowrap px-3 py-2 font-ds-mono font-bold">{item.line ? durationLabel(overtimeMinutes(item.line)) : "—"}</td>
+            <td className="whitespace-nowrap px-3 py-2 font-ds-mono font-bold">{item.line ? durationLabel(overtimeMinutes(item.line, delta.get(item.date))) : "—"}</td>
             <td className="whitespace-nowrap px-3 py-2">{item.line ? <StatusPill variant={lineVariant(item.line.nature)}>{destinationLabel(item.line)}</StatusPill> : "—"}</td>
             <td className="px-3 py-2 text-xs text-ds-ink-muted">{item.line ? definedIn(item.date, item.line) : "—"}</td>
             <td className="whitespace-nowrap px-3 py-2">{adjustable ? <Button type="button" variant="ds-secondary" size="sm" aria-expanded={editing === item.date}
@@ -132,7 +136,7 @@ export function BankMonthDays({ review }: { review: MonthReview }) {
         <td className="px-3 py-1.5 font-ds-mono text-ds-ink-muted">{signed(row.adjust ?? 0)}</td>
         <td className="px-3 py-1.5 font-ds-mono">{hm(row.extra)}</td>
         <td className="px-3 py-1.5 font-ds-mono text-ds-danger">{row.debit ? `−${hm(row.debit)}` : "—"}</td>
-        <td className={cn("px-3 py-1.5 font-ds-mono font-bold", tone(row.balance ?? 0))}>{row.balance === null ? "sem cálculo" : signed(row.balance)}</td>
+        <td className={cn("px-3 py-1.5 font-ds-mono font-bold", tone(row.balance ?? 0))}>{row.balance === null ? row.status === "off" ? "folga" : row.status === "future" ? "a acontecer" : "sem cálculo" : signed(row.balance)}</td>
         <td className="px-3 py-1.5"><span className="flex flex-wrap gap-1">{row.lines.map((line, index) => <StatusPill key={index} variant={lineVariant(line.nature)}>{destinationLabel(line)}</StatusPill>)}</span></td>
       </tr>)}</tbody>
       <tfoot><tr className="bg-ds-ink font-extrabold text-white">
@@ -144,13 +148,14 @@ export function BankMonthDays({ review }: { review: MonthReview }) {
     </table></div>
     <section aria-label="Como chegamos ao saldo" className="space-y-3 border-t border-ds-divider bg-ds-warm/40 p-4 text-sm">
       <h5 className="font-black text-ds-ink">Como chegamos ao saldo</h5>
+      {review.partialAccess ? <p className="text-sm font-semibold text-ds-caution">{PARTIAL}</p> : null}
       <div className="grid gap-3 lg:grid-cols-2">
         <div className="rounded-ds-btn-lg border border-ds-border bg-ds-surface p-3">
           <p className="font-bold">1 · Sobrou ou faltou hora no mês?</p>
           <dl>
             <Line label="Trabalhou" value={hm(result.worked)} />
             <Line label="Precisava trabalhar (jornada)" value={`− ${hm(result.reference)}`} />
-            {adjustTotal ? <Line label="Tolerância, abonos e faltas já descontadas" value={`${adjustTotal > 0 ? "+" : "−"} ${hm(adjustTotal)}`} /> : null}
+            {adjustTotal ? <Line label="Ajustes (tolerância, abonos, noturno, faltas já descontadas)" value={`${adjustTotal > 0 ? "+" : "−"} ${hm(adjustTotal)}`} /> : null}
             <Line total label={result.total < 0 ? "Faltou no mês" : "Sobrou no mês"} value={signed(result.total)} className={tone(result.total)} />
           </dl>
           {result.uncomputed ? <p className="mt-1 text-xs text-ds-caution">{result.uncomputed} {result.uncomputed === 1 ? "dia ainda sem cálculo fica" : "dias ainda sem cálculo ficam"} fora desta conta{result.uncomputedWorked ? ` (${durationLabel(result.uncomputedWorked)} trabalhadas)` : ""}.</p> : null}
@@ -161,17 +166,18 @@ export function BankMonthDays({ review }: { review: MonthReview }) {
             <Line label={result.total < 0 ? "Faltou no mês" : "Sobrou no mês"} value={signed(result.total)} />
             {destination.payroll ? <Line label="Vai ser pago em dinheiro na folha" value={`− ${hm(destination.payroll)}`} /> : null}
             {destination.open ? <Line label="Esperando decisão do DP" value={`− ${hm(destination.open)}`} className="text-ds-caution" /> : null}
-            {destination.factorBonus ? <Line label="Acréscimo do banco (hora que vale mais)" value={`+ ${hm(destination.factorBonus)}`} /> : null}
+            {destination.held ? <Line label="Falta retida em conferência (não lançada no banco)" value={`+ ${hm(destination.held)}`} className="text-ds-caution" /> : null}
+            {destination.factorBonus ? <Line label="Ajuste do fator do banco" value={signed(destination.factorBonus)} /> : null}
             {destination.other ? <Line label="Outros lançamentos" value={signed(destination.other)} /> : null}
             <Line total label="Fica no banco de horas" value={signed(destination.bank)} className={tone(destination.bank)} />
           </dl>
         </div>
       </div>
-      <p className="rounded-ds-btn border-l-4 border-ds-accent-ink bg-ds-surface px-3 py-2">
+      {review.partialAccess ? null : <p className="rounded-ds-btn border-l-4 border-ds-accent-ink bg-ds-surface px-3 py-2">
         {destination.bank ? <>A pessoa <strong>{owes ? "fica devendo" : "fica com"} {hm(destination.bank)}</strong> {owes ? "ao banco" : "de crédito no banco"} neste mês.</> : "O banco fica zerado neste mês."}
         {destination.payroll ? ` ${hm(destination.payroll)} serão pagas em dinheiro e, por isso, não entram no banco.` : ""}
         {destination.open ? <span className="block text-ds-caution">Falta decidir {hm(destination.open)}: se for para a folha, o banco não muda; se for para o banco, {plainFactor ? `o resultado passa a ${afterBank}` : "o saldo aumenta pelo crédito da faixa"}.</span> : null}
-      </p>
+      </p>}
     </section>
   </Fold>;
 }

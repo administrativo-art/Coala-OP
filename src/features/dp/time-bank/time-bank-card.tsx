@@ -63,7 +63,7 @@ const parseHm = (value: string) => {
  * Ao abrir, apura (uma vez por versão do fechamento) os meses fechados do ciclo que ainda não têm apuração.
  * No painel do DP (`employeeUid`), mostra o banco da pessoa na data informada.
  */
-export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = false, detailed = false, detailHref, onLoaded, autoGenerate = true, onUpdated , hideLines = false }: { hideLines?: boolean;
+export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = false, detailed = false, detailHref, onLoaded, autoGenerate = true, onUpdated , hideMonth }: { /** Competência já listada na tela (etapa 2): dela ficam só os pendentes de aprovação. */ hideMonth?: string;
   firebaseUser: FirebaseUser | null;
   employeeUid?: string;
   date?: string;
@@ -171,7 +171,7 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
   const statement = data.statement;
   const open = statement.missing.filter((competence) => !data.closures[competence]);
   // Com a lista do mês já na tela (etapa 2), aqui ficam só os lançamentos que ainda pedem aprovação.
-  const lines = [...statement.lines].reverse().filter((item) => !hideLines || (item.closureVersion > 0 && item.line.reason === "pending_approval"));
+  const lines = [...statement.lines].reverse().filter((item) => !hideMonth || !item.date.startsWith(hideMonth) || (item.closureVersion > 0 && item.line.reason === "pending_approval"));
   return (
     <div className={detailed ? "min-w-0 space-y-4 rounded-ds-card border border-ds-border bg-ds-surface p-5" : "min-w-0 space-y-2 overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface p-3"}>
       {error ? <p role="alert" className="text-xs font-semibold text-ds-danger">{error}</p> : null}
@@ -225,7 +225,7 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
             </li>
           ))}
         </ul>
-      ) : detailed && !hideLines ? <p className="text-xs text-ds-ink-muted">Nenhum lançamento no ciclo ainda.</p> : null}
+      ) : detailed && !hideMonth ? <p className="text-xs text-ds-ink-muted">Nenhum lançamento no ciclo ainda.</p> : null}
       {detailed && lines.length > VISIBLE_LINES ? <Button variant="ds-ghost" size="sm" onClick={() => setExpanded((value) => !value)}>{expanded ? "Mostrar menos" : `Ver os ${lines.length} lançamentos`}</Button> : null}
       {!detailed && detailHref ? <Button asChild variant="ds-secondary" size="sm" className="w-full"><Link href={detailHref}>Ver banco de horas detalhado</Link></Button> : null}
       {detailed && employeeUid && canManage ? <div className="space-y-2 border-t border-ds-divider pt-2">

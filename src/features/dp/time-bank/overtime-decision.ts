@@ -36,7 +36,9 @@ export type ReviewPolicy = {
 export type BankReviewConfirmation = { by: string; at: string; current: boolean };
 /** Etapa 2: os lançamentos do mês já com as escolhas, como o fechamento os calcularia agora. */
 /** Horas de um dia apurado, para a etapa 2 mostrar a conta do mês. `deltaMinutes` nulo: dia sem cálculo. */
-export type ReviewDay = { date: string; workedMinutes: number; plannedMinutes: number | null; referenceMinutes: number | null; deltaMinutes: number | null };
+export type ReviewDay = { date: string;
+  /** computed: entra na conta; off: folga sem trabalho; future: ainda não aconteceu; unresolved: o DP precisa resolver. */
+  status: 'computed' | 'off' | 'future' | 'unresolved'; workedMinutes: number; plannedMinutes: number | null; referenceMinutes: number | null; deltaMinutes: number | null };
 export type MonthReview = {
   /** Dias visíveis a quem consulta. */
   days: ReviewDay[];
