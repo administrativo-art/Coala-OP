@@ -1,5 +1,7 @@
 package com.coalaone.go
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -217,6 +219,8 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
             onInformAbsence = { date -> nav.navigate("requests/absence/$date") }) }
         composable("time/register") { entry -> TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back, startConfirming = true,
             onInformAbsence = { date -> nav.navigate("requests/absence/$date") }) }
+        composable("time/pending") { entry -> TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back, startPending = true,
+            onInformAbsence = { date -> nav.navigate("requests/absence/$date") }) }
         composable("time/day/{date}", arguments = listOf(navArgument("date") { type = NavType.StringType })) { entry ->
             TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back, startDayDetail = entry.arguments?.getString("date"),
                 onInformAbsence = { date -> nav.navigate("requests/absence/$date") })
@@ -425,16 +429,18 @@ private fun installUpdate(context: android.content.Context, file: File) {
 /** Aviso fixo na tela inicial: fica enquanto houver dia com pendência de ponto, e os dias se acumulam. */
 @Composable private fun PendingDaysNotice(dates: List<String>, readOnly: Boolean, onOpen: () -> Unit) {
     val label = dates.joinToString(", ") { it.substring(8, 10) + "/" + it.substring(5, 7) }
-    Column(Modifier.fillMaxWidth().background(Tokens.warningBg, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(if (dates.size == 1) "Você tem 1 dia com pendência no ponto" else "Você tem ${dates.size} dias com pendência no ponto", color = Tokens.warning, style = MaterialTheme.typography.titleSmall)
-        Text("$label. O aviso fica até você tratar todos.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
-        if (!readOnly) Action("Resolver", false) { onOpen() }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Tokens.warningBg)
+        .then(if (readOnly) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Ver pendências do ponto") { onOpen() })
+        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(if (dates.size == 1) "1 dia com pendência no ponto" else "${dates.size} dias com pendência no ponto", color = Tokens.warning, style = MaterialTheme.typography.titleMedium)
+        Text(label, color = Tokens.ink, style = MaterialTheme.typography.bodyLarge)
+        if (!readOnly) Text("Toque para resolver", color = Tokens.warning, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
     }
 }
 @Composable internal fun HomeModuleContent(modules: Modules?, visibleToday: HomeToday, visiblePendingCount: Int,
     navigate: (String) -> Unit, readOnly: Boolean = false, onRecord: () -> Unit = { navigate("time/register") }) {
     modules ?: return
-    if (modules.timeRecording && visibleToday.pendingDays.isNotEmpty()) PendingDaysNotice(visibleToday.pendingDays, readOnly) { navigate("time") }
+    if (modules.timeRecording && visibleToday.pendingDays.isNotEmpty()) PendingDaysNotice(visibleToday.pendingDays, readOnly) { navigate("time/pending") }
     if (modules.timeRecording) HomeTimeSummary(visibleToday, if (readOnly) null else onRecord) { date -> navigate("time/day/$date") }
     val journey = listOf(Triple(modules.timeRecording, "Ponto", "time"), Triple(modules.schedule, "Escala", "schedule")).filter { it.first }
     if (journey.isNotEmpty()) {
