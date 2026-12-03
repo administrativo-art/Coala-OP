@@ -8,7 +8,9 @@ import { errorMessageOf } from "@/components/patterns/panel-form";
 import type { AdjustmentView } from "./types";
 import type { DayCorrection, DayCorrectionInput } from "./day-corrections";
 
-export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate, adjustments, onChanged }: {
+export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate, adjustments, onChanged, openOnly = false, inDates, onOpenCount }: {
+  /** Só o que está em aberto na pessoa, com as ações; some quando não há nada. `inDates` limita aos dias da organização. */
+  openOnly?: boolean; inDates?: ReadonlySet<string>; onOpenCount?: (count: number) => void;
   firebaseUser: User | null; month: string; employeeUid?: string; workDate?: string;
   adjustments: AdjustmentView[]; onChanged: () => void;
 }) {
@@ -56,15 +58,21 @@ export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate
     } catch (cause) { setError(errorMessageOf(cause, "Não foi possível registrar a ação.")); }
     finally { setBusy(false); }
   }
-  const visible = (contextKey === key ? items : []).filter((item) => !workDate || item.workDate === workDate);
+  const visible = (contextKey === key ? items : []).filter((item) => (!workDate || item.workDate === workDate)
+    && (!openOnly || (item.status !== "resolved" && (!inDates || inDates.has(item.workDate)))));
   const open = visible.some((item) => item.status !== "resolved");
   const loadedForContext = loaded && contextKey === key;
+  // Falha na leitura não vira trava nova na tela: o servidor continua recusando o fechamento.
+  const openCount = loadedForContext ? visible.filter((item) => item.status !== "resolved").length : error ? 0 : null;
+  useEffect(() => { if (openCount !== null) onOpenCount?.(openCount); }, [openCount, onOpenCount]);
+  if (openOnly && !error && !visible.length) return null;
   if (!loadedForContext) return <section aria-label="Dias devolvidos para correção">
     {error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : <p role="status">Consultando devoluções…</p>}
   </section>;
   if (!visible.length && !employeeUid) return null;
   return <section className="space-y-3 rounded-ds-md border border-ds-border bg-ds-surface p-3" aria-label="Dias devolvidos para correção">
-    <h3 className="text-sm font-bold">Dias devolvidos para correção</h3>
+    <h3 className="text-sm font-bold">{openOnly ? "Dias devolvidos em aberto · travam o fechamento" : "Dias devolvidos para correção"}</h3>
+    {openOnly ? <p className="text-xs text-ds-ink-muted">Escreva a justificativa (mínimo de 10 caracteres) e conclua ou encerre cada dia.</p> : null}
     {error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}
     {!loaded && !error ? <p role="status">Consultando devoluções…</p> : null}
     {visible.map((item) => {
@@ -107,7 +115,7 @@ export function DayCorrectionsPanel({ firebaseUser, month, employeeUid, workDate
       <Button variant="ds-secondary" size="sm" disabled={busy || (reason.trim().length > 0 && reason.trim().length < 10)}
         onClick={() => void act({ action: "request", employeeUid, workDate, reason })}>Devolver dia ao colaborador</Button>
     </> : null}
-    {(!employeeUid && open || employeeUid && workDate) ? <label className="block text-sm">{employeeUid ? "Orientação (opcional)" : "Justificativa ou orientação"}
+    {(!employeeUid && open || employeeUid && workDate || openOnly && open) ? <label className="block text-sm">{openOnly ? "Justificativa (obrigatória)" : employeeUid ? "Orientação (opcional)" : "Justificativa ou orientação"}
       <Textarea value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} disabled={busy} />
     </label> : null}
   </section>;
