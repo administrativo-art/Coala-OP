@@ -454,3 +454,5 @@ Preparo e renovação continuam automáticos e invisíveis como operação técn
 ## Revisão antecipada no Ponto (25/11/2026)
 
 Em Registros, quando há pedidos abertos, um `CardBlock` no topo mostra "N dias para revisar" com a ação secundária "Ver dias para revisar" (alterna o filtro). O dia aberto mostra o `ReviewCard` (fundo `Tokens.accentSoft`): motivo do DP ou da rotina e a ação secundária "Revisei este dia"; em dia ímpar ou sem batidas a ação não aparece e o texto orienta ajuste ou ausência. O chip "Para revisar" usa `Tokens.wine` sobre `Tokens.accentSoft`. Na Política de jornada de cobertura, o dia aberto mostra "Pode estender até HH:MM" em texto `Tokens.muted`.
+
+**Decidido (03/12/2026) — aviso de pendências do ponto:** o cartão inteiro é o alvo do toque (sem botão dentro), com `titleMedium` no título, `bodyLarge` nas datas e "Toque para resolver"; abre a tela **Pendências do ponto**, que é o único lugar da lista de devolutivas (não repetir em Registros). Na visualização como outra pessoa o cartão não é clicável.

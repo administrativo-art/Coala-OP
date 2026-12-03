@@ -32,6 +32,15 @@ data class TimeState(val options: TimeOptions? = null, val clockOffset: Long? = 
     val today: LocalDate = LocalDate.now(), val month: YearMonth = YearMonth.now(), val markings: List<OwnMarking> = emptyList(), val shifts: List<OwnShift> = emptyList(),
     val automaticAbsences: Set<String> = emptySet(),
     val dayCorrections: List<DayCorrection> = emptyList(),
+    /** Tela Pendências do ponto: respostas do RH e pedidos recusados dos meses com pendência. */
+    val pendingCorrections: List<DayCorrection> = emptyList(),
+    val rejectedAdjustments: List<Adjustment> = emptyList(),
+    /** Falso até a lista de dias ser lida ao menos uma vez: sem leitura a tela não afirma que está tudo em dia. */
+    val pendingRead: Boolean = false,
+    val pendingDetailsFailed: Boolean = false,
+    val pendingDetailsRead: Boolean = false,
+    /** Pedidos dos meses com pendência, para vincular à resposta ao RH. */
+    val pendingAdjustments: List<Adjustment> = emptyList(),
     val pendingDays: List<PendingDayItem> = emptyList(),
     val adjustments: List<Adjustment> = emptyList(), val treatments: List<Treatment> = emptyList(), val truncated: Boolean = false, val last: MarkingResponse? = null, val sentAdjustment: Adjustment? = null,
     val bank: TimeBankResponse? = null, val bankDate: String? = null, val mirror: MirrorStatus? = null, val mirrorCompetence: String? = null,
@@ -205,6 +214,21 @@ data class PendingAttempt(val purpose: String?, val unitId: String?, val firstTr
         mutable.update { it.copy(bank = bank, bankDate = workDate) }
     }
     fun month(month: YearMonth) = serverRun { readMonth(month) }
+    /** Leitura de apoio, fora do `run`: não disputa com as ações da tela e a falha só avisa. */
+    private var pendingDetailsJob: kotlinx.coroutines.Job? = null
+    fun loadPendingDetails() {
+        // Só a leitura mais nova vale: uma antiga não pode reabrir uma resposta já enviada.
+        pendingDetailsJob?.cancel()
+        pendingDetailsJob = viewModelScope.launch {
+            val current = YearMonth.from(mutable.value.today)
+            val months = (mutable.value.pendingDays.map { YearMonth.from(LocalDate.parse(it.date)) } + current + current.minusMonths(1)).distinct()
+            try {
+                val corrections = months.flatMap { api.dayCorrections(it.toString()).items }
+                val adjustments = months.flatMap { api.adjustments(it.toString()).adjustments }
+                mutable.update { it.copy(pendingCorrections = corrections, rejectedAdjustments = TimeRules.rejectedWithoutNewer(adjustments), pendingAdjustments = adjustments, pendingDetailsFailed = false, pendingDetailsRead = true) }
+            } catch (cause: CancellationException) { throw cause } catch (_: Exception) { mutable.update { it.copy(pendingDetailsFailed = true) } }
+        }
+    }
     /** "Revisei este dia": confirmação organizacional; não altera batidas nem o espelho. */
     fun markReviewed(requestId: String) = serverRun("Revisão registrada.") {
         val result = api.markReviewed(requestId, ReviewAction())
@@ -251,6 +275,7 @@ data class PendingAttempt(val purpose: String?, val unitId: String?, val firstTr
                 serverToday = view?.monthDays?.takeIf { it.month == key }?.today,
                 adjustments = adjustments.adjustments, treatments = adjustments.treatments, dayCorrections = dayCorrections.items,
                 pendingDays = pending?.items ?: current.pendingDays,
+                pendingRead = pending != null || current.pendingRead,
                 dayLoad = if (month == YearMonth.from(current.today)) DayLoad.READ else DayLoad.PENDING,
                 // The unit is never chosen by hand: the shift's unit when it is released, otherwise the person's first unit.
                 unitId = if (attempt != null) current.unitId else scheduledUnit?.takeIf { id -> current.options?.executionUnits?.any { it.id == id } == true }
@@ -523,7 +548,8 @@ data class PendingAttempt(val purpose: String?, val unitId: String?, val firstTr
         then(cacheFile(directory, "time-documents", "espelho-ponto-$competence.pdf", api.mirrorPdf(competence)))
     }
     fun respondToDayCorrection(item: DayCorrection, reason: String, adjustmentId: String?) = serverRun("Resposta enviada ao RH.") {
-        api.respondToDayCorrection(DayCorrectionResponse(id = item.id, expectedVersion = item.version, reason = reason.trim(), adjustmentId = adjustmentId))
+        val updated = api.respondToDayCorrection(DayCorrectionResponse(id = item.id, expectedVersion = item.version, reason = reason.trim(), adjustmentId = adjustmentId))
+        mutable.update { current -> current.copy(pendingCorrections = current.pendingCorrections.map { if (it.id == updated.id) updated else it }) }
         readMonth(mutable.value.month)
     }
 
