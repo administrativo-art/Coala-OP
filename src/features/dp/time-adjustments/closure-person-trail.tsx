@@ -4,6 +4,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import type { User as FirebaseUser } from "firebase/auth";
 import { Check, Lock } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import type { TimeRecordingMonthSummary } from "@/features/dp/rep-p/my-time-recording-page";
 import { payrollLabel } from "./bank-review-model";
@@ -16,11 +17,12 @@ import type { PayrollPersonStatus } from "../time-bank/payroll-readiness";
 import type { ClosurePerson } from "./closure-core";
 import { BankReviewStep } from "./bank-review-step";
 import { ClosurePersonRecord } from "./closure-person-record";
+import { DayCorrectionsPanel } from "./day-corrections-panel";
 import { useOvertimeMonth } from "./overtime-decision-card";
 import type { PersonServerAlerts } from "./closure-person-record-model";
 import { pendingOfPerson } from "./closure-year-overview";
 
-type StepState = "done" | "current" | "locked";
+type StepState = "done" | "current" | "open" | "locked";
 type Step = { title: string; status: string; state: StepState };
 
 const hm = (minutes: number) => `${Math.floor(Math.abs(minutes) / 60)}h${String(Math.abs(minutes) % 60).padStart(2, "0")}`;
@@ -71,20 +73,23 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   const review = !closed && overtime.view?.review ? overtime.view.review : null;
 
   const pending = pendingOfPerson(person);
+  // Dia devolvido sem conclusão trava o fechamento no servidor, então conta como pendência da etapa 1.
+  const [returned, setReturned] = useState<number | null>(null);
   const lines = (bank?.statement?.lines ?? []).filter((item) => item.competence === competence);
   const toDecide = lines.filter((item) => item.line.reason === "pending_approval" || item.line.nature === "review").length;
-  const issues = (summary?.problemDays ?? 0) + (summary?.toTreat ?? 0) + pending;
-  const sanitized = closed || Boolean(summary?.loaded && issues === 0);
+  const issues = (summary?.problemDays ?? 0) + (summary?.toTreat ?? 0) + pending + (closed ? 0 : returned ?? 0);
+  const sanitized = closed || Boolean(summary?.loaded && returned !== null && issues === 0);
   const bankDone = closed ? payrollStatus?.status === "ready" : sanitized && bank !== null && toDecide === 0;
 
   const steps: Step[] = [
     { title: "Saneamento da folha", state: sanitized ? "done" : "current",
-      status: closed ? "Ponto fechado" : sanitized ? "Sem pedido nem alerta que trave" : !summary?.loaded ? "Conferindo…" : `${issues} ${issues === 1 ? "pendência" : "pendências"}` },
+      status: closed ? "Ponto fechado" : sanitized ? "Sem pedido nem alerta que trave" : !summary?.loaded || returned === null ? "Conferindo…" : `${issues} ${issues === 1 ? "pendência" : "pendências"}` },
     { title: "Banco de horas e extras", state: bankDone ? "done" : sanitized ? "current" : "locked",
       status: closed ? payrollStatus?.reason ?? "Consultando apuração" : !sanitized ? "Depois do saneamento" : bankDone ? "Destinos definidos (prévia)" : bank ? `${toDecide} a decidir` : "Lendo extrato…" },
-    { title: "Resumo do colaborador", state: closed && bankDone ? "done" : bankDone ? "current" : "locked",
-      status: closed && bankDone ? "Apuração conferida" : bankDone ? "Conferir e fechar" : "Depois do banco" },
-    { title: "Fechamento da folha", state: closed ? "done" : "locked", status: ownDays ? closed ? "Mês da pessoa fechado" : "Fecha com as organizações da pessoa"
+    // O fechar mora só aqui: com o mês aberto a etapa sempre abre, e quem recusa o que falta é o servidor.
+    { title: "Resumo e fechamento", state: closed ? bankDone ? "done" : "locked" : bankDone ? "current" : "open",
+      status: closed ? bankDone ? "Apuração conferida" : "Depois do banco" : "Conferir e fechar o mês" },
+    { title: "Documentos do mês", state: closed ? "done" : "locked", status: ownDays ? closed ? "Mês da pessoa fechado" : "Fecha com as organizações da pessoa"
       : closed ? "Competência fechada (todas as pessoas)" : "Hoje fecha a competência de todos" },
   ];
   const current = Math.max(0, steps.findIndex((step) => step.state === "current"));
@@ -129,6 +134,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
 
       {/* As duas primeiras etapas ficam montadas para alimentar a situação da trilha; só a ativa aparece. */}
       <section className={cn("space-y-4", active !== 0 && "hidden")}>
+        {!closed ? <DayCorrectionsPanel key={`returned-${dataKey}`} firebaseUser={firebaseUser} month={competence} employeeUid={person.uid} adjustments={[]}
+          openOnly inDates={ownDays} onOpenCount={setReturned} onChanged={() => { dataChanged(); onDecided(); }} /> : null}
         <ClosurePersonRecord firebaseUser={firebaseUser} competence={competence} person={person} alerts={alerts} onSummary={onSummary} onDecided={onDecided}
           overtime={overtime} dataKey={dataKey} onDataChanged={dataChanged} ownDays={ownDays} />
         <div className="space-y-1">
@@ -136,10 +143,14 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
           <p className="text-xs text-ds-ink-muted">Pedidos a tratar e já finalizados; revise também os finalizados.</p>
         </div>
         {requests}
+        {!closed ? <div className="flex flex-wrap items-center justify-end gap-2">
+          {steps[1].state === "locked" ? <p className="text-xs text-ds-ink-muted">Resolva as pendências desta etapa para continuar.</p> : null}
+          <Button variant="primary-page" size="sm" disabled={steps[1].state === "locked"} onClick={() => setChosen(1)}>Continuar para banco e extras</Button>
+        </div> : null}
       </section>
 
       <section className={cn("space-y-4", active !== 1 && "hidden")}>
-        {review ? <BankReviewStep overtime={overtime} review={review} employeeUid={person.uid} employeeName={person.name ?? "a pessoa"} competence={competence}
+        {review ? <BankReviewStep overtime={overtime} review={review} employeeUid={person.uid} competence={competence}
           firebaseUser={firebaseUser} onSaved={dataChanged} bankCard={bankCard} /> : <div className="rounded-ds-card border border-ds-border bg-ds-surface">
           <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ds-divider px-4 py-3">
             <div>
@@ -167,6 +178,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
         {closed ? <BreakDecisionCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} refreshKey={dataKey}
           onSaved={() => { dataChanged(); onBankUpdated(); }} /> : null}
         {review ? null : bankCard}
+        {!closed ? <div className="flex justify-end"><Button variant="primary-page" size="sm" onClick={() => setChosen(2)}>Continuar para o resumo</Button></div> : null}
       </section>
 
       {active === 2 ? (

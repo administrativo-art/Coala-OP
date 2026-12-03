@@ -13,7 +13,6 @@ import { restReviewText } from "@/features/dp/time-bank/rest";
 import type { MonthReview, ReviewPolicy } from "@/features/dp/time-bank/overtime-decision";
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 
-import { confirmationMessage } from "./bank-review-model";
 import { BankMonthDays, BankMonthSummary, BankOvertimeDays } from "./bank-review-month";
 import { OVERTIME_REASON_OPTIONS, type OvertimeMonthState } from "./overtime-decision-card";
 
@@ -115,37 +114,13 @@ function OvertimeBatch({ review, employeeUid, competence, revision, firebaseUser
 }
 
 /** Etapa 2: o DP revisa o que as escolhas do dia e a política produziram no mês. */
-export function BankReviewStep({ overtime, review, employeeUid, employeeName, competence, firebaseUser, onSaved, bankCard }: {
-  /** Cartão do banco de horas: vem antes da conclusão, para a confirmação ser a última coisa da etapa. */
+export function BankReviewStep({ overtime, review, employeeUid, competence, firebaseUser, onSaved, bankCard }: {
+  /** Cartão do banco de horas, no fim da etapa. */
   bankCard: React.ReactNode;
-  overtime: OvertimeMonthState; review: MonthReview; employeeUid: string; employeeName: string; competence: string;
+  overtime: OvertimeMonthState; review: MonthReview; employeeUid: string; competence: string;
   firebaseUser: FirebaseUser | null; onSaved: () => void;
 }) {
-  const [asking, setAsking] = useState<"confirmBankReview" | "reopenBankReview" | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const attempt = useRef<{ body: string; id: string } | null>(null);
   const view = overtime.view!;
-  const first = employeeName.split(" ")[0];
-  const confirmation = review.confirmation;
-
-  async function send(action: "confirmBankReview" | "reopenBankReview") {
-    if (!firebaseUser) return;
-    const payload = { action, employeeUid, competence, expectedRevision: view.revision, ...(action === "confirmBankReview" ? { fingerprint: review.fingerprint } : {}) };
-    const body = JSON.stringify(payload);
-    if (attempt.current?.body !== body) attempt.current = { body, id: crypto.randomUUID() };
-    setBusy(true); setError(null);
-    try {
-      await authenticatedApiRequest("/api/dp/time-recording/closures", { method: "POST", json: { ...payload, operationId: attempt.current.id },
-        getIdToken: () => firebaseUser.getIdToken(), fallbackError: "Não foi possível registrar a conferência." });
-      attempt.current = null;
-      onSaved();
-    } catch (cause) {
-      setError(errorMessageOf(cause, "Não foi possível registrar a conferência."));
-    } finally {
-      setBusy(false); setAsking(null);
-    }
-  }
   const definedIn = (date: string, line: MonthReview["lines"][number]["line"]) => {
     if (line.nature === "payroll_indemnity") return "Automático";
     if (line.reason === "pending_approval") return "A definir";
@@ -170,24 +145,5 @@ export function BankReviewStep({ overtime, review, employeeUid, employeeName, co
     {view.canDecide && review.undecided.length ? <OvertimeBatch review={review} employeeUid={employeeUid} competence={competence}
       revision={view.revision} firebaseUser={firebaseUser} onSaved={onSaved} /> : null}
     {bankCard}
-    {confirmation || review.confirmEnabled ? <Panel title={`Concluir a etapa 2 de ${first}`}
-      aside={confirmation ? <StatusPill variant={confirmation.current ? "ok" : "danger"}>{confirmation.current ? "Confirmado" : "Conferir de novo"}</StatusPill> : null}>
-      <div className="space-y-2 px-4 py-3">
-        {confirmation ? <p className="text-sm text-ds-ink-2">Banco e extras confirmados em {dateBR(confirmation.at)}.{confirmation.current ? "" : " Os lançamentos mudaram depois disso."}</p> : null}
-        {review.confirmEnabled && !view.canDecide ? <p className="text-sm text-ds-ink-muted">Confirmar exige permissão de fechamento e de análise de ajustes, e não vale para o próprio ponto.</p> : null}
-        {review.confirmEnabled && view.canDecide && !confirmation?.current && review.confirmBlockers.length
-          ? <ul className="text-sm text-ds-danger">{review.confirmBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul> : null}
-        {error ? <p role="alert" className="text-xs font-semibold text-ds-danger">{error}</p> : null}
-        {review.confirmEnabled && view.canDecide && !asking ? <div className="flex flex-wrap gap-2">
-          {!confirmation?.current ? <Button variant="primary-page" size="sm" disabled={busy || review.confirmBlockers.length > 0} onClick={() => setAsking("confirmBankReview")}>Confirmar banco e extras</Button> : null}
-          {confirmation ? <Button variant="ds-secondary" size="sm" disabled={busy} onClick={() => setAsking("reopenBankReview")}>Reabrir conferência</Button> : null}
-        </div> : null}
-        {asking === "confirmBankReview" ? <InlineConfirm message={confirmationMessage(review, durationLabel)}
-          confirmLabel="Confirmar" loadingLabel="Confirmando…" loading={busy} onConfirm={() => void send("confirmBankReview")} onCancel={() => setAsking(null)} /> : null}
-        {asking === "reopenBankReview" ? <InlineConfirm message="A confirmação sai. As escolhas de cada dia, inclusive as feitas em lote, continuam." confirmLabel="Reabrir" loadingLabel="Reabrindo…" loading={busy}
-          onConfirm={() => void send("reopenBankReview")} onCancel={() => setAsking(null)} /> : null}
-        <p className="text-xs text-ds-ink-muted">A confirmação não fecha o mês. Extra sem destino impede a confirmação e o fechamento.</p>
-      </div>
-    </Panel> : null}
   </div>;
 }
