@@ -151,6 +151,18 @@ function convertedNight(input: Parameters<typeof buildPayrollRubrics>[0]): Payro
   });
 }
 
+/**
+ * Rubricas conferidas contra os próprios lançamentos: o que sai por rubrica tem de somar o que foi à folha e ao
+ * desconto. Divergência devolve nulo, e quem monta a entrega não afirma nada.
+ */
+export function checkedPayrollRubrics(input: Parameters<typeof buildPayrollRubrics>[0]): PayrollRubric[] | null {
+  const rubrics = buildPayrollRubrics(input);
+  const total = (nature: BankLine['nature']) => input.lines.reduce((sum, { line }) => sum + (line.nature === nature ? line.minutes : 0), 0);
+  const sum = (...items: RubricItem[]) => rubrics.filter((rubric) => items.includes(rubric.item)).reduce((value, rubric) => value + rubric.minutes, 0);
+  return sum('overtime', 'expired_credit', 'bank_payroll') === total('payroll_overtime')
+    && sum('absence_day', 'absence_hours', 'settlement_discount') === total('payroll_discount') ? rubrics : null;
+}
+
 export function buildPayrollRubrics(input: {
   lines: Array<{ date: string; line: BankLine }>;
   days: Array<{ date: string; unjustifiedAbsence: boolean; nightMinutes: number; nightSplit?: NightSplit }>;

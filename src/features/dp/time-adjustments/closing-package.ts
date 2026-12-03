@@ -1,10 +1,8 @@
 import { createHash } from 'node:crypto';
 
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
+import { PDFDocument } from 'pdf-lib';
 
-import { wrap } from '@/features/dp/rep-p/receipt';
-
-import { pdfSafe } from './mirror-pdf';
+import { COLORS, CONTENT_WIDTH, PAGE, createKit } from './closing-pdf-kit';
 
 /**
  * Termo da última página, onde fica a assinatura: recebimento e ciência, nunca quitação (CLT art. 9º), e aceitação do
@@ -16,6 +14,29 @@ export function closingTermText(input: { name: string; month: string }) {
     'Esta assinatura confirma o recebimento e a ciência do conteúdo. Ela não é quitação nem renúncia a horas, verbas ou direitos, e eventual divergência pode ser apresentada ao Departamento Pessoal a qualquer tempo, inclusive depois de assinar.',
     'Aceito a assinatura eletrônica deste documento pela plataforma Autentique, com o registro de data, hora, e-mail e endereço IP feito por ela. A empresa assina o pacote com o certificado digital (e-CNPJ) em arquivo separado, guardado com este documento.',
   ];
+}
+
+/** Posição do carimbo de assinatura na Autentique, em porcentagem da página a partir do alto. O campo desenhado a envolve. */
+export const SIGNATURE_POSITION = { x: 50, y: 60 };
+
+/** Página do termo, com o campo de assinatura do colaborador. Data e hora ficam no registro eletrônico. */
+async function renderTermPage(name: string, month: string) {
+  const document = await PDFDocument.create({ updateMetadata: false });
+  const kit = await createKit(document);
+  kit.heading(`Fechamento de ponto · ${month}`, 'Termo de recebimento e ciência', name);
+  kit.space(8);
+  for (const paragraph of closingTermText({ name, month })) kit.paragraph(paragraph, { size: 10, gap: 9 });
+  const anchor = PAGE.height * (1 - SIGNATURE_POSITION.y / 100);
+  const width = 300; const x = (PAGE.width - width) / 2; const top = anchor + 56;
+  kit.box(x, top, width, 112, COLORS.soft, 10);
+  kit.put('DE ACORDO DO COLABORADOR', x + 14, top - 16, { size: 7, font: 'bold', color: COLORS.pink });
+  kit.box(x + 10, top - 24, width - 20, 58, COLORS.white, 7);
+  kit.page().drawLine({ start: { x: x + 26, y: anchor - 20 }, end: { x: x + width - 26, y: anchor - 20 }, thickness: 0.8, color: COLORS.ink });
+  kit.put(name, x + 14, top - 96, { size: 9, font: 'bold', width: width - 28 });
+  kit.put('Assinatura eletrônica pela Autentique.', PAGE.margin, top - 126, { size: 7.5, color: COLORS.muted, width: CONTENT_WIDTH });
+  // Só a primeira página entra no pacote: texto que transborde não pode sumir em silêncio.
+  if (document.getPageCount() !== 1) throw new Error('O termo do fechamento passou de uma página.');
+  return document.save({ useObjectStreams: false });
 }
 
 /**
@@ -35,16 +56,8 @@ export async function composeClosingPackage(input: { mirror: Uint8Array; payslip
     copied.forEach((page) => output.addPage(page));
     pages[part] = copied.length;
   }
-  const term = output.addPage([595.28, 841.89]);
-  const regular = await output.embedFont(StandardFonts.Helvetica);
-  const bold = await output.embedFont(StandardFonts.HelveticaBold);
-  let y = 841.89 - 72;
-  term.drawText(pdfSafe('Termo de recebimento e ciência'), { x: 56, y, size: 14, font: bold, color: rgb(0.1, 0.1, 0.12) });
-  y -= 28;
-  for (const paragraph of closingTermText({ name: input.name, month: input.month })) {
-    for (const line of wrap(pdfSafe(paragraph), regular, 10.5, 595.28 - 112)) { term.drawText(line, { x: 56, y, size: 10.5, font: regular, color: rgb(0.1, 0.1, 0.12) }); y -= 15; }
-    y -= 10;
-  }
+  const [term] = await output.copyPages(await PDFDocument.load(await renderTermPage(input.name, input.month), { updateMetadata: false }), [0]);
+  output.addPage(term);
   const bytes = Buffer.from(await output.save({ useObjectStreams: false }));
   // A assinatura do trabalhador fica no termo (última página), sem cobrir o contracheque.
   return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), pages, pageCount: pages.mirror + pages.payslip + 1 };
