@@ -97,6 +97,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
     .reduce((map, item) => map.set(item.line.ratePercent ?? 0, (map.get(item.line.ratePercent ?? 0) ?? 0) + item.line.minutes), new Map<number, number>())]
     .sort(([left], [right]) => left - right);
 
+  const bankCard = <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed hideMonth={review ? competence : undefined} onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />;
+
   return (
     <div className="space-y-4">
       <ol className="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="Trilha de fechamento">
@@ -138,7 +140,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
 
       <section className={cn("space-y-4", active !== 1 && "hidden")}>
         {review ? <BankReviewStep overtime={overtime} review={review} employeeUid={person.uid} employeeName={person.name ?? "a pessoa"} competence={competence}
-          firebaseUser={firebaseUser} onSaved={dataChanged} /> : <div className="rounded-ds-card border border-ds-border bg-ds-surface">
+          firebaseUser={firebaseUser} onSaved={dataChanged} bankCard={bankCard} /> : <div className="rounded-ds-card border border-ds-border bg-ds-surface">
           <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ds-divider px-4 py-3">
             <div>
               <h4 className="text-sm font-black text-ds-ink">Horas extras e lançamentos do mês</h4>
@@ -164,7 +166,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
         </div>}
         {closed ? <BreakDecisionCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} refreshKey={dataKey}
           onSaved={() => { dataChanged(); onBankUpdated(); }} /> : null}
-        <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed hideMonth={review ? competence : undefined} onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />
+        {review ? null : bankCard}
       </section>
 
       {active === 2 ? (
