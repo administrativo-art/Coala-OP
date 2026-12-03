@@ -26,7 +26,7 @@ import {
   applyAutomaticAbsences, automaticAbsenceDates, closureDayRow, closureDayStatus, closureRecordHours, closureRecordIndicators, closureTrailProblemDays,
   type ClosureDayKind, type ClosureDayRow, type ClosureDayTone, type PersonServerAlerts,
 } from "./closure-person-record-model";
-import { OvertimeDaysList, type OvertimeMonthState } from "./overtime-decision-card";
+import { type OvertimeMonthState } from "./overtime-decision-card";
 import type { AdjustmentView, TreatmentView } from "./types";
 
 type EmployeeMonth = {
@@ -231,12 +231,14 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
     return `${shortDate(week[0].day.date)} a ${shortDate(week[week.length - 1].day.date)} · ${durationLabel(week.reduce((total, row) => total + row.day.workedMinutes, 0))} registradas · ${state}`;
   };
   const until = competence < today.slice(0, 7) ? "no mês" : "até ontem";
+  // Avisos de dias de outra organização não entram na contagem desta.
+  const warningCount = rows.filter((row) => (row.kind === "warning" || row.kind === "overnight") && statusOf(row) !== null).length;
   const cards: Array<{ value: number; label: string; hint: string; tone: string; filter: DayFilter | null }> = [
     { value: indicators.clearDays, label: "Dias sem ocorrência", hint: `de ${indicators.scheduledDays} escalados ${until}`, tone: "text-ds-ok", filter: "clear" },
     { value: indicators.alertDays, label: "Dias com alerta grave", hint: alerts === null ? "a conferir" : `${indicators.blockingDays} ${indicators.blockingDays === 1 ? "trava" : "travam"} o fechamento`, tone: "text-ds-danger", filter: "to_treat" },
     { value: indicators.automaticAbsences, label: "Faltas automáticas", hint: abonos ? `${abonos} ${abonos === 1 ? "abonada" : "abonadas"}` : "lançadas pelo sistema", tone: "text-ds-ink", filter: null },
     { value: indicators.openRequests, label: "Pedidos sem decisão", hint: "travam o fechamento", tone: "text-ds-warn", filter: "to_treat" },
-    { value: indicators.warningDays, label: "Dias com aviso", hint: pendingWarnings ? `${pendingWarnings} a tratar` : indicators.warningDays ? "tudo OK" : "nenhum", tone: "text-ds-caution", filter: "warnings" },
+    { value: warningCount, label: "Dias com aviso", hint: pendingWarnings ? `${pendingWarnings} a tratar` : warningCount ? "tudo OK" : "nenhum", tone: "text-ds-caution", filter: "warnings" },
     { value: indicators.approvedAbsences, label: "Ausências aprovadas", hint: "no mês", tone: "text-ds-info", filter: null },
   ];
   const signed = (minutes: number | null) => minutes === null ? "—" : durationLabel(minutes, true);
@@ -272,13 +274,15 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
             {rows.map((row, index) => {
               const situation = situationOf(row);
               const status = statusOf(row);
+              // Dia de outra organização não tem situação: nem "ok" escrito, nem lido pelo leitor de tela.
+              const outside = Boolean(ownDays && !ownDays.has(row.day.date));
               return <button key={row.day.date} type="button" disabled={row.kind === "future" || row.kind === "today"} onClick={() => open(row.day.date)}
                 style={index === 0 ? { gridColumnStart: weekdayOf(row.day.date) + 1 } : undefined}
-                aria-label={`${row.day.date.split("-").reverse().join("/")}: ${[status === "ok" ? "OK" : status ? "A tratar" : "", situation.label || "ainda não aconteceu"].filter(Boolean).join(", ")}`}
+                aria-label={`${row.day.date.split("-").reverse().join("/")}: ${[status === "ok" ? "OK" : status ? "A tratar" : "", situation.label || "ainda não aconteceu"].filter(Boolean).join(", ")}`.replace(/:.*$/, (text) => outside ? ": outra organização" : text)}
                 className={cn("flex h-11 flex-col items-center justify-center rounded-ds-sm border text-[12px] font-extrabold",
                   status ? cn("border-transparent", TONE_CELL[status === "ok" ? "ok" : "danger"])
                     : row.kind === "today" ? cn("border-ds-accent-ink", TONE_CELL.info) : "border-ds-border bg-transparent text-ds-ink-muted")}>
-                {Number(row.day.date.slice(8, 10))}<span className="text-[9px] font-bold">{status === "ok" ? "✓ ok" : status ? "a tratar" : situation.short}</span>
+                {Number(row.day.date.slice(8, 10))}<span className="text-[9px] font-bold">{outside ? "—" : status === "ok" ? "✓ ok" : status ? "a tratar" : situation.short}</span>
               </button>;
             })}
           </div>
@@ -369,7 +373,6 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
         </div>
       </section>
 
-      <OvertimeDaysList overtime={overtime} onOpen={open} />
 
       <ClosureFocusMode open={focus.open} onOpenChange={focusChanged} startDate={focus.date} queueDates={queue} statusOf={statusOfDate}
         competenceLabel={competenceLabel(competence)}

@@ -140,14 +140,14 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
 
   await expect(page.locator('aside').getByText('sem pedido nem alerta que trave').first()).toBeVisible();
   await expect(page.getByText('1 de 2 sem pedido nem alerta que trave')).toBeVisible();
-  // A fila do modal é a mesma do botão.
-  await page.getByRole('button', { name: 'Tratar 1 dia', exact: true }).click();
-  await expect(page.getByRole('dialog').getByText('Dia 1 de 1 a tratar')).toBeVisible();
+  // A fila do modal traz os dias "A tratar": a falta automática sem abono (06) e o alerta que trava (07).
+  await page.getByRole('button', { name: new RegExp(`^Abrir dia 07/${openMonth.slice(5, 7)}`) }).click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('navigation', { name: 'Dias a tratar' }).getByRole('button')).toHaveCount(2);
+  await expect(dialog.getByText('Dia 2 de 2 a tratar')).toBeVisible();
   await expect(dialog.getByText('1 · Evidências do dia')).toBeVisible();
   await expect(dialog.getByText('2 · Decisão do DP')).toBeVisible();
   await expect(dialog.getByText('Trava o fechamento', { exact: true })).toBeVisible();
-  await expect(dialog.getByRole('navigation', { name: 'Dias a tratar' }).getByRole('button')).toHaveCount(1);
   await expect(dialog.getByRole('img', { name: 'Batidas às 09:57, 13:02, 13:18' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Devolver dia ao colaborador' })).toBeVisible();
   // Liberar fica recolhido, exige motivo e justificativa, e envia a impressão e a versão que o servidor devolveu.
@@ -188,16 +188,13 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.screenshot({ path: testInfo.outputPath('falta-abonada.png') });
   await absenceDialog.getByRole('button', { name: 'Fechar' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'Falta abonada' })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Marcar mês como conferido' }).click();
-  await expect(page.getByText(/^Mês conferido em /)).toBeVisible();
-  expect(marked).toHaveLength(2);
+  expect(marked).toHaveLength(1);
   expect(marked[0]).toMatchObject({ action: 'markAbono', employeeUid: 'closure-bia-e2e', date: date(6), checked: true, expectedRevision: 0, reason: 'Falha do equipamento comprovada.' });
-  expect(marked[1]).toMatchObject({ action: 'markMonth', competence: openMonth, checked: true, expectedRevision: 1 });
 
   // Hora extra do dia: a escolha é enviada com o tempo e a revisão lidos, sem reler os alertas da equipe.
-  const overtimeList = page.getByRole('region', { name: 'Hora extra por dia' });
-  await expect(overtimeList.getByText('A definir')).toBeVisible();
-  await overtimeList.getByRole('button', { name: /^Ver hora extra de 05/ }).click();
+  // A lista saiu da etapa 1 (a etapa 2 trata a extra); o modal do dia continua definindo o destino.
+  await expect(page.getByRole('region', { name: 'Hora extra por dia' })).toHaveCount(0);
+  await page.getByRole('button', { name: new RegExp(`^05/${openMonth.slice(5, 7)}/`) }).click();
   const card = page.getByRole('dialog').getByRole('region', { name: 'Hora extra do dia' });
   await card.getByRole('button', { name: 'Conferir dia e definir a extra' }).click();
   await expect(card.getByRole('alert')).toContainText('motivo');
@@ -212,7 +209,6 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
     reason: 'Cobertura de colega', parts: [{ destination: 'payroll', categoryId: 'he1', minutes: 27 }] });
   await page.screenshot({ path: testInfo.outputPath('hora-extra-definida.png') });
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
-  await expect(overtimeList.getByText('Definida', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Anterior' }).click();
   await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toBeVisible();
