@@ -612,14 +612,15 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
             </div>
             </>}
             // Os arquivos já enviados continuam disponíveis mesmo com o mês reaberto.
-            closing={<>{personClosed ? <>
+            closing={(blockers) => <>{personClosed ? <>
               <MirrorCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} />
               <ClosingPackageCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} onChanged={() => setPackagesKey((value) => value + 1)} />
             </> : <div className="space-y-2 rounded-ds-card border border-ds-border bg-ds-surface px-4 py-3">
               <h4 className="text-sm font-black text-ds-ink">Fechar a folha de ponto</h4>
               <p className="text-xs text-ds-ink-muted">{orgMode ? "O fechamento congela os dias das pessoas desta organização." : "Hoje o fechamento congela a competência de todas as pessoas de uma vez e gera o espelho de cada uma."} O espelho só vai ao colaborador no envio final, junto com o contracheque.</p>
               {actionError ? <p role="alert" className="text-xs font-semibold text-ds-danger">{actionError}</p> : null}
-              {!closed && data?.can.close && confirming !== "close" ? <Button variant="primary-page" disabled={blocked}
+              {!closed && blockers.length ? <ul aria-label="O que falta para fechar" className="list-disc space-y-0.5 pl-5 text-sm font-semibold text-ds-caution">{blockers.map((item) => <li key={item}>{item}</li>)}</ul> : null}
+              {!closed && !blockers.length && data?.can.close && confirming !== "close" ? <Button variant="primary-page" disabled={blocked}
                 onClick={() => { setActionError(null); setConfirming("close"); }}>{closeButtonLabel}</Button> : null}
               {!closed && blocked ? <p className="text-xs text-ds-caution">Há pedidos sem decisão {orgMode ? "nesta organização" : "no mês (em alguma pessoa)"}. Decida-os antes de fechar.</p> : null}
             </div>}
