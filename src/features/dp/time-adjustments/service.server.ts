@@ -41,6 +41,7 @@ export const CLASSIFICATION_REQUESTS = 'ptrp_markingClassificationRequests';
 export const CLASSIFICATIONS = 'ptrp_markingClassifications';
 /** Auditoria de cada AEJ gerado (quem, quando, período, carimbo e versões dos fechamentos usados). */
 export const AEJ_EXPORTS = 'ptrp_aejExports';
+const treatmentRef = (hrDb: Firestore, id: string) => hrDb.collection('ptrp_treatments').doc(id);
 const REVIEW_LIMIT = 50;
 const MONTH_LIMIT = 200;
 const PILOT_MARKINGS = 'repP_pilotMarkings';
@@ -252,7 +253,7 @@ async function createOwnPilotAdjustment(context: ServerUserContext, input: Compa
     let target: PilotAdjustmentOperationRecord['target'] = null;
     if ('targetReceiptId' in item && item.targetReceiptId) {
       if (isInclusionTarget(item.targetReceiptId)) {
-        const day = await deps.hrDb.collection(PILOT_ADJUSTMENTS).where('workspaceId', '==', context.workspace_id)
+        const day = await deps.hrDb.collection('repP_pilotAdjustmentRequests').where('workspaceId', '==', context.workspace_id)
           .where('employeeUid', '==', context.decoded.uid).where('workDate', '==', input.workDate).limit(41).get();
         if (day.size > 40) throw fail('PTRP_ADJUSTMENT_TARGET_INVALID', 'Há ajustes demais neste dia para conferir a inclusão.');
         const source = pilotTreatmentsOf(day.docs.map((doc) => doc.data() as PilotAdjustmentRecord)).find((entry) => entry.id === item.targetReceiptId);
@@ -362,7 +363,7 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
     let target: AdjustmentOperationRecord['target'] = null;
     if ('targetReceiptId' in item && item.targetReceiptId) {
       if (isInclusionTarget(item.targetReceiptId)) {
-        const source = await deps.hrDb.collection(TREATMENTS).doc(item.targetReceiptId).get();
+        const source = await treatmentRef(deps.hrDb, item.targetReceiptId).get();
         if (source.get('status') === 'active' && source.get('type') === 'inclusion' && source.get('workspaceId') === context.workspace_id
           && source.get('employeeUid') === context.decoded.uid && source.get('workDate') === input.workDate) {
           target = { receiptId: source.id, nsr: null, markedAt: source.get('markedAt'), executionUnitId: source.get('executionUnitId') };
@@ -743,13 +744,13 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
     const revoked = action === 'approved' ? adjustmentOperations(value).flatMap((operation) =>
       operation.target && isInclusionTarget(operation.target.receiptId) ? [operation.target] : []) : [];
     for (const target of revoked) {
-      const source = await tx.get(deps.hrDb.collection(TREATMENTS).doc(target.receiptId));
+      const source = await tx.get(treatmentRef(deps.hrDb, target.receiptId));
       if (source.get('status') !== 'active' || source.get('type') !== 'inclusion' || source.get('workspaceId') !== value.workspaceId
         || source.get('employeeUid') !== value.employeeUid || source.get('workDate') !== value.workDate || source.get('markedAt') !== target.markedAt) {
         throw fail('PTRP_ADJUSTMENT_ALREADY_TREATED', 'A inclusão mudou ou já foi revogada.', 'CONFLICT');
       }
     }
-    for (const target of revoked) tx.update(deps.hrDb.collection(TREATMENTS).doc(target.receiptId),
+    for (const target of revoked) tx.update(treatmentRef(deps.hrDb, target.receiptId),
       { status: 'revoked', revokedAt: at, revokedBy: context.decoded.uid, revokedByAdjustmentId: value.id });
     tx.set(ref, next);
     if (automatic.exists && adjustmentRestoresAutomaticAbsence(next)) {
@@ -766,12 +767,12 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
       for (const [index, operation] of operations.entries()) {
         const suffix = operations.length === 1 ? '' : `_${index + 1}`;
         if (operation.target && operation.kind !== 'include' && !isInclusionTarget(operation.target.receiptId)) {
-          tx.create(deps.hrDb.collection(TREATMENTS).doc(`${value.id}${suffix}_discard`), { ...common, type: 'discard', operationIndex: index,
+          tx.create(treatmentRef(deps.hrDb, `${value.id}${suffix}_discard`), { ...common, type: 'discard', operationIndex: index,
             originalReceiptId: operation.target.receiptId, originalNsr: operation.target.nsr, originalMarkedAt: operation.target.markedAt,
             markedAt: null, executionUnitId: operation.target.executionUnitId });
         }
         if (operation.inclusion && operation.kind !== 'discard') {
-          tx.create(deps.hrDb.collection(TREATMENTS).doc(`${value.id}${suffix}_inclusion`), { ...common, type: 'inclusion', operationIndex: index,
+          tx.create(treatmentRef(deps.hrDb, `${value.id}${suffix}_inclusion`), { ...common, type: 'inclusion', operationIndex: index,
             originalReceiptId: null, markedAt: operation.inclusion.markedAt, executionUnitId: operation.inclusion.executionUnitId });
         }
       }
