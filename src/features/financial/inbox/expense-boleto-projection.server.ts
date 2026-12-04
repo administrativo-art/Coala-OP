@@ -13,7 +13,7 @@ import {
 } from "./existing-expense-boleto";
 import { hasReciprocalInboxStatementEvidence } from "./payment-evidence.server";
 import { planFinancialInboxPaymentProjection, type FinancialInboxPaymentProjectionPlan } from "./payment-projection";
-import { planInboxReminderPayment, readInboxReminderPayment } from "./settled-reminder.server";
+import { hasInboxReminderStatementMatch, planInboxReminderPayment, readInboxReminderPayment } from "./settled-reminder.server";
 import type { FinancialInboxMessage } from "./types";
 
 const MESSAGE_PAGE_SIZE = 20;
@@ -102,6 +102,9 @@ export async function flushExpenseBoletoInboxProjection(
 
     const expense = (await transaction.get(financialDbAdmin.collection("expenses").doc(expenseId))).data();
     if (!expense || expense.workspaceId !== previous.workspaceId) return finish();
+    const page = candidates.docs.slice(0, MESSAGE_PAGE_SIZE).map((snapshot) => ({
+      snapshot, message: { ...snapshot.data(), id: snapshot.id } as FinancialInboxMessage,
+    }));
     let request: BankPaymentRequest;
     let planForMessage: (message: FinancialInboxMessage) => FinancialInboxPaymentProjectionPlan | null;
     if (direct) {
@@ -138,6 +141,7 @@ export async function flushExpenseBoletoInboxProjection(
       const payment = await readInboxReminderPayment({
         transaction, workspaceId: previous.workspaceId, expense, expenseId,
         installmentNumber: previous.installmentNumber ?? null, previous,
+        legacyReminders: page.map(({ message }) => message).filter((message) => Boolean(message.linkedProvisionId)),
       });
       if (payment?.kind === "blocked") {
         if (!dryRun) transaction.update(pending, { [AVAILABLE_AT]: retryAt });
@@ -145,14 +149,16 @@ export async function flushExpenseBoletoInboxProjection(
       }
       if (payment?.kind !== "matched") return finish();
       request = payment.request;
-      planForMessage = (message) => planInboxReminderPayment(message, payment, at);
+      planForMessage = (message) => {
+        if (message.linkedProvisionId && request.status === "paid" && !hasInboxReminderStatementMatch(payment, message.id)) return null;
+        return planInboxReminderPayment(message, payment, at);
+      };
     }
 
     let blocked = false;
     let projected = 0;
     let last = cursor;
-    for (const snapshot of candidates.docs.slice(0, MESSAGE_PAGE_SIZE)) {
-      const message = { ...snapshot.data(), id: snapshot.id } as FinancialInboxMessage;
+    for (const { snapshot, message } of page) {
       if (message.documentAnalysisOperation || message.rawArchiveOperation) {
         blocked = true;
         break;

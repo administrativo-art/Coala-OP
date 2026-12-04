@@ -38,7 +38,7 @@ import {
 import type { BankPaymentRequest } from "../payment-requests/types";
 import { currentExpenseBoletoTarget } from "./existing-expense-boleto";
 import { financialInboxExpensePaymentTarget, hasReciprocalInboxStatementEvidence } from "./payment-evidence.server";
-import { readInboxReminderPayment } from "./settled-reminder.server";
+import { hasInboxReminderStatementMatch, readInboxReminderPayment } from "./settled-reminder.server";
 import { financialInboxArchiveEligibility } from "./archive-policy";
 import { financialInboxManualArchivePlan, FINANCIAL_INBOX_RETENTION_POLICY_VERSION } from "./retention-policy";
 import { classificationWithPaymentSnapshot } from "./payment-snapshot";
@@ -590,7 +590,7 @@ export async function archiveSelectedFinancialInboxMessages(params: {
         && expenseId && expenseData && message.status !== "archived"
         ? await readInboxReminderPayment({
           transaction, workspaceId: message.workspaceId, expenseId, expense: expenseData,
-          installmentNumber, legacyReminder: message,
+          installmentNumber, legacyReminders: message.linkedProvisionId ? undefined : [message],
         }) : null;
       if (inboxPayment?.kind === "blocked" || inboxPayment?.kind === "invalid"
         || (inboxPayment?.kind === "matched" && paymentId && inboxPayment.request.id !== paymentId)) {
@@ -606,7 +606,8 @@ export async function archiveSelectedFinancialInboxMessages(params: {
       const currentInboxPayment = inboxPayment?.kind === "matched" ? inboxPayment : null;
       const request = currentInboxPayment?.request
         ?? (payment?.exists ? { ...payment.data(), id: payment.id } as BankPaymentRequest : null);
-      const reciprocalStatementMatch = directStatementMatch || currentInboxPayment?.reciprocalStatementMatch === true;
+      const reciprocalStatementMatch = directStatementMatch
+        || Boolean(currentInboxPayment && hasInboxReminderStatementMatch(currentInboxPayment, message.id));
       return financialInboxArchiveEligibility(message, {
         reciprocalStatementMatch,
         inboxOrigin: inboxOrigin && !direct,

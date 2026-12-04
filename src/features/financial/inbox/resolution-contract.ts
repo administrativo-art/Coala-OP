@@ -155,9 +155,11 @@ export function resolutionForDisplay(
       reasons: Array.isArray(message.resolution.reasons) ? message.resolution.reasons : [],
     };
     if (["identified", "archived"].includes(normalized.status) && message.linkedExpenseId) {
+      const confirmedWholeExpense = message.resolution.targetType === "expense"
+        && Boolean(message.resolution.targetId) && message.resolution.installmentNumber === null;
       normalized.targetType ??= "expense";
       normalized.targetId ??= message.linkedExpenseId;
-      normalized.installmentNumber ??= message.existingExpenseSuggestion?.installmentNumber ?? null;
+      if (!confirmedWholeExpense) normalized.installmentNumber ??= message.existingExpenseSuggestion?.installmentNumber ?? null;
       normalized.kind ??= message.linkedProvisionId || message.creationSuggestion?.status === "suggested"
         ? "new_charge"
         : "reminder";

@@ -3,8 +3,8 @@ import "server-only";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import type { BankPaymentRequest } from "../payment-requests/types";
 import {
-  financialInboxExpensePaymentTarget, hasReciprocalInboxStatementEvidence,
-  matchesFinancialInboxPaymentSource, readInboxExpectedDebit,
+  financialInboxExpensePaymentTarget, matchesFinancialInboxPaymentSource,
+  readInboxExpectedDebit, readReciprocalInboxStatementEvidence,
 } from "./payment-evidence.server";
 import { planFinancialInboxPaymentProjection } from "./payment-projection";
 import type { FinancialInboxMessage } from "./types";
@@ -44,15 +44,21 @@ export function isConfirmedSecondaryInboxReminder(
   expense: FirebaseFirestore.DocumentData,
   installmentNumber: number | null,
   single: boolean,
+  primaryProvisionId?: string | null,
 ) {
   const resolution = message.resolution;
+  // The provisioning flow records the same provenance on the actual expense and its primary message.
+  const provisionMatches = !message.linkedProvisionId || (
+    expense.provisionType === "actual" && expense.provisionReconciliationStatus === "reconciled"
+    && expense.reconciledProvisionId === message.linkedProvisionId && primaryProvisionId === message.linkedProvisionId
+  );
   return message.workspaceId === expense.workspaceId && message.id !== sourceMessageId && message.status !== "ignored"
     && !message.documentAnalysisOperation && !message.rawArchiveOperation
     && resolution && ["identified", "archived"].includes(resolution.status)
     && ["reminder", "duplicate"].includes(resolution.kind ?? "") && resolution.targetType === "expense"
     && resolution.targetId === expenseId
     && (resolution.installmentNumber ?? (single ? 1 : null)) === (installmentNumber ?? (single ? 1 : null))
-    && (!message.linkedExpenseId || message.linkedExpenseId === expenseId) && !message.linkedProvisionId
+    && (!message.linkedExpenseId || message.linkedExpenseId === expenseId) && provisionMatches
     && (message.linkedExpenseInstallmentNumber == null || message.linkedExpenseInstallmentNumber === installmentNumber)
     && (!message.obligationId || message.obligationId === expense.obligationId)
     && (!message.paymentRequestSourceType || message.paymentRequestSourceType === "financial_inbox");
@@ -65,7 +71,7 @@ export async function readInboxReminderPayment(params: {
   expense: FirebaseFirestore.DocumentData;
   installmentNumber: number | null;
   previous?: BankPaymentRequest;
-  legacyReminder?: FinancialInboxMessage;
+  legacyReminders?: readonly FinancialInboxMessage[];
 }) {
   const { transaction, workspaceId, expenseId, expense, installmentNumber, previous } = params;
   if (expense.workspaceId !== workspaceId) return null;
@@ -91,13 +97,18 @@ export async function readInboxReminderPayment(params: {
     || previous.installmentNumber !== request.installmentNumber || Math.round(previous.amount * 100) !== Math.round(request.amount * 100)
     || !await followsCurrentRequest(transaction, previous, request))) return { kind: "invalid" } as const;
 
-  const reciprocalStatementMatch = await hasReciprocalInboxStatementEvidence({
+  const primaryProvisionId = typeof primary.linkedProvisionId === "string" ? primary.linkedProvisionId : null;
+  const eligibleLegacyReminderIds = (params.legacyReminders ?? []).filter((message) =>
+    isConfirmedSecondaryInboxReminder(message, sourceMessageId, expenseId, expense, installmentNumber, single, primaryProvisionId)
+    && (!message.paymentRequestId || message.paymentRequestId === request.id)
+    && (!message.statementTransactionId || message.statementTransactionId === request.statementTransactionId),
+  ).map((message) => message.id);
+  const statementEvidence = await readReciprocalInboxStatementEvidence({
     transaction, request, expense, target, installment: !single, verifiedInboxSource: true,
-    allowLegacyLedgerWithoutDebit: Boolean(params.legacyReminder
-      && isConfirmedSecondaryInboxReminder(params.legacyReminder, sourceMessageId, expenseId, expense, installmentNumber, single)
-      && (!params.legacyReminder.paymentRequestId || params.legacyReminder.paymentRequestId === request.id)
-      && (!params.legacyReminder.statementTransactionId || params.legacyReminder.statementTransactionId === request.statementTransactionId)),
+    allowLegacyLedgerWithoutDebit: eligibleLegacyReminderIds.length > 0,
   });
+  const reciprocalStatementMatch = statementEvidence === "expected_debit";
+  const legacyStatementReminderIds = statementEvidence === "legacy_ledger" ? eligibleLegacyReminderIds : [];
   let provenReminderHandoff = reciprocalStatementMatch;
   if (request.interRequestId?.trim() && request.statementReconciliationStatus !== "divergent"
     && (["processing", "awaiting_statement"].includes(request.status)
@@ -107,24 +118,33 @@ export async function readInboxReminderPayment(params: {
       : ["active", "awaiting_statement"].includes(debit?.status);
   }
   return { kind: "matched" as const, request, previous: previous ?? request, expense, expenseId, installmentNumber, sourceMessageId, single,
-    reciprocalStatementMatch, provenReminderHandoff };
+    primaryProvisionId, reciprocalStatementMatch, legacyStatementReminderIds, provenReminderHandoff };
+}
+
+type MatchedInboxReminderPayment = Extract<Awaited<ReturnType<typeof readInboxReminderPayment>>, { kind: "matched" }>;
+
+export function hasInboxReminderStatementMatch(payment: MatchedInboxReminderPayment, messageId: string) {
+  return payment.reciprocalStatementMatch || payment.legacyStatementReminderIds.includes(messageId);
 }
 
 export function planInboxReminderPayment(
   message: FinancialInboxMessage,
-  payment: Extract<Awaited<ReturnType<typeof readInboxReminderPayment>>, { kind: "matched" }>,
+  payment: MatchedInboxReminderPayment,
   observedAt: string,
 ) {
-  const { request, previous, expense, expenseId, installmentNumber, sourceMessageId, single, reciprocalStatementMatch, provenReminderHandoff } = payment;
-  if (!isConfirmedSecondaryInboxReminder(message, sourceMessageId, expenseId, expense, installmentNumber, single)
+  const { request, previous, expense, expenseId, installmentNumber, sourceMessageId, single,
+    primaryProvisionId, provenReminderHandoff } = payment;
+  if (!isConfirmedSecondaryInboxReminder(message, sourceMessageId, expenseId, expense, installmentNumber, single, primaryProvisionId)
     || (message.paymentRequestId && message.paymentRequestId !== previous.id)
     || (message.statementTransactionId && message.paymentRequestSourceType !== "financial_inbox"
       && message.statementTransactionId !== request.statementTransactionId)) return null;
+  const reciprocalStatementMatch = hasInboxReminderStatementMatch(payment, message.id);
   if (!message.paymentRequestId && request.status === "paid" && !reciprocalStatementMatch
     && (message.status !== "archived" || message.archivedBy !== "system:financial-inbox-handoff")) return null;
 
   const plan = planFinancialInboxPaymentProjection({
-    message, request, observedAt, reciprocalStatementMatch, provenReminderHandoff,
+    message, request, observedAt, reciprocalStatementMatch,
+    provenReminderHandoff: provenReminderHandoff || reciprocalStatementMatch,
   });
   const patch = {
     ...plan.patch, resolution: plan.patch.resolution as FinancialInboxMessage["resolution"],
