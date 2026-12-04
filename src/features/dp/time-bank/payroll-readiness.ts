@@ -1,3 +1,4 @@
+import { LEGAL_EDGE_TOLERANCE } from '../time-config/policy-rules';
 import { bankLinesWithMovements, decidedBreakDates, type BankIssue, type BankManualMovement, type BankMonthRecord } from './core';
 
 export type PayrollPersonStatus = {
@@ -17,10 +18,21 @@ export function hasCalculatedBreak(day: BankMonthRecord['days'][number]) {
   return !day.issues.includes('BREAK_REVIEW') && day.lines.some((line) => line.nature === 'payroll_indemnity' && line.reason === 'break_suppressed' && line.minutes > 0);
 }
 
+export function fulfilledBreak(day: BankMonthRecord['days'][number]) {
+  if (day.issues.includes('BREAK_REVIEW') || hasCalculatedBreak(day)) return false;
+  if (day.breakFulfilled) return true;
+  // Versões antigas guardam a pausa, a duração trabalhada e o resultado da apuração.
+  const info = day.breakInfo;
+  if (day.kind !== 'workday' || !day.policy || day.deltaMinutes === null || day.issues.length ||
+      !info?.plannedMinutes || info.pauses.length !== 1 || day.workedMinutes <= 0) return false;
+  const minimum = day.workedMinutes > 360 + LEGAL_EDGE_TOLERANCE.dailyMinutes ? 60 : 15;
+  return info.pauses[0] >= Math.max(info.plannedMinutes, minimum);
+}
+
 /** Dias de intervalo apontados no fechamento que ainda não têm decisão do DP nesta versão. */
 export function undecidedBreakDates(month: BankMonthRecord, movements: BankManualMovement[], breakDates: string[]) {
   const decided = decidedBreakDates([month], movements, 'break_suppressed');
-  const calculated = new Set(month.days.filter((day) => day.breakConfirmed || hasCalculatedBreak(day)).map((day) => day.date));
+  const calculated = new Set(month.days.filter((day) => day.breakConfirmed || hasCalculatedBreak(day) || fulfilledBreak(day)).map((day) => day.date));
   return breakDates.filter((date) => !decided.has(date) && !calculated.has(date));
 }
 

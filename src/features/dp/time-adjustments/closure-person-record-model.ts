@@ -48,7 +48,12 @@ export function dayNeedsTreatment(day: DayView, adjustments: AdjustmentView[], t
 
 const hasDanger = (incidents: DayIncident[]) => incidents.some((incident) => INCIDENT_SEVERITY[incident] === "danger");
 
-export function closureDayRow(day: DayView, input: { today: string; adjustments: AdjustmentView[]; automaticDates: Set<string>; alerts: PersonServerAlerts }): ClosureDayRow {
+export function closureDayRow(day: DayView, input: { today: string; adjustments: AdjustmentView[]; automaticDates: Set<string>; alerts: PersonServerAlerts; closedInterval?: number | null }): ClosureDayRow {
+  // O valor já apurado resolve somente o incidente de intervalo. Os demais continuam visíveis.
+  const interval = input.closedInterval === undefined ? (day.breakReview ? null : day.suppressedBreakMinutes) : input.closedInterval;
+  if (interval != null) {
+    day = { ...day, suppressedBreakMinutes: interval, incidents: day.incidents.filter((incident) => incident !== 'short_break') };
+  }
   const alert = input.alerts?.find((item) => item.date === day.date) ?? null;
   const pendingRequest = input.adjustments.some((item) => item.workDate === day.date && item.status === "in_review")
     || Boolean(day.absence && OPEN_ABSENCE.includes(day.absence.status));

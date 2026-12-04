@@ -68,3 +68,14 @@ test('intervalo calculado dispensa confirmação quando só o fechamento marcou 
   assert.deepEqual(undecidedBreakDates({ ...month, days: [calculated] }, [], [day.date]), []);
   assert.deepEqual(undecidedBreakDates({ ...month, days: [{ ...calculated, issues: ['BREAK_REVIEW'] }] }, [], [day.date]), [day.date]);
 });
+
+test('versão antiga com intervalo cumprido dispensa decisão e conserva dias inconclusivos', () => {
+  const regular: BankDay = { ...day, issues: [], policy: { id: 'p', version: 1 }, deltaMinutes: -70,
+    workedMinutes: 370, breakInfo: { plannedMinutes: 15, pauses: [15] } };
+  const pending = (value: BankDay) => undecidedBreakDates({ ...month, days: [value] }, [], [value.date]);
+  assert.deepEqual(pending(regular), []);
+  assert.deepEqual(pending({ ...regular, workedMinutes: 361 }), []);
+  assert.deepEqual(pending({ ...regular, workedMinutes: 386 }), [day.date]);
+  assert.deepEqual(pending({ ...regular, issues: ['BREAK_REVIEW'] }), [day.date]);
+  assert.deepEqual(pending({ ...regular, breakInfo: undefined }), [day.date]);
+});
