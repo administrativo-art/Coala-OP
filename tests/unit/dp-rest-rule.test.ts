@@ -84,5 +84,5 @@ test('intra e inter no mesmo dia ficam em totais e linhas separados', () => {
     .filter((item) => item.line.nature === 'payroll_indemnity') });
   assert.deepEqual(rubrics.map((item) => [item.item, item.nature, item.minutes, item.launchMinutes]),
     [['break_indemnity', '1006', 60, 90], ['rest_indemnity', '1006', 120, 180]]);
-  assert.match(rubrics[1].explanation, /03\/12: saída 22:00 de 02\/12 e entrada 07:00 de 03\/12: descanso de 9h00, faltou 2h00 para 11h\. 2h00 apurada\(s\) × 1,5 .* = 3h00\. O adicional já está incluído/);
+  assert.match(rubrics[1].explanation, /03\/12: saída 22:00 de 02\/12 e entrada 07:00 de 03\/12: descanso de 9h00, faltou 2h00 para 11h\. 2h00 apurada\(s\) × 1,5 .* = 3h00\. Se a rubrica aplicar o percentual, use 2h00 apurada\(s\)\. O adicional já está incluído/);
 });
