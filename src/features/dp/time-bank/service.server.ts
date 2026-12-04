@@ -1,3 +1,4 @@
+import { withFrozenHolidays } from './frozen-holidays.server';
 import { inclusionTargetId } from '@/features/dp/time-adjustments/inclusion-target';
 import 'server-only';
 
@@ -28,7 +29,7 @@ import { canAccessUserByUnit, resolveUnitAccess } from '@/lib/unit-access';
 import type { DPAbsenceType, DPOvertimePolicy } from '@/types';
 
 import {
-  applyWeeklyOvertimeLimits, buildStatement, competencesBetween, computeBankDay, dayAfter, monthTotals, overnightWorkDate, TIME_BANK_ALGORITHM_VERSION, isReadableTimeBankAlgorithmVersion,
+  applyScheduledHoliday, applyWeeklyOvertimeLimits, buildStatement, competencesBetween, computeBankDay, dayAfter, monthTotals, overnightWorkDate, TIME_BANK_ALGORITHM_VERSION, isReadableTimeBankAlgorithmVersion,
   type BankAbsence, type BankDay, type BankManualMovement, type BankMonthRecord, type BankPolicy, type BankSettlement, type BankShift,
 } from './core';
 import { applyRestRule, type PreviousDaySpan } from './rest';
@@ -342,7 +343,7 @@ async function bankMonthFor(deps: Dependencies, workspaceId: string, competence:
     if (!isReadableTimeBankAlgorithmVersion(existing.algorithmVersion)) {
       throw fail('PTRP_BANK_ALGORITHM_OUTDATED', 'A apuração foi feita por uma regra anterior. Reabra e feche novamente a competência.', 'CONFLICT');
     }
-    return existing;
+    return withFrozenHolidays(deps.mainDb, existing);
   }
   // Equipe restrita pela participação: apurar alguém de fora gravaria, na versão fechada, um mês sem os pedidos dele.
   if (closure.participation && !(await frozenPeople(competenceRef(deps, workspaceId, competence).collection('versions').doc(String(closure.version))).doc(uid).get()).exists) {
@@ -467,10 +468,11 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
           const error = current.get(new FieldPath('bankCalculationErrors', uid));
           return error ? { uid, status: 'failed', reason: String(error) } : { uid, status: 'missing', reason: 'Ainda sem apuração gravada nesta versão.' };
         }
-        const month = doc.data() as BankMonthDocument;
+        let month = doc.data() as BankMonthDocument;
         if (!isReadableTimeBankAlgorithmVersion(month.algorithmVersion) || month.closureVersion !== personVersion || month.competence !== competence || month.uid !== uid || !Array.isArray(month.days)) {
           return { uid, status: 'outdated', reason: 'Apuração incompatível. Reabra e feche a competência para gerar uma nova versão.' };
         }
+        month = await withFrozenHolidays(deps.mainDb, month);
         const breakDates = merged.has(uid) ? merged.get(uid) : group[index].get('breakReviewDates') as string[] | undefined;
         const needsDecision = Boolean(breakDates?.length) || month.days.some((day) => day.issues.includes('BREAK_REVIEW'));
         let movements: BankManualMovement[] = [];
@@ -480,9 +482,8 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
           movements = records.docs.map((item) => item.data() as BankManualMovement);
         }
         const undecided = undecidedBreakDates(month, movements, breakDates ?? []);
-        if (undecided.length) {
-          return { uid, status: 'review', reason: 'Decida o intervalo de ' + undecided.map((date) => date.slice(8, 10) + '/' + date.slice(5, 7)).join(', ') + ' em “Intervalo e descanso”. Para corrigir o ponto, reabra a competência.' };
-        }
+        const intervalReason = undecided.length ? 'Decida o intervalo de ' +
+          undecided.map((date) => date.slice(8, 10) + '/' + date.slice(5, 7)).join(', ') + ' em “Intervalo e descanso”.' : null;
         let previous: BankMonthDocument | undefined;
         const crossesWeek = month.days.some((day) => Number(day.date.slice(-2)) <= initialWeekDays &&
           day.policy?.weeklyOvertimeLimitMinutes && day.lines.some((line) => line.categoryId && ['worked_more', 'rest_day_work', 'sunday_work', 'holiday_work', 'unplanned_work', 'pending_approval'].includes(line.reason)));
@@ -503,7 +504,8 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
             return { uid, status: 'review', reason: 'Confira a apuração do mês anterior para calcular o limite semanal.' };
           }
         }
-        let reason = payrollReviewReason(month, movements, previous);
+        if (previous) previous = await withFrozenHolidays(deps.mainDb, previous);
+        let reason = [intervalReason, payrollReviewReason(month, movements, previous)].filter(Boolean).join(' · ') || null;
         if (!reason) {
           try {
             publishedPolicies ??= readBankPolicies(deps);
@@ -604,7 +606,7 @@ export async function readClosedMonthHours(workspaceId: string, uid: string, com
     throw fail('PTRP_BANK_CLOSED_MONTH_MISSING', 'A apuração desta versão do fechamento ainda não está gravada. Confira o banco de horas.', 'CONFLICT');
   }
   return { lines: found.statement.lines.filter((line) => line.competence === competence),
-    days: month.days.map((day) => ({ date: day.date, unjustifiedAbsence: day.unjustifiedAbsence, nightMinutes: day.nightMinutes,
+    days: (await withFrozenHolidays(deps.mainDb, month)).days.map((day) => ({ date: day.date, unjustifiedAbsence: day.unjustifiedAbsence, nightMinutes: day.nightMinutes,
       ...(day.nightSplit ? { nightSplit: day.nightSplit } : {}) })) };
 }
 
@@ -617,8 +619,9 @@ export async function readBankStatement(context: ServerUserContext, query: { emp
   let closedIntervals: Record<string, number | null> | undefined;
   let closedReview: import('./overtime-decision').MonthReview | undefined;
   if (competence && version && found.statement && query.employeeUid && canDecideForPerson(context, uid)) {
-    const record = (await bankRef(deps, context.workspace_id, competence, version, uid).get()).data() as BankMonthDocument | undefined;
+    let record = (await bankRef(deps, context.workspace_id, competence, version, uid).get()).data() as BankMonthDocument | undefined;
     if (record?.closureVersion === version && record.uid === uid) {
+      record = await withFrozenHolidays(deps.mainDb, record);
       const decisions = found.statement.movements.filter((item) => item.kind === 'break_decision' && item.status === 'active' && item.sourceClosureVersion === version && item.competence === competence);
       closedIntervals = Object.fromEntries(record.days.map((day) => {
         const manual = currentBreakDecision(decisions, day.date, 'break_suppressed');
@@ -668,7 +671,7 @@ async function statementFor(deps: Dependencies, workspaceId: string, uid: string
   if (storedMonths.some((month) => !isReadableTimeBankAlgorithmVersion(month.algorithmVersion))) {
     throw fail('PTRP_BANK_ALGORITHM_OUTDATED', 'Há apuração feita por uma regra anterior. Reabra e feche novamente a competência.', 'CONFLICT');
   }
-  const months: BankMonthRecord[] = storedMonths;
+  const months: BankMonthRecord[] = await Promise.all(storedMonths.map((month) => withFrozenHolidays(deps.mainDb, month)));
   let pilotPreview = false;
   const previewCompetence = date.slice(0, 7);
   if (!closed.has(previewCompetence) && previewCompetence <= today.slice(0, 7)) {
@@ -783,16 +786,17 @@ export async function createBankMovement(context: ServerUserContext, input: Manu
     if (!pending) throw fail('PTRP_BANK_APPROVAL_CHANGED', 'A hora extra pendente mudou ou já foi aprovada. Atualize o extrato.', 'CONFLICT');
     // Mês aberto: a escolha é feita no fechamento; um movimento aqui não contaria para fechar e se perderia.
     if (!pending.closureVersion) throw fail('PTRP_BANK_APPROVAL_OPEN_MONTH', 'Com o mês aberto, escolha folha ou banco no fechamento do ponto.', 'CONFLICT');
-    const { policyOn } = await policiesAndTarget(deps, input.employeeUid);
-    const policy = policyOn(input.date);
-    const category = policy?.categories.find((item) => item.id === input.categoryId);
-    if (!category?.requiresApproval) throw fail('PTRP_BANK_APPROVAL_INVALID', 'A faixa não exige mais aprovação.', 'CONFLICT');
     // O destino é escolha de quem aprova (decisão de 02/12/2026), entre as mesmas opções da escolha por dia.
     const stored = await bankMonths(competenceRef(deps, context.workspace_id, competence).collection('versions')
       .doc(String(pending.closureVersion))).doc(input.employeeUid).get();
     const day = (stored.get('days') as BankDay[] | undefined)?.find((item) => item.date === input.date);
     if (!day) throw fail('PTRP_BANK_APPROVAL_CHANGED', 'A apuração deste dia mudou. Atualize o extrato.', 'CONFLICT');
-    const options = overtimeOptions(day, policy as unknown as BankPolicy).options.filter((item) => item.destination === input.destination);
+    const policyDoc = day.policy ? await deps.mainDb.collection('dp_overtimePolicies').doc(day.policy.id).get() : null;
+    const policy = policyDoc?.exists && policyDoc.get('version') === day.policy?.version
+      ? { ...policyDoc.data(), id: policyDoc.id } as BankPolicy : null;
+    const category = policy?.categories.find((item) => item.id === input.categoryId);
+    if (!policy || !category?.requiresApproval) throw fail('PTRP_BANK_APPROVAL_INVALID', 'Confira a faixa na versão da política usada neste fechamento.', 'CONFLICT');
+    const options = overtimeOptions(applyScheduledHoliday(day, policy), policy).options.filter((item) => item.destination === input.destination);
     const option = options.find((item) => item.categoryId === category.id) ?? (input.destination === 'time_bank' && options.length === 1 ? options[0] : undefined);
     if (!option) throw fail('PTRP_BANK_APPROVAL_DESTINATION', 'A política não permite esse destino para esta hora extra.', 'CONFLICT');
     const line = option.destination === 'time_bank'

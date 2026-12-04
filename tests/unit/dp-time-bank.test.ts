@@ -2,7 +2,7 @@ import { payrollReviewReason } from '../../src/features/dp/time-bank/payroll-rea
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { applyWeeklyOvertimeLimits, bankLinesWithMovements, buildStatement, categoryFor, computeBankDay, journeyReferenceMinutes, monthTotals, overnightWorkDate,
+import { applyScheduledHoliday, applyWeeklyOvertimeLimits, bankLinesWithMovements, buildStatement, categoryFor, computeBankDay, journeyReferenceMinutes, monthTotals, overnightWorkDate,
   type BankDayInput, type BankPolicy, type BankShift } from '../../src/features/dp/time-bank/core';
 import { cycleLabel, cycleOf, presetOf } from '../../src/features/dp/time-bank/cycle';
 import { buildDayView, type DayShift } from '../../src/features/dp/rep-p/day-model';
@@ -84,6 +84,21 @@ describe('Banco de horas: apuração do dia', () => {
     assert.deepEqual(limited.lines.map((line) => [line.nature, line.minutes, line.reason]), [['bank_credit', 45, 'worked_more'], ['review', 30, 'daily_limit_exceeded']]);
   });
 
+  it('feriado escalado usa as horas trabalhadas e a faixa própria vigente, uma única vez', () => {
+    const input = day({ holiday: true, markings: punches('2026-10-14', '08:00', '12:00', '13:00', '17:00') });
+    const result = computeBankDay(input);
+    assert.deepEqual(result.lines, [{ nature: 'payroll_overtime', minutes: 480, reason: 'holiday_work', categoryId: 'feriado', ratePercent: 100 }]);
+    assert.equal(result.issues.includes('HOLIDAY_SCHEDULED'), false);
+    const frozen = { ...result, issues: ['HOLIDAY_SCHEDULED' as const], lines: [], deltaMinutes: null, consideredMinutes: null };
+    assert.deepEqual(applyScheduledHoliday(frozen, policy), result);
+    assert.equal(applyScheduledHoliday(result, policy), result);
+    assert.equal(applyScheduledHoliday(frozen, { ...policy, version: 2 }), frozen);
+    assert.equal(applyScheduledHoliday(frozen, { ...policy, categories: categories.filter(c => c.trigger !== 'holiday') }), frozen);
+    assert.ok(computeBankDay({ ...input, markings: input.markings.slice(0, 3) }).issues.includes('ODD_MARKINGS'));
+    const pending = computeBankDay({ ...input, policy: { ...policy, categories: categories.map(c => ({ ...c, requiresApproval: true })) } });
+    assert.equal(pending.lines[0].reason, 'pending_approval');
+  });
+
   it('trabalho na folga, no domingo e no feriado vai para a folha pela faixa da política', () => {
     const off: BankShift = { ...shift, type: 'day_off', referenceMinutes: null };
     const rest = computeBankDay(day({ shift: off, markings: punches('2026-10-14', '10:00', '14:00') }));
@@ -100,7 +115,7 @@ describe('Banco de horas: apuração do dia', () => {
 
   it('casos sem regra segura vão para revisão, sem lançamento', () => {
     assert.deepEqual(computeBankDay(day({ markings: punches('2026-10-14', '10:00', '13:00', '13:15') })).issues, ['ODD_MARKINGS']);
-    assert.deepEqual(computeBankDay(day({ holiday: true, markings: punches('2026-10-14', '10:00', '16:15') })).lines, []);
+    assert.deepEqual(computeBankDay(day({ holiday: true, policy: { ...policy, categories: [] }, markings: punches('2026-10-14', '10:00', '16:15') })).lines, []);
     assert.ok(computeBankDay(day({ shift: { ...shift, referenceMinutes: null } })).issues.includes('NO_JOURNEY'));
     assert.ok(computeBankDay(day({ shift: { ...shift, referenceMinutes: 0 } })).issues.includes('NO_JOURNEY'));
     assert.ok(computeBankDay(day({ policy: null })).issues.includes('NO_POLICY'));

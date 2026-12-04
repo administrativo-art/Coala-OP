@@ -24,7 +24,7 @@ function PayrollRubrics({ rubrics }: { rubrics: PayrollRubric[] }) {
           <div><dt className="text-ds-ink-muted">Natureza no eSocial</dt><dd className="font-semibold">{rubric.nature ? `${rubric.nature} · ${rubric.natureName}` : 'A critério do contador'}</dd></div>
           <div><dt className="text-ds-ink-muted">{rubric.additional === 'check' || rubric.item === 'expired_credit' || rubric.item === 'bank_payroll' ? 'Creditado no banco' : rubric.label.includes('hora reduzida') || rubric.item === 'night_overtime' ? 'Horas convertidas' : 'Horas apuradas'}</dt><dd className="font-semibold">{closureMinutes(rubric.minutes)}</dd></div>
           <div><dt className="text-ds-ink-muted">Adicional</dt><dd className="font-semibold">{additionalLabel(rubric)}</dd></div>
-          <div><dt className="text-ds-ink-muted">Quantidade a lançar</dt><dd className="text-lg font-bold">{closureMinutes(rubric.launchMinutes)}</dd></div>
+          <div><dt className="text-ds-ink-muted">{rubric.additional === 'included' ? 'Horas equivalentes com adicional' : 'Quantidade a lançar'}</dt><dd className="text-lg font-bold">{closureMinutes(rubric.launchMinutes)}</dd></div>
         </dl>
         <p><span className="text-ds-ink-muted">Explicação: </span>{rubric.explanation}</p>
         <p className="text-ds-ink-muted">Dias: {rubric.dates.map(dateLabel).join(', ')}</p>
