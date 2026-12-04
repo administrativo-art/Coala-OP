@@ -100,6 +100,7 @@ export type BankDay = {
   /** Intervalo previsto e pausas registradas: só informa o DP na hora de decidir. Opcional, sem mudar o cálculo:
    *  há apurações v8 sem ele. */
   breakConfirmed?: boolean;
+  breakFulfilled?: boolean;
   breakInfo?: { plannedMinutes: number | null; pauses: number[] };
   /** Descanso de 11h que não deu para calcular sozinho. Aviso para o DP: não bloqueia o fechamento nem a entrega. */
   restReview?: RestReview;
@@ -266,7 +267,7 @@ function applyIntrajornada(day: BankDay, input: BankDayInput, markings: string[]
     scheduledBreakMinutes: shift.breakMinutes ?? 0, coverage: isCoverageShift(shift), split: shift.breakSplit,
     minPauseMinutes: shift.breakMinPauseMinutes, unsupported: shift.overnight || shift.workDateRule === true || shift.manual === true, tolerances: policy.tolerances,
   });
-  if (assessment.status === 'ok') return;
+  if (assessment.status === 'ok') { day.breakFulfilled = true; return; }
   const blocked = day.issues.some((value) => value !== 'NIGHT_SHIFT' && value !== 'TIME_BANK_DISABLED');
   if (assessment.status === 'review' || blocked) { day.issues.push('BREAK_REVIEW'); return; }
   day.lines = [...day.lines, { nature: 'payroll_indemnity', minutes: assessment.minutes, reason: 'break_suppressed',

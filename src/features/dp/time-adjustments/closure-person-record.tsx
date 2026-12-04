@@ -67,7 +67,7 @@ function situationOf(row: ClosureDayRow): { label: string; short: string; tone: 
     case "overnight": return { label: "Turno da noite · conferir", short: "noite", tone: "warn" };
     case "day_off": return { label: "DSR", short: "dsr", tone: "neutral" };
     case "unscheduled": return { label: "Sem escala", short: "", tone: "neutral" };
-    default: return { label: "Sem ocorrência", short: "ok", tone: "ok" };
+    default: return { label: day.suppressedBreakMinutes ? `Intervalo · ${day.suppressedBreakMinutes} min para pagamento` : "Sem ocorrência", short: "ok", tone: "ok" };
   }
 }
 
@@ -164,7 +164,7 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   const adjustments = useMemo(() => payload?.adjustments ?? [], [payload]);
   const automaticDates = useMemo(() => automaticAbsenceDates(person), [person]);
   const days = useMemo(() => applyAutomaticAbsences(calculatedDays, automaticDates), [calculatedDays, automaticDates]);
-  const rows = useMemo(() => days.map((day) => closureDayRow(day, { today, adjustments, automaticDates, alerts })), [days, today, adjustments, automaticDates, alerts]);
+  const rows = useMemo(() => days.map((day) => closureDayRow(day, { today, adjustments, automaticDates, alerts, closedInterval: bank?.closedIntervals?.[day.date] })), [days, today, adjustments, automaticDates, alerts, bank]);
   const indicators = closureRecordIndicators(rows, person);
   const hours = closureRecordHours(rows, bank?.statement?.lines ?? null, competence);
   const unitNames = useMemo(() => new Map(Object.entries(payload?.unitNames ?? {})), [payload]);

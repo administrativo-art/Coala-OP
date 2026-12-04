@@ -4,6 +4,7 @@ import { restReviewText, type RestReview } from './rest';
 export type BreakDecisionItem = {
   date: string; restKind: 'intrajornada' | 'interjornada'; required: boolean; systemMinutes: number | null;
   restReview: RestReview | null; breakInfo: { plannedMinutes: number | null; pauses: number[] } | null;
+  fulfilled?: boolean;
   decision: { id: string; minutes: number; reason: string; at: string } | null;
 };
 
@@ -33,5 +34,6 @@ export function breakDecisionFacts(item: BreakDecisionItem) {
 export function breakDecisionStatus(item: BreakDecisionItem) {
   if (item.decision) return item.decision.minutes ? `Decidido: pagar ${clock(item.decision.minutes)}` : 'Decidido: não pagar';
   if (item.required) return 'Falta decidir (trava a liberação ao contador)';
+  if (item.fulfilled) return 'Intervalo cumprido';
   return item.systemMinutes ? 'Pago pelo cálculo' : 'A conferir (não trava)';
 }
