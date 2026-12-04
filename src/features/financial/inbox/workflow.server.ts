@@ -53,7 +53,7 @@ import {
   buildFinancialInboxSearchTerms,
   FINANCIAL_INBOX_SEARCH_INDEX_VERSION,
 } from "./search-index";
-import { planInboxReminderPayment, readInboxReminderPayment } from "./settled-reminder.server";
+import { isConfirmedSecondaryInboxReminder, planInboxReminderPayment, readInboxReminderPayment } from "./settled-reminder.server";
 import { classificationForFinancialInboxReanalysis } from "./reanalysis-classification";
 import type { FinancialInboxMessage } from "./types";
 import {
@@ -261,7 +261,7 @@ export async function analyzeFinancialInboxMessage(
     attachments: deterministicDocuments.attachments, trustedSuppliers,
     senderAuthenticated: message.senderAuthentication?.status === "pass",
   });
-  const analysisCanResolve = EXISTING_EXPENSE_BOLETO_DEFAULT_STATUS.includes(message.status);
+  const analysisCanResolve = !message.linkedProvisionId && EXISTING_EXPENSE_BOLETO_DEFAULT_STATUS.includes(message.status);
   let expenseBoletoRequiresReview = false;
   if (analysisCanResolve && storedInboxPdfHashes({ ...message, attachments: deterministicDocuments.attachments }).length) {
     const result = await recognizeExistingExpenseBoleto({
@@ -523,7 +523,8 @@ export async function analyzeFinancialInboxMessage(
   let protectedAtCommitResult = false;
   const committed = await financialDbAdmin.runTransaction(async (transaction) => {
     const current = await transaction.get(messageRef);
-    if (!current.exists || current.get("documentAnalysisOperation")?.id !== analysisId || current.get("rawArchiveOperation") || !canCommitFinancialInboxAnalysis(message, {
+    if (!current.exists || current.get("documentAnalysisOperation")?.id !== analysisId || current.get("rawArchiveOperation")
+      || (current.get("linkedProvisionId") ?? null) !== (message.linkedProvisionId ?? null) || !canCommitFinancialInboxAnalysis(message, {
       workspaceId: current.get("workspaceId"), status: current.get("status"),
       updatedAt: current.get("updatedAt"), linkedExpenseId: current.get("linkedExpenseId"),
       paymentRequestId: current.get("paymentRequestId"),
@@ -967,7 +968,7 @@ async function resolveInboxExpenseReminder(params: {
     || (message.linkedExpenseId && (message.linkedExpenseId !== expenseId
       || (message.linkedExpenseInstallmentNumber ?? null) !== installmentNumber))
     || (message.linkedExpenseInstallmentNumber != null && message.linkedExpenseInstallmentNumber !== installmentNumber)
-    || message.linkedProvisionId || (message.obligationId && message.obligationId !== expense.obligationId)) {
+    || (message.linkedProvisionId && !hasTarget) || (message.obligationId && message.obligationId !== expense.obligationId)) {
     throw new Error("A cobrança já possui vínculo financeiro e não pode ser movida para outro lançamento.");
   }
   if (message.status === "ignored" || message.rawArchiveOperation || message.documentAnalysisOperation) {
@@ -1005,8 +1006,13 @@ async function resolveInboxExpenseReminder(params: {
   }
   const payment = await readInboxReminderPayment({
     transaction, workspaceId: message.workspaceId, expenseId, expense, installmentNumber,
-    legacyReminder: hasTarget ? message : undefined,
+    legacyReminders: hasTarget ? [message] : undefined,
   });
+  if (message.linkedProvisionId && (payment?.kind !== "matched" || !isConfirmedSecondaryInboxReminder(
+    message, payment.sourceMessageId, expenseId, expense, installmentNumber, payment.single, payment.primaryProvisionId,
+  ))) {
+    throw new Error("A origem da provisão conciliada diverge do lembrete.");
+  }
   const plan = payment?.kind === "matched" ? planInboxReminderPayment({ ...message, ...review }, payment, now) : null;
   if (hasTarget && !plan) return { message, expenseId, duplicate: true };
   const patch = { ...review, ...plan?.patch };
