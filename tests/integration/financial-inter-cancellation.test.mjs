@@ -678,15 +678,19 @@ test("diagnóstico tardio não sobrescreve a baixa concluída pela tentativa con
   });
 });
 
-test("rejeição aguarda a análise da primária antes de reabrir lembrete associado", async () => {
+test("rejeição aguarda a primária e preserva a origem da provisão ao reabrir o lembrete", async () => {
   const target = await prepareScheduledInboxFixture("inbox-state-transition", 124);
   const inbox = db.collection("financialInboxMessages");
   const reminder = inbox.doc("reminder-financial-inbox-state-transition");
+  const provisionId = "fixture-provision-reconciliation-origin";
   const resolution = { status: "archived", kind: "reminder", targetType: "expense", targetId: target.expenseId,
     installmentNumber: null, financialState: "scheduled", reasons: [] };
   await Promise.all([
-    reminder.set({ workspaceId: "coala", status: "archived", bankState: "scheduled",
-      archivedBy: "system:financial-inbox-handoff", resolution }),
+    target.expenseRef.update({ provisionType: "actual", reconciledProvisionId: provisionId, provisionReconciliationStatus: "reconciled" }),
+    target.primary.update({ linkedProvisionId: provisionId }),
+    reminder.set({ linkedProvisionId: provisionId, workspaceId: "coala", status: "archived", bankState: "scheduled",
+      linkedExpenseId: target.expenseId, linkedExpenseInstallmentNumber: null,
+      existingExpenseSuggestion: { installmentNumber: 2 }, archivedBy: "system:financial-inbox-handoff", resolution }),
     inbox.doc("inbox-unrelated-installment").set({ workspaceId: "coala", status: "archived", bankState: "scheduled",
       resolution: { ...resolution, installmentNumber: 2 } }),
   ]);
@@ -715,6 +719,8 @@ test("rejeição aguarda a análise da primária antes de reabrir lembrete assoc
   assert.equal(reopened.get("status"), "payment_failed");
   assert.equal(reopened.get("archivedAt"), null);
   assert.equal(reopened.get("resolution.targetId"), target.expenseId);
+  assert.equal(reopened.get("resolution.installmentNumber"), null);
+  assert.equal(reopened.get("linkedProvisionId"), provisionId);
   assert.equal((await inbox.doc("inbox-unrelated-installment").get()).get("status"), "archived");
   assert.equal((await reminder.collection("events").get()).size, 1);
 });
