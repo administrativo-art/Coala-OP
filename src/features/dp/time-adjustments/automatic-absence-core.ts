@@ -10,8 +10,8 @@ export function automaticAbsenceDeadline(date: string, startTime: string, endTim
 }
 
 export function automaticAbsenceSuperseded(date: string,
-  approvedAdjustmentDates: ReadonlySet<string>, approvedAbsencePeriods: ReadonlyArray<{ startDate: string; endDate: string }>) {
-  return approvedAdjustmentDates.has(date) || approvedAbsencePeriods.some((item) => item.startDate <= date && item.endDate >= date);
+  approvedAdjustmentDates: ReadonlySet<string>, approvedAbsencePeriods: ReadonlyArray<{ startDate: string; endDate: string; typeId?: string }>) {
+  return approvedAdjustmentDates.has(date) || approvedAbsencePeriods.some((item) => item.typeId !== 'system-abono-parcial' && item.startDate <= date && item.endDate >= date);
 }
 
 /** Only an approved adjustment that adds a marking can invalidate a missing-day absence. */

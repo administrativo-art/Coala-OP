@@ -1,5 +1,7 @@
 "use client";
 
+import { BreakReleaseChoice } from "./break-release-choice";
+
 import { useState } from "react";
 import type { User as FirebaseUser } from "firebase/auth";
 
@@ -22,6 +24,7 @@ export function DayReleaseCard({ release, competence, employeeUid, firebaseUser,
   release: DayReleaseState; competence: string; employeeUid: string; firebaseUser: FirebaseUser | null; onReleased: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [minutes, setMinutes] = useState<number>();
   const [choice, setChoice] = useState("");
   const [detail, setDetail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -30,12 +33,13 @@ export function DayReleaseCard({ release, competence, employeeUid, firebaseUser,
   async function send() {
     if (!firebaseUser) return;
     const justification = detail.trim();
+    if (release.requiresBreakDecision && (minutes === undefined || !Number.isInteger(minutes) || minutes < 0 || minutes > 120)) { setError("Defina o pagamento do intervalo."); return; }
     if (!choice) { setError("Escolha o motivo."); return; }
     if (justification.length < 10) { setError("Escreva a justificativa do RH com ao menos 10 caracteres."); return; }
     setBusy(true); setError(null);
     try {
       await authenticatedApiRequest("/api/dp/time-recording/closures", { method: "POST",
-        json: { action: "justifyAlert", competence, expectedVersion: release.expectedVersion, employeeUid, fingerprint: release.fingerprint,
+        json: { action: "justifyAlert", competence, expectedVersion: release.expectedVersion, employeeUid, fingerprint: release.fingerprint, ...(release.requiresBreakDecision ? { breakMinutes: minutes } : {}),
           reason: (choice === OTHER ? justification : `${choice}. ${justification}`).slice(0, 1000) },
         getIdToken: () => firebaseUser.getIdToken(), fallbackError: "Não foi possível liberar o dia." });
       onReleased();
@@ -54,6 +58,7 @@ export function DayReleaseCard({ release, competence, employeeUid, firebaseUser,
                 <SelectTrigger aria-label="Motivo da liberação"><SelectValue placeholder="Escolha um motivo" /></SelectTrigger>
                 <SelectContent>{REASONS.map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}<SelectItem value={OTHER}>Outro (descrever)</SelectItem></SelectContent>
               </Select>
+              {release.requiresBreakDecision ? <BreakReleaseChoice value={minutes} onChange={setMinutes} /> : release.calculatedBreakMinutes ? <p>Intervalo calculado: {release.calculatedBreakMinutes} min a pagar.</p> : null}
               <Textarea aria-label="Justificativa do RH" value={detail} maxLength={900} className="min-h-16" placeholder="Justificativa do RH (mínimo de 10 caracteres)"
                 onChange={(event) => { setDetail(event.target.value); setError(null); }} />
               {error ? <p role="alert" className="text-xs font-semibold text-ds-danger">{error}</p> : null}

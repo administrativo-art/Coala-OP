@@ -18,7 +18,7 @@ import { RESIDUAL_LABELS } from "./cycle";
 import { restReviewText } from "./rest";
 
 export type TimeBankStatementResponse = StatementResponse;
-type StatementResponse = { policy: { name: string; enabled: boolean } | null; statement: BankStatement | null;
+type StatementResponse = { closedReview?: import('./overtime-decision').MonthReview; policy: { name: string; enabled: boolean } | null; statement: BankStatement | null;
   closures: Record<string, number>; previewCompetences?: string[]; pilotPreview?: boolean };
 
 export const REASON_LABELS: Record<BankLineReason, string> = {

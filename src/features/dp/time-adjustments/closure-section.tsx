@@ -315,6 +315,17 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     }
   }
 
+  function requestClose() {
+    setActionError(null);
+    const alerts = alertsState?.competence === competence && alertsState.revision === alertsRevision ? alertsState.response : null;
+    if (!closed && alerts && !alerts.pendingOutsideScope && !alerts.alerts.some((alert) =>
+      !alert.decision && (!orgMode || memberOf(alert.employeeUid)?.days.includes(alert.date)))) {
+      void act("close");
+    } else {
+      setConfirming("close");
+    }
+  }
+
   const closed = orgMode ? current?.status === "closed" : data?.closure?.status === "closed";
   /** O que vale para a pessoa: por organização, o resultado só existe com todas as organizações dela fechadas. */
   const closedFor = (uid: string) => closed && !(orgMode && memberOf(uid)?.awaiting);
@@ -489,7 +500,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
           summary={closed ? `Fechada · versão ${closedVersion}` : blocked ? "Libera quando não houver pedido sem decisão" : orgMode ? "Congela a declaração dos dias desta organização" : "Congela a declaração de todas as organizações"}>
         {actionError ? <p role="alert" className="text-xs font-semibold text-ds-danger">{actionError}</p> : null}
         {confirming !== "close" && ((closed && !orgMode) || (!closed && data.can.close)) ? <Button variant="ds-secondary" disabled={!closed && blocked}
-          onClick={() => { setActionError(null); setConfirming("close"); }}>{closed ? "Consultar justificativas do fechamento" : closeButtonLabel}</Button> : null}
+          loading={busy} onClick={requestClose}>{closed ? "Consultar justificativas do fechamento" : closeButtonLabel}</Button> : null}
         {closed && data.can.reopen ? <div className="space-y-2">
           <textarea rows={2} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} aria-label="Motivo da reabertura"
             className="w-full rounded-ds-btn border border-ds-border bg-ds-surface px-3 py-2 text-sm text-ds-ink" placeholder="Motivo da reabertura (mínimo de 10 caracteres)" />
@@ -580,7 +591,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
             {person.adjustments.length ? person.adjustments.map((item) => (
               <div key={item.id} className="space-y-0.5 border-b border-ds-border py-2 text-sm last:border-0">
                 <p className="font-bold text-ds-ink">{dateBR(item.workDate)} · {ADJUSTMENT_KIND_LABELS[item.kind].title} · {ADJUSTMENT_STATUS_LABELS[item.status]}</p>
-                <p className="text-ds-ink">{item.original ? `Original ${timeOf(item.original.markedAt)} (NSR ${item.original.nsr})` : "Sem batida original"}{item.inclusion ? ` → incluída ${timeOf(item.inclusion.markedAt)}` : item.kind === "discard" ? " → desconsiderada" : ""}</p>
+                <p className="text-ds-ink">{item.original?.inclusionId ? `Incluída por ajuste às ${timeOf(item.original.markedAt)}` : item.original ? `Original ${timeOf(item.original.markedAt)} (NSR ${item.original.nsr})` : "Sem batida original"}{item.inclusion ? ` → incluída ${timeOf(item.inclusion.markedAt)}` : item.kind === "discard" ? " → desconsiderada" : ""}</p>
                 <p className="text-xs text-ds-ink-muted">Pedido por {nameOf(item.requestedBy)} em {whenBR(item.requestedAt)}: {item.reason}</p>
                 {item.decidedBy ? <p className="text-xs text-ds-ink-muted">Decidido por {nameOf(item.decidedBy)} em {whenBR(item.decidedAt)}{item.decisionReason ? `: ${item.decisionReason}` : ""}</p> : null}
               </div>)) : <p className="text-sm text-ds-ink-muted">Nenhum ajuste no mês.</p>}
@@ -621,7 +632,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
               {actionError ? <p role="alert" className="text-xs font-semibold text-ds-danger">{actionError}</p> : null}
               {!closed && blockers.length ? <ul aria-label="O que falta para fechar" className="list-disc space-y-0.5 pl-5 text-sm font-semibold text-ds-caution">{blockers.map((item) => <li key={item}>{item}</li>)}</ul> : null}
               {!closed && !blockers.length && data?.can.close && confirming !== "close" ? <Button variant="primary-page" disabled={blocked}
-                onClick={() => { setActionError(null); setConfirming("close"); }}>{closeButtonLabel}</Button> : null}
+                loading={busy} onClick={requestClose}>{closeButtonLabel}</Button> : null}
               {!closed && blocked ? <p className="text-xs text-ds-caution">Há pedidos sem decisão {orgMode ? "nesta organização" : "no mês (em alguma pessoa)"}. Decida-os antes de fechar.</p> : null}
             </div>}
               <ClosingPackageFiles firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} reloadKey={packagesKey} /></>} />

@@ -44,7 +44,9 @@ export async function checkPersonAlerts(dbs: Sources, actor: ServerUserContext, 
     const inScope = actor.isDefaultAdmin || (unitIds.length > 0 && unitIds.every((id) => canAccessUnit(actor.userDoc, id)));
     const fingerprint = sha256({ workspaceId: actor.workspace_id, competence, expectedVersion, uid, date: day.date, incidents, unitIds,
       shifts, markings: day.allMarkings, absence: day.absence, treatments: treatments.filter((item) => item.workDate === day.date) });
-    result.push({ alert: { employeeUid: uid, date: day.date, incidents, fingerprint, unitIds }, inScope });
+    const interval = incidents.includes('missing_break') || incidents.includes('short_break');
+    const breakState = interval ? day.suppressedBreakMinutes ? { calculatedBreakMinutes: day.suppressedBreakMinutes } : { requiresBreakDecision: true } : {};
+    result.push({ alert: { ...breakState, employeeUid: uid, date: day.date, incidents, fingerprint, unitIds }, inScope });
   }
   return result;
 }

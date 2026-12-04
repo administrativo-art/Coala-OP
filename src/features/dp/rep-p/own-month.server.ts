@@ -327,7 +327,7 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
         .where('employeeUid', '==', options.automaticAbsence.uid).where('workDate', '>=', start).where('workDate', '<=', end).limit(100).get(),
     ]);
     const periods = approvedAbsences.docs.filter((doc) => doc.get('status') === 'approved')
-      .map((doc) => ({ startDate: String(doc.get('startDate')), endDate: String(doc.get('endDate')) }));
+      .map((doc) => ({ startDate: String(doc.get('startDate')), endDate: String(doc.get('endDate')), typeId: String(doc.get('typeId')) }));
     const adjustmentDates = new Set(approvedAdjustments.docs.filter((doc) => adjustmentRestoresAutomaticAbsence(doc.data()))
       .map((doc) => String(doc.get('workDate'))));
     effectiveAutomaticDates = effectiveAutomaticDates.filter((date) => !automaticAbsenceSuperseded(date, adjustmentDates, periods));

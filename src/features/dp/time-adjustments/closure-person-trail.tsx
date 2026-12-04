@@ -70,14 +70,15 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   const [dataKey, setDataKey] = useState(0);
   const dataChanged = useCallback(() => setDataKey((value) => value + 1), []);
   const overtime = useOvertimeMonth(firebaseUser, competence, person.uid, dataKey);
-  const review = !closed && overtime.view?.review ? overtime.view.review : null;
+  const review = closed ? bank?.closedReview ?? null : overtime.view?.review ?? null;
 
   const pending = pendingOfPerson(person);
   // Dia devolvido sem conclusão trava o fechamento no servidor, então conta como pendência da etapa 1.
   const [returned, setReturned] = useState<number | null>(null);
   const lines = (bank?.statement?.lines ?? []).filter((item) => item.competence === competence);
   const toDecide = lines.filter((item) => item.line.reason === "pending_approval" || item.line.nature === "review").length;
-  const issues = (summary?.problemDays ?? 0) + (summary?.toTreat ?? 0) + pending + (closed ? 0 : returned ?? 0);
+  const pendingAbsences = person.absences.filter((item) => item.automatic && item.approval === "automatic_timeout" && (!ownDays || ownDays.has(item.startDate))).length;
+  const issues = pendingAbsences + (summary?.problemDays ?? 0) + (summary?.toTreat ?? 0) + pending + (closed ? 0 : returned ?? 0);
   const sanitized = closed || Boolean(summary?.loaded && returned !== null && issues === 0);
   // Aberto, vale o que o sistema exige para fechar: sem pendência na etapa 1 e toda hora extra com destino.
   const undecided = review?.undecided.length ?? 0;
@@ -94,9 +95,14 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
     returned === null || (!overtime.view && !overtime.error) ? "Aguarde a conferência dos dias." : null,
     returned ? `${returned} ${returned === 1 ? "dia devolvido em aberto" : "dias devolvidos em aberto"} (etapa 1).` : null,
     openRequests ? `${openRequests} ${openRequests === 1 ? "pedido sem decisão" : "pedidos sem decisão"} (etapa 1).` : null,
+    pendingAbsences ? "Confirme ou abone as faltas automáticas na etapa 1." : null,
     openOvertime ? `${openOvertime} ${openOvertime === 1 ? "dia" : "dias"} de hora extra sem destino (etapa 2).` : null,
   ].filter((item): item is string => item !== null);
 
+  const intervalDates = [...new Set([
+    ...(alerts ?? []).filter((alert) => alert.interval).map((alert) => alert.date),
+    ...(review?.lines ?? []).filter(({ line }) => line.reason === "break_suppressed" || line.reason === "rest_suppressed").map(({ date }) => date),
+  ])].sort();
   const steps: Step[] = [
     { title: "Saneamento da folha", state: sanitized ? "done" : "current",
       status: closed ? "Ponto fechado" : sanitized ? "Sem pedido nem alerta que trave" : !summary?.loaded || returned === null ? "Conferindo…" : `${issues} ${issues === 1 ? "pendência" : "pendências"}` },
@@ -165,7 +171,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
       </section>
 
       <section className={cn("space-y-4", active !== 1 && "hidden")}>
-        {review ? <BankReviewStep overtime={overtime} review={review} employeeUid={person.uid} competence={competence}
+        {review ? <BankReviewStep closed={closed} overtime={overtime} review={review} employeeUid={person.uid} competence={competence}
           firebaseUser={firebaseUser} onSaved={dataChanged} bankCard={bankCard} /> : <div className="rounded-ds-card border border-ds-border bg-ds-surface">
           <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ds-divider px-4 py-3">
             <div>
@@ -190,6 +196,16 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
             </ul>
           ) : <p className="px-4 py-6 text-center text-sm text-ds-ink-muted">{bank ? "Nenhum lançamento de banco ou hora extra neste mês." : "Lendo o extrato…"}</p>}
         </div>}
+        {!closed && intervalDates.length ? <section aria-label="Intervalo e descanso" className="rounded-ds-card border border-ds-border bg-ds-surface">
+          <h4 className="border-b border-ds-divider px-4 py-3 text-sm font-black">Intervalo e descanso</h4>
+          <ul className="divide-y divide-ds-divider">{intervalDates.map((date) => {
+            const interval = alerts?.find((alert) => alert.date === date)?.interval;
+            const entries = review?.lines.filter((item) => item.date === date && ['break_suppressed', 'rest_suppressed'].includes(item.line.reason)) ?? [];
+            return <li key={date} className="px-4 py-3 text-sm"><strong>{dateBR(date)}</strong>
+              {interval ? <p>Intervalo · {interval.minutes === undefined ? "A decidir no tratamento do dia" : interval.minutes === 0 ? "Não pagar · decidido pelo DP" : hm(interval.minutes) + (interval.decided ? " a pagar · decidido pelo DP" : " a pagar · calculado")}</p> : null}
+              {entries.filter((entry) => !interval || entry.line.reason !== 'break_suppressed').map((entry) => <p key={entry.line.reason}>{REASON_LABELS[entry.line.reason]} · {hm(entry.line.minutes)} a pagar</p>)}
+            </li>;
+          })}</ul></section> : null}
         {closed ? <BreakDecisionCard firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} refreshKey={dataKey}
           onSaved={() => { dataChanged(); onBankUpdated(); }} /> : null}
         {review ? null : bankCard}

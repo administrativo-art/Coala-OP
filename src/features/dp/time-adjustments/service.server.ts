@@ -1,4 +1,5 @@
 import 'server-only';
+import { isInclusionTarget } from './inclusion-target';
 
 import { createHash } from 'node:crypto';
 
@@ -46,12 +47,12 @@ const PILOT_MARKINGS = 'repP_pilotMarkings';
 
 export type AdjustmentOperationRecord = {
   kind: AdjustmentKind;
-  target: { receiptId: string; nsr: number; markedAt: string; executionUnitId: string } | null;
+  target: { receiptId: string; nsr: number | null; markedAt: string; executionUnitId: string } | null;
   inclusion: { markedAt: string; executionUnitId: string } | null;
 };
 export type PilotAdjustmentOperationRecord = {
   kind: AdjustmentKind;
-  target: { receiptId: string; pilotSequence: number; markedAt: string; executionUnitId: string } | null;
+  target: { receiptId: string; pilotSequence: number | null; markedAt: string; executionUnitId: string } | null;
   inclusion: { markedAt: string; executionUnitId: string } | null;
 };
 export type AdjustmentRecord = {
@@ -60,7 +61,7 @@ export type AdjustmentRecord = {
   kind: AdjustmentKind; status: AdjustmentStatus; version: number;
   establishmentId: string; unitId: string; requestDigest?: string;
   unitIds?: string[];
-  target: { receiptId: string; nsr: number; markedAt: string; executionUnitId: string } | null;
+  target: { receiptId: string; nsr: number | null; markedAt: string; executionUnitId: string } | null;
   inclusion: { markedAt: string; executionUnitId: string } | null;
   operations?: AdjustmentOperationRecord[];
   reason: string; aejReason: string;
@@ -250,7 +251,13 @@ async function createOwnPilotAdjustment(context: ServerUserContext, input: Compa
   for (const item of requestedOperations) {
     let target: PilotAdjustmentOperationRecord['target'] = null;
     if ('targetReceiptId' in item && item.targetReceiptId) {
-      target = await readOwnPilotMarkingForAdjustment(context, item.targetReceiptId, input.workDate, deps);
+      if (isInclusionTarget(item.targetReceiptId)) {
+        const day = await deps.hrDb.collection(PILOT_ADJUSTMENTS).where('workspaceId', '==', context.workspace_id)
+          .where('employeeUid', '==', context.decoded.uid).where('workDate', '==', input.workDate).limit(41).get();
+        if (day.size > 40) throw fail('PTRP_ADJUSTMENT_TARGET_INVALID', 'Há ajustes demais neste dia para conferir a inclusão.');
+        const source = pilotTreatmentsOf(day.docs.map((doc) => doc.data() as PilotAdjustmentRecord)).find((entry) => entry.id === item.targetReceiptId);
+        if (source?.markedAt && source.executionUnitId) target = { receiptId: source.id, markedAt: source.markedAt, executionUnitId: source.executionUnitId, pilotSequence: null };
+      } else target = await readOwnPilotMarkingForAdjustment(context, item.targetReceiptId, input.workDate, deps);
       if (!target) throw fail('REP_P_PILOT_ADJUSTMENT_TARGET_INVALID', 'Batida do ensaio não encontrada neste dia.', 'NOT_FOUND');
     }
     let inclusion: PilotAdjustmentOperationRecord['inclusion'] = null;
@@ -354,7 +361,13 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
   for (const item of requestedOperations) {
     let target: AdjustmentOperationRecord['target'] = null;
     if ('targetReceiptId' in item && item.targetReceiptId) {
-      target = await readOwnRepPReceiptForAdjustment(context, item.targetReceiptId, input.workDate, { repDb: deps.repDb },
+      if (isInclusionTarget(item.targetReceiptId)) {
+        const source = await deps.hrDb.collection(TREATMENTS).doc(item.targetReceiptId).get();
+        if (source.get('status') === 'active' && source.get('type') === 'inclusion' && source.get('workspaceId') === context.workspace_id
+          && source.get('employeeUid') === context.decoded.uid && source.get('workDate') === input.workDate) {
+          target = { receiptId: source.id, nsr: null, markedAt: source.get('markedAt'), executionUnitId: source.get('executionUnitId') };
+        }
+      } else target = await readOwnRepPReceiptForAdjustment(context, item.targetReceiptId, input.workDate, { repDb: deps.repDb },
         workDateShifts ? (recordedDate, markedAt) => /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
           && attributeWorkDate(recordedDate, markedAt, workDateShifts) === input.workDate : undefined);
       if (!target) throw fail('PTRP_ADJUSTMENT_TARGET_INVALID', 'Batida não encontrada neste dia.', 'NOT_FOUND');
@@ -727,6 +740,17 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
     const next: AdjustmentRecord = { ...value, status: action, version: value.version + 1, updatedAt: at,
       acts: [...value.acts, { ...act, previousHash, hash: adjustmentActHash(previousHash, act, adjustmentPayloadDigest({ id: value.id, status: action })) }],
       ...(action !== 'cancelled' ? { decidedAt: at, decidedBy: context.decoded.uid } : {}) };
+    const revoked = action === 'approved' ? adjustmentOperations(value).flatMap((operation) =>
+      operation.target && isInclusionTarget(operation.target.receiptId) ? [operation.target] : []) : [];
+    for (const target of revoked) {
+      const source = await tx.get(deps.hrDb.collection(TREATMENTS).doc(target.receiptId));
+      if (source.get('status') !== 'active' || source.get('type') !== 'inclusion' || source.get('workspaceId') !== value.workspaceId
+        || source.get('employeeUid') !== value.employeeUid || source.get('workDate') !== value.workDate || source.get('markedAt') !== target.markedAt) {
+        throw fail('PTRP_ADJUSTMENT_ALREADY_TREATED', 'A inclusão mudou ou já foi revogada.', 'CONFLICT');
+      }
+    }
+    for (const target of revoked) tx.update(deps.hrDb.collection(TREATMENTS).doc(target.receiptId),
+      { status: 'revoked', revokedAt: at, revokedBy: context.decoded.uid, revokedByAdjustmentId: value.id });
     tx.set(ref, next);
     if (automatic.exists && adjustmentRestoresAutomaticAbsence(next)) {
       tx.update(automaticRef, { scheduleSyncStatus: 'pending_restoration', scheduleSyncRequestedAt: at,
@@ -741,7 +765,7 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
       const operations = adjustmentOperations(value);
       for (const [index, operation] of operations.entries()) {
         const suffix = operations.length === 1 ? '' : `_${index + 1}`;
-        if (operation.target && operation.kind !== 'include') {
+        if (operation.target && operation.kind !== 'include' && !isInclusionTarget(operation.target.receiptId)) {
           tx.create(deps.hrDb.collection(TREATMENTS).doc(`${value.id}${suffix}_discard`), { ...common, type: 'discard', operationIndex: index,
             originalReceiptId: operation.target.receiptId, originalNsr: operation.target.nsr, originalMarkedAt: operation.target.markedAt,
             markedAt: null, executionUnitId: operation.target.executionUnitId });

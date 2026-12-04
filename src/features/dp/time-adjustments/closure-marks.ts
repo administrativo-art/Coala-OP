@@ -11,9 +11,10 @@ export type ClosureMarks = {
   /** Avisos vistos por dia; se os avisos do dia mudarem, a marca deixa de valer. */
   warnings: Record<string, MarkStamp & { incidents: string[] }>;
   /** Faltas automáticas que o DP decidiu não descontar, por data. */
+  confirmedAbsences?: Record<string, MarkStamp & { absenceId: string }>;
   abonos: Record<string, AbonoMark>;
 };
-export type ClosureMarkAct = { operationId: string; requestHash: string; action: 'month' | 'warning' | 'abono'; date: string; checked: boolean; by: string; at: string; reason?: string };
+export type ClosureMarkAct = { operationId: string; requestHash: string; action: 'month' | 'warning' | 'abono' | 'confirmAbsence'; date: string; checked: boolean; by: string; at: string; reason?: string };
 export type ClosureMarksDocument = ClosureMarks & {
   schemaVersion: 1; workspaceId: string; competence: string; employeeUid: string; unitIds: string[]; actorUids: string[];
   revision: number; history: ClosureMarkAct[]; updatedAt: string;

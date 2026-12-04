@@ -66,7 +66,7 @@ export type DayMarking = { receiptId: string; markedAt: string; nsr: number; exe
   location?: { evaluation: "inside" | "outside" | "indeterminate"; distanceMeters: number | null;
     physicalUnitId?: string | null; physicalUnitName?: string | null } | null };
 
-export type DayTreatment = { type: "discard" | "inclusion"; workDate: string; adjustmentId: string;
+export type DayTreatment = { id?: string; type: "discard" | "inclusion"; workDate: string; adjustmentId: string;
   originalReceiptId: string | null; markedAt: string | null; executionUnitId: string | null };
 
 export type DayAbsence = { id: string; typeName: string; status: string; startDate: string; endDate: string; approvedByInaction?: boolean };
@@ -283,7 +283,8 @@ export function buildDayView(input: { date: string; today: string; shift: DayShi
   const journeyEnded = markings.at(-1)?.classification?.purpose === "journey_end";
   const hasBreakStart = markings.some((marking) => marking.classification?.purpose === "break_start");
   const hasBreakEnd = markings.some((marking) => marking.classification?.purpose === "break_end");
-  if (shift && expectedBreak && classificationsComplete && journeyEnded && (!hasBreakStart || !hasBreakEnd)) incidents.push("missing_break");
+  const orderedPause = markings.length === 4 && !manualSegments.length && markings.slice(1).every((item, index) => minutesBetween(markings[index].markedAt, item.markedAt) > 0);
+  if (shift && expectedBreak && classificationsComplete && journeyEnded && !orderedPause && (!hasBreakStart || !hasBreakEnd)) incidents.push("missing_break");
   // O intervalo nunca usa a tolerância de entrada e saída: só a tolerância total do intervalo, que vem da política.
   if (intrajornada) {
     if (intrajornada.status !== 'ok') incidents.push("short_break");
