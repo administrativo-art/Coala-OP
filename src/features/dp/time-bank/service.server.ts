@@ -36,7 +36,7 @@ import { applyOvertimeDecision, type OvertimeDecisions } from './overtime-decisi
 import { readOvertimeDecisionDays } from './overtime-decision-store.server';
 import { applyAbono } from '@/features/dp/time-adjustments/closure-marks';
 import { readAbonos } from '@/features/dp/time-adjustments/closure-marks-store.server';
-import { hasCalculatedBreak, payrollReviewReason, undecidedBreakDates, type PayrollPersonStatus, type PayrollReadiness } from './payroll-readiness';
+import { fulfilledBreak, hasCalculatedBreak, payrollReviewReason, undecidedBreakDates, type PayrollPersonStatus, type PayrollReadiness } from './payroll-readiness';
 import { cycleOf } from './cycle';
 import { overtimeOptions } from './overtime-decision';
 import type { TimeBankActionInput } from './schemas';
@@ -614,10 +614,18 @@ export async function readBankStatement(context: ServerUserContext, query: { emp
   const found = await statementFor(deps, context.workspace_id, uid, query.date);
   const competence = query.date?.slice(0, 7);
   const version = competence ? found.closures[competence] : null;
+  let closedIntervals: Record<string, number | null> | undefined;
   let closedReview: import('./overtime-decision').MonthReview | undefined;
   if (competence && version && found.statement && query.employeeUid && canDecideForPerson(context, uid)) {
     const record = (await bankRef(deps, context.workspace_id, competence, version, uid).get()).data() as BankMonthDocument | undefined;
     if (record?.closureVersion === version && record.uid === uid) {
+      const decisions = found.statement.movements.filter((item) => item.kind === 'break_decision' && item.status === 'active' && item.sourceClosureVersion === version && item.competence === competence);
+      closedIntervals = Object.fromEntries(record.days.map((day) => {
+        const manual = currentBreakDecision(decisions, day.date, 'break_suppressed');
+        const automatic = day.lines.find((item) => item.reason === 'break_suppressed' && item.nature === 'payroll_indemnity');
+        const resolved = day.breakConfirmed || hasCalculatedBreak(day) || fulfilledBreak(day);
+        return [day.date, manual?.line.minutes ?? (resolved ? automatic?.minutes ?? 0 : null)];
+      }));
       closedReview = {
         days: record.days.map((day) => ({ date: day.date, workedMinutes: day.workedMinutes, plannedMinutes: day.plannedMinutes,
           referenceMinutes: day.referenceMinutes, deltaMinutes: day.deltaMinutes,
@@ -629,7 +637,7 @@ export async function readBankStatement(context: ServerUserContext, query: { emp
     }
   }
   // Motivo e autor da decisão de intervalo são internos do DP: o extrato leva só o resultado, nas linhas.
-  return found.statement ? { ...found, ...(closedReview ? { closedReview } : {}), statement: { ...found.statement, movements: found.statement.movements.filter((movement) => movement.kind !== 'break_decision') } } : found;
+  return found.statement ? { ...found, ...(closedReview ? { closedReview, closedIntervals } : {}), statement: { ...found.statement, movements: found.statement.movements.filter((movement) => movement.kind !== 'break_decision') } } : found;
 }
 
 /** Data civil de Brasília: o ciclo só termina depois do último dia no fuso da empresa. */
@@ -880,7 +888,7 @@ async function breakSubject(deps: Dependencies, workspaceId: string, competence:
     const systemLine = day.lines.find((line) => line.reason === kind.reason) ?? null;
     const flagged = restKind === 'intrajornada' ? breakDates.includes(day.date) || day.issues.includes('BREAK_REVIEW') : Boolean(day.restReview);
     if (!flagged && !systemLine) return [];
-    return [{ date: day.date, restKind, required: restKind === 'intrajornada' && !day.breakConfirmed && !hasCalculatedBreak(day) && (breakDates.includes(day.date) || day.issues.includes('BREAK_REVIEW')),
+    return [{ date: day.date, restKind, fulfilled: restKind === 'intrajornada' && fulfilledBreak(day), required: restKind === 'intrajornada' && !day.breakConfirmed && !hasCalculatedBreak(day) && !fulfilledBreak(day) && (breakDates.includes(day.date) || day.issues.includes('BREAK_REVIEW')),
       systemLine, restReview: restKind === 'interjornada' ? day.restReview ?? null : null,
       breakInfo: restKind === 'intrajornada' ? day.breakInfo ?? null : null }];
   })), ...flaggedOnly].sort((left, right) => left.date.localeCompare(right.date));

@@ -8,6 +8,7 @@ export function blockingClosureIncidents(day: DayView, policyRulesActive: boolea
     || Boolean(day.shift?.breakMinPauseMinutes && pauseLengths(day.markings).some(length => length < day.shift!.breakMinPauseMinutes!));
   const coverageShortBreak = Boolean(coverageOf(day.shift, day.manualSegments ?? [])) && day.workedMinutes > COVERAGE_LONG_DAY_MINUTES + LEGAL_EDGE_TOLERANCE.dailyMinutes;
   return day.incidents.filter(incident => INCIDENT_SEVERITY[incident] === 'danger'
+    && !(incident === 'short_break' && day.suppressedBreakMinutes && !day.breakReview)
     && (incident !== 'short_break' || policyRulesActive || legacyShortBreak || coverageShortBreak));
 }
 
