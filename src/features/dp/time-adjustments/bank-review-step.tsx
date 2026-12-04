@@ -114,9 +114,9 @@ function OvertimeBatch({ review, employeeUid, competence, revision, firebaseUser
 }
 
 /** Etapa 2: o DP revisa o que as escolhas do dia e a política produziram no mês. */
-export function BankReviewStep({ overtime, review, employeeUid, competence, firebaseUser, onSaved, bankCard }: {
+export function BankReviewStep({ closed = false, overtime, review, employeeUid, competence, firebaseUser, onSaved, bankCard }: {
   /** Cartão do banco de horas, no fim da etapa. */
-  bankCard: React.ReactNode;
+  bankCard: React.ReactNode; closed?: boolean;
   overtime: OvertimeMonthState; review: MonthReview; employeeUid: string; competence: string;
   firebaseUser: FirebaseUser | null; onSaved: () => void;
 }) {
@@ -125,7 +125,7 @@ export function BankReviewStep({ overtime, review, employeeUid, competence, fire
     if (line.nature === "payroll_indemnity") return "Automático";
     if (line.reason === "pending_approval") return "A definir";
     if (line.decided) {
-      const decision = view.days.find((day) => day.date === date)?.decision;
+      const decision = view?.days.find((day) => day.date === date)?.decision;
       return decision ? `Pelo DP · ${dateBR(decision.decidedAt)} · ${decision.reason}` : "Pelo DP";
     }
     return line.nature === "review" ? "A conferir" : "Pela política";
@@ -133,16 +133,16 @@ export function BankReviewStep({ overtime, review, employeeUid, competence, fire
 
   return <div className="space-y-4">
     {review.policies.map((policy) => <PolicyDetails key={`${policy.id}:${policy.version}`} policy={policy} />)}
-    <BankMonthSummary review={review} notes={<>
+    <BankMonthSummary closed={closed} review={review} notes={<>
       {review.restReviews?.length ? <ul aria-label="Descanso de 11h a conferir" className="space-y-1 border-t border-ds-divider px-4 py-2 text-sm text-ds-caution">
         {review.restReviews.map((item) => <li key={item.date}><strong>{dateBR(item.date).slice(0, 5)}</strong> · {restReviewText(item)}</li>)}
       </ul> : null}
       {review.nightMinutes ? <p className="border-t border-ds-divider px-4 py-2 text-sm text-ds-ink-2">Trabalho entre 22h e 5h{review.partialAccess ? " (só nos dias que você acessa)" : ""}: <strong className="font-ds-mono text-ds-ink">{durationLabel(review.nightMinutes)}</strong>. Já descontada a tolerância do turno que termina às 22h; {review.nightBonusMinutes === undefined ? "não inclui hora reduzida, adicional nem o que passar das 5h." : `a hora reduzida acrescenta ${durationLabel(review.nightBonusMinutes)} ao cálculo nos dias em que vale; não inclui o adicional de 20% nem o que passar das 5h.`}</p> : null}
-      <p className="border-t border-ds-divider px-4 py-2 text-xs text-ds-ink-muted">Em débito e desconto, o apurado são minutos a menos. Não entram aqui os movimentos manuais, o ensaio nem a parte da semana que começou no mês anterior; o saldo acumulado do Banco de horas, abaixo, pode mostrar números diferentes.</p>
+      {!closed && <p className="border-t border-ds-divider px-4 py-2 text-xs text-ds-ink-muted">Em débito e desconto, o apurado são minutos a menos. Não entram aqui os movimentos manuais, o ensaio nem a parte da semana que começou no mês anterior; o saldo acumulado do Banco de horas, abaixo, pode mostrar números diferentes.</p>}
     </>} />
     <BankOvertimeDays review={review} overtime={overtime} definedIn={definedIn} employeeUid={employeeUid} firebaseUser={firebaseUser} onSaved={onSaved} />
     <BankMonthDays review={review} />
-    {view.canDecide && review.undecided.length ? <OvertimeBatch review={review} employeeUid={employeeUid} competence={competence}
+    {!closed && view?.canDecide && review.undecided.length ? <OvertimeBatch review={review} employeeUid={employeeUid} competence={competence}
       revision={view.revision} firebaseUser={firebaseUser} onSaved={onSaved} /> : null}
     {bankCard}
   </div>;

@@ -81,12 +81,12 @@ export async function readAdjustmentDayContext(context: ServerUserContext, adjus
     : [];
   const dayTreatments: DayTreatment[] = [
     ...(treatments?.docs ?? []).filter((document) => document.get('status') === 'active').map((document) => ({
-      adjustmentId: String(document.get('adjustmentId')),
+      id: document.id, adjustmentId: String(document.get('adjustmentId')),
       type: document.get('type') as 'discard' | 'inclusion',
       originalReceiptId: text(document.get('originalReceiptId')),
       markedAt: text(document.get('markedAt')),
     })),
-    ...pilotTreatments.map((treatment) => ({ adjustmentId: treatment.adjustmentId, type: treatment.type,
+    ...pilotTreatments.map((treatment) => ({ id: treatment.id, adjustmentId: treatment.adjustmentId, type: treatment.type,
       originalReceiptId: treatment.originalReceiptId, markedAt: treatment.markedAt })),
   ];
 

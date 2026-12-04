@@ -52,7 +52,7 @@ export async function readClosureMarks(context: ServerUserContext, query: { comp
   const [closure, snapshot] = await deps.hrDb.getAll(closureLock.ref,
     closureMarksRef(deps.hrDb, context.workspace_id, query.competence, query.employeeUid));
   const stored = snapshot.data() as ClosureMarksDocument | undefined;
-  const marks = stored ? { monthChecked: stored.monthChecked, warnings: stored.warnings, abonos: stored.abonos } : emptyMarks();
+  const marks = stored ? { monthChecked: stored.monthChecked, warnings: stored.warnings, confirmedAbsences: stored.confirmedAbsences ?? {}, abonos: stored.abonos } : emptyMarks();
   const closed = closureLock.stateOf(closure).closed;
   return { ...marks, competence: query.competence, closed, revision: stored?.revision ?? 0,
     canMark: !closed && canMarkOf(context, query.employeeUid), canAbonar: !closed && canAbonarOf(context, query.employeeUid) };
@@ -60,7 +60,7 @@ export async function readClosureMarks(context: ServerUserContext, query: { comp
 
 export async function actOnClosureMark(context: ServerUserContext, input: ClosureMarkInput, injected: Partial<Dependencies> = {}) {
   assertClosureAccess(context, 'close');
-  const abono = input.action === 'markAbono';
+  const abono = input.action === 'markAbono' || input.action === 'confirmAbsence';
   if (!(abono ? canAbonarOf : canMarkOf)(context, input.employeeUid)) {
     throw fail('PTRP_MARK_FORBIDDEN', 'Sem permissão para registrar esta conferência.', 'AUTHORIZATION');
   }
@@ -94,8 +94,12 @@ export async function actOnClosureMark(context: ServerUserContext, input: Closur
   if (state.truncated || !person) throw fail('PTRP_MARK_SUBJECT_INVALID', 'Pessoa fora da equipe deste mês.', 'NOT_FOUND');
   if (input.action !== 'markMonth' && input.date >= businessToday(deps.now())) throw fail('PTRP_MARK_DAY_OPEN', 'O dia ainda não terminou.', 'CONFLICT');
   // Só se abona falta automática que está valendo na declaração; pedido aprovado depois já a substituiu.
-  if (input.action === 'markAbono' && input.checked && !person.absences.some((item) => item.automatic && item.startDate === input.date)) {
+  const automatic = person.absences.find((item) => item.automatic && item.startDate === date);
+  if (abono && !automatic) {
     throw fail('PTRP_ABONO_NO_ABSENCE', 'Não há falta automática valendo neste dia.', 'CONFLICT');
+  }
+  if (input.action === 'markAbono' && input.checked) {
+    throw fail('PTRP_ABONO_USE_ABSENCES', 'Aplique o abono pelo lançamento de Ausências.', 'CONFLICT');
   }
   const at = deps.now().toISOString();
   return deps.hrDb.runTransaction(async (tx) => {
@@ -106,20 +110,22 @@ export async function actOnClosureMark(context: ServerUserContext, input: Closur
     if (repeated) return repeated;
     if ((current?.history.length ?? 0) >= HISTORY_LIMIT) throw fail('PTRP_MARK_HISTORY_LIMIT', 'Há alterações demais neste mês. Fale com o desenvolvimento.', 'CONFLICT');
     const stamp = { by: context.decoded.uid, at };
-    const next = { monthChecked: current?.monthChecked ?? null, warnings: { ...(current?.warnings ?? {}) }, abonos: { ...(current?.abonos ?? {}) } };
+    const next = { confirmedAbsences: { ...current?.confirmedAbsences }, monthChecked: current?.monthChecked ?? null, warnings: { ...(current?.warnings ?? {}) }, abonos: { ...(current?.abonos ?? {}) } };
     if (input.action === 'markMonth') next.monthChecked = input.checked ? stamp : null;
     else if (input.action === 'markWarning') {
       if (input.checked) next.warnings[input.date] = { ...stamp, incidents: input.incidents };
       else delete next.warnings[input.date];
-    } else if (input.checked) next.abonos[input.date] = { ...stamp, reason: input.reason! };
-    else delete next.abonos[input.date];
+    } else {
+      delete next.abonos[date];
+      next.confirmedAbsences[date] = { ...stamp, absenceId: automatic!.id };
+    }
     const record: ClosureMarksDocument = {
       schemaVersion: 1, workspaceId: context.workspace_id, competence, employeeUid: input.employeeUid, ...next,
       unitIds: [...new Set([...(current?.unitIds ?? []), ...unitIds])].sort(),
       actorUids: [...new Set([...(current?.actorUids ?? []), context.decoded.uid])].sort(),
       revision: (current?.revision ?? 0) + 1,
       history: [...(current?.history ?? []), { operationId: input.operationId, requestHash,
-        action: input.action === 'markMonth' ? 'month' : input.action === 'markWarning' ? 'warning' : 'abono', date, checked: input.checked, by: context.decoded.uid, at,
+        action: input.action === 'markMonth' ? 'month' : input.action === 'markWarning' ? 'warning' : input.action === 'confirmAbsence' ? 'confirmAbsence' : 'abono', date, checked: input.checked, by: context.decoded.uid, at,
         ...(input.action === 'markAbono' && input.reason ? { reason: input.reason } : {}) }],
       updatedAt: at,
     };

@@ -9,13 +9,13 @@ import { createHash } from 'node:crypto';
 
 export type ClosureAdjustment = {
   id: string; workDate: string; kind: 'include' | 'discard' | 'correct'; status: 'in_review' | 'approved' | 'rejected' | 'cancelled';
-  original: { nsr: number; markedAt: string } | null; inclusion: { markedAt: string } | null; reason: string;
-  operations?: Array<{ kind: 'include' | 'discard' | 'correct'; original: { nsr: number; markedAt: string } | null; inclusion: { markedAt: string } | null }>;
+  original: { nsr: number | null; markedAt: string; inclusionId?: string } | null; inclusion: { markedAt: string } | null; reason: string;
+  operations?: Array<{ kind: 'include' | 'discard' | 'correct'; original: { nsr: number | null; markedAt: string; inclusionId?: string } | null; inclusion: { markedAt: string } | null }>;
   requestedBy: string; requestedAt: string; decidedBy: string | null; decidedAt: string | null; decisionReason: string | null;
 };
 /** Sem motivo nem anexo: a declaração referencia o pedido sem reproduzir dado de saúde. */
 export type ClosureAbsence = {
-  id: string; typeName: string; startDate: string; endDate: string; startTime: string | null; endTime: string | null;
+  id: string; typeName: string; typeId?: string; startDate: string; endDate: string; startTime: string | null; endTime: string | null;
   quantity: number; unit: 'day' | 'hour'; status: string; approval: 'review' | 'tacit_timeout' | 'automatic_timeout' | null; decidedBy: string | null;
   decidedAt: string | null; attachmentCount: number;
   effect?: 'excused_absence' | 'unexcused_absence' | 'worked_credit' | 'time_bank_debit' | 'manual_review';
@@ -32,6 +32,7 @@ export type ClosureShiftSwap = {
 export type ClosurePerson = {
   uid: string; name: string | null; rosterReason?: RosterReason; adjustments: ClosureAdjustment[]; absences: ClosureAbsence[]; shiftSwaps: ClosureShiftSwap[];
   /** Escolhas da hora extra congeladas na versão; ausente quando não há nenhuma. */
+  breakChoices?: Record<string, import('./closure-alerts').FrozenBreakChoice>;
   overtimeDecisions?: OvertimeDecisions;
 };
 export type ClosureRosterPerson = Pick<ClosurePerson, 'uid' | 'name' | 'rosterReason'>;

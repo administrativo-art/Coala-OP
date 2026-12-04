@@ -33,7 +33,7 @@ import { participatesInCompetence, participatesOn } from '../time-config/partici
 import { applyAbono, type ClosureMarksDocument } from './closure-marks';
 import { closureMarksRef, monthMarksQuery } from './closure-marks-store.server';
 import { checkPersonAlerts, readPersonAlertSources, type AlertSources } from './closure-alert-check.server';
-import type { ClosureAlertDecision, ReviewableAlert } from './closure-alerts';
+import { freezeBreakChoices, type ClosureAlertDecision, type ReviewableAlert } from './closure-alerts';
 import { canAccessUnit } from '@/lib/unit-access';
 import type { DayTreatment } from '../rep-p/day-model';
 import { contractualRelationshipOnDate, readRosterHistories } from '../employment-reference/service.server';
@@ -166,10 +166,10 @@ function adjustmentItem(record: AdjustmentRecord): ClosureAdjustment & { employe
   const decision = [...record.acts].reverse().find((act) => act.action !== 'requested');
   return {
     id: record.id, employeeUid: record.employeeUid, employeeName: record.employeeName, workDate: record.workDate, kind: record.kind, status: record.status,
-    original: record.target ? { nsr: record.target.nsr, markedAt: record.target.markedAt } : null,
+    original: record.target ? { nsr: record.target.nsr, ...(record.target.nsr === null ? { inclusionId: record.target.receiptId } : {}), markedAt: record.target.markedAt } : null,
     inclusion: record.inclusion ? { markedAt: record.inclusion.markedAt } : null,
     operations: adjustmentOperations(record).map((item) => ({ kind: item.kind,
-      original: item.target ? { nsr: item.target.nsr, markedAt: item.target.markedAt } : null,
+      original: item.target ? { nsr: item.target.nsr, ...(item.target.nsr === null ? { inclusionId: item.target.receiptId } : {}), markedAt: item.target.markedAt } : null,
       inclusion: item.inclusion ? { markedAt: item.inclusion.markedAt } : null })), reason: record.reason,
     requestedBy: requested?.actorUid ?? record.employeeUid, requestedAt: requested?.at ?? record.createdAt,
     decidedBy: decision?.actorUid ?? null, decidedAt: decision?.at ?? null, decisionReason: decision?.reason ?? null,
@@ -178,7 +178,7 @@ function adjustmentItem(record: AdjustmentRecord): ClosureAdjustment & { employe
 function absenceItem(record: AbsenceRequestRecord): ClosureAbsence & { beneficiaryUid: string; beneficiaryName: string | null } {
   const decision = [...(record.history ?? [])].reverse().find((entry) => ['approve', 'tacit_approve', 'reject', 'cancel'].includes(entry.action));
   return {
-    id: record.id, beneficiaryUid: record.beneficiaryUid, beneficiaryName: record.beneficiaryName ?? null, typeName: record.typeSnapshot?.name ?? record.typeId,
+    id: record.id, beneficiaryUid: record.beneficiaryUid, beneficiaryName: record.beneficiaryName ?? null, typeId: record.typeId, typeName: record.typeSnapshot?.name ?? record.typeId,
     startDate: record.startDate, endDate: record.endDate, startTime: record.input?.startTime ?? null, endTime: record.input?.endTime ?? null,
     quantity: record.quantity, unit: record.unit, status: record.status,
     approval: record.status === 'approved' ? record.approvalOrigin ?? 'review' : null,
@@ -223,7 +223,7 @@ function monthQueries(hrDb: Firestore, workspaceId: string, competence: string) 
 export async function readDeclaration(get: (query: Query<DocumentData>) => Promise<{ docs: Array<{ data(): DocumentData }>; size: number }>, hrDb: Firestore, workspaceId: string, competence: string) {
   const queries = monthQueries(hrDb, workspaceId, competence);
   const [adjustments, absences, automaticAbsences, marks] = await Promise.all([get(queries.adjustments), get(queries.absences), get(queries.automaticAbsences), get(queries.marks)]);
-  const abonosByUid = new Map(marks.docs.map((doc) => doc.data() as unknown as ClosureMarksDocument).map((item) => [item.employeeUid, item.abonos]));
+  const marksByUid = new Map(marks.docs.map((doc) => doc.data() as unknown as ClosureMarksDocument).map((item) => [item.employeeUid, item]));
   const truncated = adjustments.size > ITEM_LIMIT || absences.size > ITEM_LIMIT || automaticAbsences.size > ITEM_LIMIT || marks.size > ITEM_LIMIT;
   const adjustmentItems = adjustments.docs.slice(0, ITEM_LIMIT).map((doc) => adjustmentItem(doc.data() as AdjustmentRecord));
   const absenceItems = absences.docs.slice(0, ITEM_LIMIT).map((doc) => doc.data() as AbsenceRequestRecord)
@@ -235,7 +235,12 @@ export async function readDeclaration(get: (query: Query<DocumentData>) => Promi
     .filter((record) => !automaticAbsenceSuperseded(record.workDate,
       new Set([...approvedAdjustmentDays].filter((key) => key.startsWith(`${record.employeeUid}|`)).map((key) => key.slice(record.employeeUid.length + 1))),
       approvedAbsences.filter((item) => item.beneficiaryUid === record.employeeUid)))
-    .map(automaticAbsenceItem).map((item) => applyAbono(item, abonosByUid.get(item.beneficiaryUid)));
+    .map(automaticAbsenceItem).map((item) => {
+      const marks = marksByUid.get(item.beneficiaryUid);
+      const confirmed = marks?.confirmedAbsences?.[item.startDate];
+      if (confirmed?.absenceId === item.id) return { ...item, approval: 'review' as const, decidedBy: confirmed.by, decidedAt: confirmed.at };
+      return applyAbono(item, marks?.abonos);
+    });
   const people = buildDeclaration(adjustmentItems, [...absenceItems, ...automaticItems]);
   const participation = timeParticipation();
   const pendingAutomaticSchedule = automaticAbsences.docs.some((doc) =>
@@ -295,7 +300,7 @@ export async function reviewDays(deps: Dependencies, actor: ServerUserContext, c
       const entries = await (tx ? tx.get(query) : query.get());
       if (entries.size > ITEM_LIMIT) throw fail('PTRP_CLOSURE_ALERT_INPUT_LIMIT', 'Há tratamentos demais para conferir o mês.', 'CONFLICT');
       const treatments = entries.docs.filter((doc) => doc.get('status') === 'active').map((doc) => ({
-        type: doc.get('type'), workDate: doc.get('workDate'), adjustmentId: doc.get('adjustmentId'),
+        id: doc.id, type: doc.get('type'), workDate: doc.get('workDate'), adjustmentId: doc.get('adjustmentId'),
         originalReceiptId: doc.get('originalReceiptId') ?? null, markedAt: doc.get('markedAt') ?? null,
         executionUnitId: doc.get('executionUnitId') ?? null,
       } satisfies DayTreatment));
@@ -306,7 +311,7 @@ export async function reviewDays(deps: Dependencies, actor: ServerUserContext, c
       const decisions = await (tx ? tx.getAll(...refs) : deps.hrDb.getAll(...refs));
       return checks.map(({ alert, inScope }, index) => ({ ...alert, inScope,
         canJustify: inScope && permissions(actor).close && canReview(actor) && actor.decoded.uid !== person.uid,
-        decision: decisions[index].exists ? decisions[index].data() as ClosureAlertDecision : null }));
+        decision: decisions[index].exists && (!alert.requiresBreakDecision || decisions[index].get('breakMinutes') !== undefined) ? decisions[index].data() as ClosureAlertDecision : null }));
     }));
     result.push(...batch.flat());
   }
@@ -365,11 +370,14 @@ export async function justifyClosureAlert(actor: ServerUserContext, input: Closu
     if (organizations.some((entry) => entry?.status === 'closed' && maskCovers(entry.frozenDays?.[person.uid], check.date))) {
       throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'A organização deste dia já está fechada. Reabra para mudar a conferência.', 'CONFLICT');
     }
-    if (check.decision) return check.decision;
+    if (check.decision && (!check.requiresBreakDecision || check.decision.breakMinutes !== undefined)) return check.decision;
+    if (Boolean(check.requiresBreakDecision) !== (input.breakMinutes !== undefined)) {
+      throw fail('PTRP_BREAK_DECISION_REQUIRED', 'Confira a decisão do intervalo deste dia.', 'CONFLICT');
+    }
     const decision = { workspaceId: actor.workspace_id, competence: input.competence,
         expectedVersion: input.expectedVersion, employeeUid: person.uid, date: check.date, incidents: check.incidents,
-        fingerprint: check.fingerprint, unitIds: check.unitIds, by: actor.decoded.uid, at, reason: input.reason.trim() };
-    tx.create(alertReviewRef(deps.hrDb, check.fingerprint), decision);
+        fingerprint: check.fingerprint, unitIds: check.unitIds, by: actor.decoded.uid, at, reason: input.reason.trim(), ...(input.breakMinutes === undefined ? {} : { breakMinutes: input.breakMinutes }) };
+    tx.set(alertReviewRef(deps.hrDb, check.fingerprint), decision);
     return decision;
   });
 }
@@ -509,6 +517,9 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
     if (!people.length && timeParticipation()) throw fail('PTRP_CLOSURE_NO_PARTICIPANTS', 'Ninguém participa do ponto nesta competência. Confira a configuração de participação antes de fechar.', 'CONFLICT');
     const truncated = declaration.truncated || swaps.truncated;
     if (truncated || people.length > PEOPLE_LIMIT) throw fail('PTRP_CLOSURE_TOO_LARGE', 'O mês tem mais pedidos do que o fechamento comporta numa vez. Fale com o desenvolvimento.', 'CONFLICT');
+    if (people.some((person) => person.absences.some((item) => item.automatic && item.approval === 'automatic_timeout'))) {
+      throw fail('PTRP_CLOSURE_PENDING', 'Confirme ou abone cada falta automática no tratamento do dia antes de fechar.', 'CONFLICT');
+    }
     const pending = pendingOf(people);
     const classificationOpen = classificationPending.docs.length > CLASSIFICATION_LIMIT || classificationPending.docs.some((doc) =>
       participatesOn(timeParticipation(), String(doc.get('employeeId')), String(doc.get('workDate'))));
@@ -551,7 +562,7 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
       const applied = reviewed.filter((item) => item.employeeUid === person.uid);
       const breakReviewDates = applied.filter((item) => item.incidents.includes('short_break') || item.incidents.includes('missing_break')).map((item) => item.date);
       tx.create(versionRef.collection('people').doc(person.uid), applied.length ? {
-        ...person, appliedAlertReviews: applied.map((item) => item.fingerprint), breakReviewDates,
+        ...person, breakChoices: freezeBreakChoices(applied), appliedAlertReviews: applied.map((item) => item.fingerprint), breakReviewDates,
       } : person);
     }
       return record;

@@ -168,6 +168,13 @@ test('ajuste de ponto: titular pede, outro decide com justificativa, original fi
   const own = await listOwnAdjustments(titular, { month: '2026-10' }, deps);
   assert.equal(own.treatments.length, 2);
   assert.equal(treatments[0].approvalActHash, approved.acts[1].hash);
+  const includedId = own.treatments.find((item) => item.type === 'inclusion').id;
+  const cancelIncluded = await createOwnAdjustment(titular, { attemptId: randomUUID(), workDate, kind: 'discard',
+    targetReceiptId: includedId, reason: 'Inclusão duplicada confirmada com a unidade.' }, deps);
+  await decideAdjustment(reviewer, cancelIncluded.id, { action: 'approve', expectedVersion: 1, reason: 'Conferido com o registro do dia.' }, deps);
+  assert.equal((await hrDbAdmin.collection(TREATMENTS).doc(includedId).get()).get('status'), 'revoked');
+  assert.equal((await listOwnAdjustments(titular, { month: '2026-10' }, deps)).treatments.some((item) => item.id === includedId), false);
+  assert.equal((await repPDbAdmin.collection('repP_receipts').doc(receiptId).get()).get('snapshot.nsr'), 7);
   // A cadeia de atos recalcula: cada ato aponta para o código do anterior.
   const { adjustmentActHash, adjustmentPayloadDigest } = await import('../../src/features/dp/time-adjustments/core.ts');
   const [requestedAct, approvedAct] = approved.acts;

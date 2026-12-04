@@ -173,7 +173,7 @@ private fun shareFile(context: Context, file: File, mimeType: String, title: Str
     var position = 0
     punches.forEachIndexed { punchIndex, punch ->
         val index = if (punch.discarded) null else position++
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).then(if (punch.receiptId != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "Ver comprovante") { onReceipt(punch) } else Modifier).padding(vertical = 6.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).then(if (punch.receiptId != null && !punch.included) Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "Ver comprovante") { onReceipt(punch) } else Modifier).padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(34.dp).background(if (punch.discarded) Tokens.soft else Tokens.accentSoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                 Text(index?.let { "${it + 1}ª" } ?: "—", color = if (punch.discarded) Tokens.faint else Tokens.accent, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp))
@@ -971,7 +971,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                             Text("Batida original", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
                             Text(operation.target?.let { TimeRules.minuteOf(it.markedAt) } ?: "—", color = Tokens.faint,
                                 style = MaterialTheme.typography.titleLarge.copy(fontFamily = CodeFont, textDecoration = if (operation.target != null && operation.kind != "include") TextDecoration.LineThrough else null))
-                            operation.target?.let { Text(if (adjustment.scope == "pilot") "Sequência do ensaio ${it.pilotSequence ?: "—"}" else "Registro oficial ${it.nsr ?: "—"}", color = Tokens.faint, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp)) }
+                            operation.target?.let { Text(if (it.receiptId.endsWith("_inclusion")) "Incluída por ajuste" else if (adjustment.scope == "pilot") "Sequência do ensaio ${it.pilotSequence ?: "—"}" else "Registro oficial ${it.nsr ?: "—"}", color = Tokens.faint, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp)) }
                         }
                         Text("→", color = Tokens.faint, style = MaterialTheme.typography.titleMedium)
                         Column(Modifier.weight(1f)) {
@@ -1150,7 +1150,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     val attemptId = rememberSaveable { TimeRules.newAttempt() }
     LaunchedEffect(date) { selectedTargets = emptyList(); correctedTimes = emptyMap(); val month = runCatching { java.time.YearMonth.from(LocalDate.parse(date)) }.getOrNull(); if (month != null && month != state.month) vm.month(month) }
     val punches = TimeRules.day(date, state.markings, state.treatments)
-    val choices = punches.filter { !it.discarded && !it.included && it.receiptId != null }
+    val choices = punches.filter { !it.discarded && it.receiptId != null }
     val sent = state.sentAdjustment
     val pilotSimulation = state.markings.any { it.workDate == date && it.pilot }
         || (date == state.today.toString() && state.options?.mode == "pilot")
@@ -1183,7 +1183,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                 SummaryLine("Dia", fullDate(date))
                 SummaryLine("Batidas registradas", punches.filter { !it.discarded }.joinToString(" · ") { it.time }.ifBlank { "Nenhuma" })
                 SummaryLine("Pedido", kindLabel)
-                if (kind != "include") SummaryLine("Batidas escolhidas", selectedTargets.mapNotNull { id -> choices.firstOrNull { it.receiptId == id }?.let { "${it.time} · ${if (it.pilot) "sequência do ensaio" else "registro oficial"} ${it.nsr}" } }.joinToString("; "))
+                if (kind != "include") SummaryLine("Batidas escolhidas", selectedTargets.mapNotNull { id -> choices.firstOrNull { it.receiptId == id }?.let { if (it.included) "${it.time} · incluída por ajuste" else "${it.time} · ${if (it.pilot) "sequência do ensaio" else "registro oficial"} ${it.nsr}" } }.joinToString("; "))
                 if (kind == "include") SummaryLine("Horários informados", includedTimes.filter { it.isNotBlank() }.joinToString(" · "))
                 if (kind == "correct") SummaryLine("Correções", selectedTargets.mapNotNull { id -> choices.firstOrNull { it.receiptId == id }?.let { "${it.time} → ${correctedTimes[id].orEmpty()}" } }.joinToString("; "))
                 SummaryLine("Justificativa", reason.trim())
@@ -1229,7 +1229,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                         selectedTargets = if (selected) selectedTargets - id else selectedTargets + id
                     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Checkbox(selected, null)
-                        Text("${punch.time} · ${if (punch.pilot) "sequência do ensaio" else "registro oficial"} ${punch.nsr}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                        Text(if (punch.included) "${punch.time} · incluída por ajuste" else "${punch.time} · ${if (punch.pilot) "sequência do ensaio" else "registro oficial"} ${punch.nsr}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
                     }
                     if (kind == "correct" && selected) LabeledTimeInput("Horário correto", correctedTimes[id].orEmpty(), !feedback.busy) { next ->
                         correctedTimes = correctedTimes + (id to next)
@@ -1630,12 +1630,20 @@ internal class PunchSubmitter(val capturing: State<Boolean>, val submit: (online
         else -> "A marcação ficará preservada neste aparelho até a conexão voltar."
     }, color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
     val purpose = lockedPurpose ?: declaredPurpose
+    val differentPurpose = pending == null && suggestionReliable && purpose != null && purpose != suggestedPurpose
+    var confirmedDifference by rememberSaveable(state.today.toString(), purpose, suggestedPurpose) { mutableStateOf(false) }
+    if (differentPurpose) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = confirmedDifference, enabled = !busy, onCheckedChange = { confirmedDifference = it })
+            Text("Confirmo que quero registrar " + TimeRules.purposeLabel(purpose!!) + ".")
+        }
+    }
     FooterPair("Voltar", !busy, onCancel, when {
         pending != null -> "Reenviar batida"
         preserving && pilotMode -> "Preservar ensaio no aparelho"
         preserving -> "Preservar no aparelho"
         else -> "Confirmar ponto"
-    }, !busy && purpose != null) {
+    }, !busy && purpose != null && (!differentPurpose || confirmedDifference)) {
         onSubmitted()
         purpose?.let { submitter.submit(online, it) }
     }

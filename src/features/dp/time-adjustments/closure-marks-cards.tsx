@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { User as FirebaseUser } from "firebase/auth";
 
+import { AbsencePreviewPanel } from "../absences/requests/preview-panel";
 import { InlineConfirm } from "@/components/patterns/inline-confirm";
 import { errorMessageOf } from "@/components/patterns/panel-form";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
-import { Textarea } from "@/components/ui/textarea";
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 
 import { warningChecked, type AbonoMark, type ClosureMarksView, type MarkStamp } from "./closure-marks";
@@ -19,6 +19,7 @@ const markDate = (instant: string) => new Date(instant).toLocaleDateString("pt-B
 export type ClosureMarkChange =
   | { action: "markMonth"; checked: boolean }
   | { action: "markWarning"; date: string; incidents: string[]; checked: boolean }
+  | { action: "confirmAbsence"; date: string; checked: true }
   | { action: "markAbono"; date: string; checked: boolean; reason?: string };
 
 /** Conferências da pessoa no mês. `view` fica nula quando a consulta não é permitida ou falha: os controles somem. */
@@ -67,16 +68,17 @@ function useSending() {
 
 export type DayCheckState =
   | { kind: "warning"; incidents: string[]; checked: MarkStamp | null; canMark: boolean }
-  | { kind: "absence"; abono: AbonoMark | null; canAbonar: boolean };
+  | { kind: "absence"; confirmed?: MarkStamp; partialMinutes?: number; abono: AbonoMark | null; canAbonar: boolean };
 
-export function dayCheckState(view: ClosureMarksView | null, date: string, row: { kind: string; incidents: string[] } | null): DayCheckState | null {
+export function dayCheckState(view: ClosureMarksView | null, date: string, row: { kind: string; incidents: string[]; absenceId?: string; partialMinutes?: number } | null): DayCheckState | null {
   if (!view || !row) return null;
-  if (row.kind === "automatic_absence") return { kind: "absence", abono: view.abonos[date] ?? null, canAbonar: view.canAbonar };
+  if (row.kind === "automatic_absence") return { kind: "absence", partialMinutes: row.partialMinutes, confirmed: view.confirmedAbsences?.[date]?.absenceId === row.absenceId ? view.confirmedAbsences?.[date] : undefined, abono: view.abonos[date] ?? null, canAbonar: view.canAbonar };
   if (row.kind === "warning" && row.incidents.length) return { kind: "warning", incidents: row.incidents, checked: warningChecked(view, date, row.incidents), canMark: view.canMark };
   return null;
 }
 
-export function DayCheckCard({ date, state, act, onAbonoChanged }: {
+export function DayCheckCard({ firebaseUser, employeeUid, employeeName, date, state, act, onAbonoChanged }: {
+  firebaseUser: FirebaseUser | null; employeeUid: string; employeeName: string;
   date: string; state: DayCheckState; act: (change: ClosureMarkChange) => Promise<void>;
   /** O abono muda a folha e o banco: quem embute relê o mês. */
   onAbonoChanged: () => void;
@@ -84,7 +86,6 @@ export function DayCheckCard({ date, state, act, onAbonoChanged }: {
   const { busy, error, send } = useSending();
   const [writing, setWriting] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [reason, setReason] = useState("");
   const box = "space-y-2 rounded-ds-btn-lg border border-ds-border bg-ds-surface px-4 py-3";
   const problem = error ? <p role="alert" className="text-sm font-semibold text-ds-danger">{error}</p> : null;
 
@@ -101,9 +102,9 @@ export function DayCheckCard({ date, state, act, onAbonoChanged }: {
     </div>;
   }
 
-  const change = async (checked: boolean) => {
-    if (await send(() => act({ action: "markAbono", date, checked, ...(checked ? { reason: reason.trim() } : {}) }), "Não foi possível registrar o abono.")) {
-      setWriting(false); setRemoving(false); setReason(""); onAbonoChanged();
+  const removeLegacyAbono = async () => {
+    if (await send(() => act({ action: "markAbono", date, checked: false }), "Não foi possível registrar o abono.")) {
+      setWriting(false); setRemoving(false); onAbonoChanged();
     }
   };
   return <div className={box}>
@@ -112,19 +113,16 @@ export function DayCheckCard({ date, state, act, onAbonoChanged }: {
       <p className="text-sm text-ds-ink-2">Motivo: {state.abono.reason}</p>
       {state.canAbonar && !removing ? <Button type="button" variant="ds-secondary" size="sm" disabled={busy} onClick={() => setRemoving(true)}>Voltar a descontar</Button> : null}
       {removing ? <InlineConfirm message="A falta volta a ser injustificada e a descontar na folha. A troca fica no histórico." confirmLabel="Voltar a descontar" loadingLabel="Gravando…"
-        cancelLabel="Manter abono" loading={busy} onCancel={() => setRemoving(false)} onConfirm={() => void change(false)} /> : null}
+        cancelLabel="Manter abono" loading={busy} onCancel={() => setRemoving(false)} onConfirm={() => void removeLegacyAbono()} /> : null}
     </> : <>
-      <p className="text-sm text-ds-ink-2"><strong className="text-ds-ink">Falta automática:</strong> hoje conta como injustificada e desconta na folha.</p>
+      <p className="text-sm text-ds-ink-2"><strong className="text-ds-ink">Falta automática:</strong> {state.confirmed ? "confirmada pelo DP. O desconto segue para a folha." : "aguarda confirmação ou abono do DP."}</p>
+      {state.partialMinutes ? <p className="text-sm">Abono parcial aprovado de {Math.floor(state.partialMinutes / 60)}h{String(state.partialMinutes % 60).padStart(2, "0")}. A confirmação da falta desconta somente o restante da jornada.</p> : null}
+      {state.canAbonar && !state.confirmed && !writing ? <Button type="button" variant="primary-page" size="sm" disabled={busy}
+        onClick={() => void send(async () => { await act({ action: "confirmAbsence", date, checked: true }); onAbonoChanged(); }, "Não foi possível confirmar a falta.")}>Confirmar falta</Button> : null}
       {!state.canAbonar ? <p className="text-xs text-ds-ink-muted">Abonar exige permissão para fechar o ponto e analisar ajustes, com o mês aberto, e não vale para o próprio ponto.</p>
-        : !writing ? <Button type="button" variant="ds-secondary" size="sm" onClick={() => setWriting(true)}>Não descontar (abonar)</Button> : <>
-          <label className="block text-xs font-bold text-ds-ink" htmlFor={`abono-${date}`}>Motivo do abono</label>
-          <Textarea id={`abono-${date}`} value={reason} maxLength={1000} disabled={busy} onChange={(event) => setReason(event.target.value)} />
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="primary-page" size="sm" disabled={busy || reason.trim().length < 10} onClick={() => void change(true)}>Abonar este dia</Button>
-            <Button type="button" variant="ds-ghost" size="sm" disabled={busy} onClick={() => setWriting(false)}>Cancelar</Button>
-          </div>
-          <p className="text-xs text-ds-ink-muted">O dia deixa de ser descontado na folha (conta como abonado), sem criar batida. Fica registrado com seu nome e o motivo.</p>
-        </>}
+        : <Button type="button" variant="ds-secondary" size="sm" disabled={busy} onClick={() => setWriting(true)}>Aplicar abono</Button>}
+      <AbsencePreviewPanel open={writing} onOpenChange={setWriting} firebaseUser={firebaseUser} beneficiaryUid={employeeUid}
+        beneficiaryName={employeeName} initialDate={date} allowancesOnly onDraftCreated={onAbonoChanged} />
     </>}
     {problem}
   </div>;
