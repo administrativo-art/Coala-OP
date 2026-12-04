@@ -42,11 +42,12 @@ export async function renderAccountantPdf(list: AccountantList) {
       kit.space(4);
       kit.paragraph(`${person.name}${maskCpf(person.cpf) ? ` · CPF ${maskCpf(person.cpf)}` : ''}`, { size: 9.5, font: 'bold' });
       if (!person.rubrics.length) { kit.paragraph('Nada além do salário neste mês.', { color: COLORS.muted }); continue; }
-      kit.table([{ title: 'RUBRICA', x: x + 6, width: 330 }, { title: 'NATUREZA eSOCIAL', x: x + 346, width: 90 },
-        { title: 'LANÇAR', x: x + CONTENT_WIDTH - 66, width: 60, align: 'right' }],
+      kit.table([{ title: 'RUBRICA', x: x + 6, width: 227 }, { title: 'eSOCIAL', x: x + 238, width: 54 },
+        { title: 'BASE EM HORAS', x: x + 300, width: 91, align: 'right' },
+        { title: 'H. EQUIVALENTES', x: x + CONTENT_WIDTH - 122, width: 116, align: 'right' }],
       person.rubrics.map((item) => [
         item.item === 'absence_day' ? `${rubricName(item)}: dias ${item.dates.map((date) => `${date.slice(8)}/${date.slice(5, 7)}`).join(', ')}` : rubricName(item),
-        item.nature ?? '-',
+        item.nature ?? '-', hm(item.minutes),
         { text: hm(item.launchMinutes), color: item.additional === 'discount' ? COLORS.red : COLORS.ink, font: 'bold' as const },
       ]));
     }
@@ -56,7 +57,7 @@ export async function renderAccountantPdf(list: AccountantList) {
     kit.table([{ title: 'PESSOA', x: x + 6, width: 180 }, { title: 'MOTIVO', x: x + 196, width: CONTENT_WIDTH - 202 }],
       list.review.map((item) => [item.name, item.reason]));
   }
-  kit.paragraph('Hora extra, intervalo e banco pago já saem com o adicional na quantidade; o adicional noturno de 20% não está incluído.', { size: 7.5, color: COLORS.muted });
+  kit.paragraph('Para hora extra e intervalo, use as horas apuradas se a folha aplicar o adicional. As equivalentes já incluem esse percentual. O adicional noturno de 20% segue separado.', { size: 7.5, color: COLORS.muted });
   kit.footer(`Competência ${list.competence} · fechamento v${list.version} · gerado em ${list.generatedAt.slice(8, 10)}/${list.generatedAt.slice(5, 7)}/${list.generatedAt.slice(0, 4)} · uso interno e contábil`);
   return Buffer.from(await document.save({ useObjectStreams: false }));
 }

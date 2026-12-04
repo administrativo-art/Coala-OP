@@ -37,19 +37,25 @@ export function undecidedBreakDates(month: BankMonthRecord, movements: BankManua
 }
 
 export function payrollReviewReason(month: BankMonthRecord, movements: BankManualMovement[], previous?: BankMonthRecord): string | null {
-  const reasons = new Set<string>();
+  const reasons = new Map<string, Set<string>>();
+  const add = (reason: string, date: string) => {
+    const dates = reasons.get(reason) ?? new Set<string>();
+    dates.add(date);
+    reasons.set(reason, dates);
+  };
   const decided = decidedBreakDates([month], movements, 'break_suppressed');
   for (const day of month.days) {
     if (day.kind !== 'workday' && !day.workedMinutes && !day.lines.length && !day.issues.includes('ODD_MARKINGS')) continue;
     for (const issue of day.issues) {
       if (issue === 'BREAK_REVIEW' && decided.has(day.date)) continue;
       const label = issueLabels[issue];
-      if (label) reasons.add(label);
+      if (label) add(label, day.date);
     }
   }
   for (const item of bankLinesWithMovements(previous ? [previous, month] : [month], movements)) {
     if (item.competence !== month.competence || item.line.nature !== 'review') continue;
-    reasons.add(item.line.reason === 'pending_approval' ? 'hora extra aguardando aprovação' : 'lançamento aguardando revisão');
+    add(item.line.reason === 'pending_approval' ? 'hora extra aguardando aprovação' : 'lançamento aguardando revisão', item.date);
   }
-  return reasons.size ? [...reasons].join(' · ') : null;
+  return reasons.size ? [...reasons].map(([reason, dates]) =>
+    reason + ' (' + [...dates].sort().map((date) => date.slice(8, 10) + '/' + date.slice(5, 7)).join(', ') + ')').join(' · ') : null;
 }
