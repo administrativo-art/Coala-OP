@@ -62,3 +62,9 @@ test('o tempo sugerido segue a decisão, o cálculo e as pausas, nesta ordem', (
   assert.equal(suggestedBreakMinutes({ ...item, systemMinutes: 60, decision: { id: 'd', minutes: 15, reason: 'x', at: 'y' } }), 15);
   assert.equal(suggestedBreakMinutes({ ...item, breakInfo: { plannedMinutes: null, pauses: [] } }), null);
 });
+
+test('intervalo calculado dispensa confirmação quando só o fechamento marcou a data', () => {
+  const calculated: BankDay = { ...day, issues: [], lines: [{ nature: 'payroll_indemnity', minutes: 42, reason: 'break_suppressed' }] };
+  assert.deepEqual(undecidedBreakDates({ ...month, days: [calculated] }, [], [day.date]), []);
+  assert.deepEqual(undecidedBreakDates({ ...month, days: [{ ...calculated, issues: ['BREAK_REVIEW'] }] }, [], [day.date]), [day.date]);
+});

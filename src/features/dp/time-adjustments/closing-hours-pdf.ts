@@ -1,6 +1,6 @@
 /** Páginas do documento individual que resumem o mês e mostram para onde foi cada hora. */
 import type { ClosingHours, HoursRow } from './closing-hours';
-import { COLORS, CONTENT_WIDTH, PAGE, type Cell, type ClosingKit } from './closing-pdf-kit';
+import { COLORS, PAGE, type Cell, type ClosingKit } from './closing-pdf-kit';
 import type { MirrorSnapshot } from './mirror-core';
 
 const hm = (value: number) => `${String(Math.floor(Math.abs(value) / 60)).padStart(2, '0')}:${String(Math.abs(value) % 60).padStart(2, '0')}`;
@@ -17,7 +17,7 @@ export function appendCalendar(kit: ClosingKit, snapshot: MirrorSnapshot, hours:
   const absences = snapshot.days.filter((day) => day.absences.length).length;
   kit.space(6);
   kit.cards([
-    { label: 'Soma entre batidas', value: hm(total), hint: `${worked} dias com batida`, color: COLORS.wine, background: COLORS.pinkSoft },
+    { label: 'Soma entre batidas', value: hm(total), hint: `${worked} ${worked === 1 ? 'dia' : 'dias'} com batida`, color: COLORS.wine, background: COLORS.pinkSoft },
     { label: 'Pago na folha', value: hm(paid), hint: 'extras e intervalos' },
     { label: 'Banco do mês', value: signed(bank), hint: 'crédito menos débito', color: bank < 0 ? COLORS.red : COLORS.tealDark, background: COLORS.tealSoft },
     { label: 'Descontos', value: hm(hours.totals.discount), hint: hours.totals.discount ? 'faltas e atrasos' : 'nada a descontar', color: hours.totals.discount ? COLORS.red : COLORS.ink },
@@ -26,7 +26,7 @@ export function appendCalendar(kit: ClosingKit, snapshot: MirrorSnapshot, hours:
     { label: 'Dias com ausência', value: String(absences), hint: 'aprovadas' },
   ]);
 
-  const gap = 4; const width = (CONTENT_WIDTH - gap * 6) / 7; const height = 30;
+  const gap = 4; const width = (kit.contentWidth - gap * 6) / 7; const height = 30;
   const first = new Date(`${snapshot.competence}-01T12:00:00Z`).getUTCDay();
   const length = new Date(Date.UTC(Number(snapshot.competence.slice(0, 4)), Number(snapshot.competence.slice(5, 7)), 0)).getUTCDate();
   const rows = Math.ceil((length + first) / 7);
@@ -57,7 +57,7 @@ export function appendHours(kit: ClosingKit, hours: ClosingHours) {
   const rows = (items: HoursRow[], sign = false): Cell[][] => items.map((row) => [dayMonth(row.date), row.label, row.origin,
     { text: sign ? signed(row.minutes) : hm(row.minutes), color: row.minutes < 0 ? COLORS.red : COLORS.ink, font: 'bold' }]);
   const columns = [{ title: 'DIA', x: x + 6, width: 44, font: 'bold' as const }, { title: 'TIPO', x: x + 56, width: 150 },
-    { title: 'ORIGEM', x: x + 214, width: 230 }, { title: 'TEMPO', x: x + CONTENT_WIDTH - 66, width: 60, align: 'right' as const }];
+    { title: 'ORIGEM', x: x + 214, width: kit.contentWidth - 292 }, { title: 'TEMPO', x: x + kit.contentWidth - 66, width: 60, align: 'right' as const }];
   const block = (title: string, items: HoursRow[], empty: string, sign = false) => {
     kit.section(title);
     if (items.length) kit.table(columns, rows(items, sign));
@@ -72,7 +72,7 @@ export function appendHours(kit: ClosingKit, hours: ClosingHours) {
   kit.section('Quantidades que entram no contracheque');
   if (!hours.rubrics) kit.paragraph('As quantidades por rubrica não puderam ser conferidas. Fale com o Departamento Pessoal.', { color: COLORS.red });
   else if (!hours.rubrics.length) kit.paragraph('Nenhum lançamento além do salário neste mês.', { color: COLORS.muted });
-  else kit.table([{ title: 'RUBRICA', x: x + 6, width: 420 }, { title: 'LANÇAR', x: x + CONTENT_WIDTH - 66, width: 60, align: 'right' }],
+  else kit.table([{ title: 'RUBRICA', x: x + 6, width: kit.contentWidth - 84 }, { title: 'LANÇAR', x: x + kit.contentWidth - 66, width: 60, align: 'right' }],
     hours.rubrics.map((item) => [rubricName(item), { text: hm(item.launchMinutes), color: item.additional === 'discount' ? COLORS.red : COLORS.ink, font: 'bold' as const }]));
 }
 

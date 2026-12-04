@@ -659,7 +659,7 @@ test('inactive rules preserve regular and extended coverage break treatment thro
     }
     const sources = await readPersonAlertSources(deps, workspaceId, competence, person.uid);
     const day = buildMonthView({ month: competence, today: '9999-12-31', shifts: sources.schedule.shifts, markings: sources.markings, absences: [] }).find(day => day.date === workDate);
-    assert.equal(day.breakMinutes, person.minutes); assert.ok(day.incidents.includes('short_break'), 'strict visual warning remains visible');
+    assert.equal(day.breakMinutes, person.minutes); assert.equal(day.incidents.includes('short_break'), person.minutes !== 59, 'a tolerância de cinco minutos da jornada vale também na tela');
     if (person.coverage) { assert.equal(day.shift.coverage, true); assert.equal(day.workedMinutes, 420); assert.equal(day.expectedBreakMinutes, 60); }
   }
   const originals = await Promise.all(receiptRefs.map(async ref => (await ref.get()).data()));
@@ -667,7 +667,7 @@ test('inactive rules preserve regular and extended coverage break treatment thro
   assert.deepEqual(new Set(preview.alerts.map(alert => alert.employeeUid)), new Set([people[1].uid, people[2].uid]), 'the legacy-critical day and extended coverage remain blocking');
   await assert.rejects(closeCompetence(admin, { competence, expectedVersion: 0 }, deps), { code: 'PTRP_CLOSURE_CRITICAL_ALERT' });
   for (const alert of preview.alerts) await justifyClosureAlert(admin, { action: 'justifyAlert', competence, expectedVersion: 0,
-    employeeUid: alert.employeeUid, fingerprint: alert.fingerprint, reason: 'Synthetic DP reviewed the true short interval; punches preserved.' }, deps);
+    employeeUid: alert.employeeUid, fingerprint: alert.fingerprint, ...(alert.requiresBreakDecision ? { breakMinutes: alert.employeeUid === people[1].uid ? 10 : 45 } : {}), reason: 'Synthetic DP reviewed the true short interval; punches preserved.' }, deps);
   await closeCompetence(admin, { competence, expectedVersion: 0 }, deps);
   const team = hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_${competence}`).collection('versions').doc('1').collection('people');
   assert.deepEqual((await team.doc(people[0].uid).get()).get('breakReviewDates') ?? [], []);
@@ -676,8 +676,8 @@ test('inactive rules preserve regular and extended coverage break treatment thro
   for (const person of people) await generateBankMonth(admin, { action: 'generate', competence, expectedVersion: 1, employeeUid: person.uid }, bankDeps);
   const readiness = await readPayrollReadiness(admin, competence, bankDeps);
   assert.equal(readiness.people.find(person => person.uid === people[0].uid)?.status, 'ready', JSON.stringify(readiness));
-  assert.equal(readiness.people.find(person => person.uid === people[1].uid)?.status, 'review');
-  assert.equal(readiness.people.find(person => person.uid === people[2].uid)?.status, 'review');
+  assert.equal(readiness.people.find(person => person.uid === people[1].uid)?.status, 'ready');
+  assert.equal(readiness.people.find(person => person.uid === people[2].uid)?.status, 'ready');
   assert.deepEqual(await Promise.all(receiptRefs.map(async ref => (await ref.get()).data())), originals, 'closure and payroll keep all recorded punches intact');
 });
 
@@ -948,17 +948,29 @@ test('conferências do DP: mês e aviso são só registro; o abono paga a falta 
   await assert.rejects(actOnClosureMark(admin, abono(), deps), { code: 'PTRP_MARK_REVISION_CONFLICT' });
   await actOnClosureMark(admin, { action: 'markWarning', date: other, incidents: ['late_exit'], operationId: randomUUID(), expectedRevision: 1, ...target }, deps);
   assert.deepEqual(await bankDay(), [true, 1, 0], 'mês e aviso conferidos não mudam o cálculo');
-  await actOnClosureMark(admin, abono({ expectedRevision: 2 }), deps);
+  await assert.rejects(actOnClosureMark(admin, abono({ expectedRevision: 2 }), deps), { code: 'PTRP_ABONO_USE_ABSENCES' });
+  const { closureMarksRef } = await import('../../src/features/dp/time-adjustments/closure-marks-store.server.ts');
+  const legacyMark = { by: admin.decoded.uid, at: deps.now().toISOString(), reason: abono().reason };
+  const seedLegacy = (revision) => closureMarksRef(hrDbAdmin, workspaceId, competence, uid)
+    .update({ abonos: { [absent]: legacyMark }, confirmedAbsences: {}, revision });
+  await seedLegacy(3);
   assert.deepEqual(await bankDay(), [false, 0, 240], 'abonada: dia pago, sem desconto');
   const declared = (await readCompetenceClosure(admin, competence, deps)).people.find((person) => person.uid === uid).absences;
   assert.deepEqual(declared.map((item) => [item.effect, item.typeName, item.automatic, item.decidedBy]), [['excused_absence', 'Falta automática abonada', true, admin.decoded.uid]]);
   await actOnClosureMark(admin, abono({ expectedRevision: 3, checked: false, reason: undefined }), deps);
   assert.deepEqual(await bankDay(), [true, 1, 0], 'voltar a descontar');
-  await actOnClosureMark(admin, abono({ expectedRevision: 4 }), deps);
+  const confirm = { action: 'confirmAbsence', date: absent, operationId: randomUUID(), expectedRevision: 4, ...target };
+  await assert.rejects(actOnClosureMark(onlyCloser, confirm, deps), { code: 'PTRP_MARK_FORBIDDEN' });
+  await actOnClosureMark(admin, confirm, deps);
+  await actOnClosureMark(admin, confirm, deps);
+  assert.deepEqual(await bankDay(), [true, 1, 0], 'uma confirmação mantém um único desconto');
+  const confirmed = (await readCompetenceClosure(admin, competence, deps)).people.find((person) => person.uid === uid).absences;
+  assert.equal(confirmed[0].decidedBy, admin.decoded.uid);
+  await seedLegacy(6);
 
   const view = await readClosureMarks(admin, { competence, employeeUid: uid }, deps);
   assert.deepEqual([view.revision, view.closed, view.monthChecked.by, Object.keys(view.warnings), Object.keys(view.abonos), view.canAbonar],
-    [5, false, onlyCloser.decoded.uid, [other], [absent], true]);
+    [6, false, onlyCloser.decoded.uid, [other], [absent], true]);
   assert.equal((await readClosureMarks(onlyCloser, { competence, employeeUid: uid }, deps)).canAbonar, false);
   const bySubject = (await hrDbAdmin.collection('dp_timeClosureMarks').where('employeeUid', '==', uid).get()).docs;
   assert.equal(bySubject.length, 1);

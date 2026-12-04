@@ -15,6 +15,7 @@ export type DayMarking = {
 };
 
 export type DayTreatment = {
+  id?: string;
   adjustmentId: string;
   type: 'discard' | 'inclusion';
   originalReceiptId: string | null;
@@ -297,18 +298,23 @@ export function summarizeAdjustmentDay(context: AdjustmentDayContext, operations
   const originals: DayMarking[] = [...context.markings];
   for (const operation of operations) {
     const target = operation.target;
-    if (target && !originals.some((item) => item.receiptId === target.receiptId)) {
+    if (target && !target.receiptId.endsWith('_inclusion') && !originals.some((item) => item.receiptId === target.receiptId)) {
       originals.push({ receiptId: target.receiptId, markedAt: target.markedAt, nsr: target.nsr ?? target.pilotSequence ?? 0,
         executionUnitId: target.executionUnitId ?? null, purpose: null, channel: null });
     }
   }
-  const earlierDiscarded = new Set(context.treatments.filter((item) => item.type === 'discard' && item.originalReceiptId).map((item) => item.originalReceiptId as string));
+  const earlierDiscarded = new Set(context.treatments.filter((item) => item.adjustmentId !== context.adjustmentId && item.type === 'discard' && item.originalReceiptId).map((item) => item.originalReceiptId as string));
   const pendingTargets = new Set(operations.filter((item) => item.kind !== 'include' && item.target).map((item) => item.target!.receiptId));
 
   const originalPunch = (marking: DayMarking): Punch => ({ key: marking.receiptId, minute: minute(marking.markedAt), markedAt: marking.markedAt,
     purpose: marking.purpose, source: 'original', marking });
-  const earlierInclusions: Punch[] = context.treatments.filter((item) => item.type === 'inclusion' && item.markedAt).map((item, index) => ({
-    key: `earlier-${item.adjustmentId}-${index}`, minute: minute(item.markedAt as string), markedAt: item.markedAt as string, purpose: null, source: 'earlier_inclusion' }));
+  const earlierInclusions: Punch[] = context.treatments.filter((item) => item.adjustmentId !== context.adjustmentId && item.type === 'inclusion' && item.markedAt).map((item, index) => ({
+    key: item.id ?? `earlier-${item.adjustmentId}-${index}`, minute: minute(item.markedAt as string), markedAt: item.markedAt as string, purpose: null, source: 'earlier_inclusion' }));
+  for (const { target } of operations) {
+    if (target?.receiptId.endsWith('_inclusion') && !earlierInclusions.some((item) => item.key === target.receiptId)) {
+      earlierInclusions.push({ key: target.receiptId, minute: minute(target.markedAt), markedAt: target.markedAt, purpose: null, source: 'earlier_inclusion' });
+    }
+  }
   const pendingInclusions: Punch[] = operations.filter((item) => item.kind !== 'discard' && item.inclusion).map((item, index) => ({
     key: `pending-${index}`, minute: minute(item.inclusion!.markedAt), markedAt: item.inclusion!.markedAt, purpose: null, source: 'pending_inclusion' }));
 
@@ -352,7 +358,7 @@ export function summarizeAdjustmentDay(context: AdjustmentDayContext, operations
         label: labelFull(marking.purpose, position < 0 ? 0 : position, effective.length), origin: origin(marking),
         action: (discardedBefore ? 'earlier_discarded' : pendingTargets.has(marking.receiptId) ? 'discard' : 'kept') as DayRowAction };
     }),
-    ...earlierInclusions.map((punch) => ({ key: punch.key, time: formatClock(punch.minute), minute: punch.minute, label: null, origin: 'Ajuste anterior', action: 'earlier_included' as DayRowAction })),
+    ...earlierInclusions.map((punch) => ({ key: punch.key, time: formatClock(punch.minute), minute: punch.minute, label: null, origin: 'Ajuste anterior', action: (pendingTargets.has(punch.key) ? 'discard' : 'earlier_included') as DayRowAction })),
     ...pendingInclusions.map((punch) => ({ key: punch.key, time: formatClock(punch.minute), minute: punch.minute, label: null, origin: 'Pedido do titular', action: 'include' as DayRowAction })),
   ].sort((a, b) => a.minute - b.minute);
 

@@ -13,10 +13,15 @@ const issueLabels: Partial<Record<BankIssue, string>> = {
   BREAK_REVIEW: 'intervalo intrajornada a decidir',
 };
 
+export function hasCalculatedBreak(day: BankMonthRecord['days'][number]) {
+  return !day.issues.includes('BREAK_REVIEW') && day.lines.some((line) => line.nature === 'payroll_indemnity' && line.reason === 'break_suppressed' && line.minutes > 0);
+}
+
 /** Dias de intervalo apontados no fechamento que ainda não têm decisão do DP nesta versão. */
 export function undecidedBreakDates(month: BankMonthRecord, movements: BankManualMovement[], breakDates: string[]) {
   const decided = decidedBreakDates([month], movements, 'break_suppressed');
-  return breakDates.filter((date) => !decided.has(date));
+  const calculated = new Set(month.days.filter((day) => day.breakConfirmed || hasCalculatedBreak(day)).map((day) => day.date));
+  return breakDates.filter((date) => !decided.has(date) && !calculated.has(date));
 }
 
 export function payrollReviewReason(month: BankMonthRecord, movements: BankManualMovement[], previous?: BankMonthRecord): string | null {

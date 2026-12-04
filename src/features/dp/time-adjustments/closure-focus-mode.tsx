@@ -312,7 +312,7 @@ function FocusDay({ day, adjustments, bank, unitNames, employeeName, employeeUid
           ) : null}
           {release && release.of(day.date) ? <DayReleaseCard release={release.of(day.date)!} competence={release.competence} employeeUid={employeeUid}
             firebaseUser={firebaseUser} onReleased={() => release.onReleased(release.of(day.date)!.fingerprint)} /> : null}
-          {checks?.of(day.date) ? <DayCheckCard date={day.date} state={checks.of(day.date)!} act={checks.act} onAbonoChanged={checks.onAbonoChanged} /> : null}
+          {checks?.of(day.date) ? <DayCheckCard firebaseUser={firebaseUser} employeeUid={employeeUid} employeeName={employeeName} date={day.date} state={checks.of(day.date)!} act={checks.act} onAbonoChanged={checks.onAbonoChanged} /> : null}
           {overtime ? <OvertimeDayCard overtime={overtime} date={day.date} employeeUid={employeeUid} firebaseUser={firebaseUser} onSaved={onOvertimeSaved ?? onChanged} /> : null}
           {!decisions && !coveredAlerts.length && !release?.of(day.date) && !checks?.of(day.date) && !overtime?.view?.days.some((item) => item.date === day.date) ? <p className="text-sm text-ds-ink-muted">Nada a decidir neste dia.</p> : null}
         </div>

@@ -20,7 +20,14 @@ export const alertLabels: Partial<Record<DayIncident, string>> = {
 };
 
 export type ClosureAlert = {
-  employeeUid: string; date: string; incidents: DayIncident[]; fingerprint: string; unitIds: string[];
+  employeeUid: string; date: string; incidents: DayIncident[]; fingerprint: string; requiresBreakDecision?: boolean; calculatedBreakMinutes?: number; unitIds: string[];
 };
-export type ClosureAlertDecision = ClosureAlert & { by: string; at: string; reason: string };
+export type ClosureAlertDecision = ClosureAlert & { by: string; at: string; reason: string; breakMinutes?: number };
 export type ReviewableAlert = ClosureAlert & { canJustify: boolean; decision: ClosureAlertDecision | null };
+
+export type FrozenBreakChoice = { minutes: number; by: string; at: string; reason: string; id: string };
+
+export function freezeBreakChoices(alerts: ReviewableAlert[]): Record<string, FrozenBreakChoice> {
+  return Object.fromEntries(alerts.flatMap(({ date, decision }) => decision && decision.breakMinutes !== undefined
+    ? [[date, { minutes: decision.breakMinutes, by: decision.by, at: decision.at, reason: decision.reason, id: decision.fingerprint }]] : []));
+}

@@ -1,4 +1,5 @@
 import 'server-only';
+import { freezeBreakChoices } from './closure-alerts';
 
 /**
  * Fechamento e reabertura de uma organização numa competência. Grava no mesmo documento do fechamento, só a entrada
@@ -269,7 +270,11 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
       if (declaration.pendingAutomaticDays.some((day) => inScope(day.uid, day.date))) {
         throw fail('PTRP_AUTOMATIC_ABSENCE_SCHEDULE_PENDING', 'Há falta automática ainda não reconciliada com a escala. Resolva a pendência antes de fechar o ponto.');
       }
-      const pending = pendingOf(full.map((person) => personPart(person, masks.get(person.uid)!, competence)));
+      const scoped = full.map((person) => personPart(person, masks.get(person.uid)!, competence));
+      if (scoped.some((person) => person.absences.some((item) => item.automatic && item.approval === 'automatic_timeout'))) {
+        throw fail('PTRP_CLOSURE_PENDING', 'Confirme ou abone cada falta automática no tratamento do dia antes de fechar.');
+      }
+      const pending = pendingOf(scoped);
       const classificationOpen = classificationPending.docs.length > CLASSIFICATION_LIMIT || classificationPending.docs.some((doc) =>
         inScope(String(doc.get('employeeId')), String(doc.get('workDate')))
         && participatesOn(timeParticipation(), String(doc.get('employeeId')), String(doc.get('workDate'))));
@@ -292,7 +297,7 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
         const part = personPart(days && Object.keys(days).length ? { ...person, overtimeDecisions: days } : person, masks.get(person.uid)!, competence);
         const applied = reviewed.filter((item) => item.employeeUid === person.uid);
         if (!applied.length) return part;
-        return { ...part, appliedAlertReviews: applied.map((item) => item.fingerprint),
+        return { ...part, breakChoices: freezeBreakChoices(applied), appliedAlertReviews: applied.map((item) => item.fingerprint),
           breakReviewDates: applied.filter((item) => item.incidents.includes('short_break') || item.incidents.includes('missing_break')).map((item) => item.date) };
       });
 

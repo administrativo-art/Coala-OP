@@ -594,7 +594,7 @@ object TimeRules {
         val discarded = ofDay.filter { it.type == "discard" }.mapNotNull { it.originalReceiptId }.toSet()
         val originals = markings.filter { it.workDate == date }.map { DayPunch(minuteOf(it.markedAt), it.nsr, it.receiptId, it.receiptStatus, discarded = it.receiptId in discarded, unitId = it.executionUnitId,
             purpose = it.classification?.purpose, classificationSource = it.classification?.source, markedAt = it.markedAt, pilot = it.pilot, location = it.location) }
-        val included = ofDay.filter { it.type == "inclusion" && it.markedAt != null }.map { DayPunch(minuteOf(it.markedAt!!), null, null, null, included = true, unitId = it.executionUnitId, markedAt = it.markedAt) }
+        val included = ofDay.filter { it.type == "inclusion" && it.markedAt != null }.map { DayPunch(minuteOf(it.markedAt!!), null, it.id, null, included = true, unitId = it.executionUnitId, markedAt = it.markedAt) }
         return (originals + included).sortedWith(compareBy<DayPunch> { instantOf(it) ?: java.time.Instant.MAX }.thenBy { it.time })
     }
     fun receiptFileName(markedAt: String, nsr: Long, pilot: Boolean = false) =

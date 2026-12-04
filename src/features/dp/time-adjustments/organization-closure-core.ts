@@ -37,6 +37,7 @@ export function mergePersonParts(parts: ReadonlyArray<FrozenPersonPart>): Frozen
   const { overtimeDecisions: _decisions, appliedAlertReviews: _reviews, breakReviewDates: _breaks, ...base } = last;
   return {
     ...base,
+    ...(parts.some((part) => part.breakChoices) ? { breakChoices: Object.assign({}, ...parts.map((part) => part.breakChoices)) } : {}),
     adjustments: byId(parts.map((part) => part.adjustments)).sort((a, b) => a.workDate.localeCompare(b.workDate) || a.id.localeCompare(b.id)),
     absences: byId(parts.map((part) => part.absences)).sort((a, b) => a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id)),
     shiftSwaps: byId(parts.map((part) => part.shiftSwaps)).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)),

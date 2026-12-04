@@ -199,7 +199,9 @@ export function ClosurePersonRecord({ firebaseUser, competence, person, alerts, 
   const adjustmentDates = new Set(adjustments.filter((item) => item.status === "in_review").map((item) => item.workDate));
   const checkOf = (date: string) => {
     const row = rows.find((item) => item.day.date === date);
-    return date < today ? dayCheckState(marks.view, date, row ? { kind: row.kind, incidents: row.day.incidents } : null) : null;
+    const partialMinutes = person.absences.filter((item) => item.typeId === 'system-abono-parcial' && item.status === 'approved' && item.startDate === date)
+      .reduce((minutes, item) => minutes + Math.round(item.quantity * 60), 0);
+    return date < today ? dayCheckState(marks.view, date, row ? { kind: row.kind, incidents: row.day.incidents, partialMinutes, absenceId: person.absences.find((absence) => absence.automatic && absence.startDate === date)?.id } : null) : null;
   };
   const statusOf = (row: ClosureDayRow) => closureDayStatus(row, checkOf(row.day.date),
     { outside: Boolean(ownDays && !ownDays.has(row.day.date)), alertsOutdated });

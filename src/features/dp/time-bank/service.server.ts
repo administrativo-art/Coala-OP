@@ -1,3 +1,4 @@
+import { inclusionTargetId } from '@/features/dp/time-adjustments/inclusion-target';
 import 'server-only';
 
 import { createHash } from 'node:crypto';
@@ -35,7 +36,7 @@ import { applyOvertimeDecision, type OvertimeDecisions } from './overtime-decisi
 import { readOvertimeDecisionDays } from './overtime-decision-store.server';
 import { applyAbono } from '@/features/dp/time-adjustments/closure-marks';
 import { readAbonos } from '@/features/dp/time-adjustments/closure-marks-store.server';
-import { payrollReviewReason, undecidedBreakDates, type PayrollPersonStatus, type PayrollReadiness } from './payroll-readiness';
+import { hasCalculatedBreak, payrollReviewReason, undecidedBreakDates, type PayrollPersonStatus, type PayrollReadiness } from './payroll-readiness';
 import { cycleOf } from './cycle';
 import { overtimeOptions } from './overtime-decision';
 import type { TimeBankActionInput } from './schemas';
@@ -160,16 +161,16 @@ async function liveDeclaration(deps: Dependencies, workspaceId: string, competen
     uid, name: null,
     adjustments: adjustmentItems.filter((item) => item.status === 'approved').map((item) => ({
       id: item.id, workDate: item.workDate, kind: item.kind, status: item.status,
-      original: item.target ? { nsr: item.target.nsr, markedAt: item.target.markedAt } : null,
+      original: item.target ? { nsr: item.target.nsr, ...(item.target.nsr === null ? { inclusionId: item.target.receiptId } : {}), markedAt: item.target.markedAt } : null,
       inclusion: item.inclusion ? { markedAt: item.inclusion.markedAt } : null,
       operations: adjustmentOperations(item).map((operation) => ({ kind: operation.kind,
-        original: operation.target ? { nsr: operation.target.nsr, markedAt: operation.target.markedAt } : null,
+        original: operation.target ? { nsr: operation.target.nsr, ...(operation.target.nsr === null ? { inclusionId: operation.target.receiptId } : {}), markedAt: operation.target.markedAt } : null,
         inclusion: operation.inclusion ? { markedAt: operation.inclusion.markedAt } : null })), reason: item.reason,
       requestedBy: item.employeeUid, requestedAt: item.createdAt, decidedBy: item.decidedBy ?? null, decidedAt: item.decidedAt ?? null, decisionReason: null,
     })),
     absences: [...absenceItems
       .filter((item) => item.status === 'approved' && item.endDate >= start).map((item) => ({
-        id: item.id, typeName: item.typeSnapshot?.name ?? item.typeId, startDate: item.startDate, endDate: item.endDate,
+        id: item.id, typeId: item.typeId, typeName: item.typeSnapshot?.name ?? item.typeId, startDate: item.startDate, endDate: item.endDate,
         startTime: item.input?.startTime ?? null, endTime: item.input?.endTime ?? null, quantity: item.quantity, unit: item.unit,
         status: item.status, approval: item.approvalOrigin ?? 'review', decidedBy: item.decidedAt ? item.history.at(-1)?.actorUid ?? null : null,
         decidedAt: item.decidedAt ?? null, attachmentCount: item.attachments?.length ?? 0,
@@ -221,6 +222,7 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
   // Ajustes aprovados da declaração: desconsideram originais e incluem batidas, como no espelho.
   const approved = (declaration?.adjustments ?? []).filter((item) => item.status === 'approved');
   const operations = (item: ClosureAdjustment) => item.operations?.length ? item.operations : [{ kind: item.kind, original: item.original, inclusion: item.inclusion }];
+  const revokedInclusions = new Set(approved.flatMap((item) => operations(item).flatMap((op) => op.original?.inclusionId ? [op.original.inclusionId] : [])));
   const discarded = new Set(approved.flatMap((item) => operations(item).filter((operation) => operation.original && operation.kind !== 'include')
     .map((operation) => `${operation.original!.nsr}|${operation.original!.markedAt}`)));
   // Efeito da ausência vem do tipo congelado no pedido; a declaração não guarda motivo nem anexo.
@@ -228,8 +230,8 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
   const absenceDocs = absenceIds.length ? await deps.hrDb.getAll(...absenceIds.map((id) => deps.hrDb.collection(ABSENCES).doc(id))) : [];
   const effectById = new Map(absenceDocs.filter((doc) => doc.exists).map((doc) => [doc.id, doc.get('typeSnapshot.workdayEffect') as DPAbsenceType['workdayEffect'] | undefined]));
   const absences: BankAbsence[] = (declaration?.absences ?? []).filter((item) => item.status === 'approved').map((item) => ({
-    id: item.id, typeName: item.typeName, effect: item.effect ?? effectById.get(item.id) ?? 'manual_review', unit: item.unit, startDate: item.startDate, endDate: item.endDate,
-    minutes: item.unit === 'hour' ? (item.startTime && item.endTime ? Math.max(0, toMinutes(item.endTime) - toMinutes(item.startTime)) : Math.round(item.quantity * 60)) : null,
+    id: item.id, typeName: item.typeName, ...(item.automatic ? { automatic: true } : {}), ...(item.typeId ? { typeId: item.typeId } : {}), effect: item.effect ?? effectById.get(item.id) ?? 'manual_review', unit: item.unit, startDate: item.startDate, endDate: item.endDate,
+    minutes: item.typeId === 'system-abono-parcial' ? Math.round(item.quantity * 60) : item.unit === 'hour' ? (item.startTime && item.endTime ? Math.max(0, toMinutes(item.endTime) - toMinutes(item.startTime)) : Math.round(item.quantity * 60)) : null,
   }));
   const holidays = new Set(month.holidays);
   // Mês fechado usa só o que a versão congelou, mesmo com a chave desligada depois; a prévia lê a escolha atual.
@@ -274,7 +276,10 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
     } : null;
     const markings = [
       ...datedMarkings.filter((item) => item.bankWorkDate === date && !discarded.has(`${item.nsr}|${item.markedAt}`)).map((item) => item.markedAt),
-      ...approved.filter((item) => item.workDate === date).flatMap((item) => operations(item))
+      ...approved.filter((item) => item.workDate === date).flatMap((item) => {
+        const entries = operations(item);
+        return entries.filter((_, index) => !revokedInclusions.has(inclusionTargetId(item.id, entries.length, index)));
+      })
         .filter((operation) => operation.inclusion).map((operation) => operation.inclusion!.markedAt),
     ].sort((left, right) => fiscalMs(left) - fiscalMs(right));
     const policy = policyOn(date);
@@ -286,12 +291,22 @@ export async function computeBankMonth(deps: Dependencies, workspaceId: string, 
     const rawDay = computeBankDay({
       date, shift, markings, holiday: holidays.has(date),
       ...(nightFrom && date >= nightFrom ? { reducedNight: true } : {}),
-      absences: absences.filter((item) => item.startDate <= date && item.endDate >= date),
+      absences: absences.filter((item) => item.typeId === 'system-abono-parcial' ? item.startDate === date : item.startDate <= date && item.endDate >= date),
       policy: bankPolicy,
     });
     options.onRawDay?.(rawDay, bankPolicy, [...new Set([...shifts.map((item) => item.unitId),
       ...arp.markings.filter((item) => item.workDate === date).map((item) => item.executionUnitId)].filter((unit): unit is string => Boolean(unit)))]);
     const day = applyOvertimeDecision(rawDay, bankPolicy, decisions[date]);
+    const breakChoice = declaration?.breakChoices?.[date];
+    if (breakChoice) {
+      day.breakConfirmed = true;
+      day.issues = day.issues.filter((issue) => issue !== 'BREAK_REVIEW');
+      const original = day.lines.find((line) => line.reason === 'break_suppressed');
+      day.lines = day.lines.filter((line) => line.reason !== 'break_suppressed');
+      if (breakChoice.minutes > 0) day.lines.push({ nature: 'payroll_indemnity', reason: 'break_suppressed',
+        minutes: breakChoice.minutes, decided: true, ratePercent: original?.ratePercent ?? bankPolicy?.intrajornada?.ratePercent ?? BREAK_DEFAULT_RATE,
+        categoryId: original?.categoryId ?? bankPolicy?.intrajornada?.code ?? BREAK_KINDS.intrajornada.category });
+    }
     if (day.kind !== 'no_schedule' || day.workedMinutes || day.lines.length || day.issues.length) days.push(day);
   }
   const restFrom = restRuleFrom();
@@ -595,9 +610,26 @@ export async function readClosedMonthHours(workspaceId: string, uid: string, com
 
 export async function readBankStatement(context: ServerUserContext, query: { employeeUid?: string; date?: string }, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
-  const found = await statementFor(deps, context.workspace_id, await subject(deps, context, query.employeeUid, 'read'), query.date);
+  const uid = await subject(deps, context, query.employeeUid, 'read');
+  const found = await statementFor(deps, context.workspace_id, uid, query.date);
+  const competence = query.date?.slice(0, 7);
+  const version = competence ? found.closures[competence] : null;
+  let closedReview: import('./overtime-decision').MonthReview | undefined;
+  if (competence && version && found.statement && query.employeeUid && canDecideForPerson(context, uid)) {
+    const record = (await bankRef(deps, context.workspace_id, competence, version, uid).get()).data() as BankMonthDocument | undefined;
+    if (record?.closureVersion === version && record.uid === uid) {
+      closedReview = {
+        days: record.days.map((day) => ({ date: day.date, workedMinutes: day.workedMinutes, plannedMinutes: day.plannedMinutes,
+          referenceMinutes: day.referenceMinutes, deltaMinutes: day.deltaMinutes,
+          status: day.deltaMinutes !== null ? 'computed' : day.kind === 'workday' || day.issues.length ? 'unresolved' : 'off' })),
+        lines: found.statement.lines.filter((item) => item.competence === competence), policies: [], fingerprint: record.inputHash,
+        nightMinutes: record.days.reduce((sum, day) => sum + day.nightMinutes, 0),
+        confirmation: null, confirmEnabled: false, undecided: [], openMinutes: 0, confirmBlockers: [],
+      };
+    }
+  }
   // Motivo e autor da decisão de intervalo são internos do DP: o extrato leva só o resultado, nas linhas.
-  return found.statement ? { ...found, statement: { ...found.statement, movements: found.statement.movements.filter((movement) => movement.kind !== 'break_decision') } } : found;
+  return found.statement ? { ...found, ...(closedReview ? { closedReview } : {}), statement: { ...found.statement, movements: found.statement.movements.filter((movement) => movement.kind !== 'break_decision') } } : found;
 }
 
 /** Data civil de Brasília: o ciclo só termina depois do último dia no fuso da empresa. */
@@ -848,11 +880,12 @@ async function breakSubject(deps: Dependencies, workspaceId: string, competence:
     const systemLine = day.lines.find((line) => line.reason === kind.reason) ?? null;
     const flagged = restKind === 'intrajornada' ? breakDates.includes(day.date) || day.issues.includes('BREAK_REVIEW') : Boolean(day.restReview);
     if (!flagged && !systemLine) return [];
-    return [{ date: day.date, restKind, required: restKind === 'intrajornada' && (breakDates.includes(day.date) || day.issues.includes('BREAK_REVIEW')),
+    return [{ date: day.date, restKind, required: restKind === 'intrajornada' && !day.breakConfirmed && !hasCalculatedBreak(day) && (breakDates.includes(day.date) || day.issues.includes('BREAK_REVIEW')),
       systemLine, restReview: restKind === 'interjornada' ? day.restReview ?? null : null,
       breakInfo: restKind === 'intrajornada' ? day.breakInfo ?? null : null }];
   })), ...flaggedOnly].sort((left, right) => left.date.localeCompare(right.date));
-  return { version, items, month };
+  const breakChoices = (person.data() as ClosurePerson).breakChoices ?? {};
+  return { version, items, month, breakChoices };
 }
 
 /** A decisão que vale: a mais recente daquele dia e tipo. Recebe só as da versão vigente. */
@@ -874,9 +907,10 @@ export async function readBreakDecisions(context: ServerUserContext, query: { co
   return { competence: query.competence, closureVersion: found.version, canDecide: canDecideForPerson(context, query.employeeUid),
     items: found.items.map(({ systemLine, ...item }) => {
       const decision = currentBreakDecision(movements, item.date, BREAK_KINDS[item.restKind].reason);
+      const beforeClose = item.restKind === 'intrajornada' ? found.breakChoices[item.date] : undefined;
       return { ...item, systemMinutes: systemLine?.minutes ?? null,
         // Quem consulta o próprio ponto não recebe o texto interno.
-        decision: decision ? { id: decision.id, minutes: decision.line.minutes, reason: query.employeeUid === context.decoded.uid ? '' : decision.reason, at: decision.createdAt } : null };
+        decision: decision ? { id: decision.id, minutes: decision.line.minutes, reason: query.employeeUid === context.decoded.uid ? '' : decision.reason, at: decision.createdAt } : beforeClose ? { id: beforeClose.id, minutes: beforeClose.minutes, reason: query.employeeUid === context.decoded.uid ? '' : beforeClose.reason, at: beforeClose.at } : null };
     }) };
 }
 export type BreakDecisionsView = Awaited<ReturnType<typeof readBreakDecisions>>;
@@ -915,7 +949,7 @@ export async function decideBreak(context: ServerUserContext, input: Extract<Tim
     if (stored.size > 500) throw fail('PTRP_BANK_MOVEMENTS_TRUNCATED', 'Há movimentos demais no mês para decidir com segurança.', 'CONFLICT');
     const standing = currentBreakDecision(stored.docs.map((doc) => doc.data() as BankManualMovement)
       .filter((movement) => movement.kind === 'break_decision' && movement.status === 'active' && movement.sourceClosureVersion === found.version), input.date, kind.reason);
-    if ((standing?.id ?? null) !== input.expectedDecisionId) throw fail('PTRP_BREAK_DECISION_CHANGED', 'Outra decisão foi registrada neste dia. Atualize e confira antes de decidir.', 'CONFLICT');
+    if ((standing?.id ?? (input.restKind === 'intrajornada' ? found.breakChoices[input.date]?.id : null) ?? null) !== input.expectedDecisionId) throw fail('PTRP_BREAK_DECISION_CHANGED', 'Outra decisão foi registrada neste dia. Atualize e confira antes de decidir.', 'CONFLICT');
     // Mantém o percentual calculado; sem cálculo, o mínimo legal.
     const ratePercent = item.systemLine?.ratePercent ?? BREAK_DEFAULT_RATE;
     const sameAsSystem = item.systemLine?.minutes === input.minutes;

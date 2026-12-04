@@ -15,8 +15,8 @@ export type ClosureDayKind = "future" | "today" | "request" | "automatic_absence
 export type ClosureDayTone = "ok" | "warn" | "danger" | "neutral" | "info";
 
 /** Alerta devolvido pelo servidor para a pessoa: trava enquanto não tiver decisão. */
-export type ServerDayRelease = { fingerprint: string; expectedVersion: number; canRelease: boolean };
-export type ServerDayAlert = { date: string; released: boolean; release?: ServerDayRelease };
+export type ServerDayRelease = { fingerprint: string; expectedVersion: number; canRelease: boolean; requiresBreakDecision?: boolean; calculatedBreakMinutes?: number };
+export type ServerDayAlert = { date: string; released: boolean; interval?: { minutes?: number; decided: boolean }; release?: ServerDayRelease };
 /** `null` = o servidor não informou (mês em andamento, falha ou alerta fora do escopo de quem consulta). */
 export type PersonServerAlerts = ServerDayAlert[] | null;
 
@@ -30,7 +30,7 @@ export function automaticAbsenceDates(person: Pick<ClosurePerson, "absences">) {
   return new Set(person.absences.filter((item) => item.automatic).map((item) => item.startDate));
 }
 
-const isAutomaticAbsenceDay = (day: DayView, dates: Set<string>) => dates.has(day.date) && !day.markings.length && !day.absence;
+const isAutomaticAbsenceDay = (day: DayView, dates: Set<string>) => dates.has(day.date) && !day.markings.length;
 
 /** Como o servidor: o dia com falta automática já está explicado e não é "dia sem batidas". */
 export function applyAutomaticAbsences(days: DayView[], dates: Set<string>) {
@@ -79,7 +79,7 @@ export type ClosureDayStatus = 'ok' | 'to_treat';
  * Não decide o que trava o fechamento: isso continua sendo do servidor.
  */
 export function closureDayStatus(row: Pick<ClosureDayRow, 'kind' | 'released' | 'needsTreatment'>,
-  check: { kind: 'warning'; checked: unknown } | { kind: 'absence'; abono: unknown } | null,
+  check: { kind: 'warning'; checked: unknown } | { kind: 'absence'; abono: unknown; confirmed?: unknown } | null,
   scope: { outside?: boolean; alertsOutdated?: boolean } = {}): ClosureDayStatus | null {
   // Dia de outra organização não entra na contagem; com os alertas desatualizados, alerta liberado ainda não vale como OK.
   if (scope.outside) return null;
@@ -90,7 +90,7 @@ export function closureDayStatus(row: Pick<ClosureDayRow, 'kind' | 'released' | 
     case 'clear': case 'absence': return 'ok';
     case 'alert': return when(row.released && !row.needsTreatment);
     case 'warning': return when(check?.kind === 'warning' && check.checked);
-    case 'automatic_absence': return when(check?.kind === 'absence' && check.abono);
+    case 'automatic_absence': return when(check?.kind === 'absence' && (check.abono || check.confirmed));
     default: return 'to_treat';
   }
 }
@@ -153,13 +153,16 @@ export function firstPersonToOpen(people: Array<{ uid: string; flags: ClosurePer
   return (people.find((item) => hasSomethingToTreat(item.flags)) ?? people[0])?.uid ?? null;
 }
 
-export type ServerAlertsResponse = { expectedVersion?: number; alerts: Array<{ employeeUid: string; date: string; decision: unknown; fingerprint?: string; canJustify?: boolean }>; pendingOutsideScope: number };
+export type ServerAlertsResponse = { expectedVersion?: number; alerts: Array<{ employeeUid: string; date: string; decision: unknown; fingerprint?: string; canJustify?: boolean; requiresBreakDecision?: boolean; calculatedBreakMinutes?: number }>; pendingOutsideScope: number };
 
 /** Com alerta fora do escopo, não dá para saber de quem é: ninguém recebe contagem do servidor. */
 export function alertsByPerson(response: ServerAlertsResponse | null): ((uid: string) => PersonServerAlerts) {
   if (!response || response.pendingOutsideScope > 0) return () => null;
   return (uid) => response.alerts.filter((item) => item.employeeUid === uid).map((item) => ({ date: item.date, released: Boolean(item.decision),
+    ...(item.requiresBreakDecision || item.calculatedBreakMinutes ? { interval: {
+      minutes: item.calculatedBreakMinutes ?? (item.decision as { breakMinutes?: number } | null)?.breakMinutes,
+      decided: Boolean(item.decision && (item.decision as { breakMinutes?: number }).breakMinutes !== undefined) } } : {}),
     // Só o que ainda trava pode ser liberado, com a impressão e a versão que o servidor devolveu.
     ...(!item.decision && item.fingerprint && response.expectedVersion !== undefined
-      ? { release: { fingerprint: item.fingerprint, expectedVersion: response.expectedVersion, canRelease: item.canJustify === true } } : {}) }));
+      ? { release: { fingerprint: item.fingerprint, expectedVersion: response.expectedVersion, canRelease: item.canJustify === true, ...(item.requiresBreakDecision ? { requiresBreakDecision: true } : {}), ...(item.calculatedBreakMinutes ? { calculatedBreakMinutes: item.calculatedBreakMinutes } : {}) } } : {}) }));
 }

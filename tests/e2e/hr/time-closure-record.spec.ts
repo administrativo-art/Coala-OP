@@ -63,6 +63,9 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.getByRole('button', { name: 'Entrar no sistema' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
 
+  await page.route('**/api/collaborator/absence-requests/options?**', (route) => route.fulfill({ json: { capabilities: { canCreate: true, catalogDatabase: 'coala-rh' }, absenceTypes: [
+      { id: 'system-abono', name: 'Abono', units: ['day'] }, { id: 'system-abono-parcial', name: 'Abono parcial', units: ['hour'] },
+      { id: 'other', name: 'Outro tipo', units: ['day'] }] } }));
   await page.route('**/api/dp/time-recording/**', (route) => {
     const url = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -178,19 +181,18 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
   expect(alertCalls.length).toBe(before);
 
-  // Falta automática: abonar exige motivo, envia a revisão lida e a linha passa a "Falta abonada".
   await page.getByRole('button', { name: new RegExp(`^Ver falta 06/${openMonth.slice(5, 7)}`) }).click();
-  const absenceDialog = page.getByRole('dialog');
-  await absenceDialog.getByRole('button', { name: 'Não descontar (abonar)' }).click();
-  await expect(absenceDialog.getByRole('button', { name: 'Abonar este dia' })).toBeDisabled();
-  await absenceDialog.getByRole('textbox', { name: 'Motivo do abono' }).fill('Falha do equipamento comprovada.');
-  await absenceDialog.getByRole('button', { name: 'Abonar este dia' }).click();
-  await expect(absenceDialog.getByText(/Falta abonada em .* não desconta/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('falta-abonada.png') });
-  await absenceDialog.getByRole('button', { name: 'Fechar' }).click();
-  await expect(page.getByRole('row').filter({ hasText: 'Falta abonada' })).toHaveCount(1);
-  expect(marked).toHaveLength(1);
-  expect(marked[0]).toMatchObject({ action: 'markAbono', employeeUid: 'closure-bia-e2e', date: date(6), checked: true, expectedRevision: 0, reason: 'Falha do equipamento comprovada.' });
+  await page.getByRole('button', { name: 'Aplicar abono' }).click();
+  const form = page.getByRole('dialog').last();
+  await form.getByRole('combobox').first().click();
+  await expect(page.getByRole('option', { name: 'Abono', exact: true })).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Outro tipo' })).toHaveCount(0);
+  await page.getByRole('option', { name: 'Abono parcial' }).click();
+  await expect(form.getByLabel('Hora de início')).toBeVisible();
+  await expect(form.getByLabel('Data de início')).toHaveValue(date(6));
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
+  expect(marked).toHaveLength(0);
 
   // Hora extra do dia: a escolha é enviada com o tempo e a revisão lidos, sem reler os alertas da equipe.
   // A lista saiu da etapa 1 (a etapa 2 trata a extra); o modal do dia continua definindo o destino.
@@ -361,7 +363,6 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   // Fechar: a conferência de alertas termina num botão, sem digitar nada.
   await page.getByRole('button', { name: /Resumo e fechamento/ }).click();
   await page.getByRole('button', { name: /^Fechar o mês · Organização sem nome/ }).click();
-  await page.getByRole('button', { name: /^Fechar .* · Organização sem nome/ }).click();
   await expect(page.getByText('Fechada · versão 1').first()).toBeVisible();
   expect(sent[0]).toMatchObject({ method: 'POST', body: { action: 'closeOrganization', competence: month, organizationKey: 'org:norte-e2e', expectedVersion: 0 } });
   // A visão da organização (com a reabertura) fica na entrada do mês, fora do registro da pessoa.

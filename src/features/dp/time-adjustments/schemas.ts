@@ -86,7 +86,7 @@ export const organizationCloseSchema = z.object({ action: z.literal('closeOrgani
 export type OrganizationCloseSubmitInput = z.infer<typeof organizationCloseSchema>;
 export const closureCloseSchema = z.object({ competence, expectedVersion: z.number().int().min(0) }).strict();
 export const closureAlertReviewSchema = z.object({ action: z.literal('justifyAlert'), competence, expectedVersion: z.number().int().min(0),
-  employeeUid: id, fingerprint: z.string().regex(/^[a-f0-9]{64}$/), reason }).strict();
+  employeeUid: id, fingerprint: z.string().regex(/^[a-f0-9]{64}$/), reason, breakMinutes: z.number().int().min(0).max(120).optional() }).strict();
 const workDay = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 'Data inválida.');
 const overtimeTarget = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const overtimeAct = { employeeUid: overtimeTarget, date: workDay, operationId: z.string().uuid(), expectedRevision: z.number().int().min(0) };
@@ -108,6 +108,7 @@ const markAct = { employeeUid: overtimeTarget, operationId: z.string().uuid(), e
 export const closureMarkSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('markMonth'), competence, ...markAct }).strict(),
   z.object({ action: z.literal('markWarning'), date: workDay, incidents: z.array(z.string().regex(/^[a-z_]{1,60}$/)).min(1).max(20), ...markAct }).strict(),
+  z.object({ action: z.literal('confirmAbsence'), date: workDay, ...markAct, checked: z.literal(true) }).strict(),
   z.object({ action: z.literal('markAbono'), date: workDay, reason: z.string().trim().min(10, 'O motivo precisa ter ao menos 10 caracteres.').max(1000).optional(), ...markAct }).strict(),
 ]).superRefine((value, context) => {
   if (value.action === 'markAbono' && value.checked && !value.reason) context.addIssue({ code: z.ZodIssueCode.custom, path: ['reason'], message: 'Informe o motivo do abono.' });
