@@ -157,3 +157,11 @@ test('situação do dia é só OK ou A tratar: o resolvido vira OK', () => {
   assert.equal(closureDayStatus({ kind: 'clear' } as never, null, { alertsOutdated: true }), 'ok');
   assert.deepEqual(['future', 'today', 'day_off', 'unscheduled'].map((kind) => state(kind)), [null, null, null, null]);
 });
+
+test('intervalo calculado fica OK no mês aberto e no fechado sem resolver outro incidente', () => {
+  const value = day('2026-11-20', { incidents: ['short_break'], suppressedBreakMinutes: 42 });
+  assert.equal(row(value).kind, 'clear');
+  assert.equal(row({ ...value, suppressedBreakMinutes: undefined }, { closedInterval: 42 }).kind, 'clear');
+  assert.equal(row(value, { closedInterval: null }).kind, 'alert');
+  assert.equal(row({ ...value, incidents: ['short_break', 'odd'] }).kind, 'alert');
+});
