@@ -636,3 +636,7 @@ A liberação do alerta de intervalo grava a decisão de pagar (minutos) ou não
 A inclusão de uma batida por ajuste tem identificador próprio. Outro ajuste pode desconsiderá-la ou substituí-la. A aprovação revoga o tratamento original e conserva os dois pedidos no histórico. Espelho, banco e exportação usam apenas a inclusão que segue vigente. O Coala Go solicita confirmação quando a finalidade escolhida difere da sugestão confiável.
 
 Na conferência de intervalo, um pagamento já calculado ou uma pausa cumprida não exigem nova decisão. A lista do dia conserva os outros alertas. Para versões fechadas antigas, a entrega ao contador consulta a apuração congelada, inclusive duração trabalhada e pausa registrada. Dados insuficientes ou uma revisão explícita mantêm a pendência. Uma decisão manual vigente continua prevalecendo.
+
+No feriado escalado com batidas completas, a faixa específica de feriado da política vigente trata as horas trabalhadas, inclusive quando a duração coincide com a jornada. Destino, percentual e aprovação vêm dessa faixa. A leitura de apurações anteriores resolve o feriado pela versão de política referenciada no próprio dia. Uma faixa ausente, batidas inconsistentes ou ausências conflitantes seguem para conferência. As pendências diárias exibem suas datas.
+
+No espelho e na lista do contador, as rubricas exibem as horas apuradas e as equivalentes. Para hora extra e intervalo, a primeira quantidade serve para folhas que calculam o adicional; a segunda já inclui esse percentual.

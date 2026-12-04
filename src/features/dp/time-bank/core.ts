@@ -17,7 +17,7 @@
  *   tolerância TOTAL do intervalo paga todo o suprimido. Sem pausa, pausas fracionadas, turno de 6h estendido, intervalo
  *   reduzido, turno manual ou noturno: nada é lançado e o dia vai para o DP.
  * Descanso de 11h entre jornadas (art. 66; OJ 355 SDI-1): só com data de início configurada. Ver `rest.ts`.
- * Feriado com escala de trabalho, batida ímpar e faixa ausente vão para revisão do DP, sem lançamento. Turnos que
+ * Feriado escalado com faixa própria segue essa faixa. Batidas ambíguas e ausência de faixa exigem revisão. Turnos que
  * atravessam a meia-noite são pareados pelo instante fiscal e preservam os minutos noturnos para a folha.
  */
 import type { DPAbsenceType, DPOvertimeCategory, DPOvertimePolicy, DPPolicyTolerances } from '@/types';
@@ -274,8 +274,23 @@ function applyIntrajornada(day: BankDay, input: BankDayInput, markings: string[]
     categoryId: policy.intrajornada.code, ratePercent: policy.intrajornada.ratePercent }];
 }
 
+export function applyScheduledHoliday(day: BankDay, policy: BankPolicy | null): BankDay {
+  if (!day.holiday || day.kind !== 'workday' || !day.issues.includes('HOLIDAY_SCHEDULED') ||
+      !day.workedMinutes || day.absences.length || !policy || day.policy?.id !== policy.id || day.policy.version !== policy.version ||
+      day.issues.some((issue) => !['HOLIDAY_SCHEDULED', 'NIGHT_SHIFT', 'TIME_BANK_DISABLED', 'BREAK_REVIEW'].includes(issue)) ||
+      day.lines.some((line) => line.nature !== 'payroll_indemnity')) return day;
+  const category = categoryFor(policy.categories.filter((item) => item.trigger === 'holiday'),
+    { kind: day.kind, holiday: true, sunday: day.sunday, weekday: weekday(day.date) });
+  if (!category) return day;
+  const minutes = day.workedMinutes + (day.nightBonusMinutes ?? 0);
+  return finish({ ...day, consideredMinutes: minutes, deltaMinutes: minutes,
+    ...(day.nightSplit ? { nightSplit: { normal: 0, overtime: day.nightSplit.normal + day.nightSplit.overtime } } : {}),
+    issues: day.issues.filter((issue) => issue !== 'HOLIDAY_SCHEDULED'),
+    lines: [...day.lines, ...overtimeLines(minutes, category, 'holiday_work', undefined)] });
+}
+
 export function computeBankDay(input: BankDayInput): BankDay {
-  const day = computeWorkedTimeDay(input);
+  const day = applyScheduledHoliday(computeWorkedTimeDay(input), input.policy);
   applyIntrajornada(day, input, [...input.markings].sort((left, right) => instantMs(left) - instantMs(right)));
   return day;
 }

@@ -17,7 +17,7 @@ test('hora extra vai com o adicional incluído, uma linha por percentual, com a 
     ['overtime', '1003', 60, 50, 90, 'included'], ['overtime', '1003', 60, 100, 120, 'included'],
   ]);
   assert.deepEqual(rubrics[0].dates, ['2026-12-01', '2026-12-02']);
-  assert.equal(rubrics[0].explanation, '1h00 apurada(s) × 1,5 (hora normal + adicional de 50%) = 1h30. O adicional já está incluído na quantidade; lançar em rubrica que não aplique o percentual de novo.');
+  assert.equal(rubrics[0].explanation, '1h00 apurada(s) × 1,5 (hora normal + adicional de 50%) = 1h30. Se a rubrica aplicar o percentual, use 1h00 apurada(s). O adicional já está incluído nas 1h30 equivalentes, para rubrica sem novo acréscimo.');
 });
 
 test('a fração de minuto sobe uma vez por linha e a explicação avisa', () => {
