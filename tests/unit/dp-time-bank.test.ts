@@ -57,6 +57,12 @@ describe('Banco de horas: apuração do dia', () => {
     assert.deepEqual([excused.lines, excused.abonoMinutes], [[], 440]);
     const unexcused = computeBankDay(day({ absences: [{ ...absence, effect: 'unexcused_absence' }] }));
     assert.deepEqual([unexcused.lines, unexcused.unjustifiedAbsence, unexcused.absences], [[{ nature: 'payroll_discount', minutes: 440, reason: 'absence_unexcused' }], true, [{ id: 'a', effect: 'unexcused_absence' }]]);
+    const withAllowance = computeBankDay(day({ absences: [
+      { ...absence, automatic: true, effect: 'unexcused_absence' },
+      { ...absence, id: 'allowance', typeId: 'system-abono-parcial', unit: 'hour', minutes: 120, effect: 'excused_absence' },
+    ] }));
+    assert.deepEqual([withAllowance.abonoMinutes, withAllowance.unjustifiedAbsence, withAllowance.lines],
+      [120, false, [{ nature: 'payroll_discount', minutes: 320, reason: 'absence_unexcused' }]]);
     const bankDebit = computeBankDay(day({ absences: [{ ...absence, effect: 'time_bank_debit' }] }));
     assert.deepEqual([bankDebit.lines, bankDebit.unjustifiedAbsence], [[{ nature: 'bank_debit', minutes: 440, reason: 'absence_debit' }], false]);
     // Injustificada em horas: desconto na folha das horas, e o banco só vê o resto.

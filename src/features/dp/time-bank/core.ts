@@ -63,7 +63,7 @@ export type BankShift = {
 
 /** Mesmo limite do Registro de ponto (`day-model.ts`): início + carga da jornada + 1h de intervalo. */
 export const COVERAGE_BREAK_MINUTES = 60;
-export type BankAbsence = { id: string; typeName: string; effect: DPAbsenceType['workdayEffect']; unit: 'day' | 'hour'; startDate: string; endDate: string; minutes: number | null };
+export type BankAbsence = { typeId?: string; automatic?: boolean; id: string; typeName: string; effect: DPAbsenceType['workdayEffect']; unit: 'day' | 'hour'; startDate: string; endDate: string; minutes: number | null };
 export type BankPolicy = Pick<DPOvertimePolicy, 'id' | 'version' | 'categories' | 'timeBank' | 'dailyOvertimeLimitMinutes' | 'weeklyOvertimeLimitMinutes' | 'tolerances' | 'intrajornada'>;
 export type BankDayInput = { date: string; shift: BankShift | null; markings: string[]; absences: BankAbsence[]; holiday: boolean; policy: BankPolicy | null;
   /** O dia já está na vigência da hora noturna reduzida. */ reducedNight?: boolean };
@@ -99,6 +99,7 @@ export type BankDay = {
   nightSplit?: NightSplit;
   /** Intervalo previsto e pausas registradas: só informa o DP na hora de decidir. Opcional, sem mudar o cálculo:
    *  há apurações v8 sem ele. */
+  breakConfirmed?: boolean;
   breakInfo?: { plannedMinutes: number | null; pauses: number[] };
   /** Descanso de 11h que não deu para calcular sozinho. Aviso para o DP: não bloqueia o fechamento nem a entrega. */
   restReview?: RestReview;
@@ -335,7 +336,14 @@ function computeWorkedTimeDay(input: BankDayInput): BankDay {
     const absence = dayAbsences[0];
     day.consideredMinutes = 0;
     if (absence.effect === 'excused_absence' || absence.effect === 'worked_credit') { day.abonoMinutes = reference; day.deltaMinutes = 0; }
-    else if (absence.effect === 'unexcused_absence') { day.deltaMinutes = 0; day.unjustifiedAbsence = true; day.lines = [{ nature: 'payroll_discount', minutes: reference, reason: 'absence_unexcused' }]; }
+    else if (absence.effect === 'unexcused_absence') {
+      const partial = absence.automatic ? hourAbsences.filter((item) => item.typeId === 'system-abono-parcial' && item.effect === 'excused_absence') : [];
+      day.abonoMinutes = Math.min(reference, partial.reduce((total, item) => total + (item.minutes ?? 0), 0));
+      const remaining = reference - day.abonoMinutes;
+      day.deltaMinutes = 0;
+      day.unjustifiedAbsence = remaining === reference;
+      day.lines = remaining ? [{ nature: 'payroll_discount', minutes: remaining, reason: 'absence_unexcused' }] : [];
+    }
     else { day.deltaMinutes = -reference; day.lines = [{ nature: 'bank_debit', minutes: reference, reason: 'absence_debit' }]; }
     return finish(day);
   }

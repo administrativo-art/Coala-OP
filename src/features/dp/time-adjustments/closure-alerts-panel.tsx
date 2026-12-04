@@ -1,5 +1,7 @@
 "use client";
 
+import { BreakReleaseChoice } from "./break-release-choice";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,7 @@ export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, 
   useEffect(() => { panel.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, []);
   const [refresh, setRefresh] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [minutes, setMinutes] = useState<Record<string, number | undefined>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const getIdToken = useCallback(() => firebaseUser?.getIdToken() ?? Promise.resolve(null), [firebaseUser]);
   useEffect(() => {
@@ -43,7 +46,7 @@ export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, 
     try {
       const decision = await authenticatedApiRequest<NonNullable<ReviewableAlert["decision"]>>("/api/dp/time-recording/closures", {
         method: "POST", getIdToken, json: { action: "justifyAlert", competence, expectedVersion,
-          employeeUid: item.employeeUid, fingerprint: item.fingerprint, reason: reasons[item.fingerprint].trim() },
+          employeeUid: item.employeeUid, fingerprint: item.fingerprint, reason: reasons[item.fingerprint].trim(), ...(item.requiresBreakDecision ? { breakMinutes: minutes[item.fingerprint] } : {}) },
       });
       onReleased?.();
       setResult((current) => current && { ...current, alerts: current.alerts.map((old) => old.fingerprint === item.fingerprint ? { ...old, decision } : old) });
@@ -66,7 +69,8 @@ export function ClosureAlertsPanel({ firebaseUser, competence, expectedVersion, 
         : item.canJustify ? <><label className="block text-sm">Justificativa do RH
           <textarea className="block w-full rounded border p-2" maxLength={1000} rows={2} value={reasons[item.fingerprint] ?? ""}
             onChange={(event) => setReasons({ ...reasons, [item.fingerprint]: event.target.value })} /></label>
-          <Button variant="ds-secondary" disabled={busy || saving || (reasons[item.fingerprint]?.trim().length ?? 0) < 10} onClick={() => void justify(item)}>Liberar este dia</Button></>
+          {item.requiresBreakDecision ? <BreakReleaseChoice value={minutes[item.fingerprint]} onChange={(value) => setMinutes({ ...minutes, [item.fingerprint]: value })} /> : null}
+          <Button variant="ds-secondary" disabled={busy || saving || (item.requiresBreakDecision && (minutes[item.fingerprint] === undefined || minutes[item.fingerprint]! < 0 || minutes[item.fingerprint]! > 120)) || (reasons[item.fingerprint]?.trim().length ?? 0) < 10} onClick={() => void justify(item)}>Liberar este dia</Button></>
           : <p>Aguardando justificativa de um revisor autorizado.</p>}
     </div>)}
     {outside ? <p>Há {outside} dia(s) aguardando revisão em outras unidades.</p> : null}

@@ -47,12 +47,12 @@ function Line({ label, value, total, className }: { label: string; value: string
   </div>;
 }
 
-export function BankMonthSummary({ review, notes }: { review: MonthReview; notes: React.ReactNode }) {
+export function BankMonthSummary({ review, notes, closed = false }: { closed?: boolean; review: MonthReview; notes: React.ReactNode }) {
   const { totals, destination } = monthLedger(review);
   const split = bankSplit(review);
   return <section aria-label="Resumo do mês" className="overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface">
     <header className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-divider px-4 py-3">
-      <h4 className="text-sm font-black text-ds-ink">Resumo do mês</h4><span className="text-xs text-ds-ink-faint">prévia das batidas oficiais</span>
+      <h4 className="text-sm font-black text-ds-ink">Resumo do mês</h4><span className="text-xs text-ds-ink-faint">{closed ? "apuração do mês fechado" : "prévia das batidas oficiais"}</span>
     </header>
     {review.partialAccess ? <p role="alert" className="border-b border-ds-divider px-4 py-2 text-sm font-semibold text-ds-caution">{PARTIAL}</p> : null}
     <div className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -83,7 +83,7 @@ export function BankOvertimeDays({ review, overtime, definedIn, employeeUid, fir
   const delta = new Map(review.days.map((day) => [day.date, day.deltaMinutes]));
   const lines = review.lines.filter((item) => isOvertimeLine(item.line, delta.get(item.date)));
   // Escolha que perdeu o efeito não gera lançamento, mas continua ajustável.
-  const silent = view.days.filter((day) => !lines.some((item) => item.date === day.date));
+  const silent = (view?.days ?? []).filter((day) => !lines.some((item) => item.date === day.date));
   const items = [...lines.map((item) => ({ date: item.date, line: item.line as MonthReview["lines"][number]["line"] | null })),
     ...silent.map((day) => ({ date: day.date, line: null }))].sort((left, right) => left.date.localeCompare(right.date));
   const total = lines.reduce((sum, item) => sum + overtimeMinutes(item.line, delta.get(item.date)), 0);
@@ -95,8 +95,8 @@ export function BankOvertimeDays({ review, overtime, definedIn, employeeUid, fir
       <tbody>{items.map((item, index) => {
         const first = items.findIndex((other) => other.date === item.date) === index;
         const last = items.map((other) => other.date).lastIndexOf(item.date) === index;
-        const adjustable = first && view.days.some((day) => day.date === item.date);
-        const name = item.line ? categoryName(review.policies, item.line.categoryId) : null;
+        const adjustable = first && !view?.closed && view?.days.some((day) => day.date === item.date);
+        const name = item.line ? categoryName(review.policies, item.line.categoryId) ?? item.line.categoryId : null;
         return <Fragment key={`${item.date}-${index}`}>
           <tr className="border-b border-ds-divider">
             <td className="whitespace-nowrap px-3 py-2 font-ds-mono font-bold">{dayMonth(item.date)}</td>

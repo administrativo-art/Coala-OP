@@ -2,6 +2,7 @@
  * Espelho de ponto do fechamento (Etapa 6, parte 2). O instantâneo é montado uma vez por pessoa e versão do
  * fechamento e gravado; o PDF é sempre derivado dele, nunca do cadastro atual. Puro e testável.
  */
+import { inclusionTargetId } from '@/features/dp/time-adjustments/inclusion-target';
 import { manualPlannedDayMinutes, type ManualPlannedShift } from '@/features/dp/schedules/split-journey';
 
 import { competenceRange, sha256, type ClosureAbsence, type ClosureAdjustment, type ClosurePerson, type ClosureShiftSwap } from './closure-core';
@@ -57,6 +58,7 @@ export function buildMirrorSnapshot(input: MirrorInputs): MirrorSnapshot {
   const shiftSwaps = input.declaration?.shiftSwaps ?? [];
   const approved = adjustments.filter((item) => item.status === 'approved');
   const operations = (item: ClosureAdjustment) => item.operations?.length ? item.operations : [{ kind: item.kind, original: item.original, inclusion: item.inclusion }];
+  const revokedInclusions = new Set(approved.flatMap((item) => operations(item).flatMap((op) => op.original?.inclusionId ? [op.original.inclusionId] : [])));
   const discarded = new Set(approved.flatMap((item) => operations(item).filter((operation) => operation.original && operation.kind !== 'include')
     .map((operation) => `${operation.original!.nsr}|${operation.original!.markedAt}`)));
   const days: MirrorDay[] = [];
@@ -72,7 +74,10 @@ export function buildMirrorSnapshot(input: MirrorInputs): MirrorSnapshot {
         : shift ? [shift.startTime && shift.endTime ? `${shift.startTime}–${shift.endTime}` : null, shift.shiftName].filter(Boolean).join(' · ') || 'Turno' : null);
     const originals: MirrorPunch[] = input.markings.filter((item) => item.workDate === date)
       .map((item) => ({ time: clock(item.markedAt), at: item.markedAt, nsr: item.nsr, mark: discarded.has(`${item.nsr}|${item.markedAt}`) ? 'discarded' as const : 'original' as const }));
-    const included: MirrorPunch[] = approved.filter((item) => item.workDate === date).flatMap((item) => operations(item))
+    const included: MirrorPunch[] = approved.filter((item) => item.workDate === date).flatMap((item) => {
+        const entries = operations(item);
+        return entries.filter((_, index) => !revokedInclusions.has(inclusionTargetId(item.id, entries.length, index)));
+      })
       .filter((operation) => operation.inclusion).map((operation) => ({ time: clock(operation.inclusion!.markedAt), at: operation.inclusion!.markedAt, nsr: null, mark: 'included' as const }));
     const punches = [...originals, ...included].sort((left, right) => fiscalMs(left.at) - fiscalMs(right.at) || (left.nsr ?? 0) - (right.nsr ?? 0));
     const dayAbsences = absences.filter((item) => item.status === 'approved' && item.startDate <= date && item.endDate >= date)
