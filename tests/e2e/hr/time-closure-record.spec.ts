@@ -63,6 +63,9 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.getByRole('button', { name: 'Entrar no sistema' }).click();
   await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
 
+  await page.route('**/api/collaborator/absence-requests/options?**', (route) => route.fulfill({ json: { capabilities: { canCreate: true, catalogDatabase: 'coala-rh' }, absenceTypes: [
+      { id: 'system-abono', name: 'Abono', units: ['day'] }, { id: 'system-abono-parcial', name: 'Abono parcial', units: ['hour'] },
+      { id: 'other', name: 'Outro tipo', units: ['day'] }] } }));
   await page.route('**/api/dp/time-recording/**', (route) => {
     const url = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -115,9 +118,6 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
     if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: null, closures: {}, previewCompetences: [] });
     if (url.pathname.endsWith('/day-corrections')) return json({ items: [] });
     // O botão de ponto do topo consulta as opções em qualquer página.
-    if (url.pathname.endsWith('/absence-requests/options')) return json({ capabilities: { canCreate: true, catalogDatabase: 'coala-rh' }, absenceTypes: [
-      { id: 'system-abono', name: 'Abono', units: ['day'] }, { id: 'system-abono-parcial', name: 'Abono parcial', units: ['hour'] },
-      { id: 'other', name: 'Outro tipo', units: ['day'] }] });
     if (url.pathname.endsWith('/options')) return json({ workDate: date(1), eligible: false, markingEnabled: false, executionUnits: [],
       officialClock: { available: true, instant: `${date(1)}T12:00:00.000Z`, timeZone: 'America/Belem' } });
     return route.fallback();
