@@ -78,7 +78,7 @@ function explain(item: RubricItem, minutes: number, ratePercent: number | null, 
     const origin = item === 'break_indemnity' ? `Tempo de intervalo não concedido. ${details.map((text) => `${text} `).join('')}`
       : item === 'rest_indemnity' ? `Descanso entre jornadas menor que 11 horas. ${details.map((text) => `${text} `).join('')}` : '';
     return `${origin}${clock(minutes)} apurada(s) × ${decimal((100 + ratePercent) / 100)} (hora normal + adicional de ${decimal(ratePercent)}%) = ${clock(launch)}. `
-      + `O adicional já está incluído na quantidade; lançar em rubrica que não aplique o percentual de novo.${rounded}`;
+      + `Se a rubrica aplicar o percentual, use ${clock(minutes)} apurada(s). O adicional já está incluído nas ${clock(launch)} equivalentes, para rubrica sem novo acréscimo.${rounded}`;
   }
   const texts: Partial<Record<RubricItem, string>> = {
     expired_credit: 'Horas do banco vencidas sem faixa de origem identificada (ex.: ajuste manual), na quantidade creditada. O sistema não calculou o adicional destas horas; conferir a origem antes de aplicar percentual.',

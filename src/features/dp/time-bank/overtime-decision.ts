@@ -73,7 +73,7 @@ function splitOvertime(day: BankDay, policy: BankPolicy | null) {
   // Com o banco desligado, a linha vira conferência mas continua multiplicada: o fator é desfeito sempre que existir.
   const total = day.lines.filter(isDecidable).reduce((sum, line) => sum + (line.factor ? Math.round(line.minutes / line.factor) : line.minutes), 0);
   const limit = policy?.dailyOvertimeLimitMinutes;
-  const uncapped = day.kind === 'workday' && day.lines.some((line) => line.reason === 'pending_approval');
+  const uncapped = day.kind === 'workday' && !day.holiday && day.lines.some((line) => line.reason === 'pending_approval');
   const decidable = uncapped && limit ? Math.min(total, limit) : total;
   return { decidable, overLimit: total - decidable };
 }
@@ -82,18 +82,23 @@ function splitOvertime(day: BankDay, policy: BankPolicy | null) {
 export const decidableOvertimeMinutes = (day: BankDay, policy: BankPolicy | null) => splitOvertime(day, policy).decidable;
 
 function dayReason(day: BankDay): BankLineReason {
+  if (day.holiday) return 'holiday_work';
   if (day.kind === 'workday') return 'worked_more';
-  return day.holiday ? 'holiday_work' : day.sunday ? 'sunday_work' : day.kind === 'rest_day' ? 'rest_day_work' : 'unplanned_work';
+  return day.sunday ? 'sunday_work' : day.kind === 'rest_day' ? 'rest_day_work' : 'unplanned_work';
+}
+
+function dayCategories(day: BankDay, policy: BankPolicy) {
+  return day.holiday && day.kind === 'workday' ? policy.categories.filter((category) => category.trigger === 'holiday') : policy.categories;
 }
 
 /** A faixa que a política aplicaria sozinha: a mesma resolução do cálculo do dia. */
 function suggestedCategory(day: BankDay, policy: BankPolicy) {
-  return categoryFor(policy.categories, { kind: day.kind, holiday: day.kind === 'workday' ? false : day.holiday, sunday: day.sunday, weekday: weekdayOf(day.date) });
+  return categoryFor(dayCategories(day, policy), { kind: day.kind, holiday: day.holiday, sunday: day.sunday, weekday: weekdayOf(day.date) });
 }
 
 function compatibleCategories(day: BankDay, policy: BankPolicy): DPOvertimeCategory[] {
   const suggestion = suggestedCategory(day, policy);
-  const list = categoriesOfDay(policy.categories, { kind: day.kind, holiday: day.holiday, sunday: day.sunday, weekday: weekdayOf(day.date) });
+  const list = categoriesOfDay(dayCategories(day, policy), { kind: day.kind, holiday: day.holiday, sunday: day.sunday, weekday: weekdayOf(day.date) });
   return suggestion && !list.some((item) => item.id === suggestion.id) ? [suggestion, ...list] : list;
 }
 

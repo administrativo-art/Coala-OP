@@ -145,3 +145,26 @@ test('faixa própria que já paga em folha é mantida com o percentual dela; só
   assert.deepEqual(raw.lines.map((line) => [line.nature, line.categoryId, line.ratePercent]), [['payroll_overtime', 'terca100', 100]]);
   assert.ok(overtimeOptions(raw, rules).options.every((item) => item.destination === 'payroll'));
 });
+
+test('feriado escalado preserva faixa, motivo e horas ao aprovar a extra', () => {
+  const rules = { ...policy, dailyOvertimeLimitMinutes: 60,
+    categories: policy.categories.map((category) => ({ ...category, requiresApproval: true })) };
+  const raw = day(TUESDAY, { policy: rules, holiday: true });
+  const options = overtimeOptions(raw, rules);
+  assert.equal(options.suggestion?.categoryId, 'feriado');
+  assert.deepEqual(options.options.map((option) => option.categoryId), ['feriado']);
+  assert.equal(decidableOvertimeMinutes(raw, rules), 300);
+  const applied = applyOvertimeDecision(raw, rules, decide([{ destination: 'payroll', categoryId: 'feriado', minutes: 300 }], 300));
+  assert.deepEqual(applied.lines.map(({ reason, ratePercent, minutes }) => [reason, ratePercent, minutes]), [['holiday_work', 100, 300]]);
+});
+
+test('feriado escalado no domingo segue a faixa de feriado também no modal', () => {
+  const rules = { ...policy, categories: policy.categories.map((c) => c.trigger === 'holiday'
+    ? { ...c, destination: 'time_bank' as const, bankCreditFactor: 2 }
+    : { ...c, mandatoryPayroll: c.trigger === 'sunday' }) };
+  const raw = day(SUNDAY, { policy: rules, holiday: true });
+  assert.deepEqual(raw.lines.map((line) => line.categoryId), ['feriado']);
+  const choices = overtimeOptions(raw, rules);
+  assert.deepEqual(choices.options.map((o) => o.categoryId), ['feriado']);
+  assert.equal(choices.suggestion?.destination, 'time_bank');
+});

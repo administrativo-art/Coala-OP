@@ -1,3 +1,4 @@
+import { withFrozenHolidays } from '@/features/dp/time-bank/frozen-holidays.server';
 import 'server-only';
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -121,7 +122,7 @@ async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, work
   if (snapshot?.schemaVersion !== 1 || snapshot.workspaceId !== workspaceId || snapshot.employee.uid !== uid
     || snapshot.competence !== competence || snapshot.closureVersion !== version || snapshot.manifestHash !== manifestHash
     || snapshot.truncated || mirror.snapshotHash !== mirrorSnapshotHash(snapshot)) throw fail('O espelho falhou na conferência de integridade.');
-  const month = assertBank(monthDoc.data() as BankMonthDocument | undefined, uid, competence, version);
+  const month = await withFrozenHolidays(deps.mainDb, assertBank(monthDoc.data() as BankMonthDocument | undefined, uid, competence, version));
   const prior = new Date(competence + '-01T00:00:00Z'); prior.setUTCDate(0);
   const priorCompetence = prior.toISOString().slice(0, 7);
   const first = new Date(competence + '-01T00:00:00Z');
@@ -136,7 +137,7 @@ async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, work
     if (priorClosure?.status === 'closed') {
       const priorVersion = Number(priorClosure.version);
       const bank = await tx.get(closureBanks(closureVersions(priorStored.ref).doc(String(priorVersion))).doc(uid));
-      if (bank.exists) previous = assertBank(bank.data() as BankMonthDocument, uid, priorCompetence, priorVersion);
+      if (bank.exists) previous = await withFrozenHolidays(deps.mainDb, assertBank(bank.data() as BankMonthDocument, uid, priorCompetence, priorVersion));
     }
   }
   const movementMonths = crossesWeek ? [competence, priorCompetence] : [competence];

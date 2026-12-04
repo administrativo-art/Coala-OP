@@ -72,8 +72,11 @@ export function appendHours(kit: ClosingKit, hours: ClosingHours) {
   kit.section('Quantidades que entram no contracheque');
   if (!hours.rubrics) kit.paragraph('As quantidades por rubrica não puderam ser conferidas. Fale com o Departamento Pessoal.', { color: COLORS.red });
   else if (!hours.rubrics.length) kit.paragraph('Nenhum lançamento além do salário neste mês.', { color: COLORS.muted });
-  else kit.table([{ title: 'RUBRICA', x: x + 6, width: kit.contentWidth - 84 }, { title: 'LANÇAR', x: x + kit.contentWidth - 66, width: 60, align: 'right' }],
-    hours.rubrics.map((item) => [rubricName(item), { text: hm(item.launchMinutes), color: item.additional === 'discount' ? COLORS.red : COLORS.ink, font: 'bold' as const }]));
+  else {
+    kit.paragraph('Para rubricas de hora extra e intervalo, use as horas apuradas se a folha aplicar o adicional. As horas equivalentes já incluem esse percentual.', { size: 8 });
+    kit.table([{ title: 'RUBRICA', x: x + 6, width: kit.contentWidth - 220 }, { title: 'BASE EM HORAS', x: x + kit.contentWidth - 206, width: 88, align: 'right' }, { title: 'HORAS EQUIVALENTES', x: x + kit.contentWidth - 109, width: 103, align: 'right' }],
+    hours.rubrics.map((item) => [rubricName(item), hm(item.minutes), { text: hm(item.launchMinutes), color: item.additional === 'discount' ? COLORS.red : COLORS.ink, font: 'bold' as const }]));
+  }
 }
 
 /** Nome da rubrica como o contador a reconhece: com o percentual e o que ainda falta aplicar. */
@@ -81,7 +84,8 @@ export function rubricName(item: NonNullable<ClosingHours['rubrics']>[number]) {
   const rate = item.ratePercent ?? item.baseRatePercent;
   // Noturno sem a hora reduzida sai em minutos de relógio: quem lança precisa saber que falta converter.
   const clockOnly = item.item === 'night' && item.label === 'Tempo noturno' ? ' em minutos de relógio, converter a hora reduzida (52min30s)' : '';
-  const name = `${item.label}${rate === undefined ? '' : ` ${rate}%`}${clockOnly}`;
+  const base = item.item === 'bank_payroll' || item.item === 'expired_credit' ? ' (base creditada no banco)' : '';
+  const name = `${item.label}${base}${rate === undefined ? '' : ` ${rate}%`}${clockOnly}`;
   return item.additional === 'discount' ? `${name} (desconto)` : item.additional === 'check' ? `${name} (conferir antes de aplicar percentual)`
     : item.additional === 'not_included' ? `${name} (aplicar o adicional noturno de 20%)` : name;
 }
