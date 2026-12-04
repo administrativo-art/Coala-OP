@@ -65,7 +65,7 @@ export async function readInboxExpectedDebit(
   return debit && matchesInboxExpectedDebit(debit, request) ? debit : null;
 }
 
-export async function hasReciprocalInboxStatementEvidence(params: {
+export async function readReciprocalInboxStatementEvidence(params: {
   transaction: FirebaseFirestore.Transaction;
   request: BankPaymentRequest;
   expense: FirebaseFirestore.DocumentData;
@@ -82,33 +82,38 @@ export async function hasReciprocalInboxStatementEvidence(params: {
     || (target.linkedBankTransactionId ?? (!installment ? expense.linkedBankTransactionId : null)) !== statementId
     || (installment ? target.status !== "paid" : expense.status !== "paid"
       || expense.settlementSummary?.reconciliationStatus !== "MATCHED"
-      || expense.settlementSummary?.balanceAmountCents !== 0)) return false;
+      || expense.settlementSummary?.balanceAmountCents !== 0)) return null;
   const recordedRequestId = target.paymentRequestId ?? (!installment ? expense.paymentRequestId : null);
-  if (recordedRequestId && recordedRequestId !== request.id) return false;
+  if (recordedRequestId && recordedRequestId !== request.id) return null;
   if (!recordedRequestId) {
-    if (request.sourceType !== "financial_inbox" || !request.expenseId) return false;
+    if (request.sourceType !== "financial_inbox" || !request.expenseId) return null;
     if (!params.verifiedInboxSource) {
       const source = financialInboxExpensePaymentTarget(expense, request.installmentNumber ?? null);
-      if (!source || source.sourceId !== request.sourceId) return false;
+      if (!source || source.sourceId !== request.sourceId) return null;
       const primary = await transaction.get(financialDbAdmin.collection("financialInboxMessages").doc(source.sourceId));
       if (!primary.exists || !matchesFinancialInboxPaymentSource({
         expenseId: request.expenseId, workspaceId: expense.workspaceId, source, request,
         primary: primary.data()!, primaryId: primary.id,
-      })) return false;
+      })) return null;
     }
   }
   const debitSnapshot = await transaction.get(expectedDebitReference(request.id));
   const debit = debitSnapshot.data();
   if (debitSnapshot.exists) {
     if (!debit || !matchesInboxExpectedDebit(debit, request) || debit.status !== "matched"
-      || debit.statementTransactionId !== statementId || !debit.matchedAt) return false;
+      || debit.statementTransactionId !== statementId || !debit.matchedAt) return null;
   } else if (!(params.allowLegacyLedgerWithoutDebit && params.verifiedInboxSource
-    && request.sourceType === "financial_inbox" && !request.interRequestId)) return false;
+    && request.sourceType === "financial_inbox" && !request.interRequestId)) return null;
   const cashAmountCents = debit ? debit.amountCents : Math.round(request.amount * 100);
-  if (!Number.isSafeInteger(cashAmountCents) || cashAmountCents <= 0) return false;
+  if (!Number.isSafeInteger(cashAmountCents) || cashAmountCents <= 0) return null;
   const ledger = await transaction.get(financialDbAdmin.collection("transactions").doc(statementId));
-  return ledger.exists && (ledger.get("workspaceId") == null || ledger.get("workspaceId") === request.workspaceId)
-    && ledger.get("type") === "expense_payment" && ledger.get("paymentRequestId") === request.id
-    && ledger.get("expenseId") === request.expenseId && ledger.get("linkedExpenseId") === request.expenseId
-    && Math.round(Number(ledger.get("amount")) * 100) === cashAmountCents;
+  if (!ledger.exists || (ledger.get("workspaceId") != null && ledger.get("workspaceId") !== request.workspaceId)
+    || ledger.get("type") !== "expense_payment" || ledger.get("paymentRequestId") !== request.id
+    || ledger.get("expenseId") !== request.expenseId || ledger.get("linkedExpenseId") !== request.expenseId
+    || Math.round(Number(ledger.get("amount")) * 100) !== cashAmountCents) return null;
+  return debit ? "expected_debit" : "legacy_ledger";
+}
+
+export async function hasReciprocalInboxStatementEvidence(params: Parameters<typeof readReciprocalInboxStatementEvidence>[0]) {
+  return (await readReciprocalInboxStatementEvidence(params)) !== null;
 }

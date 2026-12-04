@@ -181,11 +181,15 @@ async function backfillPaymentProjection(params: { dryRun: boolean; batchSize: n
       const key = `${expenseId}:${installmentNumber ?? "single"}:${legacyReminder?.id ?? ""}`;
       let pending = payments.get(key);
       if (!pending) {
-        pending = readInboxReminderPayment({ transaction, workspaceId: message.workspaceId, expenseId, expense, installmentNumber, legacyReminder });
+        pending = readInboxReminderPayment({
+          transaction, workspaceId: message.workspaceId, expenseId, expense, installmentNumber,
+          legacyReminders: legacyReminder ? [legacyReminder] : undefined,
+        });
         payments.set(key, pending);
       }
       const payment = await pending;
       if (payment?.kind !== "matched" || (message.paymentRequestId && message.paymentRequestId !== payment.request.id)) return null;
+      if (payment.sourceMessageId !== message.id && message.linkedProvisionId) return null;
       const plan = payment.sourceMessageId === message.id ? planFinancialInboxPaymentProjection({
         message, request: payment.request, observedAt, reciprocalStatementMatch: payment.reciprocalStatementMatch,
         provenReminderHandoff: payment.provenReminderHandoff,

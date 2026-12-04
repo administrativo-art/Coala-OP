@@ -6,7 +6,7 @@ import { PDFDocument } from "pdf-lib";
 import { classifyFinancialEmail } from "../../src/features/financial/inbox/parser";
 import { spawn } from "node:child_process";
 import { initializeApp } from "firebase-admin/app";
-import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-safety.mjs";
 import { boletoFixture } from "../helpers/boleto-fixture";
@@ -446,6 +446,230 @@ test("API E2E: anexa PDF, prepara uma ordem, preserva competência e bloqueia du
   assert.deepEqual((await second.get()).data(), accounting);
   assert.equal((await financial.collection("financialObligations").get()).size, obligationsBefore);
 
+  const provision = financial.collection("expenses").doc("inbox-provision-confirmed-origin");
+  const provisionExpense = financial.collection("expenses").doc("inbox-provision-actual-expense");
+  const provisionPrimary = inbox.doc("inbox-provision-primary-message");
+  const provisionReminder = inbox.doc("inbox-provision-confirmed-reminder");
+  const provisionCandidate = inbox.doc("inbox-provision-unconfirmed-message");
+  const provisionRequest = financial.collection("bankPaymentRequests").doc("inbox-provision-paid-order");
+  const provisionDebit = financial.collection("expectedBankDebits").doc(`request_${provisionRequest.id}`);
+  const provisionLedger = financial.collection("transactions").doc("inbox-provision-matched-statement");
+  const provisionObligation = financial.collection("financialObligations").doc("inbox-provision-obligation");
+  const provisionAmount = 427.86;
+  const provisionLine = boletoFixture(dueDate, 42786);
+  const provisionReference = { linkedProvisionId: provision.id, obligationId: provisionObligation.id };
+  const provenance = { provisionType: "actual", reconciledProvisionId: provision.id, provisionReconciliationStatus: "reconciled" };
+  const provisionAt = new Date().toISOString();
+  const parsedProvision = classifyFinancialEmail({ subject: "Boleto de teste",
+    text: `Linha digitável: ${provisionLine}` });
+  const receivedProvision = {
+    ...parsedProvision, workspaceId: "coala", provider: "resend", subject: "Boleto de teste", attachments: [],
+    receivedAt: provisionAt, createdAt: provisionAt, updatedAt: provisionAt, ...provisionReference,
+  };
+  await Promise.all([
+    provision.set({ workspaceId: "coala", provisionType: "forecast", status: "reconciled",
+      provisionReconciliationStatus: "reconciled", replacedByExpenseId: provisionExpense.id }),
+    provisionExpense.set({ workspaceId: "coala", status: "paid", financialInboxMessageId: provisionPrimary.id,
+      paymentMethod: "single", totalValue: provisionAmount, obligationId: provisionObligation.id, ...provenance,
+      installments: [{ number: 1, status: "paid", value: provisionAmount }],
+      paymentRequestId: provisionRequest.id, linkedBankTransactionId: provisionLedger.id,
+      settlementSummary: { reconciliationStatus: "MATCHED", balanceAmountCents: 0 } }),
+    provisionPrimary.set({ ...receivedProvision, status: "archived", linkedExpenseId: provisionExpense.id, paymentRequestId: provisionRequest.id }),
+    provisionReminder.set({ ...receivedProvision, status: "identified", linkedExpenseId: null,
+      resolution: { status: "identified", kind: "reminder", targetType: "expense", targetId: provisionExpense.id,
+        installmentNumber: 1, financialState: "open", mode: "manual", reasons: [] } }),
+    provisionCandidate.set({ ...receivedProvision, status: "pending_review" }),
+    provisionRequest.set({ workspaceId: "coala", sourceType: "financial_inbox", sourceId: provisionPrimary.id,
+      expenseId: provisionExpense.id, installmentNumber: null, paymentRail: "barcode", amount: provisionAmount,
+      barcodeSnapshot: { type: "barcode", code: provisionLine, dueDate }, interRequestId: "inter-provision-fixture",
+      status: "paid", statementReconciliationStatus: "matched", statementTransactionId: provisionLedger.id }),
+    provisionDebit.set({ workspaceId: "coala", sourceType: "financial_inbox", financialInboxMessageId: provisionPrimary.id,
+      paymentRequestId: provisionRequest.id, expenseId: provisionExpense.id, status: "matched", bankTransactionCode: "inter-provision-fixture",
+      amountCents: 42786, principalAmountCents: 42786, statementTransactionId: provisionLedger.id, matchedAt: Timestamp.now() }),
+    provisionLedger.set({ workspaceId: "coala", type: "expense_payment", amount: provisionAmount,
+      expenseId: provisionExpense.id, linkedExpenseId: provisionExpense.id, paymentRequestId: provisionRequest.id }),
+    provisionObligation.set({ workspaceId: "coala", status: "PAID", forecastExpenseId: provision.id, actualExpenseId: provisionExpense.id }),
+  ]);
+  const readProvisionEvidence = async () => (await Promise.all([
+    provision.get(), provisionExpense.get(), provisionPrimary.get(), provisionRequest.get(),
+    provisionDebit.get(), provisionLedger.get(), provisionObligation.get(),
+  ])).map((snapshot) => snapshot.data());
+  const linkProvisionReminder = (messageId = provisionReminder.id, expenseId = provisionExpense.id, installmentNumber: number | null = 1) =>
+    fetch(`${origin}/api/financial/inbox/${messageId}/link`, {
+      method: "POST", headers: inboxOperatorHeaders, body: JSON.stringify({ expenseId, installmentNumber, resolutionOnly: true }),
+    });
+  const expectProvisionRefusal = async (messageId: string, expenseId: string, installmentNumber: number) => {
+    const before = await readProvisionEvidence();
+    const messageBefore = (await inbox.doc(messageId).get()).data();
+    assert.equal((await linkProvisionReminder(messageId, expenseId, installmentNumber)).status, 409);
+    assert.deepEqual((await inbox.doc(messageId).get()).data(), messageBefore);
+    assert.deepEqual(await readProvisionEvidence(), before);
+  };
+  await expectProvisionRefusal(provisionReminder.id, second.id, 1);
+  await expectProvisionRefusal(provisionReminder.id, provisionExpense.id, 2);
+  for (const { ref, field, wrong, original } of [
+    { ref: provisionReminder, field: "linkedProvisionId", wrong: "other-provision", original: provision.id },
+    { ref: provisionExpense, field: "reconciledProvisionId", wrong: "other-provision", original: provision.id },
+    { ref: provisionExpense, field: "provisionReconciliationStatus", wrong: "open", original: "reconciled" },
+    { ref: provisionExpense, field: "provisionType", wrong: "forecast", original: "actual" },
+    { ref: provisionPrimary, field: "linkedProvisionId", wrong: "other-provision", original: provision.id },
+    { ref: provisionPrimary, field: "workspaceId", wrong: "other", original: "coala" },
+  ]) {
+    await ref.update({ [field]: wrong });
+    await expectProvisionRefusal(provisionReminder.id, provisionExpense.id, 1);
+    await ref.update({ [field]: original });
+  }
+  await expectProvisionRefusal(provisionCandidate.id, provisionExpense.id, 1);
+  const frozenProvisionEvidence = await readProvisionEvidence();
+  const analyzedProvisionCandidate = await fetch(`${origin}/api/financial/inbox/${provisionCandidate.id}/analyze`, {
+    method: "POST", headers: authHeaders,
+  });
+  assert.equal(analyzedProvisionCandidate.status, 200);
+  const candidate = await provisionCandidate.get();
+  assert.equal(candidate.get("existingExpenseSuggestion.automaticLinkEligible"), true);
+  assert.notEqual(candidate.get("status"), "archived");
+  assert.notEqual(candidate.get("status"), "identified");
+  assert.equal(candidate.get("resolution.targetId"), null);
+  assert.equal(candidate.get("linkedProvisionId"), provision.id);
+  assert.equal(candidate.get("paymentRequestId"), undefined);
+  assert.equal((await provisionCandidate.collection("events").doc("automatic-reminder-identification-v1").get()).exists, false);
+  assert.equal((await provisionReminder.collection("events").get()).size, 0);
+  const provedProvisionReminder = await linkProvisionReminder();
+  assert.equal(provedProvisionReminder.status, 200, await provedProvisionReminder.clone().text());
+  const resolvedProvisionReminder = await provisionReminder.get();
+  assert.equal(resolvedProvisionReminder.get("status"), "archived");
+  assert.equal(resolvedProvisionReminder.get("resolution.financialState"), "reconciled");
+  assert.equal(resolvedProvisionReminder.get("resolution.targetId"), provisionExpense.id);
+  assert.equal(resolvedProvisionReminder.get("resolution.installmentNumber"), 1);
+  assert.equal(resolvedProvisionReminder.get("linkedProvisionId"), provision.id);
+  assert.equal(resolvedProvisionReminder.get("linkedExpenseId"), null);
+  assert.equal(resolvedProvisionReminder.get("paymentRequestId"), provisionRequest.id);
+  assert.equal(resolvedProvisionReminder.get("statementTransactionId"), provisionLedger.id);
+  assert.equal((await linkProvisionReminder()).status, 200);
+  assert.equal((await provisionReminder.collection("events").get()).size, 1);
+  assert.deepEqual(await readProvisionEvidence(), frozenProvisionEvidence);
+
+  const wholeExpenseLink = inbox.doc("inbox-provision-whole-expense-link");
+  const wholeExpenseQueue = inbox.doc("inbox-provision-whole-expense-queue");
+  const wholeExpenseReminder = { ...receivedProvision, status: "identified", linkedExpenseId: provisionExpense.id,
+    linkedExpenseInstallmentNumber: null, existingExpenseSuggestion: { installmentNumber: 2 },
+    resolution: { status: "identified", kind: "reminder", targetType: "expense", targetId: provisionExpense.id,
+      installmentNumber: null, financialState: "open", mode: "manual", reasons: [] } };
+  await Promise.all([wholeExpenseLink.set(wholeExpenseReminder), wholeExpenseQueue.set(wholeExpenseReminder)]);
+  const appliedWholeExpenseLink = await linkProvisionReminder(wholeExpenseLink.id, provisionExpense.id, null);
+  assert.equal(appliedWholeExpenseLink.status, 200, await appliedWholeExpenseLink.clone().text());
+  const queueProvisionProjection = () => financial.collection("financialSystemState")
+    .doc(`expense-boleto-inbox-projection_${provisionRequest.id}`)
+    .set({ requestId: provisionRequest.id, cursor: null, expenseBoletoInboxProjectionAvailableAt: new Date().toISOString() });
+  await queueProvisionProjection();
+  const appliedWholeExpenseQueue = await project();
+  assert.equal(appliedWholeExpenseQueue.status, 200, await appliedWholeExpenseQueue.clone().text());
+  for (const reminder of [wholeExpenseLink, wholeExpenseQueue]) {
+    const saved = await reminder.get();
+    assert.equal(saved.get("status"), "archived");
+    assert.equal(saved.get("resolution.targetId"), provisionExpense.id);
+    assert.equal(saved.get("resolution.installmentNumber"), null);
+    assert.equal(saved.get("linkedExpenseInstallmentNumber"), null);
+    assert.equal(saved.get("linkedProvisionId"), provision.id);
+    assert.equal(saved.get("existingExpenseSuggestion.installmentNumber"), 2);
+    const response = await fetch(`${origin}/api/financial/inbox/${reminder.id}`, { headers: inboxOperatorHeaders });
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.equal((await response.json()).message.resolution.installmentNumber, null);
+  }
+  assert.deepEqual(await readProvisionEvidence(), frozenProvisionEvidence);
+
+  const legacyProvisionReminder = inbox.doc("inbox-provision-legacy-confirmed-reminder");
+  const archivedProvisionReminder = inbox.doc("zz-backfill-provision-archived-reminder");
+  const bulkProvisionReminder = inbox.doc("inbox-provision-bulk-confirmed-reminder");
+  const expectedDebitBeforeLegacy = (await provisionDebit.get()).data()!;
+  await Promise.all([
+    provisionRequest.update({ interRequestId: FieldValue.delete() }),
+    provisionDebit.delete(),
+    legacyProvisionReminder.set({ ...receivedProvision, status: "identified", linkedExpenseId: null,
+      resolution: { status: "identified", kind: "reminder", targetType: "expense", targetId: provisionExpense.id,
+        installmentNumber: 1, financialState: "open", mode: "manual", reasons: [] } }),
+    archivedProvisionReminder.set({ ...wholeExpenseReminder, status: "archived", bankState: "reconciled",
+      resolution: { ...wholeExpenseReminder.resolution, status: "archived", financialState: "reconciled" },
+      paymentRequestId: provisionRequest.id, paymentRequestSourceType: "financial_inbox",
+      archivedBy: "system:financial-inbox-handoff", archivedAt: provisionAt, statementTransactionId: provisionLedger.id }),
+  ]);
+  await provisionPrimary.update({ linkedProvisionId: "other-provision" });
+  await expectProvisionRefusal(legacyProvisionReminder.id, provisionExpense.id, 1);
+  await provisionPrimary.update({ linkedProvisionId: provision.id });
+  const legacyProvisionEvidence = await readProvisionEvidence();
+  const provedLegacyProvision = await linkProvisionReminder(legacyProvisionReminder.id);
+  assert.equal(provedLegacyProvision.status, 200, await provedLegacyProvision.clone().text());
+  const resolvedLegacyProvision = await legacyProvisionReminder.get();
+  assert.equal(resolvedLegacyProvision.get("status"), "archived");
+  assert.equal(resolvedLegacyProvision.get("resolution.financialState"), "reconciled");
+  assert.equal(resolvedLegacyProvision.get("resolution.targetId"), provisionExpense.id);
+  assert.equal(resolvedLegacyProvision.get("resolution.installmentNumber"), 1);
+  assert.equal(resolvedLegacyProvision.get("linkedProvisionId"), provision.id);
+  assert.equal(resolvedLegacyProvision.get("statementTransactionId"), provisionLedger.id);
+  assert.equal((await provisionDebit.get()).exists, false);
+  assert.equal((await provisionRequest.get()).get("interRequestId"), undefined);
+  assert.deepEqual(await readProvisionEvidence(), legacyProvisionEvidence);
+
+  const legacyQueueReminder = inbox.doc("inbox-provision-legacy-queue-confirmed");
+  const badQueueProvision = inbox.doc("inbox-provision-legacy-queue-divergent-provision");
+  const badQueueStatement = inbox.doc("inbox-provision-legacy-queue-divergent-statement");
+  const queueWithoutProvision = inbox.doc("inbox-provision-legacy-queue-without-provision");
+  const queueUnconfirmedTarget = inbox.doc("inbox-provision-legacy-queue-unconfirmed-target");
+  await Promise.all([
+    legacyQueueReminder.set(wholeExpenseReminder),
+    badQueueProvision.set({ ...wholeExpenseReminder, linkedProvisionId: "other-provision" }),
+    badQueueStatement.set({ ...wholeExpenseReminder, statementTransactionId: "other-statement",
+      paymentRequestId: provisionRequest.id, paymentRequestSourceType: "financial_inbox" }),
+    queueWithoutProvision.set({ ...wholeExpenseReminder, linkedProvisionId: null }),
+    queueUnconfirmedTarget.set({ ...wholeExpenseReminder, status: "pending_review",
+      resolution: { ...wholeExpenseReminder.resolution, status: "pending" } }),
+  ]);
+  const unchangedLegacyReminders = [
+    archivedProvisionReminder, badQueueProvision, badQueueStatement, queueWithoutProvision, queueUnconfirmedTarget,
+  ];
+  const legacyReminderData = async () => (await Promise.all(unchangedLegacyReminders.map((reminder) => reminder.get())))
+    .map((snapshot) => snapshot.data());
+  const legacyQueueBefore = await legacyReminderData();
+  await queueProvisionProjection();
+  const appliedLegacyQueue = await project();
+  assert.equal(appliedLegacyQueue.status, 200, await appliedLegacyQueue.clone().text());
+  const projectedLegacyReminder = await legacyQueueReminder.get();
+  assert.equal(projectedLegacyReminder.get("status"), "archived");
+  assert.equal(projectedLegacyReminder.get("resolution.financialState"), "reconciled");
+  assert.equal(projectedLegacyReminder.get("resolution.installmentNumber"), null);
+  assert.equal(projectedLegacyReminder.get("linkedProvisionId"), provision.id);
+  assert.equal(projectedLegacyReminder.get("statementTransactionId"), provisionLedger.id);
+  assert.deepEqual(await legacyReminderData(), legacyQueueBefore);
+  for (const reminder of unchangedLegacyReminders) assert.equal((await reminder.collection("events").get()).size, 0);
+  assert.deepEqual(await readProvisionEvidence(), legacyProvisionEvidence);
+
+  await provisionDebit.set({ ...expectedDebitBeforeLegacy, statementTransactionId: "other-statement" });
+  const divergentDebitEvidence = await readProvisionEvidence();
+  await queueProvisionProjection();
+  const projectedDivergentDebit = await project();
+  assert.equal(projectedDivergentDebit.status, 200, await projectedDivergentDebit.clone().text());
+  assert.deepEqual(await legacyReminderData(), legacyQueueBefore);
+  for (const reminder of unchangedLegacyReminders) assert.equal((await reminder.collection("events").get()).size, 0);
+  assert.deepEqual(await readProvisionEvidence(), divergentDebitEvidence);
+  await provisionDebit.delete();
+
+  await bulkProvisionReminder.set({ ...wholeExpenseReminder, status: "reconciled", bankState: "reconciled",
+    resolution: { ...wholeExpenseReminder.resolution, financialState: "reconciled" },
+    obligationId: null, paymentRequestId: provisionRequest.id, paymentRequestSourceType: "financial_inbox",
+    statementTransactionId: provisionLedger.id });
+  const discarder = await user("inbox-discard-only", false, { financial: { view: true, inbox: { view: true, discard: true } } });
+  const bulkArchiveProvision = () => fetch(`${origin}/api/financial/inbox/bulk-review`, {
+    method: "POST", headers: { ...authHeaders, Authorization: `Bearer ${discarder}` },
+    body: JSON.stringify({ ids: [bulkProvisionReminder.id], status: "archived" }),
+  });
+  const bulkProvisionBefore = (await bulkProvisionReminder.get()).data();
+  const refusedBulkProvision = await bulkArchiveProvision();
+  assert.equal(refusedBulkProvision.status, 409, await refusedBulkProvision.clone().text());
+  assert.deepEqual((await bulkProvisionReminder.get()).data(), bulkProvisionBefore);
+  assert.equal((await bulkProvisionReminder.collection("events").get()).size, 0);
+  assert.deepEqual(await readProvisionEvidence(), legacyProvisionEvidence);
+
+  const archivedProvisionBefore = (await archivedProvisionReminder.get()).data();
   const backfillState = financial.collection("financialSystemState").doc("inbox-payment-projection-v1");
   const statementEvidence = ["missing", "unilateral", "other-order", "reciprocal", "legacy-reciprocal",
     "legacy-missing", "legacy-other-order", "legacy-amount", "legacy-workspace", "legacy-conflicting-debit"];
@@ -481,6 +705,7 @@ test("API E2E: anexa PDF, prepara uma ordem, preserva competência e bloqueia du
         : null,
       inbox.doc(primaryMessageId).set({
         workspaceId: "coala", status: "identified", linkedExpenseId: expenseId, paymentRequestId,
+        ...(evidence === "reciprocal" ? { linkedProvisionId: "fixture-primary-provision" } : {}),
         classification, attachments: [], subject: "Boleto de teste", createdAt: at, receivedAt: at, updatedAt: at,
         resolution: { ...resolved, kind: "new_charge" },
       }),
@@ -504,9 +729,23 @@ test("API E2E: anexa PDF, prepara uma ordem, preserva competência e bloqueia du
   assert.equal(previewBackfill.status, 200, `${await previewBackfill.clone().text()}\n${logs}`);
   assert.equal((await previewBackfill.json()).paymentProjection.archived, 3);
   assert.equal((await inbox.doc("zz-backfill-reciprocal-reminder").get()).get("status"), "identified");
+  assert.deepEqual((await archivedProvisionReminder.get()).data(), archivedProvisionBefore);
   const backfilled = await project();
   assert.equal(backfilled.status, 200, `${await backfilled.clone().text()}\n${logs}`);
   assert.equal((await backfilled.json()).paymentProjection.archived, 3);
+  assert.deepEqual((await archivedProvisionReminder.get()).data(), archivedProvisionBefore);
+  assert.equal((await archivedProvisionReminder.collection("events").get()).size, 0);
+  assert.deepEqual(await readProvisionEvidence(), legacyProvisionEvidence);
+
+  await provisionDebit.set(expectedDebitBeforeLegacy);
+  const bulkEvidenceWithDebit = await readProvisionEvidence();
+  const appliedBulkProvision = await bulkArchiveProvision();
+  assert.equal(appliedBulkProvision.status, 200, await appliedBulkProvision.clone().text());
+  const bulkArchived = await bulkProvisionReminder.get();
+  assert.equal(bulkArchived.get("status"), "archived");
+  assert.equal(bulkArchived.get("linkedProvisionId"), provision.id);
+  assert.equal(bulkArchived.get("resolution.installmentNumber"), null);
+  assert.deepEqual(await readProvisionEvidence(), bulkEvidenceWithDebit);
   for (const evidence of statementEvidence) {
     for (const kind of ["primary", "reminder"]) {
       const saved = await inbox.doc(`zz-backfill-${evidence}-${kind}`).get();
