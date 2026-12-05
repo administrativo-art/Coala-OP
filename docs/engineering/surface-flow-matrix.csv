@@ -334,6 +334,7 @@ api,src/app/api/hr/aso-clinics/route.ts,,docs/engineering/flows/onboarding-aso.m
 api,src/app/api/hr/aso/candidate/[token]/route.ts,,docs/engineering/flows/onboarding-aso.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/aso/clinic/[token]/route.ts,,docs/engineering/flows/onboarding-aso.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/bootstrap/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/hr/applications/[applicationId]/soft-sales-review/route.ts,,docs/engineering/flows/recruitment.md,Conferencia da experiencia em venda de sorvete soft pelo RH na candidatura.
 api,src/app/api/hr/candidates/[id]/profile/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/candidates/[id]/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/candidates/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
