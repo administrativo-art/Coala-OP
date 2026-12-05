@@ -1,6 +1,6 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **607 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **608 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
 Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
@@ -466,6 +466,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/hr/openings/public` | GET | [src/app/api/hr/openings/public/route.ts](../../src/app/api/hr/openings/public/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/probation/alerts` | POST | [src/app/api/hr/probation/alerts/route.ts](../../src/app/api/hr/probation/alerts/route.ts) | [onboarding-training](flows/onboarding-training.md) |
 | `/api/hr/public-stats` | GET | [src/app/api/hr/public-stats/route.ts](../../src/app/api/hr/public-stats/route.ts) | [recruitment](flows/recruitment.md) |
+| `/api/hr/recruitment/bank-decision` | POST | [src/app/api/hr/recruitment/bank-decision/route.ts](../../src/app/api/hr/recruitment/bank-decision/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/recruitment/forms/talent-pool` | GET, PATCH | [src/app/api/hr/recruitment/forms/talent-pool/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/recruitment/forms/talent-pool/public` | GET | [src/app/api/hr/recruitment/forms/talent-pool/public/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/public/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/roles` | GET, POST | [src/app/api/hr/roles/route.ts](../../src/app/api/hr/roles/route.ts) | [organization](flows/organization.md) |

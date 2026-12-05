@@ -2,9 +2,9 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **607**
-- Totalmente contratados: **301**
-- Legados congelados: **306**
+- Arquivos de rota: **608**
+- Totalmente contratados: **305**
+- Legados congelados: **303**
 - Exceções temporárias: **0**
 - Violações: **0**
 
@@ -389,8 +389,8 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/hr/aso/candidate/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/aso/candidate/[token]/route.ts](../../src/app/api/hr/aso/candidate/[token]/route.ts) |
 | `/api/hr/aso/clinic/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/aso/clinic/[token]/route.ts](../../src/app/api/hr/aso/clinic/[token]/route.ts) |
 | `/api/hr/bootstrap` | GET | `LEGACY_BASELINE` | [src/app/api/hr/bootstrap/route.ts](../../src/app/api/hr/bootstrap/route.ts) |
-| `/api/hr/candidates` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/candidates/route.ts](../../src/app/api/hr/candidates/route.ts) |
-| `/api/hr/candidates/[id]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/candidates/[id]/route.ts](../../src/app/api/hr/candidates/[id]/route.ts) |
+| `/api/hr/candidates` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/candidates/route.ts](../../src/app/api/hr/candidates/route.ts) |
+| `/api/hr/candidates/[id]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/candidates/[id]/route.ts](../../src/app/api/hr/candidates/[id]/route.ts) |
 | `/api/hr/candidates/[id]/profile` | GET | `LEGACY_BASELINE` | [src/app/api/hr/candidates/[id]/profile/route.ts](../../src/app/api/hr/candidates/[id]/profile/route.ts) |
 | `/api/hr/collaborators/[userId]/pdv-access` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/collaborators/[userId]/pdv-access/route.ts](../../src/app/api/hr/collaborators/[userId]/pdv-access/route.ts) |
 | `/api/hr/consents/image-voice/[employeeId]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/consents/image-voice/[employeeId]/route.ts](../../src/app/api/hr/consents/image-voice/[employeeId]/route.ts) |
@@ -441,8 +441,9 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/hr/openings/public` | GET | `LEGACY_BASELINE` | [src/app/api/hr/openings/public/route.ts](../../src/app/api/hr/openings/public/route.ts) |
 | `/api/hr/probation/alerts` | POST | `LEGACY_BASELINE` | [src/app/api/hr/probation/alerts/route.ts](../../src/app/api/hr/probation/alerts/route.ts) |
 | `/api/hr/public-stats` | GET | `LEGACY_BASELINE` | [src/app/api/hr/public-stats/route.ts](../../src/app/api/hr/public-stats/route.ts) |
+| `/api/hr/recruitment/bank-decision` | POST ✓ | `CONTRACTED` | [src/app/api/hr/recruitment/bank-decision/route.ts](../../src/app/api/hr/recruitment/bank-decision/route.ts) |
 | `/api/hr/recruitment/forms/talent-pool` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/recruitment/forms/talent-pool/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts) |
-| `/api/hr/recruitment/forms/talent-pool/public` | GET | `LEGACY_BASELINE` | [src/app/api/hr/recruitment/forms/talent-pool/public/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/public/route.ts) |
+| `/api/hr/recruitment/forms/talent-pool/public` | GET ✓ | `CONTRACTED` | [src/app/api/hr/recruitment/forms/talent-pool/public/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/public/route.ts) |
 | `/api/hr/roles` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/roles/route.ts](../../src/app/api/hr/roles/route.ts) |
 | `/api/hr/roles/[roleId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/roles/[roleId]/route.ts](../../src/app/api/hr/roles/[roleId]/route.ts) |
 | `/api/hr/roles/[roleId]/sync-profile` | POST | `LEGACY_BASELINE` | [src/app/api/hr/roles/[roleId]/sync-profile/route.ts](../../src/app/api/hr/roles/[roleId]/sync-profile/route.ts) |
