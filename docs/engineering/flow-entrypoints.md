@@ -885,7 +885,7 @@ Nenhuma string de API encontrada no percurso estático; investigar chamadas indi
 
 Páginas: [`src/app/dashboard/hr/recruitment/integration/page.tsx`](../../src/app/dashboard/hr/recruitment/integration/page.tsx).
 
-Arquivos locais percorridos: 40.
+Arquivos locais percorridos: 41.
 
 Chamadas candidatas encontradas:
 
@@ -909,6 +909,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)
+- `/api/hr/recruitment/bank-decision` — interface [`src/components/hr/recruitment/role-bank.tsx`](../../src/components/hr/recruitment/role-bank.tsx); rota candidata [`src/app/api/hr/recruitment/bank-decision/route.ts`](../../src/app/api/hr/recruitment/bank-decision/route.ts)
 - `/api/hr/recruitment/forms/talent-pool` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/recruitment/forms/talent-pool/route.ts`](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts)
 - `/api/hr/roles` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/roles/route.ts`](../../src/app/api/hr/roles/route.ts)
 - `/api/hr/roles/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/roles/[roleId]/route.ts`](../../src/app/api/hr/roles/%5BroleId%5D/route.ts)
@@ -1546,6 +1547,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)
+- `/api/hr/recruitment/bank-decision` — interface [`src/components/hr/recruitment/role-bank.tsx`](../../src/components/hr/recruitment/role-bank.tsx); rota candidata [`src/app/api/hr/recruitment/bank-decision/route.ts`](../../src/app/api/hr/recruitment/bank-decision/route.ts)
 - `/api/hr/recruitment/forms/talent-pool` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/recruitment/forms/talent-pool/route.ts`](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts)
 - `/api/hr/roles` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/roles/route.ts`](../../src/app/api/hr/roles/route.ts)
 - `/api/hr/roles/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/roles/[roleId]/route.ts`](../../src/app/api/hr/roles/%5BroleId%5D/route.ts)
@@ -1648,7 +1650,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx), [`src/app/dashboard/settings/units/page.tsx`](../../src/app/dashboard/settings/units/page.tsx).
 
-Arquivos locais percorridos: 261.
+Arquivos locais percorridos: 262.
 
 Chamadas candidatas encontradas:
 
@@ -1714,6 +1716,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)
+- `/api/hr/recruitment/bank-decision` — interface [`src/components/hr/recruitment/role-bank.tsx`](../../src/components/hr/recruitment/role-bank.tsx); rota candidata [`src/app/api/hr/recruitment/bank-decision/route.ts`](../../src/app/api/hr/recruitment/bank-decision/route.ts)
 - `/api/hr/recruitment/forms/talent-pool` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/recruitment/forms/talent-pool/route.ts`](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts)
 - `/api/hr/roles` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/roles/route.ts`](../../src/app/api/hr/roles/route.ts)
 - `/api/hr/roles/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/roles/[roleId]/route.ts`](../../src/app/api/hr/roles/%5BroleId%5D/route.ts)

@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
-import { assertHrAccess } from '@/features/hr/lib/server-access';
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { candidateRoute } from '@/features/hr/lib/candidate-route.server';
 import { logAction } from '@/lib/log-action';
 import { getConditionallyVisibleRecruitmentQuestions } from '@/lib/recruitment-forms';
 import { applyRecruitmentScoring, calculateRecruitmentScore } from '@/lib/recruitment-scoring';
@@ -84,9 +85,8 @@ async function maybeBackfillRecruitmentScore(params: {
   return patch;
 }
 
-export async function GET(request: NextRequest) {
-  const access = await assertHrAccess(request, 'view').catch(() => null);
-  if (!access) return jsonError('Sem permissão para acessar candidatos.', 403);
+export const GET = secureRoute(candidateRoute("GET"), async ({security}) => {
+  const access=security.actor;
 
   const snapshot = await hrDbAdmin.collection('candidates').orderBy('appliedAt', 'desc').get();
   const openingCache = new Map<string, Promise<FirebaseFirestore.DocumentData | null>>();
@@ -97,7 +97,7 @@ export async function GET(request: NextRequest) {
     }
     return openingCache.get(openingId)!;
   };
-  const candidates = await Promise.all(snapshot.docs.map(async (doc) => {
+  const candidates = await Promise.all(snapshot.docs.filter(doc=>(doc.get("workspaceId")??"coala")===access.workspace_id).map(async (doc) => {
     let data = doc.data();
     const latestApplicationId = typeof data.latestApplicationId === 'string' ? data.latestApplicationId : null;
     if (!latestApplicationId) return { id: doc.id, ...data };
@@ -106,6 +106,7 @@ export async function GET(request: NextRequest) {
     let latestApplication = applicationDoc.exists
       ? { id: applicationDoc.id, ...applicationDoc.data() }
       : null;
+    if(applicationDoc.exists && (applicationDoc.get("candidateId")!==doc.id||(applicationDoc.get("workspaceId")??"coala")!==access.workspace_id))return {id:doc.id,...data};
     if (applicationDoc.exists) {
       const applicationData = applicationDoc.data() ?? {};
       const backfilled = await maybeBackfillRecruitmentScore({
@@ -129,13 +130,12 @@ export async function GET(request: NextRequest) {
     };
   }));
   return NextResponse.json(candidates);
-}
+});
 
-export async function POST(request: NextRequest) {
-  const access = await assertHrAccess(request, 'manage').catch(() => null);
-  if (!access) return jsonError('Sem permissão para gerenciar candidatos.', 403);
+export const POST = secureRoute(candidateRoute("POST"), async ({security}) => {
+  const access=security.actor;
 
-  const body = await request.json();
+  const body=security.input.body;
   const now = new Date().toISOString();
   const email = normalizeEmail(body.email);
 
@@ -152,6 +152,7 @@ export async function POST(request: NextRequest) {
 
   const candidateRef = existing.empty ? hrDbAdmin.collection('candidates').doc() : existing.docs[0].ref;
   const existingData = existing.empty ? null : existing.docs[0].data();
+  if(existingData&&(existingData.workspaceId??"coala")!==access.workspace_id)return jsonError("Candidato indisponível.",403);
   const existingStatus = isCandidateStatus(existingData?.status) ? existingData.status : null;
   const resolvedStatus = isCandidateStatus(body.status)
     ? body.status
@@ -165,7 +166,7 @@ export async function POST(request: NextRequest) {
     actorEmail: access.decoded.email ?? null,
     createdAt: now,
   });
-  let latestApplicationId = body.latestApplicationId ?? existingData?.latestApplicationId ?? null;
+  let latestApplicationId = existingData?.latestApplicationId ?? null;
 
   if (body.jobOpeningId) {
     const applicationRef = hrDbAdmin.collection('applications').doc(`${candidateRef.id}_${body.jobOpeningId}`);
@@ -222,4 +223,4 @@ export async function POST(request: NextRequest) {
   });
 
   return NextResponse.json({ id: candidateRef.id, reused: !existing.empty }, { status: existing.empty ? 201 : 200 });
-}
+});

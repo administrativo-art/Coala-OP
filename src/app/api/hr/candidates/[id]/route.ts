@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
-import { assertHrAccess } from '@/features/hr/lib/server-access';
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { candidateRoute } from '@/features/hr/lib/candidate-route.server';
 import { logAction } from '@/lib/log-action';
 import { createOnboardingPublicLinkWindow } from '@/lib/hr/onboarding-public-link';
 import { dbAdmin } from '@/lib/firebase-admin';
@@ -37,17 +38,17 @@ function createPublicToken() {
   return randomUUID().replace(/-/g, '');
 }
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertHrAccess(request, 'manage').catch(() => null);
-  if (!access) return jsonError('Sem permissão para gerenciar candidatos.', 403);
+export const PATCH = secureRoute(candidateRoute("PATCH"), async ({security}) => {
+  const access=security.actor;
 
-  const { id } = await context.params;
-  const body = await request.json();
+  const {id}=security.input;
+  const body=security.input.body;
   const now = new Date().toISOString();
   const currentDoc = await hrDbAdmin.collection('candidates').doc(id).get();
   if (!currentDoc.exists) return jsonError('Candidato não encontrado.', 404);
+  if(!currentDoc.exists||(currentDoc.get("workspaceId")??"coala")!==access.workspace_id)return jsonError("Candidato não encontrado.",404);
   const before = currentDoc.data() ?? {};
-  const { decisionAction, decisionNote, reactivateToOpeningId, reactivateToStage, reuseCandidateData, ...candidatePatch } = body;
+  const { decisionAction, decisionNote, reactivateToOpeningId, transferFromOpeningId, reactivateToStage, reuseCandidateData, ...candidatePatch } = body;
   const status = isCandidateStatus(candidatePatch.status) ? candidatePatch.status : null;
 
   if (candidatePatch.status !== undefined && !status) {
@@ -61,6 +62,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     if (!openingDoc.exists) return jsonError('Vaga não encontrada.', 404);
     const opening = openingDoc.data() ?? {};
     if (opening.status !== 'open') return jsonError('A vaga selecionada não está aberta.');
+    if((opening.workspaceId??"coala")!==access.workspace_id)return jsonError("Vaga indisponível.",404);
+    const decision=before.bankDecisions?.[opening.jobRoleId];
+    if(decision && !(decision.stage==="reserve" || (decision.stage==="review" && (!decision.openingId||decision.openingId===openingDoc.id))))return jsonError("Encaminhe o candidato pelo banco deste cargo antes de vinculá-lo à vaga.",409);
+    if(!decision && ["rejected","withdrawn"].includes(before.status))return jsonError("A candidatura está arquivada.",409);
+    const source=before.bankSubmissions?.[opening.jobRoleId]??before;
     const stageModels = normalizeRecruitmentStages(opening.pipelineStages);
     const allowedStages = new Set(stageModels.map(stage => stage.id));
     const targetStage = isCandidateStatus(reactivateToStage) && allowedStages.has(reactivateToStage)
@@ -103,10 +109,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       notes: historyEntry.note,
       resumeUrl: shouldReuseData ? before.resumeUrl ?? null : null,
       resumePath: shouldReuseData ? before.resumePath ?? null : null,
-      formAnswers: shouldReuseData ? before.formAnswers ?? {} : {},
+      formAnswers: shouldReuseData ? source.formAnswers ?? {} : {},
       formQuestionSnapshot: shouldReuseData
-        ? before.formQuestionSnapshot ?? opening.formQuestions ?? []
+        ? source.formQuestionSnapshot ?? opening.formQuestions ?? []
         : opening.formQuestions ?? [],
+      ...(shouldReuseData&&source.recruitmentScore?{recruitmentScore:source.recruitmentScore}:{}),
       appliedAt: now,
       updatedAt: now,
       createdBy: access.decoded.uid,
@@ -134,17 +141,29 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       firstAppliedAt: before.firstAppliedAt ?? before.appliedAt ?? now,
       resumeUrl: shouldReuseData ? before.resumeUrl ?? null : null,
       resumePath: shouldReuseData ? before.resumePath ?? null : null,
-      formAnswers: shouldReuseData ? before.formAnswers ?? {} : {},
+      formAnswers: shouldReuseData ? source.formAnswers ?? {} : {},
       formQuestionSnapshot: shouldReuseData
-        ? before.formQuestionSnapshot ?? opening.formQuestions ?? []
+        ? source.formQuestionSnapshot ?? opening.formQuestions ?? []
         : opening.formQuestions ?? [],
       recruitmentHistory: FieldValue.arrayUnion(historyEntry),
     };
 
-    const batch = hrDbAdmin.batch();
-    batch.set(applicationRef, applicationPayload);
-    batch.set(currentDoc.ref, candidateUpdate, { merge: true });
-    await batch.commit();
+    const linked=await hrDbAdmin.runTransaction(async tx=>{
+      const [candidateNow,openingNow,existing]=await tx.getAll(currentDoc.ref,openingDoc.ref,applicationRef);
+      if(existing.exists||!candidateNow.updateTime?.isEqual(currentDoc.updateTime!)||!openingNow.updateTime?.isEqual(openingDoc.updateTime!))return false;
+      if(before.jobOpeningId && before.jobOpeningId!==openingDoc.id && before.latestApplicationId){
+        const old=await tx.get(hrDbAdmin.collection("applications").doc(before.latestApplicationId));
+        if(old.exists && old.get("candidateId")===id && old.get("status")==="active"){
+          if(transferFromOpeningId!==before.jobOpeningId || old.get("jobOpeningId")!==transferFromOpeningId)return false;
+          const transfer=createCandidateStageHistoryEntry({fromStatus:beforeStatus,toStatus:"withdrawn",action:"withdrawn",note:"RH transferiu para "+(opening.title??"outra vaga"),actorId:access.decoded.uid,actorEmail:access.decoded.email??null,createdAt:now});
+          tx.update(old.ref,{status:"withdrawn",stage:"withdrawn",updatedAt:now,stageHistory:FieldValue.arrayUnion(transfer)});
+        }
+      }
+      tx.create(applicationRef,applicationPayload);
+      tx.set(currentDoc.ref,candidateUpdate,{merge:true});
+      return true;
+    });
+    if(!linked)return jsonError("A seleção mudou. Atualize o quadro.",409);
 
     await logAction({
       user_id: access.decoded.uid,
@@ -177,9 +196,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   }
 
   const statusChanged = !!status && status !== beforeStatus;
-  const latestApplicationId = typeof candidatePatch.latestApplicationId === 'string'
-    ? candidatePatch.latestApplicationId
-    : before.latestApplicationId;
+  const latestApplicationId=before.latestApplicationId;
   const candidateUpdatePatch: Record<string, unknown> = { ...candidatePatch };
   let onboardingId: string | null = null;
 
@@ -420,14 +437,14 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   });
 
   return NextResponse.json({ ok: true, onboardingId });
-}
+});
 
-export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertHrAccess(request, 'manage').catch(() => null);
-  if (!access) return jsonError('Sem permissão para gerenciar candidatos.', 403);
+export const DELETE = secureRoute(candidateRoute("DELETE"), async ({security}) => {
+  const access=security.actor;
 
-  const { id } = await context.params;
+  const {id}=security.input;
   const currentDoc = await hrDbAdmin.collection('candidates').doc(id).get();
+  if(!currentDoc.exists||(currentDoc.get("workspaceId")??"coala")!==access.workspace_id)return jsonError("Candidato não encontrado.",404);
   const before = currentDoc.data() ?? {};
   await hrDbAdmin.collection('candidates').doc(id).delete();
   await logAction({
@@ -445,4 +462,4 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     ttl_days: 365,
   });
   return NextResponse.json({ ok: true });
-}
+});

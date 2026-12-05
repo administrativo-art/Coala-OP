@@ -1970,6 +1970,8 @@ export type SoftSalesReview = {
 };
 
 export type Candidate = {
+  bankDecisions?: Record<string, import("@/lib/recruitment-role-bank").BankDecision>;
+  bankSubmissions?: Record<string, import("@/lib/recruitment-role-bank").BankSubmission>;
   id: string;
   name: string;
   email: string;

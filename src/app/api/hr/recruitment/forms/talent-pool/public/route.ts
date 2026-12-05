@@ -1,4 +1,9 @@
-import { NextResponse } from 'next/server';
+import { createStandardSecurityEnforcer } from '@/lib/security/enforcer';
+import { defineSecurityContract } from '@/lib/security/route-contract';
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { AppError } from '@/lib/observability/app-error';
+import {z} from 'zod';
+import { NextRequest,NextResponse } from 'next/server';
 
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
@@ -47,7 +52,12 @@ async function getPublicRoleFunctionOptions() {
       .map(label => `Função · ${label}`),
   ];
 
-  return Array.from(new Set(options)).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  return {
+    labels:Array.from(new Set(options)).sort((a,b)=>a.localeCompare(b,'pt-BR')),
+    roles:rolesSnap.docs.filter(doc=>isActiveRecord(doc.data())).map(doc=>({
+      id:doc.id,name:cleanOptionLabel(doc.get("publicTitle")||doc.get("name")),
+    }))
+  };
 }
 
 function cleanCityLabel(data: FirebaseFirestore.DocumentData) {
@@ -90,13 +100,22 @@ async function getPublicDepartmentOptions() {
   return { names, descriptions };
 }
 
-export async function GET() {
-  const [doc, rolesFunctions, cities, departments] = await Promise.all([
+const query=z.object({role:z.string().regex(/^[\w-]{1,160}$/).optional()}).strict();
+const contract=defineSecurityContract({schemaVersion:1,id:'hr.talent-pool.public-form',version:1,surface:{method:'GET',path:'/api/hr/recruitment/forms/talent-pool/public'},exposure:'public',identity:{kind:'none'},authorization:{kind:'none'},resourceScope:{kind:'none'},input:{kind:'schema',schema:'talent-pool-public-query',unknownFields:'reject'},effects:{mode:'read',audit:'none'},errorExposure:'sanitized'});
+const enforcer=createStandardSecurityEnforcer<NextRequest,unknown,unknown,undefined,z.infer<typeof query>,undefined>(contract,{parseInput:({request})=>{
+  const result=query.safeParse(Object.fromEntries(request.nextUrl.searchParams));
+  if(!result.success)throw new AppError({code:'HR_ROLE_INVALID',kind:'VALIDATION',safeMessage:'Cargo inválido.'});
+  return result.data;
+}});
+export const GET=secureRoute({contract,enforcer},async ({security})=>{
+  const [doc, catalog, cities, departments] = await Promise.all([
     hrDbAdmin.collection('recruitmentForms').doc(TALENT_POOL_FORM_ID).get(),
     getPublicRoleFunctionOptions(),
     getPublicCityOptions(),
     getPublicDepartmentOptions(),
   ]);
+  const rolesFunctions=catalog.labels;
+  const roleId=security.input.role;
   const form = normalizeRecruitmentFormConfig(
     doc.exists ? { id: doc.id, ...doc.data() } : DEFAULT_TALENT_POOL_FORM
   );
@@ -129,9 +148,20 @@ export async function GET() {
       }
     : fallbackPublicForm;
 
-  return NextResponse.json(publicForm, {
+  if(roleId){
+    if (!catalog.roles.some(role => role.id === roleId)) {
+      throw new AppError({ code: "HR_ROLE_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Cargo indisponível." });
+    }
+    const record=await hrDbAdmin.collection("jobRoles").doc(roleId).get();
+    const questions=record.get("formQuestions");
+    if(Array.isArray(questions)&&questions.length){
+      publicForm.questions=hydrateRecruitmentQuestionDynamicOptions(getPublicRecruitmentQuestions(questions),{rolesFunctions,cities,departments:departments.names,departmentDescriptions:departments.descriptions});
+    }
+  }
+  const questions=publicForm.questions.map(({id,text,type,config,required,conditions,sectionId,sectionTitle,sectionOrder,parentQuestionId,subquestionOrder})=>({id,text,type,config,required,conditions,sectionId,sectionTitle,sectionOrder,parentQuestionId,subquestionOrder}));
+  return NextResponse.json({...publicForm,questions,roles:catalog.roles}, {
     headers: {
       'Cache-Control': 'no-store, max-age=0',
     },
   });
-}
+});
