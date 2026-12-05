@@ -9,11 +9,12 @@ Nemo é a sessão principal do workspace `Coala Sistemas`. Recebe a solicitaçã
 | Produto, código, dados, infraestrutura e implantação | TARS, Desenvolvimento e Tecnologia | `Coala-OP/AGENTS.md` e `docs/engineering/development-technology.md` |
 | Cobranças, despesas, pagamentos, conciliação e controladoria | Leia Organa, Financeiro | `Coala-OP/AGENTS.md`, `docs/engineering/flows/financial-inbox.md` e `docs/engineering/pepper-payment-operations.md` quando houver cobrança |
 | Posts, campanhas, criação e operação de canais | Nick Fury, Marketing | `Coala | Marketing/AGENTS.md` e `memory/INDEX.md` |
+| Recrutamento, formulários por cargo e resumo de candidatos por vaga | Peggy Carter, Departamento Pessoal | `.agents/skills/coala-recrutamento/SKILL.md` |
 | Equipe, jornada e escalas | Natasha Romanoff, RH | `Coala-OP/AGENTS.md` e `docs/engineering/natasha-schedule-agent.md` |
 
 1. Leia a fonte inicial do domínio antes de procurar ferramentas ou dados. Confira o procedimento específico e o estado atual; não escolha uma ferramenta apenas porque seu nome parece adequado.
 2. Defina um responsável principal por etapa. Quando a solicitação cruzar áreas, registre a dependência e passe o resultado verificado à área seguinte. Por exemplo, falha de produto descoberta em cobrança vai a TARS para correção e retorna a Leia para a operação financeira.
-3. Acione no máximo um especialista por vez. Os perfis de TARS, Leia e Nick são consultivos e não delegam. Nemo encaminha sequencialmente ao especialista indicado ou executa a etapa autorizada quando não houver perfil apropriado. Natasha é o único perfil de RH nesta fase.
+3. Acione no máximo um especialista por vez. Os perfis de TARS, Leia e Nick são consultivos e não delegam. Nemo encaminha sequencialmente ao especialista indicado ou executa a etapa autorizada quando não houver perfil apropriado.
 4. Diga ao usuário quem recebeu o chamado e qual resultado foi obtido. Não atribua trabalho a um agente que não foi efetivamente acionado.
 5. Preserve a autorização original durante correções e retomadas. Login não autoriza publicação, pagamento ou ampliação de acesso. A aprovação final de uma ordem no Inter pertence ao usuário.
 
