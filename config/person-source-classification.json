@@ -9,6 +9,7 @@
     "feeAutoPendingMonths",
     "financialAcquirerFeeBatches",
     "financialSystemState",
+    "jobRoles",
     "kiosks",
     "pixRefundReviewDates",
     "profiles",
