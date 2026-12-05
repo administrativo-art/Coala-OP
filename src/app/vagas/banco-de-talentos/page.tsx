@@ -9,6 +9,7 @@ import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Instagram, Loader2
 import type { HrFormQuestion, RecruitmentFormConfig } from "@/types";
 import {
   buildRecruitmentQuestionTree,
+  getConditionallyVisibleRecruitmentQuestions,
   DEFAULT_TALENT_POOL_FORM,
   getRecruitmentQuestionOptions,
   groupRecruitmentQuestionsBySection,
@@ -291,6 +292,9 @@ function TalentQuestionNode({
 
 export default function BancoDeTalentosPage() {
   const [form, setForm] = useState({ name: "", email: "", phone: "" });
+  const [roleId,setRoleId]=useState("");
+  const [roles,setRoles]=useState<{id:string;name:string}[]>([]);
+  const [formReady,setFormReady]=useState(false);
   const [formConfig, setFormConfig] = useState<RecruitmentFormConfig>(DEFAULT_TALENT_POOL_FORM);
   const [formAnswers, setFormAnswers] = useState<Record<string, unknown>>({});
   const [consent, setConsent] = useState(false);
@@ -300,7 +304,7 @@ export default function BancoDeTalentosPage() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [units, setUnits] = useState<string[]>(FALLBACK_PUBLIC_UNITS);
-  const questionSections = groupRecruitmentQuestionsBySection(formConfig.questions, "Perfil e preferências");
+  const questionSections = groupRecruitmentQuestionsBySection(getConditionallyVisibleRecruitmentQuestions(formConfig.questions,formAnswers), "Perfil e preferências");
   const handleQuestionAnswer = (questionId: string, value: unknown) => {
     setFormAnswers((current) => ({ ...current, [questionId]: value }));
   };
@@ -318,13 +322,14 @@ export default function BancoDeTalentosPage() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/hr/recruitment/forms/talent-pool/public")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
-        if (data && typeof data === "object") setFormConfig(data as RecruitmentFormConfig);
-      })
-      .catch(() => undefined);
-  }, []);
+    let active=true;
+    setFormReady(false);
+    fetch("/api/hr/recruitment/forms/talent-pool/public"+(roleId?"?role="+encodeURIComponent(roleId):""))
+      .then(async response=>{if(!response.ok)throw Error();return response.json()})
+      .then(data=>{if(active){setFormConfig(data);setRoles(data.roles);setFormReady(true)}})
+      .catch(()=>{if(active)setError("Não foi possível carregar o formulário. Atualize a página para tentar novamente.")});
+    return ()=>{active=false};
+  }, [roleId]);
 
   const set = (field: keyof typeof form) =>
     (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
@@ -339,6 +344,7 @@ export default function BancoDeTalentosPage() {
     try {
       const payload: Record<string, unknown> = {
         ...form,
+        roleId:roleId||undefined,
         name: form.name.trim(),
         email: form.email.trim(),
         phone: form.phone.trim(),
@@ -441,6 +447,10 @@ export default function BancoDeTalentosPage() {
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-6">
+                {roles.length>0&&<label className="block font-bold">Cargo de interesse *
+                  <select required className="fld" value={roleId} onChange={e=>{setRoleId(e.target.value);setFormReady(false);setFormAnswers({});setRelevantPeriods(undefined);setError(null)}}>
+                  <option value="">Escolha o cargo</option>{roles.map(role=><option key={role.id} value={role.id}>{role.name}</option>)}</select>
+                </label>}
                 <div>
                   <h2 className="fd mb-1 text-[24px]">Seus dados</h2>
                   <p className="text-[13px] text-[#5B4C5B]">{formConfig.description || "Rápido — só o essencial."}</p>

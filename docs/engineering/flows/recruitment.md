@@ -29,3 +29,9 @@ Ao contratar, valida empregador ativo/CNPJ, resolve cargo/função/modelos e reu
 ## Evidências da etapa 2
 
 A [verificação por grupo](../flow-verification.md) aponta testes disponíveis e lacunas na main. Execuções do worktree de correções não certificam esta base; funções ou regras isoladas não certificam o percurso completo.
+
+## Triagem do banco por cargo
+
+Gestão da vaga e Banco de talentos usam o dashboard autenticado em produção. Cada cargo mantém seu quadro e sua fila de avaliação. Cadastros antigos com cargo identificável entram no quadro correspondente. Preferências genéricas continuam na consulta de cadastros anteriores. Vagas e reserva mantêm suas origens. O encaminhamento ajuda a avaliar a pessoa para o cargo ou uma vaga aberta desse cargo. A associação operacional a uma vaga continua no fluxo de reativação.
+
+A rota de decisão exige gestão do recrutamento, valida o workspace, o cargo, a vaga e os candidatos, e grava as revisões em transação. A ficha do candidato registra o histórico por cargo, a data, o identificador do avaliador e o parecer. A fila é persistente e compartilhada entre usuários autorizados. Descarte exige motivo. Uma inscrição posterior reabre a triagem do cargo e preserva as decisões. Na mesma vaga, uma inscrição ainda ativa bloqueia duplicação; depois de descarte, a nova tentativa referencia a anterior. O formulário público do banco usa as perguntas do cargo quando configuradas e o modelo geral nos demais casos.
