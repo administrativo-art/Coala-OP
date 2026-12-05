@@ -3,7 +3,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
-import { getFeatureFlags } from '@/lib/feature-flags';
+import { z } from 'zod';
+import { publicRegistrationSchema, readPublicRegistration } from '@/lib/recruitment-public-input.server';
+import { defineSecurityContract } from '@/lib/security/route-contract';
+import { createStandardSecurityEnforcer } from '@/lib/security/enforcer';
+import { secureRoute } from '@/lib/security/secure-route.server';
 import type { HrFormQuestion } from '@/types';
 import { createCandidateStageHistoryEntry } from '@/lib/recruitment-pipeline';
 import {
@@ -215,18 +219,22 @@ function isInsideApplicationWindow(data: FirebaseFirestore.DocumentData, now: st
   return true;
 }
 
-export async function POST(request: NextRequest) {
-  const flags = await getFeatureFlags();
-  if (flags.kill_recruitment_public_landing) {
-    return jsonError('Candidaturas temporariamente indisponíveis.', 503);
-  }
+const schema = publicRegistrationSchema.extend({
+  slug: z.string(), source: z.string().nullish(),
+});
+const contract = defineSecurityContract({
+  schemaVersion: 1, id: 'hr.public.apply', version: 1,
+  surface: { method: 'POST', path: '/api/hr/apply' }, exposure: 'public',
+  identity: { kind: 'none' }, authorization: { kind: 'none' }, resourceScope: { kind: 'none' },
+  input: { kind: 'schema', schema: 'hr.public.apply', unknownFields: 'strip' },
+  effects: { mode: 'write', audit: 'none' }, errorExposure: 'sanitized',
+});
+const enforcer = createStandardSecurityEnforcer<NextRequest, unknown, unknown, undefined, z.infer<typeof schema>, undefined>(contract, {
+  parseInput: ({ request }) => readPublicRegistration(request, schema, () => isRateLimited(getClientKey(request))),
+});
 
-  if (isRateLimited(getClientKey(request))) {
-    return jsonError('Muitas tentativas. Tente novamente em alguns minutos.', 429);
-  }
-
-  const body = await request.json().catch(() => null);
-  if (!body) return jsonError('Payload inválido.');
+export const POST = secureRoute({ contract, enforcer }, async ({ request, security }) => {
+  const body = security.input;
 
   const slug = trimText(body.slug, 120);
   const name = trimText(body.name, 120);
@@ -411,4 +419,4 @@ export async function POST(request: NextRequest) {
   await batch.commit();
 
   return NextResponse.json({ ok: true }, { status: 201 });
-}
+});
