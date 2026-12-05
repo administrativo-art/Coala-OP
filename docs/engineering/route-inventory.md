@@ -182,8 +182,8 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/hr/recruitment/forms` | [page.tsx](../../src/app/dashboard/hr/recruitment/forms/page.tsx) | Redireciona para `/dashboard/settings?department=pessoal&tab=recruitment` |
 | `dashboard/hr/recruitment/integration/clinics` | [page.tsx](../../src/app/dashboard/hr/recruitment/integration/clinics/page.tsx) | Redireciona para `/dashboard/registration/entities` |
 | `dashboard/hr/recruitment/integration` | [page.tsx](../../src/app/dashboard/hr/recruitment/integration/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx) |
-| `dashboard/hr/recruitment` | [page.tsx](../../src/app/dashboard/hr/recruitment/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx), [recruitment-coming-soon.tsx](../../src/components/hr/recruitment/recruitment-coming-soon.tsx) |
-| `dashboard/hr/recruitment/talents` | [page.tsx](../../src/app/dashboard/hr/recruitment/talents/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx), [recruitment-coming-soon.tsx](../../src/components/hr/recruitment/recruitment-coming-soon.tsx) |
+| `dashboard/hr/recruitment` | [page.tsx](../../src/app/dashboard/hr/recruitment/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx), [recruitment-design-preview.tsx](../../src/components/hr/recruitment/recruitment-design-preview.tsx) |
+| `dashboard/hr/recruitment/talents` | [page.tsx](../../src/app/dashboard/hr/recruitment/talents/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx) |
 
 ## import (1)
 
