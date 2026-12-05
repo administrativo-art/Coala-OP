@@ -1,3 +1,4 @@
+import { evaluateDuration, hasKioskRubric, kioskSkillWeights, periodKey, type RelevantPeriod } from "./kiosk-experience";
 import type {
   HrFormQuestion,
   HrQuestionWeight,
@@ -383,12 +384,18 @@ export function applyRecruitmentScoring(
     }
   }
 
+  const kiosk = hasKioskRubric(questions.filter(q => q.active !== false));
+  if (kiosk) {
+    for (const [id, weight] of Object.entries(questionWeights)) {
+      weight.finalWeight = kioskSkillWeights[id] ?? 0;
+    }
+  }
   const categoryTotals: RecruitmentScoringSnapshot["categoryTotals"] = {};
   for (const [questionId, scoring] of Object.entries(questionWeights)) {
     const category = scoring.category;
     if (!category || scoring.finalWeight <= 0) continue;
     categoryTotals[category] = round((categoryTotals[category] ?? 0) + scoring.finalWeight);
-    if (scoring.finalWeight > RECRUITMENT_MAX_QUESTION_POINTS) {
+    if (!kiosk && scoring.finalWeight > RECRUITMENT_MAX_QUESTION_POINTS) {
       alerts.push({
         code: "question_cap_exceeded",
         severity: "blocking",
@@ -411,7 +418,7 @@ export function applyRecruitmentScoring(
   }
 
   const scoredTotal = Object.values(questionWeights).reduce((sum, item) => sum + item.finalWeight, 0);
-  if (scoredQuestions.length > 0 && Math.abs(scoredTotal - 100) > 0.5) {
+  if (scoredQuestions.length > 0 && Math.abs(scoredTotal + (kiosk ? 20 : 0) - 100) > 0.5) {
     alerts.push({
       code: "score_total_not_100",
       severity: "warning",
@@ -513,6 +520,7 @@ export function calculateRecruitmentScore(params: {
   const calculatedAt = params.calculatedAt ?? new Date().toISOString();
   const scoringSnapshot = params.snapshot ?? applyRecruitmentScoring(params.questions).snapshot;
   const questionScores: RecruitmentQuestionScore[] = [];
+  const kiosk = hasKioskRubric(params.questions.filter(q => q.active !== false));
   const failedEliminatory: RecruitmentQuestionScore[] = [];
 
   for (const question of params.questions) {
@@ -521,8 +529,10 @@ export function calculateRecruitmentScore(params: {
     const answer = params.answers[question.id];
     const isEliminatory = scoring.use === "eliminatory" || question.eliminatory;
     const failed = isEliminatory ? failEliminatory(question, answer, scoring) : false;
-    const weight = scoring.use === "scored" ? scoring.finalWeight ?? 0 : 0;
-    const factor = weight > 0 ? factorForAnswer(question, answer, scoring) : 0;
+    const weight = kiosk ? (kioskSkillWeights[question.id] ?? 0) : scoring.use === "scored" ? scoring.finalWeight ?? 0 : 0;
+    const factor = kiosk && weight > 0
+      ? (answer === "Fiz com autonomia" ? 1 : answer === "Fiz com orientação" ? 0.5 : 0)
+      : weight > 0 ? factorForAnswer(question, answer, scoring) : 0;
     const item: RecruitmentQuestionScore = {
       questionId: question.id,
       criterionCode: scoring.criterionCode,
@@ -531,7 +541,7 @@ export function calculateRecruitmentScore(params: {
       weight,
       factor: round(factor, 4),
       points: round(weight * factor),
-      answer,
+      ...(answer !== undefined ? { answer } : {}),
       eliminatory: isEliminatory,
       failedEliminatory: failed,
     };
@@ -539,6 +549,14 @@ export function calculateRecruitmentScore(params: {
     if (failed) failedEliminatory.push(item);
   }
 
+  const duration = kiosk ? evaluateDuration(params.answers[periodKey] as RelevantPeriod[] | undefined) : undefined;
+  if (duration) {
+    questionScores.push({
+      questionId: periodKey, category: "experience", label: "Tempo em atividades relevantes",
+      weight: 20, points: duration.points, factor: duration.points / 20,
+      eliminatory: false, failedEliminatory: false,
+    });
+  }
   const maxScore = questionScores.reduce((sum, item) => sum + (item.weight > 0 ? item.weight : 0), 0);
   const score = round(questionScores.reduce((sum, item) => sum + item.points, 0));
   const categoryScores: RecruitmentScoreResult["categoryScores"] = {};
@@ -563,6 +581,7 @@ export function calculateRecruitmentScore(params: {
     score,
     maxScore: round(maxScore),
     percentage: maxScore > 0 ? round((score / maxScore) * 100) : 0,
+    ...(duration ? { relevantExperience: duration } : {}),
     failedEliminatory,
     questionScores,
     categoryScores,

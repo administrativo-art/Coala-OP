@@ -1,6 +1,6 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **606 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **607 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
 Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
@@ -408,6 +408,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/goals/periods/[periodId]/status` | POST | [src/app/api/goals/periods/[periodId]/status/route.ts](../../src/app/api/goals/periods/%5BperiodId%5D/status/route.ts) | [goals](flows/goals.md) |
 | `/api/goals/schedule-shifts` | GET | [src/app/api/goals/schedule-shifts/route.ts](../../src/app/api/goals/schedule-shifts/route.ts) | [goals](flows/goals.md) |
 | `/api/hr/accountant/[token]` | GET, POST | [src/app/api/hr/accountant/[token]/route.ts](../../src/app/api/hr/accountant/%5Btoken%5D/route.ts) | [onboarding-accountant](flows/onboarding-accountant.md) |
+| `/api/hr/applications/[applicationId]/soft-sales-review` | PATCH | [src/app/api/hr/applications/[applicationId]/soft-sales-review/route.ts](../../src/app/api/hr/applications/%5BapplicationId%5D/soft-sales-review/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/apply` | POST | [src/app/api/hr/apply/route.ts](../../src/app/api/hr/apply/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/aso-clinics` | GET, POST | [src/app/api/hr/aso-clinics/route.ts](../../src/app/api/hr/aso-clinics/route.ts) | [onboarding-aso](flows/onboarding-aso.md) |
 | `/api/hr/aso/candidate/[token]` | GET, POST | [src/app/api/hr/aso/candidate/[token]/route.ts](../../src/app/api/hr/aso/candidate/%5Btoken%5D/route.ts) | [onboarding-aso](flows/onboarding-aso.md) |

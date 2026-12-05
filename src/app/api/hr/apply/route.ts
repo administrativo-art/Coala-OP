@@ -1,3 +1,4 @@
+import { hasKioskRubric, periodKey, readRelevantPeriods } from "@/lib/kiosk-experience";
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin } from '@/lib/firebase-admin';
@@ -281,6 +282,10 @@ export async function POST(request: NextRequest) {
   try {
     formAnswers = normalizeFormAnswers(rawFormAnswers, visibleFormQuestions);
     visibleFormQuestions = getConditionallyVisibleRecruitmentQuestions(formQuestions, formAnswers);
+    if (hasKioskRubric(visibleFormQuestions)) {
+      const periods = readRelevantPeriods(body.relevantPeriods, new Date().toISOString());
+      if (periods !== undefined) formAnswers[periodKey] = periods;
+    }
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : 'Respostas do formulário inválidas.');
   }

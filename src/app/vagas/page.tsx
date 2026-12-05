@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo, formatUnitName, getLocationLabel, FALLBACK_PUBLIC_UNITS } from "./recruitment-brand";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -44,7 +45,7 @@ const WORK_TYPE_LABELS: Record<WorkType, string> = {
 };
 
 function formatPublicSalaryRange(range?: JobRoleSalaryRange | null) {
-  if (!range?.visible) return "A combinar";
+  if (!range?.visible) return null;
   if (range.label?.trim()) return range.label.trim();
   const formatter = new Intl.NumberFormat("pt-BR", {
     style: "currency",
@@ -68,12 +69,6 @@ const FALLBACK_ROLES = [
   "Estágio · Marketing",
 ];
 
-const FALLBACK_PUBLIC_UNITS = [
-  "Tirirical",
-  "João Paulo",
-  "Tirimai",
-  "Centro de distribuição - Matriz",
-];
 
 const ROLE_META = [
   { emoji: "🥤", color: "#EE6FA8" },
@@ -157,23 +152,16 @@ const FAQS = [
   },
 ];
 
-function formatUnitName(name: string) {
-  return name.replace(/^\s*(qui[oa]?sque|loja|unidade)\s+/i, "").trim() || name;
-}
 
-function getLocationLabel(value?: string) {
-  if (!value?.trim()) return "São Luís";
-  return value
-    .split(/[,-]/)[0]
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/\b\p{L}/gu, (char) => char.toLocaleUpperCase("pt-BR"));
-}
 
 function getPreview(text?: string) {
   const fallback = "Rotina dinâmica, atendimento próximo e treinamento completo com o time Coala.";
   const source = text?.split("\n")[0]?.trim() || fallback;
   return source.length > 132 ? `${source.slice(0, 132).trim()}...` : source;
+}
+
+function countPositions(opening: PublicOpening) {
+  return Number.isInteger(opening.slots) && opening.slots > 0 ? opening.slots : 1;
 }
 
 function getRoleLabel(opening: PublicOpening) {
@@ -200,14 +188,6 @@ function pluralize(count: number, singular: string, plural: string) {
   return count === 1 ? singular : plural;
 }
 
-function Logo({ size = 26 }: { size?: number }) {
-  return (
-    <span className="inline-flex items-baseline gap-[0.3em] leading-none">
-      <span className="fd text-[#EE6FA8]" style={{ fontSize: size, letterSpacing: "-0.04em" }}>coala</span>
-      <span className="fd text-[#3FBCD9]" style={{ fontSize: size * 0.62 }}>shakes</span>
-    </span>
-  );
-}
 
 function Cup({ size = 56, fill = "#EE6FA8" }: { size?: number; fill?: string }) {
   return (
@@ -393,7 +373,6 @@ function normalizePublicStats(data: unknown): PublicStats {
 export default function VagasPage() {
   const [openings, setOpenings] = useState<PublicOpening[]>([]);
   const [stats, setStats] = useState<PublicStats>(FALLBACK_PUBLIC_STATS);
-  const [statsLoaded, setStatsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -416,15 +395,14 @@ export default function VagasPage() {
     fetch("/api/hr/public-stats")
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => setStats(normalizePublicStats(data)))
-      .catch(() => undefined)
-      .finally(() => setStatsLoaded(true));
+      .catch(() => undefined);
   }, []);
 
   const categories = useMemo(() => {
     const dynamic = Array.from(
       openings.reduce((acc, opening) => {
         const key = getRoleLabel(opening);
-        acc.set(key, (acc.get(key) ?? 0) + 1);
+        acc.set(key, (acc.get(key) ?? 0) + countPositions(opening));
         return acc;
       }, new Map<string, number>())
     )
@@ -453,7 +431,9 @@ export default function VagasPage() {
     return true;
   });
 
-  const openCount = openings.length;
+  const openCount = openings.reduce((total, opening) => total + countPositions(opening), 0);
+  const singleListing = openings.length === 1;
+  const [bannerPaused, setBannerPaused] = useState(false);
   const unitCount = stats.unitCount;
   const collaboratorCount = stats.collaboratorCount;
   const hasOpenings = openCount > 0;
@@ -461,26 +441,12 @@ export default function VagasPage() {
   const footerUnits = useMemo(() => {
     return Array.from(new Set(stats.units.map(formatUnitName)));
   }, [stats.units]);
-  const statsSummary = statsLoaded && unitCount > 0
-    ? `${openCount} ${pluralize(openCount, "vaga", "vagas")} em ${unitCount} ${pluralize(unitCount, "unidade", "unidades")}`
-    : `${openCount} ${pluralize(openCount, "vaga", "vagas")}`;
-  const hiringBadge = openCount > 0
-    ? {
-      label: "Estamos contratando",
-      dotClass: "bg-[#3FBCD9]",
-      dotPingClass: "bg-[#3FBCD9]",
-    }
-    : {
-      label: "Novas vagas em breve!",
-      dotClass: "bg-[#F7D154]",
-      dotPingClass: "bg-[#F7D154]",
-    };
   const companySummary = (
     <>
-      Somos <strong className="text-[#2A1F2A]">{unitCount} unidades Coala Shakes</strong> em São Luís/MA
+      A Coala Shakes tem <strong className="text-[#2A1F2A]">{unitCount} unidades</strong> em São Luís/MA
       {collaboratorCount > 0 ? (
         <> e <strong className="text-[#2A1F2A]">{collaboratorCount} coalas</strong></>
-      ) : null} servindo shake todo dia.
+      ) : null}.
     </>
   );
   const scrollToList = () => {
@@ -498,29 +464,31 @@ export default function VagasPage() {
       <PageStyles />
 
       <header className="sticky top-0 z-40 border-b border-[#2A1F2A]/10 bg-[#F4ECD8]/95 backdrop-blur-sm">
-        <div className="vagas-shell flex h-[68px] items-center gap-4">
-          <Link href="/vagas" aria-label="Coala Shakes vagas" className="shrink-0">
-            <Logo />
-          </Link>
-          <div className="ml-auto flex items-center gap-2">
-            <Link
-              href="/vagas/banco-de-talentos"
-              className="hidden h-10 items-center rounded-full border border-[#2A1F2A]/15 px-4 text-[13px] font-bold text-[#5B4C5B] transition hover:-translate-y-0.5 sm:inline-flex"
-            >
-              Banco de talentos
-            </Link>
-	            <a
-	              href="#vagas"
-	              onClick={(event) => {
-	                event.preventDefault();
-	                scrollToList();
-	              }}
-	              className="btn inline-flex h-10 items-center gap-1.5 bg-[#2A1F2A] px-4 text-[13px] font-bold text-white"
-	            >
-	              Ver vagas <ArrowRight className="h-3.5 w-3.5" />
-	            </a>
+        {hasOpenings ? (
+          <div className="vaga-letreiro" data-paused={bannerPaused}>
+            <a className="vaga-banner" href="#vagas" onClick={resetFilters}>
+              <span className="vaga-banner-trilho">
+                {[0, 1, 2, 3].map(copy => (
+                  <span className="vaga-banner-item fd" key={copy} aria-hidden={copy > 0 || undefined}>
+                    <Logo />
+                    <strong>Estamos contratando!</strong>
+                    <span className="vaga-banner-separador" aria-hidden="true">·</span>
+                    <strong>{singleListing ? getRoleLabel(openings[0]) : "Vagas abertas"}</strong>
+                    <span className="vaga-banner-separador" aria-hidden="true">·</span>
+                    <strong>São Luís/MA</strong>
+                    <span className="vaga-banner-cta">Ver vagas <ArrowRight size={16} aria-hidden="true" /></span>
+                  </span>
+                ))}
+              </span>
+            </a>
+            <button className="vaga-letreiro-pausa" type="button" onClick={() => setBannerPaused(!bannerPaused)}
+              aria-label={bannerPaused ? "Retomar movimento" : "Pausar movimento"} title={bannerPaused ? "Retomar movimento" : "Pausar movimento"}>
+              {bannerPaused ? "▶" : "Ⅱ"}
+            </button>
           </div>
-        </div>
+        ) : (
+          <div className="vagas-shell flex h-[68px] items-center"><Logo /></div>
+        )}
       </header>
 
       <main>
@@ -528,18 +496,7 @@ export default function VagasPage() {
           <div className="absolute -right-20 -top-24 h-[420px] w-[420px] rounded-full bg-[radial-gradient(circle,#EE6FA8_0%,transparent_65%)] opacity-55 blur-2xl" />
           <div className="absolute -left-32 top-40 h-[380px] w-[380px] rounded-full bg-[radial-gradient(circle,#3FBCD9_0%,transparent_65%)] opacity-35 blur-2xl" />
 	          <div className="vagas-shell relative pb-12 pt-10 md:pt-14">
-	            <div className="mb-6 flex items-center gap-3">
-	              <span className="stk inline-flex h-8 items-center gap-2 rounded-full bg-white px-3 text-[11.5px] font-bold uppercase tracking-wider">
-	                <span className="relative inline-flex">
-	                  <span className={`absolute inset-0 animate-ping rounded-full ${hiringBadge.dotPingClass}`} />
-	                  <span className={`relative h-2 w-2 rounded-full ${hiringBadge.dotClass}`} />
-	                </span>
-	                {hiringBadge.label}
-	              </span>
-              <span className="text-[12px] text-[#5B4C5B]">{statsSummary}</span>
-            </div>
-
-            <div className="grid items-end gap-8 md:grid-cols-12">
+	            <div className="grid items-end gap-8 md:grid-cols-12">
               <div className="md:col-span-7">
                 <h1 className="fd leading-[0.9]" style={{ fontSize: "clamp(52px,9vw,128px)" }}>
                   cresça com
@@ -552,6 +509,7 @@ export default function VagasPage() {
                   de gente, de movimento e quer crescer de verdade.
                 </p>
                 <div className="mt-8 flex flex-wrap gap-3">
+                  {hasOpenings && <a href="#vagas" className="btn inline-flex h-14 items-center gap-2 bg-[#2A1F2A] px-8 text-[15px] font-bold text-white">Escolher vaga <ArrowRight size={16} /></a>}
                   <Link
                     href="/vagas/banco-de-talentos"
                     className="btn inline-flex h-14 items-center gap-2 bg-[#EE6FA8] px-8 text-[15px] font-bold text-white"
@@ -586,7 +544,7 @@ export default function VagasPage() {
                 <div className="stk rounded-3xl bg-white p-5">
                   <div className="text-[10px] font-bold uppercase tracking-widest text-[#5B4C5B]">no mercado desde</div>
                   <div className="fd mt-1 text-[64px] leading-none text-[#EE6FA8]">2019</div>
-                  <div className="mt-1 text-[11px] text-[#5B4C5B]">servindo em São Luís</div>
+                  <div className="mt-1 text-[11px] text-[#5B4C5B]">servindo em São Luís/MA</div>
                 </div>
                 <div className="stk rounded-3xl bg-[#3FBCD9] p-5 text-white">
                   <div className="text-[10px] font-bold uppercase tracking-widest opacity-80">Nota no iFood</div>
@@ -598,6 +556,7 @@ export default function VagasPage() {
           </div>
         </section>
 
+        <hr className="vagas-shell vagas-divisoria" />
         <section className="vagas-shell py-14 md:py-20">
           <div className="mb-2 text-[11px] font-bold uppercase tracking-widest text-[#5B4C5B]">Por que Coala</div>
           <h2 className="fd mb-8 leading-[0.95]" style={{ fontSize: "clamp(34px,6vw,64px)" }}>
@@ -624,7 +583,7 @@ export default function VagasPage() {
             ))}
           </div>
 
-          <div className="stk mx-auto max-w-[1180px] rounded-3xl bg-white p-6">
+          <div className="stk rounded-3xl bg-white p-6">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
               <h3 className="fd text-[22px]">Benefícios na prática</h3>
               <span className="hidden text-[11.5px] text-[#5B4C5B] sm:block">vale pra todo mundo, do estagiário ao gerente</span>
@@ -649,14 +608,15 @@ export default function VagasPage() {
           </div>
         </section>
 
+        <hr className="vagas-shell vagas-divisoria" />
         <section id="vagas" ref={listRef} className="scroll-mt-20 py-10">
           <div className="vagas-shell stk overflow-hidden rounded-[40px]">
             <div className="bg-[#2A1F2A] px-8 pb-8 pt-12">
               <div className="mb-8 grid items-end gap-6 md:grid-cols-[1fr_auto]">
                 <div>
-                  <div className="mb-2 text-[11px] font-bold uppercase tracking-widest text-white/40">Oportunidades abertas agora</div>
+                  <div className="mb-2 text-[11px] font-bold uppercase tracking-widest text-white/40">Oportunidades</div>
                   <h2 className="fd leading-[0.9] text-white" style={{ fontSize: "clamp(44px,7vw,88px)" }}>
-                    {hasOpenings ? (
+                    {loading || error ? "Vagas" : hasOpenings ? (
                       <>vagas <span className="text-[#EE6FA8]">frescas.</span></>
                     ) : (
                       <>Novas vagas <span className="text-[#EE6FA8]">em breve!</span></>
@@ -664,7 +624,7 @@ export default function VagasPage() {
                   </h2>
                 </div>
 	                <div className="text-[16px] text-white/65">
-	                  <strong className="fd block text-[42px] leading-none text-white">{openCount}</strong>
+	                  <strong className="fd block text-[42px] leading-none text-white">{loading || error ? "—" : openCount}</strong>
 	                </div>
               </div>
 
@@ -722,8 +682,8 @@ export default function VagasPage() {
             <div className="bg-white px-8 pb-10 pt-8">
               {loading ? (
                 <div className="stk rounded-3xl bg-[#F4ECD8]/70 p-12 text-center">
-                  <h3 className="fd mb-2 text-[26px]">{hasOpenings ? "Carregando vagas..." : "Novas vagas em breve!"}</h3>
-                  <p className="text-[14px] text-[#5B4C5B]">{hasOpenings ? "Estamos consultando as oportunidades abertas." : "Nosso banco de talentos segue aberto para receber seu cadastro."}</p>
+                  <h3 className="fd mb-2 text-[26px]">Carregando vagas…</h3>
+                  <p className="text-[14px] text-[#5B4C5B]">Consultando as oportunidades abertas.</p>
                 </div>
               ) : null}
 
@@ -738,6 +698,7 @@ export default function VagasPage() {
                   <p className="text-[14px] text-[#5B4C5B]">
                     {hasFilters ? "Ajuste os filtros ou deixe seu cadastro espontâneo." : "Nosso banco de talentos segue aberto para receber seu cadastro."}
                   </p>
+                  <Link href="/vagas/banco-de-talentos" className="btn mt-5 inline-flex h-10 items-center bg-[#2A1F2A] px-5 text-sm font-bold text-white">Entrar no banco de talentos</Link>
                   {hasFilters ? (
                     <button type="button" onClick={resetFilters} className="btn mt-5 inline-flex h-10 items-center bg-[#EE6FA8] px-5 text-[13px] font-bold text-white">
                       Ver todas as vagas
@@ -748,13 +709,14 @@ export default function VagasPage() {
 
               {!loading && !error && filtered.length > 0 ? (
                 <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                  {filtered.map((opening, index) => {
+                  {filtered.map((opening) => {
                     const role = getRoleLabel(opening);
                     const meta = getRoleMeta(role);
                     const location = getLocationLabel(opening.location);
                     const closingDays = daysUntil(opening.closesAt);
                     const salaryLabel = formatPublicSalaryRange(opening.publicSalaryRange);
-                    const isNew = index < 3;
+                    const ageDays = (Date.now() - Date.parse(opening.createdAt)) / 86_400_000;
+                    const isNew = ageDays >= 0 && ageDays < 7;
                     const urgent = closingDays != null && closingDays <= 7;
                     return (
                       <Link
@@ -776,20 +738,19 @@ export default function VagasPage() {
                                   {urgent ? <span className="inline-flex items-center gap-0.5 rounded-full bg-[#FFF3CD] px-2 py-0.5 text-[9px] font-bold text-[#7A5C00]">⏱ {closingDays}d</span> : null}
                                 </div>
                               </div>
-                              <div className="mt-1 text-[11px] font-bold uppercase tracking-widest text-[#5B4C5B]">Coala {location}</div>
+                              <div className="mt-1 text-[13px] font-semibold text-[#5B4C5B]">{location}</div>
                             </div>
                           </div>
-                          <p className="mt-4 line-clamp-2 text-[13px] leading-relaxed text-[#5B4C5B]">{getPreview(opening.description)}</p>
+                          <p className="mt-4 text-[13px] leading-relaxed text-[#5B4C5B]">{getPreview(opening.description)}</p>
                           <div className="mt-auto flex flex-wrap gap-1.5 pt-4">
-                            <span className="inline-flex rounded-full bg-[#F4ECD8]/90 px-2.5 py-1 text-[11px] font-bold">{location}</span>
                             {opening.workType ? <span className="inline-flex rounded-full bg-[#F4ECD8]/90 px-2.5 py-1 text-[11px] font-bold">{WORK_TYPE_LABELS[opening.workType]}</span> : null}
                             {opening.slots > 1 ? <span className="inline-flex rounded-full bg-[#F4ECD8]/90 px-2.5 py-1 text-[11px] font-bold">{opening.slots} vagas</span> : null}
                           </div>
                         </div>
                         <div className="flex items-center justify-between border-t border-[#2A1F2A]/10 bg-[#F4ECD8]/40 px-6 py-3.5">
-                          <span className="fm text-[13px]">{salaryLabel}</span>
-                          <span className="inline-flex items-center gap-1 text-[12px] font-bold text-[#5B4C5B]">
-                            ver vaga <ChevronRight className="h-3.5 w-3.5" />
+                          {salaryLabel && <span className="fm text-[13px]">{salaryLabel}</span>}
+                          <span className="ml-auto inline-flex items-center gap-1 text-[12px] font-bold text-[#5B4C5B]">
+                            Ver vaga <ChevronRight className="h-3.5 w-3.5" />
                           </span>
                         </div>
                       </Link>
@@ -801,25 +762,29 @@ export default function VagasPage() {
           </div>
         </section>
 
-        <section className="vagas-shell py-14 text-center md:py-20">
-          <div className="mb-2 text-[11px] font-bold uppercase tracking-widest text-[#5B4C5B]">Como funciona</div>
-          <h2 className="fd mb-3 leading-[0.95]" style={{ fontSize: "clamp(32px,5.5vw,60px)" }}>
-            Do <span className="text-[#EE6FA8]">oi</span> ao <span className="text-[#3FBCD9]">crachá.</span>
-          </h2>
-          <p className="mx-auto mb-12 max-w-lg text-[15px] text-[#5B4C5B]">Processo curto, sem etapas desnecessárias.</p>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {PROCESS_STEPS.map((step, index) => (
-              <article key={step.title} className="stk rounded-3xl bg-white p-6 text-left">
-                <div className="fd flex h-11 w-11 items-center justify-center rounded-xl text-xl" style={{ background: step.color, color: step.textColor || "white" }}>
-                  {index + 1}
-                </div>
-                <h3 className="fd mt-5 text-[19px]">{step.title}</h3>
-                <p className="mt-2 text-[13px] leading-relaxed text-[#5B4C5B]">{step.text}</p>
-              </article>
-            ))}
+        <hr className="vagas-shell vagas-divisoria" />
+        <section id="como-funciona" aria-labelledby="titulo-processo" className="text-center">
+          <div className="vagas-shell py-14 md:py-20">
+            <div className="mb-2 text-[11px] font-bold uppercase tracking-widest text-[#5B4C5B]">Como funciona</div>
+            <h2 id="titulo-processo" className="fd mb-3 leading-[0.95]" style={{ fontSize: "clamp(32px,5.5vw,60px)" }}>
+              Do <span className="text-[#EE6FA8]">oi</span> ao <span className="text-[#3FBCD9]">crachá.</span>
+            </h2>
+            <p className="mx-auto mb-12 max-w-lg text-[15px] text-[#5B4C5B]">Veja o que acontece depois que você se candidata.</p>
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {PROCESS_STEPS.map((step, index) => (
+                <article key={step.title} className="stk rounded-3xl bg-white p-6 text-left">
+                  <div className="fd flex h-11 w-11 items-center justify-center rounded-xl text-xl" style={{ background: step.color, color: step.textColor || "white" }}>
+                    {index + 1}
+                  </div>
+                  <h3 className="fd mt-5 text-[19px]">{step.title}</h3>
+                  <p className="mt-2 text-[13px] leading-relaxed text-[#5B4C5B]">{step.text}</p>
+                </article>
+              ))}
+            </div>
           </div>
         </section>
 
+        <hr className="vagas-shell vagas-divisoria" />
         <section className="vagas-readable py-14 md:py-20">
           <div className="mb-2 text-center text-[11px] font-bold uppercase tracking-widest text-[#5B4C5B]">Dúvidas frequentes</div>
           <h2 className="fd mb-10 text-center" style={{ fontSize: "clamp(28px,5vw,52px)" }}>A gente respondeu antes.</h2>
@@ -849,7 +814,7 @@ export default function VagasPage() {
           <div>
             <Logo />
             <p className="mt-6 max-w-[420px] text-[14px] leading-relaxed text-white/50">
-              Shakes únicos, rotina dinâmica e um ambiente bom para trabalhar. Estamos em São Luís desde 2019.
+              Shakes únicos, rotina dinâmica e um ambiente bom para trabalhar. Estamos em São Luís/MA desde 2019.
             </p>
             <div className="mt-6 flex gap-2">
               <a href="https://www.instagram.com/coalashakes/" target="_blank" className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white/70 transition hover:-translate-y-0.5" rel="noreferrer">
@@ -871,8 +836,8 @@ export default function VagasPage() {
                   <li key={location} className="grid grid-cols-[6px_1fr] items-start gap-3">
                     <span className="mt-[0.45rem] h-1.5 w-1.5 shrink-0 rounded-full bg-[#EE6FA8]" />
                     <span className="min-w-0 leading-snug">
-                      <span className="block text-white/58">Coala {location}</span>
-                      <span className="mt-0.5 block text-[12px] text-white/30">São Luís · MA</span>
+                      <span className="block text-white/58">{location}</span>
+                      <span className="mt-0.5 block text-[12px] text-white/30">São Luís/MA</span>
                     </span>
                   </li>
                 ))}
