@@ -62,11 +62,13 @@ test("modal de contagem salva rascunho sem polling nem refresh durante a digita�
   assert.match(countingDialogSource, /draft\.lines\.filter\(\(line\) => dirtyIds\.has\(line\.id\)\)/);
 });
 
-test("modal mostra todos os canais, fluxo das divergências e justificativa somente do Financeiro", () => {
+test("modal mostra todos os canais, diferenças calculadas e permite conferir apenas os valores", () => {
   assert.match(countingDialogSource, /manualLines\.map/);
   assert.match(countingDialogSource, /automaticLines\.map/);
   assert.doesNotMatch(countingDialogSource, /Justificativa do Caixa/);
-  assert.match(countingDialogSource, /Justificativa do Financeiro/);
+  for (const source of [countingDialogSource, dayPageSource]) {
+    assert.doesNotMatch(source, /<Textarea value=\{line\.note|Falta justificativa/);
+  }
   assert.match(countingDialogSource, /PDV esperado/);
   assert.match(countingDialogSource, /Caixa informado/);
   assert.match(countingDialogSource, /Financeiro contado/);
