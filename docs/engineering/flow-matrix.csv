@@ -106,8 +106,8 @@ src/app/dashboard/hr/org-chart/page.tsx,active,organization,
 src/app/dashboard/hr/recruitment/forms/page.tsx,redirect,recruitment,/dashboard/settings?department=pessoal&tab=recruitment
 src/app/dashboard/hr/recruitment/integration/clinics/page.tsx,redirect,registry,/dashboard/registration/entities
 src/app/dashboard/hr/recruitment/integration/page.tsx,active,hr-integration,
-src/app/dashboard/hr/recruitment/page.tsx,active,recruitment,Em produção exibe tela de construção
-src/app/dashboard/hr/recruitment/talents/page.tsx,active,recruitment,
+src/app/dashboard/hr/recruitment/page.tsx,active,recruitment,Gestão de vagas e triagem por cargo para o RH autenticado
+src/app/dashboard/hr/recruitment/talents/page.tsx,active,recruitment,Banco por cargo com fila de avaliação e descarte com histórico
 src/app/dashboard/import/page.tsx,inactive,,
 src/app/dashboard/inventory/page.tsx,active,inventory-conversion,
 src/app/dashboard/inventory-control/page.tsx,active,stock-control,
