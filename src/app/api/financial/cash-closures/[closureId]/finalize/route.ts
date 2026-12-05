@@ -70,14 +70,6 @@ function throwFinalizationError(cause: unknown): never {
       cause,
     });
   }
-  if (message.includes("Toda falta")) {
-    throw new AppError({
-      code: "CASH_CLOSURE_DIVERGENCE_NOTE_REQUIRED",
-      kind: "VALIDATION",
-      safeMessage: "O Financeiro deve justificar cada falta confirmada antes de finalizar.",
-      cause,
-    });
-  }
   if (message.includes("não pode avançar")) {
     throw new AppError({ code: "CASH_CLOSURE_STATE_CONFLICT", kind: "CONFLICT", cause });
   }

@@ -517,7 +517,7 @@ test("finaliza e aloca cada operador sem aguardar o restante do dia", async () =
   assert.equal(batch.items.filter((item) => item.closureId === closureId).reduce((sum, item) => sum + item.amountCents, 0), 17_000);
 });
 
-test("finalização exige justificativa somente da falta confirmada pelo Financeiro", async () => {
+test("finalização registra falta informando somente os valores do Caixa e do Financeiro", async () => {
   const workspaceId = "workspace-integration-finance-note-only";
   const kioskId = "kiosk-integration-finance-note-only";
   const date = "2035-07-08";
@@ -535,7 +535,6 @@ test("finalização exige justificativa somente da falta confirmada pelo Finance
       id: cashLine.id,
       reportedCents: 9_800,
       countedCents: 9_900,
-      note: "Falta confirmada pelo Financeiro",
     }],
     actor,
     { editReported: true, editCounted: true },
@@ -552,7 +551,9 @@ test("finalização exige justificativa somente da falta confirmada pelo Finance
   const finalizedCashLine = finalized.lines.find((line) => line.channel === "cash");
   assert.ok(finalizedCashLine);
   assert.equal(finalizedCashLine.reportedNote, null);
-  assert.equal(finalizedCashLine.note, "Falta confirmada pelo Financeiro");
+  assert.equal(finalizedCashLine.note, null);
+  assert.equal(finalizedCashLine.differenceCents, -100);
+  assert.equal(finalized.closure.status, "approved");
 });
 
 test("preserva a contagem na DRE sem criar depósito quando o fechamento é somente DRE", async () => {
