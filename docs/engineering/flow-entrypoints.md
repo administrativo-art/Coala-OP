@@ -890,6 +890,7 @@ Arquivos locais percorridos: 40.
 Chamadas candidatas encontradas:
 
 - `/api/documents/generate` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/documents/generate/route.ts`](../../src/app/api/documents/generate/route.ts)
+- `/api/hr/applications/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx)
 - `/api/hr/aso-clinics` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/aso-clinics/route.ts`](../../src/app/api/hr/aso-clinics/route.ts)
 - `/api/hr/bootstrap` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/bootstrap/route.ts`](../../src/app/api/hr/bootstrap/route.ts)
 - `/api/hr/candidates` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/candidates/route.ts`](../../src/app/api/hr/candidates/route.ts)
@@ -1521,11 +1522,12 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/hr/recruitment/page.tsx`](../../src/app/dashboard/hr/recruitment/page.tsx), [`src/app/dashboard/hr/recruitment/talents/page.tsx`](../../src/app/dashboard/hr/recruitment/talents/page.tsx).
 
-Arquivos locais percorridos: 42.
+Arquivos locais percorridos: 43.
 
 Chamadas candidatas encontradas:
 
 - `/api/documents/generate` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/documents/generate/route.ts`](../../src/app/api/documents/generate/route.ts)
+- `/api/hr/applications/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx)
 - `/api/hr/aso-clinics` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/aso-clinics/route.ts`](../../src/app/api/hr/aso-clinics/route.ts)
 - `/api/hr/bootstrap` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/bootstrap/route.ts`](../../src/app/api/hr/bootstrap/route.ts)
 - `/api/hr/candidates` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/candidates/route.ts`](../../src/app/api/hr/candidates/route.ts)
@@ -1693,6 +1695,7 @@ Chamadas candidatas encontradas:
 - `/api/financial/budgets/forecast-conversion` — interface [`src/features/financial/components/settings/budget-forecast-conversion.tsx`](../../src/features/financial/components/settings/budget-forecast-conversion.tsx); rota candidata [`src/app/api/financial/budgets/forecast-conversion/route.ts`](../../src/app/api/financial/budgets/forecast-conversion/route.ts)
 - `/api/financial/budgets/person-references` — interface [`src/features/financial/components/settings/budget-api.ts`](../../src/features/financial/components/settings/budget-api.ts); rota candidata [`src/app/api/financial/budgets/person-references/route.ts`](../../src/app/api/financial/budgets/person-references/route.ts)
 - `/api/financial/data` — interface [`src/features/financial/components/settings/account-plans-management.tsx`](../../src/features/financial/components/settings/account-plans-management.tsx); rota candidata [`src/app/api/financial/data/route.ts`](../../src/app/api/financial/data/route.ts)
+- `/api/hr/applications/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx)
 - `/api/hr/aso-clinics` — interface [`src/components/entity-management.tsx`](../../src/components/entity-management.tsx); rota candidata [`src/app/api/hr/aso-clinics/route.ts`](../../src/app/api/hr/aso-clinics/route.ts)
 - `/api/hr/bootstrap` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/bootstrap/route.ts`](../../src/app/api/hr/bootstrap/route.ts)
 - `/api/hr/candidates` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/candidates/route.ts`](../../src/app/api/hr/candidates/route.ts)

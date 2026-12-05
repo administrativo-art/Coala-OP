@@ -261,7 +261,7 @@ export function normalizeRecruitmentQuestions(value: unknown): HrFormQuestion[] 
       if (hiddenOptions.length > 0) config.hiddenOptions = hiddenOptions;
       if (rawConfig.multiline === true) config.multiline = true;
       if (typeof rawConfig.placeholder === "string" && rawConfig.placeholder.trim()) {
-        config.placeholder = rawConfig.placeholder.trim().slice(0, 180);
+        config.placeholder = rawConfig.placeholder.trim().slice(0, 300);
       }
 
       return {

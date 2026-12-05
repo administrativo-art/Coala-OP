@@ -1,5 +1,8 @@
 "use client";
 
+import { Logo, getLocationLabel } from "../recruitment-brand";
+import { RelevantPeriodsField } from "@/components/hr/recruitment/relevant-periods-field";
+import { hasKioskRubric, type RelevantPeriod } from "@/lib/kiosk-experience";
 import React, { use, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -18,6 +21,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { KIOSK_PHONE_ID } from "@/lib/kiosk-attendant-form";
 import type { HrFormQuestion, JobRoleSalaryRange } from "@/types";
 import {
   buildRecruitmentQuestionTree,
@@ -80,14 +84,6 @@ function hasAnswer(value: unknown) {
   return true;
 }
 
-function getLocationLabel(value?: string) {
-  if (!value?.trim()) return "São Luís";
-  return value
-    .split(/[,-]/)[0]
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/\b\p{L}/gu, (char) => char.toLocaleUpperCase("pt-BR"));
-}
 
 function daysUntil(date?: string) {
   if (!date) return null;
@@ -112,14 +108,6 @@ function formatPublicSalaryRange(range?: JobRoleSalaryRange | null) {
   return "Salário a combinar";
 }
 
-function Logo({ size = 26 }: { size?: number }) {
-  return (
-    <span className="inline-flex items-baseline gap-[0.3em] leading-none">
-      <span className="fd text-[#EE6FA8]" style={{ fontSize: size, letterSpacing: "-0.04em" }}>coala</span>
-      <span className="fd text-[#3FBCD9]" style={{ fontSize: size * 0.62 }}>shakes</span>
-    </span>
-  );
-}
 
 function PageStyles() {
   return (
@@ -367,13 +355,15 @@ export default function VagaDetailPage({ params }: { params: Promise<{ slug: str
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [consent, setConsent] = useState(false);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
+  const [relevantPeriods, setRelevantPeriods] = useState<RelevantPeriod[]>();
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const visibleQuestions = opening
     ? getConditionallyVisibleRecruitmentQuestions(opening.formQuestions ?? [], answers)
     : [];
-  const visibleQuestionSections = groupRecruitmentQuestionsBySection(visibleQuestions, "Perguntas de triagem");
+  const contactQuestion = visibleQuestions.find(question => question.id === KIOSK_PHONE_ID);
+  const visibleQuestionSections = groupRecruitmentQuestionsBySection(visibleQuestions.filter(question => question !== contactQuestion), "Perguntas de triagem");
   const handleQuestionAnswer = (questionId: string, value: unknown) => {
     if (!opening) return;
     setAnswers((current) => {
@@ -425,10 +415,11 @@ export default function VagaDetailPage({ params }: { params: Promise<{ slug: str
         slug,
         name: form.name.trim(),
         email: form.email.trim(),
-        phone: form.phone.trim(),
+        phone: contactQuestion ? String(visibleAnswers[contactQuestion.id] ?? "").trim() : form.phone.trim(),
         message: form.message.trim(),
         source: "site",
         formAnswers: visibleAnswers,
+        relevantPeriods,
       };
 
       if (resumeFile) {
@@ -497,7 +488,7 @@ export default function VagaDetailPage({ params }: { params: Promise<{ slug: str
   const workTypeLabel = opening.workType ? WORK_TYPE_LABELS[opening.workType] : null;
   const contractTypeLabel = opening.contractTypeLabel?.trim() || null;
   const badges: Array<{ icon: typeof MapPin; label: string }> = [
-    { icon: MapPin, label: `Coala ${location}` },
+    { icon: MapPin, label: location },
     ...(workTypeLabel ? [{ icon: Monitor, label: workTypeLabel }] : []),
     ...(salaryLabel ? [{ icon: Banknote, label: salaryLabel }] : []),
     ...(opening.slots > 1 ? [{ icon: Users, label: `${opening.slots} vagas` }] : []),
@@ -550,7 +541,7 @@ export default function VagaDetailPage({ params }: { params: Promise<{ slug: str
             <div className="grid gap-4 md:grid-cols-3">
               <div className="stk rounded-[24px] bg-white p-5">
                 <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-[#5B4C5B]">Local</div>
-                <p className="text-[16px] font-bold text-[#2A1F2A]">{opening.location || `Coala ${location}`}</p>
+                <p className="text-[16px] font-bold text-[#2A1F2A]">{location}</p>
               </div>
               <div className="stk rounded-[24px] bg-white p-5">
                 <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-[#5B4C5B]">Jornada</div>
@@ -629,8 +620,11 @@ export default function VagaDetailPage({ params }: { params: Promise<{ slug: str
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[12px] font-bold">Telefone</label>
-                  <input type="tel" value={form.phone} onChange={set("phone")} placeholder="(98) 9 0000-0000" className="fld h-[54px]" />
+                  <label className="mb-1.5 block text-[12px] font-bold">{contactQuestion?.text ?? "Telefone"}{contactQuestion?.required && " *"}</label>
+                  <input type="tel" required={contactQuestion?.required} value={contactQuestion ? String(answers[contactQuestion.id] ?? "") : form.phone} onChange={(event) => {
+                    if (contactQuestion) handleQuestionAnswer(contactQuestion.id, event.target.value);
+                    else set("phone")(event);
+                  }} placeholder="(98) 9 0000-0000" className="fld h-[54px]" />
                 </div>
 
                 <div>
@@ -657,6 +651,7 @@ export default function VagaDetailPage({ params }: { params: Promise<{ slug: str
                   <textarea value={form.message} onChange={set("message")} rows={4} placeholder="Conte um pouco sobre você..." className="fld resize-none" />
                 </div>
 
+                {hasKioskRubric(opening.formQuestions ?? []) && <RelevantPeriodsField value={relevantPeriods} onChange={setRelevantPeriods} />}
                 {visibleQuestionSections.length > 0 ? (
                   <div className="space-y-4 border-t border-[#2A1F2A]/10 pt-5">
                     <h3 className="fd text-[18px]">Perguntas de triagem</h3>

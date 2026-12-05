@@ -47,4 +47,5 @@ Nomes encontrados no worktree `Coala-OP-financial-agent-hierarchy` em 2026-09-23
 
 | Nome | Papel | Configuração |
 | --- | --- | --- |
-| Natasha Romanoff | Montagem e revisão de escalas; piloto consultivo no Codex CLI | `natasha` |
+| Natasha Romanoff | Montagem e revisão de escalas no Codex CLI | `natasha` |
+| Peggy Carter | Recrutamento do Departamento Pessoal, formulários e avaliação de candidaturas por vaga | `peggy` |

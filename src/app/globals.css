@@ -967,3 +967,41 @@
   .coala-shimmer-word { animation: none; background: none; color: var(--ds-accent-kicker-dark); -webkit-text-fill-color: currentColor; }
   .coala-shimmer-divider { animation: none; background: var(--ds-accent-kicker-dark); box-shadow: none; }
 }
+
+.vaga-banner {
+  display: block; flex: 1; min-width: 0; overflow: hidden; color: #f5ebdd;
+}
+.vaga-letreiro { display: flex; align-items: center; background: #1e1b2e; }
+.vaga-banner-trilho { display: flex; width: max-content; }
+.vaga-banner-item {
+  display: inline-flex; flex: none; align-items: center; gap: 18px; min-height: 72px;
+  padding: 8px 32px; white-space: nowrap;
+  font-size: 28px; line-height: 1;
+}
+.vaga-banner-item strong { font-weight: inherit; }
+.vaga-banner-item img { flex: none; width: 104px; height: 50px; }
+.vaga-banner-separador { color: #ff4fa3; }
+.vaga-banner-separador ~ .vaga-banner-separador { color: #3fd6ee; }
+.vaga-banner-cta { display: inline-flex; align-items: center; gap: 6px; color: #3fd6ee; font-size: 15px; line-height: 1.3; letter-spacing: normal; text-transform: none; }
+.vaga-letreiro-pausa { display: none; }
+.vaga-banner:focus-visible,.vaga-letreiro-pausa:focus-visible { outline: 2px solid #ff4fa3; outline-offset: -3px; }
+@keyframes vagas-deslizar { to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: no-preference) {
+  .vaga-banner-trilho { animation: vagas-deslizar 68s linear infinite; }
+  .vaga-letreiro[data-paused="true"] .vaga-banner-trilho,.vaga-banner:is(:hover,:focus-visible) .vaga-banner-trilho { animation-play-state: paused; }
+  .vaga-letreiro-pausa { display: block; flex: none; width: 36px; height: 36px; margin: 6px; border: 1px solid #706b81; border-radius: 50%; color: #f5ebdd; }
+}
+@media (max-width: 680px) {
+  .vaga-banner-item { font-size: 18px; gap: 10px; padding-inline: 16px; }
+  .vaga-banner-item img { width: 78px; height: 38px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vaga-banner-trilho { width: 100%; justify-content: center; }
+  .vaga-banner-item { max-width: 100%; flex-wrap: wrap; justify-content: center; white-space: normal; }
+  .vaga-banner-item[aria-hidden="true"] { display: none; }
+}
+.vagas-publicas hr.vagas-divisoria {
+  border: 0;
+  border-top: 1px solid rgba(42, 31, 42, 0.12);
+  margin-block: 0;
+}

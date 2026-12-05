@@ -2,9 +2,9 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **606**
-- Totalmente contratados: **298**
-- Legados congelados: **308**
+- Arquivos de rota: **607**
+- Totalmente contratados: **301**
+- Legados congelados: **306**
 - Exceções temporárias: **0**
 - Violações: **0**
 
@@ -383,7 +383,8 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/goals/periods/[periodId]/status` | POST ✓ | `CONTRACTED` | [src/app/api/goals/periods/[periodId]/status/route.ts](../../src/app/api/goals/periods/[periodId]/status/route.ts) |
 | `/api/goals/schedule-shifts` | GET ✓ | `CONTRACTED` | [src/app/api/goals/schedule-shifts/route.ts](../../src/app/api/goals/schedule-shifts/route.ts) |
 | `/api/hr/accountant/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/accountant/[token]/route.ts](../../src/app/api/hr/accountant/[token]/route.ts) |
-| `/api/hr/apply` | POST | `LEGACY_BASELINE` | [src/app/api/hr/apply/route.ts](../../src/app/api/hr/apply/route.ts) |
+| `/api/hr/applications/[applicationId]/soft-sales-review` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/applications/[applicationId]/soft-sales-review/route.ts](../../src/app/api/hr/applications/[applicationId]/soft-sales-review/route.ts) |
+| `/api/hr/apply` | POST ✓ | `CONTRACTED` | [src/app/api/hr/apply/route.ts](../../src/app/api/hr/apply/route.ts) |
 | `/api/hr/aso-clinics` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/aso-clinics/route.ts](../../src/app/api/hr/aso-clinics/route.ts) |
 | `/api/hr/aso/candidate/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/aso/candidate/[token]/route.ts](../../src/app/api/hr/aso/candidate/[token]/route.ts) |
 | `/api/hr/aso/clinic/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/aso/clinic/[token]/route.ts](../../src/app/api/hr/aso/clinic/[token]/route.ts) |
@@ -445,7 +446,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/hr/roles` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/roles/route.ts](../../src/app/api/hr/roles/route.ts) |
 | `/api/hr/roles/[roleId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/roles/[roleId]/route.ts](../../src/app/api/hr/roles/[roleId]/route.ts) |
 | `/api/hr/roles/[roleId]/sync-profile` | POST | `LEGACY_BASELINE` | [src/app/api/hr/roles/[roleId]/sync-profile/route.ts](../../src/app/api/hr/roles/[roleId]/sync-profile/route.ts) |
-| `/api/hr/talent` | POST | `LEGACY_BASELINE` | [src/app/api/hr/talent/route.ts](../../src/app/api/hr/talent/route.ts) |
+| `/api/hr/talent` | POST ✓ | `CONTRACTED` | [src/app/api/hr/talent/route.ts](../../src/app/api/hr/talent/route.ts) |
 | `/api/hr/termination-accountant/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/termination-accountant/[token]/route.ts](../../src/app/api/hr/termination-accountant/[token]/route.ts) |
 | `/api/hr/termination-documents/[token]` | GET | `LEGACY_BASELINE` | [src/app/api/hr/termination-documents/[token]/route.ts](../../src/app/api/hr/termination-documents/[token]/route.ts) |
 | `/api/hr/terminations` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/terminations/route.ts](../../src/app/api/hr/terminations/route.ts) |
