@@ -149,7 +149,9 @@ export const GET=secureRoute({contract,enforcer},async ({security})=>{
     : fallbackPublicForm;
 
   if(roleId){
-    if(!catalog.roles.some(role=>role.id===roleId))return NextResponse.json({error:"Cargo indisponível."},{status:404});
+    if (!catalog.roles.some(role => role.id === roleId)) {
+      throw new AppError({ code: "HR_ROLE_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Cargo indisponível." });
+    }
     const record=await hrDbAdmin.collection("jobRoles").doc(roleId).get();
     const questions=record.get("formQuestions");
     if(Array.isArray(questions)&&questions.length){
