@@ -232,9 +232,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
               lines: draft.lines.map((line) => ({
                 id: line.id,
                 reportedCents: line.reportedCents,
-                reportedNote: line.reportedNote,
                 countedCents: line.countedCents,
-                note: line.note,
               })),
             },
           }),
@@ -276,7 +274,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [saveState]);
 
-  function updateLine(id: string, patch: Partial<Pick<CashClosureLine, "reportedCents" | "reportedNote" | "countedCents" | "note">>) {
+  function updateLine(id: string, patch: Partial<Pick<CashClosureLine, "reportedCents" | "countedCents">>) {
     const current = latestData.current;
     if (!current) return;
     const lines = current.lines.map((line) => {
@@ -640,7 +638,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
               <div className="relative"><CentsInput value={line.reportedCents} onChange={(value) => updateLine(line.id, { reportedCents: value })} disabled={!groupCashierEditable || automatic} ariaLabel={`Valor informado pelo Caixa em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", automatic && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", groupCashierEditable && !automatic && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{automatic && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}</div>
               <div className="relative"><CentsInput value={line.countedCents} onChange={(value) => updateLine(line.id, { countedCents: value })} disabled={!groupFinanceEditable || automatic} ariaLabel={`Valor conferido pelo Financeiro em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", automatic && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", groupFinanceEditable && !automatic && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{automatic && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}</div>
               <div><strong className={cn("inline-flex min-h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", line.reportedCents === null || line.countedCents === null ? "bg-ds-muted text-ds-ink-muted" : line.differenceCents === 0 ? "bg-ds-ok-bg text-ds-ok" : (line.differenceCents ?? 0) > 0 ? "bg-ds-info-bg text-ds-info" : "bg-ds-danger-bg text-ds-danger")}>{line.reportedCents === null ? "Caixa não informou" : line.countedCents === null ? "Aguardando Financeiro" : automatic ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Conferido</> : result.label}</strong>{hasReportedDifference && <p className="mt-1 text-[10.5px] text-ds-ink-muted">Caixa × PDV: {differenceLabel(line.reportedDifferenceCents)}</p>}{line.conferenceDifferenceCents !== null && line.conferenceDifferenceCents !== 0 && <p className="text-[10.5px] text-ds-ink-muted">Financeiro × Caixa: {differenceLabel(line.conferenceDifferenceCents)}</p>}</div>
-              {hasFinanceDifference && <div className="lg:col-span-6 lg:pl-[29px]"><Textarea value={line.note ?? ""} onChange={(event) => updateLine(line.id, { note: event.target.value })} disabled={!groupFinanceEditable} placeholder="Parecer obrigatório do Financeiro sobre a falta apurada" className="min-h-[52px] border-ds-confirm-border bg-ds-danger-bg text-[12.5px]" /></div>}
+              {line.note && <p className="text-xs text-ds-ink-muted lg:col-span-6 lg:pl-[29px]">Justificativa registrada: {line.note}</p>}
             </div>;
           })}
         </CardContent>

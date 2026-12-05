@@ -81,7 +81,7 @@ function groupsFromPayload(data: CashClosureWithLines | null) {
 }
 function updatedLine(
   line: CashClosureLine,
-  patch: Partial<Pick<CashClosureLine, "reportedCents" | "reportedNote" | "countedCents" | "note">>,
+  patch: Partial<Pick<CashClosureLine, "reportedCents" | "countedCents">>,
 ) {
   const next = { ...line, ...patch };
   const reportedDifferenceCents = next.reportedCents === null
@@ -285,9 +285,7 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
               lines: draft.lines.filter((line) => dirtyIds.has(line.id)).map((line) => ({
                 id: line.id,
                 reportedCents: line.reportedCents,
-                reportedNote: line.reportedNote,
                 countedCents: line.countedCents,
-                note: line.note,
               })),
             },
             });
@@ -335,7 +333,7 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
 
   function updateClosureLine(
     lineId: string,
-    patch: Partial<Pick<CashClosureLine, "reportedCents" | "reportedNote" | "countedCents" | "note">>,
+    patch: Partial<Pick<CashClosureLine, "reportedCents" | "countedCents">>,
   ) {
     if (!editable || changingDate) return;
     const current = latestData.current;
@@ -509,8 +507,6 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
   const activeOperator = activeGroup?.operator ?? null;
   const operatorFinalized = activeOperator?.status === "approved";
   const incomplete = activeGroup?.lines.some((line) => line.reportedCents === null || line.countedCents === null) ?? true;
-  const missingFinanceNote = activeGroup?.lines.some((line) => (line.differenceCents ?? 0) < 0 && !line.note?.trim()) ?? false;
-  const missingNote = missingFinanceNote;
   const supplySummary = activeGroup
     ? cashSupplyClassificationSummary(activeGroup.lines, { operatorStatus: activeOperator?.status })
     : { required: false, total: 0, pending: 0, cashFundCents: 0, supplyCents: 0 };
@@ -558,7 +554,6 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
           <ArrowRight className="mx-auto h-4 w-4 self-center rotate-90 text-ds-ink-faint lg:rotate-0" aria-hidden="true" />
           <div className={cn("rounded-xl px-3 py-2.5", differenceClass(line.differenceCents))}><span className="block text-[10px] font-extrabold uppercase tracking-wide opacity-75">Resultado final</span><strong className="mt-1 block text-sm">{differenceLabel(line.differenceCents)}</strong><span className="mt-1 block font-semibold">Financeiro × malote esperado</span></div>
         </div>}
-        {(financeShortage || line.note) && <label className="block"><span className="mb-1.5 block text-xs font-bold text-ds-ink-muted">Justificativa do Financeiro</span><Textarea value={line.note ?? ""} onChange={(event) => updateClosureLine(line.id, { note: event.target.value })} disabled={!canEditCounted} placeholder="Obrigatória quando a conferência encontrou falta em relação ao PDV" className="min-h-16 resize-y bg-white" /></label>}
       </div>;
         })}
       </div>
@@ -669,7 +664,6 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
       </div>
       {renderOperatorChannels()}
       {!operatorFinalized && incomplete && <p className="rounded-xl border border-ds-alert-border bg-ds-alert-bg px-4 py-3 text-xs font-semibold text-ds-alert-ink">Preencha todos os canais manuais do Caixa e do Financeiro. R$ 0,00 pode ser finalizado normalmente.</p>}
-      {!operatorFinalized && missingFinanceNote && <p className="rounded-xl border border-ds-confirm-border bg-ds-danger-bg px-4 py-3 text-xs font-semibold text-ds-danger">O Financeiro deve justificar cada falta encontrada em relação ao malote esperado.</p>}
       <CashSuppliesPanel data={data} editable={editable && !working} operatorId={activeGroup.operatorId} onClassify={classifySupply} />
       <CashWithdrawalsPanel key={`${data.closure.id}:${activeGroup.operatorId}`} data={data} editable={editable && !working} operatorId={activeGroup.operatorId} />
     </div>;
@@ -680,8 +674,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
           <h2 className="text-2xl font-extrabold tracking-tight text-ds-ink">Revise e finalize {activeGroup.name}</h2>
           <p className="mt-2 max-w-xl text-sm leading-6 text-ds-ink-muted">Confira os valores, suprimentos e sangrias antes de finalizar. Depois disso, os dados ficam bloqueados até uma reabertura.</p>
         </div>
-        <Badge className={cn("px-3 py-1.5", operatorFinalized ? "bg-ds-ok-bg text-ds-ok hover:bg-ds-ok-bg" : incomplete || missingNote || missingSupplyClassification ? "bg-ds-warn-bg text-ds-warn hover:bg-ds-warn-bg" : "bg-ds-ok-bg text-ds-ok hover:bg-ds-ok-bg")}>
-          {operatorFinalized ? "Finalizado" : incomplete ? "Faltam valores" : missingSupplyClassification ? "Faltam suprimentos" : missingNote ? "Falta justificativa" : "Pronto para finalizar"}
+        <Badge className={cn("px-3 py-1.5", operatorFinalized ? "bg-ds-ok-bg text-ds-ok hover:bg-ds-ok-bg" : incomplete || missingSupplyClassification ? "bg-ds-warn-bg text-ds-warn hover:bg-ds-warn-bg" : "bg-ds-ok-bg text-ds-ok hover:bg-ds-ok-bg")}>
+          {operatorFinalized ? "Finalizado" : incomplete ? "Faltam valores" : missingSupplyClassification ? "Faltam suprimentos" : "Pronto para finalizar"}
         </Badge>
       </div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
@@ -706,7 +700,6 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
       {operatorFinalized && <p className="rounded-xl border border-ds-ok/30 bg-ds-ok-bg px-4 py-3 text-sm font-bold text-ds-ok"><CheckCircle2 className="mr-2 inline h-4 w-4" />{activeGroup.name} já foi finalizado. Para corrigir, reabra a contagem no fechamento.</p>}
       {!operatorFinalized && incomplete && <p className="text-xs font-semibold text-ds-warn">Volte à etapa 3 para preencher os canais manuais.</p>}
       {!operatorFinalized && missingSupplyClassification && <p className="text-xs font-semibold text-ds-danger">Volte à etapa 3 para classificar cada suprimento como Fundo de caixa ou Suprimento.</p>}
-      {!operatorFinalized && missingNote && <p className="text-xs font-semibold text-ds-danger">Volte à etapa 3 para completar as justificativas do Financeiro.</p>}
     </div>;
   }
 
@@ -745,10 +738,10 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
             <Button type="button" variant="ds-secondary" size="lg" disabled={activeStep === 1 || !!working} onClick={() => setActiveStep((current) => Math.max(1, current - 1) as CountingStep)}><ArrowLeft className="mr-1.5 h-4 w-4" />Voltar</Button>
             {activeStep === 1 && <Button type="button" variant="primary-modal" size="lg" disabled={!date || loading || loadError || missing || groups.length === 0} onClick={() => setActiveStep(2)}>Escolher operador<ArrowRight className="ml-2 h-4 w-4" /></Button>}
             {activeStep === 2 && <Button type="button" variant="primary-modal" size="lg" disabled={!activeGroup} onClick={() => setActiveStep(3)}>{operatorFinalized ? "Revisar operador" : "Começar contagem"}<ArrowRight className="ml-2 h-4 w-4" /></Button>}
-            {activeStep === 3 && <Button type="button" variant="primary-modal" size="lg" disabled={!activeGroup || incomplete || missingNote || missingSupplyClassification} onClick={() => setActiveStep(4)}>Revisar finalização<ArrowRight className="ml-2 h-4 w-4" /></Button>}
+            {activeStep === 3 && <Button type="button" variant="primary-modal" size="lg" disabled={!activeGroup || incomplete || missingSupplyClassification} onClick={() => setActiveStep(4)}>Revisar finalização<ArrowRight className="ml-2 h-4 w-4" /></Button>}
             {activeStep === 4 && (operatorFinalized
               ? <Button type="button" variant="primary-modal" size="lg" onClick={() => setActiveStep(2)}>Voltar aos operadores<ArrowRight className="ml-2 h-4 w-4" /></Button>
-              : <Button type="button" variant="primary-modal" size="lg" disabled={!editable || !!working || !activeOperator || incomplete || missingNote || missingSupplyClassification} onClick={() => activeOperator && void finalizeOperator(activeOperator)}>{working === `finalize:${activeGroup?.operatorId}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}Finalizar operador</Button>)}
+              : <Button type="button" variant="primary-modal" size="lg" disabled={!editable || !!working || !activeOperator || incomplete || missingSupplyClassification} onClick={() => activeOperator && void finalizeOperator(activeOperator)}>{working === `finalize:${activeGroup?.operatorId}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}Finalizar operador</Button>)}
           </div>
         </footer>
       </main>
