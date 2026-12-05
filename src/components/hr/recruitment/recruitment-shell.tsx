@@ -1,5 +1,6 @@
 "use client";
 
+import { RoleBank } from "./role-bank";
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, useDroppable, useDraggable, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
@@ -4600,7 +4601,7 @@ function TalentsView({ candidates, roles, openings, getToken, canManage, onOpen,
   const [reactivationNote, setReactivationNote] = useState('');
   const [reactivationError, setReactivationError] = useState<string | null>(null);
 
-  const talentPoolCandidates = candidates.filter(c => c.status === TALENT_POOL_STATUS || c.source === 'talent_pool');
+  const talentPoolCandidates = candidates.filter(c => (c.status === TALENT_POOL_STATUS || c.source === 'talent_pool') && !['rejected','withdrawn'].includes(c.status) && !Object.values(c.bankDecisions??{}).some(d=>d.stage==='discarded'));
   const activeOpenings = openings.filter(opening => opening.status === 'open');
   const selectedReactivationOpening = activeOpenings.find(opening => opening.id === reactivationOpeningId) ?? null;
   const reactivationStages = normalizeRecruitmentStages(selectedReactivationOpening?.pipelineStages);
@@ -7543,6 +7544,7 @@ export function RecruitmentShell({ section = 'jobs' }: { section?: RecruitmentSe
       )}
 
       {/* ─── Por vaga ─── */}
+      {(section==="talents" || section==="jobs")&&<RoleBank key={selectedOpening?.id??section} initialOpening={viewMode!=="openings"?selectedOpening??undefined:undefined} roles={roles} candidates={candidates} openings={openings} canManage={canManage} getToken={getToken} refresh={loadData} onOpen={setDetailCandidate} onOpening={section==="jobs"?handleOpeningsFilterFromTab:undefined}/>}
       {section === 'jobs' && viewMode === 'openings' && (
         <OpeningsView
           openings={openings}
@@ -7558,9 +7560,10 @@ export function RecruitmentShell({ section = 'jobs' }: { section?: RecruitmentSe
         />
       )}
 
+
       {/* ─── Banco de talentos ─── */}
       {section === 'talents' && (
-        <TalentsView
+        <details><summary>Cadastros anteriores e vínculo com vagas</summary><TalentsView
           candidates={candidates}
           roles={roles}
           openings={openings}
@@ -7568,7 +7571,7 @@ export function RecruitmentShell({ section = 'jobs' }: { section?: RecruitmentSe
           canManage={canManage}
           onOpen={setDetailCandidate}
           onReactivated={loadData}
-        />
+        /></details>
       )}
 
       {/* ─── Integração ─── */}
