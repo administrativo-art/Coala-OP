@@ -1269,6 +1269,7 @@ export type RecruitmentQuestionScore = {
 };
 
 export type RecruitmentScoreResult = {
+  relevantExperience?: { months: number; points: number; pending: boolean };
   status: RecruitmentEligibilityStatus;
   rankingEligible: boolean;
   score: number;
@@ -1961,6 +1962,13 @@ export type OnboardingProcess = {
   cancelReason?: string | null;
 };
 
+export type SoftSalesReview = {
+  status: "pending" | "confirmed" | "unconfirmed";
+  evidence: string;
+  reviewedBy: string;
+  reviewedAt: string;
+};
+
 export type Candidate = {
   id: string;
   name: string;
@@ -1983,6 +1991,7 @@ export type Candidate = {
   latestApplicationId?: string;
   latestApplication?: {
     id: string;
+    softSalesReview?: SoftSalesReview;
     stage?: CandidateStatus;
     status?: string;
     onboardingId?: string | null;
