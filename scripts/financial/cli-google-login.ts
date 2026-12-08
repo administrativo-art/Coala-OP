@@ -152,6 +152,9 @@ export async function startGoogleCliLogin(input: {
   return {
     url: origin + "/#" + state,
     token,
+    cancel() {
+      rejectToken(new PaymentCliError("O login Google foi cancelado."));
+    },
     async close() {
       clearTimeout(timer);
       rejectToken(new PaymentCliError("O login Google foi encerrado."));
@@ -162,13 +165,20 @@ export async function startGoogleCliLogin(input: {
 
 export async function authenticateWithGoogle(email: string) {
   const login = await startGoogleCliLogin({ email });
+  const cancel = () => login.cancel();
+  process.once("SIGINT", cancel);
+  process.once("SIGTERM", cancel);
+  process.once("SIGHUP", cancel);
   try {
-    stdout.write("Autorize o acesso do Coala com o Google na página aberta pelo comando.\n");
+    stdout.write("Autorize o acesso do Coala com o Google na página aberta pelo comando.\n" + login.url + "\n");
     const command = process.platform === "darwin" ? "open" : "xdg-open";
     const opened = spawnSync(command, [login.url], { stdio: "ignore", timeout: 10_000 });
-    if (opened.status !== 0) stdout.write("Use este endereço para autorizar o acesso.\n" + login.url + "\n");
+    if (opened.status !== 0) stdout.write("Abra o endereço acima para autorizar o acesso.\n");
     return await login.token;
   } finally {
+    process.off("SIGINT", cancel);
+    process.off("SIGTERM", cancel);
+    process.off("SIGHUP", cancel);
     await login.close();
   }
 }
