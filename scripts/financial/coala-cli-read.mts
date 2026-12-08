@@ -11,6 +11,7 @@ import { cliReadMessage, cliReadPath } from "../../src/lib/cli-read-proof";
 import { authenticateWithPassword } from "./coala-authenticated-payment.mts";
 import { readHiddenPassword, setTerminalEcho } from "./payment-cli-password";
 import { PaymentCliError, paymentCliFetch } from "./payment-cli-transport";
+import { authenticateWithGoogle } from "./cli-google-login";
 
 const origin = "https://op.coalashakes.com";
 const directory = join(homedir(), ".coala-cli-read");
@@ -18,9 +19,9 @@ const keyPath = join(directory, "authorization.json");
 const storedKey = z.object({ uid: z.string().min(1).max(128), privateKey: z.string().min(1).max(256) }).strict();
 const accountSchema = z.object({ uid: z.string().min(1).max(128) });
 const commandHelp = `Uso:
-  node --import tsx scripts/financial/coala-cli-read.mts pair --email EMAIL
+  node --import tsx scripts/financial/coala-cli-read.mts pair --email EMAIL [--google]
   node --import tsx scripts/financial/coala-cli-read.mts provisions --from AAAA-MM-DD --to AAAA-MM-DD
-  node --import tsx scripts/financial/coala-cli-read.mts revoke --email EMAIL
+  node --import tsx scripts/financial/coala-cli-read.mts revoke --email EMAIL [--google]
 `;
 
 async function privateDirectory(create: boolean) {
@@ -54,14 +55,17 @@ async function readKey() {
   }
 }
 
-async function manageRequest(email: string, method: "POST" | "DELETE", publicKey?: string) {
+async function passwordToken(email: string) {
   let password = await readHiddenPassword({ input: stdin, output: stderr, setEcho: setTerminalEcho });
-  let token: string;
   try {
-    token = await authenticateWithPassword(email, password);
+    return await authenticateWithPassword(email, password);
   } finally {
     password = "";
   }
+}
+
+async function manageRequest(email: string, method: "POST" | "DELETE", google: boolean, publicKey?: string) {
+  const token = await (google ? authenticateWithGoogle(email) : passwordToken(email));
   const response = await paymentCliFetch(origin + "/api/auth/cli-read", {
     method,
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -71,7 +75,7 @@ async function manageRequest(email: string, method: "POST" | "DELETE", publicKey
   return accountSchema.parse(await response.json());
 }
 
-async function pair(email: string) {
+async function pair(email: string, google: boolean) {
   await privateDirectory(true);
   const { privateKey, publicKey } = generateKeyPairSync("ed25519", {
     privateKeyEncoding: { format: "der", type: "pkcs8" },
@@ -80,7 +84,7 @@ async function pair(email: string) {
   const pendingPath = keyPath + ".pairing";
   const pending = await open(pendingPath, "wx", 0o600);
   try {
-    const { uid } = await manageRequest(email, "POST", publicKey.toString("base64url"));
+    const { uid } = await manageRequest(email, "POST", google, publicKey.toString("base64url"));
     await pending.writeFile(JSON.stringify({ uid, privateKey: privateKey.toString("base64url") }));
     await pending.sync();
     await pending.close();
@@ -113,17 +117,17 @@ async function main() {
     return;
   }
   const { values } = parseArgs({ args: process.argv.slice(3), options: {
-    email: { type: "string" }, from: { type: "string" }, to: { type: "string" },
+    email: { type: "string" }, from: { type: "string" }, to: { type: "string" }, google: { type: "boolean", default: false },
   } });
-  if (command === "provisions" && values.from && values.to && !values.email) {
+  if (command === "provisions" && values.from && values.to && !values.email && !values.google) {
     await provisions(values.from, values.to);
     return;
   }
   if ((command === "pair" || command === "revoke") && values.email && !values.from && !values.to) {
     const email = z.string().email().parse(values.email).toLowerCase();
-    if (command === "pair") await pair(email);
+    if (command === "pair") await pair(email, values.google === true);
     else {
-      await manageRequest(email, "DELETE");
+      await manageRequest(email, "DELETE", values.google === true);
       stdout.write("O Coala revogou a autorização de consulta.\n");
     }
     return;
