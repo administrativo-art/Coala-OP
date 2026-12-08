@@ -57,6 +57,7 @@ test("CLI usa somente transporte protegido e mantém segredo fora de argv", () =
   assert.match(source, new RegExp(`export async function ${sessionExport}`));
   assert.doesNotMatch(source, /\bfetch\s*\(/);
   assert.match(source, /paymentCliErrorMessage\(error\)/);
-  assert.match(source, /input: command === "write" \? token : undefined/);
+  assert.match(source, /function keychain\(command: "read" \| "write" \| "replace"/);
+  assert.match(source, /input: command === "read" \? undefined : token/);
   assert.match(source, /request\?\.id !== id/);
 });

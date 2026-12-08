@@ -86,6 +86,12 @@ test("cancela a autorização pendente e encerra o retorno local", async () => {
   await assert.rejects(fetch(new URL(login.url).origin));
 });
 
+test("encerra com segurança quando o chamador falha antes de aguardar o login", async () => {
+  const login = await startGoogleCliLogin({ email });
+  await login.close();
+  await assert.rejects(login.token, /encerrado/);
+});
+
 test("Ctrl+C na CLI limpa o pareamento pendente antes de encerrar", async () => {
   const directory = await mkdtemp(join(tmpdir(), "coala-cli-google-test-"));
   const preloadPath = join(directory, "preload.mjs");

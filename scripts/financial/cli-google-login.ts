@@ -22,7 +22,7 @@ async function googleAccountEmail(token: string) {
   return account.email.toLowerCase();
 }
 
-function loginPage(email: string) {
+function loginPage(email: string, googleCredential: boolean) {
   const config = JSON.stringify(firebaseClientConfig).replace(/</g, "\\u003c");
   const account = JSON.stringify(email).replace(/</g, "\\u003c");
   return `<!doctype html>
@@ -53,7 +53,10 @@ button.onclick = async () => {
     provider.setCustomParameters({ login_hint: email, prompt: "select_account" });
     const credential = await signInWithPopup(auth, provider);
     if (credential.user.email?.toLowerCase() !== email) throw new Error("wrong-account");
-    const token = await credential.user.getIdToken();
+    const token = ${googleCredential}
+      ? GoogleAuthProvider.credentialFromResult(credential)?.idToken
+      : await credential.user.getIdToken();
+    if (!token) throw new Error("confirmation-failed");
     const response = await fetch("/complete", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-coala-cli-state": state },
@@ -91,17 +94,22 @@ async function readToken(request: IncomingMessage) {
   return data.token;
 }
 
-export async function startGoogleCliLogin(input: {
+type GoogleLoginInput = {
   email: string;
   timeoutMs?: number;
   accountEmail?: (token: string) => Promise<string>;
-}) {
+  googleCredential?: boolean;
+};
+
+export async function startGoogleCliLogin(input: GoogleLoginInput) {
   const state = randomBytes(32).toString("base64url");
   let origin = "";
   let completing = false;
   let resolveToken!: (token: string) => void;
   let rejectToken!: (error: Error) => void;
   const token = new Promise<string>((resolve, reject) => { resolveToken = resolve; rejectToken = reject; });
+  // Browser startup can fail before the caller begins awaiting this promise.
+  void token.catch(() => undefined);
   const server = createServer(async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Referrer-Policy", "no-referrer");
@@ -112,7 +120,7 @@ export async function startGoogleCliLogin(input: {
     }
     if (request.method === "GET" && request.url === "/") {
       response.setHeader("Content-Type", "text/html; charset=utf-8");
-      response.end(loginPage(input.email));
+      response.end(loginPage(input.email, input.googleCredential === true));
       return;
     }
     if (request.method !== "POST" || request.url !== "/complete") {
@@ -163,8 +171,8 @@ export async function startGoogleCliLogin(input: {
   };
 }
 
-export async function authenticateWithGoogle(email: string) {
-  const login = await startGoogleCliLogin({ email });
+async function runGoogleLogin(input: GoogleLoginInput) {
+  const login = await startGoogleCliLogin(input);
   const cancel = () => login.cancel();
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
@@ -181,4 +189,51 @@ export async function authenticateWithGoogle(email: string) {
     process.off("SIGHUP", cancel);
     await login.close();
   }
+}
+
+export function authenticateWithGoogle(email: string) {
+  return runGoogleLogin({ email });
+}
+
+type GoogleSession = { email: string; idToken: string; refreshToken: string };
+
+async function exchangeGoogleCredential(token: string): Promise<GoogleSession> {
+  const response = await paymentCliFetch(
+    "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=" + encodeURIComponent(firebaseClientConfig.apiKey),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        postBody: new URLSearchParams({ id_token: token, providerId: "google.com" }).toString(),
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+        returnIdpCredential: false,
+        autoCreate: false,
+      }),
+    },
+  );
+  if (!response.ok) throw new PaymentCliError("O Firebase não confirmou a sessão Google renovável.");
+  const data = await response.json() as Record<string, unknown>;
+  if (data.needConfirmation || data.mfaPendingCredential || data.providerId !== "google.com"
+    || data.emailVerified !== true || typeof data.email !== "string"
+    || typeof data.localId !== "string" || !data.localId
+    || typeof data.idToken !== "string" || !data.idToken
+    || typeof data.refreshToken !== "string" || !data.refreshToken || data.refreshToken.length > 8192) {
+    throw new PaymentCliError("A conta Google precisa de confirmação adicional antes de guardar a sessão.");
+  }
+  return { email: data.email.toLowerCase(), idToken: data.idToken, refreshToken: data.refreshToken };
+}
+
+export async function authenticateGoogleSession(email: string): Promise<GoogleSession> {
+  let session: GoogleSession | undefined;
+  await runGoogleLogin({
+    email,
+    googleCredential: true,
+    accountEmail: async (token) => {
+      session = await exchangeGoogleCredential(token);
+      return session.email;
+    },
+  });
+  if (!session) throw new PaymentCliError("A sessão Google não foi confirmada.");
+  return session;
 }
