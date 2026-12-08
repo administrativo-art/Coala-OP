@@ -171,10 +171,24 @@ A categoria Prestador de serviço possui diretório e sessão próprios, gestão
 
 A [CLI de consulta](../../scripts/financial/coala-cli-read.mts) cria a chave privada no computador do operador e a guarda em arquivo 0600, dentro de diretório 0700 do próprio usuário, fora do repositório. A senha do pareamento é digitada no terminal e usada apenas para a autenticação inicial. A chave fica disponível sem prazo fixo. Cada prova assinada vale até um minuto e vincula usuário, método, rota e consulta. A única rota que aceita a prova relê a chave ativa, sessão, estado da conta e perfil atual. Revogação, mudança da versão de sessão ou perda do perfil interrompem o acesso subsequente. O comando de leitura registra UID, workspace, intervalo e contagem sem registrar assinatura, chave ou conteúdo das despesas.
 
+Contas que usam Entrar com Google fazem o pareamento e a revogação com `--google`. A CLI abre uma página local que usa o SDK oficial do Firebase, na versão do lockfile, para a pessoa escolher e autorizar a conta Google. A sessão do SDK usa persistência somente em memória. O retorno ocorre em um servidor temporário ligado apenas a 127.0.0.1, com origem e Host exatos, nonce aleatório por tentativa, corpo limitado, conferência do e-mail verificado no Firebase e expiração em cinco minutos. O token permanece em memória durante o pareamento. O servidor local é encerrado ao concluir ou expirar. A leitura posterior reutiliza a chave Ed25519 local.
+
+```sh
+node --import tsx scripts/financial/coala-cli-read.mts pair --email SEU_EMAIL_COALA --google
+node --import tsx scripts/financial/coala-cli-read.mts provisions --from 2026-12-01 --to 2026-12-10
+node --import tsx scripts/financial/coala-cli-read.mts revoke --email SEU_EMAIL_COALA --google
+```
+
+Para contas que entram por senha, o modo existente permanece disponível.
+
 ```sh
 node --import tsx scripts/financial/coala-cli-read.mts pair --email SEU_EMAIL_COALA
 node --import tsx scripts/financial/coala-cli-read.mts provisions --from 2026-12-01 --to 2026-12-10
 node --import tsx scripts/financial/coala-cli-read.mts revoke --email SEU_EMAIL_COALA
 ```
 
-O uso requer a publicação das rotas no Coala. A autorização permite a operação de leitura especificada no [fluxo de solicitações](flows/payment-requests.md#consulta-de-provisões-via-cli); o comando de pareamento não cria uma ordem bancária.
+As rotas foram publicadas pela promoção #1120, commit `597adb2a`, com rollout confirmado em 08/12/2026. A autorização permite a operação de leitura especificada no [fluxo de solicitações](flows/payment-requests.md#consulta-de-provisões-via-cli).
+
+Na instalação local de Tiago, a cópia operacional fica em `/Users/imated/Coala Sistemas/Coala-OP-cli-leitura`, com as dependências locais existentes ligadas por `node_modules`. Execute os comandos nesse diretório. O `AGENTS.md` do projeto e o da raiz do workspace apontam para este guia. O `CLAUDE.md` de cada entrada importa `@AGENTS.md` e o `GEMINI.md` importa `@./AGENTS.md`. CLIs executadas pelo mesmo usuário do sistema usam o mesmo arquivo privado de autorização por meio do script. Cada titular possui uma chave pública ativa, portanto um novo pareamento substitui o anterior também para outro computador.
+
+As instruções são carregadas conforme as regras de cada ferramenta. A descoberta por projeto do Codex e as importações do Claude e do Gemini foram conferidas nos guias oficiais. [AGENTS no Codex](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [instruções no Claude Code](https://code.claude.com/docs/en/memory), [instruções no Gemini CLI](https://geminicli.com/docs/cli/gemini-md/)
