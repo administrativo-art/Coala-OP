@@ -164,3 +164,17 @@ A categoria Prestador de serviço possui diretório e sessão próprios, gestão
 ### Histórico de referência salarial — 01/12/2026
 
 [Remuneração por função](flows/function-remuneration.md) exige usuário ativo, permissão `dp.rh.can_view_salary`, acesso ao catálogo ou ao perfil/unidade e bloqueio de impersonação. Ajuste exige gestão do catálogo. `jobFunctionSalaryHistory` é server-only; dados autoritativos de ator/registro vêm do servidor. A descoberta de pessoas consulta somente `actorUserId` em `main.users`, sob política `salary-catalog` e escopo global autorizado. Não confundir operador com colaborador cuja função tem essa referência.
+
+## Autorização durável de consulta local pela CLI
+
+`POST /api/auth/cli-read` registra uma chave pública Ed25519 por titular em `users/{uid}`. O UID imutável é o próprio ID do documento no namespace `main.users`. A rota exige sessão recente da pessoa e perfil de administrador padrão. Uma nova chave substitui a anterior. `DELETE` revoga a chave do titular mediante sessão humana recente, inclusive a partir de outro computador. Escrita direta do cliente em `users` já é negada. A mesma transação grava a última alteração. Nenhuma coleção ou identificador pessoal paralelo é criado.
+
+A [CLI de consulta](../../scripts/financial/coala-cli-read.mts) cria a chave privada no computador do operador e a guarda em arquivo 0600, dentro de diretório 0700 do próprio usuário, fora do repositório. A senha do pareamento é digitada no terminal e usada apenas para a autenticação inicial. A chave fica disponível sem prazo fixo. Cada prova assinada vale até um minuto e vincula usuário, método, rota e consulta. A única rota que aceita a prova relê a chave ativa, sessão, estado da conta e perfil atual. Revogação, mudança da versão de sessão ou perda do perfil interrompem o acesso subsequente. O comando de leitura registra UID, workspace, intervalo e contagem sem registrar assinatura, chave ou conteúdo das despesas.
+
+```sh
+node --import tsx scripts/financial/coala-cli-read.mts pair --email SEU_EMAIL_COALA
+node --import tsx scripts/financial/coala-cli-read.mts provisions --from 2026-12-01 --to 2026-12-10
+node --import tsx scripts/financial/coala-cli-read.mts revoke --email SEU_EMAIL_COALA
+```
+
+O uso requer a publicação das rotas no Coala. A autorização permite a operação de leitura especificada no [fluxo de solicitações](flows/payment-requests.md#consulta-de-provisões-via-cli); o comando de pareamento não cria uma ordem bancária.
