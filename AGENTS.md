@@ -10,6 +10,11 @@
 - Reutilize o pareamento do usuário local por meio do script. Contas que entram pelo Google usam `pair --email EMAIL --google` e `revoke --email EMAIL --google`, com autorização pessoal no provedor. O modo por senha permanece disponível para contas que usam esse método. Deixe a CLI gerenciar sua chave privada em `~/.coala-cli-read/authorization.json`.
 - No workspace de Tiago, a cópia operacional atualizada fica em `/Users/imated/Coala Sistemas/Coala-OP-cli-leitura`. Execute ali `node --import tsx scripts/financial/coala-cli-read.mts provisions --from AAAA-MM-DD --to AAAA-MM-DD`. Essa cópia atende as CLIs do mesmo usuário do computador. Reutilize as autorizações de consulta da tarefa e preserve o escopo financeiro solicitado.
 
+## Operações financeiras pelas CLIs
+
+- Despesas, rateios, anexos e solicitações de pagamento usam `scripts/financial/coala-authenticated-payment.mts`, com as permissões e confirmações de cada operação. Contas Google iniciam `session --email EMAIL --memory-session coala-finance --minutes 60 --google`. As demais CLIs do mesmo usuário reutilizam `--email EMAIL --memory-session coala-finance` nos comandos financeiros durante a validade indicada pela sessão.
+- A sessão Google é temporária e fica em memória por até uma hora. Uma execução isolada pode usar `--temporary-session --google`. Consulte o procedimento e os comandos disponíveis em `docs/engineering/flows/payment-requests.md`. A cópia operacional local fica em `/Users/imated/Coala Sistemas/Coala-OP-cli-leitura`.
+
 ## Localização e impacto
 
 - Em checkouts de promoção seletiva, uma referência de documentação pode não existir na branch. Nesse caso, consulte a versão aprovada em `main` por leitura (`git show <sha-main-validado>:<caminho>`), registre a origem e confirme a aplicabilidade no código local. Isso não autoriza importar código, configurações ou executar ferramentas ausentes no checkout.

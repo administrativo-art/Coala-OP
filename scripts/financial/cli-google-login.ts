@@ -102,6 +102,8 @@ export async function startGoogleCliLogin(input: {
   let resolveToken!: (token: string) => void;
   let rejectToken!: (error: Error) => void;
   const token = new Promise<string>((resolve, reject) => { resolveToken = resolve; rejectToken = reject; });
+  // Browser startup can fail before the caller begins awaiting this promise.
+  void token.catch(() => undefined);
   const server = createServer(async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Referrer-Policy", "no-referrer");

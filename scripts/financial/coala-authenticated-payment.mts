@@ -19,6 +19,7 @@ import { mainPaymentLookupQuery, summarizeMainPaymentLookup } from "./payment-cl
 import { PaymentCliError, paymentCliErrorMessage, paymentCliFetch, paymentCliJson } from "./payment-cli-transport";
 import { startMemorySessionServer, tokenFromMemorySession } from "./payment-cli-memory-session";
 import { readHiddenPassword, setTerminalEcho } from "./payment-cli-password";
+import { authenticateWithGoogle } from "./cli-google-login";
 import { expenseBoletoSchema, validateExpenseBoleto } from "../../src/features/financial/payment-requests/expense-boleto";
 import { assertConfirmedExistingExpense, confirmFinancialInboxDocument, supplierNamesAreCompatible } from "../../src/features/financial/inbox/confirmed-document";
 import { forecastAllocationsMatchConfirmedAmount, parseConfirmedAccountAllocations } from "../../src/features/financial/inbox/account-allocation-confirmation";
@@ -122,6 +123,9 @@ function help() {
 
 O login pede a senha diretamente no terminal e guarda somente o refresh token no Chaves do macOS.
 Adicione --temporary-session aos demais comandos para pedir a senha no terminal e usar uma sessão apenas em memória, sem ler ou gravar o Chaves.
+Para contas Google, inicie a sessão compartilhada com o comando abaixo e use --memory-session coala-finance nos comandos seguintes.
+  npx tsx scripts/financial/coala-authenticated-payment.mts session --email EMAIL --memory-session coala-finance --minutes 60 --google
+A autorização é feita pessoalmente na página do Google. A sessão compartilhada permanece em memória por até 60 minutos. --temporary-session --google autoriza uma única execução.
 Use --memory-session NOME para reutilizar, sem novo prompt, uma sessão iniciada pelo comando session.
   npx tsx scripts/financial/coala-authenticated-payment.mts prepare-pix --email EMAIL --id INBOX_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --expense-id EXPENSE_ID --pix-file ARQUIVO
   npx tsx scripts/financial/coala-authenticated-payment.mts authorize|send --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --expense-id EXPENSE_ID --pix-payload-sha256 SHA256
@@ -642,6 +646,7 @@ export async function authenticateWithPassword(email: string, password: string) 
 }
 
 async function temporaryToken(email: string) {
+  if (process.argv.includes("--google")) return authenticateWithGoogle(email);
   let password = await hiddenPassword();
   try {
     return await authenticateWithPassword(email, password);
@@ -723,6 +728,9 @@ async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
   if (!["login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (process.argv.includes("--google") && (command === "login" || (command !== "session" && !process.argv.includes("--temporary-session")))) {
+    throw new PaymentCliError("Para Google, use session --memory-session NOME --google ou --temporary-session --google.");
+  }
   const email = command === "login" ? await loginEmail() : requireOption("email").toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PaymentCliError("E-mail inválido.");
   if (command === "login") return login(email);

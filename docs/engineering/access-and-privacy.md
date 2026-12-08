@@ -165,6 +165,10 @@ A categoria Prestador de serviço possui diretório e sessão próprios, gestão
 
 [Remuneração por função](flows/function-remuneration.md) exige usuário ativo, permissão `dp.rh.can_view_salary`, acesso ao catálogo ou ao perfil/unidade e bloqueio de impersonação. Ajuste exige gestão do catálogo. `jobFunctionSalaryHistory` é server-only; dados autoritativos de ator/registro vêm do servidor. A descoberta de pessoas consulta somente `actorUserId` em `main.users`, sob política `salary-catalog` e escopo global autorizado. Não confundir operador com colaborador cuja função tem essa referência.
 
+## Sessão financeira Google em memória
+
+A CLI financeira reaproveita o login Google do helper local para `session --google` e para `--temporary-session --google`. O processo de sessão existente conserva o token temporário em memória e atende pelo socket local privado, com nome e e-mail validados, permissões 0600 e prazo de até 60 minutos. A pessoa autoriza o Google pessoalmente. As operações subsequentes usam a autenticação e as permissões próprias das rotas financeiras. O [guia de solicitações](flows/payment-requests.md#sessão-google-compartilhada-nas-clis) registra os comandos disponíveis e o uso compartilhado.
+
 ## Autorização durável de consulta local pela CLI
 
 `POST /api/auth/cli-read` registra uma chave pública Ed25519 por titular em `users/{uid}`. O UID imutável é o próprio ID do documento no namespace `main.users`. A rota exige sessão recente da pessoa e perfil de administrador padrão. Uma nova chave substitui a anterior. `DELETE` revoga a chave do titular mediante sessão humana recente, inclusive a partir de outro computador. Escrita direta do cliente em `users` já é negada. A mesma transação grava a última alteração. Nenhuma coleção ou identificador pessoal paralelo é criado.

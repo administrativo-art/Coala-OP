@@ -12,6 +12,10 @@ A cópia operacional da CLI de consulta fica em `/Users/imated/Coala Sistemas/Co
 
 Consulte o guia `docs/engineering/access-and-privacy.md` e o escopo de `docs/engineering/flows/payment-requests.md` nessa cópia atualizada. A rota publicada é `GET https://op.coalashakes.com/api/financial/cli-provisions`. As CLIs do mesmo usuário do computador reutilizam o pareamento pelo script. Para contas Google, o pareamento e a revogação usam `--google`, com autorização pessoal no provedor. Deixe o arquivo privado da autorização sob gestão da CLI e preserve as autorizações e o escopo de consulta da tarefa.
 
+## Operações financeiras pelas CLIs
+
+Despesas, rateios, anexos e solicitações usam `scripts/financial/coala-authenticated-payment.mts` na cópia operacional `Coala-OP-cli-leitura`, com permissões e confirmações próprias de cada ação. Para Google, inicie `session --email EMAIL --memory-session coala-finance --minutes 60 --google`. As outras CLIs do mesmo usuário reutilizam `--email EMAIL --memory-session coala-finance` nos comandos durante a validade da sessão. A sessão fica em memória por até uma hora. O guia `docs/engineering/flows/payment-requests.md` descreve os comandos e seu escopo.
+
 ## Compras de fornecedores recorrentes
 
 Antes de pedir dados para popular uma compra, consulte `Coala-OP/instrucoes/compras-recorrentes/README.md` e o registro do CNPJ em `fornecedores/`. Esse é o lugar canônico versionado para vínculos de itens, embalagens, classificação, centro e destino aprovados. Nemo encaminha à Leia Organa; Hermione Granger revisa a obrigação/classificação e Pepper Potts atende boletos qualificados dentro de suas autorizações. Os perfis consultam o mesmo registro, sem ganhar permissões novas.
