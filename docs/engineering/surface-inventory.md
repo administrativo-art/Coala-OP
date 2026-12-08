@@ -1,6 +1,6 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **608 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **610 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
 Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
@@ -67,6 +67,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/assets/upload` | POST | [src/app/api/assets/upload/route.ts](../../src/app/api/assets/upload/route.ts) | [assets](flows/assets.md) |
 | `/api/audit/log` | POST | [src/app/api/audit/log/route.ts](../../src/app/api/audit/log/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/audit/logs` | GET | [src/app/api/audit/logs/route.ts](../../src/app/api/audit/logs/route.ts) | [access-and-privacy](access-and-privacy.md) |
+| `/api/auth/cli-read` | POST, DELETE | [src/app/api/auth/cli-read/route.ts](../../src/app/api/auth/cli-read/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/auth/first-access/[token]` | GET, POST | [src/app/api/auth/first-access/[token]/route.ts](../../src/app/api/auth/first-access/%5Btoken%5D/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/auth/forgot-password` | POST | [src/app/api/auth/forgot-password/route.ts](../../src/app/api/auth/forgot-password/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/auth/last-login` | POST | [src/app/api/auth/last-login/route.ts](../../src/app/api/auth/last-login/route.ts) | [access-and-privacy](access-and-privacy.md) |
@@ -300,6 +301,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/cash-deposits/reports` | GET | [src/app/api/financial/cash-deposits/reports/route.ts](../../src/app/api/financial/cash-deposits/reports/route.ts) | [cash-deposits](flows/cash-deposits.md) |
 | `/api/financial/cash-deposits/reports/export` | GET | [src/app/api/financial/cash-deposits/reports/export/route.ts](../../src/app/api/financial/cash-deposits/reports/export/route.ts) | [cash-deposits](flows/cash-deposits.md) |
 | `/api/financial/cash-flow-study` | GET | [src/app/api/financial/cash-flow-study/route.ts](../../src/app/api/financial/cash-flow-study/route.ts) | [cash-flow](flows/cash-flow.md) |
+| `/api/financial/cli-provisions` | GET | [src/app/api/financial/cli-provisions/route.ts](../../src/app/api/financial/cli-provisions/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/financial/data` | GET | [src/app/api/financial/data/route.ts](../../src/app/api/financial/data/route.ts) | [cash-flow](flows/cash-flow.md) |
 | `/api/financial/document-counterparties` | GET | [src/app/api/financial/document-counterparties/route.ts](../../src/app/api/financial/document-counterparties/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/dre/cmv-closure` | POST | [src/app/api/financial/dre/cmv-closure/route.ts](../../src/app/api/financial/dre/cmv-closure/route.ts) | [dre](flows/dre.md) |
