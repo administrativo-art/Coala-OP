@@ -19,7 +19,7 @@ import { mainPaymentLookupQuery, summarizeMainPaymentLookup } from "./payment-cl
 import { PaymentCliError, paymentCliErrorMessage, paymentCliFetch, paymentCliJson } from "./payment-cli-transport";
 import { startMemorySessionServer, tokenFromMemorySession } from "./payment-cli-memory-session";
 import { readHiddenPassword, setTerminalEcho } from "./payment-cli-password";
-import { authenticateWithGoogle } from "./cli-google-login";
+import { authenticateGoogleSession, authenticateWithGoogle } from "./cli-google-login";
 import { expenseBoletoSchema, validateExpenseBoleto } from "../../src/features/financial/payment-requests/expense-boleto";
 import { assertConfirmedExistingExpense, confirmFinancialInboxDocument, supplierNamesAreCompatible } from "../../src/features/financial/inbox/confirmed-document";
 import { forecastAllocationsMatchConfirmedAmount, parseConfirmedAccountAllocations } from "../../src/features/financial/inbox/account-allocation-confirmation";
@@ -79,8 +79,8 @@ function documentConfirmationOptions(): ConfirmedInboxDocumentInput {
 
 function help() {
   stdout.write(`Uso:
-  npx tsx scripts/financial/coala-authenticated-payment.mts login
-  npx tsx scripts/financial/coala-authenticated-payment.mts session --email EMAIL --memory-session NOME [--minutes 30]
+  npx tsx scripts/financial/coala-authenticated-payment.mts login [--email EMAIL] [--google]
+  npx tsx scripts/financial/coala-authenticated-payment.mts session --email EMAIL --memory-session NOME [--minutes 30] [--google]
   npx tsx scripts/financial/coala-authenticated-payment.mts find --email EMAIL --query TEXTO --view work|identified [--cursor CURSOR]
   npx tsx scripts/financial/coala-authenticated-payment.mts inspect --email EMAIL --id INBOX_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts analyze --email EMAIL --id INBOX_ID
@@ -121,11 +121,10 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts adjust-overdue --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --settlement-amount-cents CENTAVOS --late-charge-cents CENTAVOS --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --source-attachment-id ANEXO_ID --source-attachment-sha256 SHA256
   npx tsx scripts/financial/coala-authenticated-payment.mts send-adjusted --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --settlement-amount-cents CENTAVOS --late-charge-cents CENTAVOS --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --source-attachment-id ANEXO_ID --source-attachment-sha256 SHA256
 
-O login pede a senha diretamente no terminal e guarda somente o refresh token no Chaves do macOS.
+O login por senha pede a senha diretamente no terminal e guarda a sessão renovável no Chaves do macOS.
 Adicione --temporary-session aos demais comandos para pedir a senha no terminal e usar uma sessão apenas em memória, sem ler ou gravar o Chaves.
-Para contas Google, inicie a sessão compartilhada com o comando abaixo e use --memory-session coala-finance nos comandos seguintes.
-  npx tsx scripts/financial/coala-authenticated-payment.mts session --email EMAIL --memory-session coala-finance --minutes 60 --google
-A autorização é feita pessoalmente na página do Google. A sessão compartilhada permanece em memória por até 60 minutos. --temporary-session --google autoriza uma única execução.
+Para Google, faça login --email EMAIL --google. A pessoa autoriza no Google, e a CLI guarda sua sessão renovável no Chaves. Nos próximos comandos, use --email EMAIL para renovação automática.
+As opções temporárias são session --email EMAIL --memory-session NOME --google ou --temporary-session --google. A sessão em memória dura até 60 minutos.
 Use --memory-session NOME para reutilizar, sem novo prompt, uma sessão iniciada pelo comando session.
   npx tsx scripts/financial/coala-authenticated-payment.mts prepare-pix --email EMAIL --id INBOX_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --expense-id EXPENSE_ID --pix-file ARQUIVO
   npx tsx scripts/financial/coala-authenticated-payment.mts authorize|send --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --expense-id EXPENSE_ID --pix-payload-sha256 SHA256
@@ -151,13 +150,13 @@ async function loginEmail() {
   }
 }
 
-function keychain(command: "read" | "write", email: string, token?: string) {
+function keychain(command: "read" | "write" | "replace", email: string, token?: string) {
   const result = spawnSync("/usr/bin/swift", [
     "-module-cache-path", join(tmpdir(), "coala-swift-module-cache"),
     KEYCHAIN_HELPER, command, email,
   ], {
     encoding: "utf8",
-    input: command === "write" ? token : undefined,
+    input: command === "read" ? undefined : token,
     maxBuffer: 8192,
     timeout: 120_000,
   });
@@ -169,7 +168,7 @@ function keychain(command: "read" | "write", email: string, token?: string) {
       ? "Sessão não encontrada ou acesso negado pelo Chaves. Faça login novamente."
       : "Não foi possível guardar a sessão no Chaves do macOS.")));
   }
-  return command === "read" ? result.stdout.trim() : "";
+  return command === "read" || command === "replace" ? result.stdout.trim() : "";
 }
 
 async function firebasePost(url: string, body: string, contentType: string) {
@@ -618,15 +617,19 @@ async function reconcileVivo(token: string) {
 }
 
 async function login(email: string) {
-  let password = await hiddenPassword();
   let credentials: Record<string, unknown>;
-  try {
-    credentials = await firebasePost(
-      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(firebaseClientConfig.apiKey)}`,
-      JSON.stringify({ email, password, returnSecureToken: true }), "application/json",
-    );
-  } finally {
-    password = "";
+  if (process.argv.includes("--google")) {
+    credentials = await authenticateGoogleSession(email);
+  } else {
+    let password = await hiddenPassword();
+    try {
+      credentials = await firebasePost(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(firebaseClientConfig.apiKey)}`,
+        JSON.stringify({ email, password, returnSecureToken: true }), "application/json",
+      );
+    } finally {
+      password = "";
+    }
   }
   if (String(credentials.email ?? "").toLowerCase() !== email.toLowerCase()
     || !credentials.idToken || !credentials.refreshToken) throw new PaymentCliError("O login não retornou a conta ou a sessão esperada.");
@@ -655,13 +658,19 @@ async function temporaryToken(email: string) {
   }
 }
 
-async function renewedToken(email: string) {
+async function renewedToken(email: string, retryIfChanged = true): Promise<string> {
   const refreshToken = keychain("read", email);
-  const credentials = await firebasePost(
-    `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(firebaseClientConfig.apiKey)}`,
-    new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken }).toString(),
-    "application/x-www-form-urlencoded",
-  );
+  let credentials: Record<string, unknown>;
+  try {
+    credentials = await firebasePost(
+      `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(firebaseClientConfig.apiKey)}`,
+      new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken }).toString(),
+      "application/x-www-form-urlencoded",
+    );
+  } catch (error) {
+    if (retryIfChanged && keychain("read", email) !== refreshToken) return renewedToken(email, false);
+    throw error;
+  }
   if (!credentials.id_token || !credentials.refresh_token) throw new PaymentCliError("A renovação não retornou uma sessão válida.");
   if (String(credentials.user_id ?? "").trim() === "") throw new PaymentCliError("A renovação não retornou a identidade do usuário.");
   const account = await firebasePost(
@@ -672,7 +681,11 @@ async function renewedToken(email: string) {
   if (account.users?.[0]?.email?.toLowerCase() !== email) {
     throw new PaymentCliError("A sessão guardada não pertence ao e-mail informado. Faça login novamente.");
   }
-  if (String(credentials.refresh_token) !== refreshToken) keychain("write", email, String(credentials.refresh_token));
+  if (String(credentials.refresh_token) !== refreshToken) {
+    const result = keychain("replace", email, JSON.stringify({ expected: refreshToken, replacement: credentials.refresh_token }));
+    if (result === "changed" && retryIfChanged) return renewedToken(email, false);
+    if (result !== "updated") throw new PaymentCliError("A sessão mudou durante a renovação. Execute o comando novamente.");
+  }
   return String(credentials.id_token);
 }
 
@@ -728,8 +741,8 @@ async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
   if (!["login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
-  if (process.argv.includes("--google") && (command === "login" || (command !== "session" && !process.argv.includes("--temporary-session")))) {
-    throw new PaymentCliError("Para Google, use session --memory-session NOME --google ou --temporary-session --google.");
+  if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
+    throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
   const email = command === "login" ? await loginEmail() : requireOption("email").toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PaymentCliError("E-mail inválido.");

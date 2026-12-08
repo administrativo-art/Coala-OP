@@ -165,9 +165,13 @@ A categoria Prestador de serviço possui diretório e sessão próprios, gestão
 
 [Remuneração por função](flows/function-remuneration.md) exige usuário ativo, permissão `dp.rh.can_view_salary`, acesso ao catálogo ou ao perfil/unidade e bloqueio de impersonação. Ajuste exige gestão do catálogo. `jobFunctionSalaryHistory` é server-only; dados autoritativos de ator/registro vêm do servidor. A descoberta de pessoas consulta somente `actorUserId` em `main.users`, sob política `salary-catalog` e escopo global autorizado. Não confundir operador com colaborador cuja função tem essa referência.
 
-## Sessão financeira Google em memória
+## Sessão financeira Google renovável
 
-A CLI financeira reaproveita o login Google do helper local para `session --google` e para `--temporary-session --google`. O processo de sessão existente conserva o token temporário em memória e atende pelo socket local privado, com nome e e-mail validados, permissões 0600 e prazo de até 60 minutos. A pessoa autoriza o Google pessoalmente. As operações subsequentes usam a autenticação e as permissões próprias das rotas financeiras. O [guia de solicitações](flows/payment-requests.md#sessão-google-compartilhada-nas-clis) registra os comandos disponíveis e o uso compartilhado.
+A CLI financeira oferece `login --email EMAIL --google` com sessão renovável guardada pelo helper do Chaves. A página usa o SDK oficial para a autenticação pessoal e entrega ao processo local apenas a credencial OIDC temporária do Google. O processo recebe sua própria sessão diretamente do Firebase por `accounts:signInWithIdp`, com `autoCreate:false` e `returnIdpCredential:false`. Exige Google, identidade e e-mail verificados e recusa confirmação pendente ou MFA incompleto. O acesso ao Coala também é conferido antes da gravação. O SDK conserva a gestão da sessão do navegador. [API de autenticação do Firebase](https://firebase.google.com/docs/reference/rest/auth#section-sign-in-with-oauth-credential)
+
+O helper mantém a sessão no Chaves por conta, com bloqueio de arquivo privado para coordenar leitores e escritores. A renovação compara o estado esperado antes de substituir o item e tenta novamente uma única vez se outro login o alterou. A repetição ocorre antes de executar a operação financeira. As demais CLIs reutilizam o login com `--email EMAIL`. Revogação e exigências do provedor continuam demandando confirmação pessoal.
+
+Os modos `session --google` e `--temporary-session --google` são opções de uso temporário. O [guia de solicitações](flows/payment-requests.md#login-google-renovável-nas-clis) registra os comandos e o uso compartilhado.
 
 ## Autorização durável de consulta local pela CLI
 

@@ -12,8 +12,8 @@
 
 ## Operações financeiras pelas CLIs
 
-- Despesas, rateios, anexos e solicitações de pagamento usam `scripts/financial/coala-authenticated-payment.mts`, com as permissões e confirmações de cada operação. Contas Google iniciam `session --email EMAIL --memory-session coala-finance --minutes 60 --google`. As demais CLIs do mesmo usuário reutilizam `--email EMAIL --memory-session coala-finance` nos comandos financeiros durante a validade indicada pela sessão.
-- A sessão Google é temporária e fica em memória por até uma hora. Uma execução isolada pode usar `--temporary-session --google`. Consulte o procedimento e os comandos disponíveis em `docs/engineering/flows/payment-requests.md`. A cópia operacional local fica em `/Users/imated/Coala Sistemas/Coala-OP-cli-leitura`.
+- Despesas, rateios, anexos e solicitações de pagamento usam `scripts/financial/coala-authenticated-payment.mts`, com as permissões e confirmações de cada operação. Contas Google fazem `login --email EMAIL --google` para guardar a sessão renovável no Chaves do macOS. As demais CLIs do mesmo usuário reutilizam `--email EMAIL` nos comandos financeiros, com renovação automática pela CLI.
+- Use o login renovável para uso recorrente. Sessões temporárias opcionais usam `session --google --memory-session NOME` ou `--temporary-session --google`. Consulte o procedimento e os comandos disponíveis em `docs/engineering/flows/payment-requests.md`. A cópia operacional local fica em `/Users/imated/Coala Sistemas/Coala-OP-cli-leitura`.
 
 ## Localização e impacto
 

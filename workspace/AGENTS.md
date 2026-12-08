@@ -14,7 +14,7 @@ Consulte o guia `docs/engineering/access-and-privacy.md` e o escopo de `docs/eng
 
 ## Operações financeiras pelas CLIs
 
-Despesas, rateios, anexos e solicitações usam `scripts/financial/coala-authenticated-payment.mts` na cópia operacional `Coala-OP-cli-leitura`, com permissões e confirmações próprias de cada ação. Para Google, inicie `session --email EMAIL --memory-session coala-finance --minutes 60 --google`. As outras CLIs do mesmo usuário reutilizam `--email EMAIL --memory-session coala-finance` nos comandos durante a validade da sessão. A sessão fica em memória por até uma hora. O guia `docs/engineering/flows/payment-requests.md` descreve os comandos e seu escopo.
+Despesas, rateios, anexos e solicitações usam `scripts/financial/coala-authenticated-payment.mts` na cópia operacional `Coala-OP-cli-leitura`, com permissões e confirmações próprias de cada ação. Para Google, faça `login --email EMAIL --google` para guardar a sessão renovável no Chaves do macOS. As outras CLIs do mesmo usuário reutilizam `--email EMAIL` nos comandos, com renovação automática pela CLI. O guia `docs/engineering/flows/payment-requests.md` descreve os comandos e as sessões temporárias opcionais.
 
 ## Compras de fornecedores recorrentes
 

@@ -164,17 +164,21 @@ Na interface, o cadastro de entidade em [`entity-management.tsx`](../../../src/c
 
 O snapshot de compra também inclui a identidade dos anexos DANFE (caminho, SHA-256 e URL, quando presentes) e o link fiscal legado, dentro da impressão digital. Troca, remoção ou inclusão desses anexos após o preparo impede autorização/envio até conferência da solicitação; anexar antes do preparo continua permitido. Os destinos dos anexos não são copiados para novos campos públicos da solicitação.
 
-## Sessão Google compartilhada nas CLIs
+## Login Google renovável nas CLIs
 
-A CLI financeira usa o login Google em uma sessão temporária compartilhada. A pessoa autoriza a conta no fluxo oficial aberto pelo comando, e o processo mantém a sessão em memória por até 60 minutos, disponível às CLIs do mesmo usuário pelo socket local privado. O comando informa o horário de expiração. Mantenha esse processo ativo durante o uso.
+A CLI financeira guarda a sessão Google renovável no Chaves do macOS. A pessoa autoriza a conta no fluxo oficial aberto pelo comando. A CLI valida a identidade e o acesso ao Coala antes de armazenar a sessão. As demais CLIs do mesmo usuário recuperam a sessão pelo helper e a renovam automaticamente a cada uso. Revogação ou exigência do provedor pode exigir autenticação pessoal novamente.
 
 ```sh
-node --import tsx scripts/financial/coala-authenticated-payment.mts session --email EMAIL --memory-session coala-finance --minutes 60 --google
+node --import tsx scripts/financial/coala-authenticated-payment.mts login --email EMAIL --google
 ```
 
-Nos demais comandos, informe `--email EMAIL --memory-session coala-finance`. Uma chamada isolada pode usar `--temporary-session --google`. O comando `login` usa senha com Chaves. A autorização de consulta Ed25519 tem ciclo próprio, descrito abaixo.
+Nos demais comandos, informe `--email EMAIL`. O modo de senha também usa o Chaves. A autorização de consulta Ed25519 tem ciclo próprio, descrito abaixo.
 
 Os comandos existentes incluem `expense-create` para criação de despesas e `expense-rateio` para rateio. Para anexos, use `purchase-document-attach` nos documentos de compras e `expense-boleto-attach` nos boletos vinculados a despesas. As solicitações com boleto usam `prepare`, `authorize` e `send`, com comandos equivalentes para Pix. Os parâmetros, preflight, permissões e confirmações específicas de cada operação são exigidos pelo fluxo correspondente. Outros campos de despesa e tipos de anexo dependem de sua API ou comando específico.
+
+### Sessão temporária opcional
+
+O comando `session --email EMAIL --memory-session coala-finance --minutes 60 --google` disponibiliza uma sessão em memória por até 60 minutos, com processo ativo e socket privado. As outras CLIs usam `--email EMAIL --memory-session coala-finance` durante essa validade. Uma chamada isolada pode usar `--temporary-session --google`.
 
 ## Consulta de provisões via CLI
 
