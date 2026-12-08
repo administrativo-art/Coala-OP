@@ -180,6 +180,8 @@ Os comandos existentes incluem `expense-create` para criação de despesas e `ex
 
 O comando `session --email EMAIL --memory-session coala-finance --minutes 60 --google` disponibiliza uma sessão em memória por até 60 minutos, com processo ativo e socket privado. As outras CLIs usam `--email EMAIL --memory-session coala-finance` durante essa validade. Uma chamada isolada pode usar `--temporary-session --google`.
 
+O comando `session` sem `--google` ou `--temporary-session` reutiliza o login renovável já guardado no Chaves. Os sinalizadores de autenticação pessoal continuam disponíveis para iniciar uma sessão nova no provedor ou por senha.
+
 ## Consulta de provisões via CLI
 
 A CLI usa [autorização própria revogável](../access-and-privacy.md#autorização-durável-de-consulta-local-pela-cli) na rota `GET /api/financial/cli-provisions`. A operação está restrita ao administrador padrão e ao workspace financeiro do deployment. A rota consulta até 100 despesas pelo campo principal `dueDate` no fuso de Belém. Um intervalo maior que 31 dias ou com mais de 100 despesas é rejeitado. O retorno inclui despesa, natureza da provisão, indicador de anexo de boleto, vínculos explícitos de ordens, vínculos encontrados por `expenseId` e dados equivalentes das despesas já vinculadas à provisão por ID. Há sinalizadores para ordem referenciada sem documento válido e busca de ordens que atingiu o limite. Valores, datas e estados de cada ordem retornam separadamente. Dados legados sem workspace seguem a partição única do banco financeiro já usada pelo módulo.

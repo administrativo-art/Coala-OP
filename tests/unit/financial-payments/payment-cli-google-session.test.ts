@@ -20,10 +20,15 @@ function runGoogleFixture(command: "session" | "inspect" | "login", outcome = "v
     let coalaChecked = false;
     childProcess.spawnSync = (binary, args, options) => {
       if (binary === "/usr/bin/swift") {
+        if (command === "session" && outcome === "saved") {
+          assert.equal(args.at(-2), "read");
+          return { status: 0, stdout: "REFRESH_GOOGLE_FICTICIO", stderr: "" };
+        }
         assert.equal(command, "login");
         assert.equal(outcome, "valid");
         assert.equal(coalaChecked, true);
         assert.equal(args.at(-2), "write");
+        assert.doesNotMatch(args.join(" "), /ID_TOKEN_GOOGLE_FICTICIO|REFRESH_GOOGLE_FICTICIO|GOOGLE_OIDC_FICTICIO_TOKEN/);
         assert.equal(options.input, "REFRESH_GOOGLE_FICTICIO");
         stored++;
         return { status: 0, stdout: "", stderr: "" };
@@ -49,6 +54,11 @@ function runGoogleFixture(command: "session" | "inspect" | "login", outcome = "v
     syncBuiltinESMExports();
     globalThis.fetch = async (url, init) => {
       const target = new URL(url);
+      if (target.hostname === "securetoken.googleapis.com") {
+        assert.equal(outcome, "saved");
+        assert.equal(new URLSearchParams(init.body).get("refresh_token"), "REFRESH_GOOGLE_FICTICIO");
+        return Response.json({ id_token: "ID_TOKEN_GOOGLE_FICTICIO", refresh_token: "REFRESH_GOOGLE_FICTICIO", user_id: "demo" });
+      }
       if (target.hostname === "identitytoolkit.googleapis.com") {
         if (target.pathname.endsWith("/accounts:signInWithIdp")) {
           const body = JSON.parse(init.body);
@@ -91,10 +101,11 @@ function runGoogleFixture(command: "session" | "inspect" | "login", outcome = "v
       return originalWrite(chunk, ...args);
     };
     process.on("exit", () => {
-      assert.equal(logins, 1);
+      assert.equal(logins, outcome === "saved" ? 0 : 1);
       assert.equal(stored, command === "login" && outcome === "valid" ? 1 : 0);
     });
-    process.argv = [process.execPath, ${JSON.stringify(cli)}, command, "--email", "demo@example.invalid", "--google"];
+    process.argv = [process.execPath, ${JSON.stringify(cli)}, command, "--email", "demo@example.invalid"];
+    if (outcome !== "saved") process.argv.push("--google");
     if (command === "session") process.argv.push("--memory-session", name, "--minutes", "1");
     if (command === "inspect") process.argv.push("--id", "inbox_google_fixture", "--temporary-session");
     await import(pathToFileURL(${JSON.stringify(cli)}).href);
@@ -110,6 +121,15 @@ test("login Google guarda no Chaves somente a sessão emitida à CLI e validada 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /sessão guardada no Chaves/);
   assert.doesNotMatch(result.stdout + result.stderr, /ID_TOKEN_GOOGLE_FICTICIO|REFRESH_GOOGLE_FICTICIO|GOOGLE_OIDC_FICTICIO_TOKEN/);
+});
+
+test("session reutiliza login salvo sem abrir Google nem pedir senha", () => {
+  const result = runGoogleFixture("session", "saved");
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /"status":"ready"/);
+  assert.match(result.stdout, /"status":"closed"/);
+  assert.doesNotMatch(result.stdout + result.stderr, /ID_TOKEN_GOOGLE_FICTICIO|REFRESH_GOOGLE_FICTICIO/);
 });
 
 for (const outcome of ["wrong-account", "mfa", "coala-denied"]) {

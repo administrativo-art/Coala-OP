@@ -708,7 +708,8 @@ async function serveMemorySession(email: string) {
   const name = requireOption("memory-session");
   const minutes = option("minutes") ? Number(option("minutes")) : 30;
   if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 60) throw new PaymentCliError("Informe --minutes entre 1 e 60.");
-  const token = await temporaryToken(email);
+  const freshLogin = process.argv.includes("--google") || process.argv.includes("--temporary-session");
+  const token = await (freshLogin ? temporaryToken(email) : renewedToken(email));
   await coalaGet(token);
   const session = await startMemorySessionServer({ name, email, token, ttlMs: minutes * 60_000 });
   stdout.write(`${JSON.stringify({ session: name, status: "ready", expiresAt: session.expiresAt })}\n`);

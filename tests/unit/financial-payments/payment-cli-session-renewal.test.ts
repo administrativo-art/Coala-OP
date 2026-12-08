@@ -19,6 +19,7 @@ for (const scenario of ["rotated", "raced-login", "revoked-old", "repeated-confl
       childProcess.spawnSync = (binary, args, options) => {
         assert.equal(binary, "/usr/bin/swift");
         assert.equal(args.at(-1), "demo@example.invalid");
+        assert.doesNotMatch(args.join(" "), /REFRESH_.*FICTICIO|ID_FICTICIO_/);
         const command = args.at(-2);
         if (command === "read") return { status: 0, stdout: stored, stderr: "" };
         assert.equal(command, "replace");
