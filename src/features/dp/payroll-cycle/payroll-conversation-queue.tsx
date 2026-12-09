@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { InlineConfirm } from "@/components/patterns/inline-confirm";
 import { LiftRow } from "@/components/patterns/lift-row";
@@ -16,7 +16,7 @@ type Detail = { conversation: QueueItem & { status: string; deadlineAt: string |
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Belem" }) : "—";
 const month = (value: string) => `${value.slice(5, 7)}/${value.slice(0, 4)}`;
 
-export function PayrollConversationQueue() {
+export function PayrollConversationQueue({ competence, cycleId }: { competence?: string; cycleId?: string } = {}) {
   const { firebaseUser, permissions } = useAuth();
   const allowed = permissions.dp?.view === true && permissions.dp?.payslips?.respond === true;
   const [items, setItems] = useState<QueueItem[]>([]);
@@ -31,54 +31,61 @@ export function PayrollConversationQueue() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [descending, setDescending] = useState(false);
+  const scopeEpoch = useRef(0);
+  const detailEpoch = useRef(0);
   const request = useCallback(<T,>(path: string, init: { method?: string; json?: unknown; fallbackError: string }) =>
     authenticatedApiRequest<T>(path, { ...init, getIdToken: () => firebaseUser?.getIdToken() ?? Promise.resolve(null) }), [firebaseUser]);
   const load = useCallback(async (nextUnit?: string | null, nextConversation?: string | null, append = false) => {
-    if (!allowed) return; setLoading(true); setError("");
-    try { const params = new URLSearchParams({ limit: "25" });
+    if (!allowed) return; const expectedScope = scopeEpoch.current; setLoading(true); setError("");
+    try { const params = new URLSearchParams({ limit: "25" }); if (cycleId) params.set("cycleId", cycleId);
       if (nextUnit) params.set("unitCursor", nextUnit); if (nextConversation) params.set("conversationCursor", nextConversation);
       const result = await request<Queue>(`/api/dp/payroll-cycles/conversations?${params}`, { fallbackError: "Não foi possível consultar a fila de contracheques." });
+      if (expectedScope !== scopeEpoch.current) return;
       setItems((old) => append ? [...old, ...result.items] : result.items);
       setUnitCursor(result.nextUnitCursor); setConversationCursor(result.nextConversationCursor);
-    } catch (cause) { setError(errorMessageOf(cause, "Não foi possível carregar a fila.")); }
-    finally { setLoading(false); }
-  }, [allowed, request]);
-  useEffect(() => { setItems([]); setDetail(null); setUnitCursor(null); setConversationCursor(null); void load(); }, [load]);
+    } catch (cause) { if (expectedScope === scopeEpoch.current) setError(errorMessageOf(cause, "Não foi possível carregar a fila.")); }
+    finally { if (expectedScope === scopeEpoch.current) setLoading(false); }
+  }, [allowed, request, cycleId]);
+  useEffect(() => { scopeEpoch.current += 1; detailEpoch.current += 1; setItems([]); setDetail(null); setUnitCursor(null); setConversationCursor(null); void load(); }, [load]);
   const open = async (conversationId: string, cursor?: string, append = false) => {
+    const expectedScope = scopeEpoch.current, expectedDetail = ++detailEpoch.current;
     setBusy(true); setError("");
-    try { const params = new URLSearchParams({ conversationId, limit: "30" }); if (cursor) params.set("messageCursor", cursor);
+    try { const params = new URLSearchParams({ conversationId, limit: "30" }); if (cycleId) params.set("cycleId", cycleId); if (cursor) params.set("messageCursor", cursor);
       const result = await request<Detail>(`/api/dp/payroll-cycles/conversations?${params}`, { fallbackError: "Não foi possível ler a conversa." });
+      if (expectedScope !== scopeEpoch.current || expectedDetail !== detailEpoch.current) return;
       setDetail((old) => append && old?.conversation.id === conversationId ? { ...result,
         messages: { ...result.messages, items: [...old.messages.items, ...result.messages.items] } } : result);
       setMessageCursor(result.messages.nextCursor);
-    } catch (cause) { setError(errorMessageOf(cause, "Conversa indisponível ou cobertura alterada.")); }
-    finally { setBusy(false); }
+    } catch (cause) { if (expectedScope === scopeEpoch.current && expectedDetail === detailEpoch.current) setError(errorMessageOf(cause, "Conversa indisponível ou cobertura alterada.")); }
+    finally { if (expectedScope === scopeEpoch.current && expectedDetail === detailEpoch.current) setBusy(false); }
   };
   const send = async () => {
     if (!detail || !reply.trim()) return;
+    const expectedScope = scopeEpoch.current;
     const frozen = attempt ?? { conversationId: detail.conversation.id, expectedRevision: detail.conversation.revision,
       message: reply.trim(), operationId: crypto.randomUUID() };
     setAttempt(frozen); setBusy(true); setError("");
     try { await request("/api/dp/payroll-cycles/conversations", { method: "POST", json: frozen,
       fallbackError: "Resposta não confirmada. Recarregue a conversa antes de novo envio." });
+      if (expectedScope !== scopeEpoch.current) return;
       setAttempt(null); setReply(""); setConfirm(false); await open(detail.conversation.id); await load(); }
-    catch (cause) { setError(errorMessageOf(cause, "Resposta não confirmada.")); await open(detail.conversation.id); }
-    finally { setBusy(false); }
+    catch (cause) { if (expectedScope === scopeEpoch.current) { setError(errorMessageOf(cause, "Resposta não confirmada.")); await open(detail.conversation.id); } }
+    finally { if (expectedScope === scopeEpoch.current) setBusy(false); }
   };
   if (!allowed) return <p role="alert">Sem permissão para atender conversas de contracheques.</p>;
   const sorted = [...items].sort((a, b) => (descending ? -1 : 1) * (a.displayName || "").localeCompare(b.displayName || "", "pt-BR"));
   return <section aria-label="Conversas de contracheques" className="space-y-4 rounded-ds-xl border border-ds-border bg-ds-surface p-4 sm:p-6">
-    <div><h2 className="text-xl font-bold">Conversas de contracheques</h2><p className="text-sm text-ds-ink-muted">Atendimento somente das pessoas cobertas pela sua nomeação atual. A espera de 48 horas pausa enquanto o RH deve responder.</p></div>
+    <div><h2 className="text-xl font-bold">Conversas de contracheques</h2><p className="text-sm text-ds-ink-muted">{competence ? `Competência ${month(competence)} · ` : ""}Atendimento somente das pessoas cobertas pela sua nomeação atual. A espera de 48 horas pausa enquanto o RH deve responder.</p></div>
     <div className="flex flex-wrap gap-2"><Button type="button" variant="ds-secondary" disabled={loading} onClick={() => void load()}>Atualizar fila</Button>
       <Button type="button" variant="ds-secondary" onClick={() => setDescending((value) => !value)}>Ordenar {descending ? "A–Z" : "Z–A"}</Button></div>
     {loading ? <p role="status">Carregando conversas…</p> : null}
     {error ? <p role="alert" className="text-ds-danger">{error}</p> : null}
-    {!loading && !items.length ? <p className="text-sm text-ds-ink-muted">Nenhuma conversa nesta parte da fila.</p> : null}
+    {!loading && !sorted.length ? <p className="text-sm text-ds-ink-muted">{cycleId ? "Nenhuma conversa desta regional nesta parte da fila." : "Nenhuma conversa nesta parte da fila."}{cycleId && (unitCursor || conversationCursor) ? " Continue a busca para consultar as demais páginas." : ""}</p> : null}
     <div className="border-t border-ds-divider">{sorted.map((item) => <LiftRow key={item.id} selected={detail?.conversation.id === item.id} onClick={() => void open(item.id)}>
       <strong>{item.displayName || "Pessoa da equipe"}</strong><span className="block text-sm">{month(item.competence)} · {item.waitingFor === "hr" ? "Aguardando RH" : "Aguardando colaborador"} · aberta em {dateTime(item.openedAt)}</span>
     </LiftRow>)}</div>
     {(unitCursor || conversationCursor) ? <Button type="button" variant="ds-secondary" disabled={loading} onClick={() => void load(unitCursor, conversationCursor, true)}>Continuar busca</Button> : null}
-    <SidePanel open={!!detail} onOpenChange={(openPanel) => { if (!openPanel) { setDetail(null); setConfirm(false); setAttempt(null); } }}
+    <SidePanel open={!!detail} onOpenChange={(openPanel) => { if (!openPanel) { detailEpoch.current += 1; setDetail(null); setConfirm(false); setAttempt(null); } }}
       kicker="Atendimento de contracheque" title={detail?.conversation.displayName || "Conversa"}
       subtitle={detail ? `${month(detail.conversation.competence)} · ${detail.conversation.waitingFor === "hr" ? "Aguardando RH" : "Aguardando colaborador"}` : undefined}>
       {detail ? <div className="space-y-3 text-sm"><p>{detail.conversation.waitingFor === "employee" && detail.conversation.deadlineAt

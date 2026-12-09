@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-safety.mjs';
 
 import { E2E_USER } from '../support/global-setup';
 
@@ -8,6 +13,46 @@ const monthsAgo = (count: number) => {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - count, 15)).toISOString().slice(0, 7);
 };
 const cardName = (competence: string) => new RegExp(`^${MONTH_NAMES[Number(competence.slice(5, 7)) - 1]}`);
+
+test('perfil somente Ponto conserva calendário e etapas sem consultar a folha', async ({ page }) => {
+  assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
+  const app = getApps().find((entry) => entry.name === 'point-only-ui-e2e') ?? initializeApp({ projectId: 'demo-coala-e2e' }, 'point-only-ui-e2e');
+  const auth = getAuth(app), db = getFirestore(app, 'coala');
+  const uid = `point-only-${randomUUID().slice(0, 8)}`, email = `${uid}@coala.test`, password = `point-${randomUUID()}`;
+  const profile = db.collection('profiles').doc(uid), user = db.collection('users').doc(uid);
+  await auth.createUser({ uid, email, password });
+  await auth.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
+  await Promise.all([
+    profile.set({ name: 'Operador só Ponto', isDefaultAdmin: false, permissions: { dashboard: { view: true }, dp: { view: true, timeClosure: { close: true } } } }),
+    user.set({ username: 'Operador só Ponto', email, profileId: uid, isActive: true, sessionVersion: 0,
+      unitAccessScope: 'selected', unitAccessUnitIds: [], profileCompliance: { status: 'complete', policyVersion: 1 } }),
+  ]);
+  const month = monthsAgo(1);
+  let payrollReads = 0;
+  await page.route(/\/api\/dp\/payroll-/, async (route) => { payrollReads++; await route.fulfill({ status: 500, json: { error: 'Folha não autorizada neste perfil' } }); });
+  await page.route('**/api/dp/time-recording/closures?**', (route) => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: url.searchParams.get('alerts') ? { expectedVersion: 0, pendingOutsideScope: 0, alerts: [] }
+      : { competence: url.searchParams.get('competence'), closure: null, people: [], pending: { adjustments: 0, absences: 0, shiftSwaps: 0 },
+        counts: { adjustments: 0, absences: 0, shiftSwaps: 0 }, truncated: false, can: { close: false, reopen: false }, organizationEnabled: false } });
+  });
+  try {
+    await page.goto('/login'); await page.getByLabel('E-mail').fill(email); await page.getByLabel('Senha').fill(password);
+    await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
+    await page.goto('/dashboard/dp/fechamento');
+    await expect(page.getByRole('heading', { name: 'Fechamento mensal' })).toBeVisible();
+    await page.getByRole('button', { name: cardName(month) }).click();
+    const macro = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
+    await expect(macro.getByRole('button')).toHaveCount(7);
+    await macro.getByRole('button', { name: /Contador/ }).click();
+    await expect(page.getByText('Esta etapa exige acesso à folha regional.')).toBeVisible();
+    await macro.getByRole('button').first().click();
+    await page.getByRole('button', { name: 'Todos os meses' }).first().click();
+    await expect(macro).toHaveCount(0);
+    expect(payrollReads).toBe(0);
+  } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
+});
 
 test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado mantém a visão da organização', async ({ page }, testInfo) => {
   test.setTimeout(420_000);
@@ -25,6 +70,8 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   const people = [person('closure-ana-e2e', 'Ana Fechamento E2E'), person('closure-bia-e2e', 'Bia Fechamento E2E', [automatic])];
   const counts = { adjustments: 0, absences: 0, shiftSwaps: 0 };
   const alertCalls: string[] = [];
+  const closedGate = { release: null as (() => void) | null };
+  let holdClosedMonth = true;
   const overtimeSaved: Array<Record<string, unknown>> = [];
   const released: Array<Record<string, unknown>> = [];
   const marked: Array<Record<string, unknown>> = [];
@@ -66,7 +113,7 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.route('**/api/collaborator/absence-requests/options?**', (route) => route.fulfill({ json: { capabilities: { canCreate: true, catalogDatabase: 'coala-rh' }, absenceTypes: [
       { id: 'system-abono', name: 'Abono', units: ['day'] }, { id: 'system-abono-parcial', name: 'Abono parcial', units: ['hour'] },
       { id: 'other', name: 'Outro tipo', units: ['day'] }] } }));
-  await page.route('**/api/dp/time-recording/**', (route) => {
+  await page.route('**/api/dp/time-recording/**', async (route) => {
     const url = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     const competence = url.searchParams.get('competence') ?? '';
@@ -90,6 +137,10 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
         return json({ expectedVersion: 0, pendingOutsideScope: 0, alerts: [{ employeeUid: 'closure-bia-e2e', date: date(7), incidents: ['odd'], fingerprint: 'f', unitIds: [], canJustify: true, decision: null }] });
       }
       if (url.searchParams.get('payroll')) return json({ competence, version: 1, ready: false, total: 0, readyCount: 0, people: [] });
+      if (competence === closedMonth && holdClosedMonth) {
+        await new Promise<void>((resolve) => { closedGate.release = resolve; });
+        holdClosedMonth = false;
+      }
       const closure = competence === closedMonth ? { status: 'closed', version: 1, closedAt: `${closedMonth}-28T12:00:00.000Z`, closedBy: E2E_USER.uid, manifestHash: 'c'.repeat(64), changes: null, reopenings: [] } : null;
       return json({ competence, closure, people, pending: counts, counts, truncated: false, can: { close: true, reopen: true } });
     }
@@ -124,10 +175,15 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   });
 
   await page.goto('/dashboard/dp/fechamento', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { name: 'Fechamento do ponto' })).toBeVisible({ timeout: 180_000 });
+  await expect(page.getByRole('heading', { name: 'Fechamento mensal' })).toBeVisible({ timeout: 180_000 });
   // As pessoas fictícias não têm cadastro: o fechamento as agrupa em "Sem unidade financeira".
   await page.locator('aside').getByRole('button', { name: /Sem unidade financeira/ }).click();
   await openCard(openMonth);
+  const macro = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
+  await expect(macro.getByRole('button')).toHaveCount(7);
+  await macro.getByRole('button', { name: /Contador/ }).click();
+  await expect(macro.getByRole('button', { name: /Contador/ })).toHaveAttribute('aria-current', 'step');
+  await macro.getByRole('button').first().click();
 
   // Abre direto na primeira pessoa com algo a tratar (Bia, a segunda da lista).
   await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toBeVisible({ timeout: 60_000 });
@@ -137,6 +193,22 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByRole('row').filter({ hasText: 'Falta automática' })).toHaveCount(1);
   await expect(page.getByRole('row').filter({ hasText: 'Dia sem batidas' })).toHaveCount(0);
   await expect(page.getByRole('row').filter({ hasText: 'trava o fechamento' })).toHaveCount(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('combobox', { name: 'Pessoa da regional' }).selectOption('closure-ana-e2e');
+  await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Pessoa da regional' }).selectOption('closure-bia-e2e');
+  await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Pessoa da regional' }).selectOption('');
+  await expect(page.getByRole('combobox', { name: 'Pessoa da regional' })).toHaveValue('');
+  await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Todos os meses' }).first()).toBeVisible();
+  await macro.getByRole('button', { name: /Contador/ }).click();
+  await macro.getByRole('button').first().click();
+  await expect(page.getByRole('combobox', { name: 'Pessoa da regional' })).toHaveValue('');
+  await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Pessoa da regional' }).selectOption('closure-bia-e2e');
+  await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.screenshot({ path: testInfo.outputPath('registro-da-pessoa.png'), fullPage: true });
   await page.getByText('Mês em um olhar').click();
   await page.getByText('Horas do mês (prévia)').click();
@@ -236,7 +308,11 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.screenshot({ path: testInfo.outputPath('etapa2-revisao.png'), fullPage: true });
   await page.getByRole('button', { name: 'Todos os meses' }).first().click();
   await openCard(closedMonth);
-  await expect(page.getByText('Fechada · versão 1').first()).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => Boolean(closedGate.release)).toBe(true);
+  await expect(page.getByText('Consultando Ponto')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toHaveCount(0);
+  closedGate.release?.();
+  await expect(page.getByText('Ponto fechado · versão 1')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Consultar justificativas do fechamento' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Fechamento E2E/ })).toHaveCount(0);
   // Mês fechado: a lateral agrupa as pessoas pela etapa de cada uma.
@@ -262,38 +338,9 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await breaks.screenshot({ path: testInfo.outputPath('intervalo-decidido.png') });
   expect(breakDecisions[0]).toMatchObject({ employeeUid: 'closure-bia-e2e', date: `${closedMonth}-05`, restKind: 'intrajornada', minutes: 40, expectedVersion: 1,
     reason: 'Intervalo conferido com a pessoa.' });
-  // Liberar ao contador usa os acessos de Prestadores e a prévia de sempre, com a pessoa já escolhida.
-  await page.route('**/api/dp/service-providers**', (route) => {
-    const body = new URL(route.request().url()).pathname.endsWith('/closures')
-      ? { competence: closedMonth, closureVersion: 1, people: [{ uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E', releaseId: null }] }
-      : { offices: [{ id: 'o', name: 'Escritório E2E', active: true }], members: [{ id: 'm', name: 'Contadora E2E', active: true, status: 'active', profile: 'accounting', accountType: 'service_provider' }], employers: [{ id: 'u', name: 'Empresa E2E' }],
-        grants: [{ id: 'g', memberId: 'm', officeId: 'o', employerUnitId: 'u', competence: closedMonth, revokedAt: null, expiresAt: '2099-01-01T00:00:00.000Z' }] };
-    if (route.request().postData()?.includes('"preview"')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(releasePreview) });
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  });
-  const rubric = { natureName: 'Horas extraordinárias', dates: [`${closedMonth}-05`] };
-  const releasePreview = { sourceHash: 'a'.repeat(64), employmentProofHash: 'b'.repeat(64), content: { schemaVersion: 2, competence: closedMonth, closureVersion: 1,
-    employee: { uid: 'closure-bia-e2e', name: 'Bia Fechamento E2E' }, employer: { unitId: 'u', name: 'Empresa E2E', cnpj: '12345678000195' }, mirror: { days: [] }, documents: [],
-    payroll: { rubrics: [{ ...rubric, item: 'overtime', label: 'Hora extra', nature: '1003', minutes: 60, ratePercent: 50, additional: 'included', launchMinutes: 90, explanation: 'O adicional já está incluído na quantidade.' }],
-      overtime: [], absenceEffects: [], unjustifiedAbsenceDates: [], scheduledDays: 1, workedDays: 1, creditMinutes: 0, debitMinutes: 0, monthBalanceMinutes: 0,
-      discountMinutes: 0, nightMinutes: 0, expiredCreditMinutes: 0, bankPayrollMinutes: 0, payrollOvertimeMinutes: 60 } } };
-  await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Documentos do mês/ }).click();
-  const accountant = page.getByRole('region', { name: 'Liberar ao contador' });
-  await accountant.getByRole('button', { name: 'Liberar ao contador' }).click();
-  await expect(accountant.getByRole('combobox', { name: 'Acesso do contador' })).toHaveValue('g');
-  await accountant.getByRole('button', { name: 'Preparar a liberação por este acesso' }).click();
-  await expect(accountant.getByRole('button', { name: 'Conferir informações para liberação' })).toBeEnabled();
-  await expect(accountant.getByRole('combobox', { name: 'Colaborador' })).toHaveCount(0);
-  await accountant.scrollIntoViewIfNeeded();
-  // A prévia mostra o que o contador vai lançar: natureza do eSocial e quantidade já com o adicional.
-  await accountant.getByRole('button', { name: 'Conferir informações para liberação' }).click();
-  const entries = accountant.getByRole('region', { name: 'Lançamentos para a folha' });
-  await expect(entries.getByText('1003 · Horas extraordinárias')).toBeVisible();
-  await expect(entries.getByText('1h30', { exact: true })).toBeVisible();
-  await expect(entries.getByText('50% · já incluído')).toBeVisible();
-  await entries.screenshot({ path: testInfo.outputPath('lancamentos-para-a-folha.png') });
-  await page.screenshot({ path: testInfo.outputPath('liberar-ao-contador.png') });
-  await page.screenshot({ path: testInfo.outputPath('mes-fechado-por-etapa.png'), fullPage: true });
+  // O envio regional ao contador está na etapa macro e é coberto por dp-payroll-ui.spec.ts.
+  // A trilha pessoal conserva o acesso de consulta aos documentos anteriores.
+  await expect(page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Documentos do mês/ })).toBeEnabled();
   expect(alertCalls).not.toContain(closedMonth);
 });
 
@@ -362,7 +409,7 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   });
 
   await page.goto('/dashboard/dp/fechamento', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { name: 'Fechamento do ponto' })).toBeVisible({ timeout: 180_000 });
+  await expect(page.getByRole('heading', { name: 'Fechamento mensal' })).toBeVisible({ timeout: 180_000 });
   if (month.slice(0, 4) !== String(new Date().getUTCFullYear())) await page.getByRole('button', { name: /encerrado/ }).click();
   await page.getByRole('button', { name: cardName(month) }).click();
 
@@ -394,7 +441,7 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   await alerts.getByRole('textbox', { name: 'Justificativa do RH' }).fill('Conferido com a unidade.');
   await alerts.getByRole('button', { name: /Liberar/ }).click();
   await alerts.getByRole('button', { name: /^Fechar / }).click();
-  await expect(page.getByText('Fechada · versão 1').first()).toBeVisible();
+  await expect(page.getByText('Ponto fechado · versão 1')).toBeVisible();
   expect(sent[0]).toMatchObject({ method: 'POST', body: { action: 'closeOrganization', competence: month, organizationKey: 'org:norte-e2e', expectedVersion: 0 } });
   // A visão da organização (com a reabertura) fica na entrada do mês, fora do registro da pessoa.
   await page.getByRole('button', { name: 'Todos os meses' }).first().click();
@@ -404,7 +451,7 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
 
   // A outra organização continua aberta.
   await page.locator('aside').getByRole('combobox').selectOption({ label: 'Unidade sem nome' });
-  await expect(page.getByText('Aberta', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Ponto aberto', { exact: true })).toBeVisible();
   await page.locator('aside').getByRole('combobox').selectOption({ label: 'Organização sem nome' });
 
   await page.getByRole('textbox', { name: 'Motivo da reabertura' }).fill('Correção conferida com a unidade.');

@@ -17,11 +17,11 @@ export default function DpTimeClosurePage() {
     <PageContainer className="system-standard-page space-y-5 pb-8 font-ds">
       <PageHero
         kicker="Departamento Pessoal · Gestão do colaborador"
-        title="Fechamento do ponto"
-        subtitle="Fechamento da competência e conferência regional da folha."
+        title="Fechamento mensal"
+        subtitle="Ponto, contador, recibos, pagamento e documentos por regional e competência."
       />
-      {canPoint ? <CompetenceClosureSection firebaseUser={firebaseUser} people={users} /> : null}
-      {canPayroll ? <RegionalPayrollSection firebaseUser={firebaseUser} grants={permissions.dp.payroll!} /> : null}
+      {canPoint ? <CompetenceClosureSection firebaseUser={firebaseUser} people={users} payrollGrants={canPayroll ? permissions.dp.payroll : undefined} />
+        : <RegionalPayrollSection firebaseUser={firebaseUser} grants={permissions.dp.payroll!} />}
     </PageContainer>
   );
 }

@@ -12,9 +12,12 @@ import { PayrollReceiptsFinance } from "./payroll-receipts-finance";
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 import { errorMessageOf } from "@/components/patterns/panel-form";
 import type { PermissionSet } from "@/types";
+import { PayrollMacroStages, type PayrollMacroStage } from "./payroll-macro-stages";
+import { PayrollConversationQueue } from "./payroll-conversation-queue";
+import { competenceLabel } from "../time-adjustments/closure-year-overview";
 
 type Grants = NonNullable<PermissionSet["dp"]["payroll"]>;
-type Region = { organizationKey: string; name: string; status: "open" | "closed"; closureVersion: number; personCount: number; cycleId: string | null };
+export type Region = { organizationKey: string; name: string; status: "open" | "closed"; closureVersion: number; personCount: number; cycleId: string | null };
 type Cycle = { id: string; closureVersion: number; personCount: number; status: string; revision: number };
 type Contact = { accountantEntityId: string; version: number; responseReminderHours: number | null; recipient?: { companyName: string; department: string; email: string } | null } | null;
 type ContactOption = { id: string; companyName: string; department: string; email: string };
@@ -31,7 +34,7 @@ type Analysis = { statementHash: string; versionStatus: string; page: { number: 
 type StatementPage = { statementHash: string; pageCount: number; page: { pageNumber: number; text: string; textHash: string } };
 const money = (cents: number | null) => cents === null ? "Valor ilegível" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 const uuid = () => crypto.randomUUID();
-const labelStatus: Record<string, string> = { prepared: "Pronto para enviar", preparing_send: "Envio em andamento", send_uncertain: "Envio sem confirmação", awaiting_statement: "Aguardando extrato", statement_review: "Extrato em revisão", preparing_correction: "Ajuste em envio", correction_uncertain: "Ajuste sem confirmação" };
+const labelStatus: Record<string, string> = { prepared: "Pronto para enviar", preparing_send: "Envio em andamento", send_uncertain: "Envio sem confirmação", awaiting_statement: "Aguardando extrato", statement_review: "Extrato em revisão", preparing_correction: "Ajuste em envio", correction_uncertain: "Ajuste sem confirmação", awaiting_receipts: "Aguardando recibos", receipt_review: "Recibos em conferência", financial_handoff: "Encaminhamento financeiro", documents_available: "Documentos disponíveis" };
 const issueLabel: Record<string, string> = { identity_or_page_incomplete: "Identidade ou página incompleta", no_lines: "Sem rubricas", line_incomplete: "Rubrica incompleta", line_requires_source_rule: "Rubrica sem regra de conferência aprovada", total_unclassified_or_duplicate: "Total sem classificação ou duplicado", totals_inconsistent_or_missing: "Totais ausentes ou inconsistentes", base_incomplete: "Base incompleta", source_warning: "Alerta da fonte" };
 function previousCompetence() { const now = new Date(); return new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 1)).toISOString().slice(0, 7); }
 function query(path: string, values: Record<string, string | number | undefined>) {
@@ -39,12 +42,23 @@ function query(path: string, values: Record<string, string | number | undefined>
   return `${path}?${params}`;
 }
 
-export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser: FirebaseUser | null; grants: Grants }) {
-  const [competence, setCompetence] = useState(previousCompetence);
+export function RegionalPayrollSection({ firebaseUser, grants, externalContext, stage: controlledStage, onCycleStatus }: { firebaseUser: FirebaseUser | null; grants: Grants;
+  externalContext?: { competence: string; region: Region }; stage?: PayrollMacroStage; onCycleStatus?: (status: string | null) => void }) {
+  const [competence, setCompetence] = useState(externalContext?.competence ?? previousCompetence);
   const [regions, setRegions] = useState<Region[]>([]);
   const [regionCursor, setRegionCursor] = useState<string | null>(null);
-  const [region, setRegion] = useState<Region | null>(null);
+  const [region, setRegion] = useState<Region | null>(externalContext?.region ?? null);
+  const [internalStage, setInternalStage] = useState<PayrollMacroStage>("accountant");
+  const stageChosen = useRef(false);
+  const activeStage = controlledStage ?? internalStage;
+  useEffect(() => { setConfirm(null); setRubricTarget(null); setConfirmApprove(false); }, [activeStage]);
   const [cycle, setCycle] = useState<Cycle | null>(null);
+  useEffect(() => { onCycleStatus?.(cycle?.status ?? null); }, [cycle?.status, onCycleStatus]);
+  useEffect(() => {
+    if (externalContext || stageChosen.current || !cycle) return;
+    if (["awaiting_receipts", "receipt_review", "financial_handoff", "documents_available"].includes(cycle.status)) setInternalStage("receipts");
+    else if (cycle.status === "statement_review") setInternalStage("statement");
+  }, [cycle?.status, externalContext]);
   const [stale, setStale] = useState(false);
   const [contact, setContact] = useState<Contact>(null);
   const [contactOptions, setContactOptions] = useState<ContactOption[]>([]);
@@ -53,7 +67,6 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
   const [reminderHours, setReminderHours] = useState("");
   const [contactAttempt, setContactAttempt] = useState<Record<string, unknown> | null>(null);
   const [activeStatementVersion, setActiveStatementVersion] = useState<number | null>(null);
-  const [showReceipts, setShowReceipts] = useState(false);
   const [availableSources, setAvailableSources] = useState<Array<{ sourceId: string; filename: string | null; sha256: string | null }>>([]);
   const [statementVersion, setStatementVersion] = useState(1);
   const [pageNumber, setPageNumber] = useState(1);
@@ -106,7 +119,7 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
     } catch (cause) { if (expectedScope === scopeEpoch.current) setError(errorMessageOf(cause, "Não foi possível carregar as regionais.")); }
     finally { if (expectedScope === scopeEpoch.current) setLoading(false); }
   }, [competence, request]);
-  useEffect(() => { void loadRegions(); }, [loadRegions]);
+  useEffect(() => { if (!externalContext) void loadRegions(); }, [externalContext, loadRegions]);
   const loadCycle = useCallback(async (chosen: Region, expectedRegion = regionEpoch.current) => {
     const result = await request<{ cycle: Cycle | null; stale: boolean }>(query("/api/dp/payroll-cycles", { competence, organizationKey: chosen.organizationKey, closureVersion: chosen.closureVersion }), { fallbackError: "Não foi possível carregar o ciclo." });
     if (expectedRegion === regionEpoch.current) { setCycle(result.cycle); setStale(result.stale); }
@@ -118,9 +131,11 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
     setAvailableSources((old) => [...new Map([...old, ...newSources].map((item) => [item.sourceId, item])).values()]), []);
   const chooseRegion = (chosen: Region) => {
     const expectedRegion = ++regionEpoch.current;
+    stageChosen.current = false;
+    setInternalStage("accountant");
     resetPage();
     setRegion(chosen); setCycle(null); setContact(null); setContactChoice(""); setReminderHours(""); setContactAttempt(null); setContactOptions([]); setContactCursor(null);
-    setActiveStatementVersion(null); setStatementVersion(1); setPageNumber(1); setAvailableSources([]); setShowReceipts(false);
+    setActiveStatementVersion(null); setStatementVersion(1); setPageNumber(1); setAvailableSources([]);
     void run(async () => {
       await Promise.all([loadCycle(chosen, expectedRegion), request<Contact>(query("/api/dp/payroll-contacts", { organizationKey: chosen.organizationKey }), { fallbackError: "Não foi possível carregar o contato." }).then((value) => {
         if (expectedRegion !== regionEpoch.current) return;
@@ -128,6 +143,7 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
       })]);
     });
   };
+  useEffect(() => { if (externalContext) chooseRegion(externalContext.region); }, []); // context is keyed by competence, regional and closure version at the parent
   const loadContacts = (cursor?: string, append = false) => { if (!region) return;
     const expectedRegion = regionEpoch.current;
     void run(async () => {
@@ -156,7 +172,7 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
     void run(async () => {
       const result = await request<{ cycle: Cycle }>("/api/dp/payroll-cycles", { method: "POST", json: { action: "prepare", competence, organizationKey: region.organizationKey, closureVersion: region.closureVersion, operationId: uuid() }, fallbackError: "Não foi possível preparar a folha." });
       if (expectedRegion !== regionEpoch.current) return;
-      setCycle(result.cycle); setNotice("Folha preparada. O envio depende de confirmação."); await loadRegions();
+      setCycle(result.cycle); setNotice("Folha preparada. O envio depende de confirmação."); if (!externalContext) await loadRegions();
     });
   };
   const send = () => { if (!cycle) return;
@@ -264,18 +280,18 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
   const sortedRegions = useMemo(() => [...regions].sort((a, b) => (sortDescending ? -1 : 1) * a.name.localeCompare(b.name, "pt-BR")), [regions, sortDescending]);
   const canReadStatement = !!cycle && ["statement_review", "awaiting_statement", "awaiting_receipts", "receipt_review", "financial_handoff", "documents_available"].includes(cycle.status);
   return <section aria-labelledby="payroll-heading" className="rounded-ds-xl border border-ds-border bg-ds-surface p-4 space-y-5 sm:p-6">
-    <div><p className="text-xs font-semibold uppercase tracking-wide text-ds-ink-muted">Competência · regional</p><h2 id="payroll-heading" className="text-xl font-bold text-ds-ink">Folha e extrato do contador</h2>
-      <p className="text-sm text-ds-ink-muted">Prepare a equipe fechada, confira a resposta por pessoa e solicite ajustes quando necessário.</p></div>
+    <div><p className="text-xs font-semibold uppercase tracking-wide text-ds-ink-muted">Competência · regional</p><h2 id="payroll-heading" className="text-xl font-bold text-ds-ink">Folha regional</h2>
+      <p className="text-sm text-ds-ink-muted">{region ? `${region.name} · ${competenceLabel(competence)}` : "Escolha a competência e a regional para começar."}</p></div>
+    {!externalContext && region ? <PayrollMacroStages active={activeStage} onChange={(next) => { stageChosen.current = true; setInternalStage(next); }} canPoint={false} payrollBlocked={region.status !== "closed"} cycleStatus={cycle?.status} /> : null}
+    {!externalContext ? <>
     <div className="flex flex-wrap items-end gap-3"><label className="text-sm font-medium">Competência<input type="month" value={competence} onChange={(event) => {
       scopeEpoch.current += 1; regionEpoch.current += 1; resetPage(); setCompetence(event.target.value); setRegions([]); setRegionCursor(null); setLoading(true); setBusy(false); setError(""); setNotice("");
       setRegion(null); setCycle(null); setContact(null); setContactOptions([]); setContactCursor(null); setContactChoice(""); setReminderHours(""); setContactAttempt(null);
-      setActiveStatementVersion(null); setStatementVersion(1); setPageNumber(1); setAvailableSources([]); setShowReceipts(false);
+      setActiveStatementVersion(null); setStatementVersion(1); setPageNumber(1); setAvailableSources([]);
     }} className="mt-1 block rounded-ds-sm border border-ds-border p-2" /></label>
       <Button type="button" variant="ds-secondary" onClick={() => void loadRegions()} disabled={loading}>Atualizar regionais</Button>
       <Button type="button" variant="ds-secondary" onClick={() => setSortDescending((value) => !value)}>Ordenar {sortDescending ? "A–Z" : "Z–A"}</Button></div>
     {loading ? <p role="status">Carregando regionais…</p> : null}
-    {error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}
-    {notice ? <p role="status" className="text-sm text-ds-ok">{notice}</p> : null}
     <div className="grid gap-5 lg:grid-cols-[minmax(220px,320px)_minmax(0,1fr)]">
       <div className="min-w-0"><h3 className="font-semibold">Regionais da competência</h3>
         {!loading && regions.length === 0 ? <p className="text-sm text-ds-ink-muted">Nenhuma regional acessível nesta página.</p> : null}
@@ -284,12 +300,17 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
         </LiftRow>)}</div>
         {regionCursor ? <Button type="button" variant="ds-secondary" disabled={loading} onClick={() => void loadRegions(regionCursor, true)}>Carregar mais regionais</Button> : null}
       </div>
-      <div className="min-w-0 space-y-6">{!region ? <p className="rounded-ds-md border border-ds-border p-4 text-sm">Selecione uma regional para iniciar.</p> : <>
-        <div className="rounded-ds-md border border-ds-border p-4 space-y-2"><h3 className="font-semibold">{region.name} · {competence}</h3>
-          <p className="text-sm">{cycle ? labelStatus[cycle.status] ?? cycle.status : "Folha ainda não preparada"} · {region.personCount} pessoas no fechamento</p>
+      <div className="min-w-0 space-y-6">{!region ? <p className="rounded-ds-md border border-ds-border p-4 text-sm">Selecione uma regional para iniciar.</p> : null}</div>
+    </div></> : null}
+    {error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}
+    {notice ? <p role="status" className="text-sm text-ds-ok">{notice}</p> : null}
+    {region ? <div className="min-w-0 space-y-6">
+        {activeStage === "accountant" ? <>
+        <div className="rounded-ds-md border border-ds-border p-4 space-y-2"><h3 className="font-semibold">Preparação e envio ao contador</h3>
+          <p className="text-sm">{cycle ? labelStatus[cycle.status] ?? cycle.status : busy ? "Consultando ciclo…" : "Folha ainda não preparada"} · {region.personCount} {region.personCount === 1 ? "pessoa" : "pessoas"} no fechamento</p>
           {stale ? <p role="alert" className="text-sm text-ds-danger">O fechamento mudou. Este ciclo está desatualizado; confira a versão antes de prosseguir.</p> : null}
           {region.status !== "closed" ? <p className="text-sm text-ds-ink-muted">A folha só pode ser preparada após o fechamento do ponto.</p> : null}
-          {!cycle && region.status === "closed" && grants?.sendToAccountant ? <Button type="button" disabled={busy} onClick={prepare}>Preparar folha da regional</Button> : null}
+          {!cycle && !busy && region.status === "closed" && grants?.sendToAccountant ? <Button type="button" disabled={busy} onClick={prepare}>Preparar folha da regional</Button> : null}
           {cycle?.status === "prepared" && grants?.sendToAccountant && !stale ? (confirm === "send" ? <InlineConfirm message={`Enviar o PDF geral da equipe para ${contact?.recipient?.companyName ?? "o contador"} (${contact?.recipient?.email ?? "sem e-mail confirmado"})?`} confirmLabel="Enviar ao contador" onConfirm={send} onCancel={() => setConfirm(null)} loading={busy} /> : <Button type="button" disabled={busy || !contact?.recipient} onClick={() => setConfirm("send")}>Revisar envio ao contador</Button>) : null}
           {cycle?.status === "prepared" && !contact ? <p className="text-sm text-ds-ink-muted">Selecione o contato do contador antes do envio.</p> : null}
           {["send_uncertain", "correction_uncertain", "preparing_send", "preparing_correction"].includes(cycle?.status ?? "") ? <p role="alert" className="text-sm text-ds-danger">Resultado do envio ainda não confirmado. Solicite reconciliação antes de tentar novamente.</p> : null}
@@ -302,7 +323,8 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
             <label className="block text-sm">Prazo para aviso interno ao DP (horas)<input type="number" min="1" max="720" step="1" placeholder="Sem prazo configurado" className="mt-1 w-full rounded-ds-sm border border-ds-border p-2" value={reminderHours} onChange={(event) => { setReminderHours(event.target.value); setContactAttempt(null); }} /></label>
             <p className="text-xs text-ds-ink-muted">Em branco: sem aviso. A mudança não reprogride pedidos já abertos; um novo pedido humano é necessário. Nenhum e-mail automático será enviado ao contador.</p>
             {contactChoice ? <Button type="button" disabled={busy || reminderHours !== "" && (!Number.isInteger(Number(reminderHours)) || Number(reminderHours) < 1 || Number(reminderHours) > 720)} onClick={saveContact}>Salvar contato e prazo</Button> : null}</> : null}</div>
-        {canReadStatement ? <div className="rounded-ds-md border border-ds-border p-4 space-y-4"><h3 className="font-semibold">Extrato e versões</h3>
+        </> : null}
+        {activeStage === "statement" && canReadStatement ? <div className="rounded-ds-md border border-ds-border p-4 space-y-4"><h3 className="font-semibold">Extrato e versões</h3>
           <p className="text-sm text-ds-ink-muted">Confira todas as páginas da versão recebida. A versão anterior permanece disponível para comparação.</p>
           {cycle ? <PayrollStatementSources key={cycle.id} cycleId={cycle.id} revision={cycle.revision} canCompose={!!grants?.approveStatement && !stale} request={request}
             onVersion={selectStatementVersion} onActiveVersion={setActiveStatementVersion} onSources={collectSources} onChange={refreshSelectedCycle} /> : null}
@@ -357,10 +379,14 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
               <label className="block text-sm">Mensagem<textarea className="mt-1 min-h-28 w-full rounded-ds-sm border border-ds-border p-2" value={correctionText} onChange={(event) => { setCorrectionText(event.target.value); setCorrectionAttempt(null); }} /></label>
               <Button type="button" disabled={busy || selectedEntries.length < 1 || selectedEntries.length > 20 || correctionText.trim().length < 20} onClick={() => setConfirm("correction")}>Revisar pedido de ajustes</Button></div> : null}
           </> : null}</div> : null}
-        {cycle && cycle.status !== "prepared" ? <div className="space-y-3"><Button type="button" variant="ds-secondary" onClick={() => setShowReceipts((value) => !value)}>{showReceipts ? "Fechar recibos e ordens" : "Abrir recibos e ordens"}</Button>
-          {showReceipts ? <PayrollReceiptsFinance key={cycle.id} cycleId={cycle.id} cycleRevision={cycle.revision} competence={competence} regionName={region.name} grants={grants} request={request} getToken={() => firebaseUser?.getIdToken() ?? Promise.resolve(null)} /> : null}</div> : null}
-      </>}</div>
-    </div>
+        {activeStage === "statement" && !canReadStatement ? <p className="rounded-ds-card border border-ds-border p-4 text-sm">O extrato fica disponível após o envio ao contador e o recebimento da resposta. Confira a etapa Contador.</p> : null}
+        {(["receipts", "payment", "documents"] as const).includes(activeStage as "receipts" | "payment" | "documents") ? cycle && cycle.status !== "prepared"
+          ? <PayrollReceiptsFinance key={`${cycle.id}/${activeStage}`} view={activeStage as "receipts" | "payment" | "documents"} cycleId={cycle.id} cycleRevision={cycle.revision} competence={competence} regionName={region.name} grants={grants} request={request} getToken={() => firebaseUser?.getIdToken() ?? Promise.resolve(null)} />
+          : <p className="rounded-ds-card border border-ds-border p-4 text-sm">Esta etapa aguarda o envio ao contador. Confira a etapa Contador.</p> : null}
+        {activeStage === "conversations" ? cycle
+          ? <PayrollConversationQueue key={cycle.id} competence={competence} cycleId={cycle.id} />
+          : <p className="rounded-ds-card border border-ds-border p-4 text-sm">As conversas desta regional ficam disponíveis após a preparação da folha e a liberação individual dos contracheques.</p> : null}
+      </div> : null}
     <SidePanel open={confirm === "correction"} onOpenChange={(open) => { if (!open) setConfirm(null); }} kicker="Folha regional" title="Revisar pedido de ajustes" subtitle="A mensagem será enviada na conversa do contador somente após confirmação.">
       <p className="text-sm">{region?.name} · versão {statementVersion} · {selectedEntries.length} pessoa(s)</p>
       <div className="whitespace-pre-wrap rounded-ds-sm bg-ds-surface p-3 text-sm">{correctionText}</div>
