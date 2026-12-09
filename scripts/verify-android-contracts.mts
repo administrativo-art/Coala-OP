@@ -9,13 +9,17 @@ import { createAdjustmentSchema } from "../src/features/dp/time-adjustments/sche
 import { absenceRequestPreviewRouteSchema } from "../src/features/dp/absences/requests/schemas";
 import { absenceActionSchema, createAbsenceDraftSchema } from "../src/features/dp/absences/requests/workflow-schemas";
 import { transportVoucherRequestCreateSchema } from "../src/features/hr/requests/schemas";
+import { ownPayrollSignatureActionSchema, payrollConversationActionSchema } from "../src/features/dp/payroll-cycle/model";
 
 const fixtures = JSON.parse(readFileSync("apps/coala-one-android/app/build/contract-fixtures.json", "utf8")) as Record<string, unknown>;
 const schemas = { purchase: confirmLocalPurchaseSchema, link: linkLocalPurchaseWithdrawalSchema, receive: receiveMobileRepositionSchema, count: saveMobileCountSchema, cancel: cancelMobileCountSchema, start: startMobileCountSchema, pair: signageMobileScreenSchema,
   marking: repPMarkingSchema, offlinePermit: repPOfflinePermitSchema,
   adjustmentInclude: createAdjustmentSchema, adjustmentDiscard: createAdjustmentSchema, adjustmentCorrect: createAdjustmentSchema,
   absencePreview: absenceRequestPreviewRouteSchema, absenceDraft: createAbsenceDraftSchema, absenceDraftWithFiles: createAbsenceDraftSchema, absenceSubmit: absenceActionSchema,
-  voucher: transportVoucherRequestCreateSchema };
+  voucher: transportVoucherRequestCreateSchema,
+  payrollSign: ownPayrollSignatureActionSchema, payrollRefuse: ownPayrollSignatureActionSchema,
+  payrollOpen: payrollConversationActionSchema, payrollMessage: payrollConversationActionSchema,
+  payrollClose: payrollConversationActionSchema };
 for (const [name, schema] of Object.entries(schemas)) {
   const result = schema.safeParse(fixtures[name]);
   assert.equal(result.success, true, `${name}: ${result.success ? "" : JSON.stringify(result.error.issues)}`);

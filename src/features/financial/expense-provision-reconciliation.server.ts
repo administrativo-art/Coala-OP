@@ -50,6 +50,9 @@ export async function reconcileExpenseProvisionOnServer(
     expensePatch?: RawRecord;
     createIfMissing?: RawRecord;
     requiredProvisionId?: string;
+    /** Salary handoff may replace an estimated forecast with the approved net amount. */
+    allowApprovedPayrollVariance?: boolean;
+    approvedPayrollIdentity?: { employeeUid: string; hrEmployeeId: string };
     assertRequiredProvisionAccess?: (provision: RawRecord) => void;
   } = {},
 ) {
@@ -119,8 +122,16 @@ export async function reconcileExpenseProvisionOnServer(
         transaction.get(financialDbAdmin.collection("payments").where("expenseId", "==", options.requiredProvisionId).limit(1)),
         transaction.get(financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", options.requiredProvisionId).limit(1)),
       ]);
+      const identity = options.approvedPayrollIdentity;
+      const provenSalaryAlias = identity && actual.employeeId === identity.hrEmployeeId
+        && actual.employeeUserId === identity.employeeUid
+        && [identity.employeeUid, identity.hrEmployeeId].includes(String(provision.employeeId ?? ''))
+        && (!provision.employeeUserId || provision.employeeUserId === identity.employeeUid);
+      const salaryVariance = options.allowApprovedPayrollVariance === true && actual.payrollEarningType === 'salary'
+        && actual.provisionType === 'actual' && (actual.employeeId === provision.employeeId || provenSalaryAlias)
+        && actual.provisionCompetence === provision.provisionCompetence;
       if (!payments.empty || !requests.empty || provision.paymentRequestId || provision.linkedBankTransactionId
-        || moneyToCents(provision.totalValue) !== moneyToCents(actual.totalValue)) {
+        || !salaryVariance && moneyToCents(provision.totalValue) !== moneyToCents(actual.totalValue)) {
         throw new AppError({ code: "EXPENSE_PROVISION_NOT_AVAILABLE", kind: "CONFLICT",
           safeMessage: "A previsão possui pagamento, ordem bancária ou valor divergente." });
       }

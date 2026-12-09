@@ -1,0 +1,635 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
+import { enableServerOnlyTestImports } from '../helpers/server-only-runtime.mjs';
+
+assertFirestoreEmulatorSafety({ projectId: 'demo-coala-repository' });
+enableServerOnlyTestImports('demo-coala-repository');
+const { dbAdmin } = await import('../../src/lib/firebase-admin.ts');
+const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
+const { payrollPreviewId } = await import('../../src/features/dp/payroll-cycle/payroll-preview.server.ts');
+const { readPayrollReleaseReadiness, releasePayrollPreview, readOwnPayrollPreview } = await import('../../src/features/dp/payroll-cycle/payroll-preview.server.ts');
+const { payrollCycleId } = await import('../../src/features/dp/payroll-cycle/service.server.ts');
+const { payrollRubricCatalogId } = await import('../../src/features/dp/payroll-cycle/statement.ts');
+const { readPayrollPdfPages } = await import('../../src/features/dp/payroll-cycle/pdf-pages.server.ts');
+const { PAYROLL_SIGNATURE_GEOMETRY } = await import('../../src/features/dp/time-adjustments/closing-package.ts');
+const { processAutentiqueWebhookRequest } = await import('../../src/features/hr/documents/autentique-webhook.server.ts');
+const { competenceDocument } = await import('../../src/features/dp/time-adjustments/organization-closure.server.ts');
+const { deliverPayrollNotice } = await import('../../src/features/dp/payroll-cycle/payroll-notification.server.ts');
+const { actOnOwnPayrollConversation, replyPayrollConversation, readOwnPayrollConversation,
+  readStaffPayrollConversations, closeInactivePayrollConversations } = await import('../../src/features/dp/payroll-cycle/payroll-conversations.server.ts');
+const { actOnOwnPayrollSignature, projectPayrollSignatureEvent } = await import('../../src/features/dp/payroll-cycle/payroll-signature.server.ts');
+const { payrollSemanticHash } = await import('../../src/features/dp/payroll-cycle/semantic-hash.ts');
+const { MIRROR_PREVIEW_SNAPSHOT, mirrorSnapshotHash } = await import('../../src/features/dp/time-adjustments/mirror-core.ts');
+const { responsibilityCoverageId } = await import('../../src/features/dp/responsibility-coverage/service.server.ts');
+const frozenFields = ['schemaVersion', 'workspaceId', 'uid', 'employeeId', 'competence', 'cycleId', 'receiptId',
+  'receiptVersionId', 'receiptHash', 'visualHash', 'derivedDocumentId', 'derivedHash', 'statementVersionId',
+  'statementHash', 'employerCnpj', 'closureVersion', 'closureParts', 'mirrorHash', 'mirrorSnapshot', 'printed',
+  'rubricManifest', 'unitIds'];
+
+test('liberação regional U1+U2 fixa pessoa U1; atendimento só pelo nomeado U1', async (t) => {
+  const { createHash } = await import('node:crypto');
+  const sha = (value) => createHash('sha256').update(value).digest('hex');
+  const workspaceId = `scope-${randomUUID().slice(0, 8)}`, competence = '2026-11', uid = `${workspaceId}-uid`;
+  const employeeId = `${workspaceId}-employee`, otherUid = `${workspaceId}-other`, u1 = `${workspaceId}-u1`, u2 = `${workspaceId}-u2`;
+  const managerUid = `${workspaceId}-manager`, hr1 = `${workspaceId}-hr1`, hr2 = `${workspaceId}-hr2`;
+  const org = `${workspaceId}-org`, organizationKey = `org:${org}`;
+  const cycleId = payrollCycleId(workspaceId, competence, organizationKey, 1), versionId = 'a'.repeat(64);
+  const receiptId = sha(JSON.stringify([cycleId, uid])), otherReceiptId = sha(JSON.stringify([cycleId, otherUid]));
+  const pageId = sha(`${versionId}:1`), statementId = `${workspaceId}-statement`;
+  const bindingId = `${workspaceId}-binding`, artifactId = `${workspaceId}-artifact`, cnpj = '11222333000181';
+  const statementHash = 'b'.repeat(64), receiptHash = 'c'.repeat(64), visualHash = 'd'.repeat(64), derivedHash = 'e'.repeat(64);
+  const headId = sha(JSON.stringify([workspaceId, uid])), historyId = `${headId}_r1`;
+  const rubricId = payrollRubricCatalogId(workspaceId, cnpj, 'R001');
+  const printed = { employerCnpj: cnpj, registration: 'M-1', printedName: 'Pessoa demo', printedCompetence: competence,
+    ambiguous: false, continuesOnNextPage: false, warnings: [],
+    lines: [{ code: 'R001', description: 'Salário', side: 'earning', reference: '30 dias', amountCents: 10000, unreadable: false }],
+    bases: [], totals: [{ label: 'Bruto', amountCents: 10000 }, { label: 'Descontos', amountCents: 0 }, { label: 'Líquido', amountCents: 10000 }] };
+  const mirror = JSON.parse(JSON.stringify(MIRROR_PREVIEW_SNAPSHOT)
+    .replaceAll('2026-01', '2026-11').replaceAll('2026-02-02', '2026-12-02'));
+  mirror.workspaceId = workspaceId; mirror.competence = competence; mirror.closureVersion = 1;
+  mirror.employee.uid = uid; mirror.employee.name = 'Pessoa da unidade U1'; mirror.employer.cnpj = cnpj;
+  const manifestHash = 'f'.repeat(64), artifactPath = `hr/payroll-cycles/${workspaceId}/${cycleId}/people/${uid}/receipts/${versionId}/${derivedHash}.pdf`;
+  const profileId = `${workspaceId}-profile`;
+  const refs = []; const put = (ref, data) => { refs.push(ref); return ref.set(data); };
+  t.after(async () => { await Promise.all(refs.reverse().map((ref) => ref.delete().catch(() => undefined))); });
+  await Promise.all([
+    put(dbAdmin.collection('dp_units').doc(u1), { workspaceId, organizationId: org, name: 'U1' }),
+    put(dbAdmin.collection('dp_units').doc(u2), { workspaceId, organizationId: org, name: 'U2' }),
+    put(dbAdmin.collection('profiles').doc(profileId), { permissions: { dp: { view: true, payslips: { respond: true } } } }),
+    put(dbAdmin.collection('users').doc(uid), { hrEmployeeId: employeeId, isActive: true }),
+    put(dbAdmin.collection('users').doc(hr1), { isActive: true, username: 'RH U1', profileId,
+      unitAccessScope: 'selected', unitAccessUnitIds: [u1] }),
+    put(dbAdmin.collection('users').doc(hr2), { isActive: true, username: 'RH U2', profileId,
+      unitAccessScope: 'selected', unitAccessUnitIds: [u2] }),
+    put(hrDbAdmin.collection('employees').doc(employeeId), { auth_uid: uid }),
+    put(dbAdmin.collection('dp_employmentReferenceHeads').doc(headId), { historyId, revision: 1 }),
+    put(dbAdmin.collection('dp_employmentReferenceHistories').doc(historyId), { workspaceId, userId: uid, historyId, revision: 1,
+      periods: [{ validFrom: '2026-11-17', employmentRelationshipType: 'clt', employerUnitId: u1,
+        unitId: u1, unitIds: [u1], jobFunctionIds: [], sourceDocumentId: 'published-demo', sourceReason: 'Demo',
+        jobRoleName: null, jobFunctionNames: [], employer: { unitId: u1, unitName: 'Fiscal', address: 'Demo', cnpj,
+          identityStatus: 'catalog_identifiers_consistent_unverified' } }] }),
+    put(hrDbAdmin.collection('dp_payrollCycles').doc(cycleId), { workspaceId, competence, organizationKey,
+      unitIds: [u1, u2], subjectKeys: [`main.users:${uid}`, `main.users:${otherUid}`], revision: 4,
+      latestReceiptVersionId: versionId,
+      approvedStatementVersionId: statementId, approvedStatementHash: statementHash }),
+    put(hrDbAdmin.collection('dp_payrollReceipts').doc(receiptId), { workspaceId, cycleId, uid, employeeId, competence,
+      subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`], status: 'approved', versionId,
+      receiptHash, pageId, analysisHash: 'analysis', derivedDocumentId: artifactId, derivedHash,
+      attestedVisualHash: visualHash, approvedStatementVersionId: statementId, approvedStatementHash: statementHash,
+      bindingId, bindingVersion: 1 }),
+    put(hrDbAdmin.collection('dp_payrollReceiptPages').doc(pageId), { versionId, analysisHash: 'analysis',
+      visualHash, suggestion: { people: [printed] } }),
+    put(hrDbAdmin.collection('employeeDocuments').doc(artifactId), { workspaceId, status: 'stored', accessPolicyId: 'ADMIN_ONLY',
+      contentHash: derivedHash, storagePath: artifactPath, sourceVisualHash: visualHash }),
+    put(hrDbAdmin.collection('dp_payrollStatementVersions').doc(statementId), { workspaceId, cycleId, status: 'approved',
+      statementHash, rubricManifest: [{ id: rubricId, version: 1, evidenceHash: 'rubric-evidence' }] }),
+    put(hrDbAdmin.collection('dp_payrollIdentityBindings').doc(bindingId), { uid, employeeId, version: 1,
+      employerCnpj: cnpj, employmentHistoryId: historyId, employmentRevision: 1 }),
+    put(hrDbAdmin.collection('dp_payrollRubricEvents').doc(`${rubricId}_1`), { workspaceId, version: 1,
+      evidenceHash: 'rubric-evidence', explanation: null }),
+    put(dbAdmin.collection('dp_responsibilityCoverages').doc(responsibilityCoverageId(workspaceId, 'payslips', { kind: 'unit', id: u1 })),
+      { workspaceId, activity: 'payslips', scope: { kind: 'unit', id: u1 }, state: 'active', version: 1,
+        levels: [{ kind: 'people', personIds: [hr1] }], participantKeys: [`main.users:${hr1}`] }),
+    put(dbAdmin.collection('dp_responsibilityCoverages').doc(responsibilityCoverageId(workspaceId, 'payslips', { kind: 'unit', id: u2 })),
+      { workspaceId, activity: 'payslips', scope: { kind: 'unit', id: u2 }, state: 'active', version: 1,
+        levels: [{ kind: 'people', personIds: [hr2] }], participantKeys: [`main.users:${hr2}`] }),
+  ]);
+  const closureRef = competenceDocument(hrDbAdmin, workspaceId, competence);
+  await put(closureRef, { workspaceId, competence, organizations: { [organizationKey]: { status: 'closed', version: 1,
+    manifestHash, unitIds: [u1, u2], frozenDays: { [uid]: '1'.repeat(30) + '0' } } },
+    completions: { [uid]: { version: 1, parts: { [organizationKey]: 1 } } } });
+  await Promise.all([
+    put(closureRef.collection('versions').doc('1').collection('people').doc(uid), { uid }),
+    put(closureRef.collection('versions').doc('1').collection('mirrors').doc(uid), { snapshot: mirror,
+      snapshotHash: mirrorSnapshotHash(mirror) }),
+  ]);
+  const otherReceiptRef = hrDbAdmin.collection('dp_payrollReceipts').doc(otherReceiptId);
+  refs.push(otherReceiptRef);
+  await otherReceiptRef.set({ workspaceId, cycleId, uid: otherUid, competence, status: 'divergent', versionId });
+  const correctedOtherVersion = '9'.repeat(64);
+  await Promise.all([
+    otherReceiptRef.update({ status: 'approved', versionId: correctedOtherVersion }),
+    hrDbAdmin.collection('dp_payrollCycles').doc(cycleId).update({ latestReceiptVersionId: correctedOtherVersion, revision: 5 }),
+  ]);
+  const manager = { workspace_id: workspaceId, decoded: { uid: managerUid }, viewAs: null,
+    userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: [u1, u2] }, isDefaultAdmin: false,
+    permissions: { dp: { view: true, payroll: { view: true, releaseReceipts: true } } } };
+  const ready = await readPayrollReleaseReadiness(manager, { cycleId, uid });
+  assert.deepEqual(ready, { cycleId, uid, receiptVersionId: versionId, receiptHash, visualHash,
+    closureVersion: 1, expectedCycleRevision: 5, existingPreviewId: payrollPreviewId(workspaceId, competence, uid), existingStatus: null });
+  const { existingPreviewId: _existingPreviewId, existingStatus: _existingStatus, ...releaseInput } = ready;
+  const releaseOperationId = randomUUID();
+  const released = await releasePayrollPreview(manager, { ...releaseInput, operationId: releaseOperationId });
+  const previewRef = hrDbAdmin.collection('dp_payrollPersonPreviews').doc(released.previewId);
+  const releasedEventRef = hrDbAdmin.collection('dp_payrollPersonPreviewEvents').doc(`${released.previewId}_released`);
+  const releaseNoticeRef = dbAdmin.collection('userNotifications').doc(payrollSemanticHash([releasedEventRef.path, uid]));
+  refs.push(previewRef, releasedEventRef, releaseNoticeRef);
+  assert.deepEqual((await previewRef.get()).get('unitIds'), [u1]);
+  assert.equal((await previewRef.get()).get('noticePending'), true);
+  assert.equal((await readPayrollReleaseReadiness(manager, { cycleId, uid })).existingStatus, 'available');
+  assert.equal((await releaseNoticeRef.get()).get('body'), 'Você tem uma atualização no Coala.');
+  assert.equal((await releasePayrollPreview(manager, { ...releaseInput, operationId: releaseOperationId })).replayed, true);
+  await releasedEventRef.update({ notificationStatus: 'pending', notificationId: null });
+  let pushCalls = 0;
+  await deliverPayrollNotice(releasedEventRef, workspaceId, uid, 'released', { push: async (input) => {
+    pushCalls++; assert.equal(input.path, '/dashboard/collaborator'); assert.equal(input.recipientUid, uid);
+    assert.match(input.eventId, /^[0-9a-f-]{36}$/); return { failed: 0 };
+  } });
+  assert.equal((await releasedEventRef.get()).get('notificationId'), releaseNoticeRef.id);
+  assert.equal(pushCalls, 1);
+  await releaseNoticeRef.update({ readAt: '2026-12-10T00:00:00Z' });
+  assert.notEqual((await previewRef.get()).get('signatureStatus'), 'signed');
+  const own = { workspace_id: workspaceId, decoded: { uid }, viewAs: null, permissions: {} };
+  assert.deepEqual((await readOwnPayrollPreview(own, { view: 'notices', limit: 20 })).items.map((item) => item.competence), [competence]);
+  await assert.rejects(actOnOwnPayrollSignature(own, { action: 'sign', competence,
+    expectedPreviewHash: released.previewHash, operationId: randomUUID() }),
+  { code: 'DP_PAYSLIP_SIGNER_EMAIL_MISSING' }); // A's source passed despite B's newer batch; no provider call.
+  const opened = await actOnOwnPayrollConversation(own, { action: 'open', competence, expectedPreviewHash: released.previewHash,
+    message: 'Gostaria de conferir uma rubrica.', operationId: randomUUID() });
+  refs.push(hrDbAdmin.collection('dp_payrollConversations').doc(opened.conversationId));
+  const staff1 = { workspace_id: workspaceId, decoded: { uid: hr1 }, viewAs: null,
+    permissions: { dp: { view: true, payslips: { respond: true } } } };
+  const staff2 = { ...staff1, decoded: { uid: hr2 } };
+  assert.equal((await readStaffPayrollConversations(staff1, { limit: 10 })).items[0].displayName, 'Pessoa da unidade U1');
+  await assert.rejects(readStaffPayrollConversations(staff2, { conversationId: opened.conversationId }),
+    { code: 'DP_PAYSLIP_RESPOND_NOT_ASSIGNED' });
+  const response = await replyPayrollConversation(staff1, { conversationId: opened.conversationId,
+    expectedRevision: 1, message: 'Esta é a resposta do RH U1.', operationId: randomUUID() });
+  assert.equal(response.revision, 2);
+  assert.equal((await previewRef.get()).get('conversationStatus'), 'awaiting_employee');
+  assert.equal((await previewRef.get()).get('noticePending'), true);
+  const replyEventRef = hrDbAdmin.collection('dp_payrollConversationMessages').doc(response.messageId);
+  const replyNoticeRef = dbAdmin.collection('userNotifications').doc(payrollSemanticHash([replyEventRef.path, uid]));
+  refs.push(replyEventRef, replyNoticeRef);
+  assert.equal((await replyNoticeRef.get()).get('ownerUid'), uid);
+  assert.equal((await hrDbAdmin.collection('dp_payrollReceipts').doc(receiptId).get()).get('versionId'), versionId);
+  assert.equal((await otherReceiptRef.get()).get('versionId'), correctedOtherVersion);
+  await hrDbAdmin.collection('dp_payrollReceipts').doc(receiptId).update({ status: 'matched', versionId: correctedOtherVersion });
+  await assert.rejects(readPayrollReleaseReadiness(manager, { cycleId, uid }),
+    { code: 'DP_PAYROLL_PREVIEW_SOURCE_STALE' });
+});
+
+test('conversa pessoal pausa 48h enquanto RH deve responder; recusa e webhook preservam finalidade', async (t) => {
+  const workspaceId = `preview-${randomUUID().slice(0, 8)}`, uid = `${workspaceId}-uid`;
+  const hrUid = `${workspaceId}-hr`, employeeId = `${workspaceId}-employee`, unitId = `${workspaceId}-unit`;
+  const competence = '2026-11', previewId = payrollPreviewId(workspaceId, competence, uid);
+  const owner = { workspace_id: workspaceId, decoded: { uid }, viewAs: null, permissions: {} };
+  const outsider = { ...owner, decoded: { uid: `${uid}-other` } };
+  const staff = { workspace_id: workspaceId, decoded: { uid: hrUid }, viewAs: null,
+    permissions: { dp: { view: true, payslips: { respond: true } } } };
+  const refs = [dbAdmin.collection('users').doc(uid), dbAdmin.collection('users').doc(hrUid),
+    hrDbAdmin.collection('employees').doc(employeeId), hrDbAdmin.collection('dp_payrollPersonPreviews').doc(previewId)];
+  const freeze = { workspaceId, uid, employeeId, competence, unitIds: [unitId],
+    mirrorSnapshot: { employee: { name: 'Pessoa demonstrativa' } } };
+  const previewHash = payrollSemanticHash(Object.fromEntries(frozenFields.map((key) => [key, freeze[key]])));
+  t.after(async () => { await Promise.all(refs.reverse().map((ref) => ref.delete().catch(() => undefined))); });
+  await Promise.all([
+    refs[0].set({ hrEmployeeId: employeeId, isActive: true }),
+    refs[1].set({ username: 'Responsável RH', isActive: true }),
+    refs[2].set({ auth_uid: uid }),
+    refs[3].set({ ...freeze, status: 'available', previewHash,
+      signatureStatus: 'not_started', unitIds: [unitId], subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`] }),
+  ]);
+  const at = (iso) => ({ mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date(iso),
+    coverage: async (_workspace, units, actor) => {
+      assert.deepEqual(units, [unitId]);
+      if (actor && actor.decoded.uid !== hrUid) throw Object.assign(new Error('not named'), { code: 'DP_PAYSLIP_RESPOND_NOT_ASSIGNED' });
+    } });
+  const opened = await actOnOwnPayrollConversation(owner, { action: 'open', competence,
+    expectedPreviewHash: previewHash, message: 'Preciso revisar meu contracheque.', operationId: randomUUID() },
+  at('2026-12-01T00:00:00Z'));
+  const conversationRef = hrDbAdmin.collection('dp_payrollConversations').doc(opened.conversationId);
+  refs.push(conversationRef);
+  assert.equal((await closeInactivePayrollConversations(workspaceId, at('2026-12-10T00:00:00Z'))).closed, 0);
+  await assert.rejects(readOwnPayrollConversation(outsider, { competence, conversationId: opened.conversationId }, at('2026-12-01T00:00:00Z')),
+    { code: 'DP_PAYSLIP_OWNER_DENIED' });
+  await assert.rejects(actOnOwnPayrollConversation({ ...owner, viewAs: { uid } }, { action: 'open', competence,
+    expectedPreviewHash: previewHash, message: 'Tentativa proibida', operationId: randomUUID() }, at('2026-12-01T00:00:00Z')),
+  { code: 'DP_PAYSLIP_OWNER_DENIED' });
+  const reply = await replyPayrollConversation(staff, { conversationId: opened.conversationId, expectedRevision: 1,
+    message: 'Conferimos a rubrica com o contador.', operationId: randomUUID() }, at('2026-12-01T01:00:00Z'));
+  assert.equal(reply.revision, 2);
+  refs.push(hrDbAdmin.collection('dp_payrollConversationMessages').doc(reply.messageId),
+    dbAdmin.collection('userNotifications').doc(payrollSemanticHash([`dp_payrollConversationMessages/${reply.messageId}`, uid])));
+  assert.equal((await conversationRef.get()).get('deadlineAt'), '2026-12-03T01:00:00.000Z');
+  const ownerMonths = await readOwnPayrollPreview(owner, { view: 'list', year: 2026, limit: 20 }, at('2026-12-01T01:00:00Z'));
+  assert.equal(ownerMonths.items.find((item) => item.competence === competence)?.conversationStatus, 'awaiting_employee');
+  await assert.rejects(readOwnPayrollPreview(outsider, { view: 'list', year: 2026, limit: 20 }, at('2026-12-01T01:00:00Z')),
+    { code: 'DP_PAYROLL_PREVIEW_OWNER_DENIED' });
+  const detail = await readStaffPayrollConversations(staff, { conversationId: opened.conversationId }, at('2026-12-01T01:00:00Z'));
+  assert.equal(detail.messages.items[1].authorName, 'Responsável RH');
+  await assert.rejects(readStaffPayrollConversations({ ...staff, permissions: { dp: { view: true } } },
+    { conversationId: opened.conversationId }, at('2026-12-01T01:00:00Z')), { code: 'DP_PAYSLIP_RESPOND_DENIED' });
+  const message = await actOnOwnPayrollConversation(owner, { action: 'message', competence,
+    conversationId: opened.conversationId, expectedRevision: 2, message: 'Ainda tenho uma dúvida.',
+    operationId: randomUUID() }, at('2026-12-02T00:00:00Z'));
+  assert.equal(message.revision, 3);
+  assert.equal((await conversationRef.get()).get('deadlineAt'), null);
+  assert.equal((await closeInactivePayrollConversations(workspaceId, at('2026-12-10T00:00:00Z'))).closed, 0);
+  const secondReply = await replyPayrollConversation(staff, { conversationId: opened.conversationId, expectedRevision: 3,
+    message: 'Enviei o detalhamento solicitado.', operationId: randomUUID() }, at('2026-12-10T01:00:00Z'));
+  refs.push(hrDbAdmin.collection('dp_payrollConversationMessages').doc(secondReply.messageId),
+    dbAdmin.collection('userNotifications').doc(payrollSemanticHash([`dp_payrollConversationMessages/${secondReply.messageId}`, uid])));
+  assert.equal((await closeInactivePayrollConversations(workspaceId, at('2026-12-12T00:59:59Z'))).closed, 0);
+  assert.equal((await closeInactivePayrollConversations(workspaceId, at('2026-12-12T01:00:00Z'))).closed, 1);
+  assert.equal((await refs[3].get()).get('signatureStatus'), 'not_started');
+  const reopened = await actOnOwnPayrollConversation(owner, { action: 'open', competence,
+    expectedPreviewHash: previewHash, message: 'Nova questão após encerramento.', operationId: randomUUID() },
+  at('2026-12-13T00:00:00Z'));
+  assert.notEqual(reopened.conversationId, opened.conversationId);
+  refs.push(hrDbAdmin.collection('dp_payrollConversations').doc(reopened.conversationId));
+  const newHrUid = `${workspaceId}-new-hr`, profileId = `${workspaceId}-profile`;
+  const coverageRef = dbAdmin.collection('dp_responsibilityCoverages').doc(responsibilityCoverageId(workspaceId, 'payslips', { kind: 'unit', id: unitId }));
+  refs.push(dbAdmin.collection('users').doc(newHrUid), dbAdmin.collection('profiles').doc(profileId),
+    dbAdmin.collection('dp_units').doc(unitId), coverageRef);
+  await Promise.all([
+    dbAdmin.collection('dp_units').doc(unitId).set({ workspaceId, name: 'Unidade demo' }),
+    dbAdmin.collection('profiles').doc(profileId).set({ permissions: { dp: { view: true, payslips: { respond: true } } } }),
+    dbAdmin.collection('users').doc(newHrUid).set({ username: 'Nova responsável', isActive: true, profileId,
+      unitAccessScope: 'selected', unitAccessUnitIds: [unitId] }),
+    dbAdmin.collection('users').doc(hrUid).set({ profileId, unitAccessScope: 'selected', unitAccessUnitIds: [unitId] }, { merge: true }),
+    coverageRef.set({ workspaceId, activity: 'payslips', scope: { kind: 'unit', id: unitId }, state: 'active', version: 1,
+      levels: [{ kind: 'people', personIds: [hrUid] }], participantKeys: [`main.users:${hrUid}`] }),
+  ]);
+  assert.equal((await readStaffPayrollConversations(staff, { limit: 10 })).items.some((item) => item.id === reopened.conversationId), true);
+  await coverageRef.update({ version: 2, levels: [{ kind: 'people', personIds: [newHrUid] }],
+    participantKeys: [`main.users:${newHrUid}`] });
+  const newStaff = { ...staff, decoded: { uid: newHrUid } };
+  assert.equal((await readStaffPayrollConversations(newStaff, { limit: 10 })).items.some((item) => item.id === reopened.conversationId), true);
+  const staleRef = hrDbAdmin.collection('dp_payrollConversations').doc('0'.repeat(64));
+  refs.push(staleRef);
+  await staleRef.set({ workspaceId, status: 'open', unitIds: [unitId], previewId, previewHash,
+    uid, competence, waitingFor: 'hr', revision: 1, openedAt: '2026-12-12T00:00:00Z' });
+  const empty = await readStaffPayrollConversations(newStaff, { limit: 1 });
+  assert.equal(empty.items.length, 0, 'página examinada filtra conversa antiga sem perder cursor');
+  assert.equal(empty.nextConversationCursor, staleRef.id);
+  const next = await readStaffPayrollConversations(newStaff, { limit: 1,
+    unitCursor: unitId, conversationCursor: empty.nextConversationCursor });
+  assert.equal(next.items[0].id, reopened.conversationId);
+  assert.equal(next.items[0].displayName, 'Pessoa demonstrativa');
+  await assert.rejects(readStaffPayrollConversations(staff, { conversationId: reopened.conversationId }),
+    { code: 'DP_PAYSLIP_RESPOND_NOT_ASSIGNED' });
+  await assert.rejects(readStaffPayrollConversations({ ...staff, isDefaultAdmin: true }, { conversationId: reopened.conversationId }),
+    { code: 'DP_PAYSLIP_RESPOND_NOT_ASSIGNED' });
+  const transferredReply = await replyPayrollConversation(newStaff, { conversationId: reopened.conversationId,
+    expectedRevision: 1, message: 'Assumi este atendimento após troca de cobertura.', operationId: randomUUID() });
+  assert.equal(transferredReply.revision, 2);
+  refs.push(hrDbAdmin.collection('dp_payrollConversationMessages').doc(transferredReply.messageId),
+    dbAdmin.collection('userNotifications').doc(payrollSemanticHash([`dp_payrollConversationMessages/${transferredReply.messageId}`, uid])));
+  assert.equal((await readStaffPayrollConversations(newStaff, { conversationId: reopened.conversationId })).messages.items.at(-1).authorName,
+    'Nova responsável');
+  assert.equal((await readStaffPayrollConversations(newStaff, { conversationId: reopened.conversationId })).conversation.displayName,
+    'Pessoa demonstrativa');
+  await actOnOwnPayrollConversation(owner, { action: 'close', competence, conversationId: reopened.conversationId,
+    expectedRevision: 2, result: 'unresolved', reason: 'Aguardo nova revisão fora desta conversa.',
+    operationId: randomUUID() }, at('2026-12-13T01:00:00Z'));
+  const refused = await actOnOwnPayrollSignature(owner, { action: 'refuse', competence,
+    expectedPreviewHash: previewHash, reason: 'Não concordo com este documento.', operationId: randomUUID() },
+  { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date('2026-12-13T02:00:00Z') });
+  assert.equal(refused.status, 'refused');
+  refs.push(hrDbAdmin.collection('dp_payrollSignatureEvents').doc(`${previewId}_refused`));
+  await assert.rejects(actOnOwnPayrollConversation(owner, { action: 'open', competence,
+    expectedPreviewHash: previewHash, message: 'Tentativa de reviver documento recusado.', operationId: randomUUID() },
+  at('2026-12-14T00:00:00Z')), { code: 'DP_PAYSLIP_CONVERSATION_FINAL' });
+  await assert.rejects(projectPayrollSignatureEvent({ signatureRequestId: `payroll_${previewId}`,
+    providerDocumentId: 'doc-falso', providerSignatureId: 'signer-falso', eventId: randomUUID(),
+    eventType: 'document.finished', at: '2026-12-14T00:00:00Z', signedUrl: 'https://assina.ae/false' },
+  { hrDb: hrDbAdmin }), { code: 'DP_PAYSLIP_WEBHOOK_SOURCE_INVALID' });
+});
+
+test('job de 48 horas escoa 101 conversas em lotes e respeita mensagem concorrente', async (t) => {
+  const workspaceId = `inactivity-${randomUUID().slice(0, 8)}`;
+  const conversationRefs = [], previewRefs = [], expired = '2026-12-01T00:00:00.000Z';
+  const batch = hrDbAdmin.batch();
+  for (let index = 0; index < 101; index++) {
+    const conversation = hrDbAdmin.collection('dp_payrollConversations').doc(`${workspaceId}-${String(index).padStart(3, '0')}`);
+    const preview = hrDbAdmin.collection('dp_payrollPersonPreviews').doc(`${workspaceId}-preview-${index}`);
+    conversationRefs.push(conversation); previewRefs.push(preview);
+    batch.set(conversation, { workspaceId, previewId: preview.id, status: 'open', waitingFor: 'employee',
+      deadlineAt: expired, revision: 1 });
+    batch.set(preview, { workspaceId, activeConversationId: conversation.id, signatureStatus: 'not_started' });
+  }
+  await batch.commit();
+  t.after(async () => {
+    for (const refs of [conversationRefs, previewRefs]) {
+      const cleanup = hrDbAdmin.batch(); refs.forEach((ref) => cleanup.delete(ref)); await cleanup.commit();
+    }
+  });
+  const deps = { hrDb: hrDbAdmin, now: () => new Date('2026-12-10T00:00:00Z') };
+  assert.deepEqual(await closeInactivePayrollConversations(workspaceId, deps),
+    { examined: 100, closed: 100, hasMore: true });
+  assert.deepEqual(await closeInactivePayrollConversations(workspaceId, deps),
+    { examined: 1, closed: 1, hasMore: false });
+  assert.equal((await Promise.all(conversationRefs.map((ref) => ref.get())))
+    .filter((doc) => doc.get('status') === 'closed').length, 101);
+  const raceConversation = conversationRefs[0], racePreview = previewRefs[0];
+  await Promise.all([raceConversation.update({ status: 'open', waitingFor: 'employee', deadlineAt: expired, revision: 3 }),
+    racePreview.update({ activeConversationId: raceConversation.id, conversationStatus: 'awaiting_employee' })]);
+  let movedToHr = false;
+  const wrapQuery = (query) => new Proxy(query, { get(target, key) {
+    if (key === 'get') return async () => {
+      const page = await target.get();
+      if (!movedToHr) { movedToHr = true;
+        await raceConversation.update({ waitingFor: 'hr', deadlineAt: null, revision: 4 }); }
+      return page;
+    };
+    const value = target[key];
+    return typeof value === 'function' ? (...args) => {
+      const next = value.apply(target, args);
+      return ['where', 'orderBy', 'limit', 'startAfter'].includes(key) ? wrapQuery(next) : next;
+    } : value;
+  } });
+  const raceDb = new Proxy(hrDbAdmin, { get(target, key) {
+    if (key === 'collection') return (name) => name === 'dp_payrollConversations'
+      ? wrapQuery(target.collection(name)) : target.collection(name);
+    const value = target[key]; return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  assert.deepEqual(await closeInactivePayrollConversations(workspaceId, { hrDb: raceDb, now: deps.now }),
+    { examined: 1, closed: 0, hasMore: false });
+  assert.equal((await raceConversation.get()).get('status'), 'open');
+  assert.equal((await raceConversation.get()).get('waitingFor'), 'hr');
+  assert.equal((await closeInactivePayrollConversations(workspaceId, deps)).closed, 0);
+});
+
+test('clique pessoal compõe PDF sintético único, cria só um envio fake e arquiva assinado do mesmo titular', async (t) => {
+  const workspaceId = `sign-${randomUUID().slice(0, 8)}`, uid = `${workspaceId}-uid`, employeeId = `${workspaceId}-employee`;
+  const competence = '2026-11', cnpj = '11222333000181', cycleId = `${workspaceId}-cycle`;
+  const previewId = payrollPreviewId(workspaceId, competence, uid), receiptPath = `hr/demo/${uid}/receipt.pdf`;
+  const owner = { workspace_id: workspaceId, decoded: { uid }, viewAs: null, permissions: {} };
+  const mirror = JSON.parse(JSON.stringify(MIRROR_PREVIEW_SNAPSHOT)
+    .replaceAll('2026-01', '2026-11').replaceAll('2026-02-02', '2026-12-02'));
+  mirror.workspaceId = workspaceId; mirror.competence = competence; mirror.employee.uid = uid;
+  mirror.employer.cnpj = cnpj; mirror.closureVersion = 1;
+  const mirrorHash = mirrorSnapshotHash(mirror), statementHash = 'b'.repeat(64), receiptHash = 'c'.repeat(64);
+  const pageVisualHash = 'd'.repeat(64), derivedHash = 'e'.repeat(64), versionId = 'f'.repeat(64);
+  const receiptPdf = await PDFDocument.create(), font = await receiptPdf.embedFont(StandardFonts.Helvetica);
+  const receiptPage = receiptPdf.addPage([595, 842]);
+  ['RECIBO INDIVIDUAL FICTICIO', 'Competencia: 11/2026', 'Matricula: M-1',
+    'CNPJ: 11.222.333/0001-81', 'R001 Salario | 30 dias | R$ 100,00',
+    'Base INSS: R$ 100,00', 'Bruto: R$ 100,00', 'Descontos: R$ 0,00', 'Liquido: R$ 100,00']
+    .forEach((line, index) => receiptPage.drawText(line, { x: 60, y: 760 - index * 32, font, size: 12 }));
+  const receiptBytes = Buffer.from(await receiptPdf.save());
+  const { createHash } = await import('node:crypto');
+  const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const frozen = { schemaVersion: 1, workspaceId, uid, employeeId, competence, cycleId,
+    receiptId: `${workspaceId}-receipt`, receiptVersionId: versionId, receiptHash, visualHash: pageVisualHash,
+    derivedDocumentId: `${workspaceId}-artifact`, derivedHash: sha(receiptBytes),
+    statementVersionId: `${workspaceId}-statement`, statementHash, employerCnpj: cnpj,
+    closureVersion: 1, closureParts: [{ key: 'whole', version: 1, hash: 'a'.repeat(64) }],
+    mirrorHash, mirrorSnapshot: mirror, printed: { employerCnpj: cnpj, registration: 'M-1',
+      printedCompetence: competence, lines: [{ code: 'R001', description: 'Salário', side: 'earning',
+        reference: '30 dias', amountCents: 10000, unreadable: false }],
+      bases: [{ label: 'INSS', amountCents: 10000 }],
+      totals: [{ label: 'Bruto', amountCents: 10000 }, { label: 'Descontos', amountCents: 0 },
+        { label: 'Líquido', amountCents: 10000 }] },
+    rubricManifest: [], unitIds: [`${workspaceId}-unit`] };
+  const previewHash = payrollSemanticHash(frozen), previewRef = hrDbAdmin.collection('dp_payrollPersonPreviews').doc(previewId);
+  const userRef = dbAdmin.collection('users').doc(uid), employeeRef = hrDbAdmin.collection('employees').doc(employeeId);
+  const requestRef = hrDbAdmin.collection('hrSignatureRequests').doc(`payroll_${previewId}`);
+  const artifactRef = hrDbAdmin.collection('employeeDocuments').doc(`payroll-bundle-${previewId}`);
+  const signedRef = hrDbAdmin.collection('employeeDocuments').doc(`payroll-signed-${previewId}`);
+  const eventRef = hrDbAdmin.collection('dp_payrollSignatureEvents').doc(`${previewId}_sent`);
+  const signedEventRef = hrDbAdmin.collection('dp_payrollSignatureEvents').doc(`${previewId}_signed`);
+  const webhookEventRef = hrDbAdmin.collection('hrAutentiqueWebhookEvents').doc(signedEventRef.id);
+  const previousWebhookSecret = process.env.AUTENTIQUE_WEBHOOK_SECRET;
+  process.env.AUTENTIQUE_WEBHOOK_SECRET = 'synthetic-payroll-webhook-secret';
+  t.after(async () => { if (previousWebhookSecret === undefined) delete process.env.AUTENTIQUE_WEBHOOK_SECRET;
+    else process.env.AUTENTIQUE_WEBHOOK_SECRET = previousWebhookSecret;
+    await Promise.all([webhookEventRef, signedEventRef, eventRef, signedRef, artifactRef, requestRef,
+    previewRef, employeeRef, userRef].map((ref) => ref.delete().catch(() => undefined))); });
+  await Promise.all([userRef.set({ hrEmployeeId: employeeId, email: 'pessoa@example.test', isActive: true }),
+    employeeRef.set({ auth_uid: uid }), previewRef.set({ ...frozen, previewHash, status: 'available',
+      signatureStatus: 'not_started', noticePending: true,
+      subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`] })]);
+  const storage = new Map([[receiptPath, receiptBytes]]); let creates = 0, links = 0, signedDownloads = 0;
+  let finalizedArchives = 0, interruptAfterFinalProjection = false;
+  const originalUrl = 'https://api.autentique.com.br/demo/original.pdf';
+  const signedUrl = 'https://api.autentique.com.br/demo/signed.pdf';
+  let providerOriginal = null, signedBytes = null;
+  let providerProofOverride = {};
+  let interruptStorage = true, interruptSignedStorage = false;
+  const pdfCheck = join(process.cwd(), '.ai-work/development-technology/2026-12-08-conferencia-organizacao/signature-pdf-check');
+  await mkdir(pdfCheck, { recursive: true });
+  await writeFile(join(pdfCheck, 'receipt-source.pdf'), receiptBytes);
+  const fake = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date('2026-12-09T12:00:00Z'),
+    loadSource: async () => ({ employeeId, receipt: { get: (key) => ({ receiptHash })[key] },
+      page: { get: (key) => ({ visualHash: pageVisualHash })[key] },
+      statement: { get: (key) => ({ statementHash, rubricManifest: [] })[key] },
+      artifact: { id: frozen.derivedDocumentId, get: (key) => ({ storagePath: receiptPath })[key] },
+      month: { mirrorHash, partManifest: frozen.closureParts } }),
+    storage: { read: async (path) => { const value = storage.get(path); if (!value) throw new Error('missing fake object'); return value; },
+      save: async (path, bytes) => { storage.set(path, Buffer.from(bytes));
+        if (path.endsWith('.p7s') && interruptStorage) { interruptStorage = false; throw new Error('fake Storage interrupted after write'); }
+        if (path.includes('/signed-') && interruptSignedStorage) { interruptSignedStorage = false; throw new Error('fake signed Storage interrupted after write'); } } },
+    signCompany: async () => ({ certificateCnpj: cnpj, bytes: Buffer.from('CAdES-demo') }),
+    createDocument: async (input) => { creates++; await writeFile(join(pdfCheck, 'bundle.pdf'), input.buffer);
+      const parsed = await PDFDocument.load(input.buffer);
+      assert.equal(parsed.getPageCount(), 4); assert.equal(input.signers.length, 1);
+      const extracted = (await readPayrollPdfPages(input.buffer, { startPage: 1, limit: 4 })).pages;
+      assert.match(extracted[0].text, /novembro de 2026/i);
+      assert.match(extracted[0].text, /05\/11\/2026/);
+      assert.doesNotMatch(extracted[0].text, /05\/01\/2026/);
+      assert.match(extracted[2].text, /Competencia: 11\/2026/);
+      assert.match(extracted[2].text, /Matricula: M-1/);
+      assert.match(extracted[2].text, /R001 Salario/);
+      assert.match(extracted[2].text, /Liquido: R\$ 100,00/);
+      assert.match(extracted[3].text, /Termo de recebimento e ciência/);
+      assert.equal(input.signers[0].deliveryMethod, 'DELIVERY_METHOD_LINK');
+      assert.deepEqual(input.signers[0].positions[0], {
+        x: String(PAYROLL_SIGNATURE_GEOMETRY.position.x),
+        y: String(PAYROLL_SIGNATURE_GEOMETRY.position.y), z: 4, element: 'SIGNATURE' });
+      return { document: { id: `${workspaceId}-provider`, signatures: [{ email: 'pessoa@example.test', public_id: `${workspaceId}-signer` }] }, sandbox: true }; },
+    link: async () => { links++; return 'https://assina.ae/demo-personal-link'; },
+    inspectDocument: async () => ({ id: `${workspaceId}-provider`, signatures_count: 1, signed_count: 1,
+      files: { original: originalUrl, signed: signedUrl }, signatures: [{ public_id: `${workspaceId}-signer`,
+        email: 'pessoa@example.test', action: { name: 'SIGN' }, signed: { created_at: '2026-12-09T13:00:00Z' }, rejected: null }],
+      ...providerProofOverride }),
+    downloadSigned: async (url) => { signedDownloads++; return Buffer.from(url === originalUrl ? providerOriginal : signedBytes); } };
+  const action = { action: 'sign', competence, expectedPreviewHash: previewHash, operationId: randomUUID() };
+  await assert.rejects(actOnOwnPayrollSignature(owner, action, fake), /fake Storage interrupted after write/);
+  assert.equal((await requestRef.get()).get('status'), 'storage_uncertain'); assert.equal(creates, 0);
+  await assert.rejects(actOnOwnPayrollConversation(owner, { action: 'open', competence,
+    expectedPreviewHash: previewHash, operationId: randomUUID(), message: 'Mensagem concorrente.' }, fake),
+  { code: 'DP_PAYSLIP_CONVERSATION_FINAL' });
+  const sent = await actOnOwnPayrollSignature(owner, action, fake);
+  assert.equal(sent.status, 'sent'); assert.equal(creates, 1); assert.equal(sent.link, 'https://assina.ae/demo-personal-link');
+  assert.deepEqual((await readOwnPayrollPreview(owner, { view: 'notices', limit: 20 }, fake)).items.map((item) => item.competence), [competence]);
+  assert.equal((await actOnOwnPayrollSignature(owner, action, fake)).replayed, true); assert.equal(creates, 1);
+  await assert.rejects(actOnOwnPayrollSignature(owner, { action: 'refuse', competence,
+    expectedPreviewHash: previewHash, reason: 'Recusa local tardia', operationId: randomUUID() }, fake),
+  { code: 'DP_PAYSLIP_PROVIDER_REFUSAL_REQUIRED' });
+  providerOriginal = Buffer.from(storage.get((await requestRef.get()).get('bundlePath')));
+  const event = { signatureRequestId: requestRef.id,
+    providerDocumentId: `${workspaceId}-provider`, providerSignatureId: `${workspaceId}-signer`,
+    eventId: signedEventRef.id, eventType: 'document.finished', at: '2026-12-09T13:00:00Z',
+    signedUrl };
+  const webhookBody = JSON.stringify({ event: { id: signedEventRef.id, type: 'document.finished',
+    created_at: event.at, data: { object: { id: event.providerDocumentId } } } });
+  const webhookCall = (body = webhookBody, signature = createHmac('sha256', process.env.AUTENTIQUE_WEBHOOK_SECRET)
+    .update(body).digest('hex')) => processAutentiqueWebhookRequest(new Request('http://localhost/api/webhooks/autentique', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-autentique-signature': signature }, body,
+  }), { hrDb: hrDbAdmin, projectPayroll: async (input) => {
+    const result = await projectPayrollSignatureEvent(input, fake);
+    if (result.status === 'signed' && !result.replayed) finalizedArchives++;
+    if (interruptAfterFinalProjection) {
+      interruptAfterFinalProjection = false;
+      throw new Error('fake interruption after final archive, before webhook event');
+    }
+    return result;
+  } });
+  const assertWebhookPending = async () => {
+    assert.equal((await requestRef.get()).get('status'), 'sent');
+    assert.equal((await previewRef.get()).get('signatureStatus'), 'sent');
+    assert.equal((await webhookEventRef.get()).exists, false);
+    assert.notEqual((await signedRef.get()).get('status'), 'validated');
+  };
+  assert.equal((await webhookCall(webhookBody, 'invalid')).status, 401);
+  assert.equal((await webhookCall('{}')).status, 400);
+  const unknownBody = JSON.stringify({ event: { id: `${signedEventRef.id}_unknown`, type: 'document.finished',
+    created_at: event.at, data: { object: { id: `${workspaceId}-unknown-provider` } } } });
+  assert.equal((await webhookCall(unknownBody)).status, 503);
+  assert.equal((await hrDbAdmin.collection('hrAutentiqueWebhookEvents').doc(`${signedEventRef.id}_unknown`).get()).exists, false);
+  providerProofOverride = { files: { original: originalUrl, signed: null } };
+  assert.equal((await webhookCall()).status, 503);
+  await assertWebhookPending();
+  providerProofOverride = {};
+  const { inspectDocument: _omittedInspection, ...withoutInspectionFake } = fake;
+  await assert.rejects(projectPayrollSignatureEvent(event, withoutInspectionFake),
+    { code: 'DP_PAYROLL_DEMO_PROVIDER_REQUIRED' });
+  const blank = await PDFDocument.create(); blank.addPage([595, 842]);
+  signedBytes = Buffer.from(await blank.save());
+  await assert.rejects(projectPayrollSignatureEvent(event, fake), { code: 'DP_PAYSLIP_SIGNED_PAGE_COUNT_CHANGED' });
+  assert.equal((await webhookCall()).status, 503);
+  await assertWebhookPending();
+  const replaced = await PDFDocument.load(providerOriginal);
+  const replacedSize = replaced.getPage(1).getSize();
+  replaced.removePage(1); replaced.insertPage(1, [replacedSize.width, replacedSize.height]);
+  signedBytes = Buffer.from(await replaced.save());
+  await assert.rejects(projectPayrollSignatureEvent(event, fake), { code: 'DP_PAYSLIP_SIGNED_VISIBLE_CONTENT_CHANGED' });
+  const changed = await PDFDocument.load(providerOriginal);
+  changed.getPage(2).drawText('VALOR ALTERADO R$ 999,99', { x: 90, y: 480, size: 16 });
+  signedBytes = Buffer.from(await changed.save());
+  await assert.rejects(projectPayrollSignatureEvent(event, fake), { code: 'DP_PAYSLIP_SIGNED_VISIBLE_CONTENT_CHANGED' });
+  for (const [pageIndex, text, x, y] of [
+    [3, 'RODAPE ALTERADO', 70, 85],
+    [3, 'NOME ALTERADO', PAYROLL_SIGNATURE_GEOMETRY.field.x + 14, PAYROLL_SIGNATURE_GEOMETRY.anchor - 40],
+    [3, 'CLAUSULA ALTERADA', 80, PAYROLL_SIGNATURE_GEOMETRY.anchor - 70],
+    [3, 'LINHA ALTERADA', PAYROLL_SIGNATURE_GEOMETRY.field.x + 90, PAYROLL_SIGNATURE_GEOMETRY.anchor - 20],
+    [0, 'PONTO ALTERADO', 90, 480],
+  ]) {
+    const altered = await PDFDocument.load(providerOriginal);
+    altered.getPage(pageIndex).drawText(text, { x, y, size: 11 });
+    signedBytes = Buffer.from(await altered.save());
+    await assert.rejects(projectPayrollSignatureEvent(event, fake), { code: 'DP_PAYSLIP_SIGNED_VISIBLE_CONTENT_CHANGED' });
+  }
+  providerProofOverride = { id: `${workspaceId}-other-provider` };
+  await assert.rejects(projectPayrollSignatureEvent(event, fake), { code: 'DP_PAYSLIP_PROVIDER_PROOF_INVALID' });
+  providerProofOverride = { signatures: [{ public_id: 'other-signer', email: 'pessoa@example.test',
+    action: { name: 'SIGN' }, signed: { created_at: '2026-12-09T13:00:00Z' }, rejected: null }] };
+  await assert.rejects(projectPayrollSignatureEvent(event, fake), { code: 'DP_PAYSLIP_PROVIDER_PROOF_INVALID' });
+  assert.equal((await webhookCall()).status, 503);
+  await assertWebhookPending();
+  providerProofOverride = {};
+  providerOriginal = Buffer.from(signedBytes);
+  await assert.rejects(projectPayrollSignatureEvent(event, fake), { code: 'DP_PAYSLIP_PROVIDER_ORIGINAL_CHANGED' });
+  assert.equal((await webhookCall()).status, 503);
+  await assertWebhookPending();
+  providerOriginal = Buffer.from(storage.get((await requestRef.get()).get('bundlePath')));
+  const visiblySigned = await PDFDocument.load(providerOriginal);
+  visiblySigned.getPage(visiblySigned.getPageCount() - 1).drawText('ASSINATURA VISIVEL FICTICIA', {
+    x: PAYROLL_SIGNATURE_GEOMETRY.ink.left + 8, y: PAYROLL_SIGNATURE_GEOMETRY.ink.bottom + 12, size: 10 });
+  signedBytes = Buffer.from(await visiblySigned.save());
+  assert.notEqual(sha(signedBytes), sha(providerOriginal));
+  await writeFile(join(pdfCheck, 'signed-demo.pdf'), signedBytes);
+  interruptSignedStorage = true;
+  assert.equal((await webhookCall()).status, 503);
+  await assertWebhookPending();
+  assert.equal((await signedRef.get()).get('status'), 'pending_storage');
+  interruptAfterFinalProjection = true;
+  assert.equal((await webhookCall()).status, 503);
+  const archivedBeforeRetry = await signedRef.get(), requestBeforeRetry = await requestRef.get();
+  const previewBeforeRetry = await previewRef.get(), domainBeforeRetry = await signedEventRef.get();
+  assert.equal(archivedBeforeRetry.get('status'), 'validated');
+  assert.equal(archivedBeforeRetry.get('contentHash'), sha(signedBytes));
+  assert.equal(sha(storage.get(archivedBeforeRetry.get('storagePath'))), sha(signedBytes));
+  assert.equal(requestBeforeRetry.get('status'), 'signed');
+  assert.equal(requestBeforeRetry.get('signedDocumentId'), signedRef.id);
+  assert.equal(previewBeforeRetry.get('signatureStatus'), 'signed');
+  assert.equal(previewBeforeRetry.get('signedDocumentId'), signedRef.id);
+  assert.equal(domainBeforeRetry.get('action'), 'signed_archived');
+  assert.equal(domainBeforeRetry.get('signedDocumentId'), signedRef.id);
+  assert.equal(domainBeforeRetry.get('signedHash'), sha(signedBytes));
+  assert.equal((await webhookEventRef.get()).exists, false);
+  assert.equal(requestBeforeRetry.get('providerLastEventId') ?? null, null);
+  assert.equal(finalizedArchives, 1);
+  const projected = await webhookCall();
+  assert.equal(projected.status, 200); assert.ok(signedDownloads >= 2);
+  const archived = await signedRef.get(), signedRequest = await requestRef.get();
+  const signedPreview = await previewRef.get(), domainEvent = await signedEventRef.get();
+  const processedEvent = await webhookEventRef.get();
+  assert.equal(archived.get('status'), 'validated');
+  assert.equal(archived.get('contentHash'), sha(signedBytes));
+  assert.equal(archived.get('storagePath'), archivedBeforeRetry.get('storagePath'));
+  assert.equal(signedRequest.get('status'), 'signed');
+  assert.equal(signedRequest.get('signedDocumentId'), signedRef.id);
+  assert.equal(signedRequest.get('verifiedSignedHash'), sha(signedBytes));
+  assert.equal(signedRequest.get('providerLastEvent'), 'document.finished');
+  assert.equal(signedRequest.get('providerLastEventId'), signedEventRef.id);
+  assert.equal(signedRequest.get('providerSignatureId'), null);
+  assert.equal(signedRequest.get('signerPublicId'), event.providerSignatureId);
+  assert.equal(signedRequest.get('providerEventAt'), event.at);
+  assert.equal(signedPreview.get('signatureStatus'), 'signed');
+  assert.equal(signedPreview.get('signedDocumentId'), signedRef.id);
+  assert.equal(domainEvent.get('action'), 'signed_archived');
+  assert.equal(domainEvent.get('signedDocumentId'), signedRef.id);
+  assert.equal(domainEvent.get('signedHash'), sha(signedBytes));
+  assert.equal(processedEvent.get('eventId'), signedEventRef.id);
+  assert.equal(processedEvent.get('signatureRequestId'), requestRef.id);
+  assert.deepEqual(processedEvent.get('subjectKeys'), [`main.users:${uid}`, `hr.employees:${employeeId}`]);
+  assert.equal(finalizedArchives, 1);
+  assert.equal((await readOwnPayrollPreview(owner, { view: 'notices', limit: 20 }, fake)).items.length, 0);
+  const downloaded = await (await import('../../src/features/dp/payroll-cycle/payroll-signature.server.ts'))
+    .readOwnPayrollSignature(owner, { competence, view: 'signed' }, fake);
+  assert.equal(sha(downloaded.bytes), sha(signedBytes));
+  assert.equal((await (await webhookCall()).json()).duplicate, true);
+  assert.equal(creates, 1); assert.equal(finalizedArchives, 1); assert.ok(links >= 2);
+});
+
+test('avisos próprios atravessam anos, persistem até decisão final e paginam sem filtro anual', async (t) => {
+  const workspaceId = `notice-${randomUUID().slice(0, 8)}`, uid = `${workspaceId}-uid`, employeeId = `${workspaceId}-employee`;
+  const userRef = dbAdmin.collection('users').doc(uid), employeeRef = hrDbAdmin.collection('employees').doc(employeeId);
+  const refs = [userRef, employeeRef];
+  t.after(async () => { await Promise.all(refs.map((ref) => ref.delete().catch(() => undefined))); });
+  await Promise.all([userRef.set({ hrEmployeeId: employeeId, isActive: true }), employeeRef.set({ auth_uid: uid })]);
+  const owner = { decoded: { uid }, workspace_id: workspaceId, viewAs: false };
+  const fixtures = [
+    ['2025-12', 'sent', 'none', true],
+    ['2026-01', 'uncertain', 'none', true],
+    ['2026-02', 'preparing', 'none', true],
+    ['2026-03', 'signed', 'none', false],
+    ['2026-04', 'refused', 'none', false],
+    ['2026-05', 'signed', 'awaiting_employee', true],
+  ];
+  for (const [competence, signatureStatus, conversationStatus, noticePending] of fixtures) {
+    const ref = hrDbAdmin.collection('dp_payrollPersonPreviews').doc(payrollPreviewId(workspaceId, competence, uid));
+    refs.push(ref);
+    await ref.set({ workspaceId, uid, employeeId, competence, signatureStatus, conversationStatus,
+      noticePending, status: 'available', previewHash: 'a'.repeat(64),
+      subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`] });
+  }
+  const first = await readOwnPayrollPreview(owner, { view: 'notices', limit: 2 });
+  assert.deepEqual(first.items.map((item) => item.competence), ['2026-05', '2026-02']);
+  assert.equal(first.hasMore, true);
+  const second = await readOwnPayrollPreview(owner, { view: 'notices', limit: 2, cursor: first.nextCursor });
+  assert.deepEqual(second.items.map((item) => item.competence), ['2026-01', '2025-12']);
+  assert.equal(second.hasMore, false);
+  await assert.rejects(readOwnPayrollPreview({ ...owner, viewAs: true }, { view: 'notices' }),
+    { code: 'DP_PAYROLL_PREVIEW_OWNER_DENIED' });
+  await assert.rejects(readOwnPayrollPreview({ ...owner, decoded: { uid: `${uid}-other` } }, { view: 'notices' }),
+    { code: 'DP_PAYROLL_PREVIEW_OWNER_DENIED' });
+});

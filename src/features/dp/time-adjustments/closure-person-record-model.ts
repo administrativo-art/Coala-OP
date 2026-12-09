@@ -125,7 +125,7 @@ export function closureRecordIndicators(rows: ClosureDayRow[], person: Pick<Clos
     automaticAbsences: person.absences.filter((item) => item.automatic).length,
     openRequests: person.adjustments.filter((item) => item.status === "in_review").length
       + person.absences.filter((item) => OPEN_ABSENCE.includes(item.status)).length
-      + person.shiftSwaps.filter((item) => item.status === "pending").length,
+      + person.shiftSwaps.filter((item) => item.status === "pending" || item.status === "awaiting_dp").length,
     approvedAbsences: person.absences.filter((item) => !item.automatic && item.status === "approved").length,
     toTreat: past.filter((item) => item.needsTreatment).length,
     withoutOccurrence: past.filter((item) => item.kind === "clear").length,

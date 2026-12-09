@@ -108,7 +108,7 @@ export function ResponsibilityTaskSection({ firebaseUser, people, canManage = fa
       title={selected ? name(selected) : 'Pendência'}
       subtitle={selected ? `${formatRequestDate(selected.startDate)} a ${formatRequestDate(selected.endDate)} · ${selected.displacedShiftCount} turno(s)` : undefined}>
       {selected ? <>
-        {selected.status === 'unassigned' ? <p className="rounded-ds-md bg-ds-danger-bg p-3 text-xs font-bold text-ds-danger">Nenhum responsável configurado. Ajuste em Configurações → Pessoal → Responsabilidades.</p> : null}
+        {selected.status === 'unassigned' ? <p className="rounded-ds-md bg-ds-danger-bg p-3 text-xs font-bold text-ds-danger">Nenhum responsável configurado. Ajuste em Configurações → Pessoal → Equipe e organograma → Coberturas.</p> : null}
         {isCoverage(selected)
           ? <AbsenceCoverageSection firebaseUser={firebaseUser} requestId={selected.requestId}
             onChanged={(view) => { if (view.shifts.every((shift) => shift.decision)) void load(); }} />

@@ -20,6 +20,43 @@ const { exportAej } = await import('../../src/features/dp/time-adjustments/aej.s
 const { TREATMENTS, AEJ_EXPORTS } = await import('../../src/features/dp/time-adjustments/service.server.ts');
 const { createBankMovement, generateBankMonth, generateBankClosedCompetence, readPayrollReadiness, retryPayrollCalculation, readBankStatement, reverseBankMovement, settleBankCycle } = await import('../../src/features/dp/time-bank/service.server.ts');
 
+async function setupTimeCoverage(workspaceId, unitId, actors) {
+  const id = createHash('sha256').update(`${workspaceId}:time:unit:${unitId}`).digest('hex');
+  await Promise.all([
+    dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Unidade do ensaio' }, { merge: true }),
+    ...actors.flatMap((uid) => [
+      dbAdmin.collection('users').doc(uid).set({ isActive: true, profileId: `${uid}-coverage-profile`, unitIds: [unitId] }, { merge: true }),
+      dbAdmin.collection('profiles').doc(`${uid}-coverage-profile`).set({ isDefaultAdmin: true, permissions: structuredClone(defaultAdminPermissions) }),
+    ]),
+    dbAdmin.collection('dp_responsibilityCoverages').doc(id).set({ workspaceId, activity: 'time',
+      scope: { kind: 'unit', id: unitId }, levels: [{ kind: 'people', personIds: actors }], state: 'active', version: 1 }),
+  ]);
+}
+
+test('fechamento legado bloqueia sem cobertura e admin fora dos responsáveis nomeados', async () => {
+  const prefix = `legacy-coverage-${randomUUID().slice(0, 7)}`;
+  const workspaceId = `${prefix}-ws`, unitId = `${prefix}-unit`, uid = `${prefix}-person`;
+  const admin = { decoded: { uid: `${prefix}-admin` }, userDoc: { id: `${prefix}-admin`, unitAccessScope: 'all' },
+    permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
+  const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin,
+    clock: { async read() { return { instant: new Date('2026-10-17T12:00:00Z') }; } },
+    readRoster: async () => [{ uid, name: 'Pessoa', rosterReason: 'registered' }] };
+  await Promise.all([
+    dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Unidade' }),
+    dbAdmin.collection('users').doc(uid).set({ isActive: true, unitIds: [unitId] }),
+  ]);
+  await assert.rejects(closeCompetence(admin, { competence: '2026-08', expectedVersion: 0 }, deps),
+    { code: 'DP_TIME_COVERAGE_NOT_CONFIGURED' });
+  await setupTimeCoverage(workspaceId, unitId, [`${prefix}-other-dp`]);
+  await assert.rejects(closeCompetence(admin, { competence: '2026-08', expectedVersion: 0 }, deps),
+    { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+  const ref = hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_2026-08`);
+  await ref.set({ workspaceId, competence: '2026-08', status: 'closed', version: 1, reopenings: [] });
+  await ref.collection('versions').doc('1').collection('people').doc(uid).set({ uid });
+  await assert.rejects(reopenCompetence(admin, '2026-08', { action: 'reopen', expectedVersion: 1, reason: 'Revisão' }, deps),
+    { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+});
+
 test('fechamento concorrente com classificação converge sem editar diretamente um mês já fechado', async () => {
   const prefix = `closure-classification-${randomUUID().slice(0, 6)}`;
   const workspaceId = `${prefix}-ws`;
@@ -94,11 +131,13 @@ test('fechamento da competência: pendência bloqueia, declaração congela, mê
   const absenceRef = hrDbAdmin.collection('dp_absenceRequests').doc(`${prefix}-absence`);
   const shiftSwapRef = dbAdmin.collection('dp_shiftSwapRequests').doc(`${prefix}-shift-swap`);
   const fenceRef = repPCompetenceFenceRef(hrDbAdmin, workspaceId, competence);
+  await setupTimeCoverage(workspaceId, unitId, [admin.decoded.uid, reviewer.decoded.uid, closer.decoded.uid]);
 
   try {
     await Promise.all([
       dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Quiosque', address: 'Rua fiscal, 1', cnpj: '14276603000125', timeZone: 'America/Fortaleza' }),
       dbAdmin.collection('users').doc(userId).set({ isActive: true, unitId, unitIds: [unitId] }),
+      dbAdmin.collection('users').doc(otherUserId).set({ isActive: true, unitId, unitIds: [unitId] }),
     ]);
     await publishEmploymentReference(admin, { userId, expectedRevision: 0, requestId: `${prefix}-ref`, periods: [{
       validFrom: '2026-01-01', employmentRelationshipType: 'clt', employerUnitId: unitId, unitId, unitIds: [unitId],
@@ -145,6 +184,7 @@ test('fechamento da competência: pendência bloqueia, declaração congela, mê
     hrPermissions.dp.requests.review = true;
     const hrReviewer = actor(prefix + '-hr', hrPermissions, { unitAccessScope: 'selected', unitAccessUnitIds: [unitId] });
     const otherUnit = actor(prefix + '-elsewhere', hrPermissions, { unitAccessScope: 'selected', unitAccessUnitIds: ['outside'] });
+    await setupTimeCoverage(workspaceId, unitId, [admin.decoded.uid, reviewer.decoded.uid, closer.decoded.uid, hrReviewer.decoded.uid]);
     const release = async (expectedVersion) => {
       const preview = await previewClosureAlerts(admin, competence, closureDeps);
       assert.ok(preview.alerts.some((item) => item.incidents.includes('odd')));
@@ -154,7 +194,7 @@ test('fechamento da competência: pendência bloqueia, declaração congela, mê
         await assert.rejects(justifyClosureAlert(closer, input, closureDeps), { code: 'PTRP_ALERT_REVIEW_FORBIDDEN' });
         await assert.rejects(justifyClosureAlert({ ...admin, decoded: { uid: alert.employeeUid } }, input, closureDeps), { code: 'PTRP_ALERT_REVIEW_FORBIDDEN' });
         await assert.rejects(justifyClosureAlert(admin, { ...input, fingerprint: 'f'.repeat(64) }, closureDeps), { code: 'PTRP_CLOSURE_ALERT_CHANGED' });
-        await assert.rejects(justifyClosureAlert(otherUnit, input, closureDeps), { code: 'PTRP_ALERT_REVIEW_FORBIDDEN' });
+        await assert.rejects(justifyClosureAlert(otherUnit, input, closureDeps), { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
         const decision = await justifyClosureAlert(hrReviewer, input, closureDeps);
         assert.equal(decision.by, hrReviewer.decoded.uid);
         assert.deepEqual(await justifyClosureAlert(admin, input, closureDeps), decision);
@@ -263,7 +303,10 @@ test('fechamento da competência: pendência bloqueia, declaração congela, mê
       storage: { async save(path, bytes) { files.set(path, Buffer.from(bytes)); }, async download(path) { if (!files.has(path)) throw new Error('missing'); return files.get(path); } },
       sign: async () => ({ bytes: Buffer.from('p7s'), certificateCnpj: '14276603000125' }),
       createDocument: async (params) => { sent.push(params); return { sandbox: true, document: { id: `${prefix}-autentique`, created_at: '2026-10-17T12:00:01Z', signatures: [] } }; },
-      downloadSigned: async () => Buffer.from(sent[0].buffer),
+      downloadSigned: async () => { throw new Error('historical fixture must set signed bytes explicitly'); },
+      publish: async (documentId) => hrDbAdmin.collection('employeeDocuments').doc(documentId).update({ publication: { status: 'published' } }),
+      deleteDocument: async () => { throw new Error('legacy cancellation provider must be injected explicitly'); },
+      hasProviderAct: async () => { throw new Error('legacy provider status must be injected explicitly'); },
     };
     // This fixture isolates the existing package/signature workflow; the reconciliation
     // production gate is exercised without stubs in payslip-reconciliation.test.mjs.
@@ -276,71 +319,62 @@ test('fechamento da competência: pendência bloqueia, declaração congela, mê
       check: async () => {}, release: async () => {}, current: async () => fixtureStamp(),
     };
     const packageInput = { action: 'send', competence, expectedVersion: 2, employeeUid: userId };
-    await assert.rejects(sendClosingPackage(reviewer, packageInput, packageDeps), { code: 'PTRP_CLOSURE_FORBIDDEN' });
-    await assert.rejects(sendClosingPackage(closer, packageInput, packageDeps), { code: 'PTRP_PACKAGE_CONTACT_REQUIRED' });
-    await dbAdmin.collection('users').doc(userId).set({ username: 'Maria Fiscal', email: 'maria@exemplo.com' }, { merge: true });
-    const hrEmployeeId = `${prefix}-hr-employee`;
-    await dbAdmin.collection('users').doc(userId).set({ hrEmployeeId }, { merge: true });
-    await assert.rejects(sendClosingPackage(closer, packageInput, packageDeps), { code: 'PTRP_PACKAGE_PAYSLIP_MISSING' });
-    const payslipRef = hrDbAdmin.collection('employeeDocuments').doc(`${prefix}-payslip`);
-    await payslipRef.set({ employeeId: hrEmployeeId, documentTypeCode: 'PAYSLIP', caseId: `month-${competence}`, status: 'validated', storagePath: 'payslips/agosto.pdf',
-      version: 1, deletedAt: null, displayName: 'Contracheque — agosto de 2026' });
-    // Sem código de conferência, o contracheque não entra no pacote.
-    await assert.rejects(sendClosingPackage(closer, packageInput, packageDeps), { code: 'PTRP_PACKAGE_PAYSLIP_UNVERIFIED' });
-    await payslipRef.update({ contentHash: createHash('sha256').update(files.get('payslips/agosto.pdf')).digest('hex') });
-    assert.deepEqual((await readClosingPackage(closer, { competence, employeeUid: userId }, packageDeps)).payslip, { documentId: payslipRef.id, name: 'Contracheque — agosto de 2026' });
-    const pack = await sendClosingPackage(closer, packageInput, packageDeps);
-    const packageRequest = (await hrDbAdmin.collection('hrSignatureRequests').doc(pack.signatureRequestId).get()).data();
-    assert.deepEqual([packageRequest.subjectKeys, packageRequest.signerKeys, packageRequest.actorKeys],
-      [[`main.users:${userId}`], [`main.users:${userId}`], [`main.users:${closer.decoded.uid}`]]);
-    assert.equal(packageRequest.employeeId, hrEmployeeId);
-    assert.deepEqual([pack.status, pack.providerDocumentId, pack.employerSignature.certificateCnpj], ['sent', `${prefix}-autentique`, '14276603000125']);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].signers[0].email, 'maria@exemplo.com');
-    assert.match(sent[0].documentName, /^Coala Shakes - RH \| Espelho de ponto e contracheque - /);
-    assert.equal(sent[0].fileName, `${sent[0].documentName.replace(/\|/g, '-')}.pdf`);
-    assert.equal((await PDFDocument.load(sent[0].buffer)).getPageCount(), pack.bundle.pageCount);
-    assert.ok(files.has(pack.employerSignature.storagePath));
-    // Segundo envio não manda de novo; a situação aparece no espelho.
-    assert.equal((await sendClosingPackage(closer, packageInput, packageDeps)).sentAt, pack.sentAt);
-    assert.equal(sent.length, 1);
+    await assert.rejects(sendClosingPackage(reviewer, packageInput, packageDeps), { code: 'PTRP_LEGACY_PACKAGE_SEND_DISABLED' });
+    await assert.rejects(sendClosingPackage(closer, packageInput, packageDeps), { code: 'PTRP_LEGACY_PACKAGE_SEND_DISABLED' });
+    await assert.rejects(sendClosingPackage(admin, packageInput, packageDeps), { code: 'PTRP_LEGACY_PACKAGE_SEND_DISABLED' });
+    assert.equal(sent.length, 0);
+    assert.equal(files.size, 1, 'legacy send never writes Storage');
+    // A finalização é decisão do Ponto pela cobertura atual, sem assinatura e sem prazo de 24 h.
+    const unauthorized = { ...closer, decoded: { uid: `${prefix}-not-named` } };
+    const adminNotNamed = { ...admin, decoded: { uid: `${prefix}-admin-not-named` } };
+    await assert.rejects(finalizeClosingMonth(unauthorized, { competence, expectedVersion: 2 }, packageDeps),
+      { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+    await assert.rejects(finalizeClosingMonth(adminNotNamed, { competence, expectedVersion: 2 }, packageDeps),
+      { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+    const historicalPdf = await PDFDocument.create();
+    historicalPdf.addPage([595, 842]); historicalPdf.addPage([595, 842]); historicalPdf.addPage([595, 842]);
+    const historicalBytes = Buffer.from(await historicalPdf.save());
+    const historicalHash = createHash('sha256').update(historicalBytes).digest('hex');
+    const historicalPath = `history/${prefix}/bundle.pdf`;
+    files.set(historicalPath, historicalBytes);
+    packageDeps.downloadSigned = async () => historicalBytes;
+    const requestId = `time_closing_${workspaceId}_${competence}_v2_${userId}`;
+    const legacyPackRef = hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_${competence}`).collection('versions').doc('2').collection('packages').doc(userId);
+    const requestRef = hrDbAdmin.collection('hrSignatureRequests').doc(requestId);
+    await legacyPackRef.set({ schemaVersion: 1, status: 'sent', uid: userId, employeeId: `${prefix}-hr-employee`,
+      competence, closureVersion: 2, mirrorHash: mirror.snapshotHash,
+      payslip: { documentId: `${prefix}-payslip`, sha256: historicalHash },
+      bundle: { storagePath: historicalPath, sha256: historicalHash, pageCount: 3 },
+      employerSignature: { storagePath: `${historicalPath}.p7s`, certificateCnpj: '14276603000125' },
+      signatureRequestId: requestId, providerDocumentId: `${prefix}-old-provider`, createdBy: closer.decoded.uid,
+      createdAt: '2026-10-15T00:00:00.000Z', sentAt: '2026-10-15T00:00:00.000Z', signedAt: null,
+      signedStoragePath: null, signedSha256: null, archivedDocumentId: null, lastError: null, attempts: [] });
+    await requestRef.set({ purpose: 'time_closing_package', workspaceId, competence, closureVersion: 2,
+      employeeUid: userId, documentHash: historicalHash, status: 'sent' });
+    const historicalRead = await readClosingPackage(closer, { competence, employeeUid: userId }, packageDeps);
+    assert.equal(historicalRead.package.status, 'sent');
     assert.equal((await readMirrorStatus(titular, competence, undefined, mirrorDeps)).package.status, 'sent');
-    // Recusa chega pela solicitação (webhook genérico) e aparece como recusado.
-    const requestRef = hrDbAdmin.collection('hrSignatureRequests').doc(pack.signatureRequestId);
-    await requestRef.update({ status: 'rejected' });
-    assert.equal((await readClosingPackage(closer, { competence, employeeUid: userId }, packageDeps)).package.status, 'refused');
-    await requestRef.update({ status: 'sent' });
-    // Webhook: assinado arquiva nos documentos do colaborador, uma vez.
-    const signed = await syncClosingPackageSignature({ signatureRequestId: pack.signatureRequestId, eventType: 'document.finished', signedUrl: 'https://api.autentique.com.br/x.pdf', at: '2026-10-18T09:00:00.000Z' }, packageDeps);
+    const finalization = await finalizeClosingMonth(closer, { competence, expectedVersion: 2 }, packageDeps);
+    assert.deepEqual([finalization.people, finalization.signed], [2, 0]);
+    await assert.rejects(finalizeClosingMonth(unauthorized, { competence, expectedVersion: 2 }, packageDeps),
+      { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+    assert.equal((await finalizeClosingMonth(closer, { competence, expectedVersion: 2 }, packageDeps)).at, finalization.at);
+    assert.deepEqual((await readClosingSummary(closer, competence, packageDeps)).overdue, []);
+    await checkOverdueClosingPackages(workspaceId, packageDeps);
+    assert.equal(notices.opened.length, 0, '24 h and refusal never open a signing deadline');
+    // Histórico assinado pelo provedor antigo continua legível e o webhook é idempotente.
+    const signed = await syncClosingPackageSignature({ signatureRequestId: requestId,
+      eventType: 'document.finished', signedUrl: 'https://api.autentique.com.br/x.pdf', at: '2026-10-18T09:00:00.000Z' }, packageDeps);
     assert.equal(signed.status, 'signed');
     const archived = (await hrDbAdmin.collection('employeeDocuments').doc(signed.archivedDocumentId).get()).data();
-    assert.deepEqual([archived.documentTypeCode, archived.employeeId, archived.caseId, archived.signatureStatus], ['TIME_CLOSING_PACKAGE', hrEmployeeId, `month-${competence}`, 'signed']);
+    assert.deepEqual([archived.documentTypeCode, archived.employeeId, archived.caseId, archived.signatureStatus],
+      ['TIME_CLOSING_PACKAGE', `${prefix}-hr-employee`, `month-${competence}`, 'signed']);
     assert.deepEqual(archived.subjectKeys, [`main.users:${userId}`]);
-    // Política do tipo: automática ao assinar; o pacote assinado entra na pasta do colaborador.
     assert.equal(archived.publication?.status, 'published');
-    assert.equal((await syncClosingPackageSignature({ signatureRequestId: pack.signatureRequestId, eventType: 'signature.rejected' }, packageDeps)).status, 'signed');
-    // A equipe congelada tem duas pessoas: a ausência de pacote da segunda já impede o fechamento geral.
-    await assert.rejects(finalizeClosingMonth(closer, { competence, expectedVersion: 2 }, packageDeps), { code: 'PTRP_FINALIZE_PENDING' });
-    assert.deepEqual((await readClosingSummary(closer, competence, packageDeps)).counts, { total: 2, closed: 1, pending: 1, overdue: 0 });
-    // Prazo de 24 horas: fechamento individual sem assinatura mantém o geral pendente e abre aviso no sino.
-    const otherPack = hrDbAdmin.collection(CLOSURES).doc(`${workspaceId}_${competence}`).collection('versions').doc('2').collection('packages').doc(otherUserId);
-    await otherPack.set({ schemaVersion: 1, status: 'sent', uid: otherUserId, employeeId: otherUserId, competence, closureVersion: 2,
-      signatureRequestId: `${prefix}-other-request`, providerDocumentId: 'x', sentAt: '2026-10-15T00:00:00.000Z', attempts: [] });
-    await assert.rejects(finalizeClosingMonth(closer, { competence, expectedVersion: 2 }, packageDeps), { code: 'PTRP_FINALIZE_PENDING' });
-    assert.deepEqual((await readClosingSummary(closer, competence, packageDeps)).overdue.map((item) => item.uid), [otherUserId]);
-    await checkOverdueClosingPackages(workspaceId, packageDeps);
-    assert.equal(notices.opened.length, 1);
-    assert.deepEqual([notices.opened[0].audience, notices.opened[0].category, notices.opened[0].path], ['dp.time-closure', 'dp.time-closing', '/dashboard/dp/fechamento']);
-    // Só a assinatura fecha a pessoa; não existe mais liberação administrativa sem assinatura.
-    await otherPack.update({ status: 'signed', signedAt: '2026-10-20T13:00:00.000Z' });
-    await checkOverdueClosingPackages(workspaceId, packageDeps);
-    assert.equal(notices.opened.length, 1);
-    assert.deepEqual(notices.resolved.at(-1), { keys: [], onlyThese: false });
-    const finalization = await finalizeClosingMonth(closer, { competence, expectedVersion: 2 }, packageDeps);
-    assert.deepEqual([finalization.people, finalization.signed], [2, 2]);
-    assert.equal(notices.resolved.at(-1).onlyThese, true);
-    assert.equal((await readClosingSummary(closer, competence, packageDeps)).finalization.at, finalization.at);
-    await payslipRef.delete();
+    assert.equal((await syncClosingPackageSignature({ signatureRequestId: requestId, eventType: 'signature.rejected' }, packageDeps)).status, 'signed');
+    assert.equal((await finalizeClosingMonth(closer, { competence, expectedVersion: 2 }, packageDeps)).at, finalization.at);
+    assert.equal(sent.length, 0, 'historical callback never creates a provider document');
+
 
     // Banco de horas do mês fechado: jornada de 7h20, turno de 4h com batida incluída, dia escalado sem batida e folga.
     const journeyId = `${prefix}-journey`;
@@ -569,6 +603,7 @@ test('devolução exige titular, revisão, versão e conclusão antes de fechar'
   const owner = { ...actor, decoded: { uid }, isDefaultAdmin: false };
   const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, now: () => new Date('2025-03-15T12:00:00Z') };
   const userRef = dbAdmin.collection('users').doc(uid);
+  await setupTimeCoverage(workspaceId, 'A', [actor.decoded.uid]);
   const closure = hrDbAdmin.collection(CLOSURES).doc(workspaceId + '_2025-02');
   const check = () => hrDbAdmin.runTransaction((tx) => assertNoPendingDayCorrections(hrDbAdmin, tx, workspaceId, '2025-02'));
   let id;
@@ -631,6 +666,7 @@ test('inactive rules preserve regular and extended coverage break treatment thro
   const clock = { async read() { return { instant: new Date('2026-10-17T12:00:00Z') }; } };
   const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, clock, readRoster: async () => people };
   const bankDeps = { ...deps, now: () => new Date('2026-10-17T12:00:00Z') };
+  await setupTimeCoverage(workspaceId, unitId, [admin.decoded.uid]);
   const schedule = dbAdmin.collection('dp_schedules').doc(prefix), receiptRefs = [];
   await Promise.all([
     dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Synthetic unit', address: 'Synthetic street', cnpj: '14276603000125', timeZone: 'America/Fortaleza' }),
@@ -701,6 +737,7 @@ test('hora extra por dia: grava, aplica na prévia, congela no fechamento e desa
     clock: { async read() { return { instant: new Date('2026-05-10T12:00:00.000Z') }; } }, readRoster: async () => [{ uid, name: 'Maria', rosterReason: 'current' }] };
   const schedule = dbAdmin.collection('dp_schedules').doc(`${prefix}-schedule`);
   const journeyId = `${prefix}-journey`;
+  await setupTimeCoverage(workspaceId, unitId, [admin.decoded.uid]);
   await Promise.all([
     dbAdmin.collection('users').doc(uid).set({ username: 'Maria', isActive: true, unitIds: [unitId] }),
     dbAdmin.collection('dp_journeys').doc(journeyId).set({ lineageId: journeyId, version: 1, status: 'published', validFrom: '2026-04-06', cycleLengthDays: 7,
@@ -868,7 +905,10 @@ test('participação no ponto: o fechamento leva só quem participa, e faltas e 
     permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
   const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, clock,
     readRoster: async () => [inside, outside].map((uid) => ({ uid, name: uid, rosterReason: 'registered' })) };
+  await setupTimeCoverage(workspaceId, `${prefix}-unit`, [admin.decoded.uid]);
   await Promise.all([
+    dbAdmin.collection('users').doc(inside).set({ isActive: true, unitIds: [`${prefix}-unit`] }),
+    dbAdmin.collection('users').doc(outside).set({ isActive: true, unitIds: [`${prefix}-unit`] }),
     hrDbAdmin.collection('ptrp_automaticAbsences').doc(`${prefix}-old`).set({ id: `${prefix}-old`, workspaceId, employeeUid: outside, employeeName: 'Fora', workDate: '2026-03-05',
       status: 'active', scheduleSyncStatus: 'review_required', createdAt: '2026-03-06T12:00:00.000Z' }),
     hrDbAdmin.collection('ptrp_adjustmentRequests').doc(`${prefix}-request`).set({ id: `${prefix}-request`, workspaceId, employeeUid: outside, employeeName: 'Fora', workDate: '2026-03-06',
@@ -910,6 +950,7 @@ test('conferências do DP: mês e aviso são só registro; o abono paga a falta 
     clock: { async read() { return { instant: new Date('2026-05-10T12:00:00.000Z') }; } }, readRoster: async () => [{ uid, name: 'Maria', rosterReason: 'current' }] };
   const schedule = dbAdmin.collection('dp_schedules').doc(`${prefix}-schedule`);
   const journeyId = `${prefix}-journey`;
+  await setupTimeCoverage(workspaceId, unitId, [admin.decoded.uid, onlyCloser.decoded.uid]);
   await Promise.all([
     dbAdmin.collection('users').doc(uid).set({ username: 'Maria', isActive: true, unitIds: [unitId] }),
     dbAdmin.collection('dp_journeys').doc(journeyId).set({ lineageId: journeyId, version: 1, status: 'published', validFrom: '2026-04-06', cycleLengthDays: 7,

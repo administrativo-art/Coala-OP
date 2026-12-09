@@ -27,6 +27,7 @@ import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from '
 import { belongsToTimeClosureRoster } from '@/lib/hr/employment-relationship';
 
 import type { OvertimeDecisions } from '../time-bank/overtime-decision';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
 import { organizationClosureEnabled, overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
 import { participatesInCompetence, participatesOn } from '../time-config/participation';
@@ -35,6 +36,7 @@ import { closureMarksRef, monthMarksQuery } from './closure-marks-store.server';
 import { checkPersonAlerts, readPersonAlertSources, type AlertSources } from './closure-alert-check.server';
 import { freezeBreakChoices, type ClosureAlertDecision, type ReviewableAlert } from './closure-alerts';
 import { canAccessUnit } from '@/lib/unit-access';
+import { operationalUnitsOnDate } from '@/lib/operational-unit-periods';
 import type { DayTreatment } from '../rep-p/day-model';
 import { contractualRelationshipOnDate, readRosterHistories } from '../employment-reference/service.server';
 import { registeredRosterReason, rosterDate, type RosterReason } from './closure-roster';
@@ -44,6 +46,25 @@ const ABSENCES = 'dp_absenceRequests';
 export const ITEM_LIMIT = 2000;
 /** Escritas por transação (limite do Firestore 500): documento, versão e uma por pessoa. */
 export const PEOPLE_LIMIT = 450;
+
+/** O fechamento legado não tem escopo de organização gravado: resolve as unidades de cada integrante do mês. */
+export async function assertLegacyClosureCoverage(context: ServerUserContext, deps: Pick<Dependencies, 'mainDb'>, competence: string, uids: string[]) {
+  if (uids.length > PEOPLE_LIMIT) throw fail('PTRP_CLOSURE_TOO_LARGE', 'A lista do fechamento excede o limite.', 'CONFLICT');
+  const unitIds = new Set<string>();
+  for (let offset = 0; offset < uids.length; offset += 100) {
+    const people = await deps.mainDb.getAll(...uids.slice(offset, offset + 100).map((uid) => deps.mainDb.collection('users').doc(uid)));
+    for (const person of people) {
+      const user = person.data();
+      if (!user) throw fail('PTRP_CLOSURE_PERSON_UNIT_MISSING', 'A unidade de uma pessoa da competência está indisponível.', 'CONFLICT');
+      const dates = new Set([`${competence}-01`]);
+      if (Array.isArray(user.operationalUnitPeriods)) for (const period of user.operationalUnitPeriods) {
+        if (typeof period?.validFrom === 'string' && period.validFrom.slice(0, 7) === competence) dates.add(period.validFrom);
+      }
+      for (const date of dates) for (const unitId of operationalUnitsOnDate(user, date)) unitIds.add(unitId);
+    }
+  }
+  await assertTimeCoverage(context, [...unitIds]);
+}
 export const CLASSIFICATION_LIMIT = 200;
 
 type Clock = { read(): Promise<{ instant: Date }> };
@@ -353,6 +374,10 @@ export async function justifyClosureAlert(actor: ServerUserContext, input: Closu
   if (!person || state.truncated) throw fail('PTRP_CLOSURE_ALERT_CHANGED', 'Atualize a conferência dos alertas.', 'CONFLICT');
   const { at } = await actInstant(deps.clock);
   if (!competenceEnded(input.competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'A competência ainda está em andamento.', 'CONFLICT');
+  const before = await reviewDays(deps, actor, input.competence, input.expectedVersion, [person]);
+  const selected = before.find((check) => check.employeeUid === input.employeeUid && check.fingerprint === input.fingerprint);
+  if (!selected) throw fail('PTRP_CLOSURE_ALERT_CHANGED', 'Atualize a conferência dos alertas.', 'CONFLICT');
+  await assertTimeCoverage(actor, selected.unitIds);
   const ref = competenceRef(deps.hrDb, actor.workspace_id, input.competence);
   return deps.hrDb.runTransaction(async (tx) => {
     const current = await tx.get(ref);
@@ -488,6 +513,14 @@ export async function closeCompetence(context: ServerUserContext, input: Closure
     const initial = await readDeclaration((query) => query.get(), deps.hrDb, context.workspace_id, input.competence);
     const subjects = closureTeam(initial.people, swaps.items, roster, input.competence);
     if (initial.truncated || swaps.truncated || subjects.length > PEOPLE_LIMIT) throw fail('PTRP_CLOSURE_TOO_LARGE', 'A lista do fechamento excede o limite.', 'CONFLICT');
+    if (initial.pendingAutomaticSchedule) throw fail('PTRP_AUTOMATIC_ABSENCE_SCHEDULE_PENDING',
+      'Há falta automática ainda não reconciliada com a escala. Resolva a pendência antes de fechar o ponto.', 'CONFLICT');
+    if (!subjects.length && timeParticipation()) throw fail('PTRP_CLOSURE_NO_PARTICIPANTS',
+      'Ninguém participa do ponto nesta competência. Confira a configuração de participação antes de fechar.', 'CONFLICT');
+    const initialPending = pendingOf(subjects);
+    if (initialPending.adjustments || initialPending.absences || initialPending.shiftSwaps) throw fail('PTRP_CLOSURE_PENDING',
+      `Há pedidos sem decisão (${initialPending.adjustments} de ajuste, ${initialPending.absences} de ausência, ${initialPending.shiftSwaps} de troca de turno). Decida-os antes de fechar.`, 'CONFLICT');
+    await assertLegacyClosureCoverage(context, deps, input.competence, subjects.map((person) => person.uid));
     const sources = new Map<string, AlertSources>();
     for (let offset = 0; offset < subjects.length; offset += 8) {
       await Promise.all(subjects.slice(offset, offset + 8).map(async ({ uid }) => {
@@ -583,6 +616,13 @@ export async function reopenCompetence(context: ServerUserContext, competence: s
   const deps = { ...defaults, ...injected };
   const { at, clockSource } = await actInstant(deps.clock);
   const ref = competenceRef(deps.hrDb, context.workspace_id, competence);
+  const prior = await ref.get();
+  if (prior.get('status') !== 'closed' || prior.get('version') !== input.expectedVersion) {
+    throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.', 'CONFLICT');
+  }
+  const frozen = await ref.collection('versions').doc(String(input.expectedVersion)).collection('people').limit(PEOPLE_LIMIT + 1).get();
+  if (frozen.size > PEOPLE_LIMIT) throw fail('PTRP_CLOSURE_TOO_LARGE', 'A lista do fechamento excede o limite.', 'CONFLICT');
+  await assertLegacyClosureCoverage(context, deps, competence, frozen.docs.map((person) => person.id));
   const record = await deps.hrDb.runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
     const stored = snapshot.data();

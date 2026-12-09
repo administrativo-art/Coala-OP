@@ -18,6 +18,7 @@ import { AdjustmentReviewSection } from "@/features/dp/time-adjustments/review-s
 import { AbsencePreviewPanel } from "@/features/dp/absences/requests/preview-panel";
 import { AbsenceRetentionSection } from "@/features/dp/absences/requests/retention-panel";
 import { ResponsibilityTaskSection } from "@/features/dp/responsibility-coverage/task-section";
+import { DpShiftSwapReviewSection } from "@/features/dp/shift-swaps/dp-shift-swap-review-section";
 import type { AbsenceListFilters } from "@/features/dp/absences/requests/client";
 import {
   fetchCollaboratorRequestSignature,
@@ -34,7 +35,7 @@ import { useToast } from "@/hooks/use-toast";
 
 type Filter = "pending" | "completed" | "all";
 type Tab = "analyze" | "follow" | "documents";
-type AnalyzeFilter = "all" | "transport" | "absences" | "adjustments" | "coverage";
+type AnalyzeFilter = "all" | "transport" | "absences" | "adjustments" | "shift-swaps" | "coverage";
 type FollowFilter = "all" | "transport" | "absences";
 type DocumentFilter = "all" | "terms" | "retention";
 
@@ -71,6 +72,7 @@ export function HrRequestsPage() {
   const [absenceTeamCount, setAbsenceTeamCount] = useState<{ value: number; more: boolean } | null>(null);
   const [adjustmentCount, setAdjustmentCount] = useState<number | null>(null);
   const [coverageCount, setCoverageCount] = useState<number | null>(null);
+  const [shiftSwapCount, setShiftSwapCount] = useState<number | null>(null);
   const [absencePickerOpen, setAbsencePickerOpen] = useState(false);
   const [absenceCreateOpen, setAbsenceCreateOpen] = useState(false);
   const [absenceBeneficiaryUid, setAbsenceBeneficiaryUid] = useState("");
@@ -223,6 +225,7 @@ export function HrRequestsPage() {
           <HeroChip value={counts.pending} label="vale-transporte" tone="warning" active={analyzeFilter === "transport"} onClick={() => setAnalyzeFilter((current) => current === "transport" ? "all" : "transport")} />
           {canReview ? <HeroChip value={countLabel(absenceReviewCount)} label="ausências" tone="warning" active={analyzeFilter === "absences"} onClick={() => setAnalyzeFilter((current) => current === "absences" ? "all" : "absences")} /> : null}
           {canReview ? <HeroChip value={countLabel(adjustmentCount)} label="ajustes de ponto" tone="warning" active={analyzeFilter === "adjustments"} onClick={() => setAnalyzeFilter((current) => current === "adjustments" ? "all" : "adjustments")} /> : null}
+          {canReview ? <HeroChip value={countLabel(shiftSwapCount)} label="trocas de turno" tone="warning" active={analyzeFilter === "shift-swaps"} onClick={() => setAnalyzeFilter((current) => current === "shift-swaps" ? "all" : "shift-swaps")} /> : null}
           {canViewResponsibilityTasks ? <HeroChip value={countLabel(coverageCount)} label="turnos sem cobertura" tone="danger" active={analyzeFilter === "coverage"} onClick={() => setAnalyzeFilter((current) => current === "coverage" ? "all" : "coverage")} /> : null}
         </> : tab === "follow" ? <>
           <HeroChip value={items.length + (canViewAbsences ? absenceTeamCount?.value ?? 0 : 0)} label="todas" active={followFilter === "all"} onClick={() => setFollowFilter("all")} />
@@ -254,6 +257,9 @@ export function HrRequestsPage() {
             <p className="text-xs text-ds-ink-muted">Pedidos para incluir ou desconsiderar batidas. A batida original nunca é apagada; aprovar cria o tratamento identificado.</p>
           </div>
           <AdjustmentReviewSection key={`adjustments:${absenceRefreshKey}`} firebaseUser={firebaseUser} people={activeUsers} onCountChange={setAdjustmentCount} />
+        </div> : null}
+        {canReview ? <div hidden={!["all", "shift-swaps"].includes(analyzeFilter)}>
+          <DpShiftSwapReviewSection key={`shift-swaps:${absenceRefreshKey}`} firebaseUser={firebaseUser} onCountChange={setShiftSwapCount} />
         </div> : null}
         {canViewResponsibilityTasks ? <div hidden={!["all", "coverage"].includes(analyzeFilter)}>
           <ResponsibilityTaskSection key={`coverage:${absenceRefreshKey}`} firebaseUser={firebaseUser} people={activeUsers}

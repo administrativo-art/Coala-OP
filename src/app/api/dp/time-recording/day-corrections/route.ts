@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import type { z } from 'zod';
 import { NextResponse, type NextRequest } from 'next/server';
 import { dayCorrectionAction, dayCorrectionQuery } from '@/features/dp/time-adjustments/day-corrections';
@@ -28,7 +29,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUse
   async enforce({ request }) {
     const actor = await actorFor(request);
     const input = request.method === 'GET'
-      ? dayCorrectionQuery.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()))
+      ? dayCorrectionQuery.safeParse(uniqueQueryParams(request.nextUrl.searchParams))
       : dayCorrectionAction.safeParse(await request.json().catch(() => null));
     if (!input.success) throw new AppError({ code: 'PTRP_DAY_CORRECTION_INPUT_INVALID', kind: 'VALIDATION', safeMessage: input.error.issues[0]?.message ?? 'Pedido inválido.' });
     await authorizeDayCorrection(actor, input.data);

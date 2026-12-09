@@ -41,12 +41,17 @@ async function storedClosure(hrDb: Firestore, workspaceId: string, competence: s
  * GET: PDF da lista do contador, gerado na hora e não armazenado. Usa os mesmos lançamentos e a mesma conferência por
  * rubrica do portal; só entra quem está "pronto", e cada download fica registrado com o hash do arquivo.
  */
-export async function readAccountantList(context: ServerUserContext, query: { competence: string; organizationKey?: string }, injected: Partial<Dependencies> = {}) {
+async function renderList(context: ServerUserContext, query: { competence: string; organizationKey?: string }, injected: Partial<Dependencies>, mode: 'package' | 'payroll-cycle') {
   const deps = { ...defaults, ...injected };
-  assertPackageAudit(context);
+  if (mode === 'package') assertPackageAudit(context);
+  else if (context.viewAs || context.permissions.dp?.view !== true || context.permissions.dp?.payroll?.view !== true
+    || context.permissions.dp?.payroll?.sendToAccountant !== true || !query.organizationKey) {
+    throw new AppError({ code: 'DP_PAYROLL_ACCOUNTANT_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para enviar a lista regional.' });
+  }
   const { competence, organizationKey } = query;
   if (organizationKey) await assertOrganizationReadAccess(context, competence, organizationKey, { mainDb: deps.mainDb, hrDb: deps.hrDb });
-  const readiness = await deps.readiness(context, competence, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now }, organizationKey);
+  const readiness = await deps.readiness(context, competence, { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now }, organizationKey,
+    mode === 'payroll-cycle' ? 'payroll-cycle' : 'closure');
   if (readiness.version === null) throw new AppError({ code: 'PTRP_ACCOUNTANT_NOT_CLOSED', kind: 'CONFLICT', safeMessage: 'A lista do contador sai depois do fechamento do mês.' });
   const closure = await storedClosure(deps.hrDb, context.workspace_id, competence);
   const { start, end } = competenceRange(competence);
@@ -117,5 +122,13 @@ export async function readAccountantList(context: ServerUserContext, query: { co
   await deps.mainDb.collection('actionLogs').add({ workspace_id: context.workspace_id, user_id: context.decoded.uid, module: 'dp.timeClosure',
     action: 'closing_accountant_list_downloaded', metadata: { competence, version: readiness.version, organizationKey: organizationKey ?? null,
       employeeUids: included, reviewUids, sha256: createHash('sha256').update(bytes).digest('hex') }, timestamp: at });
-  return { bytes, filename: `lancamentos-folha-${competence}-v${readiness.version}.pdf` };
+  return { bytes, filename: `lancamentos-folha-${competence}-v${readiness.version}.pdf`,
+    includedUids: included, reviewUids };
+}
+export async function readAccountantList(context: ServerUserContext, query: { competence: string; organizationKey?: string }, injected: Partial<Dependencies> = {}) {
+  return renderList(context, query, injected, 'package');
+}
+/** Internal payroll sender: independent payroll permission and the same scoped PDF renderer. */
+export async function renderAccountantListForPayroll(context: ServerUserContext, query: { competence: string; organizationKey: string }, injected: Partial<Dependencies> = {}) {
+  return renderList(context, query, injected, 'payroll-cycle');
 }

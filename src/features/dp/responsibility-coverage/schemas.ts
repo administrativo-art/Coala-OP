@@ -3,7 +3,9 @@ import { z } from 'zod';
 const id = z.string().trim().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const uuid = z.string().uuid();
 
-export const responsibilityActivitySchema = z.enum(['schedules', 'vacations', 'absences']);
+// Absences is retained for reading existing configurations until the cutover to time.
+export const responsibilityActivitySchema = z.enum(['schedules', 'vacations', 'time', 'payslips', 'absences']);
+const writableResponsibilityActivitySchema = responsibilityActivitySchema.exclude(['absences']);
 export const responsibilityScopeSchema = z.object({
   kind: z.enum(['unit_group', 'unit']),
   id,
@@ -16,16 +18,30 @@ export const responsibilityLevelSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const saveResponsibilityCoverageSchema = z.object({
-  activity: responsibilityActivitySchema,
+  activity: writableResponsibilityActivitySchema,
   scope: responsibilityScopeSchema,
   levels: z.array(responsibilityLevelSchema).max(20),
   state: z.enum(['draft', 'active']),
   expectedVersion: z.number().int().nonnegative(),
   operationId: uuid,
-}).strict();
+}).strict().superRefine((value, context) => {
+  if (value.activity === 'payslips') {
+    value.levels.forEach((level, index) => {
+      if (level.kind !== 'people') context.addIssue({ code: 'custom', path: ['levels', index], message: 'Contracheques exige pessoas escolhidas por nome.' });
+    });
+  }
+});
 
 export const responsibilityCoverageListSchema = z.object({
   activity: responsibilityActivitySchema.optional(),
+}).strict();
+
+export const responsibilityCandidateListSchema = z.object({
+  activity: writableResponsibilityActivitySchema,
+  scopeKind: z.enum(['unit', 'unit_group']),
+  scopeId: id,
+  limit: z.coerce.number().int().min(1).max(50).default(50),
+  cursor: z.string().regex(/^[A-Za-z0-9_-]{1,1024}$/).optional(),
 }).strict();
 
 export const responsibilityTaskListSchema = z.object({

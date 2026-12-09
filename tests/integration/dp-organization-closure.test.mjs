@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 
 import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
@@ -30,6 +31,8 @@ async function scenario(label) {
   const prefix = `${label}-${randomUUID().slice(0, 6)}`;
   const ids = { workspaceId: `${prefix}-ws`, unitA: `${prefix}-ua`, unitB: `${prefix}-ub`, orgA: `${prefix}-oa`, orgB: `${prefix}-ob`,
     mover: `${prefix}-mover`, stayer: `${prefix}-stayer` };
+  const adminUid = `${prefix}-admin`;
+  const coverageId = (unitId) => createHash('sha256').update(`${ids.workspaceId}:time:unit:${unitId}`).digest('hex');
   await Promise.all([
     dbAdmin.collection('dp_units').doc(ids.unitA).set({ name: 'A', organizationId: ids.orgA }),
     dbAdmin.collection('dp_units').doc(ids.unitB).set({ name: 'B', organizationId: ids.orgB }),
@@ -39,6 +42,12 @@ async function scenario(label) {
     dbAdmin.collection('users').doc(ids.mover).collection('contractualChanges').doc('c1').set({ effectiveDate: `${competence}-16`,
       status: 'applied', createdAt: Timestamp.fromDate(new Date('2026-08-10T12:00:00Z')), changes: { unitId: { before: ids.unitA, after: ids.unitB } } }),
     dbAdmin.collection('users').doc(ids.stayer).set({ isActive: true, unitId: ids.unitB, unitIds: [ids.unitB] }),
+    dbAdmin.collection('users').doc(adminUid).set({ isActive: true, profileId: `${adminUid}-profile`, unitAccessScope: 'all' }),
+    dbAdmin.collection('profiles').doc(`${adminUid}-profile`).set({ isDefaultAdmin: true, permissions: structuredClone(defaultAdminPermissions) }),
+    ...[ids.unitA, ids.unitB].map((unitId) => dbAdmin.collection('dp_responsibilityCoverages').doc(coverageId(unitId)).set({
+      workspaceId: ids.workspaceId, activity: 'time', scope: { kind: 'unit', id: unitId },
+      levels: [{ kind: 'people', personIds: [adminUid] }], state: 'active', version: 1,
+    })),
   ]);
   // Pedidos já decididos, um em cada metade do mês, para conferir o recorte e a reunião das partes.
   await Promise.all(['05', '20'].map((day) => hrDbAdmin.collection('ptrp_adjustmentRequests').doc(`${prefix}-adj-${day}`).set({
@@ -47,7 +56,7 @@ async function scenario(label) {
     acts: [{ action: 'requested', actorUid: ids.mover, at: `${competence}-${day}T12:00:00.000Z` }], createdAt: `${competence}-${day}T12:00:00.000Z` })));
   const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, clock,
     readRoster: async () => [{ uid: ids.mover, name: 'Maria', rosterReason: 'registered' }, { uid: ids.stayer, name: 'João', rosterReason: 'registered' }] };
-  const admin = { decoded: { uid: `${prefix}-admin` }, userDoc: { id: `${prefix}-admin`, unitAccessScope: 'all' }, profileId: null,
+  const admin = { decoded: { uid: adminUid }, userDoc: { id: adminUid, unitAccessScope: 'all' }, profileId: `${adminUid}-profile`,
     permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: ids.workspaceId };
   const documentRef = hrDbAdmin.collection('ptrp_competenceClosures').doc(`${ids.workspaceId}_${competence}`);
   const person = (version, uid) => documentRef.collection('versions').doc(String(version)).collection('people').doc(uid).get().then((doc) => doc.data());
@@ -231,8 +240,13 @@ test('banco, espelho e fechamento geral de quem mudou só saem na versão que co
   assert.equal((await readiness(ids.orgB)).total, 2);
   const statement = await readBankStatement(admin, { employeeUid: ids.mover, date: `${competence}-20` }, { ...bankDeps, now: () => new Date('2026-10-17T12:00:00.000Z') });
   assert.ok(!statement.statement || statement.closures[competence] === 2);
-  await assert.rejects(finalizeClosingMonth(admin, { competence, expectedVersion: 1, organizationKey: `org:${ids.orgB}` }, packageDeps),
-    { code: 'PTRP_FINALIZE_PENDING' });
+  const unassignedAdmin = { ...admin, decoded: { uid: `${ids.workspaceId}-unassigned-admin` } };
+  await assert.rejects(finalizeClosingMonth(unassignedAdmin, { competence, expectedVersion: 1, organizationKey: `org:${ids.orgB}` }, packageDeps),
+    { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+  const finalized = await finalizeClosingMonth(admin, { competence, expectedVersion: 1, organizationKey: `org:${ids.orgB}` }, packageDeps);
+  assert.deepEqual([finalized.people, finalized.signed], [2, 0]);
+  await assert.rejects(finalizeClosingMonth(unassignedAdmin, { competence, expectedVersion: 1, organizationKey: `org:${ids.orgB}` }, packageDeps),
+    { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
   await assert.rejects(finalizeClosingMonth(admin, { competence, expectedVersion: 1 }, packageDeps), { code: 'PTRP_PACKAGE_NOT_CLOSED' });
 
   // Reaberta uma parte, o resultado de quem tinha dias nela deixa de valer.

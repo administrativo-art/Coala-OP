@@ -53,3 +53,4 @@
 - [Visão do caixa por fatura de cartão](plano-visao-caixa-faturas-cartao.md).
 
 | [Garantia de pastas documentais](plano-garantia-pastas-documentais.md) | Acervo, gerados, editor e recebidos a classificar |
+| [Responsáveis do DP definidos uma vez (Coberturas)](plano-responsaveis-dp-coberturas.md) | Decisão registrada em 08/12/2026; sem código |

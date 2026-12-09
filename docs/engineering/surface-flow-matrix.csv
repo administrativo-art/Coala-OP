@@ -1,4 +1,28 @@
 kind,source,symbol,guide,note
+api,src/app/api/collaborator/payroll/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Conversa própria do contracheque por UID do token com mensagens imutáveis revisão CAS e encerramento explícito.
+api,src/app/api/collaborator/payroll/previews/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia própria congelada e avisos paginados de todos os anos sem Visualizar como; somente campos públicos do titular.
+api,src/app/api/collaborator/payroll/signature/route.ts,,docs/engineering/flows/dp-payroll.md,Assinatura ou recusa pessoal com revalidação da fonte e pacote único no Acervo; download assinado por hash e titular.
+api,src/app/api/dp/payroll-cycles/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Fila e resposta RH por permissão respond e cobertura nominal atual das unidades pessoais sem diretório global.
+api,src/app/api/dp/payroll-cycles/previews/route.ts,,docs/engineering/flows/dp-payroll.md,Prontidão e liberação humana da prévia individual com recibo visual aprovado partes completas e hashes congelados.
+api,src/app/api/jobs/dp-payroll/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Job com segredo interno fecha até 100 conversas vencidas por CAS e sinaliza sobra; prazo pausa enquanto aguarda RH.
+function,functions/src/system-notice-jobs.ts,dpPayrollConversationInactivityJob,docs/engineering/flows/dp-payroll.md,Agendamento horário no minuto 45 America/Belem chama o job de inatividade com segredo existente sem assinar recusar ou pagar.
+api,src/app/api/dp/payroll-cycles/route.ts,,docs/engineering/flows/dp-payroll.md,GET de um ciclo regional por chave exata e POST de preparação transacional sem envio; escopo por todas as unidades e permissões dp.payroll.
+api,src/app/api/dp/payroll-cycles/context/route.ts,,docs/engineering/flows/dp-payroll.md,Contexto mínimo paginado de regionais e versões fechadas para operadores segregados de folha sem permissões do ponto ou diretório global.
+api,src/app/api/dp/payroll-cycles/send/route.ts,,docs/engineering/flows/dp-payroll.md,Envio humano do PDF regional ao contador com outbox idempotente e Acervo restrito antes do provedor.
+api,src/app/api/dp/payroll-cycles/statement/route.ts,,docs/engineering/flows/dp-payroll.md,Leitura de página e ações explícitas de sugestão IA revisão pessoal e aprovação regional do extrato versionado.
+api,src/app/api/dp/payroll-cycles/statement/candidates/route.ts,,docs/engineering/flows/dp-payroll.md,Lista paginada mínima da equipe congelada com UID e vínculo RH recíproco para confirmação contábil sem diretório global.
+api,src/app/api/dp/payroll-cycles/statement/analysis/route.ts,,docs/engineering/flows/dp-payroll.md,Leitura histórica limitada de análise canônica e comparação de versões por página sob permissão de folha e escopo regional.
+api,src/app/api/dp/payroll-cycles/statement/sources/route.ts,,docs/engineering/flows/dp-payroll.md,Lista original contábil restrito e compõe manifesto regional de fontes selecionadas por operador com CAS e PDF combinado.
+api,src/app/api/dp/payroll-cycles/rubrics/route.ts,,docs/engineering/flows/dp-payroll.md,Consulta e confirma código do contador por CNPJ com grant DP específico versão auditoria e explicação sem validar cálculo monetário.
+api,src/app/api/dp/payroll-cycles/corrections/route.ts,,docs/engineering/flows/dp-payroll.md,Envio humano de ajustes ao contador na mesma thread com outbox idempotente por versão e retorno de falha incerta.
+api,src/app/api/dp/payroll-cycles/receipts/route.ts,,docs/engineering/flows/dp-payroll.md,Análise e conferência individual de recibos do contador com vínculo explícito e derivado rasterizado restrito por titular.
+api,src/app/api/dp/payroll-cycles/receipts/corrections/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia e envio humano de correções de páginas divergentes de recibos na mesma thread regional com outbox próprio e CAS.
+api,src/app/api/dp/payroll-cycles/finance/route.ts,,docs/engineering/flows/dp-payroll.md,Encaminhamento humano de recibo aprovado para despesa salarial efetiva e ordem aguardando autorização financeira; leitura regional de estado.
+api,src/app/api/jobs/dp-payroll/reminders/route.ts,,docs/engineering/flows/dp-payroll.md,Job autenticado por segredo confere prazo regional explícito perfil atual e unidades antes de aviso interno idempotente ao DP.
+api,src/app/api/collaborator/payroll/payments/route.ts,,docs/engineering/flows/dp-payroll.md,Lista e consulta próprias por UID do token e ciclo opaco; comprovante pago com vínculo recíproco e caminho canônico.
+api,src/app/api/dp/payroll-contacts/route.ts,,docs/engineering/flows/dp-payroll.md,Contato regional da folha por entidade contábil PJ; GET exato e PUT versionado auditado com permissão manageContacts.
+api,src/app/api/dp/payroll-contacts/options/route.ts,,docs/engineering/flows/dp-payroll.md,Lista paginada mínima de entidades PJ com contato de folha configurado para seleção sem acesso genérico ao diretório.
+api,src/app/api/dp/shift-swaps/route.ts,,docs/engineering/flows/collaborator-requests.md,Leitura e decisão DP de propostas de troca de turno por identidade e escopo da unidade.
 function,functions/src/asset-maintenance-jobs.ts,assetMaintenanceDailyMaterialize,docs/engineering/flows/assets.md,Agenda diaria limitada que chama a rota interna com segredo proprio e materializa planos pela antecedencia configurada; deploy nao confirmado.
 api,src/app/api/dp/time-recording/location-access/route.ts,,docs/engineering/flows/dp-time-recording.md,Consulta de coordenadas por titular ou permissao expressa com unidade dia paginacao e auditoria antes da resposta.
 api,src/app/api/mobile/push/devices/route.ts,,docs/engineering/coala-go-parity.md,Registro e revogacao propria de push com sessao e atestacao mobile; sem rota publica de envio.
@@ -21,6 +45,7 @@ api,src/app/api/user-notifications/route.ts,,docs/engineering/access-and-privacy
 api,src/app/api/dp/absence-availability/[requestId]/reconcile/route.ts,,docs/engineering/flows/dp-absences.md,Reconciliacao RH somente em sombra; nao aplica turno nem consome outbox operacional.
 api,src/app/api/dp/absence-operational/[requestId]/reconcile/route.ts,,docs/engineering/flows/dp-absences.md,Reconcilia fence de ausencia operacional local sob gate e permissao de escala; aborta preparo ou retenta ativacao e reversao.
 api,src/app/api/dp/responsibility-coverages/route.ts,,docs/engineering/flows/dp-absences.md,Consulta e configura hierarquia de cobertura do DP por atividade e grupo ou unidade com permissao dedicada.
+api,src/app/api/dp/responsibility-coverages/candidates/route.ts,,docs/engineering/flows/dp-absences.md,Lista paginada minima de pessoas elegiveis por atividade e abrangencia sem conceder acesso ao diretorio global.
 api,src/app/api/dp/responsibility-tasks/route.ts,,docs/engineering/flows/dp-absences.md,Lista paginada de pendencias operacionais atribuidas ou sem cobertura conforme permissao e abrangencia.
 api,src/app/api/dp/responsibility-tasks/[taskId]/route.ts,,docs/engineering/flows/dp-absences.md,Primeiro responsavel elegivel assume por CAS e conclui com justificativa e auditoria.
 api,src/app/api/dp/schedules/[scheduleId]/absences/route.ts,,docs/engineering/flows/dp-absences.md,Projecao minima de ausencias aprovadas na competencia da escala sem motivo tipo ou documento.
@@ -518,7 +543,7 @@ api,src/app/api/webhooks/autentique/route.ts,,docs/engineering/runtime-surfaces.
 api,src/app/api/jobs/assets/maintenance-materialize/route.ts,,docs/engineering/flows/assets.md,Job diario autenticado materializa preventivas na janela com limite 100.
 api,src/app/api/webhooks/inter/banking/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/webhooks/inter/cobranca/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/webhooks/resend/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/webhooks/resend/route.ts,,docs/engineering/flows/dp-payroll.md,Webhook Svix preserva Financeiro e ASO; token regional correlaciona extrato da folha com versão e Acervo restrito.
 api,src/app/api/webhooks/stone/conciliation/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 function,functions/src/cash-closure-jobs.ts,cashClosureDailySync,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/cash-closure-summaries.ts,cashClosureSummaryReinforcement,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
@@ -644,8 +669,9 @@ api,src/app/api/jobs/dp/time-recording/review-requests/route.ts,,docs/engineerin
 api,src/app/api/jobs/dp/absences/tacit-approval/route.ts,,docs/engineering/flows/dp-absences.md,Aprovacao por decurso de prazo das ausencias autenticada por SYSTEM_NOTICES_JOB_SECRET; ate 50 pedidos vencidos por execucao pelo mesmo caminho da analise humana.
 api,src/app/api/jobs/system-notices/daily/route.ts,,docs/engineering/flows/system-notices.md,Rotina diaria idempotente autenticada por SYSTEM_NOTICES_JOB_SECRET; certificado Hora Legal do ponto comprovantes pendentes e revisao de normas.
 function,functions/src/system-notice-jobs.ts,repPReceiptRetryJob,docs/engineering/flows/dp-time-recording.md,Agendamento a cada 15 minutos que chama a reemissao de comprovantes de ponto pendentes com o segredo da rotina de avisos.
+function,functions/src/system-notice-jobs.ts,dpPayrollResponseReminderJob,docs/engineering/flows/dp-payroll.md,Agendamento horario de avisos internos da folha com prazo regional explicito; chama rota autenticada sem email ao contador.
 function,functions/src/system-notice-jobs.ts,absenceTacitApprovalJob,docs/engineering/flows/dp-absences.md,Agendamento de hora em hora que chama a aprovacao por decurso de prazo das ausencias com o segredo da rotina de avisos.
-function,functions/src/system-notice-jobs.ts,timeClosingOverdueJob,docs/engineering/flows/dp-time-recording.md,Agendada de hora em hora (minuto 20); chama POST /api/jobs/dp/time-closing/overdue para abrir ou resolver o aviso de pacote do fechamento sem assinatura em 24 horas.
+function,functions/src/system-notice-jobs.ts,timeClosingOverdueJob,docs/engineering/flows/dp-time-recording.md,Agendada de hora em hora no minuto 20; reconcilia cancelamentos de pacotes históricos sem recriar envio por recusa ou prazo de assinatura.
 function,functions/src/system-notice-jobs.ts,automaticAbsenceJob,docs/engineering/flows/dp-time-recording.md,Agendada de hora em hora (minuto 35); chama POST /api/jobs/dp/time-recording/automatic-absences e preserva pedidos posteriores e a auditoria da falta.
 function,functions/src/system-notice-jobs.ts,timeReviewDailyJob,docs/engineering/flows/dp-time-recording.md,Agendada diaria 08:00 America/Fortaleza; chama POST /api/jobs/dp/time-recording/review-requests com o segredo interno.
 function,functions/src/system-notice-jobs.ts,systemNoticesDailyMonitor,docs/engineering/flows/system-notices.md,Agendamento diario 08h America/Belem que chama a rota de avisos com segredo proprio e verifica certificado comprovantes normas e novo quorum da Hora Legal.

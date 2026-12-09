@@ -2,7 +2,7 @@ import 'server-only';
 import { coverageResolutionField } from '@/lib/dp-coverage-policy';
 
 import { createHash } from 'node:crypto';
-import { FieldValue, Timestamp, type DocumentReference, type DocumentSnapshot, type QueryDocumentSnapshot, type Transaction } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue, Timestamp, type DocumentReference, type DocumentSnapshot, type Query, type QueryDocumentSnapshot, type Transaction } from 'firebase-admin/firestore';
 
 import { guardOccupancyWrite, operationalGuardRequested, shiftOccupancySlices } from '@/features/dp/absences/operational/occupancy-guard.server';
 import { todayInBelem } from '@/features/hr/requests/core';
@@ -10,12 +10,15 @@ import { readOfficialScheduleShifts } from '@/features/dp/schedules/official-rev
 import { prepareActiveRevisionOperationalChanges, readActiveRevisionPersonDay, readActiveRevisionShift } from '@/features/dp/schedules/operational-overlay.server';
 import { preparePublicationFenceAdvance } from '@/features/dp/schedules/publication-fence.server';
 import { hasPublishedScheduleVersion } from '@/lib/dp-schedule-publication';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
+import { resolveOperationalResponsibility } from '@/features/dp/responsibility-coverage/service.server';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { resolveDPJourney } from '@/lib/dp-journey-resolution';
 import { buildDPShiftReference } from '@/lib/dp-shift-reference';
 import { isShiftDefinitionCompatibleWithJourney } from '@/lib/dp-time-config-rules';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { AppError } from '@/lib/observability/app-error';
+import { canAccessUnit } from '@/lib/unit-access';
 import type { DPJourney, DPShiftDefinition } from '@/types';
 
 import type { CreateShiftSwapInput, DecideShiftSwapInput } from './schemas';
@@ -29,8 +32,6 @@ import type {
 } from './types';
 
 export const SHIFT_SWAP_REQUESTS = 'dp_shiftSwapRequests';
-const REQUESTS = SHIFT_SWAP_REQUESTS;
-const REFERENCE_HISTORY = 'dp_shiftReferenceHistory';
 const MAX_OPTIONS = 200;
 const MAX_OPTION_SCHEDULES = 20;
 const MAX_OCCUPANCIES = 21;
@@ -119,7 +120,7 @@ function serializeEvent(raw: unknown): ShiftSwapEvent | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as Record<string, unknown>;
   const action = String(value.action ?? '');
-  if (!['submitted', 'accepted', 'rejected', 'cancelled', 'marked_stale'].includes(action)) return null;
+  if (!['submitted', 'colleague_accepted', 'accepted', 'rejected', 'dp_rejected', 'cancelled', 'marked_stale'].includes(action)) return null;
   const evidence = value.evidence && typeof value.evidence === 'object' ? value.evidence as Record<string, unknown> : {};
   return {
     action: action as ShiftSwapEvent['action'],
@@ -153,7 +154,7 @@ export function serializeShiftSwap(id: string, raw: Record<string, unknown>): Sh
   return {
     id,
     workspaceId: String(raw.workspaceId ?? ''),
-    status: (['pending', 'accepted', 'rejected', 'cancelled', 'stale'].includes(status) ? status : 'stale') as ShiftSwapStatus,
+    status: (['pending', 'awaiting_dp', 'accepted', 'rejected', 'cancelled', 'stale'].includes(status) ? status : 'stale') as ShiftSwapStatus,
     version: Number(raw.version ?? 0),
     requesterUid: String(raw.requesterUid ?? ''), requesterName: String(raw.requesterName ?? 'Colaborador'),
     targetUid: String(raw.targetUid ?? ''), targetName: String(raw.targetName ?? 'Colaborador'),
@@ -176,6 +177,8 @@ export function shiftSwapForViewer(request: ShiftSwapRequest, viewerUid: string)
     accept: pending && request.targetUid === viewerUid,
     reject: pending && request.targetUid === viewerUid,
     cancel: pending && request.requesterUid === viewerUid,
+    approveDp: false,
+    rejectDp: false,
   } };
 }
 
@@ -270,7 +273,7 @@ export async function createShiftSwap(context: ServerUserContext, input: CreateS
   assertActorMayRequest(context);
   if (input.offeredShiftId === input.requestedShiftId) throw fail('SHIFT_SWAP_SAME_SHIFT', 'Escolha dois turnos diferentes.');
   const requestId = digest(['shift-swap', context.workspace_id, context.decoded.uid, input.operationId]);
-  const requestRef = dbAdmin.collection(REQUESTS).doc(requestId);
+  const requestRef = dbAdmin.collection('dp_shiftSwapRequests').doc(requestId);
   const operationFingerprint = digest({ scheduleId: input.scheduleId, offeredShiftId: input.offeredShiftId,
     requestedShiftId: input.requestedShiftId, reason: input.reason ?? null });
   const scheduleRef = dbAdmin.collection('dp_schedules').doc(input.scheduleId);
@@ -307,16 +310,16 @@ export async function createShiftSwap(context: ServerUserContext, input: CreateS
       tx.get(dbAdmin.collection('dp_units').doc(unitId)),
       text(offered.get('shiftDefinitionId'), 180) ? tx.get(dbAdmin.collection('dp_shiftDefinitions').doc(String(offered.get('shiftDefinitionId')))) : null,
       text(requested.get('shiftDefinitionId'), 180) ? tx.get(dbAdmin.collection('dp_shiftDefinitions').doc(String(requested.get('shiftDefinitionId')))) : null,
-      tx.get(dbAdmin.collection(REQUESTS).where('workspaceId', '==', context.workspace_id)
+      tx.get(dbAdmin.collection('dp_shiftSwapRequests').where('workspaceId', '==', context.workspace_id)
         .where('shiftKeys', 'array-contains', shiftKey(input.scheduleId, input.offeredShiftId)).limit(20)),
-      tx.get(dbAdmin.collection(REQUESTS).where('workspaceId', '==', context.workspace_id)
+      tx.get(dbAdmin.collection('dp_shiftSwapRequests').where('workspaceId', '==', context.workspace_id)
         .where('shiftKeys', 'array-contains', shiftKey(input.scheduleId, input.requestedShiftId)).limit(20)),
     ]);
     if (!requester.exists || requester.get('isActive') === false || !target.exists || target.get('isActive') === false) {
       throw fail('SHIFT_SWAP_PARTICIPANT_UNAVAILABLE', 'Uma das pessoas não está ativa no cadastro.', 'CONFLICT');
     }
     if (!unit.exists || unit.get('isArchived') === true) throw fail('SHIFT_SWAP_UNIT_UNAVAILABLE', 'A unidade não está disponível.', 'CONFLICT');
-    if ([...offeredPending.docs, ...requestedPending.docs].some((doc) => doc.get('status') === 'pending')) {
+    if ([...offeredPending.docs, ...requestedPending.docs].some((doc) => ['pending', 'awaiting_dp'].includes(String(doc.get('status'))))) {
       throw fail('SHIFT_SWAP_ALREADY_PENDING', 'Já existe uma troca pendente envolvendo um dos turnos.', 'CONFLICT');
     }
     const offeredSnapshot = shiftSnapshot(offered, input.scheduleId, unit, offeredDefinition, requester);
@@ -328,6 +331,7 @@ export async function createShiftSwap(context: ServerUserContext, input: CreateS
       schemaVersion: 1, workspaceId: context.workspace_id, workDate: date, unitId, status: 'pending', version: 1,
       requesterUid: offeredUid, requesterName: offeredSnapshot.occupantName, targetUid: requestedUid, targetName: requestedSnapshot.occupantName,
       participantUids: [offeredUid, requestedUid], shiftKeys: [shiftKey(input.scheduleId, input.offeredShiftId), shiftKey(input.scheduleId, input.requestedShiftId)],
+      actorKeys: [`main.users:${context.decoded.uid}`],
       offeredShift: offeredSnapshot, requestedShift: requestedSnapshot, reason: input.reason ?? null,
       operationFingerprint, events: [firstEvent], createdAt: now, updatedAt: now, decidedAt: null,
     };
@@ -344,10 +348,48 @@ export async function createShiftSwap(context: ServerUserContext, input: CreateS
 
 export async function listOwnShiftSwaps(context: ServerUserContext) {
   assertActorMayRequest(context);
-  const snapshot = await dbAdmin.collection(REQUESTS).where('workspaceId', '==', context.workspace_id)
+  const snapshot = await dbAdmin.collection('dp_shiftSwapRequests').where('workspaceId', '==', context.workspace_id)
     .where('participantUids', 'array-contains', context.decoded.uid).limit(100).get();
   return snapshot.docs.map((doc) => serializeShiftSwap(doc.id, doc.data()))
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+}
+
+/** Fila delimitada por workspace e status; elegibilidade atual é conferida por unidade. */
+export async function listDpShiftSwaps(context: ServerUserContext, options: { limit?: number; cursor?: string } = {}) {
+  if (!context.permissions.dp.view || !context.permissions.dp.requests.review) {
+    throw fail('SHIFT_SWAP_DP_FORBIDDEN', 'Sem permissão para analisar trocas.', 'AUTHORIZATION');
+  }
+  const limit = options.limit ?? 25;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw fail('SHIFT_SWAP_DP_QUERY_INVALID', 'Limite da fila inválido.');
+  let query: Query = dbAdmin.collection('dp_shiftSwapRequests').where('workspaceId', '==', context.workspace_id)
+    .where('status', '==', 'awaiting_dp').orderBy('createdAt', 'desc').orderBy(FieldPath.documentId(), 'desc');
+  if (options.cursor) {
+    const cursor = await dbAdmin.collection('dp_shiftSwapRequests').doc(options.cursor).get();
+    if (!cursor.exists || cursor.get('workspaceId') !== context.workspace_id || cursor.get('status') !== 'awaiting_dp') {
+      throw fail('SHIFT_SWAP_DP_CURSOR_INVALID', 'Cursor da fila inválido.', 'VALIDATION');
+    }
+    query = query.startAfter(cursor);
+  }
+  const snapshot = await query.limit(limit + 1).get();
+  const allowedUnits = new Map<string, boolean>();
+  const rows: ShiftSwapRequest[] = [];
+  for (const doc of snapshot.docs.slice(0, limit)) {
+    const row = serializeShiftSwap(doc.id, doc.data());
+    const unitId = row.offeredShift.unitId;
+    if (!canAccessUnit(context.userDoc, unitId, { isDefaultAdmin: context.isDefaultAdmin })) continue;
+    let allowed = allowedUnits.get(unitId);
+    if (allowed === undefined) {
+      allowed = await dbAdmin.runTransaction(async (tx) => {
+        const { resolution } = await resolveOperationalResponsibility({ transaction: tx, workspaceId: context.workspace_id, activity: 'time', unitId });
+        return resolution.active && resolution.eligibleUserIds.includes(context.decoded.uid);
+      });
+      allowedUnits.set(unitId, allowed);
+    }
+    if (allowed) rows.push({ ...shiftSwapForViewer(row, context.decoded.uid), viewerActions: {
+      accept: false, reject: false, cancel: false, approveDp: true, rejectDp: true,
+    } });
+  }
+  return { requests: rows, nextCursor: snapshot.size > limit ? snapshot.docs[limit - 1].id : null };
 }
 
 function isScheduleShift(document: QueryDocumentSnapshot) {
@@ -388,7 +430,7 @@ async function buildIncomingReference(params: {
     shiftDefinitionId: definition?.id ?? null, shiftJourneyIds: definition?.get('journeyIds') })) {
     throw fail('SHIFT_SWAP_JOURNEY_INCOMPATIBLE', 'O turno não é compatível com a jornada de uma das pessoas.', 'CONFLICT');
   }
-  const ref = dbAdmin.collection(REFERENCE_HISTORY).doc();
+  const ref = dbAdmin.collection('dp_shiftReferenceHistory').doc();
   const reference = buildDPShiftReference({ collaboratorId: user.id, user: user.data() ?? {}, journey: resolution.journey,
     resolvedBy: resolution.resolvedBy, definition: definition?.exists ? { id: definition.id, ...definition.data() } as DPShiftDefinition : null,
     executionUnitId: unit.id, date, startTime: String(shift.get('startTime') ?? ''), endTime: String(shift.get('endTime') ?? ''), capturedAt: now.toDate().toISOString() });
@@ -397,15 +439,19 @@ async function buildIncomingReference(params: {
 }
 
 export async function decideShiftSwap(context: ServerUserContext, requestId: string, input: DecideShiftSwapInput, evidence: ShiftSwapIdentityEvidence) {
-  assertActorMayRequest(context);
-  const requestRef = dbAdmin.collection(REQUESTS).doc(requestId);
+  const dpAction = input.action === 'approve_dp' || input.action === 'reject_dp';
+  if (!dpAction) assertActorMayRequest(context);
+  else if (context.userDoc.id !== context.decoded.uid || !context.permissions.dp.view || !context.permissions.dp.requests.review) {
+    throw fail('SHIFT_SWAP_DP_FORBIDDEN', 'Sem permissão para decidir a troca.', 'AUTHORIZATION');
+  }
+  const requestRef = dbAdmin.collection('dp_shiftSwapRequests').doc(requestId);
   const today = todayInBelem();
   return dbAdmin.runTransaction(async (tx) => {
     const current = await tx.get(requestRef);
     if (!current.exists || current.get('workspaceId') !== context.workspace_id) throw fail('SHIFT_SWAP_NOT_FOUND', 'Solicitação de troca não encontrada.', 'NOT_FOUND');
     const stored = serializeShiftSwap(current.id, current.data() ?? {});
     const operationFingerprint = digest({ action: input.action, expectedVersion: input.expectedVersion,
-      reason: input.action === 'reject' ? input.reason : null });
+      reason: input.action === 'reject' || input.action === 'reject_dp' ? input.reason : null });
     const rawEvents = Array.isArray(current.get('events')) ? current.get('events') as Array<Record<string, unknown>> : [];
     const replay = rawEvents.find((item) => (item.evidence as Record<string, unknown> | undefined)?.operationId === input.operationId);
     if (replay) {
@@ -414,24 +460,58 @@ export async function decideShiftSwap(context: ServerUserContext, requestId: str
       }
       return { request: stored, notification: null as Notification | null };
     }
-    if (stored.version !== input.expectedVersion || stored.status !== 'pending') throw fail('SHIFT_SWAP_VERSION_CONFLICT', 'A solicitação mudou. Atualize antes de continuar.', 'CONFLICT');
-    if (input.action === 'cancel' && context.decoded.uid !== stored.requesterUid) throw fail('SHIFT_SWAP_CANCEL_OWNER_REQUIRED', 'Somente quem solicitou pode cancelar.', 'AUTHORIZATION');
-    if (input.action !== 'cancel' && context.decoded.uid !== stored.targetUid) throw fail('SHIFT_SWAP_TARGET_DECISION_REQUIRED', 'Somente a pessoa convidada pode aceitar ou recusar.', 'AUTHORIZATION');
+    if (stored.version !== input.expectedVersion || stored.status !== (dpAction ? 'awaiting_dp' : 'pending')) throw fail('SHIFT_SWAP_VERSION_CONFLICT', 'A solicitação mudou. Atualize antes de continuar.', 'CONFLICT');
+    if (dpAction) {
+      if (context.decoded.uid === stored.requesterUid || context.decoded.uid === stored.targetUid) {
+        throw fail('SHIFT_SWAP_DP_SELF_DECISION', 'Participantes não podem aprovar a própria troca.', 'AUTHORIZATION');
+      }
+      await assertTimeCoverage(context, [stored.offeredShift.unitId], tx);
+    } else if (input.action === 'cancel' && context.decoded.uid !== stored.requesterUid) {
+      throw fail('SHIFT_SWAP_CANCEL_OWNER_REQUIRED', 'Somente quem solicitou pode cancelar.', 'AUTHORIZATION');
+    } else if (input.action !== 'cancel' && context.decoded.uid !== stored.targetUid) {
+      throw fail('SHIFT_SWAP_TARGET_DECISION_REQUIRED', 'Somente a pessoa convidada pode aceitar ou recusar.', 'AUTHORIZATION');
+    }
     const now = Timestamp.now();
     const nextVersion = stored.version + 1;
-    if (input.action === 'reject' || input.action === 'cancel') {
-      const status = input.action === 'reject' ? 'rejected' : 'cancelled';
-      const declaration = input.action === 'reject'
-        ? `Recuso a troca proposta. Motivo: ${input.reason}`
+    if (input.action === 'reject' || input.action === 'reject_dp' || input.action === 'cancel') {
+      const status = input.action === 'cancel' ? 'cancelled' : 'rejected';
+      const declaration = input.action === 'reject_dp' ? `Reprovo a troca após o aceite das pessoas. Motivo: ${input.reason}`
+        : input.action === 'reject' ? `Recuso a troca proposta. Motivo: ${input.reason}`
         : 'Cancelo a proposta de troca antes do aceite da outra pessoa.';
-      const nextEvent = event(input.action === 'reject' ? 'rejected' : 'cancelled', now, evidence, declaration, operationFingerprint);
-      const recipientUid = input.action === 'reject' ? stored.requesterUid : stored.targetUid;
+      const nextEvent = event(input.action === 'reject_dp' ? 'dp_rejected' : input.action === 'reject' ? 'rejected' : 'cancelled', now, evidence, declaration, operationFingerprint);
+      const recipientUid = input.action === 'cancel' ? stored.targetUid : stored.requesterUid;
       const notice = notificationPayload(requestId, recipientUid, `${status}-v${nextVersion}`, context.workspace_id, now,
-        input.action === 'reject' ? `${stored.targetName} recusou a troca de turno.` : `${stored.requesterName} cancelou a troca de turno.`);
-      tx.update(requestRef, { status, version: nextVersion, events: FieldValue.arrayUnion(nextEvent), updatedAt: now, decidedAt: now });
+        input.action === 'reject_dp' ? 'O DP reprovou a troca de turno.' : input.action === 'reject' ? `${stored.targetName} recusou a troca de turno.` : `${stored.requesterName} cancelou a troca de turno.`);
+      tx.update(requestRef, { status, version: nextVersion, events: FieldValue.arrayUnion(nextEvent),
+        actorKeys: FieldValue.arrayUnion(`main.users:${context.decoded.uid}`), updatedAt: now, decidedAt: now });
       tx.create(dbAdmin.collection('userNotifications').doc(notice.id), notice.data);
       tx.create(dbAdmin.collection('actionLogs').doc(), audit(context, `shift_swap_${status}`, requestId, input.operationId, now, {}));
       return { request: { ...stored, status: status as ShiftSwapStatus, version: nextVersion, events: [...stored.events, { ...nextEvent, at: now.toDate().toISOString() }], updatedAt: now.toDate().toISOString(), decidedAt: now.toDate().toISOString() }, notification: notice.notification };
+    }
+
+    if (input.action === 'accept') {
+      const { resolution } = await resolveOperationalResponsibility({ transaction: tx, workspaceId: context.workspace_id,
+        activity: 'time', unitId: stored.offeredShift.unitId });
+      const acceptedByColleague = event('colleague_accepted', now, evidence,
+        'Aceito a troca proposta. A alteração da escala depende de aprovação do DP.', operationFingerprint);
+      const notice = notificationPayload(requestId, stored.requesterUid, `awaiting-dp-v${nextVersion}`, context.workspace_id, now,
+        `${stored.targetName} aceitou a troca. Aguardando aprovação do DP.`);
+      tx.update(requestRef, { status: 'awaiting_dp', version: nextVersion, events: FieldValue.arrayUnion(acceptedByColleague),
+        actorKeys: FieldValue.arrayUnion(`main.users:${context.decoded.uid}`), updatedAt: now });
+      tx.create(dbAdmin.collection('userNotifications').doc(notice.id), notice.data);
+      if (resolution.active) for (const uid of resolution.eligibleUserIds) {
+        if (uid === stored.requesterUid || uid === stored.targetUid) continue;
+        const kind = `awaiting-dp-v${nextVersion}`;
+        const eventId = stableUuid(`shift-swap:${requestId}:${kind}:${uid}`);
+        tx.create(dbAdmin.collection('userNotifications').doc(digest(`shift-swap:${requestId}:${kind}:${uid}`)), {
+          ownerUid: uid, workspaceId: context.workspace_id, sourceEventId: `dp_shiftSwapRequests/${requestId}/${kind}`,
+          eventId, title: 'Troca de turno', body: 'Uma troca aceita pelas pessoas aguarda sua aprovação.',
+          path: '/dashboard/dp/requests?shiftSwaps=awaiting_dp', readAt: null, createdAt: now,
+        });
+      }
+      tx.create(dbAdmin.collection('actionLogs').doc(), audit(context, 'shift_swap_colleague_accepted', requestId, input.operationId, now, {}));
+      return { request: { ...stored, status: 'awaiting_dp' as const, version: nextVersion,
+        events: [...stored.events, { ...acceptedByColleague, at: now.toDate().toISOString() }], updatedAt: now.toDate().toISOString() }, notification: notice.notification };
     }
 
     const scheduleRef = dbAdmin.collection('dp_schedules').doc(stored.offeredShift.scheduleId);
@@ -516,7 +596,7 @@ export async function decideShiftSwap(context: ServerUserContext, requestId: str
       ], 8);
     }
     const accepted = event('accepted', now, evidence,
-      `Aceito trocar meu turno de ${date}, ${requested.get('startTime')}–${requested.get('endTime')}, pelo turno de ${stored.requesterName}, ${offered.get('startTime')}–${offered.get('endTime')}.`, operationFingerprint);
+      `Aprovo a troca dos turnos de ${date} após o aceite autenticado das pessoas envolvidas.`, operationFingerprint);
     if (preparedOverlay) preparedOverlay.apply();
     else {
       publicationFence?.apply();
@@ -528,9 +608,10 @@ export async function decideShiftSwap(context: ServerUserContext, requestId: str
     tx.update(scheduleRef, { ...(preparedOverlay ? {} : { goalEligibilityVersion: FieldValue.increment(1), journeyValidationVersion: FieldValue.increment(1) }),
       lastAuthorizedShiftSwapAt: now, lastAuthorizedShiftSwapRequestId: requestId });
     tx.update(requestRef, { status: 'accepted', version: nextVersion, events: FieldValue.arrayUnion(accepted), updatedAt: now, decidedAt: now,
+      actorKeys: FieldValue.arrayUnion(`main.users:${context.decoded.uid}`),
       applied: { at: now, scheduleId: schedule.id, offeredReferenceRevisionId: newOfferedReference.ref.id, requestedReferenceRevisionId: newRequestedReference.ref.id } });
     const notice = notificationPayload(requestId, stored.requesterUid, `accepted-v${nextVersion}`, context.workspace_id, now,
-      `${stored.targetName} aceitou a troca. A escala foi atualizada automaticamente.`);
+      'O DP aprovou a troca. A escala foi atualizada.');
     tx.create(dbAdmin.collection('userNotifications').doc(notice.id), notice.data);
     tx.create(dbAdmin.collection('actionLogs').doc(), audit(context, 'shift_swap_accepted', requestId, input.operationId, now,
       { schedule_id: schedule.id, date, unit_id: unitId, offered_shift_id: offered.id, requested_shift_id: requested.id,

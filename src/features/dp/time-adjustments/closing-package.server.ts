@@ -29,6 +29,8 @@ import { AppError } from '@/lib/observability/app-error';
 import { closingPackagePath, composeClosingPackage, isOverdue, SIGNATURE_POSITION } from './closing-package';
 import { buildClosingHours } from './closing-hours';
 import { assertClosureAccess, type ClosureRecord } from './closure.server';
+import { assertLegacyClosureCoverage } from './closure.server';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 import { mirrorIncompleteReason } from './mirror-core';
 import { generateMirror, mirrorPdf } from './mirror.server';
 import type { ClosingPackageActionInput } from './schemas';
@@ -91,7 +93,7 @@ const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, storage: buck
     // Na finalização, resolve só o aviso daquela versão; na rotina, resolve os que deixaram de ter atraso.
     resolve: async (workspaceId, keys, onlyThese) => onlyThese
       ? resolveNoticeKeys(workspaceId, keys)
-      : resolveSystemNotices({ workspaceId, category: 'dp.time-closing', keepDedupeKeys: keys, reason: 'Sem pacote atrasado no fechamento.' }),
+      : resolveSystemNotices({ workspaceId, category: 'dp.time-closing', keepDedupeKeys: keys, reason: 'Sem cancelamento legado pendente.' }),
   } };
 
 /** Tentativa anterior: o que foi enviado (arquivos e hash) e como terminou; assinatura recebida depois também fica aqui. */
@@ -220,136 +222,9 @@ export async function readClosingPackage(context: ServerUserContext, query: { co
   };
 }
 
-/**
- * POST (DP, `dp.timeClosure.close`): monta o pacote da pessoa no mês fechado (espelho gerado uma vez por versão e
- * contracheque do mês), assina com o e-CNPJ em arquivo destacado, guarda os dois e envia o PDF à Autentique para a
- * assinatura do trabalhador. Uma vez por pessoa e versão do fechamento; falha de envio pode ser repetida.
- */
-export async function sendClosingPackage(context: ServerUserContext, input: Extract<ClosingPackageActionInput, { action: 'send' }>, injected: Partial<Dependencies> = {}) {
-  const deps = { ...defaults, ...injected };
-  assertClosureAccess(context, 'close');
-  const { closure, user, employeeId, payslip, subject, pack } = await readiness(deps, context.workspace_id, input.competence, input.employeeUid);
-  if (closure?.status !== 'closed') throw fail('PTRP_PACKAGE_NOT_CLOSED', 'O pacote sai depois do fechamento do mês.');
-  if (closure.version !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.');
-  if (!subject) throw fail('PTRP_PACKAGE_SUBJECT_OUTSIDE_CLOSURE', 'A pessoa não faz parte desta versão do fechamento.', 'CONFLICT');
-  const resend = Boolean(pack && isOverdue(pack, deps.now()));
-  // Reenvio depois de recusa ou de 24 horas sem assinatura: nova tentativa, com a anterior guardada no histórico.
-  const attempt = pack ? (pack.attempt ?? 1) + 1 : 1;
-  if (pack && !resend && !(await retryable(deps, pack))) return pack;
-  const gate = reconciliationGate(deps);
-  const gateQuery = { competence: input.competence, employeeUid: input.employeeUid, closureVersion: closure.version };
-  const reservation = await gate.reserve(context, gateQuery);
-  try {
-    const name = text(user.get('username'));
-    const email = text(user.get('email'))?.toLowerCase();
-    if (!name || !email) throw fail('PTRP_PACKAGE_CONTACT_REQUIRED', 'Cadastre o nome e o e-mail da pessoa antes de enviar.');
-    if (!payslip || payslip.id !== reservation.document.id) throw fail('PTRP_PACKAGE_PAYSLIP_MISSING', 'O contracheque mais recente precisa corresponder à conferência aprovada.');
-    await gate.check(context, gateQuery, reservation.stamp, reservation.lease);
-
-    const mirror = await generateMirror(context, { action: 'generate', competence: input.competence, expectedVersion: closure.version, employeeUid: input.employeeUid }, deps.mirror);
-    const incomplete = mirrorIncompleteReason(mirror.snapshot);
-    if (incomplete) throw fail('PTRP_PACKAGE_MIRROR_INCOMPLETE', `${incomplete} Corrija antes de enviar.`);
-    // O resumo das horas usa os mesmos lançamentos da lista do contador; sem o extrato desta versão, o pacote não sai.
-    const hours = await closingHours(deps, context.workspace_id, input.competence, input.employeeUid, closure.version);
-    const mirrorFile = await mirrorPdf(context, input.competence, input.employeeUid, deps.mirror, { hours });
-    const payslipBytes = await deps.storage.download(String(payslip.get('storagePath')));
-    const expectedHash = text(payslip.get('contentHash'));
-    if (expectedHash !== reservation.stamp.documentHash || Number(payslip.get('version')) !== reservation.stamp.documentVersion) throw fail('PTRP_PACKAGE_RECONCILIATION_STALE', 'O contracheque mudou depois da conferência.');
-    if (!expectedHash) throw fail('PTRP_PACKAGE_PAYSLIP_UNVERIFIED', 'O contracheque não tem código de conferência (hash). Reenvie o arquivo pelos documentos da pessoa.', 'DATA_INTEGRITY');
-    if (expectedHash !== sha256(payslipBytes)) throw fail('PTRP_PACKAGE_PAYSLIP_INTEGRITY', 'O contracheque falhou na conferência de integridade.', 'DATA_INTEGRITY');
-    const documentName = `Coala Shakes - DP | Espelho de ponto e contracheque - ${monthLabel(input.competence)} - ${name}`;
-    // Keep the PDF/manifest title stable; only the external presentation changes.
-    const providerDocumentName = buildSignatureDocumentName({ department: 'RH', documentType: `Espelho de ponto e contracheque - ${monthLabel(input.competence)}`, holderName: name });
-    const bundle = await composeClosingPackage({ mirror: mirrorFile.bytes, payslip: payslipBytes, title: documentName, name, month: monthLabel(input.competence) })
-      .catch(() => { throw fail('PTRP_PACKAGE_PDF_INVALID', 'Não foi possível juntar o espelho e o contracheque (PDF inválido ou protegido).', 'DATA_INTEGRITY'); });
-    await gate.check(context, gateQuery, reservation.stamp, reservation.lease);
-    const signed = await deps.sign(bundle.bytes);
-    // Uma pasta por conteúdo: nova tentativa com outro contracheque não regrava o pacote anterior.
-    const base = `${closingPackagePath(context.workspace_id, input.competence, closure.version, input.employeeUid)}/t${attempt}/${reservation.stamp.id}-${reservation.lease.id}`;
-    await gate.check(context, gateQuery, reservation.stamp, reservation.lease);
-    await deps.storage.save(`${base}/pacote.pdf`, bundle.bytes, 'application/pdf');
-    await gate.check(context, gateQuery, reservation.stamp, reservation.lease);
-    await deps.storage.save(`${base}/pacote.pdf.p7s`, Buffer.from(signed.bytes), 'application/pkcs7-signature');
-
-    const now = deps.now().toISOString();
-    const signatureRequestId = `${requestIdOf(context.workspace_id, input.competence, closure.version, input.employeeUid)}${attempt > 1 ? `_t${attempt}` : ''}`;
-    const target = packageRef(deps, context.workspace_id, input.competence, closure.version, input.employeeUid);
-    const closureRef = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, input.competence));
-    const record: ClosingPackageRecord = {
-      reconciliation: reservation.stamp,
-      schemaVersion: 1, status: 'sending', uid: input.employeeUid, employeeId, competence: input.competence, closureVersion: closure.version,
-      mirrorHash: mirror.snapshotHash, payslip: { documentId: payslip.id, sha256: sha256(payslipBytes) },
-      bundle: { storagePath: `${base}/pacote.pdf`, sha256: bundle.sha256, pageCount: bundle.pageCount },
-      employerSignature: { storagePath: `${base}/pacote.pdf.p7s`, certificateCnpj: signed.certificateCnpj }, signatureRequestId, providerDocumentId: null,
-      createdBy: context.decoded.uid, createdAt: now, sentAt: null, signedAt: null, signedStoragePath: null, signedSha256: null, archivedDocumentId: null, lastError: null,
-      attempt, attempts: pack ? [...(pack.attempts ?? []), attemptEntry(pack, pack.status)] : [],
-    };
-    const started = await deps.hrDb.runTransaction(async (tx) => {
-      const [again, current] = await Promise.all([tx.get(target), tx.get(closureRef)]);
-      const own = personClosureView(current.data() as ClosureRecord | undefined, input.employeeUid);
-      if (own?.status !== 'closed' || own.version !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante o envio. Atualize e confira.');
-      if (again.exists) {
-        const fresh = await withRefusal(deps, again.data() as ClosingPackageRecord);
-        const allowed = resend ? isOverdue(fresh, deps.now()) && fresh.signatureRequestId === pack?.signatureRequestId : await retryable(deps, fresh);
-        if (!allowed) return again.data() as ClosingPackageRecord;
-      }
-      await gate.check(context, gateQuery, reservation.stamp, reservation.lease, tx);
-      tx.set(target, record);
-      tx.set(deps.hrDb.collection(SIGNATURE_REQUESTS).doc(signatureRequestId), {
-        ...signaturePersonFields({ subject: { namespace: 'main.users', id: input.employeeUid }, employeeSigns: true, actorUserId: context.decoded.uid }),
-        reconciliation: reservation.stamp,
-        type: PURPOSE, purpose: PURPOSE, status: 'sending', provider: 'autentique', workspaceId: context.workspace_id, competence: input.competence,
-        closureVersion: closure.version, employeeUid: input.employeeUid, employeeId, documentName: providerDocumentName, documentStoragePath: record.bundle.storagePath,
-        documentHash: bundle.sha256, signers: [{ party: 'employee', name, email }], requestedAt: now, requestedBy: context.decoded.uid, updatedAt: now,
-      }, { merge: true });
-      return null;
-    });
-    if (started) return started;
-    let created: Awaited<ReturnType<typeof deps.createDocument>>;
-    try {
-      created = await deps.createDocument({
-        buffer: bundle.bytes, fileName: buildSignatureFileName(providerDocumentName, 'pdf'), documentName: providerDocumentName,
-        message: `Olá, ${name}. Este documento traz o seu espelho de ponto e o contracheque de ${monthLabel(input.competence)}. Confira e assine. Se discordar do espelho, fale com o Departamento Pessoal antes de assinar.`,
-        signers: [{ email, name, action: 'SIGN', positions: [{ x: SIGNATURE_POSITION.x.toFixed(1), y: SIGNATURE_POSITION.y.toFixed(1), z: bundle.pageCount, element: 'SIGNATURE' }] }],
-      });
-    } catch (cause) {
-      const failedAt = deps.now().toISOString();
-      const safeMessage = 'Não foi possível enviar o pacote para assinatura.';
-      await deps.hrDb.runTransaction(async (tx) => {
-        const requestRef = deps.hrDb.collection(SIGNATURE_REQUESTS).doc(signatureRequestId);
-        const [latest, request] = await Promise.all([tx.get(target), tx.get(requestRef)]);
-        const fresh = latest.data() as ClosingPackageRecord | undefined;
-        if (fresh?.signatureRequestId === signatureRequestId && sameAttemptEvidence(fresh, record) && fresh.status === 'sending') tx.update(target, { status: 'failed', lastError: safeMessage });
-        if (request.get('status') === 'sending') tx.update(requestRef, { status: 'failed', lastError: safeMessage, failedAt, updatedAt: failedAt });
-      });
-      throw new AppError({ code: 'PTRP_PACKAGE_SEND_FAILED', kind: 'TRANSIENT_EXTERNAL', safeMessage, cause });
-    }
-    // Criado na Autentique: daqui em diante nada marca "failed", para um novo envio não duplicar o documento.
-    const sentAt = deps.now().toISOString();
-    const saved = await deps.hrDb.runTransaction(async (tx) => {
-      const requestRef = deps.hrDb.collection(SIGNATURE_REQUESTS).doc(signatureRequestId);
-      const [latest, request] = await Promise.all([tx.get(target), tx.get(requestRef)]);
-      const fresh = latest.data() as ClosingPackageRecord | undefined;
-      if (!fresh) throw fail('PTRP_PACKAGE_ATTEMPT_CHANGED', 'A tentativa foi substituída durante o envio.');
-      if (request.get('status') === 'sending') tx.update(requestRef, { status: 'sent', sandbox: created.sandbox, providerDocumentId: created.document.id, providerCreatedAt: created.document.created_at, sentAt, updatedAt: sentAt });
-      else tx.update(requestRef, { providerDocumentId: created.document.id, providerCreatedAt: created.document.created_at });
-      if (fresh.signatureRequestId === signatureRequestId) {
-        if (!sameAttemptEvidence(fresh, record)) throw fail('PTRP_PACKAGE_ATTEMPT_CHANGED', 'O pacote e a conferência não correspondem a esta tentativa.');
-        const update = { providerDocumentId: created.document.id, sentAt, ...(fresh.status === 'sending' ? { status: 'sent' as const } : {}) };
-        tx.update(target, update); return { ...fresh, ...update };
-      }
-      const index = fresh.attempts?.findIndex((entry) => entry.signatureRequestId === signatureRequestId) ?? -1;
-      if (index < 0 || !sameAttemptEvidence(fresh.attempts![index], record)) throw fail('PTRP_PACKAGE_ATTEMPT_CHANGED', 'A tentativa enviada não está no histórico do pacote.');
-      const attempts = [...fresh.attempts!]; attempts[index] = { ...attempts[index], providerDocumentId: created.document.id, sentAt };
-      tx.update(target, { attempts }); return { ...fresh, attempts };
-    });
-    // A organização foi reaberta enquanto o documento era criado: ele já nasce a cancelar.
-    if (saved.cancelRequestedAt) {
-      await cancelRequestedPackage(target, { hrDb: deps.hrDb, now: deps.now, deleteDocument: deps.deleteDocument, hasProviderAct: deps.hasProviderAct })
-        .catch(() => undefined);
-    }
-    return saved;
-  } finally { await gate.release(context, gateQuery, reservation.lease); }
+/** Envio legado desativado. Históricos permanecem legíveis e seus webhooks ainda são reconciliados. */
+export async function sendClosingPackage(_context: ServerUserContext, _input: Extract<ClosingPackageActionInput, { action: 'send' }>, _injected: Partial<Dependencies> = {}): Promise<never> {
+  throw fail('PTRP_LEGACY_PACKAGE_SEND_DISABLED', 'O envio do pacote saiu do fechamento do ponto; disponibilize o contracheque na etapa de folha.');
 }
 
 /**
@@ -511,21 +386,17 @@ export async function readClosingSummary(context: ServerUserContext, competence:
     const person = doc.data() as { uid?: string; name?: string | null };
     const uid = person.uid ?? doc.id;
     const record = byUid.get(uid);
-    const overdue = record ? isOverdue(record, deps.now()) : false;
-    return { uid, name: person.name ?? null, status: record?.status === 'signed' ? 'closed' as const : 'pending' as const,
-      packageStatus: record?.status ?? 'not_sent', sentAt: record?.sentAt ?? null, closedAt: record?.signedAt ?? null, overdue,
+    return { uid, name: person.name ?? null, status: 'closed' as const,
+      packageStatus: record?.status ?? 'not_sent', sentAt: record?.sentAt ?? null, closedAt: closure.closedAt ?? null, overdue: false,
       ...(!byOrganization ? {} : completedAt.has(uid) ? { closureVersion: completedAt.get(uid)! } : { awaitingOrganization: true as const }) };
   }).sort((left, right) => (left.name ?? '').localeCompare(right.name ?? '', 'pt-BR') || left.uid.localeCompare(right.uid));
   const closed = people.filter((person) => person.status === 'closed').length;
-  const overdue = people.filter((person) => person.overdue).map((person) => ({ uid: person.uid, name: person.name, status: person.packageStatus, sentAt: person.sentAt }));
+  const overdue: Array<{ uid: string; name: string | null; status: string; sentAt: string | null }> = [];
   return { closure: { status: closure.status, version: closure.version }, counts: { total: people.length, closed, pending: people.length - closed, overdue: overdue.length }, people, overdue,
     finalization: closure.finalization ?? null };
 }
 
-/**
- * Finaliza o fechamento geral: somente depois que cada pessoa da versão congelada concluiu seu fechamento individual
- * pela assinatura do pacote. Tratamento administrativo, recusa ou decurso de 24 horas não substituem a assinatura.
- */
+/** Finalização histórica do ponto: a assinatura pessoal não é um gate deste fechamento. */
 export async function finalizeClosingMonth(context: ServerUserContext, input: { competence: string; expectedVersion: number; organizationKey?: string },
   injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
@@ -535,12 +406,22 @@ export async function finalizeClosingMonth(context: ServerUserContext, input: { 
   if (input.organizationKey && (closure as { organizationKey?: string }).organizationKey) {
     await assertOrganizationAccess(context, deps.mainDb, input.organizationKey as ClosureOrganizationKey, (closure as { unitIds?: string[] }).unitIds);
   }
+  if (input.organizationKey) {
+    const unitIds = (closure as { unitIds?: string[] }).unitIds;
+    if (!Array.isArray(unitIds) || !unitIds.length) throw fail('PTRP_FINALIZE_UNIT_SOURCE_MISSING', 'Unidades congeladas da organização indisponíveis.');
+    await assertTimeCoverage(context, unitIds);
+  } else {
+    const frozen = await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, input.competence))
+      .collection('versions').doc(String(input.expectedVersion)).collection('people').limit(451).get();
+    if (frozen.size > 450) throw fail('PTRP_FINALIZE_TOO_LARGE', 'A equipe congelada excede o limite.');
+    await assertLegacyClosureCoverage(context, deps, input.competence, frozen.docs.map((person) => person.id));
+  }
   if (closure.finalization) return closure.finalization;
   const summary = await readClosingSummary(context, input.competence, deps, input.organizationKey);
   if (!summary.counts.total) throw fail('PTRP_FINALIZE_NO_PEOPLE', 'A versão do fechamento não tem colaboradores.');
-  if (summary.counts.pending) throw fail('PTRP_FINALIZE_PENDING', `Há ${summary.counts.pending} ${summary.counts.pending === 1 ? 'fechamento individual pendente' : 'fechamentos individuais pendentes'}. O fechamento geral exige a assinatura de todos.`);
   const closureRef = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, input.competence));
-  const finalization = { at: deps.now().toISOString(), by: context.decoded.uid, people: summary.counts.total, signed: summary.counts.closed };
+  const finalization = { at: deps.now().toISOString(), by: context.decoded.uid, people: summary.counts.total,
+    signed: summary.people.filter((person) => person.packageStatus === 'signed').length };
   await deps.hrDb.runTransaction(async (tx) => {
     const current = await tx.get(closureRef);
     const stored = current.data() as StoredClosure | undefined;
@@ -553,20 +434,6 @@ export async function finalizeClosingMonth(context: ServerUserContext, input: { 
       throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou. Atualize e confira.');
     }
     if (!team.finalization) {
-      const packages = organization
-        ? { docs: (await tx.getAll(...summary.people.map((person) => closingPackages(closureRef.collection('versions').doc(String(person.closureVersion))).doc(person.uid)))).filter((doc) => doc.exists), size: summary.people.length }
-        : await tx.get(closingPackages(closureRef.collection('versions').doc(String(input.expectedVersion))).limit(451));
-      if (packages.size > 450) throw fail('PTRP_FINALIZE_TOO_LARGE', 'A versão excede o limite de conferência.');
-      const guarded = packages.docs.filter((doc) => Boolean(doc.get('reconciliation')));
-      const versionOf = new Map(summary.people.map((person) => [person.uid, person.closureVersion ?? input.expectedVersion]));
-      const gate = reconciliationGate(deps);
-      for (let offset = 0; offset < guarded.length; offset += 8) {
-        await Promise.all(guarded.slice(offset, offset + 8).map(async (doc) => {
-          const saved = doc.get('reconciliation') as PayslipReconciliationStamp;
-          const latest = await gate.current(context, { competence: input.competence, employeeUid: doc.id, closureVersion: versionOf.get(doc.id) ?? input.expectedVersion }, tx);
-          if (Object.entries(latest).some(([key, value]) => saved[key as keyof PayslipReconciliationStamp] !== value)) throw fail('PTRP_FINALIZE_RECONCILIATION_STALE', 'Uma conferência mudou após a assinatura. Reabra a competência para revisar o fechamento.');
-        }));
-      }
       if (organization) tx.update(closureRef, new FieldPath('organizations', organization, 'finalization'), finalization);
       else tx.update(closureRef, { finalization });
     }
@@ -577,14 +444,11 @@ export async function finalizeClosingMonth(context: ServerUserContext, input: { 
 
 export const closureNoticeKey = (workspaceId: string, competence: string, version: number) => `time-closing:${workspaceId}:${competence}:v${version}`;
 
-/**
- * Rotina de hora em hora: para cada fechamento geral com pacote recusado ou sem assinatura há mais de 24 horas, mantém
- * aberto um aviso no sino dos responsáveis; o atraso nunca encerra o fechamento individual.
- */
+/** Reconcilia somente cancelamentos de documentos legados após reabertura; assinatura não cria prazo do ponto. */
 export async function checkOverdueClosingPackages(workspaceId: string, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   const now = deps.now();
-  // Precisa de atenção: enviado (atraso de 24 h ou recusa vinda pela solicitação), recusado, com falha ou parado em envio.
+  // Varre somente pacotes legados com cancelamento solicitado; não gera prazo de assinatura.
   const packs = await deps.hrDb.collectionGroup('packages').where('status', 'in', ['sent', 'refused', 'failed', 'sending']).limit(1000).get();
   const overdueByClosure = new Map<string, { competence: string; version: number; count: number }>();
   for (const doc of packs.docs) {
@@ -605,18 +469,12 @@ export async function checkOverdueClosingPackages(workspaceId: string, injected:
       }
       continue;
     }
-    const record = await withRefusal(deps, doc.data() as ClosingPackageRecord);
-    const stuck = record.status === 'failed' || (record.status === 'sending' && now.getTime() - Date.parse(record.createdAt) > 10 * 60_000);
-    if (!isOverdue(record, now) && !stuck) continue;
-    const key = closureNoticeKey(workspaceId, record.competence, record.closureVersion);
-    const entry = overdueByClosure.get(key) ?? { competence: record.competence, version: record.closureVersion, count: 0 };
-    entry.count += 1;
-    overdueByClosure.set(key, entry);
+    // Histórico de assinatura não gera novo prazo, reenvio nem impedimento para o fechamento do ponto.
   }
   for (const [key, entry] of overdueByClosure) {
     await deps.notices.open({ workspaceId, category: 'dp.time-closing', dedupeKey: key, severity: 'warning', audience: 'dp.time-closure',
       title: `Fechamento de ${monthLabel(entry.competence)} não finalizado`,
-      body: `${entry.count} ${entry.count === 1 ? 'fechamento individual está' : 'fechamentos individuais estão'} pendente${entry.count === 1 ? '' : 's'}: sem assinatura em 24 horas, recusado ou com falha no envio. O fechamento geral aguarda a assinatura de todos.`,
+      body: `${entry.count} ${entry.count === 1 ? 'cancelamento antigo precisa' : 'cancelamentos antigos precisam'} de reconciliação manual.`,
       path: '/dashboard/dp/fechamento' });
   }
   await deps.notices.resolve(workspaceId, [...overdueByClosure.keys()], false);

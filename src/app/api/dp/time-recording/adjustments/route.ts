@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { adjustmentMonthSchema, createAdjustmentSchema, type AdjustmentMonthInput, type CreateAdjustmentInput } from '@/features/dp/time-adjustments/schemas';
@@ -35,7 +36,7 @@ const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, Server
   guarantees: ['authenticated-user', 'active-user', 'owner-checked', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await ownActor(request);
-    const parsed = adjustmentMonthSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()));
+    const parsed = adjustmentMonthSchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'PTRP_ADJUSTMENT_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Mês inválido.' });
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id, employeeId: actor.decoded.uid } };
   },

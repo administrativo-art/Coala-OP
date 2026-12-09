@@ -434,6 +434,7 @@ export function ProfileManagementModal({ open, onOpenChange, canEdit, initialAct
   const dpSchedulesEditWatch = form.watch('permissions.dp.schedules.edit' as any);
   const dpVacationViewWatch = form.watch('permissions.dp.vacation.viewAll' as any);
   const dpRequestsViewWatch = form.watch('permissions.dp.requests.view' as any);
+  const dpPayrollViewWatch = form.watch('permissions.dp.payroll.view' as any);
   const dpCollaboratorsViewWatch = form.watch('permissions.dp.collaborators.view' as any);
   const dpCollaboratorsOwnOnlyWatch = form.watch('permissions.dp.collaborators.ownProfileOnly' as any);
   // Every profile carries two lists: what it may do in the web system and what it may do in the Android app.
@@ -1125,8 +1126,27 @@ export function ProfileManagementModal({ open, onOpenChange, canEdit, initialAct
 
                                 {/* Cobertura de responsabilidades */}
                                 <div className="pl-4 border-l-2 ml-2 space-y-2">
+                                  <h4 className="font-semibold text-md mb-2">Folha regional</h4>
+                                  {renderPermissionSwitch("permissions.dp.payroll.view" as any, "Consultar folha", "Consulta regionais e extratos das competências permitidas.", !dpViewWatch)}
+                                  <div className="pl-6 space-y-2">
+                                    {renderPermissionSwitch("permissions.dp.payroll.manageContacts" as any, "Configurar contador", "Seleciona o contato cadastrado para a regional.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                    {renderPermissionSwitch("permissions.dp.payroll.sendToAccountant" as any, "Enviar ao contador", "Prepara e envia o fechamento regional mediante confirmação.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                    {renderPermissionSwitch("permissions.dp.payroll.bindIdentity" as any, "Vincular identidade", "Confirma matrícula contábil e titular da equipe congelada.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                    {renderPermissionSwitch("permissions.dp.payroll.approveStatement" as any, "Revisar extrato", "Registra revisão humana; aprovação depende das regras do servidor.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                    {renderPermissionSwitch("permissions.dp.payroll.confirmRubrics" as any, "Confirmar rubricas", "Confirma códigos enviados pelo contador, sem validar automaticamente o cálculo.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                    {renderPermissionSwitch("permissions.dp.payroll.sendCorrections" as any, "Pedir ajustes", "Envia uma mensagem revisada na conversa do contador.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                    {renderPermissionSwitch("permissions.dp.payroll.releaseReceipts" as any, "Disponibilizar contracheques", "Libera individualmente a prévia pessoal após conferência do recibo e do mês completo.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                    {renderPermissionSwitch("permissions.dp.payroll.reviewReceipts" as any, "Revisar recibos", "Confere a página visual inteira, o titular e a competência impressa antes de isolar o recibo.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                    {renderPermissionSwitch("permissions.dp.payroll.handoffFinance" as any, "Encaminhar ao Financeiro", "Cria ordem salarial pendente de autorização financeira, sem pagar ou agendar no banco.", !dpViewWatch || !dpPayrollViewWatch, true)}
+                                  </div>
+                                </div>
+                                <div className="pl-4 border-l-2 ml-2 space-y-2">
+                                  <h4 className="font-semibold text-md mb-2">Contracheques</h4>
+                                  {renderPermissionSwitch("permissions.dp.payslips.respond" as any, "Responder conversas sobre contracheques", "Exige acesso ao DP. A cobertura por regional escolhe as pessoas responsáveis; esta permissão sozinha não concede unidade nem atendimento.", !dpViewWatch, true)}
+                                </div>
+                                <div className="pl-4 border-l-2 ml-2 space-y-2">
                                   <h4 className="font-semibold text-md mb-2 flex items-center gap-1.5"><Users className="h-4 w-4" /> Cobertura de responsabilidades</h4>
-                                  {renderPermissionSwitch("permissions.dp.responsibilities.manage" as any, "Administrar coberturas", "Permite configurar a hierarquia responsável por escalas, férias e ausências em cada grupo de unidades.", !dpViewWatch)}
+                                  {renderPermissionSwitch("permissions.dp.responsibilities.manage" as any, "Administrar coberturas", "Permite configurar as pessoas responsáveis por Escalas, Férias, Ponto e Contracheques em cada grupo de unidades.", !dpViewWatch)}
                                   {renderPermissionSwitch("permissions.dp.responsibilities.receiveUnassignedAlerts" as any, "Receber alertas sem responsável", "Recebe no sino os avisos de tarefas que não encontraram nenhuma pessoa com permissão e abrangência válidas.", !dpViewWatch)}
                                 </div>
 

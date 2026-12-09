@@ -17,15 +17,22 @@ import { canReadSalaryHistory } from "@/features/hr/compensation/salary-history"
 import { resolveStrictPersonRefs, subjectKey, type SubjectRef } from "./person-subject";
 
 const LIMIT_MAX = 50;
-const DP_ADMIN_POLICIES = new Set<Source["permissionPolicy"]>(["time-config-admin", "unit-structure-admin"]);
+const DP_ADMIN_POLICIES = new Set<Source["permissionPolicy"]>(["time-config-admin", "unit-structure-admin", "responsibility-admin", "payroll-admin", "shift-swap-inventory"]);
 export function canViewPersonSource(actor: ServerUserContext, source: Source): boolean {
   // Validate typed dispatch before the administrator shortcut.
   if (!SOURCE_VALUES.permissionPolicy.includes(source.permissionPolicy) || !SOURCE_VALUES.scopePolicy.includes(source.scopePolicy)) return false;
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;
   if (source.permissionPolicy === "cursor-private") return false;
+  if (source.permissionPolicy === "payroll-private") return false;
   if (source.permissionPolicy === "payroll-finance-review" && actor.viewAs) return false;
   if (source.permissionPolicy === "salary-catalog" && actor.viewAs) return false;
   if (DP_ADMIN_POLICIES.has(source.permissionPolicy) && actor.viewAs) return false;
+  if (source.permissionPolicy === "responsibility-admin") return actor.permissions.dp?.view === true
+    && actor.permissions.dp?.responsibilities?.manage === true && resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin }).allUnits;
+  if (source.permissionPolicy === "payroll-admin") return actor.permissions.dp?.view === true
+    && actor.permissions.dp?.payroll?.view === true && resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin }).allUnits;
+  if (source.permissionPolicy === "shift-swap-inventory") return actor.permissions.dp?.view === true
+    && actor.permissions.dp?.schedules?.view === true && resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin }).allUnits;
   if (actor.isDefaultAdmin) return true;
   switch (source.permissionPolicy) {
     case "admissions": return hasFormalizationPermission(actor.permissions, "view");
@@ -312,13 +319,15 @@ export async function collectPersonSource(params: {
       : group ? db.collectionGroup(source.collection) : db.collection(source.collection);
     let query: FirebaseFirestore.Query = collection;
     if (source.field !== "__parent__") query = source.namespace === "subjectKeys" ? query.where(source.field, "array-contains-any", prepared.resolution.refs.map(subjectKey)) : query.where(source.field, source.queryMode === "array-contains" ? "array-contains" : "==", value);
-    if (DP_ADMIN_POLICIES.has(source.permissionPolicy)) query = query.where(Filter.or(
+    if (["responsibility-admin", "payroll-admin", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
+    else if (DP_ADMIN_POLICIES.has(source.permissionPolicy)) query = query.where(Filter.or(
       Filter.where("workspaceId", "==", actor.workspace_id), Filter.where("workspace_id", "==", actor.workspace_id),
     ));
     if (source.scopePolicy === "finance-workspace") query = query.where(source.id === "financial-source-settlement-updaters" ? "source.workspaceId" : "workspaceId", "==", actor.workspace_id);
     if (source.id.startsWith("financial-") && source.id.endsWith("-payments")) query = query.where("beneficiaryReference.sourceType", "==", "employee").where("sourceType", "==", source.id.split("-")[1]);
     // The entity reference is exact; source type and expense linkage are checked per row.
     if (source.id === "financial-vacation-expenses") query = query.where("sourceType", "==", "vacation");
+    if (["financial-payroll-actual-expenses", "financial-payroll-actual-user-subjects"].includes(source.id)) query = query.where("payrollEarningType", "==", "salary").where("provisionType", "==", "actual");
     if (source.id === "asset-custody") query = query.where("toHolder.holderType", "==", "employee");
     if (source.id === "asset-former-custody") query = query.where("fromHolder.holderType", "==", "employee");
     if (source.id === "asset-current-custody") query = query.where("custody.holderType", "==", "employee");
