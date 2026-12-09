@@ -392,11 +392,26 @@ export async function readRegionalPayrollPaymentStatus(actor: ServerUserContext,
   const receipts = await query.get();
   if (receipts.docs.some((doc) => doc.get('workspaceId') !== cycle.workspaceId))
     throw fail('DP_PAYROLL_FINANCE_SCOPE_INVALID', 'Origem dos pagamentos inconsistente.');
+  const page = receipts.docs.slice(0, input.limit);
+  const uids = page.map((doc) => String(doc.get('uid') ?? ''));
+  if (uids.some((uid, index) => {
+    const keys = page[index].get('subjectKeys');
+    return !uid || !cycle.subjectKeys.includes(`main.users:${uid}`)
+      || !Array.isArray(keys) || !keys.includes(`main.users:${uid}`);
+  }))
+    throw fail('DP_PAYROLL_FINANCE_SCOPE_INVALID', 'Origem dos pagamentos inconsistente.');
+  // Apenas os titulares desta página autorizada; sem diretório nem dependência da página de recibos.
+  const users = page.length ? await deps.mainDb.getAll(...uids.map((uid) => deps.mainDb.collection('users').doc(uid))) : [];
+  const nameOf = new Map(users.map((doc) => [doc.id,
+    doc.exists && (!doc.get('workspaceId') || doc.get('workspaceId') === cycle.workspaceId)
+      ? String(doc.get('username') ?? 'Pessoa da equipe').slice(0, 120) : 'Pessoa da equipe']));
   const results = [];
-  for (const receipt of receipts.docs.slice(0, input.limit)) {
+  for (const receipt of page) {
+    const uid = String(receipt.get('uid'));
+    const displayName = nameOf.get(uid) ?? 'Pessoa da equipe';
     const expenseId = String(receipt.get('expenseId') ?? ''), requestId = String(receipt.get('paymentRequestId') ?? '');
     if (!expenseId || !requestId) {
-      results.push({ uid: receipt.get('uid'), receiptStatus: receipt.get('status'), paymentStatus: 'not_ordered' });
+      results.push({ uid, displayName, receiptStatus: receipt.get('status'), paymentStatus: 'not_ordered' });
       continue;
     }
     const [expense, request] = await Promise.all([
@@ -408,7 +423,7 @@ export async function readRegionalPayrollPaymentStatus(actor: ServerUserContext,
       && expense.get('paymentRequestId') === request.id && request.get('sourceType') === 'salary'
       && request.get('sourceId') === expense.id && request.get('expenseId') === expense.id
       && request.get('beneficiaryReference.sourceId') === receipt.get('employeeId');
-    results.push({ uid: receipt.get('uid'), receiptStatus: receipt.get('status'),
+    results.push({ uid, displayName, receiptStatus: receipt.get('status'),
       paymentStatus: valid ? request.get('status') : 'source_inconsistent',
       ...(valid ? { amount: request.get('amount'), scheduledFor: request.get('scheduledFor') ?? null } : {}) });
   }

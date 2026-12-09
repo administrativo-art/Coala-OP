@@ -523,7 +523,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/time-recording/page.tsx`](../../src/app/dashboard/collaborator/time-recording/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/time-recording/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/time-recording/page.tsx), [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx).
 
-Arquivos locais percorridos: 195.
+Arquivos locais percorridos: 198.
 
 Chamadas candidatas encontradas:
 
@@ -537,6 +537,7 @@ Chamadas candidatas encontradas:
 - `/api/dp/payroll-contacts/options` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-contacts/options/route.ts`](../../src/app/api/dp/payroll-contacts/options/route.ts)
 - `/api/dp/payroll-cycles` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/route.ts`](../../src/app/api/dp/payroll-cycles/route.ts)
 - `/api/dp/payroll-cycles/context` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/context/route.ts`](../../src/app/api/dp/payroll-cycles/context/route.ts)
+- `/api/dp/payroll-cycles/conversations` — interface [`src/features/dp/payroll-cycle/payroll-conversation-queue.tsx`](../../src/features/dp/payroll-cycle/payroll-conversation-queue.tsx); rota candidata [`src/app/api/dp/payroll-cycles/conversations/route.ts`](../../src/app/api/dp/payroll-cycles/conversations/route.ts)
 - `/api/dp/payroll-cycles/corrections` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/corrections/route.ts`](../../src/app/api/dp/payroll-cycles/corrections/route.ts)
 - `/api/dp/payroll-cycles/finance` — interface [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx); rota candidata [`src/app/api/dp/payroll-cycles/finance/route.ts`](../../src/app/api/dp/payroll-cycles/finance/route.ts)
 - `/api/dp/payroll-cycles/previews` — interface [`src/features/dp/payroll-cycle/payroll-release-panel.tsx`](../../src/features/dp/payroll-cycle/payroll-release-panel.tsx); rota candidata [`src/app/api/dp/payroll-cycles/previews/route.ts`](../../src/app/api/dp/payroll-cycles/previews/route.ts)
@@ -601,6 +602,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.payroll` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
 - `dp.payroll.sendToAccountant` — [`src/features/dp/time-bank/service.server.ts`](../../src/features/dp/time-bank/service.server.ts)
 - `dp.payroll.view` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
+- `dp.payslips.respond` — [`src/features/dp/payroll-cycle/payroll-conversation-queue.tsx`](../../src/features/dp/payroll-cycle/payroll-conversation-queue.tsx)
 - `dp.requests.review` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.responsibilities.manage` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
 - `dp.responsibilities.receiveUnassignedAlerts` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)

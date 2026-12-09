@@ -29,7 +29,7 @@ type FinancePreview = { status: string; uid: string; employeeId: string; receipt
   provision: { id: string; description: string; dueDate: string | null; resultCenter: string; accountPlanName: string | null; employerCnpj: string };
   suggestedScheduledFor: string | null; dateSource: string | null; expectedCycleRevision: number;
   pendingHandoff: { status: string; operationId: string; expectedCycleRevision: number; scheduledFor: string; initiatedBy: string } | null };
-type PaymentStatus = { uid: string; receiptStatus: string; paymentStatus: string; amount?: number; scheduledFor?: string | null };
+type PaymentStatus = { uid: string; displayName: string; receiptStatus: string; paymentStatus: string; amount?: number; scheduledFor?: string | null };
 const moneyCents = (cents: number | null) => cents === null ? "Valor indisponível" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 const moneyValue = (value: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 const dateBR = (value: string | null | undefined) => value ? value.slice(0, 10).split("-").reverse().join("/") : "—";
@@ -56,7 +56,7 @@ const listUrl = (cycleId: string, view: "versions" | "people" | "pages", version
   return `/api/dp/payroll-cycles/receipts?${params}`;
 };
 
-export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, regionName, grants, request, getToken }: { cycleId: string; cycleRevision: number; competence: string; regionName: string; grants: Grants; request: Request; getToken: () => Promise<string | null> }) {
+export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, regionName, grants, request, getToken, view = "receipts" }: { cycleId: string; cycleRevision: number; competence: string; regionName: string; grants: Grants; request: Request; getToken: () => Promise<string | null>; view?: "receipts" | "payment" | "documents" }) {
   const [versions, setVersions] = useState<ReceiptVersion[]>([]);
   const [people, setPeople] = useState<ReceiptPerson[]>([]);
   const [pages, setPages] = useState<ReceiptPageItem[]>([]);
@@ -105,15 +105,15 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
     if (view === "pages") { setPages((old) => append ? [...old, ...result.items as ReceiptPageItem[]] : result.items as ReceiptPageItem[]); setPageCursor(result.nextCursor); }
     return result;
   }, [cycleId, request]);
-  useEffect(() => { let active = true; selectedVersionRef.current = null; setSelectedVersion(null); setVersions([]); setPeople([]); setPages([]);
-    Promise.all([loadList<ReceiptVersion>("versions"), loadList<ReceiptPerson>("people")])
-      .then(([result]) => { if (active) { const next = result.items.find((item) => item.current)?.version ?? null; selectedVersionRef.current = next; setSelectedVersion(next); } })
+  useEffect(() => { if (view === "payment") return; let active = true; selectedVersionRef.current = null; setSelectedVersion(null); setVersions([]); setPeople([]); setPages([]);
+    Promise.all([...(view === "receipts" ? [loadList<ReceiptVersion>("versions")] : []), loadList<ReceiptPerson>("people")])
+      .then(([result]) => { if (active && view === "receipts") { const next = (result.items as ReceiptVersion[]).find((item) => item.current)?.version ?? null; selectedVersionRef.current = next; setSelectedVersion(next); } })
       .catch((cause) => { if (active) setError(errorMessageOf(cause, "Não foi possível carregar os recibos.")); });
-    return () => { active = false; }; }, [loadList, cycleRevision]);
-  useEffect(() => { if (!selectedVersion) return; let active = true; pageEpoch.current += 1; previewEpoch.current += 1;
+    return () => { active = false; }; }, [loadList, cycleRevision, view]);
+  useEffect(() => { if (view !== "receipts" || !selectedVersion) return; let active = true; pageEpoch.current += 1; previewEpoch.current += 1;
     setPages([]); setSelectedPage(null); setSourcePage(null); setAnalysis(null); clearVisual(); setAttested(false); setAttestedValues(false); setSelectedCorrectionPages([]);
     loadList<ReceiptPageItem>("pages", selectedVersion).catch((cause) => { if (active) setError(errorMessageOf(cause, "Não foi possível carregar as páginas.")); });
-    return () => { active = false; }; }, [selectedVersion, loadList]);
+    return () => { active = false; }; }, [selectedVersion, loadList, view]);
   const currentVersion = versions.find((item) => item.version === selectedVersion);
   const current = !!currentVersion?.current;
   const displayName = (uid: string | null) => uid ? people.find((person) => person.uid === uid)?.displayName ?? "Pessoa da equipe" : "Titular não identificado";
@@ -203,22 +203,22 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
     && !!sourcePage && !!analysis?.uid && !!analysis?.employeeId && !!visual && visual.hash === analysis.visualHash
     && visual.sourceHash === analysis.receiptHash && analysis.suggestion.people.length === 1
     && analysis.suggestion.people[0]?.printedCompetence === competence && attested && attestedValues && !!grants?.reviewReceipts;
-  return <section aria-label="Recibos e encaminhamento financeiro" className="rounded-ds-xl border border-ds-border bg-ds-surface p-4 space-y-5 sm:p-6">
-    <div><p className="text-xs font-semibold uppercase tracking-wide text-ds-ink-muted">Recibos · conferência individual</p><h2 className="text-xl font-bold">Recibos e encaminhamento</h2>
-      <p className="text-sm text-ds-ink-muted">Cada página é comparada ao extrato aprovado. Uma pessoa correta pode avançar enquanto outras aguardam ajuste.</p></div>
+  return <section aria-label={view === "payment" ? "Pagamento da folha" : view === "documents" ? "Documentos e assinatura" : "Recibos e encaminhamento financeiro"} className="rounded-ds-xl border border-ds-border bg-ds-surface p-4 space-y-5 sm:p-6">
+    <div><p className="text-xs font-semibold uppercase tracking-wide text-ds-ink-muted">{view === "payment" ? "Acompanhamento" : view === "documents" ? "Prévia pessoal" : "Recibos · conferência individual"}</p><h2 className="text-xl font-bold">{view === "payment" ? "Pagamento" : view === "documents" ? "Documentos e assinatura" : "Recibos e encaminhamento"}</h2>
+      <p className="text-sm text-ds-ink-muted">{view === "payment" ? "Consulte as ordens sob demanda. Esta tela não autoriza pagamento no banco." : view === "documents" ? "Disponibilize a prévia individual depois da conferência; assinatura e recusa são escolhas da pessoa." : "Cada página é comparada ao extrato aprovado. Uma pessoa correta pode avançar enquanto outras aguardam ajuste."}</p></div>
     {busy ? <p role="status">Atualizando dados…</p> : null}{error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}{notice ? <p role="status" className="text-sm text-ds-ok">{notice}</p> : null}
-    <div className="grid gap-5 lg:grid-cols-[minmax(220px,300px)_minmax(0,1fr)]"><div className="space-y-3"><div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Versões recebidas</h3><Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(async () => { const result = await loadList<ReceiptVersion>("versions"); await loadList<ReceiptPerson>("people"); setSelectedVersion(result.items.find((item) => item.current)?.version ?? null); })}>Atualizar</Button></div>
+    {view !== "payment" ? <div className="grid gap-5 lg:grid-cols-[minmax(220px,300px)_minmax(0,1fr)]"><div className="space-y-3">{view === "receipts" ? <><div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Versões recebidas</h3><Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(async () => { const result = await loadList<ReceiptVersion>("versions"); await loadList<ReceiptPerson>("people"); setSelectedVersion(result.items.find((item) => item.current)?.version ?? null); })}>Atualizar</Button></div>
       {!versions.length ? <p className="text-sm text-ds-ink-muted">Nenhum recibo recebido.</p> : null}
       {versions.map((item) => <LiftRow key={item.versionId} selected={selectedVersion === item.version} onClick={() => { selectedVersionRef.current = item.version; pageEpoch.current += 1; previewEpoch.current += 1; setSelectedVersion(item.version); }}>
         <strong className="text-sm">Versão {item.version} · {item.current ? "atual" : "histórica"}</strong><span className="block text-xs text-ds-ink-muted">{item.pageCount ?? "?"} página(s) · recebida em {dateBR(item.receivedAt)}</span></LiftRow>)}
-      {versionCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptVersion>("versions", undefined, versionCursor, true).then(() => undefined))}>Mais versões</Button> : null}
+      {versionCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptVersion>("versions", undefined, versionCursor, true).then(() => undefined))}>Mais versões</Button> : null}</> : null}
       <h3 className="pt-3 font-semibold">Pessoas</h3>{!people.length ? <p className="text-sm text-ds-ink-muted">Nenhum recibo vinculado.</p> : null}
       {people.map((person) => <div key={person.uid} className="border-b border-ds-divider py-2 text-sm"><strong>{person.displayName}</strong><span className="block text-xs text-ds-ink-muted">{receiptStatus[person.status] ?? person.status} · {person.current ? "versão atual" : "histórico"}{person.netCents !== null ? ` · líquido ${moneyCents(person.netCents)}` : ""}</span>
-        {grants?.releaseReceipts && person.current && person.status === "approved" ? <PayrollReleasePanel cycleId={cycleId} uid={person.uid} displayName={person.displayName}
+        {view === "documents" && grants?.releaseReceipts && person.current && person.status === "approved" ? <PayrollReleasePanel cycleId={cycleId} uid={person.uid} displayName={person.displayName}
           competence={competence} regionName={regionName} request={request} onReleased={async () => { await loadList<ReceiptPerson>("people"); }} /> : null}
-        {grants?.handoffFinance && person.current && person.status === "approved" && !person.previousPaymentExists ? <Button type="button" variant="ds-secondary" size="sm" disabled={busy} onClick={() => openFinance(person.uid)}>Preparar encaminhamento</Button> : null}</div>)}
+        {view === "receipts" && grants?.handoffFinance && person.current && person.status === "approved" && !person.previousPaymentExists ? <Button type="button" variant="ds-secondary" size="sm" disabled={busy} onClick={() => openFinance(person.uid)}>Preparar encaminhamento</Button> : null}</div>)}
       {peopleCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptPerson>("people", undefined, peopleCursor, true).then(() => undefined))}>Mais pessoas</Button> : null}</div>
-      <div className="space-y-4"><h3 className="font-semibold">Páginas da versão {selectedVersion ?? "—"}</h3>
+      {view === "receipts" ? <div className="space-y-4"><h3 className="font-semibold">Páginas da versão {selectedVersion ?? "—"}</h3>
         {selectedVersion && !pages.length ? <p className="text-sm text-ds-ink-muted">Nenhuma página analisada. Abra uma página da versão para iniciar a conferência.</p> : null}
         {pages.map((item) => <div key={item.pageId} className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-divider py-2 text-sm">
           <label className="flex items-center gap-2">{grants?.sendCorrections && current && ["divergent", "unbound", "segregation_required"].includes(item.status) ? <input type="checkbox" checked={selectedCorrectionPages.includes(item.pageId)} onChange={(event) => {
@@ -232,13 +232,13 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
             displayName: null, uid: null, employeeId: null, differences: [] })}>Abrir página</Button></div> : null}
         {grants?.sendCorrections && current && selectedCorrectionPages.length ? <Button type="button" disabled={busy || selectedCorrectionPages.length > 20 || correctionUncertain} onClick={previewCorrection}>Revisar pedido de correção</Button> : null}
         {correctionUncertain ? <p role="alert" className="text-sm text-ds-danger">Envio sem confirmação. Solicite reconciliação antes de outra tentativa; a operação desta sessão foi preservada.</p> : null}
-      </div></div>
-    <div className="space-y-3 border-t border-ds-divider pt-4"><div className="flex flex-wrap items-center gap-2"><h3 className="mr-auto font-semibold">Situação das ordens</h3><Button type="button" variant="ds-secondary" disabled={busy} onClick={() => loadFinanceStatus()}>Consultar situação</Button></div>
+      </div> : null}</div> : null}
+    {view === "payment" ? <div className="space-y-3 border-t border-ds-divider pt-4"><div className="flex flex-wrap items-center gap-2"><h3 className="mr-auto font-semibold">Situação das ordens</h3><Button type="button" variant="ds-secondary" disabled={busy} onClick={() => loadFinanceStatus()}>Consultar situação</Button></div>
       {!financeStatuses.length ? <p className="text-sm text-ds-ink-muted">Consulte sob demanda para ver ordens da regional.</p> : null}
-      {financeStatuses.map((item, index) => <div key={`${item.uid}-${index}`} className="flex flex-wrap justify-between gap-2 border-b border-ds-divider py-2 text-sm"><span>{displayName(item.uid)} · {receiptStatus[item.receiptStatus] ?? item.receiptStatus}</span>
+      {financeStatuses.map((item, index) => <div key={`${item.uid}-${index}`} className="flex flex-wrap justify-between gap-2 border-b border-ds-divider py-2 text-sm"><span>{item.displayName || displayName(item.uid)} · {receiptStatus[item.receiptStatus] ?? item.receiptStatus}</span>
         <span>{paymentStatus[item.paymentStatus] ?? item.paymentStatus}{item.amount !== undefined ? ` · ${moneyValue(item.amount)}` : ""}{item.scheduledFor ? ` · previsão ${dateBR(item.scheduledFor)}` : ""}</span></div>)}
       {financeCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => loadFinanceStatus(financeCursor, true)}>Mais situações</Button> : null}
-      <p className="text-xs text-ds-ink-muted">Uma data prevista não é agendamento bancário; somente situação “Agendado no banco” ou “Pago” confirma avanço posterior.</p></div>
+      <p className="text-xs text-ds-ink-muted">A consulta é paginada: esta página não prova que todas as pessoas foram pagas. Uma data prevista não é agendamento bancário; somente situação “Agendado no banco” ou “Pago” confirma avanço posterior.</p></div> : null}
     <SidePanel open={!!selectedPage} onOpenChange={(open) => { if (!open) setSelectedPage(null); }} kicker="Recibo individual" title={selectedPage ? `Página ${selectedPage.page}` : "Página"} subtitle={current ? "Conferência da versão atual" : "Versão histórica somente leitura"}>
       {selectedPage ? <div className="space-y-3 text-sm"><p>{displayName(analysis?.uid ?? selectedPage.uid)} · {receiptStatus[analysis?.status ?? selectedPage.status] ?? analysis?.status ?? selectedPage.status}</p>
         {!visual ? <p role="status">Carregando imagem completa do recibo…</p> : <div className="space-y-2"><p>Imagem original · página {selectedPage.page} · versão {selectedPage.version} · competência {competence.slice(5, 7)}/{competence.slice(0, 4)}</p>

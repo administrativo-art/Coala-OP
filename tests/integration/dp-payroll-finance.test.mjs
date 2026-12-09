@@ -22,6 +22,43 @@ const { financialServiceApprovalRejection } = await import('../../src/features/f
 const { authorizePaymentRequest, completeSource, createPaymentRequest, submitPaymentRequest } = await import('../../src/features/financial/payment-requests/service.server.ts');
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+test('consulta regional de pagamentos nomeia cada titular da página autorizada', async (t) => {
+  const workspaceId = 'coala', competence = '2026-11', suffix = randomUUID().slice(0, 8);
+  const unitId = `payment-list-${suffix}`, organizationKey = `unit:${unitId}`;
+  const cycleId = payrollCycleId(workspaceId, competence, organizationKey, 1);
+  const uids = [`payment-${suffix}-ana`, `payment-${suffix}-bia`];
+  const actor = { workspace_id: workspaceId, decoded: { uid: `payment-${suffix}-actor` }, viewAs: null,
+    userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: [unitId] }, isDefaultAdmin: false,
+    permissions: { dp: { view: true, payroll: { view: true } } } };
+  const created = [], track = (ref) => { created.push(ref); return ref; };
+  t.after(async () => { await Promise.all(created.reverse().map((ref) => ref.delete().catch(() => undefined))); });
+  const users = uids.map((uid) => track(dbAdmin.collection('users').doc(uid)));
+  const receipts = uids.map((uid) => track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([cycleId, uid]))));
+  await Promise.all([
+    track(dbAdmin.collection('dp_units').doc(unitId)).set({ workspaceId, name: 'Regional Demo' }),
+    track(competenceDocument(hrDbAdmin, workspaceId, competence)).set({ workspaceId, competence,
+      organizations: { [organizationKey]: { status: 'closed', version: 1, manifestHash: 'manifest', unitIds: [unitId], peopleCount: 2 } } }),
+    track(hrDbAdmin.collection('dp_payrollCycles').doc(cycleId)).set({ id: cycleId, workspaceId, competence, organizationKey,
+      closureVersion: 1, closureManifestHash: 'manifest', unitIds: [unitId], personCount: 2,
+      subjectKeys: uids.map((uid) => `main.users:${uid}`), status: 'receipt_review', revision: 1 }),
+    ...users.map((ref, index) => ref.set({ workspaceId, username: index ? 'Bia Demo' : 'Ana Demo' })),
+    ...receipts.map((ref, index) => ref.set({ workspaceId, cycleId, competence, uid: uids[index], status: 'approved',
+      subjectKeys: [`main.users:${uids[index]}`] })),
+  ]);
+  const first = await readRegionalPayrollPaymentStatus(actor, { cycleId, limit: 1 });
+  assert.equal(first.people.length, 1); assert.ok(first.nextCursor);
+  const second = await readRegionalPayrollPaymentStatus(actor, { cycleId, limit: 1, cursor: first.nextCursor });
+  assert.equal(second.people.length, 1); assert.equal(second.nextCursor, null);
+  assert.deepEqual(new Map([...first.people, ...second.people].map((item) => [item.uid, item.displayName])),
+    new Map([[uids[0], 'Ana Demo'], [uids[1], 'Bia Demo']]));
+  await users[1].update({ workspaceId: 'foreign' });
+  const scoped = await readRegionalPayrollPaymentStatus(actor, { cycleId, limit: 2 });
+  assert.equal(scoped.people.find((item) => item.uid === uids[1])?.displayName, 'Pessoa da equipe');
+  await receipts[1].update({ subjectKeys: [] });
+  await assert.rejects(readRegionalPayrollPaymentStatus(actor, { cycleId, limit: 2 }),
+    { code: 'DP_PAYROLL_FINANCE_SCOPE_INVALID' });
+});
+
 test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa ordem para autorização humana', async (t) => {
   const workspaceId = 'coala', competence = '2026-11', suffix = randomUUID().slice(0, 8);
   const uid = `salary-${suffix}-uid`, employeeId = `salary-${suffix}-employee`, unitId = `salary-${suffix}-unit`;

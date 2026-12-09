@@ -200,7 +200,7 @@ export function GlassSidebar({ open, onOpenChange }: SidebarProps) {
                 show: permissions.dp?.collaborators?.view,
               },
               {
-                label: "Fechamento do ponto",
+                label: "Fechamento mensal",
                 href: "/dashboard/dp/fechamento",
                 icon: CalendarCheck,
                 show: permissions.dp?.timeClosure?.close || permissions.dp?.timeClosure?.reopen || (permissions.dp?.view && permissions.dp?.payroll?.view),

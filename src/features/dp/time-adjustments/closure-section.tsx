@@ -31,9 +31,13 @@ import { belongsToTimeClosureRoster } from "@/lib/hr/employment-relationship";
 import { ClosurePersonTrail } from "./closure-person-trail";
 import { alertsByPerson, closureMonthEnded, firstPersonToOpen, hasSomethingToTreat, type ClosurePersonFlags, type ServerAlertsResponse } from "./closure-person-record-model";
 import { ClosureSidebar, type ClosureSidebarGroup } from "./closure-sidebar";
+import { closureReadScopeKey, currentClosureRead, type ScopedClosureRead } from "./closure-read-scope";
 import { ClosureYearOverview, competenceLabel, pendingOfPerson, useOrganizationOf, NO_ORGANIZATION } from "./closure-year-overview";
 import type { OrganizationOverview } from "./organization-overview";
 import { daysLabel, organizationBlocked, organizationLabel, organizationOptions } from "./organization-screen-model";
+import { PayrollMacroStages, type PayrollMacroStage } from "../payroll-cycle/payroll-macro-stages";
+import { RegionalPayrollSection } from "../payroll-cycle/regional-payroll-section";
+import type { PermissionSet } from "@/types";
 
 type ClosureView = {
   status: "open" | "closed"; version: number; closedAt: string | null; closedBy: string | null; manifestHash: string | null;
@@ -69,8 +73,11 @@ function previousCompetence() {
 
 /** Fechamento do ponto por competência: declaração por pessoa, bloqueio com pedido pendente, versão e reabertura. */
 
-export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUser: FirebaseUser | null; people: Array<{ id: string; email?: string | null; username?: string; avatarUrl?: string; color?: string; jobRoleName?: string; employmentRelationshipType?: string | null; unitId?: string | null; employerUnitId?: string | null }> }) {
+export function CompetenceClosureSection({ firebaseUser, people, payrollGrants }: { firebaseUser: FirebaseUser | null; people: Array<{ id: string; email?: string | null; username?: string; avatarUrl?: string; color?: string; jobRoleName?: string; employmentRelationshipType?: string | null; unitId?: string | null; employerUnitId?: string | null }>; payrollGrants?: NonNullable<PermissionSet["dp"]["payroll"]>; }) {
   const [competence, setCompetence] = useState(previousCompetence);
+  const [activeStage, setActiveStage] = useState<PayrollMacroStage>("point");
+  const [payrollVisited, setPayrollVisited] = useState(false);
+  const [cycleStatus, setCycleStatus] = useState<string | null>(null);
   // Visão geral do ano (cards por mês) até o usuário abrir uma competência.
   const [detailOpen, setDetailOpen] = useState(false);
   const organizationOf = useOrganizationOf(people);
@@ -78,6 +85,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const [progressFilter, setProgressFilter] = useState<ClosingPhase | "">("");
   const [orgName, setOrgName] = useState<string | null>(null);
   const [data, setData] = useState<ClosurePayload | null>(null);
+  const loadEpoch = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<"close" | "reopen" | null>(null);
@@ -85,12 +93,10 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<ClosurePerson | null>(null);
   const [packagesKey, setPackagesKey] = useState(0);
-  const [summary, setSummary] = useState<ClosingSummary | null>(null);
+  const [summaryRead, setSummaryRead] = useState<ScopedClosureRead<ClosingSummary> | null>(null);
   const summaryRequest = useRef(0);
   const releasedInPanel = useRef(false);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
-  const [summaryError, setSummaryError] = useState<string | null>(null);
-  const [summaryLoading, setSummaryLoading] = useState(false);
   // Conferência antes de fechar: vale só para o mês e a organização em que foi aberta.
   const [checkingKey, setCheckingKey] = useState<string | null>(null);
   // Fechamento por organização: a equipe, a situação e os dias de cada pessoa vêm do servidor, resolvidos pela data.
@@ -99,7 +105,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const [overviewRevision, setOverviewRevision] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const loadedOverview = overviewState?.competence === competence ? overviewState : null;
-  const wantsOverview = Boolean(detailOpen && data?.competence === competence && data.organizationEnabled && data.closure?.status !== "closed");
+  const wantsOverview = Boolean(detailOpen && data?.competence === competence && data.organizationEnabled);
   const orgMode = wantsOverview && loadedOverview?.value?.mode === "organization";
   const overview = orgMode ? loadedOverview!.value : null;
   const organizationList = organizationOptions(overview, (key) => organizationLabel(key, units, unitOrganizations));
@@ -117,25 +123,35 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     return [...counts.entries()].sort(([left], [right]) => (left === NO_ORGANIZATION ? 1 : right === NO_ORGANIZATION ? -1 : left.localeCompare(right, "pt-BR")));
   })();
   const activeOrg = orgMode ? activeOption?.label ?? null : orgOptions.some(([name]) => name === orgName) ? orgName : (orgOptions[0]?.[0] ?? null);
+  const contextOption = organizationOptions(loadedOverview?.value ?? null, (key) => organizationLabel(key, units, unitOrganizations))
+    .find((item) => item.label === activeOrg);
+  const contextOrganization = current ?? contextOption?.organization ?? null;
+  const regionContext = data?.competence === competence && contextOrganization ? {
+    organizationKey: contextOrganization.key, name: activeOrg ?? organizationLabel(contextOrganization.key, units, unitOrganizations),
+    status: (orgMode ? contextOrganization.status : data.closure?.status === "closed" ? "closed" : "open") as "open" | "closed",
+    closureVersion: (orgMode ? contextOrganization.version : data.closure?.version) ?? 0,
+    personCount: contextOrganization.people.length, cycleId: null,
+  } : null;
   const orgTeam: Array<{ id: string; username?: string }> = orgMode ? (current?.people ?? []).map((person) => ({ id: person.uid, username: person.name ?? undefined }))
     : team.filter((member) => organizationOf(member.id) === activeOrg);
   const organizationQuery = current ? `&organizationKey=${encodeURIComponent(current.key)}` : "";
   const switchOptions = orgMode ? organizationList.map((item) => item.label) : orgOptions.map(([name]) => name);
-  const individualByUid = new Map((summary?.people ?? []).map((person) => [person.uid, person]));
   const nameOf = (uid: string | null) => uid ? names.get(uid) ?? "Responsável" : "—";
   const request = useCallback(<T,>(input: string, init: { method?: string; json?: unknown; fallbackError: string }) =>
     authenticatedApiRequest<T>(input, { ...init, getIdToken: () => firebaseUser?.getIdToken() ?? Promise.resolve(null) }), [firebaseUser]);
 
   const load = useCallback(async () => {
+    const expected = ++loadEpoch.current;
     if (!detailOpen) return;
     setError(null);
     setData(null);
     // A separação por organização é relida junto: situação e versão antigas não ficam na tela depois de uma ação.
     setOverviewState(null);
     try {
-      setData(await request<ClosurePayload>(`/api/dp/time-recording/closures?competence=${competence}`, { fallbackError: "Não foi possível carregar o fechamento." }));
+      const result = await request<ClosurePayload>(`/api/dp/time-recording/closures?competence=${competence}`, { fallbackError: "Não foi possível carregar o fechamento." });
+      if (expected === loadEpoch.current) setData(result);
     } catch (cause) {
-      setError(errorMessageOf(cause, "Não foi possível carregar o fechamento."));
+      if (expected === loadEpoch.current) setError(errorMessageOf(cause, "Não foi possível carregar o fechamento."));
     }
   }, [competence, detailOpen, request]);
   useEffect(() => { void load(); }, [load]);
@@ -182,28 +198,36 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   }, [competence, request]);
   const closedVersion = orgMode ? (current?.status === "closed" ? current.version : null)
     : data?.competence === competence && data.closure?.status === "closed" ? data.closure.version : null;
-  const [payroll, setPayroll] = useState<PayrollReadiness | null>(null);
-  const [payrollError, setPayrollError] = useState("");
+  const readScopeKey = closureReadScopeKey(competence, orgMode ? current?.key ?? null : null, closedVersion);
+  const visibleSummaryRead = currentClosureRead(summaryRead, readScopeKey);
+  const summary = visibleSummaryRead?.value ?? null;
+  const summaryError = visibleSummaryRead?.error ?? null;
+  const summaryLoading = visibleSummaryRead?.loading ?? false;
+  const individualByUid = new Map((summary?.people ?? []).map((person) => [person.uid, person]));
+  const [payrollRead, setPayrollRead] = useState<ScopedClosureRead<PayrollReadiness> | null>(null);
   const [retryError, setRetryError] = useState("");
   const [bankReload, setBankReload] = useState(0);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [listing, setListing] = useState(false);
   const [payrollRevision, setPayrollRevision] = useState(0);
   const refreshPayroll = useCallback(() => setPayrollRevision((revision) => revision + 1), []);
+  const visiblePayrollRead = currentClosureRead(payrollRead, readScopeKey);
+  const payroll = visiblePayrollRead?.value ?? null;
+  const payrollError = visiblePayrollRead?.error ?? "";
   const currentPayroll = payroll?.competence === competence && payroll.version === closedVersion ? payroll : null;
   useEffect(() => {
     let active = true;
-    setPayroll(null); setPayrollError("");
-    if (closedVersion) {
+    setPayrollRead(readScopeKey ? { scopeKey: readScopeKey, value: null, error: null, loading: true } : null);
+    if (closedVersion && readScopeKey) {
       request<PayrollReadiness>(`/api/dp/time-recording/closures?competence=${competence}&payroll=1${organizationQuery}`, { fallbackError: "Não foi possível conferir as apurações." })
         .then((value) => {
           if (!active) return;
-          if (value.version !== closedVersion || !value.version) throw new Error("O fechamento mudou. Abra a competência novamente.");
-          setPayroll(value);
-        }).catch((cause) => { if (active) setPayrollError(errorMessageOf(cause, "Falha ao conferir a folha.")); });
+          if (value.competence !== competence || value.version !== closedVersion || !value.version) throw new Error("O fechamento mudou. Abra a competência novamente.");
+          setPayrollRead({ scopeKey: readScopeKey, value, error: null, loading: false });
+        }).catch((cause) => { if (active) setPayrollRead({ scopeKey: readScopeKey, value: null, error: errorMessageOf(cause, "Falha ao conferir a folha."), loading: false }); });
     }
     return () => { active = false; };
-  }, [closedVersion, competence, organizationQuery, payrollRevision, request]);
+  }, [closedVersion, competence, organizationQuery, payrollRevision, readScopeKey, request]);
 
   async function downloadAccountantList() {
     setListing(true); setRetryError("");
@@ -230,14 +254,14 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
 
   const loadSummary = useCallback(async () => {
     const generation = ++summaryRequest.current;
-    setSummary(null); setSummaryError(null); setSummaryLoading(Boolean(closedVersion));
-    if (!closedVersion) return;
+    setSummaryRead(readScopeKey ? { scopeKey: readScopeKey, value: null, error: null, loading: true } : null);
+    if (!closedVersion || !readScopeKey) return;
     try {
       const result = await request<ClosingSummary>(`/api/dp/time-recording/closing-progress?competence=${competence}${organizationQuery}`, { fallbackError: "Não foi possível ler os pacotes." });
-      if (generation === summaryRequest.current) setSummary(result);
-    } catch (cause) { if (generation === summaryRequest.current) setSummaryError(errorMessageOf(cause, "Não foi possível consultar o acompanhamento.")); }
-    finally { if (generation === summaryRequest.current) setSummaryLoading(false); }
-  }, [closedVersion, competence, organizationQuery, request]);
+      if (result.closure?.version != null && result.closure.version !== closedVersion) throw new Error("O fechamento mudou. Abra a competência novamente.");
+      if (generation === summaryRequest.current) setSummaryRead({ scopeKey: readScopeKey, value: result, error: null, loading: false });
+    } catch (cause) { if (generation === summaryRequest.current) setSummaryRead({ scopeKey: readScopeKey, value: null, error: errorMessageOf(cause, "Não foi possível consultar o acompanhamento."), loading: false }); }
+  }, [closedVersion, competence, organizationQuery, readScopeKey, request]);
   useEffect(() => { void loadSummary(); }, [loadSummary, packagesKey]);
 
   async function act(kind: "close" | "reopen") {
@@ -308,6 +332,12 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
         onClick: () => setOrgName(name),
       })) }];
     }
+    if (activeStage !== "point") {
+      return [{ organization: "", people: switchOptions.map((name) => ({ key: name, name, pending: 0, meta: "",
+        detail: "Regional desta competência", selected: name === activeOrg,
+        onClick: () => { setOrgName(name); setSelected(null); setConfirming(null); setActionError(null); setNotice(null); setCycleStatus(null); },
+      })) }];
+    }
     const query = sidebarQuery.trim().toLocaleLowerCase("pt-BR");
     const members = sortedTeam.filter((member) => !query || (member.username ?? "").toLocaleLowerCase("pt-BR").includes(query)).map((member) => {
       const name = member.username ?? "Sem nome";
@@ -355,19 +385,40 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const checking = Boolean(detailOpen && data && !closed && checkingKey === checkKey);
   const closeButtonLabel = orgMode ? `Fechar o mês · ${activeOrg ?? "a organização"}` : "Fechar o mês (todas as organizações)";
   return (
+    <div className="space-y-3">
+    {detailOpen ? <div className="flex flex-wrap items-center gap-3">
+      <Button variant="ds-secondary" size="sm" onClick={() => { setCheckingKey(null); setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); setActiveStage("point"); setPayrollVisited(false); setCycleStatus(null); }}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Todos os meses</Button>
+      <h2 className="text-lg font-black text-ds-ink">{competenceLabel(competence)}</h2>
+      {data?.competence === competence && (!wantsOverview || loadedOverview?.value) ? <StatusPill variant={closed ? "ok" : "neutral"}>{closed ? `Ponto fechado · versão ${closedVersion}` : data.closure?.reopenings?.length ? "Ponto reaberto" : "Ponto aberto"}</StatusPill> : <StatusPill variant="neutral">Consultando Ponto</StatusPill>}
+    </div> : null}
+    {detailOpen ? <PayrollMacroStages active={activeStage} onChange={(stage) => { setActiveStage(stage); if (stage !== "point") setPayrollVisited(true); }} canPoint
+      pointStatus={!data || wantsOverview && !loadedOverview?.value ? "loading" : closed ? "closed" : "open"}
+      payrollBlocked={regionContext?.status !== "closed"} cycleStatus={cycleStatus} /> : null}
     <div className="flex flex-col gap-[14px] lg:flex-row lg:items-start">
-    <ClosureSidebar mode={detailOpen ? "people" : "organizations"} title={detailOpen ? activeOrg ?? "Fechamento" : "Fechamento · DP"} subtitle={detailOpen ? competenceLabel(competence) : "Organizações"}
-      groups={sidebarGroups} query={sidebarQuery} onQueryChange={setSidebarQuery} showBack={detailOpen}
-      onBack={() => { setCheckingKey(null); setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}
+    <ClosureSidebar mode={detailOpen && activeStage === "point" ? "people" : "organizations"} title={detailOpen ? activeOrg ?? "Fechamento" : "Fechamento · DP"} subtitle={detailOpen ? competenceLabel(competence) : "Organizações"}
+      groups={sidebarGroups} query={sidebarQuery} onQueryChange={setSidebarQuery} showBack={detailOpen} compactMobile={detailOpen}
+      onBack={() => { setCheckingKey(null); setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); setActiveStage("point"); setPayrollVisited(false); setCycleStatus(null); }}
+      onRegionalOverview={() => { setCheckingKey(null); setSelected(null); if (autoKey) setOpenedFor(autoKey); }}
       doneCount={sidebarClear} totalCount={sidebarTotal} doneLabel={stagedSummary ? "assinadas" : !openCompetence ? "sem pendência" : alertsKnown ? "sem pedido nem alerta que trave" : "sem pedido"}
-      organizationSwitch={detailOpen && activeOrg ? { value: activeOrg, options: switchOptions, onChange: (value) => { setOrgName(value); setSelected(null); setConfirming(null); setActionError(null); setNotice(null); } } : undefined} />
+      organizationSwitch={detailOpen && activeStage === "point" && activeOrg ? { value: activeOrg, options: switchOptions, onChange: (value) => { setOrgName(value); setSelected(null); setConfirming(null); setActionError(null); setNotice(null); setCycleStatus(null); } } : undefined} />
     <div className="min-w-0 flex-1 space-y-3">
-      {!detailOpen ? <ClosureYearOverview firebaseUser={firebaseUser} people={people} organization={activeOrg} onOpen={(value) => { setOrgName(activeOrg); setCompetence(value); setDetailOpen(true); }} /> : null}
-      {detailOpen ? <div className="flex flex-wrap items-center gap-3">
-        <Button variant="ds-secondary" size="sm" onClick={() => { setCheckingKey(null); setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Todos os meses</Button>
-        <h2 className="text-lg font-black text-ds-ink">{competenceLabel(competence)}</h2>
-        {data ? <StatusPill variant={closed ? "ok" : "neutral"}>{closed ? `Fechada · versão ${closedVersion}` : data.closure?.reopenings?.length ? "Reaberta" : "Aberta"}</StatusPill> : null}
+      {!detailOpen ? <section aria-label="Calendário do Ponto"><h2 className="mb-2 text-sm font-bold text-ds-ink">Calendário do Ponto</h2><ClosureYearOverview firebaseUser={firebaseUser} people={people} organization={activeOrg} onOpen={(value) => { setData(null); setOverviewState(null); setSelected(null); setOpenedFor(null); setSummaryRead(null); setAlertsState(null); setCheckingKey(null); setOrgName(activeOrg); setCompetence(value); setDetailOpen(true); setActiveStage("point"); setPayrollVisited(false); setCycleStatus(null); }} /></section> : null}
+      {detailOpen && payrollGrants && payrollVisited ? <div hidden={activeStage === "point"}>
+        {regionContext ? <RegionalPayrollSection key={`${competence}/${regionContext.organizationKey}/${regionContext.closureVersion}`} firebaseUser={firebaseUser} grants={payrollGrants}
+          externalContext={{ competence, region: regionContext }} stage={activeStage} onCycleStatus={setCycleStatus} />
+          : <div className="space-y-2 rounded-ds-card border border-ds-border bg-ds-surface p-4 text-sm">
+            <p role={loadedOverview?.error || data && !wantsOverview ? "alert" : "status"}>
+              {!data ? "Carregando fechamento desta competência…"
+                : loadedOverview?.error ? loadedOverview.error
+                  : wantsOverview && !loadedOverview ? "Consultando as regionais desta competência…"
+                    : !wantsOverview ? "Esta competência usa o fechamento legado e não possui uma regional de folha comprovada. Consulte o Ponto."
+                      : "A regional selecionada não consta no fechamento desta competência. Selecione outra regional ou atualize a consulta."}
+            </p>
+            {wantsOverview && loadedOverview ? <Button type="button" variant="ds-secondary" size="sm" onClick={reloadOverview}>Atualizar regionais</Button> : null}
+          </div>}
       </div> : null}
+      {detailOpen && activeStage !== "point" && !payrollGrants ? <p role="alert" className="rounded-ds-card border border-ds-border bg-ds-surface p-4 text-sm">Esta etapa exige acesso à folha regional.</p> : null}
+      {activeStage === "point" ? <>
       {detailOpen && notice ? <p role="status" className="rounded-ds-btn bg-ds-caution-bg px-3 py-2 text-sm font-semibold text-ds-caution">{notice}</p> : null}
       {wantsOverview && loadedOverview?.error ? <p role="alert" className="text-sm text-ds-danger">{loadedOverview.error} <button type="button" className="font-bold underline" onClick={reloadOverview}>Tentar de novo</button></p> : null}
       {wantsOverview && !loadedOverview ? <p role="status" className="text-sm text-ds-ink-muted">Separando o mês por organização…</p> : null}
@@ -375,7 +426,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
         Corrija o vínculo antes de fechar: {overview.inconsistent.map((person) => person.name ?? "Sem nome").join(", ")}. Sem ele não dá para saber a organização.</p> : null}
       {overview?.hiddenOrganizations ? <p className="text-xs text-ds-ink-muted">{overview.hiddenOrganizations} {overview.hiddenOrganizations === 1 ? "organização tem unidades fora do seu acesso" : "organizações têm unidades fora do seu acesso"} e não aparece{overview.hiddenOrganizations === 1 ? "" : "m"} aqui.</p> : null}
       {orgMode && !current ? <p className="text-sm text-ds-ink-muted">Nenhuma organização com equipe neste mês ao seu alcance.</p> : null}
-      {orgMode && current?.key === "none" ? <p className="rounded-ds-btn bg-ds-caution-bg px-3 py-2 text-xs font-semibold text-ds-caution">Estas pessoas estão sem unidade financeira no cadastro. Confira antes de fechar.</p> : null}
+      {orgMode && current?.key === "none" ? <p className="rounded-ds-btn bg-ds-caution-bg px-3 py-2 text-xs font-semibold text-ds-caution">Estas pessoas estão sem unidade financeira no cadastro. Confira o vínculo.</p> : null}
       {detailOpen && closedVersion ? <section aria-label="Apuração para a folha" className="space-y-2 rounded-ds-card border border-ds-border bg-ds-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">Apuração para a folha</h3>
@@ -388,7 +439,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
         {payrollError || retryError ? <p role="alert" className="text-sm text-ds-danger">{payrollError || retryError}</p> : null}
         {currentPayroll ? <>
           <p role="status"><strong>{currentPayroll.ready ? "Folha pronta para o contador" : !currentPayroll.total ? "Competência sem colaboradores" : "Folha pendente de apuração ou conferência"}</strong>
-            {currentPayroll.total ? ` · ${currentPayroll.readyCount} de ${currentPayroll.total} pessoas prontas na competência` : ""}</p>
+            {currentPayroll.total ? ` · ${currentPayroll.readyCount} de ${currentPayroll.total} ${currentPayroll.total === 1 ? "pessoa" : "pessoas"} com apuração pronta na competência` : ""}</p>
           {currentPayroll.people.filter((person) => selected ? person.uid === selected.uid : person.status !== "ready").map((person) =>
             <div key={person.uid} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm">
               <span><strong>{nameOf(person.uid)}</strong> · {person.reason}</span>
@@ -514,7 +565,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
           {closed ? <PayrollFinancePanel key={`${competence}/${activeOrg}`} firebaseUser={firebaseUser} competence={competence} people={orgTeam} /> : null}
         </TrailStep> : null}
       </> : null}
-      {detailOpen && selected && !checking ? (() => {
+      {detailOpen && data?.competence === competence && selected && !checking ? (() => {
         const person = data?.people.find((item) => item.uid === selected.uid) ?? selected;
         const member = orgMode ? memberOf(person.uid) : undefined;
         const personClosed = Boolean(closedFor(person.uid));
@@ -600,6 +651,8 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
               <ClosingPackageFiles firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} reloadKey={packagesKey} /></>} />
         </div>;
       })() : null}
+      </> : null}
+    </div>
     </div>
     </div>
   );
