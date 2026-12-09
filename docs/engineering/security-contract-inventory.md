@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **628**
-- Totalmente contratados: **326**
+- Arquivos de rota: **634**
+- Totalmente contratados: **332**
 - Legados congelados: **302**
 - Exceções temporárias: **0**
 - Violações: **0**
@@ -61,7 +61,10 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/collaborator/dashboard` | GET | `LEGACY_BASELINE` | [src/app/api/collaborator/dashboard/route.ts](../../src/app/api/collaborator/dashboard/route.ts) |
 | `/api/collaborator/documents` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/documents/route.ts](../../src/app/api/collaborator/documents/route.ts) |
 | `/api/collaborator/documents/access` | POST ✓ | `CONTRACTED` | [src/app/api/collaborator/documents/access/route.ts](../../src/app/api/collaborator/documents/access/route.ts) |
+| `/api/collaborator/payroll/conversations` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/collaborator/payroll/conversations/route.ts](../../src/app/api/collaborator/payroll/conversations/route.ts) |
 | `/api/collaborator/payroll/payments` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/payroll/payments/route.ts](../../src/app/api/collaborator/payroll/payments/route.ts) |
+| `/api/collaborator/payroll/previews` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/payroll/previews/route.ts](../../src/app/api/collaborator/payroll/previews/route.ts) |
+| `/api/collaborator/payroll/signature` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/collaborator/payroll/signature/route.ts](../../src/app/api/collaborator/payroll/signature/route.ts) |
 | `/api/collaborator/requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/collaborator/requests/route.ts](../../src/app/api/collaborator/requests/route.ts) |
 | `/api/collaborator/requests/[requestId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/collaborator/requests/[requestId]/route.ts](../../src/app/api/collaborator/requests/[requestId]/route.ts) |
 | `/api/collaborator/requests/[requestId]/document` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/requests/[requestId]/document/route.ts](../../src/app/api/collaborator/requests/[requestId]/document/route.ts) |
@@ -142,8 +145,10 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/dp/payroll-contacts/options` | GET ✓ | `CONTRACTED` | [src/app/api/dp/payroll-contacts/options/route.ts](../../src/app/api/dp/payroll-contacts/options/route.ts) |
 | `/api/dp/payroll-cycles` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/route.ts](../../src/app/api/dp/payroll-cycles/route.ts) |
 | `/api/dp/payroll-cycles/context` | GET ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/context/route.ts](../../src/app/api/dp/payroll-cycles/context/route.ts) |
+| `/api/dp/payroll-cycles/conversations` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/conversations/route.ts](../../src/app/api/dp/payroll-cycles/conversations/route.ts) |
 | `/api/dp/payroll-cycles/corrections` | POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/corrections/route.ts](../../src/app/api/dp/payroll-cycles/corrections/route.ts) |
 | `/api/dp/payroll-cycles/finance` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/finance/route.ts](../../src/app/api/dp/payroll-cycles/finance/route.ts) |
+| `/api/dp/payroll-cycles/previews` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/previews/route.ts](../../src/app/api/dp/payroll-cycles/previews/route.ts) |
 | `/api/dp/payroll-cycles/receipts` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/receipts/route.ts](../../src/app/api/dp/payroll-cycles/receipts/route.ts) |
 | `/api/dp/payroll-cycles/receipts/corrections` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/receipts/corrections/route.ts](../../src/app/api/dp/payroll-cycles/receipts/corrections/route.ts) |
 | `/api/dp/payroll-cycles/rubrics` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/rubrics/route.ts](../../src/app/api/dp/payroll-cycles/rubrics/route.ts) |
@@ -503,6 +508,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/jobs/cash-closures/daily-sync` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/cash-closures/daily-sync/route.ts](../../src/app/api/jobs/cash-closures/daily-sync/route.ts) |
 | `/api/jobs/cash-deposits/reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/cash-deposits/reconcile/route.ts](../../src/app/api/jobs/cash-deposits/reconcile/route.ts) |
 | `/api/jobs/documents/retention-reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/documents/retention-reconcile/route.ts](../../src/app/api/jobs/documents/retention-reconcile/route.ts) |
+| `/api/jobs/dp-payroll/conversations` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp-payroll/conversations/route.ts](../../src/app/api/jobs/dp-payroll/conversations/route.ts) |
 | `/api/jobs/dp-payroll/reminders` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp-payroll/reminders/route.ts](../../src/app/api/jobs/dp-payroll/reminders/route.ts) |
 | `/api/jobs/dp/absences/tacit-approval` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/absences/tacit-approval/route.ts](../../src/app/api/jobs/dp/absences/tacit-approval/route.ts) |
 | `/api/jobs/dp/time-closing/overdue` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/time-closing/overdue/route.ts](../../src/app/api/jobs/dp/time-closing/overdue/route.ts) |

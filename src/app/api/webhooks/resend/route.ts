@@ -103,8 +103,9 @@ async function handlePost(request: NextRequest) {
         const result = await ingestPayrollInbound({ eventId, eventAt, emailId, apiKey, recipient: payrollRecipient, received });
         return NextResponse.json({ received: true, route: "payroll", ...result });
       } catch (error) {
-        console.error("[resend-webhook] Falha na recepção da folha.", error instanceof Error ? error.name : 'unknown');
-        return NextResponse.json({ error: "Falha ao arquivar o extrato contábil." }, { status: 502 });
+        throw new AppError({ code: 'PAYROLL_INBOUND_ARCHIVE_FAILED', kind: 'TRANSIENT_EXTERNAL',
+          httpStatus: 502, safeMessage: 'Falha ao arquivar o extrato contábil.',
+          metadata: { originCode: error instanceof AppError ? error.code : 'UNEXPECTED' } });
       }
     }
 

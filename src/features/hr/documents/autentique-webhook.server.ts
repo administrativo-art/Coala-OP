@@ -4,6 +4,8 @@ import { mergeAutentiqueStatus, mergeAutentiqueParticipantStatus, parseAutentiqu
   participantPatchFromAutentiqueWebhook, verifyAutentiqueWebhookSignature } from '@/lib/autentique-core';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { projectPayrollSignatureEvent } from '@/features/dp/payroll-cycle/payroll-signature.server';
+import { AppError } from '@/lib/observability/app-error';
+import { reportSystemError } from '@/lib/observability/reporter';
 
 type WebhookDependencies = { hrDb: Firestore; projectPayroll: typeof projectPayrollSignatureEvent };
 const defaults: WebhookDependencies = { hrDb: hrDbAdmin, projectPayroll: projectPayrollSignatureEvent };
@@ -18,7 +20,9 @@ export async function processAutentiqueWebhookRequest(request: Request, injected
   const deps = { ...defaults, ...injected };
   const secret = process.env.AUTENTIQUE_WEBHOOK_SECRET?.trim();
   if (!secret) {
-    console.error("[autentique-webhook] AUTENTIQUE_WEBHOOK_SECRET não configurado.");
+    reportSystemError({ error: new AppError({ code: 'AUTENTIQUE_WEBHOOK_UNAVAILABLE', kind: 'TRANSIENT_EXTERNAL',
+      httpStatus: 503, safeMessage: 'Webhook indisponível.' }), source: 'autentique-webhook',
+      operation: 'verify-configuration', routeOrJob: '/api/webhooks/autentique' });
     return Response.json({ error: "Webhook indisponível." }, { status: 503 });
   }
 
