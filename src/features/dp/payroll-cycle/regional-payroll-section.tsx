@@ -275,7 +275,7 @@ export function RegionalPayrollSection({ firebaseUser, grants }: { firebaseUser:
       <Button type="button" variant="ds-secondary" onClick={() => setSortDescending((value) => !value)}>Ordenar {sortDescending ? "A–Z" : "Z–A"}</Button></div>
     {loading ? <p role="status">Carregando regionais…</p> : null}
     {error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}
-    {notice ? <p role="status" className="text-sm text-ds-success">{notice}</p> : null}
+    {notice ? <p role="status" className="text-sm text-ds-ok">{notice}</p> : null}
     <div className="grid gap-5 lg:grid-cols-[minmax(220px,320px)_minmax(0,1fr)]">
       <div className="min-w-0"><h3 className="font-semibold">Regionais da competência</h3>
         {!loading && regions.length === 0 ? <p className="text-sm text-ds-ink-muted">Nenhuma regional acessível nesta página.</p> : null}

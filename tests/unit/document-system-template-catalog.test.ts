@@ -28,7 +28,7 @@ import {
 } from "../../src/features/hr/documents/system-template-catalog";
 
 test("catálogo reúne base institucional, uniformes, kit admissional e comprovante de ponto", () => {
-  assert.equal(SYSTEM_DOCUMENT_TEMPLATES.length, 26);
+  assert.equal(SYSTEM_DOCUMENT_TEMPLATES.length, 27);
   assert.deepEqual(
     [...new Set(SYSTEM_DOCUMENT_TEMPLATES.map((template) => template.category))].sort(),
     ["Admissão", "Base institucional", "Benefícios", "Contratos", "Controle de ponto", "Documentos", "Financeiro e recibos", "Patrimônio", "Uniformes"].sort(),
@@ -274,14 +274,18 @@ test("prévias versionadas dos três modelos de uniforme são PDFs A4 válidos",
   }
 });
 
-test("identificadores do catálogo são únicos e recibos de origem sem timbre preservam seus bytes", () => {
+test("identificadores são únicos e originais ou pacote de folha não recebem timbre adicional", () => {
   const ids = SYSTEM_DOCUMENT_TEMPLATES.map((template) => template.id);
   assert.equal(new Set(ids).size, ids.length);
   assert.deepEqual(
     SYSTEM_DOCUMENT_TEMPLATES.filter((template) => template.letterheadVersion !== "coala-letterhead-v2")
       .map((template) => template.id),
-    ["system-rep-p-marking-receipt", "system-rep-p-pilot-receipt", "system-dp-isolated-payroll-receipt", "system-dp-combined-payroll-statement"],
+    ["system-rep-p-marking-receipt", "system-rep-p-pilot-receipt", "system-dp-person-payroll-bundle", "system-dp-isolated-payroll-receipt", "system-dp-combined-payroll-statement"],
   );
+  const bundle = systemDocumentTemplateById("system-dp-person-payroll-bundle");
+  assert.equal(bundle?.renderer, "payroll_person_bundle");
+  assert.equal(bundle?.signatureScope, "bundle");
+  assert.equal(bundle?.sourceModule, "dp");
 });
 
 test("gerador avulso não oferece modelos que dependem de outro módulo", () => {

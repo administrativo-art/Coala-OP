@@ -69,9 +69,11 @@ test("rota é segura e serviço mantém idempotência, recuperação e metadados
 
 test("webhook arquiva, projeta o processo e a publicação guarda a origem patrimonial", () => {
   const webhook = readFileSync("src/app/api/webhooks/autentique/route.ts", "utf8");
+  const handler = readFileSync("src/features/hr/documents/autentique-webhook.server.ts", "utf8");
   const workflow = readFileSync("src/features/hr/documents/signature-workflow.server.ts", "utf8");
-  assert.match(webhook, /archiveAndProjectAssetCustodyTerm/);
-  assert.match(webhook, /projectAssetCustodyTermSignature/);
+  assert.match(webhook, /processAutentiqueWebhookRequest/);
+  assert.match(handler, /archiveAndProjectAssetCustodyTerm/);
+  assert.match(handler, /projectAssetCustodyTermSignature/);
   assert.match(webhook, /export const POST = secureRoute/);
   assert.match(workflow, /sourceAssetId: generated\.get\("sourceAssetId"\)/);
   assert.match(workflow, /sourceCustodyTransferId: generated\.get\("sourceCustodyTransferId"\)/);

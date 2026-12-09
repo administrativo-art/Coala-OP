@@ -45,7 +45,7 @@ export function PayrollReleasePanel({ cycleId, uid, displayName, competence, reg
       <div className="space-y-3 text-sm">
         {busy && !ready ? <p role="status">Conferindo recibo, fechamento e responsabilidades…</p> : null}
         {error ? <p role="alert" className="text-ds-danger">{error}</p> : null}
-        {notice ? <p role="status" className="text-ds-success">{notice}</p> : null}
+        {notice ? <p role="status" className="text-ds-ok">{notice}</p> : null}
         {ready ? <><p>Recibo conferido · versão {ready.receiptVersionId ? "atual" : "indisponível"}. Fechamento completo da pessoa: versão {ready.closureVersion}.</p>
           <p>Esta liberação congela o ponto, o recibo e as explicações públicas desta competência somente para {displayName}. Pagamento e comprovante seguem independentes.</p>
           {ready.existingStatus ? <p role="status">Prévia já disponibilizada. Situação: {ready.existingStatus === "available" ? "disponível" : ready.existingStatus}.</p>
