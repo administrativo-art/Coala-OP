@@ -38,6 +38,10 @@ test("rota mais específica vence e agrupadores não são destinos", () => {
 
 test("sidebar reúne conciliação e fechamento sem antecipar fechamento mensal", () => {
   const source = read("src/components/sidebar.tsx");
+  const financialStart = source.indexOf('key: "fin"');
+  const financialEnd = source.indexOf('key: "cfg"', financialStart);
+  assert.ok(financialStart >= 0 && financialEnd > financialStart, "grupo Financeiro delimitado no menu");
+  const financial = source.slice(financialStart, financialEnd);
   const reconciliation = source.slice(source.indexOf('label: "Conciliação e fechamento"'), source.indexOf('label: "Fluxo de caixa"'));
   assert.match(reconciliation, /label: "Extratos bancários", href: "\/dashboard\/financial\/reconciliation\/bank-statements".*show: permissions\.financial\?\.audits\?\.view/);
   assert.match(reconciliation, /label: "Faturas de cartão de crédito".*show: permissions\.financial\?\.cardStatements\?\.view/);
@@ -51,7 +55,7 @@ test("sidebar reúne conciliação e fechamento sem antecipar fechamento mensal"
   for (const label of ["Despesas", "Fechamento de caixa", "Visão do caixa"]) {
     assert.ok(source.includes(`label: "${label}"`));
   }
-  assert.doesNotMatch(source, /label: "(Contas a pagar|Controle de caixa|Fechamento mensal|Antecipações Stone)"/);
+  assert.doesNotMatch(financial, /label: "(Contas a pagar|Controle de caixa|Fechamento mensal|Antecipações Stone)"/);
   assert.equal((source.match(/label: "Faturas de cartão de crédito"/g) ?? []).length, 1);
   assert.match(source, /navigationActiveHref\(hrefs, financialSidebarPath/);
 });

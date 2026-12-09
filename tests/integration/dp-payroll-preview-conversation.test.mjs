@@ -177,14 +177,14 @@ test('liberação regional U1+U2 fixa pessoa U1; atendimento só pelo nomeado U1
 test('conversa pessoal pausa 48h enquanto RH deve responder; recusa e webhook preservam finalidade', async (t) => {
   const workspaceId = `preview-${randomUUID().slice(0, 8)}`, uid = `${workspaceId}-uid`;
   const hrUid = `${workspaceId}-hr`, employeeId = `${workspaceId}-employee`, unitId = `${workspaceId}-unit`;
-  const competence = '2026-11', previewId = payrollPreviewId(workspaceId, competence, uid);
+  const competence = '2026-11', previewId = payrollPreviewId(workspaceId, competence, uid), cycleId = '1'.repeat(64);
   const owner = { workspace_id: workspaceId, decoded: { uid }, viewAs: null, permissions: {} };
   const outsider = { ...owner, decoded: { uid: `${uid}-other` } };
   const staff = { workspace_id: workspaceId, decoded: { uid: hrUid }, viewAs: null,
     permissions: { dp: { view: true, payslips: { respond: true } } } };
   const refs = [dbAdmin.collection('users').doc(uid), dbAdmin.collection('users').doc(hrUid),
     hrDbAdmin.collection('employees').doc(employeeId), hrDbAdmin.collection('dp_payrollPersonPreviews').doc(previewId)];
-  const freeze = { workspaceId, uid, employeeId, competence, unitIds: [unitId],
+  const freeze = { workspaceId, uid, employeeId, competence, cycleId, unitIds: [unitId],
     mirrorSnapshot: { employee: { name: 'Pessoa demonstrativa' } } };
   const previewHash = payrollSemanticHash(Object.fromEntries(frozenFields.map((key) => [key, freeze[key]])));
   t.after(async () => { await Promise.all(refs.reverse().map((ref) => ref.delete().catch(() => undefined))); });
@@ -261,17 +261,32 @@ test('conversa pessoal pausa 48h enquanto RH deve responder; recusa e webhook pr
     participantKeys: [`main.users:${newHrUid}`] });
   const newStaff = { ...staff, decoded: { uid: newHrUid } };
   assert.equal((await readStaffPayrollConversations(newStaff, { limit: 10 })).items.some((item) => item.id === reopened.conversationId), true);
-  const staleRef = hrDbAdmin.collection('dp_payrollConversations').doc('0'.repeat(64));
-  refs.push(staleRef);
-  await staleRef.set({ workspaceId, status: 'open', unitIds: [unitId], previewId, previewHash,
-    uid, competence, waitingFor: 'hr', revision: 1, openedAt: '2026-12-12T00:00:00Z' });
-  const empty = await readStaffPayrollConversations(newStaff, { limit: 1 });
-  assert.equal(empty.items.length, 0, 'página examinada filtra conversa antiga sem perder cursor');
-  assert.equal(empty.nextConversationCursor, staleRef.id);
+  const foreignUid = `${workspaceId}-foreign`, foreignPreview = hrDbAdmin.collection('dp_payrollPersonPreviews').doc(payrollPreviewId(workspaceId, competence, foreignUid));
+  const foreignConversation = hrDbAdmin.collection('dp_payrollConversations').doc('0'.repeat(64));
+  const staleRef = hrDbAdmin.collection('dp_payrollConversations').doc(`${'0'.repeat(63)}1`);
+  refs.push(staleRef, foreignConversation, foreignPreview);
+  await Promise.all([
+    foreignPreview.set({ workspaceId, uid: foreignUid, cycleId: '2'.repeat(64), unitIds: [unitId],
+      previewHash: '3'.repeat(64), activeConversationId: foreignConversation.id,
+      mirrorSnapshot: { employee: { name: 'Outra regional demonstrativa' } }, subjectKeys: [`main.users:${foreignUid}`] }),
+    foreignConversation.set({ workspaceId, status: 'open', unitIds: [unitId], previewId: foreignPreview.id,
+      previewHash: '3'.repeat(64), uid: foreignUid, competence, waitingFor: 'hr', revision: 1, openedAt: '2026-12-12T00:00:00Z' }),
+    staleRef.set({ workspaceId, status: 'open', unitIds: [unitId], previewId, previewHash,
+      uid, competence, waitingFor: 'hr', revision: 1, openedAt: '2026-12-12T00:00:00Z' }),
+  ]);
+  const empty = await readStaffPayrollConversations(newStaff, { limit: 1, cycleId });
+  assert.equal(empty.items.length, 0, 'outra regional no mesmo mês não aparece, mesmo numa página inteira');
+  assert.equal(empty.nextConversationCursor, foreignConversation.id);
+  const stale = await readStaffPayrollConversations(newStaff, { limit: 1,
+    cycleId, unitCursor: unitId, conversationCursor: empty.nextConversationCursor });
+  assert.equal(stale.items.length, 0, 'conversa antiga sem vínculo ativo permanece filtrada');
+  assert.equal(stale.nextConversationCursor, staleRef.id);
   const next = await readStaffPayrollConversations(newStaff, { limit: 1,
-    unitCursor: unitId, conversationCursor: empty.nextConversationCursor });
+    cycleId, unitCursor: unitId, conversationCursor: stale.nextConversationCursor });
   assert.equal(next.items[0].id, reopened.conversationId);
   assert.equal(next.items[0].displayName, 'Pessoa demonstrativa');
+  await assert.rejects(readStaffPayrollConversations(newStaff, { cycleId: '2'.repeat(64), conversationId: reopened.conversationId }),
+    { code: 'DP_PAYSLIP_CONVERSATION_NOT_OPEN' });
   await assert.rejects(readStaffPayrollConversations(staff, { conversationId: reopened.conversationId }),
     { code: 'DP_PAYSLIP_RESPOND_NOT_ASSIGNED' });
   await assert.rejects(readStaffPayrollConversations({ ...staff, isDefaultAdmin: true }, { conversationId: reopened.conversationId }),

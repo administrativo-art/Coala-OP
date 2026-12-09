@@ -226,6 +226,8 @@ export async function readStaffPayrollConversations(actor: ServerUserContext, ra
     if (!conversation.exists || conversation.get('workspaceId') !== actor.workspace_id)
       throw fail('DP_PAYSLIP_CONVERSATION_NOT_OPEN', 'Conversa indisponível.');
     const { preview } = await staffPreview(actor, String(conversation.get('previewId')), deps);
+    if (input.cycleId && preview.get('cycleId') !== input.cycleId)
+      throw fail('DP_PAYSLIP_CONVERSATION_NOT_OPEN', 'Conversa indisponível.');
     return { conversation: { id: conversation.id, competence: conversation.get('competence'),
       status: conversation.get('status'), waitingFor: conversation.get('waitingFor'), deadlineAt: conversation.get('deadlineAt'),
       revision: conversation.get('revision'), uid: conversation.get('uid'),
@@ -261,6 +263,7 @@ export async function readStaffPayrollConversations(actor: ServerUserContext, ra
     let preview: FirebaseFirestore.DocumentSnapshot;
     try { ({ preview } = await staffPreview(actor, String(doc.get('previewId')), deps)); }
     catch (cause) { if ((cause as { code?: string }).code === 'DP_PAYSLIP_RESPOND_NOT_ASSIGNED') continue; throw cause; }
+    if (input.cycleId && preview.get('cycleId') !== input.cycleId) continue;
     if (preview.get('activeConversationId') !== doc.id || preview.get('previewHash') !== doc.get('previewHash')) continue;
     items.push({ id: doc.id, competence: doc.get('competence'), uid: doc.get('uid'),
       displayName: (preview.get('mirrorSnapshot') as { employee?: { name?: string } } | undefined)?.employee?.name ?? null,
