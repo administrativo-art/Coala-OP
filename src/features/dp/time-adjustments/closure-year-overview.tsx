@@ -19,7 +19,7 @@ export const competenceLabel = (competence: string) => `${MONTH_NAMES[Number(com
 export function pendingOfPerson(person: ClosurePerson) {
   return person.adjustments.filter((item) => item.status === "in_review").length
     + person.absences.filter((item) => ["submitted", "in_review", "adjustments_requested"].includes(item.status)).length
-    + person.shiftSwaps.filter((item) => item.status === "pending").length;
+    + person.shiftSwaps.filter((item) => item.status === "pending" || item.status === "awaiting_dp").length;
 }
 
 type PersonRef = { id: string; unitId?: string | null; employerUnitId?: string | null };

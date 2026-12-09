@@ -26,6 +26,8 @@ import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { repPDbAdmin } from '@/lib/firebase-rep-p-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { canAccessUserByUnit, resolveUnitAccess } from '@/lib/unit-access';
+import { operationalUnitsOnDate } from '@/lib/operational-unit-periods';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 import type { DPAbsenceType, DPOvertimePolicy } from '@/types';
 
 import {
@@ -74,6 +76,18 @@ async function subject(deps: Dependencies, context: ServerUserContext, employeeU
     throw fail('PTRP_BANK_SUBJECT_FORBIDDEN', 'Você não pode acessar o banco desta pessoa.', 'NOT_FOUND');
   }
   return employeeUid;
+}
+/** Preflight no banco principal para uma decisão de banco; o movimento permanece no RH. */
+async function assertBankTimeCoverage(deps: Dependencies, context: ServerUserContext, uid: string, from: string, to = from) {
+  const employee = (await deps.mainDb.collection('users').doc(uid).get()).data();
+  if (!employee) throw fail('PTRP_BANK_SUBJECT_INVALID', 'Pessoa não encontrada.', 'NOT_FOUND');
+  const dates = new Set([from, to]);
+  const periods = employee.operationalUnitPeriods;
+  if (Array.isArray(periods)) for (const period of periods) {
+    if (typeof period?.validFrom === 'string' && period.validFrom >= from && period.validFrom <= to) dates.add(period.validFrom);
+  }
+  const units = [...new Set([...dates].flatMap((date) => operationalUnitsOnDate(employee, date)))];
+  await assertTimeCoverage(context, units);
 }
 const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
 const toMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
@@ -426,8 +440,13 @@ async function expiredCreditReview(deps: Dependencies, tx: Transaction, workspac
 
 /** Com o fechamento por organização, `organizationKey` escolhe a equipe; sem ele não há prontidão geral. */
 export async function readPayrollReadiness(context: ServerUserContext, competence: string, injected: Partial<Dependencies> = {},
-  organizationKey?: string): Promise<PayrollReadiness> {
-  assertClosureAccess(context, 'read');
+  organizationKey?: string, mode: 'closure' | 'payroll-cycle' = 'closure'): Promise<PayrollReadiness> {
+  if (mode === 'payroll-cycle') {
+    if (!organizationKey || context.viewAs || context.permissions.dp?.view !== true || context.permissions.dp?.payroll?.view !== true
+      || context.permissions.dp?.payroll?.sendToAccountant !== true) {
+      throw new AppError({ code: 'DP_PAYROLL_READINESS_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para preparar a folha.' });
+    }
+  } else assertClosureAccess(context, 'read');
   const deps = { ...defaults, ...injected };
   const ref = competenceRef(deps, context.workspace_id, competence);
   return deps.hrDb.runTransaction(async (tx) => {
@@ -438,8 +457,8 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
     const version = Number(team?.version ?? 0);
     if (team?.status !== 'closed') return { competence, version: null, ready: false, total: 0, readyCount: 0, people: [] };
     const teamVersion = ref.collection('versions').doc(String(version));
-    const roster = await tx.get(frozenPeople(teamVersion).select('breakReviewDates').limit(451));
-    if (roster.size > 450 || roster.size !== team.peopleCount) throw fail('PTRP_BANK_ROSTER_INCOMPLETE', 'A lista congelada está incompleta. Confira o fechamento.', 'CONFLICT');
+    const roster = await tx.get(frozenPeople(teamVersion).select('breakReviewDates').limit(501));
+    if (roster.size > 500 || roster.size !== team.peopleCount) throw fail('PTRP_BANK_ROSTER_INCOMPLETE', 'A lista congelada está incompleta. Confira o fechamento.', 'CONFLICT');
     const first = new Date(competence + '-01T00:00:00Z');
     const initialWeekDays = (8 - (first.getUTCDay() || 7)) % 7;
     first.setUTCDate(0);
@@ -721,6 +740,7 @@ export async function settleBankCycle(context: ServerUserContext, input: Extract
   if (statement.reviewDays.some((item) => item.issues.includes('MISSING_DAY'))) throw fail('PTRP_BANK_PENDING_DAYS', 'Há dia escalado sem batida e sem ausência no ciclo. Lance a ausência (reabrindo o mês) antes de encerrar.', 'CONFLICT');
   if (!statement.ended || !statement.residual) throw fail('PTRP_BANK_CYCLE_OPEN', 'O ciclo ainda não terminou, falta apurar algum mês ou não há saldo a encerrar.', 'CONFLICT');
   if (statement.residual.minutes !== input.expectedMinutes) throw fail('PTRP_BANK_RESIDUAL_CHANGED', 'O saldo mudou desde a sua leitura. Atualize e confira.', 'CONFLICT');
+  await assertBankTimeCoverage(deps, context, input.employeeUid, statement.cycle.start, statement.cycle.end);
   const payrollMovementId = statement.residual.destination === 'payroll'
     ? movementKey(context.workspace_id, input.employeeUid, `settlement:${statement.cycle.start}:${statement.cycle.end}`) : undefined;
   const record: BankSettlement = { uid: input.employeeUid, cycle: { start: statement.cycle.start, end: statement.cycle.end }, minutes: statement.residual.minutes,
@@ -760,6 +780,7 @@ export async function createBankMovement(context: ServerUserContext, input: Manu
     throw new AppError({ code: 'PTRP_BANK_APPROVAL_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para decidir a hora extra desta pessoa.' });
   }
   await subject(deps, context, input.employeeUid, 'close');
+  await assertBankTimeCoverage(deps, context, input.employeeUid, input.date);
   const competence = input.date.slice(0, 7);
   const requestHash = sha256(JSON.stringify(input.action === 'approve_overtime'
     ? [input.action, input.employeeUid, input.date, input.categoryId, input.destination, input.minutes, input.reason]
@@ -936,6 +957,7 @@ export async function decideBreak(context: ServerUserContext, input: Extract<Tim
   if (!canDecideForPerson(context, input.employeeUid)) throw fail('PTRP_BREAK_DECISION_FORBIDDEN', 'Sem permissão para decidir o intervalo desta pessoa.', 'NOT_FOUND');
   const deps = { ...defaults, ...injected };
   await subject(deps, context, input.employeeUid, 'close');
+  await assertBankTimeCoverage(deps, context, input.employeeUid, input.date);
   const competence = input.date.slice(0, 7);
   const kind = BREAK_KINDS[input.restKind];
   if (input.minutes > kind.maximum) throw fail('PTRP_BREAK_DECISION_MINUTES', 'O tempo informado passa do máximo deste intervalo.');
@@ -982,6 +1004,7 @@ export async function reverseBankMovement(context: ServerUserContext, input: Ext
   const deps = { ...defaults, ...injected };
   assertClosureAccess(context, 'close');
   await subject(deps, context, input.employeeUid, 'close');
+  await assertBankTimeCoverage(deps, context, input.employeeUid, input.date);
   const ref = movementCollection(deps, context.workspace_id, input.date.slice(0, 7)).doc(input.movementId);
   const guardTarget = movementGuardRef(deps, context.workspace_id, input.employeeUid);
   const at = deps.now().toISOString();

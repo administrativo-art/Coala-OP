@@ -4,6 +4,8 @@
 
 A publicação manual de escala usa a mesma trava `repP_competenceFences` do fechamento da competência: publicação recusa `closing` ou `closed`, e o fechamento recusa `publishing`. A trava serializa a ativação da revisão oficial com o fechamento, preservando a escala usada por espelho e AEJ de competência fechada. Reabertura formal libera uma publicação posterior. A trava `publishing` não bloqueia batidas; falha sem liberação exige conferência operacional antes de reabrir a trava.
 
+**Troca de turno (alteração local de 08/12/2026):** a pessoa convidada aceita ou recusa a proposta em Solicitações do colaborador ou no Coala Go. Aceitar grava `awaiting_dp` e conserva os dois turnos intactos. Em Solicitações do DP, uma fila paginada (`GET /api/dp/shift-swaps`) mostra as trocas acessíveis ao responsável atual pela cobertura Ponto. A decisão no painel lateral usa `approve_dp` ou `reject_dp` com versão e operação UUID; recusa exige motivo de 5 a 500 caracteres. Só a aprovação do DP aplica a troca. Uma página sem itens visíveis pode ainda devolver cursor para a próxima página, pois o filtro de abrangência ocorre após a consulta limitada. A UI mantém esse cursor e oferece continuar. A etapa `awaiting_dp` conta como pendência no fechamento. A cobertura define responsável, sem conceder `dp.requests.review` ou acesso à unidade; falta de cobertura bloqueia a decisão no servidor. Sem polling novo. Web e Android mostram o aceite e a aprovação como estados distintos. Esta alteração ainda não foi publicada.
+
 ## Superfícies e fronteira
 
 - `POST /api/dp/time-recording/markings`: batida do próprio usuário autenticado. O corpo aceita somente `attemptId`, `workDate`, `executionUnitId`, canal `mobile|browser` e, nos clientes atuais, `declaredPurpose` (`journey_start|break_start|break_end|journey_end`). A finalidade é metadado organizacional separado da marca fiscal. Para compatibilidade, o backend aceita cliente legado sem o campo e deixa a classificação pendente; nunca inventa uma declaração do trabalhador.
@@ -640,3 +642,7 @@ Na conferência de intervalo, um pagamento já calculado ou uma pausa cumprida n
 No feriado escalado com batidas completas, a faixa específica de feriado da política vigente trata as horas trabalhadas, inclusive quando a duração coincide com a jornada. Destino, percentual e aprovação vêm dessa faixa. A leitura de apurações anteriores resolve o feriado pela versão de política referenciada no próprio dia. Uma faixa ausente, batidas inconsistentes ou ausências conflitantes seguem para conferência. As pendências diárias exibem suas datas.
 
 No espelho e na lista do contador, as rubricas exibem as horas apuradas e as equivalentes. Para hora extra e intervalo, a primeira quantidade serve para folhas que calculam o adicional; a segunda já inclui esse percentual.
+
+### Conferência antes de fechar (08/12/2026, local)
+
+Na etapa 3 da pessoa, **Conferir a organização** abre a tabela de todas as pessoas do fechamento (extra na folha, descontos, crédito e débito do banco, pendências, falta de e-mail). **Fechar o mês** só aparece ali; a conferência de alertas continua em seguida. Os valores são prévia pela política vigente e o servidor segue sendo quem recusa o fechamento. Regras de trava e totais compartilhadas com a trilha em `closure-check-model.ts`.

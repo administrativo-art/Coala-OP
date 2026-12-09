@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { listOwnRepPMarkings, recordOwnRepPMarking } from '@/features/dp/rep-p/service.server';
@@ -61,7 +62,7 @@ const historyEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, Se
   guarantees: ['authenticated-user', 'active-user', 'owner-checked', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
-    const parsed = repPOwnHistorySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()));
+    const parsed = repPOwnHistorySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'REP_P_HISTORY_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Período de consulta inválido.' });
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id, employeeId: actor.decoded.uid } };
   },

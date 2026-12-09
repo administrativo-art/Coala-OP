@@ -15,6 +15,13 @@ export function fetchShiftSwaps(user: FirebaseUser) {
   return authenticatedApiRequest<{ requests: ShiftSwapRequest[] }>(base,
     { getIdToken: token(user), fallbackError: 'Falha ao carregar trocas de turno.' });
 }
+export function fetchDpShiftSwaps(user: FirebaseUser, options: { cursor?: string; limit?: number } = {}) {
+  const params = new URLSearchParams();
+  if (options.cursor) params.set('cursor', options.cursor);
+  if (options.limit) params.set('limit', String(options.limit));
+  return authenticatedApiRequest<{ requests: ShiftSwapRequest[]; nextCursor: string | null }>(`/api/dp/shift-swaps${params.size ? `?${params}` : ''}`,
+    { getIdToken: token(user), fallbackError: 'Falha ao carregar trocas aguardando o DP.' });
+}
 export function createShiftSwapRequest(user: FirebaseUser, input: CreateShiftSwapInput) {
   return authenticatedApiRequest<{ request: ShiftSwapRequest }>(base,
     { method: 'POST', getIdToken: token(user), json: input, fallbackError: 'Falha ao solicitar a troca.' });

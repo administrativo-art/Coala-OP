@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { requireProviderManager } from '@/features/service-portal/closure-route-security.server';
@@ -31,7 +32,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUse
     const actor = await requireProviderManager(request);
     if (request.method === 'POST' && request.nextUrl.search) throw new AppError({ code: 'PTRP_RECONCILIATION_QUERY', kind: 'VALIDATION', safeMessage: 'Consulta inválida.' });
     const parsed = request.method === 'GET'
-      ? payslipReconciliationQuerySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()))
+      ? payslipReconciliationQuerySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams))
       : actionSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new AppError({ code: 'PTRP_RECONCILIATION_INPUT', kind: 'VALIDATION', safeMessage: parsed.error.issues[0]?.message ?? 'Confira os dados informados.' });
     return { actor, input: request.method === 'GET' ? { query: parsed.data as Input['query'] } : { action: parsed.data as Input['action'] }, resource: { workspaceId: actor.workspace_id } };

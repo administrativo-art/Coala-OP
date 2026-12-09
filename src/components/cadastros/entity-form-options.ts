@@ -1,10 +1,11 @@
-export type EntityEmailPurpose = 'onboarding' | 'termination' | 'aso' | 'vacation';
+export type EntityEmailPurpose = 'onboarding' | 'termination' | 'aso' | 'vacation' | 'payroll';
 
 export const ENTITY_EMAIL_PURPOSES: ReadonlyArray<readonly [EntityEmailPurpose, string]> = [
   ['onboarding', 'Integração'],
   ['termination', 'Desligamento'],
   ['aso', 'ASO'],
   ['vacation', 'Férias'],
+  ['payroll', 'Folha de pagamento'],
 ];
 
 export const ENTITY_SIGNATORY_SCOPES = [

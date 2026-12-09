@@ -127,6 +127,10 @@ env:
     value: "gpt-5.6-terra"
   - variable: FINANCIAL_INBOUND_ADDRESS
     value: "cobrancas@entrada.coalashakes.com"
+  - variable: PAYROLL_INBOUND_ADDRESS
+    value: "folha@entrada.coalashakes.com"
+    availability:
+      - RUNTIME
   - variable: ASO_INBOUND_DOMAIN
     value: "entrada.coalashakes.com"
   - variable: PAYMENT_DATA_ENCRYPTION_KEY

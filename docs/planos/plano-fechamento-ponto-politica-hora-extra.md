@@ -383,10 +383,106 @@ Conferir no código antes de programar; a lista vem deste plano e da trilha atua
 |---|---|
 | Etapa 1: “Marcar mês conferido” (7 etapas, 3.1) | não implementada |
 | Etapa 2: “Voltar ao da etapa 1”, interjornada e noturno na divisão das horas (8.6) | não implementados |
-| Etapa 3: conferência antes de fechar a organização, com tabela por pessoa e totais (3.4) | não implementada como desenhada; hoje há a trilha da competência |
+| Etapa 3: conferência antes de fechar a organização, com tabela por pessoa e totais (3.4) | implementada em 08/12/2026 (local, sem publicar); ver 10.3.1 |
 | Trilha da pessoa: “Resumo do colaborador” e “Fechamento da folha” | só os passos na trilha; sem tela própria de resumo |
 | Fase 5 (tela I2): etapas por pessoa depois do fechamento — contador, retorno, assinatura, fechamento geral | só o agrupamento por etapa (8.7) |
 | Modal do dia: liberação do dia dentro do modal (8.4) | pendente; conferir |
+
+#### 10.3.1 Decisões e estado de 08/12/2026
+
+- Descartados pelo programador: “Marcar mês conferido” (etapa 1), “Voltar ao da etapa 1” e o noturno como linha na divisão das horas (etapa 2). Não propor de novo.
+- Conferência da organização: o botão de fechar saiu da tela da pessoa e fica só na conferência (`closure-organization-check.tsx`). Três leituras por pessoa (extrato, hora extra, devoluções), só ao abrir a tela, quatro pessoas por vez, sem atualização periódica.
+- Só no clique de fechar o servidor confere: escala das faltas automáticas, pedidos de classificação de batida, publicação de escala em andamento e alertas (liberados no passo seguinte).
+- A revisão de ponto por Doc Brown foi concluída em 09/12/2026 para a implementação local; a publicação segue o fluxo abaixo.
+
+#### 10.3.2 Contador: fluxo decidido pelo programador em 08/12/2026 (implementação local)
+
+Estado local em 09/12/2026: etapas 0–8 implementadas e ensaiadas, incluindo UI web, recibos, preparação financeira, consulta pessoal, conversas e Coala Go. A aprovação integral do extrato exige humano; valores sem regra ou fonte automática exigem conferência com o contador e evidência. Não há motor tributário automático. O estado verificado, os limites e os requisitos de publicação estão na seção de retomada abaixo e no [fluxo técnico](../engineering/flows/dp-payroll.md).
+
+1. E-mail ao contador com o fechamento geral da equipe; ele responde no mesmo e-mail com o extrato.
+2. O agente separa o extrato por colaborador e compara. Tudo certo: responde no mesmo e-mail liberando os recibos. Divergência: avisa o RH, com resposta sugerida; o ciclo repete até liberar.
+3. Recibos voltam, são separados por pessoa e conferidos com o extrato aprovado; o que diverge segue o mesmo ciclo. Extrato é aprovado por inteiro; cada recibo certo segue sozinho para assinatura.
+4. Erro no ponto: reabrir, corrigir, fechar e reenviar na mesma conversa.
+
+Definido na retomada: aprovação final humana, prazo de aviso configurável por regional sem prazo inicial e envio regional com prova fiscal por CNPJ. Exemplos reais de extrato, cobertura de cálculo e aviso de privacidade para leitura por IA permanecem itens de homologação; os ensaios locais usam dados sintéticos e provedores simulados.
+
+**Decisões complementares de 08/12/2026 (registro do protótipo; estado atual na seção de retomada):**
+
+- Trilha do fechamento geral: Enviar ao contador → Extrato → Recibos → Financeiro → Assinaturas. Recibos reconfirma se o que foi aprovado no extrato veio no recibo; o envio ao financeiro acontece antes das assinaturas (telas de Recibos e Financeiro ainda por desenhar).
+- Extrato por colaborador em linha expansível, com Entra/Sai por rubrica, resumo de bases e o que vai para o financeiro.
+- Valor acima da meta apurada: o DP escolhe a rubrica e registra o motivo.
+- Rubricas: trabalhar com os códigos da contabilidade. Um agente (automático via API ou acionado por CLI) cataloga as rubricas que aparecem nos extratos e recibos e, quando o contador lançar valor não previsto no sistema, sugere a rubrica.
+- Rubrica nova é confirmada por DP com permissão específica e registro da confirmação do contador. Pedir ao contador o cadastro com a natureza do eSocial e homologar leitura de horas/minutos, base do intervalo com gratificação e origem da contribuição assistencial; falta de regra ou fonte segue o aceite humano documentado definido na retomada.
+
+**Etapas macro e micro do fechamento mensal (programador, 08/12/2026) — para trabalhar mais adiante, sem código:**
+
+| Macro | O que é | Etapas micro (proposta, a confirmar) |
+|---|---|---|
+| 1. Fechamento do ponto | Fechamento dos registros de ponto do mês | Etapas atuais do Fechamento do ponto |
+| 2. Fechamento da folha | Conferência da folha com o contador; ao final, ordem de pagamento ao financeiro | Enviar ao contador → Extrato → Recibos → Financeiro |
+| 3. Pagamento | Só acompanhamento pelo RH: o financeiro processa | Ordem enviada → Agendado → Pago |
+| 4. Documentos e assinatura | Entrega individual e assinatura | Reunir → Disponibilizar → Assinatura → Questionamentos |
+
+Regras (programador, 08/12/2026): a assinatura **não segura o pagamento**; a macro 3 **não bloqueia** a macro 4. Um questionamento do colaborador pode exigir ajuste no contracheque. Efeito proposto na prévia, a confirmar: reabrir a macro 2 só para a pessoa; cancelar e refazer o PDF, preservando o anterior no histórico; diferença de valor já pago vira complemento ou desconto a combinar; ponto só reabre se o erro vier de marcação.
+
+Macro 4, como pedido:
+
+- Um documento por colaborador, reunindo o **registro de ponto detalhado individual** e o **recibo de pagamento** (contracheque) enviado pelo contador.
+- Fica disponível na pasta do colaborador, um caminho visível a ele dentro da pasta da empresa, para assinar e baixar. Registrar a distribuição de cada um.
+- Acompanhar a assinatura.
+- Permitir que o colaborador questione algo, com etapa própria de tratamento.
+
+**Documento do colaborador (decidido em 08/12/2026):**
+
+- **PDF único**, assinado inteiro, com uma só assinatura: folha de ponto individual + recibo de salário da mesma pessoa e competência.
+- A folha de ponto individual é a que já é gerada ao fim da macro 1 (`closing-package.ts`, `mirror-pdf.ts`). O PDF geral continua sendo o do contador.
+- O individual **aguarda a macro 2**: só é reunido ao recibo conferido e então segue para assinatura.
+- Muda o comportamento atual: hoje o pacote do ponto pode ser enviado para assinatura na própria macro 1 (`sendClosingPackage`, cartão do pacote). Esse envio precisa passar para a macro 3.
+- Na implementação: separar do arquivo do contador o recibo de cada pessoa, com vínculo comprovado ao titular (não só pelo nome), e tratar recibo substituído depois do envio.
+
+**Fluxo da macro 4 (programador, 08/12/2026), em prévia:**
+
+1. Lista por colaborador, como na macro 2 (foto, situação, expansível).
+2. PDF gerado automaticamente; o RH apenas audita. Não se prevê alteração aqui, mas existe um caminho discreto de correção.
+3. Antes da assinatura, **prévia para o colaborador**, com uma conversa por contracheque: ele registra dúvidas e o RH responde.
+4. “Distribuir e enviar para assinatura”: Autentique, no e-mail do cadastro.
+5. Assinado, o documento volta à pasta do colaborador, para consultar e baixar quando quiser.
+
+**Revisão do mesmo dia, substitui os passos 3 e 4 acima:** o colaborador vê contracheque e ponto numa **tela do sistema, sem arquivo**, com prazo para analisar (48 horas é exemplo). Em “Assinar contracheque”, o PDF é gerado, enviado à Autentique e o link de assinatura abre na hora. Em “Tirar uma dúvida”, escolhe o assunto e conversa com o RH. O RH apenas disponibiliza. O PDF só é gravado (e entra no Acervo) quando há o clique em assinar; é preciso congelar os dados exibidos para o PDF sair idêntico. A definir: o que acontece ao vencer o prazo; verificar se a Autentique permite abrir o link na hora.
+
+**Módulo de contracheque no Coala Go (programador, 08/12/2026), em prévia (`previa-app-contracheque.html`, fora do repositório):**
+
+- **Barra de avisos** no início, condensada, que expande: ajuste de ponto, contracheque disponível, resposta do RH. O aviso do contracheque permanece até o processo terminar. Notificar quando for disponibilizado.
+- Módulo **Contracheques**: escolhe o ano; um bloco por mês, “Disponível” até assinar e depois “Assinado” em verde.
+- No mês: todos os lançamentos (proventos, descontos, ponto), “Assinar contracheque”, “Conversar com o RH” (conversa guardada naquele mês) e, depois de assinado, baixar o PDF assinado a qualquer momento.
+- Assinatura dentro do app. Pesquisa de 08/12: a Autentique tem `createLinkToSignature` (devolve `short_link` por signatário); abrir esse link embutido (WebView) **não está documentado** e precisa de teste. Alternativa: abrir no navegador do aparelho e voltar ao app; o retorno do assinado usa o webhook existente.
+- Na implementação: seguir `docs/design/app.md`; autorização no servidor para o titular ver só os próprios documentos e conversas; rastreabilidade pessoal das conversas; versão do APK.
+
+**Pagamento (programador, 08/12/2026):** cada contracheque gera uma ordem de pagamento vinculada à despesa já provisionada no financeiro. Pago, o comprovante fica disponível ao colaborador no app, para baixar.
+
+Verificado no código em 08/12: o pagamento de salário já existe (`payment-requests/salary-payment.ts`) e exige despesa **efetiva** (`provisionType: actual`, `payrollEarningType: salary`), pendente e com valor igual ao da ordem; o pós-pagamento já gera e guarda o comprovante (`finishPaidPaymentRequest`). Falta: converter a provisão em despesa efetiva com o líquido do recibo (ao fim da macro 2), vincular pelo ID do titular e expor o comprovante ao próprio titular. Gerar a ordem não autoriza o pagamento: a autorização continua no financeiro/banco.
+
+**Conversa e recusa de assinatura (programador, 08/12/2026):** aberta a conversa, **o colaborador** precisa finalizá-la, informando o resultado (resolvida ou não resolvida) e explicando. Depois escolhe assinar ou não assinar. Não assinar é definitivo para aquele documento: fica bloqueado. O pagamento e o comprovante **independem** da assinatura. Substitui o encerramento pela resposta do RH.
+
+**Decidido em seguida (08/12/2026):** conversa sem novas mensagens por **48 horas** é encerrada automaticamente, com o resultado “por inatividade”; não bloqueia nada, e o colaborador pode abrir outra. Os únicos estados finais são assinado ou não assinado por escolha. A recusa é definitiva e **não há fluxo de correção depois dela**: qualquer mudança posterior é intervenção técnica no back-end.
+
+**Confirmado pelo programador na retomada de 08/12/2026:** as 48 horas ficam **pausadas enquanto o colaborador aguarda resposta do RH**. O prazo de inatividade passa a contar após a resposta do RH. A conversa e o resultado/motivo de encerramento devem ser preservados sem edição; consulta ao advogado sobre a recusa continua pendente.
+
+**Linguagem do contracheque no app (programador, 08/12/2026):** cada rubrica com a referência como no contracheque (30 dias, 14h01, %), ícone “i” com explicação simples; no app, “O que entra” e “O que sai” no lugar de proventos e descontos; guia para bruto, líquido e bases. As explicações precisam ser cadastradas por rubrica e revisadas pelo DP/contador; rubrica sem explicação mostra só o nome e o caminho para a conversa.
+
+**Atendimento das conversas (08/12/2026):** só o **DP**, e apenas uma ou algumas pessoas específicas, pessoas escolhidas **por nome**, numa configuração de responsáveis por regional, validada no servidor; gestor de unidade não vê. Proposta (não confirmada, melhor encaixe encontrado): nova atividade “Contracheques” em Configurações → Pessoal → **Coberturas** (`responsibility-coverage`, hoje Escalas, Férias e Ausências), que já define responsáveis por unidade ou grupo de unidades, por pessoas, e aponta lacunas. Definir a permissão elegível própria e restringir a escolha a pessoas (não cargo/função). O escopo atual é unidade ou grupo, não a organização/regional. As permissões de perfil sozinhas não bastam para escolher indivíduos. Sem responsável definido, não disponibilizar contracheques da regional. O colaborador **vê o nome** de quem respondeu. Propostas ainda não confirmadas: sem módulo novo (macro 4 e um item em Solicitações do DP, também restrito à permissão); quem responde assume a conversa; lembrete em 24 horas. A definir: nomes das pessoas.
+
+**Local da configuração (programador, 08/12/2026):** as Coberturas, com a atividade “Contracheques”, ficam junto de **Perfis de acesso**, numa configuração logo abaixo dos perfis. Entendimento a confirmar: move a tela de Coberturas inteira, mantendo a permissão atual de gerenciá-la (`dp.responsibilities.manage`). Verificado: nas ausências, o responsável é configurado **por tipo** (`approvalAssignments` por etapa; só a etapa do gestor cai no gestor direto) e a tela de Coberturas não alimenta essa aprovação em `approval.server.ts`.
+
+Observação de implementação: pelo `AGENTS.md`, o PDF precisa ser localizável no Acervo desde a geração, em local restrito; na pasta visível ao colaborador aparece o assinado. A confirmar: se o envio espera o “de acordo” do colaborador ou um prazo; onde ele vê a prévia e conversa (Coala Go, portal ou ambos). Também são propostas da prévia, não decisões: liberar a prévia com um clique do RH (alternativa: automática ao gerar o PDF); bloquear o envio com dúvida aberta; uma resposta do RH encerrar a dúvida.
+
+A detalhar: efeito de um questionamento sobre assinatura, folha e financeiro, e quem responde; prazo e lembretes. Na implementação valem o registro em `SYSTEM_DOCUMENT_TEMPLATES`, o destino no Acervo e a rastreabilidade por titular previstos no `AGENTS.md`, além da revisão de ponto.
+
+**Decisões de 08/12/2026 sobre o ciclo (programador), ainda só em prévia, sem código:**
+
+- Envio, extrato, ajustes e recibos seguem por **regional** (a mesma organização do fechamento), sem separar por CNPJ. Substitui, para o fluxo do contador, a separação por CNPJ prevista no PDF do contador. Pendência a tratar na implementação: regional com mais de um CNPJ recebe mais de um extrato na mesma conversa.
+- Nenhum extrato é aprovado nem libera recibos sem o **ok do operador**; novo pedido de ajuste também só sai com ação dele. Cada versão do extrato é conferida inteira e comparada com a anterior (resolvido, continua, novo).
+- A rubrica vem sempre do contador; o operador apenas informa o que é o valor acima da meta, com sugestão do agente. Substitui “o DP escolhe a rubrica”.
 
 ### 10.4 Outras pendências
 
@@ -395,3 +491,42 @@ Conferir no código antes de programar; a lista vem deste plano e da trilha atua
 - Jurídico, sem resposta: base do banco de horas (CLT art. 59, §§ 2º e 5º; Súmula 85, V), escolha unilateral entre folha e banco, valor no banco de domingo e feriado.
 - Riscos da revisão de ponto da hora extra: correção de política não alcança o primeiro dia de vigência; aprovação depois de fechar usa a política atual e aprova a linha inteira acima do limite; estorno não impede a própria pessoa.
 - Menores: posição do botão voltar; editores de Jornadas, Turnos e Ausências em modal por etapas; confirmar código da intrajornada (`HEI`) na folha; paridade de tolerância no Coala Go.
+
+## Ordem de implementação do fechamento da folha (passagem para outra CLI, 08/12/2026)
+
+Base: decisões de 08/12/2026 neste plano e em `plano-responsaveis-dp-coberturas.md`. Itens marcados como proposta ou “a definir” não são decisão. Prévias locais, fora do repositório e **com dados pessoais reais (não versionar)**, em `/Users/imated/Downloads/exemplos-fechamento/`: `previa-contador.html`, `previa-app-contracheque.html`, `emails-por-etapa.html`.
+
+| Etapa | Entrega |
+|---|---|
+| 0. Preparação | Separar as mudanças não commitadas deste worktree (tela de conferência antes de fechar) das novas; levantar o que existe; fechar pendências |
+| 1. Coberturas do DP | Atividades Ponto e Contracheques; autorizações do ponto resolvidas pela cobertura; tela junto de Perfis de acesso |
+| 2. Envio ao contador | Etapas macro e micro na tela; envio por regional; PDF geral; e-mail e recebimento do extrato |
+| 3. Conferência do extrato | Leitura por colaborador; agente confere o extrato inteiro; versões comparadas; ajustes, pontos do operador, explicação do valor acima da meta; ok humano |
+| 4. Recibos e financeiro | Separar recibo por titular; conferir com o aprovado; converter provisão em despesa efetiva; ordem de pagamento vinculada |
+| 5. Pagamento | Acompanhamento somente leitura e comprovante ao titular |
+| 6. Documentos e assinatura | PDF único (ponto + recibo) gerado no clique; Autentique; Acervo; recusa definitiva; mover o envio atual do pacote do ponto para cá |
+| 7. Conversas | Por contracheque, encerradas pelo colaborador ou após 48 h sem mensagem; responsáveis pela cobertura |
+| 8. App Coala Go | Barra de avisos; módulo Contracheques; linguagem simples; assinatura (testar Autentique embutida); comprovante e conversa |
+
+Cada etapa: permissões validadas no servidor, rastreabilidade pessoal, catálogo de documentos quando gerar PDF, testes dirigidos, guias de fluxo e revisão Doc Brown quando tocar ponto. Commit, publicação, migração em banco real e operação financeira exigem autorização própria.
+
+### Retomada autorizada (08/12/2026)
+
+- O programador autorizou implementar **todas as etapas** e, em seguida, **publicar tudo deste trabalho** pelo fluxo do projeto. Migração em banco real e operações financeiras continuam exigindo autorização própria. As prévias com dados reais permanecem fora do repositório; o worktree de rótulos e o destino compartilhado de `node_modules` são preservados.
+- Etapa 0: mudanças anteriores da conferência e planos identificadas e preservadas. Levantados os componentes existentes de Coberturas, PDFs, Autentique, conferência de quantidades e pagamento salarial; eles não equivalem ao novo fluxo integral de folha.
+- As decisões de Coberturas foram fechadas com o programador e registradas no [plano de responsáveis](plano-responsaveis-dp-coberturas.md#decisões-complementares-confirmadas-08122026).
+- Etapa 1: backend, UI web, catálogo mínimo paginado de candidatos e migração dry-run/ensaio no emulador implementados e verificados localmente; cutover e migração real não executados.
+- Etapas 2–3: backend e UI web implementados e ensaiados em Auth/Firestore demo, com E2E HTTP real e E2E UI com APIs de negócio simuladas. Até seis PDFs por e-mail, composição humana explícita, manifesto e versões preservadas; vínculo contábil fiscal e análise por página. A aprovação final é humana. Aceite sem regra/fonte exige evidência e justificativa de conferência com o contador; rubrica nova exige permissão específica e confirmação do contador. Identidade, aritmética e continuação ambíguas continuam bloqueadas. Prazo de aviso sem resposta configurável por regional, sem valor inicial.
+- Etapas 4–5: recibo visual individual, revisão e correção humana, handoff de provisão para despesa efetiva e ordem aguardando autorização, UI web e consulta pessoal do comprovante implementados. Antes de autorizar ou submeter, o financeiro revalida todas as partes do fechamento e a origem aprovada. Fonte alterada exige tratamento financeiro. Comprovante pessoal exige caminho, SHA-256 e geração concordantes entre pedido, despesa e arquivo; o replay confere os fatos pagos sem recriar pagamento. Não houve operação bancária real nem concessão automática de permissões.
+- Etapas 6–7: liberação individual, UI de atendimento RH, PDF único pessoal, assinatura ou recusa definitiva e conversa implementados. O arquivo assinado exige prova autenticada do documento e signatário na Autentique, original igual ao pacote congelado e comparação visual integral, com tolerância somente para tinta no campo reservado. PDF branco, página ou valor alterado e prova divergente ficam em reconciliação. Atestação visual do recibo inclui lançamentos, referências, valores, bases e totais. O prazo de 48 horas pausa enquanto aguarda RH. Envio legado de pacote foi desativado; histórico preservado, sem assinatura ou recusa como condição do fechamento ou pagamento.
+- Etapa 8: Coala Go com avisos combinados, contracheque, conversa, assinatura/recusa e comprovante. Avisos de assinatura abrangem todos os anos e permanecem até estado final; resposta RH é independente. APK oficial local 0.3.54/code59, SHA-256 `fb06c1d24a187e2722aa5aecf50ac999072806bb04dbc58d097430a7a2df1537`, substitui o APK58 que não foi publicado. Contratos Kotlin/API, JVM, lint, build release, certificado pinado e FileProvider instrumentado foram verificados; o runner Gradle conectado dependeu de pacote indisponível offline, e o teste instrumentado foi executado diretamente no AVD.
+- Revisões locais concluídas: Doc Brown para ponto e integridade documental; Velma para qualidade; Trinity para segurança, origem de e-mail, thread e retomada financeira. Integrações dirigidas, E2E web, TSC 4 GB e verificadores de fontes, segurança e documentação passaram. PDFs e telas foram inspecionados com dados sintéticos. Os ensaios não homologam o leiaute real do contador, certificado, Resend, Autentique ou banco. O CI obrigatório e as verificações de publicação continuam integrantes da entrega.
+
+### Requisitos de publicação e verificação
+
+- Configuração versionada: `PAYROLL_INBOUND_ADDRESS=folha@entrada.coalashakes.com`, disponível somente no runtime. Antes da promoção, confirmar por metadados do Resend o recebimento do domínio, aliases com token e evento `email.received` no webhook existente. O MX sozinho não comprova essa configuração. Não exportar segredos nem enviar mensagem real para esse pré-voo.
+- O código acrescenta 10 índices compostos em `coala`, 64 em `coala-rh` e 3 em `coala-financeiro`, sem remoções ou mudanças em `fieldOverrides`. Comparar com os índices existentes, criar somente os ausentes e aguardar `READY` antes de promover as rotas.
+- Infraestrutura compartilhada em commit próprio; produto, testes e documentação nos commits seguintes. PR para `main` com `quality` verde no SHA final; promoção seletiva dos caminhos desta tarefa com conteúdo idêntico ao `main` validado. Mudanças alheias de CLI, documentação e outros worktrees não entram na promoção.
+- Confirmar App Hosting `studio/us-central1` com build do SHA promovido, rollout `SUCCEEDED` e URL respondendo. Depois, implantar somente `dpPayrollResponseReminderJob` e `dpPayrollConversationInactivityJob`, conferir Scheduler nos minutos 35 e 45 em `America/Belem`, usando o segredo existente. Dependências e compilado das Functions ficam isolados; preservar o `node_modules` compartilhado com rótulos.
+- Conferir metadados públicos e hash do APK. Perfis e responsáveis são configurados explicitamente; não há migração ou concessão de acesso automática. Em falha após ativação dos jobs, pausar somente seus agendamentos e corrigir pelo mesmo fluxo de PR, preservando documentos, estados pagos e dados novos.
+- Ao concluir a publicação, arquivar registros privados com integridade, verificar processos e dependências e remover apenas o worktree exclusivo desta tarefa. Preservar branches, checkout principal e worktree de rótulos.

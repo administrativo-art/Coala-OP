@@ -1,4 +1,4 @@
-export const COMPANY_EMAIL_PURPOSES = ["onboarding", "termination", "aso", "vacation"] as const;
+export const COMPANY_EMAIL_PURPOSES = ["onboarding", "termination", "aso", "vacation", "payroll"] as const;
 
 export type CompanyEmailPurpose = typeof COMPANY_EMAIL_PURPOSES[number];
 

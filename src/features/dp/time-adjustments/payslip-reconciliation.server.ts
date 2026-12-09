@@ -15,7 +15,6 @@ import { assertClosureAccess } from './closure.server';
 import { canReview, closureKey } from './service.server';
 import { personClosureView } from './closure-view';
 import { sha256 } from './closure-core';
-import { isOverdue } from './closing-package';
 import {
   comparePayslipQuantities, PAYSLIP_RECONCILIATION_SCOPE, payslipReconciliationQuerySchema,
   payslipReconciliationPreviewSchema, payslipReconciliationSubmitSchema, reconciliationDocumentSchema,
@@ -147,7 +146,7 @@ async function assertPackageReplaceable(deps: PayslipReconciliationDependencies,
   if (status === 'sent' && request?.status === 'rejected') status = 'refused';
   const staleSending = status === 'sending' && !pack.get('providerDocumentId') && !request?.providerDocumentId
     && deps.now().getTime() - Date.parse(pack.get('createdAt')) >= LEASE_MS;
-  const canReplace = status === 'failed' && !pack.get('providerDocumentId') || isOverdue({ status, sentAt: pack.get('sentAt') ?? null }, deps.now()) || staleSending;
+  const canReplace = status === 'failed' && !pack.get('providerDocumentId') && !request?.providerDocumentId || staleSending;
   if (!canReplace) throw failure('Este pacote já está em assinatura ou foi assinado. Preserve a conferência desta tentativa.');
 }
 function requestHash(context: ServerUserContext, input: ReconciliationSubmitInput) { return sha256({ actorUid: context.decoded.uid, workspaceId: context.workspace_id, ...input }); }

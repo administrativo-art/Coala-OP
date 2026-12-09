@@ -86,10 +86,20 @@ const child = spawn(
     "auth,firestore",
     process.argv.includes('--salary-history')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/function-salary-history.spec.ts'
+      : process.argv.includes('--dp-payroll-http')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-http.spec.ts'
+      : process.argv.includes('--dp-payroll-ui')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-ui.spec.ts'
       : process.argv.includes('--asset-maintenance')
       ? 'npm run test:e2e:playwright -- tests/e2e/assets/maintenance.spec.ts'
       : process.argv.includes('--time-closure-record')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/time-closure-record.spec.ts'
+      : process.argv.includes('--dp-shift-swap-approval')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-shift-swap-approval.spec.ts'
+      : process.argv.includes('--dp-coverage-candidates-real')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-responsibility-candidates-real.spec.ts'
+      : process.argv.includes('--dp-coverage-ui')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-shift-swap-approval.spec.ts --grep "Coberturas ficam"'
       : process.argv.includes('--point')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/time-recording.spec.ts'
       : process.argv.includes('--archive-folders')

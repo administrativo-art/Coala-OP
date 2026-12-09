@@ -575,7 +575,10 @@
         { "fieldPath": "closureId", "order": "ASCENDING" },
         { "fieldPath": "operatorId", "order": "ASCENDING" }
       ]
-    }
+    },
+    {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "provisionSeriesKey", "order": "ASCENDING"}, {"fieldPath": "provisionCompetence", "order": "ASCENDING"}]},
+    {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "payrollEarningType", "order": "ASCENDING"}, {"fieldPath": "provisionType", "order": "ASCENDING"}, {"fieldPath": "employeeId", "order": "ASCENDING"}]},
+    {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "payrollEarningType", "order": "ASCENDING"}, {"fieldPath": "provisionType", "order": "ASCENDING"}, {"fieldPath": "employeeUserId", "order": "ASCENDING"}]}
   ],
   "fieldOverrides": [
     {

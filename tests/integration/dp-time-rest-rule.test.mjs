@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 
 import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
@@ -9,7 +9,33 @@ const { dbAdmin } = await import('../../src/lib/firebase-admin.ts');
 const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
 const { defaultAdminPermissions, defaultGuestPermissions } = await import('../../src/types/index.ts');
 const { CLOSURES, closureKey } = await import('../../src/features/dp/time-adjustments/service.server.ts');
-const { generateBankMonth, reverseBankMovement, decideBreak, readBreakDecisions, readPayrollReadiness, readBankStatement } = await import('../../src/features/dp/time-bank/service.server.ts');
+const { createBankMovement, generateBankMonth, reverseBankMovement, decideBreak, readBreakDecisions, readPayrollReadiness, readBankStatement } = await import('../../src/features/dp/time-bank/service.server.ts');
+
+test('mutação manual e estorno de banco recusam falta de cobertura e admin fora da indicação', async () => {
+  const workspaceId = `bank-cover-${randomUUID().slice(0, 8)}`, uid = `${workspaceId}-employee`;
+  const unitId = `${workspaceId}-unit`, dpUid = `${workspaceId}-dp`;
+  const admin = { decoded: { uid: `${workspaceId}-admin` }, userDoc: { id: `${workspaceId}-admin`, unitAccessScope: 'all' },
+    permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
+  await Promise.all([
+    dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Unidade de banco' }),
+    dbAdmin.collection('users').doc(uid).set({ isActive: true, unitIds: [unitId] }),
+  ]);
+  const movement = { action: 'movement', operationId: randomUUID(), employeeUid: uid, date: '2026-12-01',
+    kind: 'compensation', minutes: 30, expectedBalance: 0, reason: 'Ajuste de ensaio.' };
+  const reversal = { action: 'reverse', employeeUid: uid, date: '2026-12-01', movementId: 'synthetic', reason: 'Estorno de ensaio.' };
+  await assert.rejects(createBankMovement(admin, movement), { code: 'DP_TIME_COVERAGE_NOT_CONFIGURED' });
+  await assert.rejects(reverseBankMovement(admin, reversal), { code: 'DP_TIME_COVERAGE_NOT_CONFIGURED' });
+  const profileId = `${dpUid}-profile`;
+  const coverageId = createHash('sha256').update(`${workspaceId}:time:unit:${unitId}`).digest('hex');
+  await Promise.all([
+    dbAdmin.collection('users').doc(dpUid).set({ isActive: true, unitIds: [unitId], profileId }),
+    dbAdmin.collection('profiles').doc(profileId).set({ isDefaultAdmin: true, permissions: structuredClone(defaultAdminPermissions) }),
+    dbAdmin.collection('dp_responsibilityCoverages').doc(coverageId).set({ workspaceId, activity: 'time', scope: { kind: 'unit', id: unitId },
+      levels: [{ kind: 'people', personIds: [dpUid] }], state: 'active', version: 1 }),
+  ]);
+  await assert.rejects(createBankMovement(admin, movement), { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+  await assert.rejects(reverseBankMovement(admin, reversal), { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+});
 
 test('descanso de 11h na virada do mês usa a apuração gravada do mês anterior', async (t) => {
   const previousFlag = process.env.DP_TIME_INTERJORNADA_FROM;
@@ -82,9 +108,18 @@ test('decisão do DP destrava a liberação, pode ser alterada e cai quando o m�
   const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: hrDbAdmin, now: () => new Date('2027-01-05T12:00:00.000Z') };
   const workspaceId = `break-${randomUUID().slice(0, 8)}-ws`;
   const uid = `${workspaceId}-employee`;
+  const unitId = `${workspaceId}-unit`;
   const admin = { decoded: { uid: `${workspaceId}-admin` }, userDoc: { id: `${workspaceId}-admin`, unitIds: [] }, profileId: null,
     permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true, workspace_id: workspaceId };
-  await dbAdmin.collection('users').doc(uid).set({ isActive: true });
+  const coverageId = createHash('sha256').update(`${workspaceId}:time:unit:${unitId}`).digest('hex');
+  await Promise.all([
+    dbAdmin.collection('users').doc(uid).set({ isActive: true, unitIds: [unitId] }),
+    dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Unidade do intervalo' }),
+    dbAdmin.collection('users').doc(admin.decoded.uid).set({ isActive: true, profileId: `${admin.decoded.uid}-profile`, unitIds: [unitId] }),
+    dbAdmin.collection('profiles').doc(`${admin.decoded.uid}-profile`).set({ isDefaultAdmin: true, permissions: structuredClone(defaultAdminPermissions) }),
+    dbAdmin.collection('dp_responsibilityCoverages').doc(coverageId).set({ workspaceId, activity: 'time', scope: { kind: 'unit', id: unitId },
+      levels: [{ kind: 'people', personIds: [admin.decoded.uid] }], state: 'active', version: 1 }),
+  ]);
   const closure = hrDbAdmin.collection(CLOSURES).doc(closureKey(workspaceId, '2026-12'));
   const freeze = async (version) => {
     await closure.set({ workspaceId, competence: '2026-12', status: 'closed', version, peopleCount: 1 });
@@ -118,9 +153,10 @@ test('decisão do DP destrava a liberação, pode ser alterada e cai quando o m�
   // Quem decide sem ter visto a decisão vigente é recusado.
   await assert.rejects(decideBreak(admin, { ...input, operationId: randomUUID(), minutes: 10 }, deps), { code: 'PTRP_BREAK_DECISION_CHANGED' });
   // Sem estorno, nem pelo DP nem pela própria pessoa.
-  for (const actor of [admin, { ...admin, decoded: { uid }, userDoc: { id: uid, unitIds: [] } }]) {
+  for (const [actor, code] of [[admin, 'PTRP_BREAK_DECISION_REVERSAL_FORBIDDEN'],
+    [{ ...admin, decoded: { uid }, userDoc: { id: uid, unitIds: [] } }, 'DP_TIME_COVERAGE_FORBIDDEN']]) {
     await assert.rejects(reverseBankMovement(actor, { action: 'reverse', employeeUid: uid, date: '2026-12-01', movementId: first.id, reason: 'Tentativa de estorno.' }, deps),
-      { code: 'PTRP_BREAK_DECISION_REVERSAL_FORBIDDEN' });
+      { code });
   }
   await decideBreak(admin, { ...input, expectedDecisionId: first.id, operationId: randomUUID(), minutes: 0, reason: 'Pausa feita e não registrada.' }, { ...deps, now: () => new Date('2027-01-05T13:00:00.000Z') });
   assert.equal((await view()).items[0].decision.minutes, 0);

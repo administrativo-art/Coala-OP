@@ -19,7 +19,8 @@ class AuthenticationInterceptor(private val origin: HttpUrl, private val viewAsU
             val credentials = runBlocking { provider.credentials() } ?: throw AppFailure(ErrorCategory.AUTHENTICATION, false, "Entre novamente.")
             if (expectedOwner != null && credentials.uid != expectedOwner) throw AppFailure(ErrorCategory.AUTHENTICATION, false, "O envio pertence a outra conta. Entre com a conta original.")
             val targetUser = viewAsUserId()?.takeIf(String::isNotBlank)
-            if (expectedOwner != null && targetUser != null && request.url.encodedPath.startsWith("/api/dp/time-recording/"))
+            if (expectedOwner != null && targetUser != null && (request.url.encodedPath.startsWith("/api/dp/time-recording/")
+                || request.url.encodedPath.startsWith("/api/collaborator/payroll/")))
                 throw AppFailure(ErrorCategory.CONFLICT, true, "O envio será retomado ao sair da visualização de outra pessoa.")
             if (request.url.encodedPath in setOf("/api/dp/time-recording/offline-permits", "/api/dp/time-recording/offline-cycles") && credentials.attestation == null)
                 credentials.attestationFailure?.let { throw it }

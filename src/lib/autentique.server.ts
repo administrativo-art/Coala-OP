@@ -129,6 +129,27 @@ export async function getAutentiqueDocumentSignatures(documentId: string) {
   } satisfies AutentiqueDocumentSignatures;
 }
 
+/** One exact document lookup for payroll archival, never a polling/list query. */
+export async function getAutentiquePayrollDocumentProof(documentId: string) {
+  const query = `query PayrollDocumentProof($id: UUID!) {
+    document(id: $id) {
+      id
+      signatures_count
+      signed_count
+      files { original signed }
+      signatures { public_id email action { name } signed { created_at } rejected { created_at } }
+    }
+  }`;
+  const data = await autentiqueGraphql<{ document?: {
+    id: string; signatures_count?: number; signed_count?: number;
+    files?: { original?: string | null; signed?: string | null };
+    signatures?: Array<{ public_id: string; email: string | null; action: { name: string } | null;
+      signed: { created_at: string | null } | null; rejected: { created_at: string | null } | null }>;
+  } }>(query, { id: documentId });
+  if (!data.document || data.document.id !== documentId) throw new AutentiqueProviderError();
+  return data.document;
+}
+
 export async function addAutentiqueSigner(params: {
   documentId: string;
   signer: AutentiqueSignerInput;

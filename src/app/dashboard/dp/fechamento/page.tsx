@@ -3,20 +3,25 @@
 import { PageHero } from "@/components/patterns/page-hero";
 import { CompetenceClosureSection } from "@/features/dp/time-adjustments/closure-section";
 import { useAuth } from "@/hooks/use-auth";
+import { RegionalPayrollSection } from "@/features/dp/payroll-cycle/regional-payroll-section";
+import { PageContainer } from "@/components/layout/page-container";
 
 export default function DpTimeClosurePage() {
   const { firebaseUser, permissions, isDefaultAdmin, users } = useAuth();
-  if (!isDefaultAdmin && permissions.dp?.timeClosure?.close !== true && permissions.dp?.timeClosure?.reopen !== true) {
+  const canPoint = isDefaultAdmin || (permissions.dp?.view === true && (permissions.dp?.timeClosure?.close === true || permissions.dp?.timeClosure?.reopen === true));
+  const canPayroll = permissions.dp?.view === true && permissions.dp?.payroll?.view === true;
+  if (!canPoint && !canPayroll) {
     return <p className="p-6 text-muted-foreground">Sem permissão para acessar o fechamento do ponto.</p>;
   }
   return (
-    <div className="system-standard-page space-y-5 pb-8 font-ds">
+    <PageContainer className="system-standard-page space-y-5 pb-8 font-ds">
       <PageHero
         kicker="Departamento Pessoal · Gestão do colaborador"
         title="Fechamento do ponto"
-        subtitle="Congela o mês com a declaração de cada pessoa. Pedido de ausência ou ajuste sem decisão impede o fechamento."
+        subtitle="Fechamento da competência e conferência regional da folha."
       />
-      <CompetenceClosureSection firebaseUser={firebaseUser} people={users} />
-    </div>
+      {canPoint ? <CompetenceClosureSection firebaseUser={firebaseUser} people={users} /> : null}
+      {canPayroll ? <RegionalPayrollSection firebaseUser={firebaseUser} grants={permissions.dp.payroll!} /> : null}
+    </PageContainer>
   );
 }

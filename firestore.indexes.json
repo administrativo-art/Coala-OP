@@ -1,6 +1,7 @@
 
 {
   "indexes": [
+    {"collectionGroup":"dp_employmentReferenceHistories","queryScope":"COLLECTION","fields":[{"fieldPath":"userId","order":"ASCENDING"},{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
     {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"createdBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
     {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"createdBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
     {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"updatedBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
@@ -60,6 +61,11 @@
       { "fieldPath": "workspaceId", "order": "ASCENDING" },
       { "fieldPath": "workDate", "order": "ASCENDING" }
     ] },
+    { "collectionGroup": "dp_shiftSwapRequests", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" },
+      { "fieldPath": "status", "order": "ASCENDING" },
+      { "fieldPath": "createdAt", "order": "DESCENDING" }
+    ] },
     { "collectionGroup": "dp_absenceOperationalAvailability", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "workspaceId", "order": "ASCENDING" },
       { "fieldPath": "unitId", "order": "ASCENDING" },
@@ -76,6 +82,30 @@
     { "collectionGroup": "dp_responsibilityCoverages", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "workspaceId", "order": "ASCENDING" },
       { "fieldPath": "activity", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_responsibilityCoverages", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "participantKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_responsibilityCoverages", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_responsibilityCoverageAudit", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "participantKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_responsibilityCoverageAudit", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_shiftSwapRequests", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "participantUids", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_shiftSwapRequests", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_shiftReferenceHistory", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "userId", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_shiftReferenceHistory", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorId", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }
     ] },
     { "collectionGroup": "dp_responsibilityTasks", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "workspaceId", "order": "ASCENDING" },

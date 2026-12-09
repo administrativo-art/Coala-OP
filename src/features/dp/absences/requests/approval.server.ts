@@ -7,6 +7,7 @@ import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { canAccessUnit } from '@/lib/unit-access';
 import { AppError } from '@/lib/observability/app-error';
 import { resolvePersonLink } from '@/features/hr/lib/person-link.server';
+import { resolveOperationalResponsibility } from '@/features/dp/responsibility-coverage/service.server';
 
 export type AbsenceApprovalStage = 'manager' | 'dp';
 const LIMIT = 20;
@@ -49,7 +50,19 @@ async function eligible(ids: string[], beneficiaryUid: string, unitId: string | 
 }
 
 export async function resolveAbsenceApprovers(policy: DPAbsencePolicy, stage: AbsenceApprovalStage, beneficiaryUid: string, unitId: string | undefined,
-  requesterUid?: string) {
+  workspaceId: string, requesterUid?: string) {
+  if (stage === 'dp' && !policy.dpApprovalOverride) {
+    if (!unitId) throw new AppError({ code: 'ABSENCE_APPROVAL_UNCONFIGURED', kind: 'CONFLICT', safeMessage: 'A unidade do pedido está sem cobertura Ponto.' });
+    const { resolution } = await dbAdmin.runTransaction((transaction) => resolveOperationalResponsibility({
+      transaction, workspaceId, activity: 'time', unitId,
+    }));
+    if (!resolution.configured || !resolution.active || resolution.status === 'uncovered') {
+      throw new AppError({ code: 'ABSENCE_APPROVAL_UNCONFIGURED', kind: 'CONFLICT', safeMessage: 'Configure a cobertura Ponto da unidade antes de decidir a ausência.' });
+    }
+    const reviewers = await eligible(resolution.eligibleUserIds, beneficiaryUid, unitId, requesterUid);
+    if (reviewers.length) return { stage, level: resolution.effectiveLevel ?? 0, reviewerIds: reviewers };
+    throw new AppError({ code: 'ABSENCE_APPROVER_UNAVAILABLE', kind: 'CONFLICT', safeMessage: 'Nenhuma pessoa da cobertura Ponto pode analisar esta ausência.' });
+  }
   let levels = policy.approvalAssignments?.[stage];
   if ((!levels || !levels.length) && stage === 'manager') {
     const managerId = await directManagerId(beneficiaryUid);

@@ -10,6 +10,7 @@ import { AppError } from '@/lib/observability/app-error';
 import { reportSystemError } from '@/lib/observability/reporter';
 import { sendUserPush } from '@/features/mobile/push/send.server';
 import { canAccessUnit } from '@/lib/unit-access';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 import { personClosureLock } from './closure-lock.server';
 import { canReview, type AdjustmentRecord } from './service.server';
 import { settleByAdjustments, type CorrectionAdjustment, type DayCorrection, type DayCorrectionInput } from './day-corrections';
@@ -35,12 +36,15 @@ async function assertReviewerScope(actor: ServerUserContext, uid: string, deps: 
     if (!frozenUnits.length || frozenUnits.some((unit) => !canAccessUnit(actor.userDoc, unit, { isDefaultAdmin: actor.isDefaultAdmin }))) {
       throw fail('Pedido fora do seu escopo de unidades.', 'AUTHORIZATION');
     }
+    await assertTimeCoverage(actor, frozenUnits);
     return frozenUnits;
   }
   const user = await deps.mainDb.collection('users').doc(uid).get();
   if (!user.exists) throw fail('Pessoa não encontrada.', 'NOT_FOUND');
   const units = user.get('unitIds');
-  return Array.isArray(units) ? units as string[] : [];
+  const scoped = Array.isArray(units) ? units as string[] : [];
+  await assertTimeCoverage(actor, scoped);
+  return scoped;
 
 }
 export async function authorizeDayCorrection(actor: ServerUserContext, input: DayCorrectionInput | { month: string; employeeUid?: string }) {

@@ -22,12 +22,12 @@ export type ClosureAbsence = {
   automatic?: boolean;
 };
 export type ClosureShiftSwap = {
-  id: string; status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'stale'; date: string;
+  id: string; status: 'pending' | 'awaiting_dp' | 'accepted' | 'rejected' | 'cancelled' | 'stale'; date: string;
   unitId: string; unitName: string; requesterUid: string; requesterName: string; targetUid: string; targetName: string;
   offeredShift: { startTime: string; endTime: string; shiftName: string | null };
   requestedShift: { startTime: string; endTime: string; shiftName: string | null };
   reason: string | null; requestedAt: string; decidedAt: string | null;
-  acts: Array<{ action: 'submitted' | 'accepted' | 'rejected' | 'cancelled' | 'marked_stale'; at: string; actorUid: string; actorName: string; declaration: string }>;
+  acts: Array<{ action: 'submitted' | 'colleague_accepted' | 'accepted' | 'rejected' | 'dp_rejected' | 'cancelled' | 'marked_stale'; at: string; actorUid: string; actorName: string; declaration: string }>;
 };
 export type ClosurePerson = {
   uid: string; name: string | null; rosterReason?: RosterReason; adjustments: ClosureAdjustment[]; absences: ClosureAbsence[]; shiftSwaps: ClosureShiftSwap[];
@@ -137,7 +137,7 @@ export function pendingOf(people: ClosurePerson[]) {
   return {
     adjustments: people.reduce((sum, entry) => sum + entry.adjustments.filter((item) => item.status === 'in_review').length, 0),
     absences: people.reduce((sum, entry) => sum + entry.absences.filter((item) => (OPEN_ABSENCE_STATUSES as readonly string[]).includes(item.status)).length, 0),
-    shiftSwaps: new Set(people.flatMap((entry) => entry.shiftSwaps.filter((item) => item.status === 'pending').map((item) => item.id))).size,
+    shiftSwaps: new Set(people.flatMap((entry) => entry.shiftSwaps.filter((item) => item.status === 'pending' || item.status === 'awaiting_dp').map((item) => item.id))).size,
   };
 }
 

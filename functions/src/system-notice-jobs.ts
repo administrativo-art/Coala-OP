@@ -30,6 +30,35 @@ export const systemNoticesDailyMonitor = onSchedule({
   console.log('[systemNoticesDailyMonitor] Concluída.', { opened: result.opened?.length ?? 0 });
 });
 
+/** Aviso interno horário da folha: apenas ciclos com prazo regional explícito e vencido. */
+export const dpPayrollResponseReminderJob = onSchedule({
+  schedule: '35 * * * *', timeZone: 'America/Belem', retryCount: 1,
+  timeoutSeconds: 120, memory: '256MiB', maxInstances: 1, secrets: [jobSecret],
+}, async () => {
+  const response = await fetch(new URL('/api/jobs/dp-payroll/reminders', jobUrl.value()), {
+    method: 'POST', headers: { Authorization: `Bearer ${jobSecret.value()}`, 'Content-Type': 'application/json' }, body: '{}',
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Aviso interno da folha respondeu HTTP ${response.status}: ${detail.slice(0, 300)}`);
+  }
+  const result = await response.json() as { examined?: number; notified?: number; needsReview?: number };
+  if (result.examined) console.log('[dpPayrollResponseReminderJob] Concluído.', result);
+});
+
+/** Conversation inactivity is counted only after the last HR reply; the API rechecks CAS per document. */
+export const dpPayrollConversationInactivityJob = onSchedule({
+  schedule: '45 * * * *', timeZone: 'America/Belem', retryCount: 1,
+  timeoutSeconds: 120, memory: '256MiB', maxInstances: 1, secrets: [jobSecret],
+}, async () => {
+  const response = await fetch(new URL('/api/jobs/dp-payroll/conversations', jobUrl.value()), {
+    method: 'POST', headers: { Authorization: `Bearer ${jobSecret.value()}`, 'Content-Type': 'application/json' }, body: '{}',
+  });
+  if (!response.ok) throw new Error(`Inatividade de contracheques respondeu HTTP ${response.status}.`);
+  const result = await response.json() as { examined?: number; closed?: number };
+  if (result.examined) console.log('[dpPayrollConversationInactivityJob] Concluído.', result);
+});
+
 /**
  * Reemissão dos comprovantes de ponto pendentes a cada 15 minutos (a lei pede o comprovante a cada marcação).
  * Usa o mesmo segredo e a origem da URL da rotina diária. Sem pendentes, a rota faz uma única consulta.
@@ -83,7 +112,7 @@ export const absenceTacitApprovalJob = onSchedule({
 });
 
 /**
- * Pacotes do fechamento do mês (espelho e contracheque) sem assinatura em 24 horas ou recusados, de hora em hora:
+ * Reconciliação horária de cancelamentos pendentes dos pacotes históricos do ponto:
  * mantém aberto o aviso no sino dos responsáveis pelo fechamento até o DP tratar e finalizar o mês.
  */
 export const timeClosingOverdueJob = onSchedule({

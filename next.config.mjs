@@ -23,7 +23,7 @@ const systemDocumentTemplateAssets = [
   './src/features/hr/documents/assets/coala-shakes-letterhead-a4-v2.png',
   ...documentPdfRuntimeAssets,
 ];
-const financialPdfRuntimeAssets = [
+const pdfAnalysisRuntimeAssets = [
   './node_modules/pdfjs-dist/package.json',
   './node_modules/pdfjs-dist/legacy/build/pdf.mjs',
   './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
@@ -55,10 +55,13 @@ const nextConfig = {
     webpackBuildWorker: useWebpackBuildWorker,
   },
   outputFileTracingIncludes: {
-    '/api/financial/inbox/*/analyze': financialPdfRuntimeAssets,
-    '/api/financial/inbox/mobile-upload': financialPdfRuntimeAssets,
-    '/api/jobs/inter/reconcile': financialPdfRuntimeAssets,
-    '/api/webhooks/resend': financialPdfRuntimeAssets,
+    '/api/financial/inbox/*/analyze': pdfAnalysisRuntimeAssets,
+    '/api/financial/inbox/mobile-upload': pdfAnalysisRuntimeAssets,
+    '/api/jobs/inter/reconcile': pdfAnalysisRuntimeAssets,
+    '/api/webhooks/resend': pdfAnalysisRuntimeAssets,
+    '/api/dp/payroll-cycles/statement': pdfAnalysisRuntimeAssets,
+    '/api/dp/payroll-cycles/statement/analysis': pdfAnalysisRuntimeAssets,
+    '/api/dp/payroll-cycles/receipts': pdfAnalysisRuntimeAssets,
     '/api/hr/onboarding/*/aso-workflow': [
       './public/coala-email-logo.jpg',
       './public/email/icons/file-text-pink.png',
@@ -78,7 +81,7 @@ const nextConfig = {
     '/api/hr/onboarding/*/signature-documents': systemDocumentTemplateAssets,
     '/api/documents/generate': systemDocumentTemplateAssets,
     '/api/documents/generated/*': documentPdfRuntimeAssets,
-    '/api/documents/templates/**': systemDocumentTemplateAssets,
+    '/api/documents/templates/**': [...systemDocumentTemplateAssets, ...pdfAnalysisRuntimeAssets],
     '/api/dp/time-recording/mirrors/pdf': timeClosingPdfAssets,
     '/api/dp/time-recording/closing-packages': timeClosingPdfAssets,
     '/api/dp/time-recording/closing-packages/accountant': timeClosingPdfAssets,
@@ -117,6 +120,9 @@ const nextConfig = {
     ];
   },
   serverExternalPackages: [
+    // PDF rasterization loads a platform-specific native binary through Node.
+    // Webpack cannot parse the .node bindings as JavaScript modules.
+    '@napi-rs/canvas',
     // Server-side PDF routes use this isolated package alias so the renderer
     // resolves the application's React 18 runtime instead of Next's vendored
     // React reconciler. The browser renderer remains transpiled normally.

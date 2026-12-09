@@ -363,3 +363,12 @@ export async function resolveEmploymentReferenceForSystem(params: {
     return withOperationalTimeline(withContractualTimeline(resolved, person.get('contractualDataPeriods'), params.date, person.get('scheduledContractChange')?.id), person.get('operationalUnitPeriods'), params.date, person.get('operationalUnitCutoverDate'));
   });
 }
+
+/** Internal exact head read for a previously linked UID; no enumeration or UI authorization. */
+export async function readEmploymentHeadVersionForSystem(params: { workspaceId: string; userId: string;
+  database?: FirebaseFirestore.Firestore }) {
+  if (!params.workspaceId || !/^[A-Za-z0-9_-]{1,180}$/.test(params.userId)) return null;
+  const snap = await employmentHeads(params.database ?? dbAdmin).doc(headId(params.workspaceId, params.userId)).get();
+  if (!snap.exists || !Number.isSafeInteger(snap.get('revision'))) return null;
+  return { historyId: String(snap.get('historyId')), revision: Number(snap.get('revision')) };
+}
