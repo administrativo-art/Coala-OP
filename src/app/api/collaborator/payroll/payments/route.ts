@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { ownerPayrollPaymentQuerySchema } from '@/features/dp/payroll-cycle/model';
 import { readOwnPayrollPayment } from '@/features/dp/payroll-cycle/owner-payment.server';
+import { payrollRouteOwner } from '@/features/dp/payroll-cycle/owner-route-security';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
 import { defineSecurityEnforcer } from '@/lib/security/enforcer';
@@ -26,7 +27,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUse
     if ([...query.keys()].some((key) => query.getAll(key).length !== 1)) throw new AppError({ code: 'DP_PAYROLL_OWNER_QUERY_INVALID', kind: 'VALIDATION' });
     const parsed = ownerPayrollPaymentQuerySchema.safeParse(uniqueQueryParams(query));
     if (!parsed.success) throw new AppError({ code: 'DP_PAYROLL_OWNER_QUERY_INVALID', kind: 'VALIDATION' });
-    return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id, ownerUid: actor.decoded.uid } };
+    return { actor, input: parsed.data, resource: payrollRouteOwner(actor) };
   } });
 export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
   const result = await readOwnPayrollPayment(security.actor, security.input);

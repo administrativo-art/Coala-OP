@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { ownPayrollSignatureActionSchema, ownPayrollSignatureQuerySchema } from '@/features/dp/payroll-cycle/model';
 import { actOnOwnPayrollSignature, readOwnPayrollSignature } from '@/features/dp/payroll-cycle/payroll-signature.server';
+import { payrollRouteOwner } from '@/features/dp/payroll-cycle/owner-route-security';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
 import { defineSecurityEnforcer } from '@/lib/security/enforcer';
@@ -18,8 +19,8 @@ const getContract = defineSecurityContract({ schemaVersion: 1, id: 'collaborator
   input: { kind: 'schema', schema: 'dp.payroll-signature.own-read', unknownFields: 'reject' },
   effects: { mode: 'read', audit: 'server-authoritative' }, errorExposure: 'sanitized' });
 const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext,
-  z.infer<typeof ownPayrollSignatureQuerySchema>, { workspaceId: string }>({ id: 'dp-payroll-signature-own-read-v1',
-  guarantees: ['authenticated-user', 'active-user', 'authorization:payroll-preview-token-uid', 'workspace-scoped',
+  z.infer<typeof ownPayrollSignatureQuerySchema>, ReturnType<typeof payrollRouteOwner>>({ id: 'dp-payroll-signature-own-read-v1',
+  guarantees: ['authenticated-user', 'active-user', 'authorization:payroll-preview-token-uid', 'owner-checked', 'workspace-scoped',
     'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
@@ -28,7 +29,7 @@ const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, Server
       throw new AppError({ code: 'DP_PAYSLIP_SIGNATURE_QUERY', kind: 'VALIDATION' });
     const parsed = ownPayrollSignatureQuerySchema.safeParse(uniqueQueryParams(query));
     if (!parsed.success) throw new AppError({ code: 'DP_PAYSLIP_SIGNATURE_QUERY', kind: 'VALIDATION' });
-    return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id } };
+    return { actor, input: parsed.data, resource: payrollRouteOwner(actor) };
   } });
 export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer }, async ({ security }) => {
   const result = await readOwnPayrollSignature(security.actor, security.input);
@@ -42,14 +43,14 @@ const postContract = defineSecurityContract({ schemaVersion: 1, id: 'collaborato
   input: { kind: 'schema', schema: 'dp.payroll-signature.own-action', unknownFields: 'reject' },
   effects: { mode: 'external', audit: 'server-authoritative' }, errorExposure: 'sanitized' });
 const postEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext,
-  z.infer<typeof ownPayrollSignatureActionSchema>, { workspaceId: string }>({ id: 'dp-payroll-signature-own-action-v1',
-  guarantees: ['authenticated-user', 'active-user', 'authorization:payroll-preview-token-uid', 'workspace-scoped',
-    'input-validated'],
+  z.infer<typeof ownPayrollSignatureActionSchema>, ReturnType<typeof payrollRouteOwner>>({ id: 'dp-payroll-signature-own-action-v1',
+  guarantees: ['authenticated-user', 'active-user', 'authorization:payroll-preview-token-uid', 'owner-checked', 'workspace-scoped',
+    'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
     const parsed = ownPayrollSignatureActionSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new AppError({ code: 'DP_PAYSLIP_SIGNATURE_INPUT', kind: 'VALIDATION' });
-    return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id } };
+    return { actor, input: parsed.data, resource: payrollRouteOwner(actor) };
   } });
 export const POST = secureRoute({ contract: postContract, enforcer: postEnforcer }, async ({ security }) =>
   NextResponse.json(await actOnOwnPayrollSignature(security.actor, security.input), { headers: { 'Cache-Control': 'private, no-store' } }));
