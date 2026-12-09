@@ -8,6 +8,154 @@ import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-
 import { E2E_STOCK_MIN } from '../support/global-setup';
 import { composeStatementSchema, confirmRubricSchema, payrollFinanceHandoffSchema, payrollStaffConversationSchema, releasePayrollPreviewSchema, reviewReceiptSchema, sendReceiptCorrectionsSchema, statementPersonReviewSchema } from '../../../src/features/dp/payroll-cycle/model';
 
+test('Ponto e folha compartilham mês e regional nas sete etapas, sem escrita ao navegar', async ({ page }) => {
+  test.setTimeout(240_000);
+  assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
+  const { month, calendarYear } = await page.evaluate(() => {
+    const now = new Date();
+    const ended = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+    return { month: `${ended.getFullYear()}-${String(ended.getMonth() + 1).padStart(2, '0')}`, calendarYear: now.getFullYear() };
+  });
+  const monthName = new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' }).format(new Date(`${month}-10T12:00:00Z`));
+  const monthLabel = `${monthName[0].toLocaleUpperCase('pt-BR')}${monthName.slice(1)} de ${month.slice(0, 4)}`;
+  const closedAt = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0, 18)).toISOString();
+  const app = getApps().find((entry) => entry.name === 'payroll-journey-e2e') ?? initializeApp({ projectId: 'demo-coala-e2e' }, 'payroll-journey-e2e');
+  const auth = getAuth(app), db = getFirestore(app, 'coala');
+  const uid = `payroll-journey-${randomUUID().slice(0, 8)}`, email = `${uid}@coala.test`, password = `journey-${randomUUID()}`;
+  const profile = db.collection('profiles').doc(uid), user = db.collection('users').doc(uid);
+  await auth.createUser({ uid, email, password });
+  await auth.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
+  await Promise.all([
+    profile.set({ name: 'Operador jornada E2E', isDefaultAdmin: false, permissions: { dashboard: { view: true }, dp: { view: true,
+      timeClosure: { close: true }, payroll: { view: true, releaseReceipts: true, handoffFinance: true }, payslips: { respond: true } } } }),
+    user.set({ username: 'Operador jornada E2E', email, profileId: uid, isActive: true, sessionVersion: 0,
+      unitAccessScope: 'selected', unitAccessUnitIds: [E2E_STOCK_MIN.cdUnitId], profileCompliance: { status: 'complete', policyVersion: 1 } }),
+  ]);
+  const otherKey = 'unit:other-demo', noneKey = 'none';
+  const firstCycle = 'a'.repeat(64), secondCycle = 'b'.repeat(64);
+  const postCalls: string[] = [], contextCalls: string[] = [], queueCycles: string[] = [];
+  const delayed = { release: null as (() => void) | null };
+  const conversationDelayed = { release: null as (() => void) | null };
+  let holdContact = true;
+  let holdConversationDetail = false;
+  const organization = (key: string) => ({ key, status: 'closed', version: 1, closedAt, finalizedAt: null,
+    people: [{ uid: 'synthetic-person', name: 'Pessoa Sintética', days: [`${month}-10`], pending: 0, awaiting: false }],
+    pending: { adjustments: 0, absences: 0, shiftSwaps: 0 } });
+  await page.route('**/api/dp/time-recording/closures?**', (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'GET') postCalls.push(url.pathname);
+    const body = url.searchParams.get('organizations') ? { competence: url.searchParams.get('competence'), mode: 'organization', organizationVersion: 1,
+      organizations: [organization(otherKey), organization(noneKey)], hiddenOrganizations: 0, inconsistent: [], can: { close: false, reopen: false } }
+      : url.searchParams.get('payroll') ? { competence: url.searchParams.get('competence'), version: 1, ready: true, total: 1, readyCount: 1, people: [] }
+        : url.searchParams.get('alerts') ? { expectedVersion: 1, pendingOutsideScope: 0, alerts: [] }
+          : { competence: url.searchParams.get('competence'), closure: null,
+            people: [{ uid: 'synthetic-person', name: 'Pessoa Sintética', adjustments: [], absences: [], shiftSwaps: [] }],
+            pending: { adjustments: 0, absences: 0, shiftSwaps: 0 }, counts: { adjustments: 0, absences: 0, shiftSwaps: 0 },
+            truncated: false, can: { close: false, reopen: false }, organizationEnabled: true,
+            organizationStatuses: { [otherKey]: 'closed', [noneKey]: 'closed' } };
+    return route.fulfill({ json: body });
+  });
+  await page.route(/\/api\/dp\/payroll-(?:cycles|contacts)(?:\/|\?|$)/, async (route) => {
+    const url = new URL(route.request().url()), method = route.request().method();
+    if (method !== 'GET') postCalls.push(url.pathname);
+    if (url.pathname.endsWith('/context')) { contextCalls.push(url.search); return route.fulfill({ json: { regions: [], nextCursor: null } }); }
+    if (url.pathname.endsWith('/payroll-cycles')) {
+      const key = url.searchParams.get('organizationKey') ?? otherKey;
+      return route.fulfill({ json: { cycle: { id: key === otherKey ? firstCycle : secondCycle, status: key === otherKey ? 'awaiting_statement' : 'receipt_review',
+        revision: 5, closureVersion: 1, personCount: 1 }, stale: false } });
+    }
+    if (url.pathname.endsWith('/payroll-contacts')) {
+      if (url.searchParams.get('organizationKey') === otherKey && holdContact) {
+        await new Promise<void>((resolve) => { delayed.release = resolve; }); holdContact = false;
+      }
+      return route.fulfill({ json: { accountantEntityId: 'demo', version: 1, responseReminderHours: null,
+        recipient: { companyName: url.searchParams.get('organizationKey') === otherKey ? 'Contato antigo' : 'Contato novo', department: 'Contábil', email: 'demo@example.test' } } });
+    }
+    if (url.pathname.endsWith('/receipts')) {
+      const view = url.searchParams.get('view');
+      return route.fulfill({ json: { items: view === 'people' ? [{ uid: 'synthetic-person', employeeId: 'employee-demo', displayName: 'Pessoa Sintética',
+        status: 'approved', current: true, version: 1, netCents: 100000, receiptHash: 'c'.repeat(64), financialStatus: null, previousPaymentExists: false }] : [],
+        nextCursor: null, latestVersionId: null } });
+    }
+    if (url.pathname.endsWith('/finance')) return route.fulfill({ json: { people: [{ uid: 'synthetic-person', displayName: 'Pessoa Sintética', receiptStatus: 'approved', paymentStatus: 'awaiting_financial_authorization' }], nextCursor: null } });
+    if (url.pathname.endsWith('/conversations')) { queueCycles.push(url.searchParams.get('cycleId') ?? '');
+      if (url.searchParams.has('conversationId')) { if (holdConversationDetail) {
+        await new Promise<void>((resolve) => { conversationDelayed.release = resolve; }); holdConversationDetail = false;
+      } return route.fulfill({ json: { conversation: { id: 'd'.repeat(64), competence: month,
+        displayName: 'Pessoa Sintética', status: 'open', waitingFor: 'hr', deadlineAt: null, revision: 1, openedAt: closedAt },
+        messages: { items: [{ id: 'e'.repeat(64), sequence: 1, authorRole: 'employee', authorName: 'Pessoa Sintética', text: 'Mensagem sintética para RH.', at: closedAt }], nextCursor: null } } }); }
+      return route.fulfill({ json: { items: url.searchParams.get('cycleId') === secondCycle ? [{ id: 'd'.repeat(64), competence: month,
+        displayName: 'Pessoa Sintética', waitingFor: 'hr', revision: 1, openedAt: closedAt }] : [], nextUnitCursor: null, nextConversationCursor: null } }); }
+    return route.fulfill({ json: { sources: [], versions: [], nextCursor: null, nextVersionCursor: null } });
+  });
+  try {
+    await page.goto('/login'); await page.getByLabel('E-mail').fill(email); await page.getByLabel('Senha').fill(password);
+    await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
+    await page.goto('/dashboard/dp/fechamento');
+    if (Number(month.slice(0, 4)) !== calendarYear) await page.getByRole('button', { name: /encerrado/ }).click();
+    await page.getByRole('button', { name: new RegExp(`^${monthName}`, 'i') }).click();
+    const stages = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
+    await expect(stages.getByRole('button')).toHaveCount(7);
+    await expect(stages.getByRole('button').first()).toContainText('Fechada');
+    await expect(page.getByText('Aberta', { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/ponto-desktop-demo.png', fullPage: false });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/ponto-mobile-demo.png', fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await stages.getByRole('button', { name: /Contador/ }).click();
+    await page.locator('aside').getByRole('button', { name: /Unidade sem nome/ }).click();
+    await expect.poll(() => Boolean(delayed.release)).toBe(true);
+    await expect(page.getByRole('heading', { name: 'Folha regional' })).toBeVisible();
+    await expect(page.locator('input[type="month"]')).toHaveCount(0);
+    await page.locator('aside').getByRole('button', { name: /Sem unidade financeira/ }).click();
+    delayed.release?.();
+    await expect(page.getByText('Contato novo')).toBeVisible();
+    await expect(page.getByText('Contato antigo')).toHaveCount(0);
+    const contexts = ['Contador', 'Extrato', 'Recibos e financeiro', 'Pagamento', 'Documentos e assinatura', 'Conversas'];
+    for (const label of contexts) {
+      await stages.getByRole('button', { name: new RegExp(label) }).click();
+      await expect(stages.getByRole('button', { name: new RegExp(label) })).toHaveAttribute('aria-current', 'step');
+      await expect(page.getByText(`Sem unidade financeira · ${monthLabel}`)).toBeVisible();
+      if (label === 'Pagamento') {
+        await page.getByRole('region', { name: 'Pagamento da folha' }).getByRole('button', { name: 'Consultar situação' }).click();
+        await expect(page.getByText('Aguardando autorização financeira')).toBeVisible();
+        await expect(page.getByText('Pessoa Sintética · Recibo conferido')).toBeVisible();
+      }
+      if (label === 'Conversas') {
+        await expect(page.getByRole('region', { name: 'Conversas de contracheques' }).getByRole('button', { name: /Pessoa Sintética/ })).toBeVisible();
+      }
+      await page.screenshot({ path: `.ai-work/development-technology/2026-12-09-folha-etapas-macro/${label.toLowerCase().replaceAll(' ', '-')}-desktop-demo.png`, fullPage: false });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(stages.getByRole('button', { name: new RegExp(label) })).toBeInViewport({ ratio: 0.8 });
+      await page.screenshot({ path: `.ai-work/development-technology/2026-12-09-folha-etapas-macro/${label.toLowerCase().replaceAll(' ', '-')}-mobile-demo.png`, fullPage: true });
+      await page.setViewportSize({ width: 1280, height: 720 });
+      if (label === 'Conversas') {
+        await page.getByRole('region', { name: 'Conversas de contracheques' }).getByRole('button', { name: /Pessoa Sintética/ }).click();
+        await expect(page.getByText('Mensagem sintética para RH.')).toBeVisible();
+        await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/conversa-detalhe-desktop-demo.png', fullPage: false, animations: 'disabled' });
+      }
+    }
+    await expect.poll(() => queueCycles.includes(secondCycle)).toBe(true);
+    await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    holdConversationDetail = true;
+    await page.getByRole('region', { name: 'Conversas de contracheques' }).getByRole('button', { name: /Pessoa Sintética/ }).click();
+    await expect.poll(() => Boolean(conversationDelayed.release)).toBe(true);
+    await page.locator('aside').getByRole('button', { name: /Unidade sem nome/ }).click();
+    conversationDelayed.release?.();
+    await expect(page.getByText('Mensagem sintética para RH.')).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(queueCycles).toContain(firstCycle);
+    expect(contextCalls).toEqual([]);
+    expect(postCalls).toEqual([]);
+    await stages.getByRole('button').first().click();
+    await expect(page.getByRole('button', { name: 'Todos os meses' }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Todos os meses' }).first().click();
+    await expect(stages).toHaveCount(0);
+  } finally { delayed.release?.(); conversationDelayed.release?.(); await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
+});
+
 test('operador só de folha percorre contato, envio, análise, vínculo após reload e ajustes', async ({ page }) => {
   test.setTimeout(180_000);
   assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
@@ -102,11 +250,24 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await page.getByRole('button', { name: 'Entrar no sistema' }).click();
     await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
     await page.goto('/dashboard/dp/fechamento');
-    await expect(page.getByRole('heading', { name: 'Folha e extrato do contador' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Folha regional' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Regionais da competência' })).toBeVisible();
     await expect(page.getByText('Regional Demo').first()).toBeVisible();
     await expect(page.getByText('Visão geral do ano')).toHaveCount(0);
-    await page.getByText('Regional Demo').first().click();
+    await page.getByRole('button', { name: /Regional Demo/ }).first().click();
+    const stages = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
+    await expect(stages.getByRole('button')).toHaveCount(6);
+    await expect(page.getByLabel('Competência')).toHaveCount(1);
+    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/folha-desktop-demo.png', fullPage: false });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/folha-mobile-demo.png', fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    for (const label of ['Extrato', 'Recibos e financeiro', 'Pagamento', 'Documentos e assinatura', 'Conversas', 'Contador']) {
+      await stages.getByRole('button', { name: new RegExp(label) }).click();
+      await expect(stages.getByRole('button', { name: new RegExp(label) })).toHaveAttribute('aria-current', 'step');
+      await expect(page.getByText('Regional Demo · Novembro de 2026').first()).toBeVisible();
+    }
+    expect(actions).toEqual([]);
     await page.getByRole('button', { name: 'Escolher contato cadastrado' }).click();
     await page.getByRole('combobox', { name: 'Contato' }).selectOption('conta-demo');
     await page.getByRole('button', { name: 'Salvar contato e prazo' }).click();
@@ -115,19 +276,22 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await page.getByRole('button', { name: 'Revisar envio ao contador' }).click();
     await expect(page.getByText(/Contador Demo \(contador@example.test\)/)).toBeVisible();
     await page.getByRole('button', { name: 'Enviar ao contador' }).click();
+    await stages.getByRole('button', { name: /Extrato/ }).click();
     await expect(page.getByText('Versão selecionada: 1 (atual)')).toBeVisible();
     await page.getByRole('button', { name: 'Ler origem' }).click();
     await expect(page.getByText('Ana Demo MAT-01').first()).toBeVisible();
     await page.getByRole('button', { name: 'Abrir página' }).click();
     await page.getByRole('button', { name: 'Analisar esta página' }).click();
     await page.getByText(/Ana Demo · matrícula contábil MAT-01/).click();
+    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/extrato-populado-demo.png', fullPage: false });
     await page.getByRole('button', { name: 'Carregar equipe congelada' }).click();
     await expect(page.getByRole('option', { name: /Ana Demo · Atendente · CPF final 8909/ })).toBeAttached();
     await page.getByRole('combobox', { name: 'Titular' }).selectOption('ana-1');
     await page.getByLabel('Motivo e evidência do vínculo').fill('Matrícula contábil e CPF mascarado conferidos na fonte autorizada.');
     await page.getByRole('button', { name: 'Confirmar vínculo' }).click();
     await page.reload();
-    await page.getByText('Regional Demo').first().click();
+    await page.getByRole('button', { name: /Regional Demo/ }).first().click();
+    await page.getByRole('navigation', { name: 'Etapas do fechamento mensal' }).getByRole('button', { name: /Extrato/ }).click();
     await expect(page.getByText('Versão selecionada: 1 (atual)')).toBeVisible();
     await page.getByRole('button', { name: 'Abrir página' }).click();
     await page.getByText(/Ana Demo · matrícula contábil MAT-01/).click();
@@ -170,14 +334,14 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await expect(page.getByText('Versão selecionada: 1 (histórica)')).toBeVisible();
     await expect(page.getByText('Página da versão anterior em trânsito')).toHaveCount(0);
     delayContact = true;
-    await page.getByText('Regional Demo').first().click();
+    await page.getByRole('button', { name: /Regional Demo/ }).first().click();
     await expect.poll(() => Boolean(delayedContact.release)).toBe(true);
     await page.getByLabel('Competência').fill('2026-10');
     await expect(page.getByText('Regional Outra')).toBeVisible();
     await page.getByText('Regional Outra').click();
     if (!delayedContact.release) throw new Error('Contato atrasado não foi interceptado');
     delayedContact.release();
-    await expect(page.getByRole('heading', { name: 'Regional Outra · 2026-10' })).toBeVisible();
+    await expect(page.getByText('Regional Outra · Outubro de 2026').first()).toBeVisible();
     await expect(page.getByText('contador@example.test')).toHaveCount(0);
     expect(actions).toEqual(['contact', 'prepare', 'send', 'analyze', 'bind', 'review', 'rubric', 'manual-review', 'correction', 'compose']);
   } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
@@ -340,8 +504,9 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     await page.goto('/login'); await page.getByLabel('E-mail').fill(email); await page.getByLabel('Senha').fill(password);
     await page.getByRole('button', { name: 'Entrar no sistema' }).click();
     await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
-    await page.goto('/dashboard/dp/fechamento'); await page.getByText('Regional Demo').first().click();
-    await page.getByRole('button', { name: 'Abrir recibos e ordens' }).click();
+    await page.goto('/dashboard/dp/fechamento'); await page.getByRole('button', { name: /Regional Demo/ }).first().click();
+    const stages = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
+    await stages.getByRole('button', { name: /Recibos e financeiro/ }).click();
     await expect(page.getByRole('heading', { name: 'Recibos e encaminhamento' })).toBeVisible();
     const receiptsRegion = page.getByRole('region', { name: 'Recibos e encaminhamento financeiro' });
     await receiptsRegion.getByRole('button', { name: 'Abrir página', exact: true }).click();
@@ -352,20 +517,24 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     const reviewPanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Página 1' });
     await expect(reviewPanel.getByText(/Total de proventos/)).toBeVisible();
     await expect(reviewPanel.getByRole('img', { name: /Recibo original completo/ })).toBeVisible();
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-08-conferencia-organizacao/receipt-visual-ui.png', fullPage: false });
+    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/receipt-visual-ui.png', fullPage: false });
     await reviewPanel.getByRole('checkbox', { name: /Conferi a imagem inteira, a competência impressa/ }).check();
     await reviewPanel.getByRole('checkbox', { name: /Comparei na imagem cada lançamento, código, referência, valor, base e total/ }).check();
     await reviewPanel.getByRole('button', { name: 'Revisar recibo' }).click();
     await reviewPanel.getByRole('button', { name: 'Conferir recibo' }).click();
     await reviewPanel.getByRole('button', { name: 'Fechar' }).click();
-    await receiptsRegion.getByRole('button', { name: 'Conferir disponibilização' }).click();
+    await stages.getByRole('button', { name: /Documentos e assinatura/ }).click();
+    await expect(page.getByRole('heading', { name: 'Documentos e assinatura' })).toBeVisible();
+    const documentsRegion = page.getByRole('region', { name: 'Documentos e assinatura' });
+    await documentsRegion.getByRole('button', { name: 'Conferir disponibilização' }).click();
     const releasePanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Prévia pessoal' });
     await expect(releasePanel.getByText(/Fechamento completo da pessoa: versão 1/)).toBeVisible();
     await releasePanel.getByRole('button', { name: 'Revisar liberação individual' }).click();
     await releasePanel.getByRole('button', { name: 'Disponibilizar para a pessoa' }).click();
     await expect(releasePanel.getByText(/Prévia já disponibilizada/)).toBeVisible();
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-08-conferencia-organizacao/release-preview-ui.png', fullPage: false });
+    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/release-preview-ui.png', fullPage: false });
     await releasePanel.getByRole('button', { name: 'Fechar' }).click();
+    await stages.getByRole('button', { name: /Recibos e financeiro/ }).click();
     await receiptsRegion.getByRole('checkbox', { name: /Página 2/ }).check();
     await receiptsRegion.getByRole('button', { name: 'Revisar pedido de correção' }).click();
     const correctionPanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Revisar pedido ao contador' });
@@ -378,7 +547,8 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     await financePanel.getByRole('checkbox', { name: /Confirmo pessoalmente a data/ }).check();
     await financePanel.getByRole('button', { name: 'Revisar encaminhamento' }).click();
     await financePanel.getByRole('button', { name: 'Enviar ao Financeiro' }).click();
-    await receiptsRegion.getByRole('button', { name: 'Consultar situação' }).click();
+    await stages.getByRole('button', { name: /Pagamento/ }).click();
+    await page.getByRole('region', { name: 'Pagamento da folha' }).getByRole('button', { name: 'Consultar situação' }).click();
     await expect(page.getByText(/Aguardando autorização financeira/)).toBeVisible();
     expect(corrected).toBe(true); expect(actions).toEqual(['analyze-receipt', 'review-receipt', 'release', 'correction-preview', 'correction', 'handoff']);
   } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }

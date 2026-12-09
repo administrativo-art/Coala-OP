@@ -127,6 +127,7 @@ export const payrollStaffConversationSchema = z.object({ conversationId: z.strin
   expectedRevision: z.number().int().positive(), message: z.string().trim().min(1).max(4000),
   operationId: z.string().uuid() }).strict();
 export const payrollStaffQueueSchema = z.object({ limit: z.coerce.number().int().min(1).max(25).default(25),
+  cycleId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   unitCursor: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
   conversationId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   conversationCursor: z.string().regex(/^[a-f0-9]{64}$/).optional(),
