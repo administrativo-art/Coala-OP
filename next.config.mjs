@@ -120,6 +120,9 @@ const nextConfig = {
     ];
   },
   serverExternalPackages: [
+    // PDF rasterization loads a platform-specific native binary through Node.
+    // Webpack cannot parse the .node bindings as JavaScript modules.
+    '@napi-rs/canvas',
     // Server-side PDF routes use this isolated package alias so the renderer
     // resolves the application's React 18 runtime instead of Next's vendored
     // React reconciler. The browser renderer remains transpiled normally.
