@@ -3,6 +3,79 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { PERSON_SOURCES, sourceById } from '../../src/features/privacy/person-inventory';
 import { canViewPersonSource, canViewPersonRecord } from '../../src/features/privacy/person-inventory.server';
+import { responsibilityParticipantKeys } from '../../src/features/dp/responsibility-coverage/model';
+
+test('Coberturas descobrem somente pessoas nomeadas e separam ator humano da migração técnica', () => {
+  assert.deepEqual(responsibilityParticipantKeys([
+    { kind: 'people', personIds: ['ana', 'ana', 'bia'] },
+    { kind: 'role', jobRoleId: 'ana' },
+    { kind: 'function', functionId: 'bia' },
+  ]), ['main.users:ana', 'main.users:bia']);
+  for (const collection of ['dp_responsibilityCoverages', 'dp_responsibilityCoverageAudit']) {
+    const participant = PERSON_SOURCES.find((source) => source.collection === collection && source.role === 'participant')!;
+    const actorSource = PERSON_SOURCES.find((source) => source.collection === collection && source.role === 'actor')!;
+    assert.equal(participant.field, 'participantKeys');
+    assert.equal(actorSource.field, 'actorKeys');
+    assert.equal(participant.permissionPolicy, 'responsibility-admin');
+    const admin = { workspace_id: 'w', isDefaultAdmin: true, userDoc: {}, permissions: { dp: { view: true, responsibilities: { manage: true } } } } as Parameters<typeof canViewPersonSource>[0];
+    assert.equal(canViewPersonRecord(admin, participant, { workspaceId: 'w' }), true);
+    assert.equal(canViewPersonRecord(admin, actorSource, { workspaceId: 'other' }), false);
+    assert.equal(canViewPersonSource({ ...admin, permissions: { dp: { view: true } } } as typeof admin, participant), false);
+    assert.equal(canViewPersonSource({ ...admin, viewAs: { targetUserId: 'other', targetUsername: 'Teste', readOnly: true } }, actorSource), false);
+  }
+});
+
+test('ciclo regional da folha separa equipe congelada e operadores no inventário', () => {
+  const subject = sourceById('payroll-cycle-subjects')!;
+  const actor = sourceById('payroll-cycle-actors')!;
+  const event = sourceById('payroll-cycle-event-actors')!;
+  assert.equal(subject.collection, 'dp_payrollCycles'); assert.equal(subject.field, 'subjectKeys'); assert.equal(subject.role, 'subject');
+  assert.equal(actor.field, 'actorKeys'); assert.equal(actor.role, 'actor');
+  assert.equal(event.collection, 'dp_payrollCycleEvents'); assert.equal(event.role, 'actor');
+  const authorized = { workspace_id: 'w', userDoc: { unitAccessScope: 'all' }, isDefaultAdmin: false,
+    permissions: { dp: { view: true, payroll: { view: true } } } } as Parameters<typeof canViewPersonSource>[0];
+  assert.equal(canViewPersonRecord(authorized, subject, { workspaceId: 'w' }), true);
+  assert.equal(canViewPersonRecord(authorized, subject, { workspaceId: 'other' }), false);
+  assert.equal(canViewPersonSource({ ...authorized, userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: ['A'] } } as typeof authorized, subject), false);
+  assert.equal(canViewPersonSource({ ...authorized, permissions: { dp: { view: true } } } as typeof authorized, subject), false);
+  assert.equal(sourceById('closure-version-people-gap')?.coverage, 'legacy_gap');
+});
+
+test('folha descobre histórico fiscal e recibo por UID/RH sem confundir ator com titular', () => {
+  const history = sourceById('employment-reference-history-subjects')!;
+  assert.equal(history.database, 'main');
+  assert.equal(history.collection, 'dp_employmentReferenceHistories');
+  assert.equal(history.field, 'userId');
+  assert.equal(history.namespace, 'main.users');
+  assert.equal(history.coverage, 'live');
+  const receipt = sourceById('payroll-receipt-owner-subjects')!;
+  const event = sourceById('payroll-receipt-event-actors')!;
+  assert.equal(receipt.role, 'subject');
+  assert.equal(receipt.field, 'subjectKeys');
+  assert.equal(event.role, 'actor');
+  assert.equal(event.field, 'actorKeys');
+  const source = sourceById('payroll-statement-source-participants')!;
+  const rubric = sourceById('payroll-rubric-event-subjects')!;
+  const rubricActor = sourceById('payroll-rubric-event-actors')!;
+  const reviewEvent = sourceById('payroll-statement-review-event-subjects')!;
+  const reviewActor = sourceById('payroll-statement-review-event-actors')!;
+  const reminder = sourceById('payroll-reminder-recipients')!;
+  for (const entry of [source, rubric, rubricActor, reviewEvent, reviewActor, reminder]) {
+    assert.equal(entry.database, 'hr');
+    assert.equal(entry.coverage, 'live');
+    assert.equal(entry.namespace, 'subjectKeys');
+  }
+  assert.equal(source.field, 'subjectKeys');
+  assert.equal(rubric.role, 'participant');
+  assert.equal(rubricActor.role, 'actor');
+  assert.equal(reviewEvent.role, 'subject');
+  assert.equal(reviewActor.role, 'actor');
+  assert.equal(reminder.role, 'subject');
+  const authorized = { workspace_id: 'w', userDoc: { unitAccessScope: 'all' }, isDefaultAdmin: false,
+    permissions: { dp: { view: true, payroll: { view: true } } } } as Parameters<typeof canViewPersonRecord>[0];
+  assert.equal(canViewPersonRecord(authorized, source, { workspaceId: 'w' }), true);
+  assert.equal(canViewPersonRecord(authorized, rubricActor, { workspaceId: 'foreign' }), false);
+});
 
 test('vínculo privado de nota descobre o ator exato, respeita workspace e tem índice de grupo', () => {
   const source = sourceById('financial-expense-invoice-link-actors')!;

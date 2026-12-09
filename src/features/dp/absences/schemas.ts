@@ -40,12 +40,16 @@ const absencePolicySchema = z.object({
   attachment: z.enum(['not_required', 'required']),
   approvalFlow: z.enum(['automatic', 'manager', 'dp', 'manager_then_dp']),
   approvalAssignments: approvalAssignmentsSchema.optional(),
+  dpApprovalOverride: z.boolean().optional(),
   rejectionReasonRequired: z.boolean(),
   allowFutureEdit: z.boolean(),
   allowFutureCancel: z.boolean(),
   tacitApprovalDays: z.number().int().min(1).max(30).optional(),
   instructions: z.string().trim().max(2000).optional(),
 }).strict().superRefine((value, context) => {
+  if (value.dpApprovalOverride && !value.approvalAssignments?.dp?.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['approvalAssignments', 'dp'], message: 'Defina as pessoas da exceção de aprovação DP.' });
+  }
   if (value.maxUnitsPerPeriod !== undefined && value.limitPeriod === undefined) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['limitPeriod'], message: 'Informe o período do limite acumulado.' });
   }

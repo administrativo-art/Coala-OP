@@ -7,6 +7,7 @@ import { Check, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import type { TimeRecordingMonthSummary } from "@/features/dp/rep-p/my-time-recording-page";
+import { closeBlockers, monthTotals, openRequestCount, unconfirmedAbsenceCount } from "./closure-check-model";
 import { payrollLabel } from "./bank-review-model";
 import { BreakDecisionCard } from "./break-decision-card";
 import { REASON_LABELS, TimeBankCard, type TimeBankStatementResponse } from "@/features/dp/time-bank/time-bank-card";
@@ -77,7 +78,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   const [returned, setReturned] = useState<number | null>(null);
   const lines = (bank?.statement?.lines ?? []).filter((item) => item.competence === competence);
   const toDecide = lines.filter((item) => item.line.reason === "pending_approval" || item.line.nature === "review").length;
-  const pendingAbsences = person.absences.filter((item) => item.automatic && item.approval === "automatic_timeout" && (!ownDays || ownDays.has(item.startDate))).length;
+  const pendingAbsences = unconfirmedAbsenceCount(person, ownDays);
   const issues = pendingAbsences + (summary?.problemDays ?? 0) + (summary?.toTreat ?? 0) + pending + (closed ? 0 : returned ?? 0);
   const sanitized = closed || Boolean(summary?.loaded && returned !== null && issues === 0);
   // Aberto, vale o que o sistema exige para fechar: sem pendência na etapa 1 e toda hora extra com destino.
@@ -86,18 +87,12 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   // Só o que o servidor certamente recusa, nos dias desta organização. Alerta é conferido e liberado no próprio fechamento,
   // e leitura que falhou não cria trava.
   const mine = (date: string) => !ownDays || ownDays.has(date);
-  const openRequests = person.adjustments.filter((item) => item.status === "in_review" && mine(item.workDate)).length
-    + person.absences.filter((item) => ["submitted", "in_review", "adjustments_requested"].includes(item.status)
-      && (!ownDays || [...ownDays].some((date) => date >= item.startDate && date <= item.endDate))).length
-    + person.shiftSwaps.filter((item) => item.status === "pending" && mine(item.date)).length;
+  const openRequests = openRequestCount(person, ownDays);
   const openOvertime = review?.undecided.filter((item) => mine(item.date)).length ?? 0;
   const blockers = closed ? [] : [
-    returned === null || (!overtime.view && !overtime.error) ? "Aguarde a conferência dos dias." : null,
-    returned ? `${returned} ${returned === 1 ? "dia devolvido em aberto" : "dias devolvidos em aberto"} (etapa 1).` : null,
-    openRequests ? `${openRequests} ${openRequests === 1 ? "pedido sem decisão" : "pedidos sem decisão"} (etapa 1).` : null,
-    pendingAbsences ? "Confirme ou abone as faltas automáticas na etapa 1." : null,
-    openOvertime ? `${openOvertime} ${openOvertime === 1 ? "dia" : "dias"} de hora extra sem destino (etapa 2).` : null,
-  ].filter((item): item is string => item !== null);
+    ...(returned === null || (!overtime.view && !overtime.error) ? ["Aguarde a conferência dos dias."] : []),
+    ...closeBlockers({ returned: returned ?? 0, requests: openRequests, absences: pendingAbsences, overtime: openOvertime }),
+  ];
 
   const intervalDates = [...new Set([
     ...(alerts ?? []).filter((alert) => alert.interval).map((alert) => alert.date),
@@ -117,11 +112,8 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   const automatic = closed && bankDone ? steps.length - 1 : current;
   const active = chosen !== null && steps[chosen].state !== "locked" ? chosen : automatic;
 
-  const sum = (filter: (line: BankStatementLine["line"]) => boolean) => lines.filter((item) => filter(item.line)).reduce((total, item) => total + item.line.minutes, 0);
-  const bankPaid = lines.filter((item) => item.line.nature === "payroll_overtime" && (item.line.reason === "payroll_settlement" || item.line.reason === "credit_expired"));
-  const payrollByRate = [...lines.filter((item) => item.line.nature === "payroll_overtime" && !bankPaid.includes(item))
-    .reduce((map, item) => map.set(item.line.ratePercent ?? 0, (map.get(item.line.ratePercent ?? 0) ?? 0) + item.line.minutes), new Map<number, number>())]
-    .sort(([left], [right]) => left - right);
+  const totals = monthTotals(lines);
+  const { payrollByRate } = totals;
 
   const bankCard = <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed hideMonth={review ? competence : undefined} onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />;
 
@@ -235,17 +227,17 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
                 {payrollByRate.length ? payrollByRate.map(([rate, minutes]) => (
                   <li key={rate} className="flex justify-between"><span className="text-ds-ink-2">Hora extra {rate}%</span><strong className="font-ds-mono">{hm(minutes)}</strong></li>
                 )) : <li className="text-ds-ink-muted">Nenhuma hora extra paga na folha.</li>}
-                {bankPaid.length ? <li className="flex justify-between"><span className="text-ds-ink-2">Banco pago na folha (sem o adicional)</span><strong className="font-ds-mono">{hm(bankPaid.reduce((total, item) => total + item.line.minutes, 0))}</strong></li> : null}
-                {sum((line) => line.nature === "payroll_discount") ? <li className="flex justify-between"><span className="text-ds-ink-2">Descontos</span><strong className="font-ds-mono text-ds-danger">{hm(sum((line) => line.nature === "payroll_discount"))}</strong></li> : null}
+                {totals.bankPaid ? <li className="flex justify-between"><span className="text-ds-ink-2">Banco pago na folha (sem o adicional)</span><strong className="font-ds-mono">{hm(totals.bankPaid)}</strong></li> : null}
+                {totals.discount ? <li className="flex justify-between"><span className="text-ds-ink-2">Descontos</span><strong className="font-ds-mono text-ds-danger">{hm(totals.discount)}</strong></li> : null}
               </ul>
             </div>
             <div className="rounded-ds-card border border-ds-border bg-ds-surface px-4 py-3">
               <h4 className="text-sm font-black text-ds-ink">Para o banco de horas</h4>
               {!closed ? <p className="text-xs text-ds-ink-muted">Prévia pela política vigente; o oficial sai no fechamento.</p> : null}
               <ul className="mt-2 space-y-1.5 text-sm">
-                <li className="flex justify-between"><span className="text-ds-ink-2">Créditos</span><strong className="font-ds-mono text-ds-ok">{hm(sum((line) => line.nature === "bank_credit"))}</strong></li>
-                <li className="flex justify-between"><span className="text-ds-ink-2">Débitos</span><strong className="font-ds-mono text-ds-danger">{hm(sum((line) => line.nature === "bank_debit"))}</strong></li>
-                {sum((line) => line.nature === "review") ? <li className="flex justify-between"><span className="text-ds-ink-2">Em revisão</span><strong className="font-ds-mono text-ds-caution">{hm(sum((line) => line.nature === "review"))}</strong></li> : null}
+                <li className="flex justify-between"><span className="text-ds-ink-2">Créditos</span><strong className="font-ds-mono text-ds-ok">{hm(totals.credit)}</strong></li>
+                <li className="flex justify-between"><span className="text-ds-ink-2">Débitos</span><strong className="font-ds-mono text-ds-danger">{hm(totals.debit)}</strong></li>
+                {totals.review ? <li className="flex justify-between"><span className="text-ds-ink-2">Em revisão</span><strong className="font-ds-mono text-ds-caution">{hm(totals.review)}</strong></li> : null}
               </ul>
             </div>
           </div>

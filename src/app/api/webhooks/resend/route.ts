@@ -6,6 +6,11 @@ import { extractAppointmentProposal, hashAsoToken } from "@/features/hr/aso/work
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { maybeAdvanceAfterFirstAccess } from "@/lib/hr/onboarding-access-provisioning";
+import { ingestPayrollInbound, payrollInboundRecipient } from "@/features/dp/payroll-cycle/inbound.server";
+import { AppError } from "@/lib/observability/app-error";
+import { createStandardSecurityEnforcer } from "@/lib/security/enforcer";
+import { defineSecurityContract } from "@/lib/security/route-contract";
+import { secureRoute } from "@/lib/security/secure-route.server";
 import {
   ingestFinancialEmail,
   isFinancialInboundRecipient,
@@ -43,7 +48,7 @@ function eventErrorMessage(event: ResendWebhookEvent, status: string) {
   return null;
 }
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest) {
   const secret = process.env.RESEND_WEBHOOK_SECRET?.trim();
   if (!secret) {
     console.error("[resend-webhook] RESEND_WEBHOOK_SECRET não configurado.");
@@ -76,7 +81,8 @@ export async function POST(request: NextRequest) {
     const recipients = Array.isArray(event.data?.to) ? event.data.to : [];
     const token = recipients.map(value => value.match(/aso\+([^@]+)@/i)?.[1] ?? "").find(Boolean);
     const financialRecipient = isFinancialInboundRecipient(recipients);
-    if (!token && !financialRecipient) return NextResponse.json({ received: true, ignored: true });
+    const payrollRecipient = payrollInboundRecipient(recipients);
+    if (!token && !financialRecipient && !payrollRecipient) return NextResponse.json({ received: true, ignored: true });
     const apiKey = process.env.RESEND_API_KEY?.trim();
     if (!apiKey) return NextResponse.json({ error: "RESEND_API_KEY não configurada." }, { status: 503 });
 
@@ -88,6 +94,17 @@ export async function POST(request: NextRequest) {
       } catch (error) {
         console.error("[resend-webhook] Falha ao arquivar cobrança recebida.", error);
         return NextResponse.json({ error: "Falha ao arquivar a cobrança recebida." }, { status: 502 });
+      }
+    }
+
+    if (payrollRecipient) {
+      try {
+        const received = await retrieveReceivedEmail(emailId, apiKey);
+        const result = await ingestPayrollInbound({ eventId, eventAt, emailId, apiKey, recipient: payrollRecipient, received });
+        return NextResponse.json({ received: true, route: "payroll", ...result });
+      } catch (error) {
+        console.error("[resend-webhook] Falha na recepção da folha.", error instanceof Error ? error.name : 'unknown');
+        return NextResponse.json({ error: "Falha ao arquivar o extrato contábil." }, { status: 502 });
       }
     }
 
@@ -265,3 +282,30 @@ export async function POST(request: NextRequest) {
   }, { merge: true });
   return NextResponse.json({ received: true });
 }
+
+type StaticRouteContext = { params: Promise<Record<string, never>> };
+const contract = defineSecurityContract({ schemaVersion: 1, id: 'webhooks.resend.receive', version: 1,
+  surface: { method: 'POST', path: '/api/webhooks/resend' }, exposure: 'internal-service',
+  identity: { kind: 'signed-webhook', provider: 'resend' }, authorization: { kind: 'none' }, resourceScope: { kind: 'none' },
+  input: { kind: 'schema', schema: 'resend.webhook', unknownFields: 'strip' },
+  effects: { mode: 'external', audit: 'server-authoritative' }, errorExposure: 'sanitized' });
+const enforcer = createStandardSecurityEnforcer<NextRequest, StaticRouteContext, unknown, true, Record<string, unknown>, undefined>(contract, {
+  async authenticate({ request }) {
+    const secret = process.env.RESEND_WEBHOOK_SECRET?.trim();
+    if (!secret) throw new AppError({ code: 'RESEND_WEBHOOK_UNAVAILABLE', kind: 'TRANSIENT_EXTERNAL', httpStatus: 503, safeMessage: 'Webhook indisponível.' });
+    try {
+      new Webhook(secret).verify(await request.clone().text(), {
+        'svix-id': request.headers.get('svix-id') ?? '',
+        'svix-timestamp': request.headers.get('svix-timestamp') ?? '',
+        'svix-signature': request.headers.get('svix-signature') ?? '',
+      });
+    } catch { throw new AppError({ code: 'RESEND_WEBHOOK_SIGNATURE_INVALID', kind: 'AUTHENTICATION', safeMessage: 'Assinatura inválida.' }); }
+    return true as const;
+  },
+  async parseInput({ request }) {
+    const value = await request.clone().json().catch(() => null);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AppError({ code: 'RESEND_WEBHOOK_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Evento inválido.' });
+    return value as Record<string, unknown>;
+  },
+});
+export const POST = secureRoute({ contract, enforcer }, ({ request }) => handlePost(request));

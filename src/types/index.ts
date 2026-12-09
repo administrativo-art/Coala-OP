@@ -839,6 +839,11 @@ export type PermissionSet = {
     schedules: { view: boolean; create: boolean; edit: boolean; publish: boolean; delete: boolean; export: boolean; publishBizneo: boolean; assignExternal: boolean; };
     vacation: { viewAll: boolean; request: boolean; approve: boolean; manageSettings: boolean; };
     requests: { view: boolean; review: boolean; };
+    /** Responder conversas de contracheques; perfis antigos não recebem a permissão. */
+    payslips?: { respond: boolean; };
+    /** Monthly payroll permissions are separate from point closure and financial bank approval. */
+    payroll?: { view: boolean; manageContacts: boolean; sendToAccountant: boolean; bindIdentity: boolean; approveStatement: boolean; confirmRubrics: boolean; sendCorrections: boolean;
+      releaseReceipts: boolean; reviewReceipts: boolean; handoffFinance: boolean; };
     /** Consulta somente leitura do registro e banco de horas de terceiros; ausente em perfis antigos (desligado). */
     timeRecording?: { view: boolean; readLocation?: boolean; };
     /** Fechamento do ponto por competência; ausente em perfis antigos (desligado). */
@@ -2505,10 +2510,10 @@ export type Entity = {
       id: string;
       department: string;
       email: string;
-      purposes?: Array<'onboarding' | 'termination' | 'aso' | 'vacation'>;
+      purposes?: Array<'onboarding' | 'termination' | 'aso' | 'vacation' | 'payroll'>;
     }>;
   };
-  departmentEmailPurposes?: Array<'onboarding' | 'termination' | 'aso' | 'vacation'>;
+  departmentEmailPurposes?: Array<'onboarding' | 'termination' | 'aso' | 'vacation' | 'payroll'>;
   responsible?: string; // Only for pessoa_juridica
   documentSignatoryUserId?: string;
   documentSignatoryName?: string;
@@ -3138,6 +3143,9 @@ export const defaultGuestPermissions: PermissionSet = {
       schedules: { view: false, create: false, edit: false, publish: false, delete: false, export: false, publishBizneo: false, assignExternal: false },
       vacation: { viewAll: false, request: false, approve: false, manageSettings: false },
       requests: { view: false, review: false },
+      payslips: { respond: false },
+      payroll: { view: false, manageContacts: false, sendToAccountant: false, bindIdentity: false, approveStatement: false, confirmRubrics: false, sendCorrections: false,
+        releaseReceipts: false, reviewReceipts: false, handoffFinance: false },
       timeRecording: { view: false, readLocation: false },
       timeClosure: { close: false, reopen: false },
       responsibilities: { manage: false, receiveUnassignedAlerts: false },
@@ -3255,6 +3263,9 @@ export const defaultAdminPermissions: PermissionSet = {
       schedules: { view: true, create: true, edit: true, publish: true, delete: true, export: true, publishBizneo: true, assignExternal: true },
       vacation: { viewAll: true, request: true, approve: true, manageSettings: true },
       requests: { view: true, review: true },
+      payslips: { respond: true },
+      payroll: { view: true, manageContacts: true, sendToAccountant: true, bindIdentity: true, approveStatement: true, confirmRubrics: true, sendCorrections: true,
+        releaseReceipts: true, reviewReceipts: true, handoffFinance: true },
       timeRecording: { view: true, readLocation: false },
       timeClosure: { close: true, reopen: true },
       responsibilities: { manage: true, receiveUnassignedAlerts: true },
@@ -4016,7 +4027,7 @@ export type DPAbsenceApprovalLevel =
   | { kind: 'function'; functionId: string; fallbackJobRoleId?: string }
   | { kind: 'role'; jobRoleId: string };
 
-export type DPResponsibilityActivity = 'schedules' | 'vacations' | 'absences';
+export type DPResponsibilityActivity = 'schedules' | 'vacations' | 'time' | 'payslips' | 'absences';
 export type DPResponsibilityScope = { kind: 'unit_group' | 'unit'; id: string };
 export type DPResponsibilityCoverage = {
   id: string;
@@ -4071,6 +4082,8 @@ export type DPAbsencePolicy = {
   attachment: 'not_required' | 'required';
   approvalFlow: 'automatic' | 'manager' | 'dp' | 'manager_then_dp';
   approvalAssignments?: { manager?: DPAbsenceApprovalLevel[]; dp?: DPAbsenceApprovalLevel[] };
+  /** Exceção explícita: usa os níveis de DP deste tipo em vez da cobertura Ponto. */
+  dpApprovalOverride?: boolean;
   rejectionReasonRequired: boolean;
   allowFutureEdit: boolean;
   allowFutureCancel: boolean;

@@ -6,11 +6,15 @@ import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.MediaType.Companion.toMediaType
 import java.time.LocalDate
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton class DemoApi @Inject constructor() : ApiService {
     private val simulatedUserName = "Tiago Brasil"
+    private var simulatedSwapStatus = "pending"
+    private var simulatedSwapVersion = 1
     private val simulatedViewAsUsers = listOf(
         DeveloperViewAsUser("simulation-heucilene", "Heucilene Oliveira Ribeiro", "heucilene@coalashakes.com", jobRoleName = "Atendente", profileId = "profile-attendant"),
         DeveloperViewAsUser("simulation-edna", "Maria Edna Gois Ribeiro", "edna@coalashakes.com", jobRoleName = "Administrativo", profileId = "profile-administrative"),
@@ -339,8 +343,104 @@ import javax.inject.Singleton
             events = emptyList(), createdAt = now, updatedAt = now, viewerActions = ShiftSwapViewerActions(cancel = status == "pending"))
     }
     override suspend fun shiftSwapOptions() = simulatedSwapOptions()
-    override suspend fun shiftSwaps() = ShiftSwapRequests(listOf(simulatedSwap()))
-    override suspend fun requestShiftSwap(request: ShiftSwapCreate) = ShiftSwapCreated(simulatedSwap())
-    override suspend fun decideShiftSwap(requestId: String, request: ShiftSwapDecision) = ShiftSwapCreated(simulatedSwap(if (request.action == "accept") "accepted" else if (request.action == "reject") "rejected" else "cancelled", 2))
+    override suspend fun shiftSwaps() = ShiftSwapRequests(listOf(simulatedSwap(simulatedSwapStatus, simulatedSwapVersion)))
+    override suspend fun requestShiftSwap(request: ShiftSwapCreate): ShiftSwapCreated {
+        simulatedSwapStatus = "pending"; simulatedSwapVersion = 1
+        return ShiftSwapCreated(simulatedSwap(simulatedSwapStatus, simulatedSwapVersion))
+    }
+    override suspend fun decideShiftSwap(requestId: String, request: ShiftSwapDecision): ShiftSwapCreated {
+        simulatedSwapStatus = if (request.action == "accept") "awaiting_dp" else if (request.action == "reject") "rejected" else "cancelled"
+        simulatedSwapVersion += 1
+        return ShiftSwapCreated(simulatedSwap(simulatedSwapStatus, simulatedSwapVersion))
+    }
+    private val payrollMonth = java.time.YearMonth.now().minusMonths(1).toString()
+    private val payrollPaidBeforePreviewMonth = java.time.YearMonth.parse(payrollMonth).minusMonths(1).toString()
+    private val payrollSignedMonth = java.time.YearMonth.parse(payrollMonth).minusMonths(2).toString()
+    private val payrollOlderNoticeMonth = "2025-12"
+    private val payrollHash = "a".repeat(64)
+    private var payrollSignatureState = "not_started"
+    private var payrollOlderNoticeStatus = "sent"
+    private var payrollConversationState = "none"
+    private var payrollWaitingFor = "hr"
+    private var payrollRevision = 1
+    private val payrollConversationId = "c".repeat(64)
+    private val payrollMessages = mutableListOf<PayrollMessage>()
+    override suspend fun payrollMonths(view: String, year: Int, limit: Int, cursor: String?, expectedOwner: String) =
+        PayrollMonths(buildList {
+            if (year == java.time.YearMonth.parse(payrollMonth).year) add(PayrollMonth(payrollMonth, "available", payrollHash, payrollSignatureState,
+                if (payrollConversationState == "open") if (payrollWaitingFor == "employee") "awaiting_employee" else "awaiting_hr" else payrollConversationState))
+            if (year == java.time.YearMonth.parse(payrollSignedMonth).year) add(PayrollMonth(payrollSignedMonth, "available", payrollHash, "signed"))
+            if (year == 2025 && payrollOlderNoticeMonth != payrollSignedMonth)
+                add(PayrollMonth(payrollOlderNoticeMonth, "available", payrollHash, payrollOlderNoticeStatus))
+        })
+    override suspend fun payrollNotices(view: String, limit: Int, cursor: String?, expectedOwner: String) =
+        PayrollNotices(buildList {
+            if (payrollSignatureState !in setOf("signed", "refused") || payrollConversationState == "open" && payrollWaitingFor == "employee")
+                add(PayrollNotice(payrollMonth, payrollHash, payrollSignatureState,
+                    if (payrollConversationState == "open") if (payrollWaitingFor == "employee") "awaiting_employee" else "awaiting_hr" else "none"))
+            if (payrollOlderNoticeStatus !in setOf("signed", "refused"))
+                add(PayrollNotice(payrollOlderNoticeMonth, payrollHash, payrollOlderNoticeStatus, "none"))
+        })
+    override suspend fun payrollDetail(view: String, competence: String, expectedOwner: String) =
+        if (competence != payrollMonth && competence != payrollSignedMonth && competence != payrollOlderNoticeMonth) PayrollDetail("not_available") else PayrollDetail("available", payrollHash, competence,
+            "12345678000190", "recibo-demo", PayrollPrinted(
+                listOf(PayrollLine("100", "Salário base", "earning", "30 dias", 240000, "Valor demonstrativo do salário base."),
+                    PayrollLine("200", "Desconto demonstrativo", "deduction", null, 20000)),
+                listOf(PayrollAmount("Base INSS", 240000)), listOf(PayrollAmount("Líquido", 220000))),
+            PayrollPoint(listOf(PayrollDay("$competence-01", "08:00–17:00",
+                listOf(PayrollPunch("08:01", "$competence-01T08:01:00-03:00", 101, "original"),
+                    PayrollPunch("17:02", "$competence-01T17:02:00-03:00", 102, "original")), 541)),
+                PayrollEmployer("Empresa demonstração", "12345678000190")),
+            if (competence == payrollSignedMonth) "none" else payrollConversationState,
+            when (competence) { payrollSignedMonth -> "signed"; payrollOlderNoticeMonth -> payrollOlderNoticeStatus; else -> payrollSignatureState })
+    override suspend fun payrollSignature(competence: String, view: String, expectedOwner: String) =
+        PayrollSignature(when (competence) { payrollSignedMonth -> "signed"; payrollOlderNoticeMonth -> payrollOlderNoticeStatus; else -> payrollSignatureState }, payrollHash,
+            signedAvailable = competence == payrollSignedMonth || competence == payrollMonth && payrollSignatureState == "signed"
+                || competence == payrollOlderNoticeMonth && payrollOlderNoticeStatus == "signed",
+            link = if (view == "link" && competence != payrollSignedMonth
+                && (if (competence == payrollOlderNoticeMonth) payrollOlderNoticeStatus else payrollSignatureState) == "sent")
+                "https://assina.ae/assinatura-demo-invalida" else null)
+    override suspend fun payrollSignatureAction(request: JsonObject, expectedOwner: String): PayrollSignatureResult {
+        require(request["expectedPreviewHash"]?.jsonPrimitive?.content == payrollHash)
+        val next = if (request["action"]?.jsonPrimitive?.content == "refuse") "refused" else "sent"
+        val competence = request["competence"]?.jsonPrimitive?.content
+        if (competence == payrollOlderNoticeMonth) payrollOlderNoticeStatus = next else payrollSignatureState = next
+        return PayrollSignatureResult(next, if (next == "sent") "https://assina.ae/assinatura-demo-invalida" else null)
+    }
+    override suspend fun payrollSignedPdf(competence: String, view: String, expectedOwner: String): ResponseBody =
+        "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF".toResponseBody("application/pdf".toMediaType())
+    override suspend fun payrollConversations(competence: String, limit: Int, cursor: String?, expectedOwner: String) =
+        PayrollConversationList(if (payrollConversationState == "open") payrollConversationId else null,
+            if (payrollConversationState == "none") emptyList() else listOf(PayrollConversationSummary(payrollConversationId,
+                payrollConversationState, payrollWaitingFor.takeIf { payrollConversationState == "open" },
+                if (payrollWaitingFor == "employee") "2026-12-11T12:00:00Z" else null,
+                null, "2026-12-09T12:00:00Z", null, payrollRevision)))
+    override suspend fun payrollConversation(competence: String, conversationId: String, limit: Int, cursor: String?, expectedOwner: String) =
+        PayrollConversationDetail(payrollConversations(competence, limit, null, expectedOwner).items.first(),
+            PayrollMessagePage(payrollMessages.toList()))
+    override suspend fun payrollConversationAction(request: JsonObject, expectedOwner: String): PayrollConversationResult {
+        val action = request["action"]?.jsonPrimitive?.content
+        val text = request["message"]?.jsonPrimitive?.content
+        when (action) {
+            "open" -> { payrollConversationState = "open"; payrollWaitingFor = "hr"; payrollRevision = 1 }
+            "message" -> { payrollWaitingFor = "hr"; payrollRevision++ }
+            "close" -> { payrollConversationState = "closed"; payrollRevision++ }
+        }
+        if (text != null) payrollMessages += PayrollMessage("demo-${payrollMessages.size}", payrollMessages.size + 1,
+            "employee", null, text, java.time.Instant.now().toString())
+        return PayrollConversationResult(payrollConversationId, payrollRevision)
+    }
+    override suspend fun payrollPayments(competence: String, view: String, cursor: String?, expectedOwner: String) =
+        PayrollPaymentList(when (competence) {
+            payrollMonth -> listOf(PayrollPaymentItem("demo-cycle", "approved", true, true))
+            payrollPaidBeforePreviewMonth -> listOf(PayrollPaymentItem("demo-early-cycle", "approved", true, false))
+            else -> emptyList()
+        })
+    override suspend fun payrollPayment(competence: String, view: String, cycleId: String, source: String, expectedOwner: String) =
+        PayrollPaymentStatus(if (competence == payrollPaidBeforePreviewMonth || source == "previous") "paid" else "awaiting_financial_authorization", 2200.0,
+            "$competence-05", if (competence == payrollPaidBeforePreviewMonth || source == "previous") "$competence-05T15:00:00Z" else null,
+            competence == payrollPaidBeforePreviewMonth || source == "previous")
+    override suspend fun payrollPaymentProof(competence: String, view: String, cycleId: String, source: String, expectedOwner: String): ResponseBody =
+        "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF".toResponseBody("application/pdf".toMediaType())
     override suspend fun pair(request: PairScreen) = PairResponse(PairedScreen(request.screenId ?: "simulation-screen", if (request.screenId == null) "Tela 2" else "Tela 1", unitOf(request.kioskId).name, request.orientation), request.screenId == null)
 }

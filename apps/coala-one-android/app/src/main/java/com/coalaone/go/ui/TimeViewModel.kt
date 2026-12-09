@@ -614,7 +614,7 @@ private data class AbsenceAttempt(val idempotencyKey: String = UUID.randomUUID()
         mutable.update { it.copy(sentShiftSwap = created, shiftSwaps = api.shiftSwaps().requests, shiftSwapOptions = api.shiftSwapOptions()) }
     }
     fun decideShiftSwap(request: ShiftSwapRequest, action: String, reason: String? = null) = serverRun(
-        if (action == "accept") "Troca aceita e escala atualizada." else if (action == "reject") "Troca recusada." else "Proposta cancelada.") {
+        if (action == "accept") "Aceite registrado. A troca aguarda aprovação do DP." else if (action == "reject") "Troca recusada." else "Proposta cancelada.") {
         api.decideShiftSwap(request.id, ShiftSwapDecision(action, request.version, UUID.randomUUID().toString(), reason))
         mutable.update { it.copy(shiftSwaps = api.shiftSwaps().requests, shiftSwapOptions = api.shiftSwapOptions()) }
     }

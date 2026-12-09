@@ -10,7 +10,7 @@ import { hoursText, MIRROR_RENDERER_VERSION, MIRROR_TITLE, type MirrorAgreement,
 const KIND: Record<string, string> = { include: 'Inclusão', discard: 'Desconsideração', correct: 'Correção (desconsidera e inclui)' };
 const ADJUSTMENT_STATUS: Record<string, string> = { in_review: 'em análise', approved: 'aprovado', rejected: 'recusado', cancelled: 'cancelado' };
 const ABSENCE_STATUS: Record<string, string> = { approved: 'aprovada', rejected: 'recusada', cancelled: 'cancelada', submitted: 'enviada', in_review: 'em análise', adjustments_requested: 'ajustes pedidos' };
-const SHIFT_SWAP_STATUS: Record<string, string> = { pending: 'pendente', accepted: 'aceita', rejected: 'recusada', cancelled: 'cancelada', stale: 'não aplicada' };
+const SHIFT_SWAP_STATUS: Record<string, string> = { pending: 'pendente', awaiting_dp: 'aguardando DP', accepted: 'aprovada', rejected: 'recusada', cancelled: 'cancelada', stale: 'não aplicada' };
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const WEEKDAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const dateBR = (value: string) => value.slice(0, 10).split('-').reverse().join('/');

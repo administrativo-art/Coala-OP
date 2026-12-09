@@ -19,11 +19,11 @@ function shiftLabel(shift: Pick<ShiftSwapOption, 'date' | 'startTime' | 'endTime
 }
 function optionKey(shift: Pick<ShiftSwapOption, 'scheduleId' | 'shiftId'>) { return `${shift.scheduleId}:${shift.shiftId}`; }
 function statusLabel(status: ShiftSwapRequest['status']) {
-  return { pending: 'Aguardando resposta', accepted: 'Aceita', rejected: 'Recusada', cancelled: 'Cancelada', stale: 'Escala alterada' }[status];
+  return { pending: 'Aguardando resposta', awaiting_dp: 'Aguardando DP', accepted: 'Aprovada', rejected: 'Recusada', cancelled: 'Cancelada', stale: 'Escala alterada' }[status];
 }
 function statusTone(status: ShiftSwapRequest['status']) {
   if (status === 'accepted') return 'ok' as const;
-  if (status === 'pending') return 'warn' as const;
+  if (status === 'pending' || status === 'awaiting_dp') return 'warn' as const;
   if (status === 'rejected' || status === 'stale') return 'danger' as const;
   return 'neutral' as const;
 }
@@ -95,7 +95,7 @@ export function ShiftSwapRequestsSection({ firebaseUser, openCreateSignal = 0 }:
         operationId: crypto.randomUUID(), ...(action === 'reject' ? { reason: rejectReason.trim() } : {}) } as Parameters<typeof updateShiftSwapRequest>[2]);
       setSelected(response.request); setRejectReason('');
       await load();
-      toast({ title: action === 'accept' ? 'Troca aceita e escala atualizada.' : action === 'reject' ? 'Troca recusada.' : 'Troca cancelada.' });
+      toast({ title: action === 'accept' ? 'Aceite registrado. A troca aguarda aprovação do DP.' : action === 'reject' ? 'Troca recusada.' : 'Troca cancelada.' });
     } catch (cause) { toast({ variant: 'destructive', title: cause instanceof Error ? cause.message : 'Falha ao registrar a decisão.' }); }
     finally { setBusy(false); }
   }
@@ -132,7 +132,7 @@ export function ShiftSwapRequestsSection({ firebaseUser, openCreateSignal = 0 }:
         </PanelSection>
         <PanelSection title="Confirmação">
           <Textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} placeholder="Motivo da troca (opcional)" className="min-h-24" />
-          <p className="text-xs leading-5 text-ds-ink-muted">A outra pessoa receberá uma notificação. A escala só muda depois do aceite autenticado dela. Não informe diagnóstico, atestado ou outro dado de saúde no motivo.</p>
+          <p className="text-xs leading-5 text-ds-ink-muted">A outra pessoa receberá uma notificação. Depois do aceite autenticado, a troca ainda precisa da aprovação do DP; só então a escala muda. Não informe diagnóstico, atestado ou outro dado de saúde no motivo.</p>
         </PanelSection>
         <div className="mt-auto flex justify-end gap-2 border-t border-ds-divider pt-4"><Button variant="ds-secondary" onClick={() => setCreating(false)}>Cancelar</Button><Button variant="primary-page" disabled={!offered || !requested || busy || Boolean(reason.trim() && reason.trim().length < 5)} loading={busy} loadingLabel="Enviando…" onClick={() => void submit()}><Send className="h-4 w-4" />Enviar</Button></div>
       </SidePanel>
@@ -141,6 +141,7 @@ export function ShiftSwapRequestsSection({ firebaseUser, openCreateSignal = 0 }:
         {selected ? <>
           <PanelSection title="Proposta">
             <StatusPill variant={statusTone(selected.status)}>{statusLabel(selected.status)}</StatusPill>
+            {selected.status === 'awaiting_dp' ? <p className="text-xs text-ds-ink-muted">O colega aceitou. Os turnos continuam intactos até a aprovação do responsável por Ponto.</p> : null}
             <div className="grid gap-3 text-xs sm:grid-cols-2"><div><p className="font-extrabold text-ds-ink-faint">Turno oferecido</p><p className="mt-1 font-semibold text-ds-ink">{shiftLabel(selected.offeredShift, true)}</p></div><div><p className="font-extrabold text-ds-ink-faint">Turno solicitado</p><p className="mt-1 font-semibold text-ds-ink">{shiftLabel(selected.requestedShift, true)}</p></div></div>
             {selected.reason ? <p className="rounded-ds-md bg-ds-muted p-3 text-xs text-ds-ink-muted">{selected.reason}</p> : null}
           </PanelSection>
@@ -149,7 +150,7 @@ export function ShiftSwapRequestsSection({ firebaseUser, openCreateSignal = 0 }:
           </PanelSection>
           {selected.viewerActions?.accept || (selected.status === 'pending' && firebaseUser?.uid === selected.targetUid) ? <PanelSection title="Sua decisão">
             <Textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} maxLength={500} placeholder="Motivo obrigatório somente se recusar" className="min-h-20" />
-            <div className="flex flex-wrap gap-2"><Button variant="primary-page" disabled={busy} loading={busy} onClick={() => void decide('accept')}><Check className="h-4 w-4" />Aceitar e trocar</Button><Button variant="ds-secondary" disabled={busy || rejectReason.trim().length < 5} onClick={() => void decide('reject')}><X className="h-4 w-4" />Recusar</Button></div>
+            <div className="flex flex-wrap gap-2"><Button variant="primary-page" disabled={busy} loading={busy} onClick={() => void decide('accept')}><Check className="h-4 w-4" />Aceitar proposta</Button><Button variant="ds-secondary" disabled={busy || rejectReason.trim().length < 5} onClick={() => void decide('reject')}><X className="h-4 w-4" />Recusar</Button></div>
           </PanelSection> : null}
           {selected.viewerActions?.cancel || (selected.status === 'pending' && firebaseUser?.uid === selected.requesterUid) ? <div className="mt-auto border-t border-ds-divider pt-4"><Button variant="danger-link" disabled={busy} onClick={() => void decide('cancel')}><X className="h-4 w-4" />Cancelar proposta</Button></div> : null}
         </> : null}

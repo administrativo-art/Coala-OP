@@ -16,8 +16,18 @@ export function closingTermText(input: { name: string; month: string }) {
   ];
 }
 
-/** Posição do carimbo de assinatura na Autentique, em porcentagem da página a partir do alto. O campo desenhado a envolve. */
-export const SIGNATURE_POSITION = { x: 50, y: 60 };
+/** Shared provider placement, rendered field and the small ink-only tolerance in PDF coordinates. */
+export const PAYROLL_SIGNATURE_GEOMETRY = (() => {
+  const position = { x: 50, y: 60 };
+  const anchor = PAGE.height * (1 - position.y / 100);
+  const width = 300, x = (PAGE.width - width) / 2, top = anchor + 56;
+  return { position, anchor,
+    field: { x, top, width, height: 112 },
+    inner: { x: x + 10, top: top - 24, width: width - 20, height: 58 },
+    ink: { left: x + 30, right: x + width - 30, bottom: anchor - 10, top: anchor + 25 } };
+})();
+/** Percent coordinates passed to Autentique; derived from the same geometry as the raster comparator. */
+export const SIGNATURE_POSITION = PAYROLL_SIGNATURE_GEOMETRY.position;
 
 /** Página do termo, com o campo de assinatura do colaborador. Data e hora ficam no registro eletrônico. */
 async function renderTermPage(name: string, month: string) {
@@ -26,11 +36,11 @@ async function renderTermPage(name: string, month: string) {
   kit.heading(`Fechamento de ponto · ${month}`, 'Termo de recebimento e ciência', name);
   kit.space(8);
   for (const paragraph of closingTermText({ name, month })) kit.paragraph(paragraph, { size: 10, gap: 9 });
-  const anchor = PAGE.height * (1 - SIGNATURE_POSITION.y / 100);
-  const width = 300; const x = (PAGE.width - width) / 2; const top = anchor + 56;
-  kit.box(x, top, width, 112, COLORS.soft, 10);
+  const { anchor, field, inner } = PAYROLL_SIGNATURE_GEOMETRY;
+  const { x, top, width } = field;
+  kit.box(x, top, width, field.height, COLORS.soft, 10);
   kit.put('DE ACORDO DO COLABORADOR', x + 14, top - 16, { size: 7, font: 'bold', color: COLORS.pink });
-  kit.box(x + 10, top - 24, width - 20, 58, COLORS.white, 7);
+  kit.box(inner.x, inner.top, inner.width, inner.height, COLORS.white, 7);
   kit.page().drawLine({ start: { x: x + 26, y: anchor - 20 }, end: { x: x + width - 26, y: anchor - 20 }, thickness: 0.8, color: COLORS.ink });
   kit.put(name, x + 14, top - 96, { size: 9, font: 'bold', width: width - 28 });
   kit.put('Assinatura eletrônica pela Autentique.', PAGE.margin, top - 126, { size: 7.5, color: COLORS.muted, width: CONTENT_WIDTH });
@@ -66,9 +76,5 @@ export async function composeClosingPackage(input: { mirror: Uint8Array; payslip
 export const closingPackagePath = (workspaceId: string, competence: string, version: number, uid: string) =>
   `time-closing-packages/${workspaceId}/${competence}/v${version}/${uid}`;
 
-/** Prazo da assinatura (decisão do programador, 20/10/2026): 24 horas depois do envio. */
-export const SIGNATURE_DEADLINE_MS = 24 * 60 * 60_000;
-/** Atrasado: recusado, ou enviado há mais de 24 horas sem assinatura. Bloqueia a finalização do fechamento. */
-export function isOverdue(pack: { status: string; sentAt: string | null }, now: Date) {
-  return pack.status === 'refused' || (pack.status === 'sent' && Boolean(pack.sentAt) && now.getTime() - Date.parse(pack.sentAt!) > SIGNATURE_DEADLINE_MS);
-}
+/** Legacy compatibility only: no signature timeout reopens a document or blocks point finalization. */
+export function isOverdue(_pack: { status: string; sentAt: string | null }, _now: Date) { return false; }

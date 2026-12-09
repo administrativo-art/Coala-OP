@@ -1,0 +1,334 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
+import { enableServerOnlyTestImports } from '../helpers/server-only-runtime.mjs';
+
+assertFirestoreEmulatorSafety({ projectId: 'demo-coala-repository' });
+enableServerOnlyTestImports('demo-coala-repository');
+const { dbAdmin } = await import('../../src/lib/firebase-admin.ts');
+const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
+const { financialDbAdmin } = await import('../../src/lib/firebase-financial-admin.ts');
+const { competenceDocument, reopenOrganizationCompetence } = await import('../../src/features/dp/time-adjustments/organization-closure.server.ts');
+const { repPCompetenceFenceRef } = await import('../../src/features/dp/rep-p/competence-fence.server.ts');
+const { responsibilityCoverageId } = await import('../../src/features/dp/responsibility-coverage/service.server.ts');
+const { payrollCycleId } = await import('../../src/features/dp/payroll-cycle/service.server.ts');
+const { handoffPayrollReceiptToFinance, readPayrollFinancePreview, readRegionalPayrollPaymentStatus } = await import('../../src/features/dp/payroll-cycle/finance.server.ts');
+const { reconcileExpenseProvisionOnServer } = await import('../../src/features/financial/expense-provision-reconciliation.server.ts');
+const { readOwnPayrollPayment } = await import('../../src/features/dp/payroll-cycle/owner-payment.server.ts');
+const { readOwnPayrollPreview } = await import('../../src/features/dp/payroll-cycle/payroll-preview.server.ts');
+const { payrollExpenseDocumentId, payrollSalaryProvisionSeriesKey } = await import('../../src/features/financial/lib/payroll-provisions.ts');
+const { financialServiceApprovalRejection } = await import('../../src/features/financial/payment-requests/service-approval-policy.ts');
+const { authorizePaymentRequest, completeSource, createPaymentRequest, submitPaymentRequest } = await import('../../src/features/financial/payment-requests/service.server.ts');
+const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa ordem para autorização humana', async (t) => {
+  const workspaceId = 'coala', competence = '2026-11', suffix = randomUUID().slice(0, 8);
+  const uid = `salary-${suffix}-uid`, employeeId = `salary-${suffix}-employee`, unitId = `salary-${suffix}-unit`;
+  const actorUid = `salary-${suffix}-actor`, organizationKey = `unit:${unitId}`;
+  const otherPartKey = `unit:${unitId}-other`;
+  const cycleId = payrollCycleId(workspaceId, competence, organizationKey, 1), receiptVersionId = 'a'.repeat(64);
+  const receiptHash = 'b'.repeat(64), statementHash = 'c'.repeat(64), derivedHash = 'd'.repeat(64);
+  const statementId = hash([cycleId, 'statement']), bindingId = hash([cycleId, 'binding']);
+  const receiptId = hash([cycleId, uid]), headId = hash([workspaceId, uid]), historyId = `${headId}_r1`;
+  const handoffId = hash([cycleId, uid, receiptVersionId]);
+  const provisionId = `salary-${suffix}-forecast`, expenseId = payrollExpenseDocumentId(employeeId, competence, 'salary');
+  const artifactId = `payroll-receipt-${suffix}-document`;
+  const orderId = `salary-${suffix}-request`, employerCnpj = '12345678000190';
+  const secondCycleId = hash([cycleId, 'second-region']), otherUid = `salary-${suffix}-other`;
+  const cycleRef = hrDbAdmin.collection('dp_payrollCycles').doc(cycleId);
+  const receiptRef = hrDbAdmin.collection('dp_payrollReceipts').doc(receiptId);
+  const provisionRef = financialDbAdmin.collection('expenses').doc(provisionId);
+  const expenseRef = financialDbAdmin.collection('expenses').doc(expenseId);
+  const requestRef = financialDbAdmin.collection('bankPaymentRequests').doc(orderId);
+  const closureRef = competenceDocument(hrDbAdmin, workspaceId, competence);
+  const created = [], track = (ref) => { created.push(ref); return ref; };
+  t.after(async () => { await Promise.all(created.reverse().map((ref) => ref.delete().catch(() => undefined))); });
+  const actor = { workspace_id: workspaceId, decoded: { uid: actorUid }, viewAs: null,
+    userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: [unitId], email: 'operator@example.test' }, isDefaultAdmin: false,
+    permissions: { dp: { view: true, payroll: { view: true, handoffFinance: true } } } };
+  const fakeNow = () => new Date('2026-12-09T12:00:00Z');
+  await Promise.all([
+    track(dbAdmin.collection('dp_units').doc(unitId)).set({ workspaceId, name: 'Demo' }),
+    track(dbAdmin.collection('users').doc(uid)).set({ hrEmployeeId: employeeId }),
+    track(dbAdmin.collection('users').doc(otherUid)).set({ hrEmployeeId: `other-${employeeId}` }),
+    track(hrDbAdmin.collection('employees').doc(employeeId)).set({ auth_uid: uid }),
+    track(hrDbAdmin.collection('employees').doc(`other-${employeeId}`)).set({ auth_uid: otherUid }),
+    track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([secondCycleId, uid]))).set({ workspaceId, cycleId: secondCycleId,
+      competence, uid, employeeId, subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`], status: 'approved' }),
+    track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([secondCycleId, otherUid]))).set({ workspaceId, cycleId: secondCycleId,
+      competence, uid: otherUid, employeeId: `other-${employeeId}`,
+      subjectKeys: [`main.users:${otherUid}`, `hr.employees:other-${employeeId}`], status: 'approved' }),
+    track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([secondCycleId, uid, 'foreign']))).set({ workspaceId: 'foreign', cycleId: secondCycleId,
+      competence, uid, employeeId, subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`], status: 'approved' }),
+    track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([secondCycleId, uid, 'old-employee']))).set({ workspaceId, cycleId: secondCycleId,
+      competence, uid, employeeId: `old-${employeeId}`, subjectKeys: [`main.users:${uid}`, `hr.employees:old-${employeeId}`], status: 'approved' }),
+    track(dbAdmin.collection('dp_employmentReferenceHeads').doc(headId)).set({ historyId, revision: 1 }),
+    track(closureRef).set({ workspaceId, competence,
+      organizations: { [organizationKey]: { status: 'closed', version: 1, manifestHash: 'manifest', unitIds: [unitId],
+        peopleCount: 1, frozenDays: { [uid]: '1'.repeat(30) }, lockedDays: {}, reopenings: [],
+        counts: { adjustments: 0, absences: 0, shiftSwaps: 0 }, changes: null },
+        [otherPartKey]: { status: 'closed', version: 2, manifestHash: 'other-manifest', unitIds: [unitId],
+          frozenDays: { [uid]: '0'.repeat(15) + '1'.repeat(15) }, reopenings: [] } },
+      completions: { [uid]: { version: 2, parts: { [organizationKey]: 1, [otherPartKey]: 2 } } } }),
+    track(cycleRef).set({ id: cycleId, workspaceId, competence, organizationKey, closureVersion: 1,
+      closureManifestHash: 'manifest', unitIds: [unitId], subjectKeys: [`main.users:${uid}`], personCount: 1,
+      status: 'receipt_review', revision: 5, approvedStatementVersionId: statementId, approvedStatementHash: statementHash }),
+    track(hrDbAdmin.collection('dp_payrollStatementVersions').doc(statementId)).set({ workspaceId, cycleId,
+      statementHash, status: 'approved' }),
+    track(hrDbAdmin.collection('dp_payrollIdentityBindings').doc(bindingId)).set({ workspaceId, competence,
+      uid, employeeId, version: 1, employerCnpj, fiscalEmployerUnitId: unitId,
+      employmentHistoryId: historyId, employmentRevision: 1 }),
+    track(hrDbAdmin.collection('employeeDocuments').doc(artifactId)).set({ workspaceId, payrollCycleId: cycleId,
+      payrollReceiptVersionId: receiptVersionId, status: 'stored', accessPolicyId: 'ADMIN_ONLY', contentHash: derivedHash }),
+    track(receiptRef).set({ id: receiptId, workspaceId, cycleId, competence, uid, employeeId, status: 'approved',
+      receiptHash, versionId: receiptVersionId, approvedStatementVersionId: statementId,
+      approvedStatementHash: statementHash, bindingId, bindingVersion: 1,
+      netCents: 180000, derivedHash, derivedDocumentId: artifactId,
+      subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`] }),
+    track(provisionRef).set({ workspaceId, employeeId: uid,
+      payrollEarningType: 'salary', provisionType: 'forecast', status: 'provisioned',
+      provisionSeriesKey: payrollSalaryProvisionSeriesKey(uid), provisionCompetence: competence,
+      totalValue: 1900, description: `Salário ${competence} ${employeeId}`, dueDate: '2026-12-10',
+      resultCenter: unitId, accountId: 'salaries', plannedPaymentMethodType: 'pix' }),
+  ]);
+  const input = { cycleId, uid, employeeId, receiptVersionId, receiptHash, approvedStatementHash: statementHash,
+    provisionId, scheduledFor: '2026-12-10', scheduledForConfirmed: true, expectedCycleRevision: 5, operationId: randomUUID() };
+  const collisionRef = track(hrDbAdmin.collection('employees').doc(uid));
+  await collisionRef.set({ auth_uid: 'another-person' });
+  await assert.rejects(readPayrollFinancePreview(actor, { cycleId, view: 'preview', uid },
+    { now: fakeNow }), { code: 'DP_PAYROLL_FINANCE_ALIAS_COLLISION' });
+  await collisionRef.delete();
+  const duplicateRef = track(financialDbAdmin.collection('expenses').doc(`salary-${suffix}-duplicate`));
+  await duplicateRef.set({ workspaceId, employeeId, payrollEarningType: 'salary', provisionType: 'forecast',
+    status: 'provisioned', provisionSeriesKey: payrollSalaryProvisionSeriesKey(employeeId),
+    provisionCompetence: competence, totalValue: 1900 });
+  await assert.rejects(readPayrollFinancePreview(actor, { cycleId, view: 'preview', uid },
+    { now: fakeNow }), { code: 'DP_PAYROLL_FINANCE_PROVISION_UNPROVEN' });
+  await duplicateRef.delete();
+  const preview = await readPayrollFinancePreview(actor, { cycleId, view: 'preview', uid }, { now: fakeNow });
+  assert.equal(preview.provision.id, provisionId);
+  assert.equal(preview.provision.identitySource, 'main.users');
+  assert.equal(preview.suggestedScheduledFor, input.scheduledFor);
+  assert.equal(preview.receiptVersionId, input.receiptVersionId);
+  assert.equal(preview.expectedCycleRevision, input.expectedCycleRevision);
+  assert.deepEqual({ uid: preview.uid, employeeId: preview.employeeId, receiptHash: preview.receiptHash,
+    approvedStatementHash: preview.approvedStatementHash },
+  { uid: input.uid, employeeId: input.employeeId, receiptHash: input.receiptHash,
+    approvedStatementHash: input.approvedStatementHash });
+  let calls = 0;
+  const createOrder = async (request, paymentActor) => {
+    calls += 1;
+    assert.ok([actorUid, `${actorUid}-second`].includes(paymentActor.uid), 'ator financeiro continua humano autenticado');
+    assert.equal(request.sourceType, 'salary'); assert.equal(request.amount, 1800);
+    if (calls === 1) throw new Error('Demo provider interruption before order');
+    await financialDbAdmin.runTransaction(async (tx) => {
+      const currentExpense = await tx.get(expenseRef);
+      assert.equal(currentExpense.get('status'), 'pending');
+      tx.update(expenseRef, { paymentRequestId: orderId });
+      tx.create(requestRef, { workspaceId, sourceType: 'salary', sourceId: expenseId, expenseId,
+        beneficiaryReference: request.beneficiaryReference, amount: request.amount, description: request.description,
+        scheduledFor: request.scheduledFor, status: 'awaiting_financial_authorization', proofStoragePath: null });
+    });
+    return { id: orderId, status: 'awaiting_financial_authorization' };
+  };
+  const deps = { createOrder, reconcile: reconcileExpenseProvisionOnServer, now: fakeNow };
+  await closureRef.update({ [`completions.${uid}`]: null });
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps),
+    { code: 'DP_PAYROLL_FINANCE_SOURCE_STALE' });
+  assert.equal((await provisionRef.get()).get('status'), 'provisioned');
+  await closureRef.update({ [`completions.${uid}`]: { version: 2,
+    parts: { [organizationKey]: 1, [otherPartKey]: 2 } } });
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, { ...input, scheduledFor: '2026-12-08' }, deps),
+    { code: 'DP_PAYROLL_FINANCE_DATE_PAST' });
+  assert.equal((await provisionRef.get()).get('status'), 'provisioned');
+  assert.equal((await hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId).get()).exists, false);
+  await assert.rejects(handoffPayrollReceiptToFinance({ ...actor,
+    permissions: { dp: { view: true, payroll: { view: true, handoffFinance: false } } } }, input,
+  deps), { code: 'DP_PAYROLL_PERMISSION_DENIED' });
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps), /Demo provider interruption/);
+  assert.equal((await expenseRef.get()).get('totalValue'), 1800);
+  assert.equal((await provisionRef.get()).get('status'), 'reconciled');
+  assert.equal((await hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId).get()).get('status'), 'expense_ready');
+  await cycleRef.update({ revision: 6 }); // outra pessoa mudou o ciclo, sem alterar este recibo
+  const pending = await readPayrollFinancePreview(actor, { cycleId, view: 'preview', uid }, { now: fakeNow });
+  assert.equal(pending.pendingHandoff.operationId, input.operationId);
+  assert.equal(pending.pendingHandoff.expectedCycleRevision, input.expectedCycleRevision);
+  const secondActor = { ...actor, decoded: { uid: `${actorUid}-second` } };
+  const result = await handoffPayrollReceiptToFinance(secondActor, { ...input,
+    expectedCycleRevision: pending.pendingHandoff.expectedCycleRevision,
+    operationId: pending.pendingHandoff.operationId }, deps);
+  assert.deepEqual({ request: result.paymentRequestId, status: result.paymentRequestStatus },
+    { request: orderId, status: 'awaiting_financial_authorization' });
+  assert.equal(calls, 2);
+  assert.equal((await handoffPayrollReceiptToFinance(actor, input, deps)).replayed, true);
+  assert.equal(calls, 2, 'retry não emite segunda ordem');
+  const status = await readRegionalPayrollPaymentStatus(actor, { cycleId });
+  assert.equal(status.people[0].paymentStatus, 'awaiting_financial_authorization');
+  const request = { id: orderId, workspaceId, sourceType: 'salary', sourceId: expenseId,
+    expenseId, paymentRail: 'pix', beneficiaryReference: { sourceType: 'employee', sourceId: employeeId },
+    amount: 1800, status: 'awaiting_financial_authorization', idempotencyKey: 'demo' };
+  assert.equal(financialServiceApprovalRejection({ request, inboxMessageId: '', inboxMessage: null,
+    allowedSourceIds: new Set([expenseId]), workspaceId, today: '2026-12-09' }), 'origem não autorizada');
+  const salaryRequestInput = { sourceType: 'salary', sourceId: expenseId, expenseId,
+    beneficiaryReference: { sourceType: 'employee', sourceId: employeeId }, amount: 1800,
+    description: (await expenseRef.get()).get('description'), scheduledFor: input.scheduledFor };
+  await assert.rejects(createPaymentRequest(salaryRequestInput, { uid: actorUid, email: null },
+    async () => { await expenseRef.update({ totalValue: 1700 }); }), /valor do Pix diverge/i);
+  await expenseRef.update({ totalValue: 1800 });
+  let bankCalls = 0;
+  const forbiddenBank = async () => { bankCalls += 1; throw new Error('Banco real proibido no ensaio demo'); };
+  const timeCoverageId = responsibilityCoverageId(workspaceId, 'time', { kind: 'unit', id: unitId });
+  const timeProfileId = `${actorUid}-time-profile`;
+  await Promise.all([
+    track(dbAdmin.collection('profiles').doc(timeProfileId)).set({ permissions: { dp: { view: true,
+      timeClosure: { reopen: true } } } }),
+    track(dbAdmin.collection('dp_responsibilityCoverages').doc(timeCoverageId)).set({ workspaceId,
+      activity: 'time', scope: { kind: 'unit', id: unitId }, state: 'active', version: 1,
+      levels: [{ kind: 'people', personIds: [actorUid] }], participantKeys: [`main.users:${actorUid}`] }),
+    track(dbAdmin.collection('users').doc(actorUid)).set({ isActive: true, profileId: timeProfileId,
+      unitAccessScope: 'selected', unitAccessUnitIds: [unitId] }),
+  ]);
+  track(repPCompetenceFenceRef(hrDbAdmin, workspaceId, competence));
+  const reopened = await reopenOrganizationCompetence({ ...actor,
+    permissions: { dp: { view: true, timeClosure: { reopen: true } } } },
+  { competence, organizationKey, expectedVersion: 1, reason: 'Revisão do ponto antes de autorizar salário' },
+  { hrDb: hrDbAdmin, repDb: hrDbAdmin, mainDb: dbAdmin,
+    clock: { read: async () => ({ instant: fakeNow() }) },
+    deleteDocument: async () => { throw new Error('Provider não deve ser chamado'); },
+    hasProviderAct: async () => { throw new Error('Provider não deve ser chamado'); } });
+  assert.equal(reopened.status, 'open');
+  await assert.rejects(authorizePaymentRequest(orderId, { uid: actorUid, email: 'operator@example.test' }, forbiddenBank),
+    /fonte aprovada da folha mudou/i);
+  await requestRef.update({ status: 'ready_to_submit' });
+  await assert.rejects(submitPaymentRequest(orderId, { uid: actorUid, email: 'operator@example.test' },
+    undefined, forbiddenBank), /fonte aprovada da folha mudou/i);
+  assert.equal(bankCalls, 0);
+  assert.equal((await hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId).get()).get('status'),
+    'needs_financial_treatment');
+  await requestRef.update({ status: 'awaiting_financial_authorization' });
+  await closureRef.update({ [`organizations.${organizationKey}.status`]: 'closed',
+    [`completions.${uid}`]: { version: 2, parts: { [organizationKey]: 1, [otherPartKey]: 2 } } });
+  await closureRef.update({ [`organizations.${otherPartKey}.manifestHash`]: 'changed-manifest' });
+  await assert.rejects(authorizePaymentRequest(orderId, { uid: actorUid, email: 'operator@example.test' }, forbiddenBank),
+    /fonte aprovada da folha mudou/i);
+  await closureRef.update({ [`organizations.${otherPartKey}.manifestHash`]: 'other-manifest' });
+  await receiptRef.update({ receiptHash: 'e'.repeat(64) });
+  await assert.rejects(authorizePaymentRequest(orderId, { uid: actorUid, email: 'operator@example.test' }, forbiddenBank),
+    /fonte aprovada da folha mudou/i);
+  await requestRef.update({ status: 'ready_to_submit' });
+  await assert.rejects(submitPaymentRequest(orderId, { uid: actorUid, email: 'operator@example.test' },
+    undefined, forbiddenBank),
+    /fonte aprovada da folha mudou/i);
+  assert.equal(bankCalls, 0, 'nenhum transporte bancário deve ser chamado');
+  assert.equal((await hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId).get()).get('status'),
+    'needs_financial_treatment');
+  assert.equal((await receiptRef.get()).get('financialStatus'), 'needs_financial_treatment');
+  await requestRef.update({ status: 'awaiting_financial_authorization' });
+  await receiptRef.update({ receiptHash });
+  const owner = { ...actor, decoded: { uid }, viewAs: null, permissions: {} };
+  assert.deepEqual(await readOwnPayrollPreview(owner, { competence, view: 'detail' }), { status: 'not_available' });
+  const ownedCycles = await readOwnPayrollPayment(owner, { competence, view: 'list' });
+  assert.equal(ownedCycles.items.length, 2);
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, view: 'status' })).status, 'awaiting_financial_authorization');
+  assert.deepEqual(await readOwnPayrollPayment(owner, { competence, cycleId: secondCycleId, view: 'status' }), { status: 'not_available' });
+  assert.deepEqual(await readOwnPayrollPayment({ ...owner, decoded: { uid: otherUid } },
+    { competence, cycleId, view: 'status' }), { status: 'not_available' });
+  await dbAdmin.collection('users').doc(otherUid).update({ workspaceId: 'foreign' });
+  await assert.rejects(readOwnPayrollPayment({ ...owner, decoded: { uid: otherUid } },
+    { competence, cycleId: secondCycleId, view: 'status' }), { code: 'DP_PAYROLL_OWNER_LINK_MISSING' });
+  await assert.rejects(readOwnPayrollPayment({ ...owner, viewAs: { uid: actorUid } }, { competence, cycleId, view: 'status' }),
+    { code: 'DP_PAYROLL_OWNER_CONTEXT_DENIED' });
+  await assert.rejects(readOwnPayrollPayment(owner, { competence, cycleId, view: 'proof' }), { code: 'DP_PAYROLL_OWNER_PROOF_NOT_PAID' });
+  const proofPath = `financial/payment-proofs/${orderId}/comprovante-pagamento.pdf`;
+  const proofBytes = Buffer.from('%PDF-1.4\n%%EOF');
+  const proofHash = createHash('sha256').update(proofBytes).digest('hex');
+  const proofGeneration = '101';
+  track(financialDbAdmin.collection('payments').doc(`inter_${orderId}`));
+  track(financialDbAdmin.collection('transactions').doc(`inter_${orderId}`));
+  await requestRef.update({ status: 'paid', proofStoragePath: proofPath, proofSha256: proofHash, proofGeneration,
+    paidAt: '2026-12-10T12:00:00.000Z' });
+  await closureRef.update({ [`organizations.${organizationKey}.status`]: 'open', [`completions.${uid}`]: null });
+  const paidRequest = { id: orderId, ...(await requestRef.get()).data() };
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, view: 'status' })).proofAvailable, false,
+    'pedido pinado antes da projeção financeira não libera bytes');
+  await completeSource(paidRequest);
+  await completeSource(paidRequest);
+  const paymentRef = financialDbAdmin.collection('payments').doc(`inter_${orderId}`);
+  const transactionRef = financialDbAdmin.collection('transactions').doc(`inter_${orderId}`);
+  assert.equal((await paymentRef.get()).get('paymentRequestId'), orderId);
+  assert.equal((await transactionRef.get()).get('paymentRequestId'), orderId);
+  for (const [ref, field, altered] of [
+    [paymentRef, 'proofStoragePath', 'financial/payment-proofs/other/comprovante-pagamento.pdf'],
+    [paymentRef, 'paidAt', '2026-12-11T12:00:00.000Z'],
+    [paymentRef, 'proofSha256', '0'.repeat(64)],
+    [transactionRef, 'proofStoragePath', 'financial/payment-proofs/other/comprovante-pagamento.pdf'],
+    [transactionRef, 'date', '2026-12-11T12:00:00.000Z'],
+    [transactionRef, 'proofGeneration', '102'],
+    [expenseRef, 'paymentProofStoragePath', 'financial/payment-proofs/other/comprovante-pagamento.pdf'],
+    [expenseRef, 'paidAt', '2026-12-11T12:00:00.000Z'],
+    [expenseRef, 'paymentProofGeneration', '102'],
+  ]) {
+    const original = (await ref.get()).get(field);
+    await ref.update({ [field]: altered });
+    await assert.rejects(completeSource(paidRequest), /Projeção salarial anterior incompleta ou divergente/,
+      `${ref.path}.${field} divergente deve falhar`);
+    await ref.update({ [field]: original });
+  }
+  for (const patch of [
+    { proofStoragePath: 'financial/payment-proofs/other/comprovante-pagamento.pdf' },
+    { paidAt: '2026-12-11T12:00:00.000Z' },
+    { proofSha256: '0'.repeat(64) },
+  ]) await assert.rejects(completeSource({ ...paidRequest, ...patch }));
+  for (const patch of [
+    { sourceId: 'other-expense' },
+    { beneficiaryReference: { ...paidRequest.beneficiaryReference, sourceType: 'supplier' } },
+    { beneficiaryReference: undefined },
+  ]) await assert.rejects(completeSource({ ...paidRequest, ...patch }),
+    /Origem salarial não corresponde à despesa e ao empregado/);
+  await completeSource(paidRequest);
+  assert.equal((await paymentRef.get()).get('paymentRequestId'), orderId);
+  assert.equal((await transactionRef.get()).get('paymentRequestId'), orderId);
+  const proof = await readOwnPayrollPayment(owner, { competence, cycleId, view: 'proof' }, {
+    readProof: async () => ({ bytes: proofBytes, generation: proofGeneration }) });
+  assert.equal(proof.status, 'paid'); assert.ok(proof.bytes.subarray(0, 5).equals(Buffer.from('%PDF-')));
+  await receiptRef.update({ previousFinancialIntentId: handoffId });
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, source: 'previous', view: 'status' })).proofAvailable, true);
+  // Interruption after request pin and before expense projection must expose no personal proof;
+  // restoring the exact source pin models the idempotent same-DB projection retry.
+  await expenseRef.update({ paymentProofSha256: null, paymentProofGeneration: null });
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, view: 'status' })).proofAvailable, false);
+  await expenseRef.update({ paymentProofSha256: proofHash, paymentProofGeneration: proofGeneration });
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, view: 'status' })).proofAvailable, true);
+  await assert.rejects(readOwnPayrollPayment(owner, { competence, cycleId, view: 'proof' }, {
+    readProof: async () => ({ bytes: Buffer.from('%PDF-1.4\nOTHER\n%%EOF'), generation: proofGeneration }),
+  }), { code: 'DP_PAYROLL_OWNER_PROOF_INVALID' });
+  await assert.rejects(readOwnPayrollPayment(owner, { competence, cycleId, view: 'proof' }, {
+    readProof: async () => ({ bytes: proofBytes, generation: '102' }),
+  }), { code: 'DP_PAYROLL_OWNER_PROOF_INVALID' });
+  await expenseRef.update({ paymentProofGeneration: '102' });
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, view: 'status' })).proofAvailable, false);
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, source: 'previous', view: 'status' })).proofAvailable, false);
+  await expenseRef.update({ paymentProofGeneration: proofGeneration });
+  const oldOrderId = `${orderId}-historical`, oldIntentId = `${handoffId}-historical`;
+  track(financialDbAdmin.collection('bankPaymentRequests').doc(oldOrderId));
+  track(hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(oldIntentId));
+  await financialDbAdmin.collection('bankPaymentRequests').doc(oldOrderId).set({ workspaceId, status: 'paid',
+    sourceType: 'salary', sourceId: expenseId, expenseId, amount: 1800,
+    beneficiaryReference: { sourceType: 'employee', sourceId: employeeId },
+    proofStoragePath: `financial/payment-proofs/${oldOrderId}/comprovante-pagamento.pdf`,
+    proofSha256: proofHash, proofGeneration: '100' });
+  await hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(oldIntentId).set({ workspaceId, uid, employeeId,
+    cycleId, expenseId, paymentRequestId: oldOrderId, receiptHash });
+  await receiptRef.update({ previousFinancialIntentId: oldIntentId });
+  await assert.rejects(readOwnPayrollPayment(owner, { competence, cycleId, source: 'previous', view: 'proof' }, {
+    readProof: async () => { throw new Error('Storage não deve ser lido com request histórico incompatível'); },
+  }), { code: 'DP_PAYROLL_OWNER_PROOF_MISMATCH' });
+  await requestRef.update({ proofStoragePath: `financial/payment-proofs/other/comprovante-pagamento.pdf` });
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, view: 'status' })).proofAvailable, false);
+  await assert.rejects(readOwnPayrollPayment(owner, { competence, cycleId, view: 'proof' },
+    { readProof: async () => ({ bytes: proofBytes, generation: proofGeneration }) }), { code: 'DP_PAYROLL_OWNER_PROOF_NOT_PAID' });
+  track(expenseRef); track(requestRef); track(hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId));
+  track(hrDbAdmin.collection('dp_payrollFinanceHandoffEvents').doc(`${handoffId}_prepared`));
+  track(hrDbAdmin.collection('dp_payrollFinanceHandoffEvents').doc(`${handoffId}_order`));
+});

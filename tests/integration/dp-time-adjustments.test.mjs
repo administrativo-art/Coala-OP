@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 
 import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
@@ -14,6 +15,18 @@ const { createOwnAdjustment, decideAdjustment, listAdjustmentsForReview, listOwn
   = await import('../../src/features/dp/time-adjustments/service.server.ts');
 const { classifyOwnRepPMarking } = await import('../../src/features/dp/rep-p/service.server.ts');
 const { readAdjustmentDayContext } = await import('../../src/features/dp/time-adjustments/day-context.server.ts');
+
+async function setupTimeCoverage(workspaceId, unitId, reviewerId) {
+  const profileId = `${reviewerId}-profile`;
+  const id = createHash('sha256').update(`${workspaceId}:time:unit:${unitId}`).digest('hex');
+  await Promise.all([
+    dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Unidade do ensaio', timeZone: 'America/Fortaleza' }, { merge: true }),
+    dbAdmin.collection('users').doc(reviewerId).set({ isActive: true, profileId, unitIds: [unitId] }),
+    dbAdmin.collection('profiles').doc(profileId).set({ permissions: { dp: { view: true, requests: { review: true } } } }),
+    dbAdmin.collection('dp_responsibilityCoverages').doc(id).set({ workspaceId, activity: 'time',
+      scope: { kind: 'unit', id: unitId }, levels: [{ kind: 'people', personIds: [reviewerId] }], state: 'active', version: 1 }),
+  ]);
+}
 
 test('ajuste agrupado só aparece e só pode ser decidido por quem acessa todas as unidades', async () => {
   const prefix = `multiunit-${randomUUID().slice(0, 6)}`;
@@ -53,10 +66,11 @@ test('classificação é idempotente, respeita a versão fechada e nunca aprova 
   const classificationRef = hrDbAdmin.collection('ptrp_markingClassifications').doc(receiptId);
   const owner = { decoded: { uid: employeeId }, userDoc: { id: employeeId, username: 'Maria', unitIds: [unitId] }, profileId: null,
     permissions: structuredClone(defaultGuestPermissions), isDefaultAdmin: false, workspace_id: workspaceId };
-  const permissions = structuredClone(defaultGuestPermissions); permissions.dp.requests.review = true;
+  const permissions = structuredClone(defaultGuestPermissions); permissions.dp.view = true; permissions.dp.requests.review = true;
   const reviewer = { decoded: { uid: reviewerId }, userDoc: { id: reviewerId, unitIds: [unitId] }, profileId: null,
     permissions, isDefaultAdmin: false, workspace_id: workspaceId };
   const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, clock: { async read() { return { instant: new Date() }; } } };
+  await setupTimeCoverage(workspaceId, unitId, reviewerId);
   await Promise.all([
     receiptRef.set({ workspaceId, employeeId, recordedDate: workDate, status: 'issued', snapshot: {
       nsr: 17, markedAt: `${workDate}T08:00:00-0300`, executionUnitId: unitId,
@@ -115,6 +129,7 @@ test('ajuste de ponto: titular pede, outro decide com justificativa, original fi
     permissions: structuredClone(defaultGuestPermissions), isDefaultAdmin: false, workspace_id: workspaceId };
   titular.permissions.app.timeRecording.mark = true;
   const reviewerPermissions = structuredClone(defaultGuestPermissions);
+  reviewerPermissions.dp.view = true;
   reviewerPermissions.dp.requests.review = true;
   const reviewer = { decoded: { uid: reviewerId }, userDoc: { id: reviewerId, unitIds: [unitId] }, profileId: null,
     permissions: reviewerPermissions, isDefaultAdmin: false, workspace_id: workspaceId };
@@ -123,6 +138,7 @@ test('ajuste de ponto: titular pede, outro decide com justificativa, original fi
     dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Quiosque', address: 'Rua fiscal, 1', cnpj: '14276603000125', timeZone: 'America/Fortaleza' }),
     dbAdmin.collection('users').doc(userId).set({ isActive: true, unitId, unitIds: [unitId] }),
   ]);
+  await setupTimeCoverage(workspaceId, unitId, reviewerId);
   await publishEmploymentReference(admin, { userId, expectedRevision: 0, requestId: `${prefix}-ref`, periods: [{
     validFrom: '2026-01-01', employmentRelationshipType: 'clt', employerUnitId: unitId, unitId, unitIds: [unitId],
     jobFunctionIds: [], sourceDocumentId: 'admission', sourceReason: 'Admissão conferida para o ensaio' }] });
@@ -266,7 +282,7 @@ test('ajuste do ensaio percorre solicitação e decisão sem criar tratamento ou
   const titular = { decoded: { uid: userId }, userDoc: { id: userId, username: 'Maria', unitIds: [unitId] }, profileId: null,
     permissions: structuredClone(defaultGuestPermissions), isDefaultAdmin: false, workspace_id: workspaceId };
   titular.permissions.app.timeRecording.mark = true;
-  const reviewerPermissions = structuredClone(defaultGuestPermissions); reviewerPermissions.dp.requests.review = true;
+  const reviewerPermissions = structuredClone(defaultGuestPermissions); reviewerPermissions.dp.view = true; reviewerPermissions.dp.requests.review = true;
   const reviewer = { decoded: { uid: reviewerId }, userDoc: { id: reviewerId, unitIds: [unitId] }, profileId: null,
     permissions: reviewerPermissions, isDefaultAdmin: false, workspace_id: workspaceId };
   const deps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin,
@@ -277,6 +293,7 @@ test('ajuste do ensaio percorre solicitação e decisão sem criar tratamento ou
       cnpj: '14276603000125', timeZone: 'America/Fortaleza' }),
     dbAdmin.collection('users').doc(userId).set({ isActive: true, unitId, unitIds: [unitId] }),
   ]);
+  await setupTimeCoverage(workspaceId, unitId, reviewerId);
   await publishEmploymentReference(admin, { userId, expectedRevision: 0, requestId: `${prefix}-ref`, periods: [{
     validFrom: '2026-01-01', employmentRelationshipType: 'clt', employerUnitId: unitId, unitId, unitIds: [unitId],
     jobFunctionIds: [], sourceDocumentId: 'admission', sourceReason: 'Vínculo do ensaio de ajuste' }] });

@@ -21,6 +21,7 @@ import { closingStageStep, groupByClosingStage } from "./closing-stages";
 import type { ClosurePerson } from "./closure-core";
 import { rosterReasons } from "./closure-roster";
 import { ClosureAlertsPanel } from "./closure-alerts-panel";
+import { ClosureOrganizationCheck } from "./closure-organization-check";
 import { ClosingPackageCard } from "./closing-package-card";
 import { ClosingPackageFiles } from "./closing-package-files";
 import { saveFile } from "@/features/dp/rep-p/marking-ui";
@@ -56,7 +57,7 @@ type ClosurePayload = {
 };
 
 const ABSENCE_STATUS: Record<string, string> = { submitted: "Enviada", in_review: "Em análise", adjustments_requested: "Ajustes pedidos", approved: "Aprovada", rejected: "Recusada", cancelled: "Cancelada" };
-const SHIFT_SWAP_STATUS: Record<string, string> = { pending: "Pendente", accepted: "Aceita", rejected: "Recusada", cancelled: "Cancelada", stale: "Não aplicada" };
+const SHIFT_SWAP_STATUS: Record<string, string> = { pending: "Pendente", awaiting_dp: "Aguardando DP", accepted: "Aprovada", rejected: "Recusada", cancelled: "Cancelada", stale: "Não aplicada" };
 const dateBR = (value: string) => value.slice(0, 10).split("-").reverse().join("/");
 const timeOf = (value: string) => value.slice(11, 16);
 const whenBR = (value: string | null) => value ? `${dateBR(value)} ${timeOf(value)}` : "—";
@@ -68,7 +69,7 @@ function previousCompetence() {
 
 /** Fechamento do ponto por competência: declaração por pessoa, bloqueio com pedido pendente, versão e reabertura. */
 
-export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUser: FirebaseUser | null; people: Array<{ id: string; username?: string; avatarUrl?: string; color?: string; jobRoleName?: string; employmentRelationshipType?: string | null; unitId?: string | null; employerUnitId?: string | null }> }) {
+export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUser: FirebaseUser | null; people: Array<{ id: string; email?: string | null; username?: string; avatarUrl?: string; color?: string; jobRoleName?: string; employmentRelationshipType?: string | null; unitId?: string | null; employerUnitId?: string | null }> }) {
   const [competence, setCompetence] = useState(previousCompetence);
   // Visão geral do ano (cards por mês) até o usuário abrir uma competência.
   const [detailOpen, setDetailOpen] = useState(false);
@@ -83,8 +84,6 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<ClosurePerson | null>(null);
-  const [bulk, setBulk] = useState<{ running: boolean; sent: number; skipped: string[] } | null>(null);
-  const [confirmBulk, setConfirmBulk] = useState(false);
   const [packagesKey, setPackagesKey] = useState(0);
   const [summary, setSummary] = useState<ClosingSummary | null>(null);
   const summaryRequest = useRef(0);
@@ -92,7 +91,8 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
-  const [confirmFinalize, setConfirmFinalize] = useState(false);
+  // Conferência antes de fechar: vale só para o mês e a organização em que foi aberta.
+  const [checkingKey, setCheckingKey] = useState<string | null>(null);
   // Fechamento por organização: a equipe, a situação e os dias de cada pessoa vêm do servidor, resolvidos pela data.
   const { units, unitOrganizations } = useDP();
   const [overviewState, setOverviewState] = useState<{ competence: string; value: OrganizationOverview | null; error: string } | null>(null);
@@ -240,47 +240,6 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   }, [closedVersion, competence, organizationQuery, request]);
   useEffect(() => { void loadSummary(); }, [loadSummary, packagesKey]);
 
-  async function finalize() {
-    if (!closedVersion) return;
-    setBusy(true);
-    setActionError(null);
-    try {
-      await request("/api/dp/time-recording/closing-packages", { method: "POST", json: { action: "finalize", competence, expectedVersion: closedVersion, ...(current ? { organizationKey: current.key } : {}) },
-        fallbackError: "Não foi possível finalizar o fechamento." });
-      setConfirmFinalize(false);
-      await loadSummary();
-    } catch (cause) {
-      setActionError(errorMessageOf(cause, "Não foi possível finalizar o fechamento."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  /** Envia, uma pessoa por vez, os pacotes prontos; quem não está pronto (contracheque, e-mail) fica listado. */
-  async function sendAll() {
-    if (!closedVersion) return;
-    setConfirmBulk(false);
-    setBulk({ running: true, sent: 0, skipped: [] });
-    let sent = 0;
-    const skipped: string[] = [];
-    for (const person of orgTeam) {
-      if (individualByUid.get(person.id)?.awaitingOrganization) {
-        skipped.push(`${person.username ?? "Sem nome"}: aguarda o fechamento de outra organização`);
-        continue;
-      }
-      try {
-        await request("/api/dp/time-recording/closing-packages", { method: "POST", json: { action: "send", competence, expectedVersion: individualByUid.get(person.id)?.closureVersion ?? closedVersion, employeeUid: person.id },
-          fallbackError: "Não foi possível enviar." });
-        sent += 1;
-      } catch (cause) {
-        skipped.push(`${person.username ?? "Sem nome"}: ${errorMessageOf(cause, "não enviado")}`);
-      }
-      setBulk({ running: true, sent, skipped: [...skipped] });
-    }
-    setBulk({ running: false, sent, skipped });
-    setPackagesKey((value) => value + 1);
-  }
-
   async function act(kind: "close" | "reopen") {
     if (!data) return;
     setBusy(true);
@@ -337,7 +296,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
     return { requests: orgMode ? memberOf(uid)?.pending ?? 0 : record ? pendingOfPerson(record) : 0, alerts: alertsOf(uid)?.filter((item) => !item.released).length ?? null,
       automaticAbsences: record?.absences.filter((item) => item.automatic && item.effect !== "excused_absence").length ?? 0 };
   };
-  const openPerson = (uid: string) => setSelected(recordOf(uid) ?? emptyPerson(uid, orgTeam.find((item) => item.id === uid)?.username ?? null));
+  const openPerson = (uid: string) => { setCheckingKey(null); setSelected(recordOf(uid) ?? emptyPerson(uid, orgTeam.find((item) => item.id === uid)?.username ?? null)); };
   const orgPeople = (data?.people ?? []).filter((person) => orgMode ? Boolean(memberOf(person.uid)) : organizationOf(person.uid) === activeOrg);
   const orgPending = orgMode ? (current?.people ?? []).reduce((sum, person) => sum + person.pending, 0) : orgPeople.reduce((sum, person) => sum + pendingOfPerson(person), 0);
   // Só agrupa com o acompanhamento da mesma versão do fechamento que está na tela.
@@ -356,7 +315,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
       return { key: member.id, name, pending: orgMode ? memberOf(member.id)?.pending ?? 0 : record ? pendingOfPerson(record) : 0, selected: selected?.uid === member.id,
         flags: openCompetence ? flagsOf(member.id) : undefined,
         detail: record ? `${record.adjustments.length} ajustes · ${record.absences.length} ausências · ${record.shiftSwaps.length} trocas` : "Sem pedidos no mês",
-        onClick: () => setSelected(record ?? emptyPerson(member.id, name)) };
+        onClick: () => { setCheckingKey(null); setSelected(record ?? emptyPerson(member.id, name)); } };
     });
     if (!members.length) return [];
     // Mês fechado: a lista segue a etapa de cada pessoa. Sem resposta do acompanhamento, continua por organização.
@@ -392,18 +351,20 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
   const blocked = orgMode ? Boolean(data?.truncated || !current || organizationBlocked(current, overview?.inconsistent.length ?? 0))
     : Boolean(data && (data.pending.adjustments || data.pending.absences || data.pending.shiftSwaps || data.truncated));
   const monthPending = orgMode ? current?.pending : data?.pending;
+  const checkKey = `${competence}/${orgMode ? activeOrg : "*"}`;
+  const checking = Boolean(detailOpen && data && !closed && checkingKey === checkKey);
   const closeButtonLabel = orgMode ? `Fechar o mês · ${activeOrg ?? "a organização"}` : "Fechar o mês (todas as organizações)";
   return (
     <div className="flex flex-col gap-[14px] lg:flex-row lg:items-start">
     <ClosureSidebar mode={detailOpen ? "people" : "organizations"} title={detailOpen ? activeOrg ?? "Fechamento" : "Fechamento · DP"} subtitle={detailOpen ? competenceLabel(competence) : "Organizações"}
       groups={sidebarGroups} query={sidebarQuery} onQueryChange={setSidebarQuery} showBack={detailOpen}
-      onBack={() => { setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}
+      onBack={() => { setCheckingKey(null); setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}
       doneCount={sidebarClear} totalCount={sidebarTotal} doneLabel={stagedSummary ? "assinadas" : !openCompetence ? "sem pendência" : alertsKnown ? "sem pedido nem alerta que trave" : "sem pedido"}
       organizationSwitch={detailOpen && activeOrg ? { value: activeOrg, options: switchOptions, onChange: (value) => { setOrgName(value); setSelected(null); setConfirming(null); setActionError(null); setNotice(null); } } : undefined} />
     <div className="min-w-0 flex-1 space-y-3">
       {!detailOpen ? <ClosureYearOverview firebaseUser={firebaseUser} people={people} organization={activeOrg} onOpen={(value) => { setOrgName(activeOrg); setCompetence(value); setDetailOpen(true); }} /> : null}
       {detailOpen ? <div className="flex flex-wrap items-center gap-3">
-        <Button variant="ds-secondary" size="sm" onClick={() => { setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Todos os meses</Button>
+        <Button variant="ds-secondary" size="sm" onClick={() => { setCheckingKey(null); setDetailOpen(false); setData(null); setSelected(null); setActionError(null); setConfirming(null); setAlertsState(null); setOpenedFor(null); }}><ArrowLeft aria-hidden="true" className="h-4 w-4" />Todos os meses</Button>
         <h2 className="text-lg font-black text-ds-ink">{competenceLabel(competence)}</h2>
         {data ? <StatusPill variant={closed ? "ok" : "neutral"}>{closed ? `Fechada · versão ${closedVersion}` : data.closure?.reopenings?.length ? "Reaberta" : "Aberta"}</StatusPill> : null}
       </div> : null}
@@ -442,6 +403,19 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
           </details> : null}
         </> : !payrollError ? <p role="status">Conferindo a versão {closedVersion}…</p> : null}
       </section> : null}
+      {checking ? <ClosureOrganizationCheck firebaseUser={firebaseUser} competence={competence}
+        title={orgMode ? activeOrg ?? "Organização" : "Todas as organizações"} monthEnded={monthEnded} canClose={Boolean(data?.can.close) && !blocked && confirming !== "close"}
+        blockedReason={!blocked ? null : data?.truncated ? "O mês tem mais pedidos do que o fechamento comporta numa vez."
+          : monthPending && (monthPending.adjustments || monthPending.absences || monthPending.shiftSwaps) ? `Há pedidos sem decisão ${orgMode ? "nesta organização" : "no mês"}.`
+            : "Corrija o vínculo indicado acima antes de fechar."}
+        busy={busy} error={confirming === "close" ? null : actionError} closeLabel={closeButtonLabel} onClose={requestClose} onBack={() => setCheckingKey(null)}
+        onOpenPerson={(uid) => { setCheckingKey(null); setSelected(recordOf(uid) ?? emptyPerson(uid, names.get(uid) ?? null)); }}
+        members={(orgMode ? orgTeam : team).map((member) => ({
+          person: recordOf(member.id) ?? emptyPerson(member.id, member.username ?? null), name: nameOf(member.id),
+          ownDays: orgMode ? new Set(memberOf(member.id)?.days ?? []) : undefined,
+          alerts: alertsOf(member.id)?.filter((alert) => !alert.released).length ?? null,
+          hasEmail: !people.some((item) => item.id === member.id && !item.email),
+        }))} /> : null}
       {detailOpen && data && confirming === "close" ? <ClosureAlertsPanel key={competence} firebaseUser={firebaseUser}
         competence={competence} expectedVersion={data.closure?.version ?? 0} closed={orgMode ? false : Boolean(closed)} nameOf={(uid) => names.get(uid) ?? uid}
         inScope={orgMode ? (alert) => Boolean(memberOf(alert.employeeUid)?.days.includes(alert.date)) : undefined}
@@ -512,30 +486,19 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
         {!orgMode && data.closure?.reopenings?.length ? <ul className="space-y-1 text-xs text-ds-ink-muted">{data.closure.reopenings.map((entry) => (
           <li key={entry.at}>Reaberta em {whenBR(entry.at)} por {nameOf(entry.by)} (da versão {entry.fromVersion}): {entry.reason}</li>))}</ul> : null}
         </TrailStep>
-        <TrailStep number={3} title="Assinaturas e fechamento geral" state={!closed ? "locked" : summary?.finalization ? "done" : "active"}
-          summary={!closed ? orgMode ? "Libera depois de fechar a organização" : "Libera depois de fechar a competência" : summary?.finalization ? "Fechamento geral concluído" : "Cada pessoa assina o espelho e o contracheque"}>
+        <TrailStep number={3} title="Histórico de assinaturas anteriores" state={!closed ? "locked" : summary?.finalization ? "done" : "active"}
+          summary={!closed ? "Disponível depois do fechamento" : "Consulta dos pacotes antigos; novos contracheques seguem pela Folha regional"}>
         {closed ? <div className="space-y-2">
-          <p className="text-xs text-ds-ink-muted">Cada pessoa conclui seu fechamento individual ao assinar na Autentique o documento com o espelho e o contracheque. O fechamento geral só pode ser concluído depois da assinatura de todos.</p>
+          <p className="text-xs text-ds-ink-muted">Os pacotes anteriores permanecem para consulta. Novas prévias são disponibilizadas por pessoa na Folha regional; assinatura ou recusa acontece no Coala Go, sem condicionar o fechamento do ponto.</p>
           {summary ? <div className="flex flex-wrap items-center gap-2">
-            {summary.finalization ? <StatusPill variant="ok">Fechamento geral concluído em {whenBR(summary.finalization.at)}</StatusPill> : <StatusPill variant="warn">Fechamento geral pendente</StatusPill>}
-            <span className="text-xs text-ds-ink-muted">{summary.counts.closed} individuais fechados · {summary.counts.pending} pendentes · {summary.counts.overdue} atrasados</span>
+            {summary.finalization ? <StatusPill variant="ok">Pacote antigo concluído em {whenBR(summary.finalization.at)}</StatusPill> : <StatusPill variant="neutral">Pacotes antigos em histórico</StatusPill>}
+            <span className="text-xs text-ds-ink-muted">{summary.counts.closed} assinados no fluxo anterior · {summary.counts.pending} pendentes · {summary.counts.overdue} atrasados</span>
           </div> : null}
-          {summary?.overdue.length ? <p role="status" className="rounded-ds-btn bg-ds-caution-bg px-3 py-2 text-xs font-semibold text-ds-caution">
-            {summary.overdue.length} {summary.overdue.length === 1 ? "pessoa não assinou" : "pessoas não assinaram"} em 24 horas ou recusou: {summary.overdue.map((item) => item.name ?? nameOf(item.uid)).join(", ")}. O fechamento geral continua pendente; reenvie para assinatura.</p> : null}
-          {summary && !summary.finalization && data.can.close ? (confirmFinalize
-            ? <InlineConfirm message="Concluir o fechamento geral? Todos os colaboradores desta versão assinaram seus documentos." confirmLabel="Concluir fechamento geral" loadingLabel="Finalizando…"
-                loading={busy} onConfirm={() => void finalize()} onCancel={() => setConfirmFinalize(false)} />
-            : <Button variant="primary-page" size="sm" disabled={busy || summary.counts.total === 0 || summary.counts.pending > 0}
-                onClick={() => setConfirmFinalize(true)}>Concluir fechamento geral</Button>) : null}
-          {data.can.close ? (confirmBulk
-            ? <InlineConfirm message={`Enviar os pacotes de ${orgTeam.length} pessoas? Quem ainda não tem contracheque, conferência compatível ou e-mail fica de fora e aparece na lista.`} confirmLabel="Enviar todos os prontos"
-                loadingLabel="Enviando…" loading={bulk?.running ?? false} onConfirm={() => void sendAll()} onCancel={() => setConfirmBulk(false)} />
-            : <Button variant="ds-secondary" size="sm" disabled={bulk?.running} onClick={() => setConfirmBulk(true)}>Enviar todos os prontos</Button>) : null}
-          {bulk ? <p role="status" className="text-xs text-ds-ink-muted">{bulk.running ? "Enviando…" : "Concluído."} {bulk.sent} enviados ou já em assinatura.{bulk.skipped.length ? ` Ficaram de fora: ${bulk.skipped.join("; ")}.` : ""}</p> : null}
+          {summary?.overdue.length ? <p role="status" className="rounded-ds-btn bg-ds-caution-bg px-3 py-2 text-xs font-semibold text-ds-caution">{summary.overdue.length} pacote(s) antigo(s) permanecem pendentes ou recusados. Consulte o histórico individual.</p> : null}
           {summaryError ? <p role="alert" className="text-sm text-ds-danger">{summaryError}</p> : null}
           <Button size="sm" variant="ds-secondary" disabled={summaryLoading} onClick={() => void loadSummary()}>{summaryLoading ? "Consultando acompanhamento…" : "Atualizar acompanhamento"}</Button>
           <label className="block text-sm">Situação do fechamento<select aria-label="Situação do fechamento" className="ml-2 h-10 max-w-full rounded-md border border-ds-border bg-ds-surface px-3" value={progressFilter} onChange={(event) => setProgressFilter(event.target.value as ClosingPhase | "")}><option value="">Todas as situações</option>{Object.entries(CLOSING_PHASES).map(([key,label]) => <option key={key} value={key}>{label} · {orgTeam.filter((person) => individualByUid.get(person.id)?.phase === key).length}</option>)}</select></label>
-          <p className="text-xs text-ds-ink-muted">O acompanhamento consulta os registros disponíveis. Ao enviar, o sistema revalida o documento, a conferência e as fontes do fechamento.</p>
+          <p className="text-xs text-ds-ink-muted">O acompanhamento abaixo consulta somente registros dos pacotes anteriores.</p>
           {progressFilter && !orgTeam.some((person) => individualByUid.get(person.id)?.phase === progressFilter) ? <p className="text-sm text-ds-ink-muted">Nenhum colaborador nesta situação.</p> : null}
           {orgTeam.filter((person) => !progressFilter || individualByUid.get(person.id)?.phase === progressFilter).map((person) => {
             const individual = individualByUid.get(person.id);
@@ -551,7 +514,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
           {closed ? <PayrollFinancePanel key={`${competence}/${activeOrg}`} firebaseUser={firebaseUser} competence={competence} people={orgTeam} /> : null}
         </TrailStep> : null}
       </> : null}
-      {detailOpen && selected ? (() => {
+      {detailOpen && selected && !checking ? (() => {
         const person = data?.people.find((item) => item.uid === selected.uid) ?? selected;
         const member = orgMode ? memberOf(person.uid) : undefined;
         const personClosed = Boolean(closedFor(person.uid));
@@ -631,8 +594,7 @@ export function CompetenceClosureSection({ firebaseUser, people }: { firebaseUse
               <p className="text-xs text-ds-ink-muted">{orgMode ? "O fechamento congela os dias das pessoas desta organização." : "Hoje o fechamento congela a competência de todas as pessoas de uma vez e gera o espelho de cada uma."} O espelho só vai ao colaborador no envio final, junto com o contracheque.</p>
               {actionError ? <p role="alert" className="text-xs font-semibold text-ds-danger">{actionError}</p> : null}
               {!closed && blockers.length ? <ul aria-label="O que falta para fechar" className="list-disc space-y-0.5 pl-5 text-sm font-semibold text-ds-caution">{blockers.map((item) => <li key={item}>{item}</li>)}</ul> : null}
-              {!closed && !blockers.length && data?.can.close && confirming !== "close" ? <Button variant="primary-page" disabled={blocked}
-                loading={busy} onClick={requestClose}>{closeButtonLabel}</Button> : null}
+              <Button variant="primary-page" onClick={() => { setActionError(null); setCheckingKey(checkKey); }}>{orgMode ? `Conferir a organização · ${activeOrg}` : "Conferir todas as organizações"}</Button>
               {!closed && blocked ? <p className="text-xs text-ds-caution">Há pedidos sem decisão {orgMode ? "nesta organização" : "no mês (em alguma pessoa)"}. Decida-os antes de fechar.</p> : null}
             </div>}
               <ClosingPackageFiles firebaseUser={firebaseUser} competence={competence} employeeUid={person.uid} reloadKey={packagesKey} /></>} />

@@ -20,6 +20,8 @@
     "providerPortalLoginAttempts"
   ],
   "approvedLegacyGaps": [
+    "closure-version-mirrors-gap",
+    "closure-version-people-gap",
     "purchase-order-person-suppliers-gap",
     "purchase-order-confirmers-gap",
     "audit-targets",
@@ -49,19 +51,19 @@
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",
-      "functionSha256": "c943513fbe86f495841d5de70921a07b35d3cd08220732ac7a959d3a2e106638"
+      "functionSha256": "b29fec2b631f0c1ce8ec5341dbd0078aafbdb59003893c2a9225836471701b8b"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(\"employees\").doc(value).collection(source.collection)",
-      "functionSha256": "c943513fbe86f495841d5de70921a07b35d3cd08220732ac7a959d3a2e106638"
+      "functionSha256": "b29fec2b631f0c1ce8ec5341dbd0078aafbdb59003893c2a9225836471701b8b"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collectionGroup(source.collection)",
-      "functionSha256": "c943513fbe86f495841d5de70921a07b35d3cd08220732ac7a959d3a2e106638"
+      "functionSha256": "b29fec2b631f0c1ce8ec5341dbd0078aafbdb59003893c2a9225836471701b8b"
     },
     {
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",

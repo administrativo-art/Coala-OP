@@ -223,7 +223,15 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByText(/Política de hora extra aplicada · Política E2E/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirmar banco e extras' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Continuar para o resumo' }).click();
-  await expect(page.getByRole('button', { name: 'Fechar o mês (todas as organizações)' })).toHaveCount(1);
+  // O fechamento só sai da conferência, que mostra todas as pessoas antes do clique.
+  await expect(page.getByRole('button', { name: 'Fechar o mês (todas as organizações)' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Conferir todas as organizações' }).click();
+  const check = page.getByRole('region', { name: 'Conferência antes de fechar' });
+  await expect(check.getByRole('row').filter({ hasText: 'Fechamento E2E' })).toHaveCount(2);
+  await expect(check.getByText('Conferindo', { exact: false })).toHaveCount(0);
+  await expect(check.getByRole('button', { name: 'Fechar o mês (todas as organizações)' })).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('conferencia-com-dados.png') });
+  await check.getByRole('button', { name: 'Voltar à pessoa' }).click();
   await page.getByRole('list', { name: 'Trilha de fechamento' }).getByRole('button', { name: /Banco de horas e extras/ }).click();
   await page.screenshot({ path: testInfo.outputPath('etapa2-revisao.png'), fullPage: true });
   await page.getByRole('button', { name: 'Todos os meses' }).first().click();
@@ -299,6 +307,7 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   const counts = { adjustments: 0, absences: 0, shiftSwaps: 0 };
   const sent: Array<{ method: string; body: Record<string, unknown> }> = [];
   let firstClosed = false;
+  let released = false;
   const organization = (key: string, own: string[], closed: boolean, awaiting: boolean) => ({ key, status: closed ? 'closed' : 'open', version: closed ? 1 : null,
     closedAt: closed ? `${month}-28T12:00:00.000Z` : null, finalizedAt: null, pending: counts,
     people: [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', days: own, pending: 0, awaiting }] });
@@ -322,7 +331,12 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
       }
       if (url.searchParams.get('organizations')) return json({ competence: month, mode: 'organization', organizationVersion: firstClosed ? 1 : 0, hiddenOrganizations: 0, inconsistent: [],
         can: { close: true, reopen: true }, organizations: [organization('org:norte-e2e', days(1, 15), firstClosed, true), organization('unit:sul-e2e', days(16, lastDay), false, !firstClosed)] });
-      if (url.searchParams.get('alerts')) return json({ expectedVersion: 0, pendingOutsideScope: 0, alerts: [] });
+      if (method === 'POST' && route.request().postDataJSON()?.action === 'justifyAlert') {
+        released = true;
+        return json({ by: E2E_USER.uid, at: `${date(8)}T12:00:00.000Z`, reason: 'Conferido.' });
+      }
+      if (url.searchParams.get('alerts')) return json({ expectedVersion: 0, pendingOutsideScope: 0, alerts: [{ employeeUid: 'org-bia-e2e', date: date(7), incidents: ['odd'], fingerprint: 'f', unitIds: [], canJustify: true,
+        decision: released ? { by: E2E_USER.uid, at: `${date(8)}T12:00:00.000Z`, reason: 'Conferido.' } : null }] });
       if (url.searchParams.get('payroll')) return json({ competence: month, version: 1, ready: false, total: 0, readyCount: 0, people: [] });
       if (url.searchParams.get('marksOf')) return json({ competence: month, closed: false, revision: 0, canMark: false, canAbonar: false, monthChecked: null, warnings: {}, abonos: {} });
       if (url.searchParams.get('overtimeOf')) return json({ enabled: false, competence: month, closed: false, closureVersion: 0, canDecide: false, revision: 0, days: [] });
@@ -337,7 +351,10 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
       schedule: { month, shifts: [], truncated: false }, history: { truncated: false, markings: [] }, absences: [], adjustments: [], treatments: [], unitNames: {} });
     if (url.pathname.endsWith('/closing-progress')) return json({ closure: { status: 'closed', version: 1 }, counts: { total: 1, closed: 0, pending: 1, overdue: 0 }, overdue: [], finalization: null,
       people: [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', status: 'pending', packageStatus: 'not_sent', awaitingOrganization: true, sentAt: null, closedAt: null, overdue: false }] });
-    if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: null, closures: {}, previewCompetences: [] });
+    if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: { reviewDays: [], lines: [
+      { competence: month, date: date(5), line: { nature: 'payroll_overtime', minutes: 90, ratePercent: 50 } },
+      { competence: month, date: date(6), line: { nature: 'bank_debit', minutes: 45 } },
+      { competence: month, date: date(20), line: { nature: 'bank_debit', minutes: 600 } }] }, closures: {}, previewCompetences: [] });
     if (url.pathname.endsWith('/day-corrections')) return json({ items: [] });
     if (url.pathname.endsWith('/options')) return json({ workDate: date(1), eligible: false, markingEnabled: false, executionUnits: [],
       officialClock: { available: true, instant: `${date(1)}T12:00:00.000Z`, timeZone: 'America/Belem' } });
@@ -362,7 +379,21 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
 
   // Fechar: a conferência de alertas termina num botão, sem digitar nada.
   await page.getByRole('button', { name: /Resumo e fechamento/ }).click();
-  await page.getByRole('button', { name: /^Fechar o mês · Organização sem nome/ }).click();
+  await page.getByRole('button', { name: /^Conferir a organização · Organização sem nome/ }).click();
+  const check = page.getByRole('region', { name: 'Conferência antes de fechar' });
+  await expect(check.getByRole('row').filter({ hasText: 'Bia Organização E2E' }).getByText('LIBERAR', { exact: true })).toBeVisible();
+  expect(sent).toHaveLength(0);
+  // Só os dias desta organização somam: o débito do dia 20 é da outra.
+  await expect(check.getByRole('row').filter({ hasText: 'Total' })).toContainText('1h30');
+  await expect(check.getByRole('row').filter({ hasText: 'Total' })).toContainText('0h45');
+  await expect(check.getByText('1 · ALERTA A LIBERAR')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('conferencia-organizacao.png'), fullPage: true });
+  await check.getByRole('button', { name: /^Fechar o mês · Organização sem nome/ }).click();
+  const alerts = page.getByRole('region', { name: 'Conferência de alertas' });
+  await expect(alerts.getByRole('button', { name: /^Fechar / })).toBeDisabled();
+  await alerts.getByRole('textbox', { name: 'Justificativa do RH' }).fill('Conferido com a unidade.');
+  await alerts.getByRole('button', { name: /Liberar/ }).click();
+  await alerts.getByRole('button', { name: /^Fechar / }).click();
   await expect(page.getByText('Fechada · versão 1').first()).toBeVisible();
   expect(sent[0]).toMatchObject({ method: 'POST', body: { action: 'closeOrganization', competence: month, organizationKey: 'org:norte-e2e', expectedVersion: 0 } });
   // A visão da organização (com a reabertura) fica na entrada do mês, fora do registro da pessoa.

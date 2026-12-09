@@ -91,6 +91,11 @@ val LocalMotionEnabled = staticCompositionLocalOf { true }
             val stroke = Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             fun line(x: Float, y: Float, x2: Float, y2: Float, color: Color = Tokens.accent) = drawLine(color, Offset(x, y), Offset(x2, y2), 2f, StrokeCap.Round)
             when (kind) {
+                "payroll" -> {
+                    drawRoundRect(Color.White, Offset(10f, 5f), Size(24f, 34f), androidx.compose.ui.geometry.CornerRadius(3f))
+                    drawRoundRect(Tokens.accent, Offset(10f, 5f), Size(24f, 34f), androidx.compose.ui.geometry.CornerRadius(3f), style = stroke)
+                    line(15f, 14f, 29f, 14f); line(15f, 21f, 29f, 21f); line(15f, 28f, 25f, 28f)
+                }
                 "purchase" -> {
                     val bob = if (animated) (1 - kotlin.math.cos(receiptBob * Math.PI.toFloat() * 2)) * -2 else 0f
                     withTransform({ translate(0f, bob) }) {

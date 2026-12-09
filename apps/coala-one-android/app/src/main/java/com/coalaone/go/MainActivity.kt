@@ -204,7 +204,7 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
         popExitTransition = { fadeOut(tween(if (motion) 160 else 0)) + slideOutVertically(tween(if (motion) 160 else 0)) { if (motion) 6 else 0 } }) {
         // Ponto's view model lives with the home entry: the home sheet and the Ponto screen share one pending attempt.
         val homeEntry: (androidx.navigation.NavBackStackEntry) -> androidx.navigation.NavBackStackEntry = { nav.getBackStackEntry("home") }
-        composable("home") { entry -> HomeScreen(hiltViewModel(), hiltViewModel(entry), session, update) { nav.navigate(it) } }
+        composable("home") { entry -> HomeScreen(hiltViewModel(), hiltViewModel(entry), hiltViewModel(entry), session, update) { nav.navigate(it) } }
         // Same HomeViewModel as the home entry, so a new photo shows up when the user goes back.
         composable("profile") { entry -> ProfileScreen(hiltViewModel(remember(entry) { nav.getBackStackEntry("home") }), session, update, corporateDevice, back, onPrepareBiometric, onDisableBiometric) }
         composable("count") { CountScreen(hiltViewModel(), back) }
@@ -225,6 +225,7 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
             TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back, startDayDetail = entry.arguments?.getString("date"),
                 onInformAbsence = { date -> nav.navigate("requests/absence/$date") })
         }
+        composable("payroll") { entry -> PayrollScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back) }
         composable("requests") { RequestsScreen(hiltViewModel(), back) }
         composable("requests/{tab}/{date}", arguments = listOf(
             navArgument("tab") { type = NavType.StringType }, navArgument("date") { type = NavType.StringType }
@@ -356,7 +357,7 @@ private fun installUpdate(context: android.content.Context, file: File) {
         Text(label, color = Tokens.onDark3, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
-@Composable private fun HomeScreen(vm: HomeViewModel, timeVm: TimeViewModel, session: SessionViewModel, update: UpdateViewModel, navigate: (String) -> Unit) {
+@Composable private fun HomeScreen(vm: HomeViewModel, timeVm: TimeViewModel, payrollVm: PayrollViewModel, session: SessionViewModel, update: UpdateViewModel, navigate: (String) -> Unit) {
     val profileState by vm.profile.collectAsStateWithLifecycle(); val feedback by vm.feedback.collectAsStateWithLifecycle()
     val pending by vm.pending.collectAsStateWithLifecycle(); val release by update.release.collectAsStateWithLifecycle()
     val updateFeedback by update.feedback.collectAsStateWithLifecycle()
@@ -365,6 +366,14 @@ private fun installUpdate(context: android.content.Context, file: File) {
     val developerViewAs by session.developerViewAs.collectAsStateWithLifecycle()
     val owner = LocalOwner.current
     val dataOwner = developerViewAs.targetUserId ?: owner
+    val online = rememberOnline()
+    LaunchedEffect(owner, developerViewAs.targetUserId, online) {
+        payrollVm.bind(owner, developerViewAs.targetUserId != null)
+        payrollVm.refreshHomeNotices()
+    }
+    val noticeRaw by payrollVm.homeNotices.collectAsStateWithLifecycle()
+    val notices = noticeRaw.visibleFor(owner, developerViewAs.targetUserId != null)
+    var alertsExpanded by rememberSaveable(dataOwner) { mutableStateOf(false) }
     // A recomposição ocorre antes do LaunchedEffect: filtre perfil e resumo antigos de forma síncrona.
     val state = profileState.visibleFor(dataOwner)
     val visibleToday = today.visibleFor(dataOwner)
@@ -375,7 +384,6 @@ private fun installUpdate(context: android.content.Context, file: File) {
     val goalUnit = remember(owner) { context.getSharedPreferences("goals", android.content.Context.MODE_PRIVATE).getString("unit:$owner", null) }
     // A entrada e o retorno de qualquer módulo refazem o resumo; o contexto impede vazamento entre alvo DEV e ator real.
     LaunchedEffect(state?.modules, dataOwner) { state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) } }
-    val online = rememberOnline()
     LaunchedEffect(dataOwner, online) {
         vm.refresh(dataOwner)
         state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) }
@@ -391,6 +399,7 @@ private fun installUpdate(context: android.content.Context, file: File) {
                 paused = false
                 vm.refresh(currentDataOwner)
                 currentModules?.let { vm.loadToday(it, goalUnit, currentDataOwner, force = true) }
+                payrollVm.refreshHomeNotices()
             }
         }
         lifecycle.addObserver(observer)
@@ -398,7 +407,11 @@ private fun installUpdate(context: android.content.Context, file: File) {
     }
     var punching by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val greeting = when (java.time.LocalTime.now().hour) { in 5..11 -> "Bom dia"; in 12..17 -> "Boa tarde"; else -> "Boa noite" }
-    Page("Início", feedback.copy(error = feedback.error?.takeUnless { it.startsWith("Sem conexão.") }), onRefresh = { vm.refresh(dataOwner); state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) } }, showConnectivityNotice = false, header = {
+    Page("Início", feedback.copy(error = feedback.error?.takeUnless { it.startsWith("Sem conexão.") }), onRefresh = {
+        vm.refresh(dataOwner)
+        state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) }
+        payrollVm.refreshHomeNotices()
+    }, showConnectivityNotice = false, header = {
         // The greeting is the title; the small brand sits above it and the avatar, on the right, opens the profile.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -416,6 +429,45 @@ private fun installUpdate(context: android.content.Context, file: File) {
             Action("Baixar atualização", updateFeedback.busy) { update.download { file -> installUpdate(context, file) } }
             updateFeedback.error?.let { Text(it, color = Tokens.danger) }
         } }
+        val noticeSummary = payrollNoticeSummary(notices.items)
+        val unsigned = noticeSummary.unsigned
+        val replies = noticeSummary.replies
+        val pointDays = if (visibleModules?.timeRecording == true) visibleToday.pendingDays else emptyList()
+        val alertCount = pointDays.size + unsigned.size + replies.size
+        if (alertCount > 0 || notices.hasMore) CardBlock(selected = alertsExpanded) {
+            Text("Avisos · $alertCount${if (notices.hasMore) "+" else ""}", style = MaterialTheme.typography.titleMedium)
+            Text("${pointDays.size} ponto · ${unsigned.size} contracheque · ${replies.size} resposta do RH${if (notices.hasMore) " · contagem parcial" else ""}", color = Tokens.muted)
+            Action(if (alertsExpanded) "Recolher avisos" else "Ver avisos", false, secondary = true) { alertsExpanded = !alertsExpanded }
+            if (alertsExpanded) {
+                if (pointDays.isNotEmpty()) PendingDaysNotice(pointDays, developerViewAs.targetUserId != null) { navigate("time/pending") }
+                if (unsigned.isNotEmpty()) {
+                    Text("${unsigned.size} competência(s) aguardando uma decisão de assinatura.", color = Tokens.muted)
+                }
+                if (replies.isNotEmpty()) {
+                    val shown = replies.take(3).joinToString { it.takeIf { value -> Regex("^20\\d{2}-(0[1-9]|1[0-2])$").matches(value) }
+                        ?.let { value -> "${value.substring(5, 7)}/${value.substring(0, 4)}" } ?: "um mês" }
+                    Text("RH respondeu em $shown${if (replies.size > 3) " e mais ${replies.size - 3}" else ""}.", color = Tokens.muted)
+                }
+                notices.items.filter { payrollNoticePending(it.signatureStatus) || it.conversationStatus == "awaiting_employee" }
+                    .forEach { item ->
+                        val label = item.competence.takeIf { Regex("^20\\d{2}-(0[1-9]|1[0-2])$").matches(it) }
+                            ?.let { "${it.substring(5, 7)}/${it.substring(0, 4)}" } ?: "um mês"
+                        Action("Abrir folha de $label", false, secondary = true) {
+                            payrollVm.openMonth(item.competence)
+                            navigate("payroll")
+                        }
+                    }
+                if (notices.hasMore) {
+                    Text("Há mais avisos de outros meses para consultar.", color = Tokens.muted)
+                    Action("Carregar mais avisos", notices.busy, secondary = true) { payrollVm.refreshHomeNotices(more = true) }
+                }
+            }
+        }
+        if (notices.error != null) CardBlock { Text("Não foi possível atualizar avisos.", color = Tokens.danger)
+            Action("Tentar novamente", notices.busy, secondary = true) { payrollVm.refreshHomeNotices() } }
+        if (developerViewAs.targetUserId == null) {
+            HomeTile("Meu contracheque", "payroll", Modifier.fillMaxWidth()) { navigate("payroll") }
+        }
         HomeModuleContent(visibleModules, visibleToday, visiblePendingCount, navigate,
             readOnly = developerViewAs.targetUserId != null) { punching = true }
         state?.modules?.let { modules ->
@@ -441,7 +493,6 @@ private fun installUpdate(context: android.content.Context, file: File) {
 @Composable internal fun HomeModuleContent(modules: Modules?, visibleToday: HomeToday, visiblePendingCount: Int,
     navigate: (String) -> Unit, readOnly: Boolean = false, onRecord: () -> Unit = { navigate("time/register") }) {
     modules ?: return
-    if (modules.timeRecording && visibleToday.pendingDays.isNotEmpty()) PendingDaysNotice(visibleToday.pendingDays, readOnly) { navigate("time/pending") }
     if (modules.timeRecording) HomeTimeSummary(visibleToday, if (readOnly) null else onRecord) { date -> navigate("time/day/$date") }
     val journey = listOf(Triple(modules.timeRecording, "Ponto", "time"), Triple(modules.schedule, "Escala", "schedule")).filter { it.first }
     if (journey.isNotEmpty()) {

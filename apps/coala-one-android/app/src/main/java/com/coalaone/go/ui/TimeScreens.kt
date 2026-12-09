@@ -1312,7 +1312,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     }
 }
 
-private fun swapStatus(value: String) = when (value) { "pending" -> "Aguardando resposta"; "accepted" -> "Aceita"; "rejected" -> "Recusada"; "cancelled" -> "Cancelada"; else -> "Escala alterada" }
+private fun swapStatus(value: String) = when (value) { "pending" -> "Aguardando resposta"; "awaiting_dp" -> "Aguardando DP"; "accepted" -> "Aprovada"; "rejected" -> "Recusada"; "cancelled" -> "Cancelada"; else -> "Escala alterada" }
 private fun swapShift(value: ShiftSwapShift) = "${fullDate(value.date)} · ${value.startTime}–${value.endTime} · ${value.occupantName}"
 
 @Composable private fun ShiftSwapCard(request: ShiftSwapRequest, busy: Boolean, vm: RequestsViewModel) {
@@ -1320,18 +1320,19 @@ private fun swapShift(value: ShiftSwapShift) = "${fullDate(value.date)} · ${val
     CardBlock {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${request.requesterName} ⇄ ${request.targetName}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            StatusChip(swapStatus(request.status), if (request.status == "accepted") Tokens.okInk else if (request.status == "pending") Tokens.warning else Tokens.muted,
-                if (request.status == "accepted") Tokens.okBg else if (request.status == "pending") Tokens.warningBg else Tokens.soft)
+            StatusChip(swapStatus(request.status), if (request.status == "accepted") Tokens.okInk else if (request.status == "pending" || request.status == "awaiting_dp") Tokens.warning else Tokens.muted,
+                if (request.status == "accepted") Tokens.okBg else if (request.status == "pending" || request.status == "awaiting_dp") Tokens.warningBg else Tokens.soft)
         }
         Text("Oferecido: ${swapShift(request.offeredShift)}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
         Text("Solicitado: ${swapShift(request.requestedShift)}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
         request.reason?.let { Text("Motivo: $it", color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
         if (request.viewerActions.accept) {
-            Text("Ao aceitar, você confirma sua identidade pela sessão autenticada e os dois turnos serão invertidos automaticamente.", color = Tokens.info, style = MaterialTheme.typography.bodySmall)
-            Action("Aceitar e trocar", busy, onClick = { vm.decideShiftSwap(request, "accept") })
+            Text("Ao aceitar, você confirma sua identidade pela sessão autenticada. Os turnos só mudam após a aprovação do DP.", color = Tokens.info, style = MaterialTheme.typography.bodySmall)
+            Action("Aceitar proposta", busy, onClick = { vm.decideShiftSwap(request, "accept") })
             NoteInput("Motivo da recusa", rejectReason, 500, "Explique por que não aceita (mínimo de 5 caracteres)", !busy) { rejectReason = it }
             Action("Recusar", busy, enabled = rejectReason.trim().length >= 5, secondary = true) { vm.decideShiftSwap(request, "reject", rejectReason.trim()) }
         } else if (request.viewerActions.cancel) Action("Cancelar proposta", busy, secondary = true) { vm.decideShiftSwap(request, "cancel") }
+        if (request.status == "awaiting_dp") Text("Aceite registrado. A escala ainda não mudou; aguarda aprovação do DP.", color = Tokens.info, style = MaterialTheme.typography.bodySmall)
         if (request.events.isNotEmpty()) Text("${request.events.size} ${if (request.events.size == 1) "ato de identidade registrado" else "atos de identidade registrados"}.", color = Tokens.faint, style = MaterialTheme.typography.bodySmall)
     }
 }

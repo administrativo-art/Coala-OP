@@ -518,7 +518,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/time-recording/page.tsx`](../../src/app/dashboard/collaborator/time-recording/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/time-recording/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/time-recording/page.tsx), [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx).
 
-Arquivos locais percorridos: 191.
+Arquivos locais percorridos: 193.
 
 Chamadas candidatas encontradas:
 
@@ -538,7 +538,7 @@ Chamadas candidatas encontradas:
 - `/api/dp/time-recording/closing-progress` — interface [`src/features/dp/time-adjustments/closure-section.tsx`](../../src/features/dp/time-adjustments/closure-section.tsx); rota candidata [`src/app/api/dp/time-recording/closing-progress/route.ts`](../../src/app/api/dp/time-recording/closing-progress/route.ts)
 - `/api/dp/time-recording/closures` — interface [`src/features/dp/time-adjustments/bank-review-step.tsx`](../../src/features/dp/time-adjustments/bank-review-step.tsx); rota candidata [`src/app/api/dp/time-recording/closures/route.ts`](../../src/app/api/dp/time-recording/closures/route.ts)
 - `/api/dp/time-recording/closures/` — interface [`src/features/dp/time-adjustments/closure-section.tsx`](../../src/features/dp/time-adjustments/closure-section.tsx); rota candidata [`src/app/api/dp/time-recording/closures/[competence]/route.ts`](../../src/app/api/dp/time-recording/closures/%5Bcompetence%5D/route.ts)
-- `/api/dp/time-recording/day-corrections` — interface [`src/features/dp/time-adjustments/day-corrections-panel.tsx`](../../src/features/dp/time-adjustments/day-corrections-panel.tsx); rota candidata [`src/app/api/dp/time-recording/day-corrections/route.ts`](../../src/app/api/dp/time-recording/day-corrections/route.ts)
+- `/api/dp/time-recording/day-corrections` — interface [`src/features/dp/time-adjustments/closure-organization-check.tsx`](../../src/features/dp/time-adjustments/closure-organization-check.tsx); rota candidata [`src/app/api/dp/time-recording/day-corrections/route.ts`](../../src/app/api/dp/time-recording/day-corrections/route.ts)
 - `/api/dp/time-recording/employees/` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/employees/[employeeUid]/route.ts`](../../src/app/api/dp/time-recording/employees/%5BemployeeUid%5D/route.ts)
 - `/api/dp/time-recording/location-access` — interface [`src/features/dp/rep-p/day-detail.tsx`](../../src/features/dp/rep-p/day-detail.tsx); rota candidata [`src/app/api/dp/time-recording/location-access/route.ts`](../../src/app/api/dp/time-recording/location-access/route.ts)
 - `/api/dp/time-recording/markings` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/markings/route.ts`](../../src/app/api/dp/time-recording/markings/route.ts)
@@ -579,6 +579,13 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.timeClosure` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
 - `dp.timeClosure.close` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
 - `dp.timeClosure.reopen` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
+- `dp.payroll.view` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx), [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); ações sensíveis mantêm grants próprios nas APIs de folha.
+- `dp.payroll.approveStatement` — [`src/features/dp/payroll-cycle/payroll-statement-sources.tsx`](../../src/features/dp/payroll-cycle/payroll-statement-sources.tsx) compõe originais explicitamente; a aprovação final segue o gate do servidor.
+- `dp.payroll.confirmRubrics` — [`src/features/dp/payroll-cycle/payroll-rubric-panel.tsx`](../../src/features/dp/payroll-cycle/payroll-rubric-panel.tsx) confirma código canônico com evidência humana.
+- `dp.payroll.reviewReceipts`, `dp.payroll.sendCorrections`, `dp.payroll.handoffFinance` — [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx) lê origem, revisa recibos, prepara correções e encaminha líquido aprovado sem autorização bancária.
+- `dp.payroll.releaseReceipts` — [`src/features/dp/payroll-cycle/payroll-release-panel.tsx`](../../src/features/dp/payroll-cycle/payroll-release-panel.tsx) confirma disponibilidade pessoal por fonte atual.
+- `dp.payslips.respond` — [`src/app/dashboard/dp/requests/page.tsx`](../../src/app/dashboard/dp/requests/page.tsx), [`src/features/dp/payroll-cycle/payroll-conversation-queue.tsx`](../../src/features/dp/payroll-cycle/payroll-conversation-queue.tsx) exibem fila RH sob cobertura nomeada, independente de `requests.view` e `payroll.view`.
+- Titular Coala Go — [`apps/coala-one-android/app/src/main/java/com/coalaone/go/ui/PayrollScreen.kt`](../../apps/coala-one-android/app/src/main/java/com/coalaone/go/ui/PayrollScreen.kt) consulta folha, ponto, conversa, assinatura e pagamento próprios; [`PayrollViewModel.kt`](../../apps/coala-one-android/app/src/main/java/com/coalaone/go/ui/PayrollViewModel.kt) vincula respostas/arquivos à conta atual.
 - `dp.timeRecording.view` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
 - `financial.expenses.edit` — [`src/features/dp/time-adjustments/payroll-finance.server.ts`](../../src/features/dp/time-adjustments/payroll-finance.server.ts)
 - `financial.inbox.view` — [`src/features/dp/time-adjustments/payroll-finance.server.ts`](../../src/features/dp/time-adjustments/payroll-finance.server.ts)

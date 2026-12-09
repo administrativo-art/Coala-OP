@@ -1,6 +1,17 @@
 package com.coalaone.go
 
 import com.coalaone.go.data.*
+import com.coalaone.go.ui.PayrollState
+import com.coalaone.go.ui.payrollActionPayload
+import com.coalaone.go.ui.visibleFor
+import com.coalaone.go.ui.payrollAllowedLink
+import com.coalaone.go.ui.payrollContextActive
+import com.coalaone.go.ui.payrollPdfRelativePath
+import com.coalaone.go.ui.payrollDeliverIfActive
+import com.coalaone.go.ui.PayrollHomeNotices
+import com.coalaone.go.ui.payrollNoticePending
+import com.coalaone.go.ui.payrollNoticeSummary
+import com.coalaone.go.ui.readableStatus
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -18,6 +29,53 @@ import java.io.File
 
 class ApiContractTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    @Test fun allYearPayrollNoticesKeepNonfinalAndRepliesSeparate() = runTest {
+        val hash = "a".repeat(64)
+        val rows = listOf("not_started", "sent", "preparing", "creating", "uncertain", "storage_uncertain", "signed", "refused")
+            .mapIndexed { index, status -> PayrollNotice("2025-${"%02d".format(index + 1)}", hash, status,
+                if (status == "signed") "awaiting_employee" else "none") }
+        val summary = payrollNoticeSummary(rows)
+        assertEquals(6, summary.unsigned.size)
+        assertEquals(listOf("2025-07"), summary.replies)
+        assertTrue(payrollNoticePending("sent"))
+        assertFalse(payrollNoticePending("refused"))
+        assertEquals("Em acompanhamento", readableStatus("unexpected_public_status"))
+        assertEquals("Preparando assinatura", readableStatus("preparing"))
+        val notices = PayrollHomeNotices(owner = "owner", items = rows, hasMore = true, nextCursor = "b".repeat(64))
+        assertEquals(rows, notices.visibleFor("owner", false).items)
+        assertTrue(notices.visibleFor("other", false).items.isEmpty())
+        assertTrue(notices.visibleFor("owner", true).items.isEmpty())
+        assertFalse(payrollContextActive("owner", "other", null, true, notices.owner)) // auth B antes do bind A
+        assertFalse(payrollContextActive("owner", "owner", "target", true, notices.owner))
+        assertFalse(payrollContextActive("owner", "owner", null, false, notices.owner)) // refresh antigo
+        MockWebServer().use { server ->
+            val api = Retrofit.Builder().baseUrl(server.url("/"))
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build().create(ApiService::class.java)
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{
+                "items":[{"competence":"2025-12","previewHash":"$hash","signatureStatus":"sent","conversationStatus":"none"}],
+                "hasMore":true,"nextCursor":"${"b".repeat(64)}"}"""))
+            val first = api.payrollNotices(expectedOwner = "owner")
+            assertEquals("2025-12", first.items.single().competence)
+            assertTrue(first.hasMore)
+            val request = server.takeRequest()
+            assertEquals("/api/collaborator/payroll/previews?view=notices&limit=20", request.path)
+            assertEquals("owner", request.getHeader("X-Coala-Local-Owner"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"items":[],"hasMore":false,"nextCursor":null}"""))
+            val last = api.payrollNotices(cursor = first.nextCursor, expectedOwner = "owner")
+            assertFalse(last.hasMore)
+            assertTrue(server.takeRequest().path!!.contains("cursor=${"b".repeat(64)}"))
+        }
+    }
+    @Test fun demoOldYearNoticeRemainsAfterSendAndLeavesAfterFinalChoice() = runTest {
+        val demo = DemoApi()
+        val old = demo.payrollNotices(expectedOwner = "simulation-owner").items.single { it.competence == "2025-12" }
+        assertEquals("sent", old.signatureStatus)
+        assertEquals("available", demo.payrollDetail(competence = old.competence, expectedOwner = "simulation-owner").status)
+        assertTrue(demo.payrollMonths(year = 2025, expectedOwner = "simulation-owner").items.any { it.competence == old.competence })
+        demo.payrollSignatureAction(payrollActionPayload("refuse", old.competence, old.previewHash, null,
+            "Recusa demonstrativa.", "", "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e"), "simulation-owner")
+        assertFalse(demo.payrollNotices(expectedOwner = "simulation-owner").items.any { it.competence == old.competence })
+    }
     @Test fun goVersionQueryCannotSelectLegacyInstallerAndAttestationNamesGo() = runTest {
         MockWebServer().use { server ->
             val api = Retrofit.Builder().baseUrl(server.url("/")).addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build().create(ApiService::class.java)
@@ -94,6 +152,55 @@ class ApiContractTest {
             assertEquals("Bearer token", sent.getHeader("Authorization"))
         }
     }
+    @Test fun payrollActionsHaveExactKeysAndOwnerViewAsCannotDispatch() = runTest {
+        val hash = "a".repeat(64)
+        val operation = "123e4567-e89b-42d3-a456-426614174000"
+        val conversation = PayrollConversationSummary("b".repeat(64), "open", "employee", revision = 2)
+        assertEquals(setOf("action", "competence", "expectedPreviewHash", "operationId"),
+            payrollActionPayload("sign", "2026-11", hash, null, "", "", operation).keys)
+        assertEquals(setOf("action", "competence", "expectedPreviewHash", "reason", "operationId"),
+            payrollActionPayload("refuse", "2026-11", hash, null, "Motivo demonstrativo", "", operation).keys)
+        assertEquals(setOf("action", "competence", "expectedPreviewHash", "message", "operationId"),
+            payrollActionPayload("open", "2026-11", hash, null, "Mensagem demonstrativa", "", operation).keys)
+        assertEquals(setOf("action", "competence", "conversationId", "expectedRevision", "message", "operationId"),
+            payrollActionPayload("message", "2026-11", hash, conversation, "Resposta demonstrativa", "", operation).keys)
+        assertEquals(setOf("action", "competence", "conversationId", "expectedRevision", "result", "reason", "operationId"),
+            payrollActionPayload("close", "2026-11", hash, conversation, "Motivo demonstrativo", "resolved", operation).keys)
+        assertTrue(PayrollState(owner = "owner", months = listOf(PayrollMonth("2026-11", "available", hash))).visibleFor("other", false).months.isEmpty())
+        assertTrue(PayrollState(owner = "owner", months = listOf(PayrollMonth("2026-11", "available", hash))).visibleFor("owner", true).months.isEmpty())
+        assertTrue(payrollAllowedLink("https://assina.ae/pessoal"))
+        assertFalse(payrollAllowedLink("https://assina.ae.evil.test/pessoal"))
+        assertFalse(payrollAllowedLink("http://assina.ae/pessoal"))
+        assertFalse(payrollContextActive("owner", "other", null, true, "owner")) // auth trocou antes do bind Compose
+        assertFalse(payrollContextActive("owner", "owner", "target", true, "owner")) // viewAs mudou antes do bind
+        assertFalse(payrollContextActive("owner", "owner", null, false, "owner")) // resposta de outro mês
+        var actualUid = "owner"; var delivered = 0
+        val allowed = { payrollContextActive("owner", actualUid, null, true, "owner") }
+        actualUid = "other" // a autenticação mudou antes do LaunchedEffect/bind
+        assertFalse(payrollDeliverIfActive(allowed, "link-or-file") { delivered++ })
+        assertEquals(0, delivered)
+        val proofA = payrollPdfRelativePath("owner", null, "proof", "cycle-a", "current", "c".repeat(64))
+        val proofB = payrollPdfRelativePath("owner", null, "proof", "cycle-b", "current", "c".repeat(64))
+        val previous = payrollPdfRelativePath("owner", null, "proof", "cycle-a", "previous", "c".repeat(64))
+        assertNotEquals(proofA, proofB); assertNotEquals(proofA, previous)
+        assertFalse(proofA.contains("null")) // comprovante pago não depende de prévia liberada
+        MockWebServer().use { server ->
+            var target: String? = "other-person"
+            val client = OkHttpClient.Builder().addInterceptor(AuthenticationInterceptor(server.url("/"), { target }) {
+                ApiCredentials("owner", "token", "proof")
+            }).build()
+            val api = Retrofit.Builder().baseUrl(server.url("/")).client(client)
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build().create(ApiService::class.java)
+            assertTrue(runCatching { api.payrollDetail(competence = "2026-11", expectedOwner = "owner") }.exceptionOrNull() is AppFailure)
+            assertEquals(0, server.requestCount)
+            target = null
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"status":"not_available"}"""))
+            assertEquals("not_available", api.payrollDetail(competence = "2026-11", expectedOwner = "owner").status)
+            val sent = server.takeRequest()
+            assertNull(sent.getHeader("X-Coala-Local-Owner")); assertNull(sent.getHeader(DEVELOPER_VIEW_AS_HEADER))
+            assertEquals("Bearer token", sent.getHeader("Authorization"))
+        }
+    }
     @Test fun serializedPayloadsSatisfyExactLegacyShapesAndGenerateCrossLanguageFixtures() {
         val count = com.coalaone.go.domain.Rules.countRequest(countSession(), mapOf("lot" to CountDraft(exit = "1")), true)
         val receive = ReceiveRequest("a", listOf(ReceiptRow("b", "l", 1.0, "")))
@@ -123,7 +230,14 @@ class ApiContractTest {
             put("absenceDraft", json.encodeToJsonElement(AbsenceDraftRequest(uuid, null, com.coalaone.go.domain.TimeRules.absencePeriod(type, "day", "2026-10-20", "2026-10-21", "", ""), emptyList(), null)))
             put("absenceDraftWithFiles", json.encodeToJsonElement(AbsenceDraftRequest(uuid, uuid, hours, listOf(uuid), "Consulta médica marcada.")))
             put("absenceSubmit", json.encodeToJsonElement(AbsenceSubmit(2, uuid)))
-            put("voucher", json.encodeToJsonElement(com.coalaone.go.domain.TimeRules.voucherRequest("change", "Nova linha 401"))) }
+            put("voucher", json.encodeToJsonElement(com.coalaone.go.domain.TimeRules.voucherRequest("change", "Nova linha 401")))
+            val previewHash = "a".repeat(64)
+            val conversation = PayrollConversationSummary("b".repeat(64), "open", "employee", revision = 2)
+            put("payrollSign", payrollActionPayload("sign", "2026-11", previewHash, null, "", "", uuid))
+            put("payrollRefuse", payrollActionPayload("refuse", "2026-11", previewHash, null, "Motivo demonstrativo.", "", uuid))
+            put("payrollOpen", payrollActionPayload("open", "2026-11", previewHash, null, "Preciso entender o valor.", "", uuid))
+            put("payrollMessage", payrollActionPayload("message", "2026-11", previewHash, conversation, "Obrigado pela resposta.", "", uuid))
+            put("payrollClose", payrollActionPayload("close", "2026-11", previewHash, conversation, "Questão esclarecida pelo RH.", "resolved", uuid)) }
         File("build/contract-fixtures.json").apply { parentFile!!.mkdirs(); writeText(json.encodeToString(fixtures)) }
     }
     @Test fun retrofitSendsMultipartWithSameSubmissionIdAndRoles() = runTest {

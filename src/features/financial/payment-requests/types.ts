@@ -87,6 +87,8 @@ type BankPaymentRequestBase = {
   statementTransactionId?: string;
   bankReconciliationDivergenceField?: "amount" | "beneficiary_source" | "receiver" | null;
   proofStoragePath?: string;
+  proofSha256?: string;
+  proofGeneration?: string;
   postPaymentProcessingStatus?: "pending" | "completed";
   postPaymentProcessingAttemptCount?: number;
   postPaymentProcessingLeaseId?: string | null;

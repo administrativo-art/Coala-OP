@@ -14,6 +14,7 @@ import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { repPDbAdmin } from '@/lib/firebase-rep-p-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { canAccessUnit, canAccessUserByUnit, getLinkedUnitIds } from '@/lib/unit-access';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 
 import { applyWeeklyOvertimeLimits, type BankDay, type BankPolicy } from './core';
 import { applyOvertimeDecision, batchOption, decidableOvertimeMinutes, decisionProblem, overtimeOptions, undecidedOvertime, type MonthReview, type OvertimeDecisions, type OvertimeDayView, type OvertimeDecision, type OvertimeMonthView, type OvertimeOption } from './overtime-decision';
@@ -235,6 +236,7 @@ export async function actOnBankReview(context: ServerUserContext, input: BankRev
   if (![...raw.values()].every((item) => reachesDay(context, dayUnits(item, employee)))) {
     throw fail('PTRP_BANK_REVIEW_FORBIDDEN', 'Você não tem acesso a todas as unidades deste mês.', 'AUTHORIZATION');
   }
+  await assertTimeCoverage(context, unitIds);
   if (done) return done;
   const at = deps.now().toISOString();
   const current = documentBefore.data() as OvertimeDecisionDocument | undefined;
@@ -312,6 +314,7 @@ export async function actOnOvertimeDecision(context: ServerUserContext, input: O
   if (done) {
     // A repetição também respeita o acesso às unidades já registradas.
     if (!reachesDay(context, (documentBefore.get('unitIds') as string[]) ?? [])) throw fail('PTRP_OVERTIME_DECISION_FORBIDDEN', 'Você não tem acesso a todas as unidades deste dia.', 'AUTHORIZATION');
+    await assertTimeCoverage(context, (documentBefore.get('unitIds') as string[]) ?? []);
     return done;
   }
   const state = await readCompetenceClosure(context, competence, deps);
@@ -328,6 +331,7 @@ export async function actOnOvertimeDecision(context: ServerUserContext, input: O
   if (!reachesDay(context, unitIds)) {
     throw fail('PTRP_OVERTIME_DECISION_FORBIDDEN', 'Você não tem acesso a todas as unidades deste dia.', 'AUTHORIZATION');
   }
+  await assertTimeCoverage(context, unitIds);
   const at = deps.now().toISOString();
   let decision: OvertimeDecision | null = null;
   if (input.action === 'decideOvertime') {

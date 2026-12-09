@@ -28,6 +28,19 @@ export function fetchResponsibilityCoverages(user: FirebaseUser, activity?: DPRe
     getIdToken: token(user), fallbackError: 'Não foi possível carregar as coberturas do DP.',
   });
 }
+export function fetchResponsibilityCandidates(user: FirebaseUser, input: {
+  activity: Exclude<DPResponsibilityActivity, 'absences'>;
+  scope: DPResponsibilityScope;
+  cursor?: string;
+}) {
+  const params = new URLSearchParams({ activity: input.activity, scopeKind: input.scope.kind,
+    scopeId: input.scope.id, limit: '50' });
+  if (input.cursor) params.set('cursor', input.cursor);
+  return authenticatedApiRequest<{ candidates: Array<{ id: string; username: string }>; nextCursor: string | null }>(
+    `/api/dp/responsibility-coverages/candidates?${params}`, {
+      getIdToken: token(user), fallbackError: 'Não foi possível carregar as pessoas elegíveis para esta cobertura.',
+    });
+}
 export function saveResponsibilityCoverage(user: FirebaseUser, input: {
   activity: DPResponsibilityActivity;
   scope: DPResponsibilityScope;

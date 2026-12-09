@@ -739,7 +739,7 @@ export default function SettingsPage() {
     return false;
   });
 
-  const pickPersonalTabs = (values: string[]) => personalLeafTabs.filter((tab) => values.includes(tab.value));
+  const pickPersonalTabs = (values: string[]) => values.flatMap((value) => personalLeafTabs.filter((tab) => tab.value === value));
 
   const personalTabs: NestedTab[] = [
     {
@@ -748,15 +748,7 @@ export default function SettingsPage() {
       title: "Equipe e organograma",
       description: "Gerencie cargos, funções, perfis de colaboradores e a estrutura organizacional.",
       content: null,
-      children: pickPersonalTabs(["roles", "organogram", "access-profiles", "profile-fields", "field-visibility"]),
-    },
-    {
-      value: "responsibilities",
-      label: "Responsabilidades",
-      title: "Responsabilidades",
-      description: "Defina a responsabilidade do DP por atividade e grupo de unidades.",
-      content: null,
-      children: pickPersonalTabs(["responsibility-coverage"]),
+      children: pickPersonalTabs(["roles", "organogram", "access-profiles", "responsibility-coverage", "profile-fields", "field-visibility"]),
     },
     {
       value: "journey",
@@ -917,6 +909,8 @@ export default function SettingsPage() {
       router.replace("/dashboard/settings?department=pessoal&tab=profile-fields");
     } else if (requestedDepartment === "financeiro" && requestedTab === "generated-documents") {
       router.replace("/dashboard/settings?department=pessoal&tab=generated-documents");
+    } else if (requestedDepartment === "pessoal" && requestedTab === "responsibilities") {
+      router.replace("/dashboard/settings?department=pessoal&tab=responsibility-coverage");
     }
   }, [requestedDepartment, requestedTab, router]);
 
