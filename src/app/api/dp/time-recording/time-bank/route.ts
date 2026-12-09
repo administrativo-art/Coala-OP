@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { timeBankActionSchema, timeBankQuerySchema, type TimeBankActionInput } from '@/features/dp/time-bank/schemas';
@@ -27,7 +28,7 @@ const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, Server
   guarantees: ['authenticated-user', 'active-user', 'authorization:owner-or-time-recording', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
-    const parsed = timeBankQuerySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()));
+    const parsed = timeBankQuerySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'PTRP_BANK_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Consulta inválida.' });
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id } };
   },

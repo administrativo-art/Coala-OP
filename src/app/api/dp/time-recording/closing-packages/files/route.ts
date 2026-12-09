@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 import type { z } from 'zod';
 
@@ -27,7 +28,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUse
   guarantees: ['authenticated-user', 'active-user', 'authorization:time-closure', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
-    const parsed = closingPackageFilesQuerySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()));
+    const parsed = closingPackageFilesQuerySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'PTRP_PACKAGE_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Consulta inválida.' });
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id } };
   },

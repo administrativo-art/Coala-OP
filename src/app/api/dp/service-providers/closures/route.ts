@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 import type { z } from 'zod';
 import { closureReleaseActionSchema, closureReleaseQuerySchema } from '@/features/service-portal/closure-schemas';
@@ -26,7 +27,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUse
   async enforce({ request }) {
     const actor = await requireProviderManager(request);
     const parsed = request.method === 'GET'
-      ? closureReleaseQuerySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()))
+      ? closureReleaseQuerySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams))
       : closureReleaseActionSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new AppError({ code: 'PROVIDER_RELEASE_INPUT', kind: 'VALIDATION', safeMessage: 'Confira o colaborador e a versão selecionados.' });
     return { actor, input: request.method === 'GET' ? { query: parsed.data as z.infer<typeof closureReleaseQuerySchema> } : { action: parsed.data as z.infer<typeof closureReleaseActionSchema> }, resource: { workspaceId: actor.workspace_id } };

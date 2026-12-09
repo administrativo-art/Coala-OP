@@ -44,6 +44,8 @@ export type ResendReceivedEmail = {
   html?: string | null;
   text?: string | null;
   headers?: Record<string, string>;
+  /** Provider-computed at receipt; never inferred from sender-controlled message headers. */
+  authentication?: { spf?: string; dkim?: string; dmarc?: string } | null;
   received_for?: string[];
   message_id?: string | null;
   raw?: { download_url?: string; expires_at?: string } | null;
@@ -132,7 +134,7 @@ async function retrieveAttachmentDownload(emailId: string, attachmentId: string,
   return payload.download_url;
 }
 
-async function archiveAttachment(params: {
+export async function archiveAttachment(params: {
   emailId: string;
   attachment: ResendAttachment;
   apiKey: string;

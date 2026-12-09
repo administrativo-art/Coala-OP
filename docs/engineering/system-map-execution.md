@@ -181,7 +181,7 @@
 | --- | --- |
 | 1. Mapa curto | Preparado para consulta por linha relevante. |
 | 2. Inventários | Atualizados: 174 páginas internas, 22 externas, 544 APIs e 66 exports de Functions. |
-| 3. Guias detalhados | 60/60 grupos traçados integralmente no levantamento estático; 0/60 verificados nesta base. Há 81 guias de subfluxo. |
+| 3. Guias detalhados | 60/60 grupos traçados integralmente no levantamento estático; 0/60 verificados nesta base. Há 82 guias de subfluxo. |
 | 4. Manutenção | AGENTS.md, harness e verificadores exigem atualizar caminhos e guias com as alterações. |
 | 5. Auditoria | Referências e limites por grupo em flow-verification.md; sem transferir resultados do worktree de correções. |
 | 6. Correções locais anteriores | Preservadas somente no worktree de origem; não incluídas na integração documental. |

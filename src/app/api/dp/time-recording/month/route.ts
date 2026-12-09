@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { readOwnRepPMonth } from '@/features/dp/rep-p/own-month.server';
@@ -29,7 +30,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUse
     if (!actor.isDefaultAdmin && (actor.permissions.dashboard.collaborator ?? actor.permissions.dashboard.view) !== true) {
       throw new AppError({ code: 'REP_P_MONTH_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para consultar sua escala.' });
     }
-    const parsed = repPOwnMonthSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()));
+    const parsed = repPOwnMonthSchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'REP_P_MONTH_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Mês inválido.' });
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id, employeeId: actor.decoded.uid } };
   },

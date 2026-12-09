@@ -17,7 +17,7 @@ import {
 } from "@/features/hr/documents/document-form-schema";
 
 export type SystemDocumentTemplateKind = "system_pdf" | "reference_docx";
-export type SystemDocumentTemplateRenderer = "letterhead" | "uniform" | "admission_docx" | "rep_p_receipt" | "rep_p_pilot_receipt" | "time_mirror" | "asset_custody_term" | "asset_maintenance_order" | "editor_html" | "dre_report";
+export type SystemDocumentTemplateRenderer = "letterhead" | "uniform" | "admission_docx" | "rep_p_receipt" | "rep_p_pilot_receipt" | "time_mirror" | "asset_custody_term" | "asset_maintenance_order" | "editor_html" | "dre_report" | "payroll_receipt_isolation" | "payroll_statement_composition" | "payroll_person_bundle";
 export type SystemDocumentGenerationMode = "direct" | "contextual" | "reference";
 
 export type SystemDocumentTemplate = {
@@ -34,7 +34,7 @@ export type SystemDocumentTemplate = {
   renderer: SystemDocumentTemplateRenderer;
   /** Define onde o documento nasce; modelos contextuais não aparecem no gerador avulso. */
   generationMode: SystemDocumentGenerationMode;
-  sourceModule?: "documents" | "uniforms" | "admission" | "termination" | "time_recording" | "assets" | "financial";
+  sourceModule?: "documents" | "uniforms" | "admission" | "termination" | "time_recording" | "assets" | "financial" | "dp";
   sourceModulePath?: string;
   variables: string[];
   fieldMapping?: TemplateFieldMapping;
@@ -516,6 +516,17 @@ const timeRecordingTemplates: SystemDocumentTemplate[] = [{
   isSystem: true,
   previewUrl: "/api/documents/templates/system-ptrp-time-mirror/preview",
   updatedAt: "2026-12-03T00:00:00.000Z",
+}, {
+  id: "system-dp-person-payroll-bundle", name: "Espelho e contracheque individual",
+  category: "Financeiro e recibos",
+  description: "Documento único imutável do titular, composto do espelho completo e recibo visual conferido, para assinatura pessoal.",
+  status: "published", version: 1, templateKind: "system_pdf", renderer: "payroll_person_bundle", generationMode: "contextual",
+  sourceModule: "dp", sourceModulePath: "src/features/dp/payroll-cycle/payroll-signature.server.ts",
+  variables: ["payrollPreview.id", "payrollPreview.hash", "receipt.derivedHash", "mirror.snapshotHash", "employerCnpj"],
+  letterheadVersion: "none", signatureScope: "bundle", retentionPolicyId: "employment_plus_5y",
+  sourceFormat: "pdf", isSystem: true,
+  previewUrl: "/api/documents/templates/system-dp-person-payroll-bundle/preview",
+  updatedAt: "2026-12-09T00:00:00.000Z",
 }];
 
 const assetTemplates: SystemDocumentTemplate[] = [{
@@ -586,6 +597,30 @@ const financialReportTemplates: SystemDocumentTemplate[] = [{
   sourceFormat: "pdf", isSystem: true, previewUrl: "/api/documents/templates/system-financial-dre-report/preview", updatedAt: "2026-11-17T00:00:00.000Z",
 }];
 
+const payrollReceiptTemplates: SystemDocumentTemplate[] = [{
+  id: "system-dp-isolated-payroll-receipt", name: "Recibo individual isolado da folha",
+  category: "Financeiro e recibos",
+  description: "Derivado visual de uma página integral do PDF do contador, após vínculo explícito e conferência individual; a origem regional fica restrita.",
+  status: "published", version: 1, templateKind: "system_pdf", renderer: "payroll_receipt_isolation", generationMode: "contextual",
+  sourceModule: "dp", sourceModulePath: "src/features/dp/payroll-cycle/receipts.server.ts",
+  variables: ["payrollCycle.id", "receiptVersion.id", "receiptPage.number", "owner.uid", "owner.hrEmployeeId", "source.sha256"],
+  letterheadVersion: "none", signatureScope: "none", retentionPolicyId: "employment_plus_5y",
+  sourceFormat: "pdf", isSystem: true,
+  previewUrl: "/api/documents/templates/system-dp-isolated-payroll-receipt/preview",
+  updatedAt: "2026-12-09T00:00:00.000Z",
+}, {
+  id: "system-dp-combined-payroll-statement", name: "Extrato regional combinado da folha",
+  category: "Financeiro e recibos",
+  description: "Concatenação contextual de originais contábeis selecionados explicitamente, com manifesto imutável por e-mail, anexo, hash e página.",
+  status: "published", version: 1, templateKind: "system_pdf", renderer: "payroll_statement_composition", generationMode: "contextual",
+  sourceModule: "dp", sourceModulePath: "src/features/dp/payroll-cycle/statement-sources.server.ts",
+  variables: ["payrollCycle.id", "statementVersion.id", "sourceManifest", "source.sha256"],
+  letterheadVersion: "none", signatureScope: "none", retentionPolicyId: "employment_plus_5y",
+  sourceFormat: "pdf", isSystem: true,
+  previewUrl: "/api/documents/templates/system-dp-combined-payroll-statement/preview",
+  updatedAt: "2026-12-09T00:00:00.000Z",
+}];
+
 export const SYSTEM_DOCUMENT_TEMPLATES: readonly SystemDocumentTemplate[] = [
   ...baseTemplates,
   ...uniformTemplates,
@@ -594,6 +629,7 @@ export const SYSTEM_DOCUMENT_TEMPLATES: readonly SystemDocumentTemplate[] = [
   ...assetTemplates,
   ...editorTemplates,
   ...financialReportTemplates,
+  ...payrollReceiptTemplates,
 ];
 
 export function systemDocumentTemplateById(id: string) {

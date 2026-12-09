@@ -3,6 +3,7 @@ package com.coalaone.go.data
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
+import kotlinx.serialization.json.JsonObject
 import retrofit2.http.*
 
 interface ApiService {
@@ -73,4 +74,35 @@ interface ApiService {
     @GET("api/collaborator/requests/shift-swaps") suspend fun shiftSwaps(): ShiftSwapRequests
     @POST("api/collaborator/requests/shift-swaps") suspend fun requestShiftSwap(@Body request: ShiftSwapCreate): ShiftSwapCreated
     @PATCH("api/collaborator/requests/shift-swaps/{requestId}") suspend fun decideShiftSwap(@Path("requestId") requestId: String, @Body request: ShiftSwapDecision): ShiftSwapCreated
+    @GET("api/collaborator/payroll/previews") suspend fun payrollMonths(@Query("view") view: String = "list", @Query("year") year: Int,
+        @Query("limit") limit: Int = 20, @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollMonths
+    @GET("api/collaborator/payroll/previews") suspend fun payrollNotices(@Query("view") view: String = "notices",
+        @Query("limit") limit: Int = 20, @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollNotices
+    @GET("api/collaborator/payroll/previews") suspend fun payrollDetail(@Query("view") view: String = "detail", @Query("competence") competence: String,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollDetail
+    @GET("api/collaborator/payroll/signature") suspend fun payrollSignature(@Query("competence") competence: String, @Query("view") view: String = "status",
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollSignature
+    @POST("api/collaborator/payroll/signature") suspend fun payrollSignatureAction(@Body request: JsonObject,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollSignatureResult
+    @Streaming @GET("api/collaborator/payroll/signature") suspend fun payrollSignedPdf(@Query("competence") competence: String,
+        @Query("view") view: String = "signed", @Header("X-Coala-Local-Owner") expectedOwner: String): ResponseBody
+    @GET("api/collaborator/payroll/conversations") suspend fun payrollConversations(@Query("competence") competence: String,
+        @Query("limit") limit: Int = 30, @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollConversationList
+    @GET("api/collaborator/payroll/conversations") suspend fun payrollConversation(@Query("competence") competence: String,
+        @Query("conversationId") conversationId: String, @Query("limit") limit: Int = 30, @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollConversationDetail
+    @POST("api/collaborator/payroll/conversations") suspend fun payrollConversationAction(@Body request: JsonObject,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollConversationResult
+    @GET("api/collaborator/payroll/payments") suspend fun payrollPayments(@Query("competence") competence: String,
+        @Query("view") view: String = "list", @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollPaymentList
+    @GET("api/collaborator/payroll/payments") suspend fun payrollPayment(@Query("competence") competence: String,
+        @Query("view") view: String = "status", @Query("cycleId") cycleId: String, @Query("source") source: String = "current",
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollPaymentStatus
+    @Streaming @GET("api/collaborator/payroll/payments") suspend fun payrollPaymentProof(@Query("competence") competence: String,
+        @Query("view") view: String = "proof", @Query("cycleId") cycleId: String, @Query("source") source: String = "current",
+        @Header("X-Coala-Local-Owner") expectedOwner: String): ResponseBody
 }

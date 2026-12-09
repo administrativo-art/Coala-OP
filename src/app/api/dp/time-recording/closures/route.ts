@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertClosureAccess, closeCompetence, justifyClosureAlert, previewClosureAlerts, readCompetenceClosure } from '@/features/dp/time-adjustments/closure.server';
@@ -34,7 +35,7 @@ const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, Server
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
     assertClosureAccess(actor, 'read');
-    const parsed = closureQuerySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()));
+    const parsed = closureQuerySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'PTRP_CLOSURE_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Competência inválida.' });
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id } };
   },

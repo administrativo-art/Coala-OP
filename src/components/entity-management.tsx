@@ -57,7 +57,7 @@ const entitySchema = z.object({
       id: z.string().min(1),
       department: z.string().trim().min(1, 'Informe o setor.'),
       email: z.string().trim().email('E-mail setorial inválido.'),
-      purposes: z.array(z.enum(['onboarding', 'termination', 'aso', 'vacation'])).optional(),
+      purposes: z.array(z.enum(['onboarding', 'termination', 'aso', 'vacation', 'payroll'])).optional(),
     })).optional(),
   }),
   responsible: z.string().optional(),

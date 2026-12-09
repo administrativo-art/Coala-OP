@@ -15,6 +15,7 @@ import type { ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
 
 import { overtimeDecisionRef, type OvertimeDecisionDocument } from '../time-bank/overtime-decision-store.server';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 import { organizationClosureEnabled, overtimeDecisionEnabled, timeParticipation } from '../time-config/rollout.server';
 import { assertNoPendingDayCorrections, persistSettledDayCorrections } from './day-corrections.server';
 import { assertOrganizationAccess } from './organization-access.server';
@@ -208,6 +209,7 @@ export async function closeOrganizationCompetence(context: ServerUserContext, in
   const { competence, organizationKey: key } = input;
   await assertOrganizationClosureEnabled(deps.hrDb, context.workspace_id, competence);
   const unitIds = await assertOrganizationAccess(context, deps.mainDb, key);
+  await assertTimeCoverage(context, unitIds);
   const { at, clockSource } = await actInstant(deps.clock);
   if (!competenceEnded(competence, at)) throw fail('PTRP_CLOSURE_TOO_EARLY', 'Só é possível fechar um mês que já terminou.', 'VALIDATION');
   await persistSettledDayCorrections(deps.hrDb, context.workspace_id, competence);
@@ -386,7 +388,8 @@ export async function reopenOrganizationCompetence(context: ServerUserContext, i
   await assertOrganizationClosureEnabled(deps.hrDb, context.workspace_id, competence);
   const ref = competenceDocument(deps.hrDb, context.workspace_id, competence);
   const frozenUnits = ((await ref.get()).data() as OrganizationClosureDocument | undefined)?.organizations?.[key]?.unitIds;
-  await assertOrganizationAccess(context, deps.mainDb, key, frozenUnits);
+  const unitIds = await assertOrganizationAccess(context, deps.mainDb, key, frozenUnits);
+  await assertTimeCoverage(context, unitIds);
   if (input.reason.trim().length < 5) throw fail('PTRP_CLOSURE_REASON_REQUIRED', 'Informe o motivo da reabertura.', 'VALIDATION');
   const { at, clockSource } = await actInstant(deps.clock);
   await reconcileOrganizationFence(deps, context.workspace_id, competence, key, at);

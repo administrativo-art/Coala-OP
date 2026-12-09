@@ -46,6 +46,14 @@ test('nenhum leitor novo consulta o documento do fechamento fora da lista confer
   const roots = [join(process.cwd(), 'src'), join(process.cwd(), 'functions', 'src')];
   const found: Record<string, number> = {};
   for (const root of roots) for (const path of sources(root)) {
+    // Descriptor only: the person inventory names this collection as a coverage gap,
+    // but does not read or write the closure document.
+    if (relative(join(process.cwd(), 'src'), path) === 'features/privacy/person-inventory.ts') {
+      assert.doesNotMatch(readFileSync(path, 'utf8'),
+        /(?:\.(?:collection(?:Group)?|doc|set|create|update|delete)|competenceDocument)\s*\(/,
+        'o descritor excluído do censo deve continuar sem leitura ou escrita de banco');
+      continue;
+    }
     const lines = readFileSync(path, 'utf8').split('\n').filter((line) => REFERENCE.test(line)).length;
     if (lines) found[relative(join(process.cwd(), 'src'), path)] = lines;
   }

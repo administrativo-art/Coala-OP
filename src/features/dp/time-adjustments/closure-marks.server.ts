@@ -17,6 +17,7 @@ import { assertClosureAccess, readCompetenceClosure } from './closure.server';
 import { personClosureLock } from './closure-lock.server';
 import type { ClosureMarkInput } from './schemas';
 import { canReview } from './service.server';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; now: () => Date };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, now: () => new Date() };
@@ -66,6 +67,7 @@ export async function actOnClosureMark(context: ServerUserContext, input: Closur
   }
   const deps = { ...defaults, ...injected };
   const unitIds = await scopeOf(deps, context, input.employeeUid);
+  await assertTimeCoverage(context, unitIds);
   const competence = input.action === 'markMonth' ? input.competence : input.date.slice(0, 7);
   const date = input.action === 'markMonth' ? competence : input.date;
   const ref = closureMarksRef(deps.hrDb, context.workspace_id, competence, input.employeeUid);

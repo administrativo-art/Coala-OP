@@ -28,7 +28,7 @@ class HomeOfflineFallbackTest {
         compose.setContent { CoalaTheme { Column {
             HomeModuleContent(profile.modulesForHome("owner", viewingAnotherUser = false),
                 HomeToday(contextKey = "owner", loaded = true, timeMarkingsAvailable = false,
-                    timeWorkDate = "2026-10-27", timeShift = OwnShift("2026-10-27", "work", "09:00", "18:00")), 0) {}
+                    timeWorkDate = "2026-10-27", timeShift = OwnShift("2026-10-27", "work", "09:00", "18:00")), 0, {}) {}
         } } }
 
         compose.onNodeWithText("Ponto").assertExists()
@@ -46,7 +46,7 @@ class HomeOfflineFallbackTest {
             Modules(timeRecording = true)), unavailable = true)
         compose.setContent { CoalaTheme { Column {
             HomeModuleContent(profile.modulesForHome("target", viewingAnotherUser = true),
-                HomeToday(contextKey = "target", loaded = true), 0) {}
+                HomeToday(contextKey = "target", loaded = true), 0, {}) {}
         } } }
 
         compose.onNodeWithText("Ponto").assertDoesNotExist()

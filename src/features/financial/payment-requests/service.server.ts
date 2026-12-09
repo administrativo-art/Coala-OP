@@ -28,6 +28,7 @@ import {
   planInboxPixCopyPastePreparation,
 } from "./inbox-pix-copy-paste";
 import { assertSalaryPaymentTarget } from "./salary-payment";
+import { assertPayrollSalarySourceCurrent, PayrollSalarySourceStaleError, recordStalePayrollSalarySource } from "./payroll-salary-source.server";
 import { assertArchivedBoletoUnused, assertExpenseSupplierPixTarget, assertSupplierPixInstallmentHistory, assertSupplierPixBankClosed, assertSupplierPixBeneficiary, hasConflictingSupplierPixHistory, supplierPixDestinationUnchanged, supplierPixSourceFingerprint, SUPPLIER_PIX_HISTORY_LIMIT } from "./expense-supplier-pix.server";
 import { assertPurchasePixIndication, assertPurchasePixSource, loadPurchasePixSource } from "./purchase-supplier-pix.server";
 import { assertExpenseComplementPaymentTarget } from "./expense-complement";
@@ -125,6 +126,16 @@ export async function createPaymentRequest(input: {
     assertExpenseAllowsNewPayment(target.data()!);
     if (target.get("supplierPixInstallmentLock")) throw paymentRequestError("Despesa reservada para Pix parcelado.");
   } }
+  const salaryEmployee = input.sourceType === "salary" && input.beneficiaryReference.sourceType === "employee"
+    ? await hrDbAdmin.collection("employees").doc(input.beneficiaryReference.sourceId).get() : null;
+  if (input.sourceType === "salary") {
+    const salaryExpense = input.expenseId ? await financialDbAdmin.collection("expenses").doc(input.expenseId).get() : null;
+    assertSalaryPaymentTarget(input, salaryExpense?.exists ? salaryExpense.data()! : null,
+      salaryEmployee?.exists ? { id: salaryEmployee.id, authUid: salaryEmployee.get("auth_uid"),
+        sourceUserId: salaryEmployee.get("source_user_id") } : null, WORKSPACE_ID);
+    await assertPayrollSalarySourceCurrent(input, salaryExpense?.exists ? salaryExpense.data()! : null,
+      { requireOrderLink: false });
+  }
   const existing = await findPaymentRequestBySource(input.sourceType, input.sourceId, WORKSPACE_ID);
   if (existing) {
     await onExistingFound?.();
@@ -153,6 +164,12 @@ export async function createPaymentRequest(input: {
         assertExpenseAllowsNewPayment(expense.data()!);
         if (expense.get("supplierPixInstallmentLock")) throw paymentRequestError("Despesa reservada para Pix parcelado.");
         if (current.sourceType === "generated_receipt") assertGeneratedReceiptPaymentTarget(input, expense.data());
+        if (current.sourceType === "salary") {
+          assertSalaryPaymentTarget(input, expense.data()!,
+            salaryEmployee?.exists ? { id: salaryEmployee.id, authUid: salaryEmployee.get("auth_uid"),
+              sourceUserId: salaryEmployee.get("source_user_id") } : null, WORKSPACE_ID);
+          await assertPayrollSalarySourceCurrent(input, expense.data()!, { requireOrderLink: false });
+        }
         const linkedRequestId = String(expense.get("paymentRequestId") || "").trim();
         if (linkedRequestId && linkedRequestId !== current.id) throw paymentRequestError("A despesa já possui outra solicitação bancária.");
         if (!linkedRequestId) {
@@ -165,34 +182,6 @@ export async function createPaymentRequest(input: {
       }
       return current as PixBankPaymentRequest;
     });
-  }
-  if (input.sourceType === "salary") {
-    const expenseId = input.expenseId ?? "";
-    const employeeId = input.beneficiaryReference.sourceType === "employee"
-      ? input.beneficiaryReference.sourceId
-      : "";
-    const [expense, employee] = await Promise.all([
-      expenseId ? financialDbAdmin.collection("expenses").doc(expenseId).get() : null,
-      employeeId ? hrDbAdmin.collection("employees").doc(employeeId).get() : null,
-    ]);
-    assertSalaryPaymentTarget(
-      input,
-      expense?.exists ? {
-        workspaceId: expense.get("workspaceId"),
-        status: expense.get("status"),
-        provisionType: expense.get("provisionType"),
-        payrollEarningType: expense.get("payrollEarningType"),
-        employeeId: expense.get("employeeId"),
-        totalValue: expense.get("totalValue"),
-        description: expense.get("description"),
-      } : null,
-      employee?.exists ? {
-        id: employee.id,
-        authUid: employee.get("auth_uid"),
-        sourceUserId: employee.get("source_user_id"),
-      } : null,
-      WORKSPACE_ID,
-    );
   }
   if (input.sourceType === "expense_complement") {
     if (input.beneficiaryReference.sourceType !== "employee") {
@@ -245,6 +234,12 @@ export async function createPaymentRequest(input: {
       assertExpenseAllowsNewPayment(expense.data()!);
       if (expense.get("supplierPixInstallmentLock")) throw paymentRequestError("Despesa reservada para Pix parcelado.");
       if (input.sourceType === "generated_receipt") assertGeneratedReceiptPaymentTarget(input, expense.data());
+      if (input.sourceType === "salary") {
+        assertSalaryPaymentTarget(input, expense.data()!,
+          salaryEmployee?.exists ? { id: salaryEmployee.id, authUid: salaryEmployee.get("auth_uid"),
+            sourceUserId: salaryEmployee.get("source_user_id") } : null, WORKSPACE_ID);
+        await assertPayrollSalarySourceCurrent(input, expense.data()!, { requireOrderLink: false });
+      }
       if (input.sourceType === "consultancy_provision") {
         const [payments, otherRequests] = await Promise.all([
           transaction.get(financialDbAdmin.collection("payments").where("expenseId", "==", input.expenseId).limit(2)),
@@ -1145,7 +1140,8 @@ function assertSupplierPixActorScope(request: BankPaymentRequest, expense: Fireb
   }
 }
 
-export async function authorizePaymentRequest(id: string, actor: PaymentActor) {
+export async function authorizePaymentRequest(id: string, actor: PaymentActor,
+  sendPix: typeof submitInterPix = submitInterPix) {
   const pending = await getPaymentRequest(id);
   const purchaseSource = pending.sourceType === "expense_supplier_pix" && pending.purchasePixSource
     ? await loadPurchasePixSource(pending.purchasePixSource.purchaseOrderId) : null;
@@ -1156,6 +1152,15 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor) {
     throw new Error("O favorecido Pix mudou após o preparo.");
   }
   if (pending.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(pending.expenseId).get(); if (target.exists) assertExpenseAllowsNewPayment(target.data()!, pending.sourceType === "expense_supplier_pix" && pending.installmentNumber != null ? "supplier_installment_pix" : undefined); }
+  if (pending.sourceType === "salary") {
+    const target = pending.expenseId ? await financialDbAdmin.collection("expenses").doc(pending.expenseId).get() : null;
+    try { await assertPayrollSalarySourceCurrent(pending, target?.exists ? target.data()! : null); }
+    catch (cause) {
+      if (cause instanceof PayrollSalarySourceStaleError)
+        await recordStalePayrollSalarySource(pending, target?.exists ? target.data()! : null, actor.uid);
+      throw cause;
+    }
+  }
   const supplierPixScope = pending.sourceType === "expense_supplier_pix" ? await supplierPixActorScope(actor) : null;
   const now = new Date().toISOString();
   const request = await transitionPaymentRequest(id, ["awaiting_financial_authorization"], "ready_to_submit", { authorizedAt: now, authorizedBy: actor.uid },
@@ -1165,6 +1170,7 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor) {
           const otherExpense = await transaction.get(financialDbAdmin.collection("expenses").doc(current.expenseId));
           if (!otherExpense.exists) throw new Error("A despesa vinculada não foi encontrada.");
           assertExpenseAllowsNewPayment(otherExpense.data()!);
+          if (current.sourceType === "salary") await assertPayrollSalarySourceCurrent(current, otherExpense.data()!);
         }
         return;
       }
@@ -1194,7 +1200,8 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor) {
         : `termination_payment_${request.sourceId}`;
     await hrDbAdmin.collection("hrNotifications").doc(notificationId).set({ status: "completed", authorizedAt: now, authorizedBy: actor.uid, updatedAt: now }, { merge: true });
   }
-  return request.sourceType === "termination" || request.sourceType === "aso" ? submitPaymentRequest(id, actor) : request;
+  return request.sourceType === "termination" || request.sourceType === "aso"
+    ? submitPaymentRequest(id, actor, undefined, sendPix) : request;
 }
 
 export async function authorizeAndSubmitServiceApprovedPayment(id: string, allowedSourceIds: ReadonlySet<string>) {
@@ -1396,7 +1403,7 @@ export async function submitPaymentRequest(
   id: string,
   actor: PaymentActor | "system",
   onReserved?: () => Promise<void>,
-  sendGeneratedReceiptPix: typeof submitInterPix = submitInterPix,
+  sendPix: typeof submitInterPix = submitInterPix,
   options: { receiptVerified?: true } = {},
 ) {
   const requestRef = paymentRequestRef(id);
@@ -1406,6 +1413,16 @@ export async function submitPaymentRequest(
   let supplierPixDocument: string | null = null;
   const supplierPixScope = preflightRequest.sourceType === "expense_supplier_pix" ? await supplierPixActorScope(actor) : null;
   if (preflightRequest.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(preflightRequest.expenseId).get(); if (target.exists) assertExpenseAllowsNewPayment(target.data()!, preflightRequest.sourceType === "expense_supplier_pix" && preflightRequest.installmentNumber != null ? "supplier_installment_pix" : undefined); }
+  if (preflightRequest.sourceType === "salary") {
+    if (actor === "system") throw paymentRequestError("Salário exige envio humano autorizado.");
+    const target = preflightRequest.expenseId ? await financialDbAdmin.collection("expenses").doc(preflightRequest.expenseId).get() : null;
+    try { await assertPayrollSalarySourceCurrent(preflightRequest, target?.exists ? target.data()! : null); }
+    catch (cause) {
+      if (cause instanceof PayrollSalarySourceStaleError)
+        await recordStalePayrollSalarySource(preflightRequest, target?.exists ? target.data()! : null, actor.uid);
+      throw cause;
+    }
+  }
   if (preflightRequest.sourceType === "consultancy_provision") {
     if (preflightRequest.beneficiaryReference?.sourceType !== "employee" || !preflightRequest.scheduledFor) throw new Error("A consultoria perdeu favorecido ou data programada.");
     const forecast = await financialDbAdmin.collection("expenses").doc(preflightRequest.sourceId).get();
@@ -1436,6 +1453,10 @@ export async function submitPaymentRequest(
     }
     const target = current.expenseId ? await transaction.get(financialDbAdmin.collection("expenses").doc(current.expenseId)) : null;
     if (target?.exists) assertExpenseAllowsNewPayment(target.data()!, current.sourceType === "expense_supplier_pix" && current.installmentNumber != null ? "supplier_installment_pix" : undefined);
+    if (current.sourceType === "salary") {
+      if (actor === "system") throw paymentRequestError("Salário exige envio humano autorizado.");
+      await assertPayrollSalarySourceCurrent(current, target?.exists ? target.data()! : null);
+    }
     if (current.sourceType === "generated_receipt") {
       if (current.workspaceId !== WORKSPACE_ID) throw new Error("A solicitação do recibo pertence a outro ambiente financeiro.");
       if (current.paymentRail && String(current.paymentRail) !== "pix") {
@@ -1950,7 +1971,7 @@ export async function submitPaymentRequest(
       }
     }
     if (pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") bankCallStarted = true;
-    const result = await (["generated_receipt", "expense_supplier_pix"].includes(pending.sourceType) ? sendGeneratedReceiptPix : submitInterPix)({
+    const result = await (["generated_receipt", "expense_supplier_pix", "salary"].includes(pending.sourceType) ? sendPix : submitInterPix)({
       idempotencyKey: pending.idempotencyKey,
       amount: pending.amount,
       description: pending.description,
@@ -2077,7 +2098,8 @@ export async function submitPaymentRequest(
   }
 }
 
-async function completeSource(request: BankPaymentRequest) {
+/** Internal post-payment projection. Replaying a paid salary must not rewrite its proof or create another payment. */
+export async function completeSource(request: BankPaymentRequest) {
   if (request.sourceType === "aso") {
     await hrDbAdmin.collection("onboardingProcesses").doc(request.sourceId).set({
       asoWorkflow: { paymentRequestId: request.id, paymentStatus: "paid", paymentProofStoragePath: request.proofStoragePath, paymentConfirmedAt: request.paidAt },
@@ -2146,6 +2168,50 @@ async function completeSource(request: BankPaymentRequest) {
       assertExpenseAllowsNewPayment(expense.data()!, request.sourceType === "expense_supplier_pix" && request.installmentNumber != null ? "supplier_installment_pix" : undefined);
       const expenseData = expense.data()!;
       const installments = Array.isArray(expenseData.installments) ? expenseData.installments : [];
+      if (request.sourceType === "salary") {
+        if (!request.expenseId || request.sourceId !== request.expenseId
+          || request.beneficiaryReference?.sourceType !== "employee")
+          throw paymentRequestError("Origem salarial não corresponde à despesa e ao empregado.");
+        const proofPath = `financial/payment-proofs/${request.id}/comprovante-pagamento.pdf`;
+        if (request.proofStoragePath !== proofPath || !/^[a-f0-9]{64}$/.test(request.proofSha256 ?? "")
+          || !/^[1-9][0-9]*$/.test(request.proofGeneration ?? "")
+          || !request.paidAt || !Number.isFinite(Date.parse(request.paidAt)))
+          throw paymentRequestError("Comprovante salarial sem hash e versão comprovados.");
+        if (priorPayment.exists || priorTransaction.exists) {
+          if (!priorPayment.exists || !priorTransaction.exists || expenseData.status !== "paid"
+            || expenseData.workspaceId !== (request.workspaceId ?? WORKSPACE_ID)
+            || expenseData.provisionType !== "actual" || expenseData.payrollEarningType !== "salary"
+            || expenseData.employeeId !== request.beneficiaryReference.sourceId
+            || expenseData.description !== request.description
+            || expenseData.paidAt !== request.paidAt
+            || Math.round(Number(expenseData.totalValue) * 100) !== Math.round(request.amount * 100)
+            || expenseData.paymentRequestId !== request.id || expenseData.paymentProofStoragePath !== proofPath
+            || expenseData.paymentProofSha256 !== request.proofSha256
+            || String(expenseData.paymentProofGeneration ?? "") !== request.proofGeneration
+            || priorPayment.get("workspaceId") !== (request.workspaceId ?? WORKSPACE_ID)
+            || priorTransaction.get("workspaceId") !== (request.workspaceId ?? WORKSPACE_ID)
+            || priorPayment.get("paymentRequestId") !== request.id || priorTransaction.get("paymentRequestId") !== request.id
+            || priorPayment.get("expenseId") !== request.expenseId || priorTransaction.get("expenseId") !== request.expenseId
+            || priorPayment.get("installmentNumber") !== null || priorTransaction.get("installmentNumber") !== null
+            || priorPayment.get("paidAt") !== request.paidAt || priorTransaction.get("date") !== request.paidAt
+            || priorPayment.get("paymentMethodLabel") !== paymentMethodLabel
+            || priorTransaction.get("paymentMethodLabel") !== paymentMethodLabel
+            || priorPayment.get("proofStoragePath") !== proofPath || priorTransaction.get("proofStoragePath") !== proofPath
+            || priorPayment.get("proofSha256") !== request.proofSha256
+            || priorTransaction.get("proofSha256") !== request.proofSha256
+            || String(priorPayment.get("proofGeneration") ?? "") !== request.proofGeneration
+            || String(priorTransaction.get("proofGeneration") ?? "") !== request.proofGeneration
+            || priorPayment.get("createdBy") !== "bank-reconciliation"
+            || priorTransaction.get("createdBy") !== "bank-reconciliation"
+            || priorTransaction.get("type") !== "expense" || priorTransaction.get("description") !== request.description
+            || Math.round(Number(priorPayment.get("totalPaid")) * 100) !== Math.round(request.amount * 100)
+            || Math.round(Number(priorTransaction.get("amount")) * 100) !== Math.round(request.amount * 100))
+            throw paymentRequestError("Projeção salarial anterior incompleta ou divergente.");
+          return;
+        }
+        if (expenseData.status !== "pending" || expenseData.paymentRequestId !== request.id)
+          throw paymentRequestError("Despesa salarial mudou antes da projeção da baixa.");
+      }
       const multiPix = request.sourceType === "expense_supplier_pix" && request.installmentNumber != null;
       if (multiPix) {
         const numbers = installments.map((item: Record<string, unknown>) => item.number);
@@ -2187,6 +2253,7 @@ async function completeSource(request: BankPaymentRequest) {
         workspaceId: request.workspaceId ?? WORKSPACE_ID,
         expenseId: request.expenseId, installmentNumber: request.installmentNumber ?? null, paymentRequestId: request.id, paidAt: request.paidAt,
         totalPaid: request.amount, paymentMethodLabel, proofStoragePath: request.proofStoragePath,
+        ...(request.sourceType === "salary" ? { proofSha256: request.proofSha256, proofGeneration: request.proofGeneration } : {}),
         createdAt: now, createdBy: "bank-reconciliation",
       }, { merge: false });
       const isInstallmentBoleto = (request.sourceType === "expense_boleto" || request.sourceType === "expense_supplier_pix")
@@ -2214,12 +2281,19 @@ async function completeSource(request: BankPaymentRequest) {
           updatedAt: now,
         }, { merge: true });
       } else {
-        transaction.set(expenseRef, { status: "paid", paidAt: request.paidAt, paymentRequestId: request.id, paymentProofStoragePath: request.proofStoragePath, ...supplierPixProof, updatedAt: now }, { merge: true });
+        transaction.set(expenseRef, { status: "paid", paidAt: request.paidAt, paymentRequestId: request.id, paymentProofStoragePath: request.proofStoragePath,
+          ...(request.proofSha256 && request.proofGeneration
+            ? { paymentProofSha256: request.proofSha256, paymentProofGeneration: request.proofGeneration } : {}),
+          ...supplierPixProof, updatedAt: now }, { merge: true });
       }
       transaction.set(transactionRef, {
         type: "expense", expenseId: request.expenseId, installmentNumber: request.installmentNumber ?? null, paymentRequestId: request.id,
         description: request.description, amount: request.amount, date: request.paidAt,
-        paymentMethodLabel, createdAt: now, createdBy: "bank-reconciliation",
+        paymentMethodLabel,
+        ...(request.sourceType === "salary" ? { workspaceId: request.workspaceId ?? WORKSPACE_ID,
+          proofStoragePath: request.proofStoragePath,
+          proofSha256: request.proofSha256, proofGeneration: request.proofGeneration } : {}),
+        createdAt: now, createdBy: "bank-reconciliation",
       }, { merge: false });
     });
   }
@@ -2384,14 +2458,14 @@ async function finishPaidPaymentRequest(request: BankPaymentRequest) {
   let current = claim.request;
   try {
     if (!current.proofStoragePath) {
-      const proofStoragePath = await createAndStoreConfirmedPaymentProof(current);
+      const proof = await createAndStoreConfirmedPaymentProof(current);
       current = await persistPostPaymentStep({
         current,
         leaseId: claim.leaseId,
-        patch: { proofStoragePath },
+        patch: proof,
         eventId: "post-payment-proof-stored-v1",
         eventType: "PAYMENT_PROOF_STORED",
-        eventData: { proofStoragePath },
+        eventData: proof,
       });
     }
     if (current.paymentRail === "barcode") {

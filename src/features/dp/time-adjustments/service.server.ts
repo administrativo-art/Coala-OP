@@ -22,6 +22,7 @@ import { repPDbAdmin } from '@/lib/firebase-rep-p-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { reportSystemError } from '@/lib/observability/reporter';
 import { canAccessUnit } from '@/lib/unit-access';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 
 import {
   adjustmentActHash, adjustmentPayloadDigest, aejReason, zonedFiscalTimestamp,
@@ -590,6 +591,7 @@ async function decideClassificationRequest(context: ServerUserContext, requestId
     throw fail(owner ? 'PTRP_ADJUSTMENT_SELF_DECISION' : 'PTRP_ADJUSTMENT_REVIEW_FORBIDDEN',
       owner ? 'Quem pediu não pode decidir o próprio ajuste.' : 'Sem permissão para decidir este ajuste.', 'AUTHORIZATION');
   }
+  if (input.action !== 'cancel') await assertTimeCoverage(context, [String(before.get('unitId') ?? '')]);
   const status = input.action === 'approve' ? 'approved' : input.action === 'reject' ? 'rejected' : 'cancelled';
   const now = Timestamp.now();
   const receiptId = String(before.get('receiptId'));
@@ -645,6 +647,7 @@ async function decidePilotAdjustment(context: ServerUserContext, adjustmentId: s
     if (!canReview(context) || !units.every((unitId) => canAccessUnit(context.userDoc, unitId, { isDefaultAdmin: context.isDefaultAdmin }))) {
       throw fail('PTRP_ADJUSTMENT_REVIEW_FORBIDDEN', 'Sem permissão para decidir este ajuste.', 'AUTHORIZATION');
     }
+    await assertTimeCoverage(context, units);
   }
   const { at, clockSource } = await actInstant(deps.clock);
   const action = input.action === 'approve' ? 'approved' as const : input.action === 'reject' ? 'rejected' as const : 'cancelled' as const;
@@ -702,6 +705,7 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
     if (!canReview(context) || !units.every((unitId) => canAccessUnit(context.userDoc, unitId, { isDefaultAdmin: context.isDefaultAdmin }))) {
       throw fail('PTRP_ADJUSTMENT_REVIEW_FORBIDDEN', 'Sem permissão para decidir este ajuste.', 'AUTHORIZATION');
     }
+    await assertTimeCoverage(context, units);
     await assertOpenCompetence(deps, context.workspace_id, current.employeeUid, current.workDate);
   }
   const { at, clockSource } = await actInstant(deps.clock);

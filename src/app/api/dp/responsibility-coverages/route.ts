@@ -1,7 +1,9 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { listResponsibilityCoverages, saveResponsibilityCoverage } from '@/features/dp/responsibility-coverage/service.server';
 import { responsibilityCoverageListSchema, saveResponsibilityCoverageSchema } from '@/features/dp/responsibility-coverage/schemas';
+import type { DPResponsibilityActivity } from '@/types';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
 import { defineSecurityEnforcer } from '@/lib/security/enforcer';
@@ -29,11 +31,11 @@ const putContract = defineSecurityContract({
   effects: { mode: 'write', audit: 'server-authoritative' }, errorExposure: 'sanitized',
 });
 
-const getEnforcer = defineSecurityEnforcer<NextRequest, Context, unknown, ServerUserContext, { activity?: 'schedules' | 'vacations' | 'absences' }, Resource>({
+const getEnforcer = defineSecurityEnforcer<NextRequest, Context, unknown, ServerUserContext, { activity?: DPResponsibilityActivity }, Resource>({
   id: 'dp-responsibility-coverages-list-v1', guarantees: ['authenticated-user', 'active-user', 'permission-checked', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => { throw new AppError({ code: 'AUTHENTICATION_REQUIRED', kind: 'AUTHENTICATION', cause }); });
-    const parsed = responsibilityCoverageListSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
+    const parsed = responsibilityCoverageListSchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'DP_RESPONSIBILITY_LIST_INPUT_INVALID', kind: 'VALIDATION' });
     if (!actor.isDefaultAdmin && actor.permissions.dp.responsibilities.manage !== true) {
       throw new AppError({ code: 'DP_RESPONSIBILITY_READ_FORBIDDEN', kind: 'AUTHORIZATION' });
