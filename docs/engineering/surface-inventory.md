@@ -2,7 +2,7 @@
 
 Inventário estrutural gerado de `src/app`: **634 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
-Inclui **74 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
+Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
 ## Páginas fora do dashboard
 
@@ -390,8 +390,8 @@ Inclui **74 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/forms/analytics/criteria/[criterionId]` | PATCH, DELETE | [src/app/api/forms/analytics/criteria/[criterionId]/route.ts](../../src/app/api/forms/analytics/criteria/%5BcriterionId%5D/route.ts) | [forms](flows/forms.md) |
 | `/api/forms/analytics/domains` | GET, POST | [src/app/api/forms/analytics/domains/route.ts](../../src/app/api/forms/analytics/domains/route.ts) | [forms](flows/forms.md) |
 | `/api/forms/analytics/domains/[domainId]` | PATCH, DELETE | [src/app/api/forms/analytics/domains/[domainId]/route.ts](../../src/app/api/forms/analytics/domains/%5BdomainId%5D/route.ts) | [forms](flows/forms.md) |
-| `/api/forms/analytics/jobs/anonymize-due` | GET | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
-| `/api/forms/analytics/jobs/recompute-daily` | GET | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/forms/analytics/jobs/anonymize-due` | POST | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/forms/analytics/jobs/recompute-daily` | POST | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/forms/analytics/occurrences` | GET | [src/app/api/forms/analytics/occurrences/route.ts](../../src/app/api/forms/analytics/occurrences/route.ts) | [forms](flows/forms.md) |
 | `/api/forms/analytics/occurrences/[occurrenceId]` | GET, PATCH | [src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts](../../src/app/api/forms/analytics/occurrences/%5BoccurrenceId%5D/route.ts) | [forms](flows/forms.md) |
 | `/api/forms/analytics/occurrences/[occurrenceId]/cancel` | POST | [src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts](../../src/app/api/forms/analytics/occurrences/%5BoccurrenceId%5D/cancel/route.ts) | [forms](flows/forms.md) |
@@ -736,8 +736,6 @@ Inclui **74 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `stonePixDailyRequest` | `onSchedule` | [functions/src/stone-pix-job.ts](../../functions/src/stone-pix-job.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `stonePortfolioDailySync` | `onSchedule` | [functions/src/stone-portfolio-job.ts](../../functions/src/stone-portfolio-job.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `stoneSalesReviewScheduler` | `onSchedule` | [functions/src/stone-sales-review-job.ts](../../functions/src/stone-sales-review-job.ts) | [stone-sales-review](flows/stone-sales-review.md) |
-| `syncBizneoUsersMonthly` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
-| `syncFromBizneo` | `onSchedule` | [functions/src/rh/sync.ts](../../functions/src/rh/sync.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `syncGoalsForRange` | `onCall` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `syncRhAccessCache` | `onDocumentWritten` | [functions/src/rh/sync.ts](../../functions/src/rh/sync.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `systemNoticesDailyMonitor` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [system-notices](flows/system-notices.md) |
