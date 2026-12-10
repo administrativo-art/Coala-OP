@@ -37,6 +37,7 @@ export type ClientBootstrapPayload = {
   goalTemplates?: GoalTemplate[];
   goalPeriods?: GoalPeriodDoc[];
   employeeGoals?: EmployeeGoal[];
+  usersNextCursor?: string | null;
 };
 
 function reviveFirestoreValues(value: unknown): unknown {
@@ -74,6 +75,10 @@ export async function fetchClientBootstrap(
   const params = new URLSearchParams({
     collections: Array.from(new Set(collections)).join(","),
   });
+  const result: ClientBootstrapPayload = {};
+  const users = new Map<string, User>();
+  const seenCursors = new Set<string>();
+  while (true) {
   const response = await fetch(`/api/client/bootstrap?${params.toString()}`, {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -86,5 +91,16 @@ export async function fetchClientBootstrap(
     throw new Error(apiErrorMessage(payload, `HTTP ${response.status}`));
   }
 
-  return reviveFirestoreValues(await response.json()) as ClientBootstrapPayload;
+  const page = reviveFirestoreValues(await response.json()) as ClientBootstrapPayload;
+  page.users?.forEach((user) => users.set(user.id, user));
+  Object.assign(result, page);
+  const nextCursor = page.usersNextCursor;
+  if (!nextCursor) break;
+  if (seenCursors.has(nextCursor)) throw new Error("O diretório não avançou para a próxima página.");
+  seenCursors.add(nextCursor);
+  params.set("collections", "users");
+  params.set("cursor", nextCursor);
+  }
+  if (collections.includes("users")) result.users = [...users.values()];
+  return result;
 }

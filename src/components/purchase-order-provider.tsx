@@ -1,5 +1,9 @@
 "use client";
 
+import { useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
+
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import {
   type PurchaseOrder,
@@ -17,7 +21,6 @@ import {
 import { db } from '@/lib/firebase';
 import {
   collection,
-  onSnapshot,
   query,
   where,
 } from 'firebase/firestore';
@@ -154,6 +157,7 @@ export type OrderItemEdits = Omit<
 };
 
 export interface PurchaseOrderContextType {
+  dataDemand: DataDemand;
   orders: PurchaseOrder[];
   loading: boolean;
   createPurchase: (payload: CreatePurchasePayload) => Promise<string | null>;
@@ -192,28 +196,39 @@ function stripUndefined<T extends object>(obj: T): Partial<T> {
 }
 
 export function PurchaseOrderProvider({ children }: { children: React.ReactNode }) {
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
   const { user, firebaseUser, permissions } = useAuth();
-  const { baseProducts } = useBaseProducts();
-  const { products } = useProducts();
+  const canView = canViewPurchasing(permissions);
+  const { baseProducts } = useBaseProducts({ enabled: dataActive && canView });
+  const { products } = useProducts({ enabled: dataActive && canView });
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
   const [loading, setLoading] = useState(true);
-  const canView = canViewPurchasing(permissions);
+  const [dataReady, setDataReady] = useState(false);
+
 
   useEffect(() => {
+    if (!dataActive) {
+      setDataReady(false);
+      setOrders([]);
+      setLoading(false);
+      return;
+    }
+
     if (!canView) {
       setLoading(false);
       return;
     }
+    setLoading(true);
     const q = query(
       collection(db, PURCHASING_COLLECTIONS.purchaseOrders),
       where('workspaceId', '==', WORKSPACE_ID),
     );
-    const unsub = onSnapshot(
+    const unsub = subscribePagedCollection(
       q,
       (snap) => {
         const data = snap.docs.map((d) => ({ id: d.id, ...d.data() } as PurchaseOrder));
         setOrders(data.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
-        setLoading(false);
+        setDataReady(true); setLoading(false);
       },
       (err) => {
         console.error('Error fetching purchase orders:', err);
@@ -221,7 +236,7 @@ export function PurchaseOrderProvider({ children }: { children: React.ReactNode 
       },
     );
     return unsub;
-  }, [canView]);
+  }, [canView, dataActive]);
 
   const createPurchase = useCallback(
     async (payload: CreatePurchasePayload) => {
@@ -455,8 +470,9 @@ export function PurchaseOrderProvider({ children }: { children: React.ReactNode 
 
   const value: PurchaseOrderContextType = useMemo(
     () => ({
+      dataDemand,
       orders,
-      loading,
+      loading: dataActive && canView ? loading || !dataReady : false,
       createPurchase,
       updateOrder,
       updateOrderItem,
@@ -466,7 +482,7 @@ export function PurchaseOrderProvider({ children }: { children: React.ReactNode 
       revertOrderStage,
       fetchOrderItems,
     }),
-    [orders, loading, createPurchase, updateOrder, updateOrderItem, confirmOrder, markReceivedElsewhere, cancelOrder, revertOrderStage, fetchOrderItems],
+    [dataDemand, dataActive, dataReady, canView, orders, loading, createPurchase, updateOrder, updateOrderItem, confirmOrder, markReceivedElsewhere, cancelOrder, revertOrderStage, fetchOrderItems],
   );
 
   return <PurchaseOrderContext.Provider value={value}>{children}</PurchaseOrderContext.Provider>;

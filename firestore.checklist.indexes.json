@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "operationalTasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "slaDeadlineAt", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "checklistExecutions",
       "queryScope": "COLLECTION",
       "fields": [

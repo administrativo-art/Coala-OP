@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Redução de consultas e custo do Firebase](plano-reducao-custo-firebase.md) | Plataforma, estoque, dados por demanda e agendamentos |
 | [Reconhecimento de cobranças tratadas na Caixa Financeira](plano-caixa-tratamento-existente.md) | Financeiro, despesas e Caixa Financeira |
 | [Histórico de remuneração por função](plano-historico-remuneracao.md) | RH, referências salariais, vigência e auditoria |
 | [Linha do tempo do patrimônio](plano-linha-tempo-patrimonio.md) | Patrimônio, histórico, busca e retificações |

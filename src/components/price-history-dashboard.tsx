@@ -24,7 +24,7 @@ import { PurchaseSessionCard } from './purchase-session-card';
 function PriceHistoryList() {
     const { priceHistory, loading, deletePriceHistoryEntry } = usePurchase();
     const { getProductFullName, products } = useProducts();
-    const { users, permissions } = useAuth();
+    const { users, permissions } = useAuth({ directory: true });
     const { entities } = useEntities();
     const { baseProducts } = useBaseProducts();
 

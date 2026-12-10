@@ -280,7 +280,7 @@ const destinationLabels: Record<DPOvertimeCategory['destination'], string> = {
 };
 
 export function DPSettingsOvertime() {
-  const { permissions, isDefaultAdmin, activeUsers, user } = useAuth();
+  const { permissions, isDefaultAdmin, activeUsers, user } = useAuth({ directory: true });
   const canManage = Boolean(
     (isDefaultAdmin || permissions.dp?.settings?.manageTime === true)
     && user

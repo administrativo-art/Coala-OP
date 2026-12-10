@@ -2,15 +2,20 @@
 
 "use client";
 
+import { useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
+
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { type BaseProduct } from '@/types';
 import { db } from '@/lib/firebase';
 import { fetchClientBootstrap } from '@/lib/client-bootstrap';
-import { collection, onSnapshot, query } from 'firebase/firestore';
+import { collection, query } from 'firebase/firestore';
 import { useAuth } from '@/hooks/use-auth';
 import { normalizeMeasurementUnit } from '@/lib/conversion';
 
 export interface BaseProductsContextType {
+  dataDemand: DataDemand;
   baseProducts: BaseProduct[];
   loading: boolean;
   addBaseProduct: (product: Omit<BaseProduct, 'id'>) => Promise<void>;
@@ -23,11 +28,20 @@ export interface BaseProductsContextType {
 export const BaseProductsContext = createContext<BaseProductsContextType | undefined>(undefined);
 
 export function BaseProductsProvider({ children }: { children: React.ReactNode }) {
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
   const { user, firebaseUser, loading: authLoading } = useAuth();
   const [baseProducts, setBaseProducts] = useState<BaseProduct[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dataReady, setDataReady] = useState(false);
 
   useEffect(() => {
+    if (!dataActive) {
+      setDataReady(false);
+      setBaseProducts([]);
+      setLoading(false);
+      return;
+    }
+
     if (authLoading) {
       setLoading(true);
       return;
@@ -45,7 +59,7 @@ export function BaseProductsProvider({ children }: { children: React.ReactNode }
       setBaseProducts(productsData
         .map((product) => ({ ...product, unit: normalizeMeasurementUnit(product.unit) }))
         .sort((a,b) => (a.name || '').localeCompare(b.name || '')));
-      setLoading(false);
+      setDataReady(true); setLoading(false);
     };
 
     const loadFallback = async () => {
@@ -65,7 +79,7 @@ export function BaseProductsProvider({ children }: { children: React.ReactNode }
 
     setLoading(true);
     const q = query(collection(db, "baseProducts"));
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+    const unsubscribe = subscribePagedCollection(q, (querySnapshot) => {
         const productsData = querySnapshot.docs.map(doc => {
              return { 
                 id: doc.id, 
@@ -82,7 +96,7 @@ export function BaseProductsProvider({ children }: { children: React.ReactNode }
       active = false;
       unsubscribe();
     };
-  }, [authLoading, firebaseUser, user]);
+  }, [authLoading, firebaseUser, user, dataActive]);
 
   const addBaseProduct = useCallback(async (product: Omit<BaseProduct, 'id'>) => {
     if (!firebaseUser) throw new Error('Usuário não autenticado.');
@@ -141,14 +155,15 @@ export function BaseProductsProvider({ children }: { children: React.ReactNode }
   }, [deleteBaseProduct]);
   
   const value: BaseProductsContextType = useMemo(() => ({
+      dataDemand,
     baseProducts,
-    loading,
+    loading: loading || (dataActive && !dataReady),
     addBaseProduct,
     updateBaseProduct,
     updateMultipleBaseProducts,
     deleteBaseProduct,
     deleteMultipleBaseProducts,
-  }), [baseProducts, loading, addBaseProduct, updateBaseProduct, updateMultipleBaseProducts, deleteBaseProduct, deleteMultipleBaseProducts]);
+  }), [dataDemand, dataActive, dataReady, baseProducts, loading, addBaseProduct, updateBaseProduct, updateMultipleBaseProducts, deleteBaseProduct, deleteMultipleBaseProducts]);
 
   return <BaseProductsContext.Provider value={value}>{children}</BaseProductsContext.Provider>;
 }

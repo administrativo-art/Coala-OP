@@ -17,7 +17,8 @@
     "stonePixRefundBackfills",
     "stonePixRefundMonths",
     "stoneReceiptMonthSnapshots",
-    "providerPortalLoginAttempts"
+    "providerPortalLoginAttempts",
+    "lots"
   ],
   "approvedLegacyGaps": [
     "closure-version-mirrors-gap",
@@ -38,7 +39,9 @@
     "financial-inter-charge-creators",
     "financial-card-statement-creators",
     "financial-card-obligation-creators",
-    "schedule-draft-edit-subjects"
+    "schedule-draft-edit-subjects",
+    "stock-return-creators-gap",
+    "stock-return-history-actors-gap"
   ],
   "dynamicCollectionReaders": [
     {

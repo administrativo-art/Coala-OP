@@ -1140,7 +1140,7 @@ function UserDetailPanel({
 }
 
 export function DPOrgChart() {
-  const { activeUsers } = useAuth();
+  const { activeUsers } = useAuth({ directory: true });
   const { roles, functions, units, loading, error, refresh, access } = useHrBootstrap();
   const { unitGroups, unitOrganizations } = useDP();
 

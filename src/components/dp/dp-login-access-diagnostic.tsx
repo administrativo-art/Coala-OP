@@ -76,7 +76,7 @@ const POLICY = [
 ];
 
 export function DPLoginAccessDiagnostic() {
-  const { activeUsers, firebaseUser, user } = useAuth();
+  const { activeUsers, firebaseUser, user } = useAuth({ directory: true });
   const [selectedUserId, setSelectedUserId] = React.useState("");
   const [evaluatedAt, setEvaluatedAt] = React.useState(toDateTimeLocalValue());
   const [loading, setLoading] = React.useState(false);
