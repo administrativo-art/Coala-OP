@@ -53,7 +53,7 @@ const lookupShift = (daySchedule: DailySchedule | undefined, kiosk: Kiosk, turn:
 export function ScheduleImportModal({ open, onOpenChange }: { open: boolean, onOpenChange: (open: boolean) => void }) {
   const { createFullMonthSchedule, fetchSchedule, previousMonthSchedule } = useMonthlySchedule();
   const { kiosks } = useKiosks();
-  const { users } = useAuth();
+  const { users } = useAuth({ directory: true });
   const { toast } = useToast();
 
   const [isLoading, setIsLoading] = useState(false);

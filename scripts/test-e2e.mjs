@@ -84,7 +84,11 @@ const child = spawn(
     inboxTreatmentOnly ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
     "--only",
     "auth,firestore",
-    process.argv.includes('--salary-history')
+    process.argv.includes('--data-demand-returns')
+      ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts --grep "avarias paginam"'
+      : process.argv.includes('--data-demand')
+      ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts'
+      : process.argv.includes('--salary-history')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/function-salary-history.spec.ts'
       : process.argv.includes('--dp-payroll-http')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-http.spec.ts'

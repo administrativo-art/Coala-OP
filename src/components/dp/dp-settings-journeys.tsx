@@ -314,7 +314,7 @@ function buildPayload(form: JourneyForm) {
 }
 
 export function DPSettingsJourneys() {
-  const { permissions, isDefaultAdmin, activeUsers, user } = useAuth();
+  const { permissions, isDefaultAdmin, activeUsers, user } = useAuth({ directory: true });
   const canManage = Boolean(
     (isDefaultAdmin || permissions.dp?.settings?.manageTime === true)
     && user

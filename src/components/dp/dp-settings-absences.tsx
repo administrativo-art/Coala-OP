@@ -416,7 +416,7 @@ function toggleValue<T extends string>(values: T[], value: T) {
 }
 
 export function DPSettingsAbsences() {
-  const { permissions, isDefaultAdmin, activeUsers, user } = useAuth();
+  const { permissions, isDefaultAdmin, activeUsers, user } = useAuth({ directory: true });
   const canManage = Boolean((isDefaultAdmin || permissions.dp?.settings?.manageAbsences === true) && user && resolveUnitAccess(user, { isDefaultAdmin }).allUnits);
   const { units, unitGroups, unitOrganizations } = useDP();
   const { roles, functions } = useHrBootstrap();

@@ -7,7 +7,7 @@ import { RegionalPayrollSection } from "@/features/dp/payroll-cycle/regional-pay
 import { PageContainer } from "@/components/layout/page-container";
 
 export default function DpTimeClosurePage() {
-  const { firebaseUser, permissions, isDefaultAdmin, users } = useAuth();
+  const { firebaseUser, permissions, isDefaultAdmin, users } = useAuth({ directory: true });
   const canPoint = isDefaultAdmin || (permissions.dp?.view === true && (permissions.dp?.timeClosure?.close === true || permissions.dp?.timeClosure?.reopen === true));
   const canPayroll = permissions.dp?.view === true && permissions.dp?.payroll?.view === true;
   if (!canPoint && !canPayroll) {

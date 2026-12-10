@@ -927,7 +927,7 @@ function SortableSectionOrderFrame({
 }
 
 export function FieldConfigPage() {
-  const { firebaseUser, activeUsers } = useAuth();
+  const { firebaseUser, activeUsers } = useAuth({ directory: true });
   const [fieldMap, setFieldMap] = useState<FieldMap | null>(null);
   const [loading, setLoading] = useState(true);
   const [fields, setFields] = useState<Record<string, EditableFieldMapEntry>>({});

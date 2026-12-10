@@ -91,7 +91,7 @@ function TreeNameCell<T extends HrTreeItem>({
 }
 
 export function DPSettingsRoles() {
-  const { firebaseUser, activeUsers } = useAuth();
+  const { firebaseUser, activeUsers } = useAuth({ directory: true });
   const { departments, roles, functions, units, loading, error, refresh, access } = useHrBootstrap();
   const { profiles } = useProfiles();
   const { toast } = useToast();

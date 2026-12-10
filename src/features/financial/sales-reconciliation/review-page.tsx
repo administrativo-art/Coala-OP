@@ -68,7 +68,7 @@ export function SalesReviewPage({ initialDate = "", initialMonth = "", initialMa
   calendarToday: string;
   publishedThrough: string;
 }) {
-  const { isDefaultAdmin, users, authenticatedUser } = useAuth();
+  const { isDefaultAdmin, users, authenticatedUser } = useAuth({ directory: true });
   const api = useAuthenticatedApi();
   const router = useRouter();
   const year = Number(calendarToday.slice(0, 4));

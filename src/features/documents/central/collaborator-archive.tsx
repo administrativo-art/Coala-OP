@@ -87,7 +87,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
  */
 export function CollaboratorArchive() {
   const router = useRouter();
-  const { firebaseUser, user, activeUsers, terminatedUsers, permissions, isDefaultAdmin, viewAs } = useAuth();
+  const { firebaseUser, user, activeUsers, terminatedUsers, permissions, isDefaultAdmin, viewAs } = useAuth({ directory: true });
   const canViewTeam = isDefaultAdmin || Boolean(permissions.settings?.manageUsers || permissions.dp?.collaborators?.view && !permissions.dp?.collaborators?.ownProfileOnly);
   const canManage = isDefaultAdmin || Boolean(permissions.settings?.manageUsers || permissions.dp?.collaborators?.edit);
   const canViewGenerated = hasFormalizationPermission(permissions, "documents.view", isDefaultAdmin);

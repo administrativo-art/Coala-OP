@@ -2600,7 +2600,7 @@ const TYPE_ORDER: Record<string, number> = { revenue: 0, ticket: 1, product_line
 export function GoalsTrackingDashboard() {
   const { periods, employeeGoals, templates, loading, deletePeriod, deleteEmployeeGoal, rebalancePeriodEmployeeGoals } = useGoals();
   const { salesReports } = useSalesReports();
-  const { user, permissions, users, firebaseUser, isDefaultAdmin } = useAuth();
+  const { user, permissions, users, firebaseUser, isDefaultAdmin } = useAuth({ directory: true });
   const { kiosks } = useKiosks();
   const { toast } = useToast();
   const [fallbackUsersById, setFallbackUsersById] = useState<Record<string, UserIdentityLike | null>>({});

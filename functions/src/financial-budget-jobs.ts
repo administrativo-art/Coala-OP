@@ -19,9 +19,11 @@ export const financialBudgetGeneration = onSchedule({
   if (!targetUrl.startsWith("https://")) {
     throw new Error("Configure FINANCIAL_BUDGET_GENERATION_URL com a URL HTTPS da aplicação.");
   }
+  const token = schedulerSecret.value().trim();
+  if (!token || /[\r\n]/.test(token)) throw new Error("Credencial do agendador de orçamento inválida.");
   const response = await fetch(targetUrl, {
     method: "POST",
-    headers: { "x-financial-budget-scheduler-secret": schedulerSecret.value() },
+    headers: { "x-financial-budget-scheduler-secret": token },
   });
   if (!response.ok) throw new Error(`Geração de orçamentos respondeu HTTP ${response.status}.`);
 });

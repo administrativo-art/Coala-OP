@@ -121,7 +121,7 @@ function PriceEntryCard({ item, isWinner, isLowest, onSelect, onDelete, canConfi
 }
 
 export function PurchaseSessionCard({ session }: PurchaseSessionCardProps) {
-    const { user, users } = useAuth();
+    const { user, users } = useAuth({ directory: true });
     const { entities } = useEntities();
     const { baseProducts } = useBaseProducts();
     const { items: allPurchaseItems, closeSession, deleteSession, updateSession, loading: purchaseLoading, deletePurchaseItem, priceHistory, savePrice } = usePurchase();
