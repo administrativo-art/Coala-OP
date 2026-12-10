@@ -7,7 +7,7 @@ import { Menu, Search, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { type LegacyTask, NotificationCenter } from "./notification-center";
-import { useExpiryProducts } from "@/hooks/use-expiry-products";
+import { useExpiringLotsSummary } from "@/hooks/use-expiring-lots-summary";
 import { cn } from "@/lib/utils";
 import { useNavTrail } from "@/components/navigation/nav-trail";
 import { resolveSafeReturnPath } from "@/lib/safe-return-path";
@@ -179,31 +179,22 @@ function getBreadcrumb(pathname: string): { section: string | null; current: str
 const HEADER_CHIP_CLASS = "inline-flex h-7 items-center gap-2 whitespace-nowrap rounded-full bg-white/[0.07] px-3 text-[12px] font-semibold text-ds-on-dark-2 ring-1 ring-inset ring-white/10";
 
 function PendingChips({ tasks }: { tasks: LegacyTask[] }) {
-  const { lots } = useExpiryProducts();
-
-  const now = Date.now();
-  const in48h = now + 48 * 60 * 60 * 1000;
-  const expiringLots = lots
-    .filter((l) => {
-      if (!l.expiryDate || (l.quantity ?? 0) <= 0) return false;
-      const d = new Date(l.expiryDate).getTime();
-      return d >= now && d <= in48h;
-    })
-    .sort((a, b) => new Date(a.expiryDate ?? 0).getTime() - new Date(b.expiryDate ?? 0).getTime());
-  const expiringCount = expiringLots.length;
+  const { count: expiringCount, hasMore: moreExpiringLots, lots: expiringLots, unavailable: expiryUnavailable } = useExpiringLotsSummary();
   const taskCount = tasks.length;
+  const moreTasks = tasks.some((task) => task.hasMore);
 
-  if (expiringCount === 0 && taskCount === 0) return null;
+  if (expiringCount === 0 && taskCount === 0 && !expiryUnavailable) return null;
 
   const chip = HEADER_CHIP_CLASS;
   const see = "ml-0.5 font-extrabold text-ds-accent-kicker hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-accent-kicker";
 
   return (
     <div className="flex items-center gap-2" aria-label="Pendências">
-      {expiringCount > 0 ? (
+      {expiryUnavailable && <Link href="/dashboard/expiry" className={chip} role="status">Validades indisponíveis · Ver →</Link>}
+      {!expiryUnavailable && expiringCount > 0 ? (
         <div className={chip}>
           <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ds-danger" />
-          <strong className="font-extrabold text-white">{expiringCount} {expiringCount === 1 ? "validade" : "validades"}</strong>
+          <strong className="font-extrabold text-white">{expiringCount}{moreExpiringLots ? '+' : ''} {expiringCount === 1 ? "validade" : "validades"}</strong>
           <span className="hidden xl:inline">{expiringCount === 1 ? "vence" : "vencem"} em 48h</span>
           <Popover>
             <PopoverTrigger asChild>
@@ -225,7 +216,7 @@ function PendingChips({ tasks }: { tasks: LegacyTask[] }) {
                   </div>
                 ))}
                 {expiringCount > 6 ? (
-                  <p className="px-2 py-1 text-xs text-muted-foreground">+{expiringCount - 6} validade(s) na página completa.</p>
+                  <p className="px-2 py-1 text-xs text-muted-foreground">{moreExpiringLots ? 'Outras validades' : `+${expiringCount - 6} validade(s)`} na página completa.</p>
                 ) : null}
               </div>
               <div className="border-t p-2">
@@ -240,7 +231,7 @@ function PendingChips({ tasks }: { tasks: LegacyTask[] }) {
       {taskCount > 0 ? (
         <div className={chip}>
           <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ds-warn" />
-          <strong className="font-extrabold text-white">{taskCount} {taskCount === 1 ? "tarefa" : "tarefas"}</strong>
+          <strong className="font-extrabold text-white">{taskCount}{moreTasks ? '+' : ''} {taskCount === 1 ? "tarefa" : "tarefas"}</strong>
           <span className="hidden xl:inline">pendente{taskCount !== 1 && "s"}</span>
           <Popover>
             <PopoverTrigger asChild>
@@ -263,7 +254,7 @@ function PendingChips({ tasks }: { tasks: LegacyTask[] }) {
                   </Link>
                 ))}
                 {taskCount > 6 ? (
-                  <p className="px-2 py-1 text-xs text-muted-foreground">+{taskCount - 6} tarefa(s) na página completa.</p>
+                  <p className="px-2 py-1 text-xs text-muted-foreground">{moreTasks ? 'Outras tarefas' : `+${taskCount - 6} tarefa(s)`} na página completa.</p>
                 ) : null}
               </div>
               <div className="border-t p-2">

@@ -7,10 +7,14 @@ import { type Product, type ProductDefinition, unitCategories, type UnitCategory
 import { useAuth } from '@/hooks/use-auth';
 import { db } from '@/lib/firebase';
 import { fetchClientBootstrap } from '@/lib/client-bootstrap';
-import { collection, onSnapshot, query, where, getDocs } from 'firebase/firestore';
+import { useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
+import { collection, query, where, getDocs } from 'firebase/firestore';
 import { normalizeMeasurementUnit } from '@/lib/conversion';
 
 export interface ProductsContextType {
+  dataDemand: DataDemand;
   products: Product[];
   loading: boolean;
   addProduct: (product: Omit<Product, 'id'>) => Promise<void>;
@@ -35,9 +39,11 @@ const cleanUndefinedFields = (data: Record<string, any>) => {
 };
 
 export function ProductsProvider({ children }: { children: React.ReactNode }) {
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
   const [products, setProducts] = useState<Product[]>([]);
   const { firebaseUser, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [dataReady, setDataReady] = useState(false);
 
   useEffect(() => {
     if (authLoading) {
@@ -45,7 +51,8 @@ export function ProductsProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    if (!firebaseUser) {
+    if (!firebaseUser || !dataActive) {
+      setDataReady(false);
       setProducts([]);
       setLoading(false);
       return;
@@ -57,7 +64,7 @@ export function ProductsProvider({ children }: { children: React.ReactNode }) {
       setProducts(productsData
         .map((product) => ({ ...product, unit: normalizeMeasurementUnit(product.unit) }))
         .sort((a,b) => a.baseName.localeCompare(b.baseName)));
-      setLoading(false);
+      setDataReady(true); setLoading(false);
     };
 
     const loadFallback = async () => {
@@ -72,7 +79,7 @@ export function ProductsProvider({ children }: { children: React.ReactNode }) {
 
     setLoading(true);
     const q = query(collection(db, "products"));
-    const unsubscribe = onSnapshot(q, async (querySnapshot) => {
+    const unsubscribe = subscribePagedCollection(q, async (querySnapshot) => {
         const productsData = querySnapshot.docs.map(doc => {
             const data = doc.data();
             const originalCategory = data.category as string | undefined;
@@ -101,7 +108,7 @@ export function ProductsProvider({ children }: { children: React.ReactNode }) {
       active = false;
       unsubscribe();
     };
-  }, [authLoading, firebaseUser]);
+  }, [authLoading, firebaseUser, dataActive]);
 
   const findOrCreateProduct = useCallback(async (productDef: ProductDefinition): Promise<Product | null> => {
     if (!firebaseUser) throw new Error('Usuário não autenticado.');
@@ -214,8 +221,9 @@ export function ProductsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value: ProductsContextType = useMemo(() => ({
+    dataDemand,
     products,
-    loading,
+    loading: loading || (dataActive && !dataReady),
     addProduct,
     updateProduct,
     deleteProduct,
@@ -223,7 +231,7 @@ export function ProductsProvider({ children }: { children: React.ReactNode }) {
     getProductFullName,
     updateMultipleProducts,
     findOrCreateProduct,
-  }), [products, loading, addProduct, updateProduct, deleteProduct, deleteMultipleProducts, getProductFullName, updateMultipleProducts, findOrCreateProduct]);
+  }), [dataDemand, dataActive, dataReady, products, loading, addProduct, updateProduct, deleteProduct, deleteMultipleProducts, getProductFullName, updateMultipleProducts, findOrCreateProduct]);
 
   return <ProductsContext.Provider value={value}>{children}</ProductsContext.Provider>;
 }

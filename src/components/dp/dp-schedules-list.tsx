@@ -432,7 +432,7 @@ function BizneoExportDialog({ open, onOpenChange, schedules, units, shiftDefinit
 }) {
   const MAX_SHIFTS_PER_SCHEDULE_EXPORT = 1000;
   const now = new Date();
-  const { activeUsers, firebaseUser } = useAuth();
+  const { activeUsers, firebaseUser } = useAuth({ directory: true });
   const { toast } = useToast();
 
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1);
@@ -759,7 +759,7 @@ export function DPSchedulesList() {
     shiftDefsLoading,
     shiftDefsError,
   } = useDP();
-  const { permissions, user, users, isDefaultAdmin } = useAuth();
+  const { permissions, user, users, isDefaultAdmin } = useAuth({ directory: true });
   const router = useRouter();
   const [addMonthOpen, setAddMonthOpen] = useState(false);
   const [exportBizneoOpen, setExportBizneoOpen] = useState(false);

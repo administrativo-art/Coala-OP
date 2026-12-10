@@ -1,16 +1,21 @@
 
 "use client";
 
+import { useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
+
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { type PurchaseItem, type PriceHistoryEntry, type PurchaseSession, type BaseProduct, type Product } from '@/types';
 import { db } from '@/lib/firebase';
-import { collection, onSnapshot, addDoc, updateDoc, doc, query, where, getDocs, writeBatch, deleteDoc, runTransaction, increment, arrayUnion } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, doc, query, where, getDocs, writeBatch, deleteDoc, runTransaction, increment, arrayUnion } from 'firebase/firestore';
 import { useAuth } from '@/hooks/use-auth';
 import { useProducts } from '@/hooks/use-products';
 import { useBaseProducts } from '@/hooks/use-base-products';
 import { convertValue } from '@/lib/conversion';
 
 export interface PurchaseContextType {
+  dataDemand: DataDemand;
   sessions: PurchaseSession[];
   items: PurchaseItem[];
   priceHistory: PriceHistoryEntry[];
@@ -27,14 +32,17 @@ export interface PurchaseContextType {
 export const PurchaseContext = createContext<PurchaseContextType | undefined>(undefined);
 
 export function PurchaseProvider({ children }: { children: React.ReactNode }) {
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
     const { user, permissions } = useAuth();
-    const { products } = useProducts();
-    const { baseProducts } = useBaseProducts();
+    const canRead = permissions?.stock?.purchasing?.view ?? false;
+    const { products, loading: productsLoading } = useProducts({ enabled: dataActive && canRead });
+    const { baseProducts, loading: basesLoading } = useBaseProducts({ enabled: dataActive && canRead });
     
     const [sessions, setSessions] = useState<PurchaseSession[]>([]);
     const [items, setItems] = useState<PurchaseItem[]>([]);
     const [priceHistory, setPriceHistory] = useState<PriceHistoryEntry[]>([]);
     const [loading, setLoading] = useState(true);
+  const [dataReady, setDataReady] = useState(false);
 
     const findPricePerUnit = useCallback((item: PurchaseItem, product: Product, baseProduct: BaseProduct): number | null => {
         if (!product || !baseProduct || !item.price || item.price <= 0) return null;
@@ -60,6 +68,13 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
     }, [products, baseProducts]);
 
     useEffect(() => {
+    if (!dataActive) {
+      setDataReady(false);
+      setSessions([]); setItems([]); setPriceHistory([]);
+      setLoading(false);
+      return;
+    }
+
         if (!(permissions?.stock?.purchasing?.view ?? false)) {
             setSessions([]);
             setItems([]);
@@ -67,26 +82,28 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
             setLoading(false);
             return;
         }
+        setLoading(true);
+        const ready = new Set<string>();
+        const markReady = (source: string) => { ready.add(source); if (ready.size === 3) { setDataReady(true); setLoading(false); } };
         const qSessions = query(collection(db, "purchaseSessions"));
-        const unsubscribeSessions = onSnapshot(qSessions, (snapshot) => {
+        const unsubscribeSessions = subscribePagedCollection(qSessions, (snapshot) => {
             const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as PurchaseSession));
-            setSessions(data.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+            setSessions(data.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())); markReady('sessions');
         }, (error) => console.error("Error fetching purchase sessions:", error));
 
         const qItems = query(collection(db, "purchaseItems"));
-        const unsubscribeItems = onSnapshot(qItems, (snapshot) => {
+        const unsubscribeItems = subscribePagedCollection(qItems, (snapshot) => {
             const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as PurchaseItem));
-            setItems(data);
-            setLoading(false);
+            setItems(data); markReady('items');
         }, (error) => {
             console.error("Error fetching purchase items:", error);
             setLoading(false);
         });
         
         const qHistory = query(collection(db, "priceHistory"));
-        const unsubscribeHistory = onSnapshot(qHistory, (snapshot) => {
+        const unsubscribeHistory = subscribePagedCollection(qHistory, (snapshot) => {
             const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as PriceHistoryEntry));
-            setPriceHistory(data.sort((a, b) => new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()));
+            setPriceHistory(data.sort((a, b) => new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime())); markReady('history');
         }, (error) => {
             console.error("Error fetching price history:", error);
         });
@@ -96,7 +113,7 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
             unsubscribeItems();
             unsubscribeHistory();
         };
-    }, [permissions?.stock?.purchasing?.view]);
+    }, [permissions?.stock?.purchasing?.view, dataActive]);
 
      const addSession = useCallback(async (data: Omit<PurchaseSession, 'id' | 'userId' | 'status' | 'createdAt' | 'closedAt' | 'entityId'>) => {
         if (!user) return null;
@@ -233,10 +250,11 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     const value: PurchaseContextType = useMemo(() => ({
+      dataDemand,
         sessions,
         items,
         priceHistory,
-        loading,
+        loading: dataActive && canRead ? loading || !dataReady || productsLoading || basesLoading : false,
         addSession,
         updateSession,
         closeSession,
@@ -244,7 +262,7 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
         savePrice,
         deletePurchaseItem,
         deletePriceHistoryEntry,
-    }), [sessions, items, priceHistory, loading, addSession, updateSession, closeSession, deleteSession, savePrice, deletePurchaseItem, deletePriceHistoryEntry]);
+    }), [dataDemand, dataActive, dataReady, canRead, productsLoading, basesLoading, sessions, items, priceHistory, loading, addSession, updateSession, closeSession, deleteSession, savePrice, deletePurchaseItem, deletePriceHistoryEntry]);
 
     return <PurchaseContext.Provider value={value}>{children}</PurchaseContext.Provider>;
 }

@@ -2440,7 +2440,7 @@ export default function CollaboratorProfilePage({ params }: { params: Promise<{ 
   const { userId } = use(params);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { activeUsers, terminatedUsers, permissions, firebaseUser, user: currentUser, updateUser, isDefaultAdmin, viewAs } = useAuth();
+  const { activeUsers, terminatedUsers, permissions, firebaseUser, user: currentUser, updateUser, isDefaultAdmin, viewAs } = useAuth({ directory: true });
   const { toast } = useToast();
   const { shiftDefinitions, units, vacations, vacationsLoading } = useDPBootstrap();
   const [fieldMapReloadKey, setFieldMapReloadKey] = useState(0);

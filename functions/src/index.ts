@@ -23,6 +23,7 @@ import { setEmploymentCyclePatch } from './employment-cycle.js';
 import { reconcileOpenResponsibilityTasks } from './responsibility-coverage.js';
 import { occupancyMode } from './absence-occupancy-clock.js';
 import { readOfficialScheduleShifts } from './official-schedule.js';
+import { escalateOverdueChecklistTasks } from './checklist-escalation.js';
 
 // ─── Módulo RH (Coala RH v1.3) ───────────────────────────────────────────────
 export { syncRhAccessCache, syncFromBizneo, manualSyncFromBizneo } from './rh/sync.js';
@@ -1656,48 +1657,10 @@ export const checklistDailyGenerate = onSchedule(
 
 // --- Escalonamento automático de tarefas operacionais ---
 export const checklistEscalateTasks = onSchedule(
-  { schedule: '*/15 * * * *', timeZone: BRT, retryCount: 1, memory: '256MiB' },
+  { schedule: '*/15 * * * *', timeZone: BRT, retryCount: 1, memory: '256MiB', timeoutSeconds: 120, maxInstances: 1 },
   async () => {
-    const now = new Date();
-    const dueSnap = await checklistDb
-      .collection('operationalTasks')
-      .where('slaDeadlineAt', '<=', now)
-      .get();
-
-    const candidates = dueSnap.docs.filter((doc) => {
-      const status = doc.data()?.status;
-      return status === 'open' || status === 'in_progress';
-    });
-
-    if (candidates.length === 0) {
-      console.log('[checklistEscalateTasks] Nenhuma tarefa vencida.');
-      return;
-    }
-
-    for (let i = 0; i < candidates.length; i += 100) {
-      const chunk = candidates.slice(i, i + 100);
-      const nextRoleIds = await Promise.all(
-        chunk.map(async (doc) => {
-          const data = doc.data() ?? {};
-          return resolveEscalationRoleIds(
-            Array.isArray(data.assignedToRoleIds) ? data.assignedToRoleIds : []
-          );
-        })
-      );
-
-      const batch = checklistDb.batch();
-      chunk.forEach((doc, index) => {
-        batch.update(doc.ref, {
-          status: 'escalated',
-          assignedToRoleIds: nextRoleIds[index],
-          escalatedAt: now,
-          updatedAt: now,
-        });
-      });
-      await batch.commit();
-    }
-
-    console.log(`[checklistEscalateTasks] ${candidates.length} tarefa(s) escalada(s).`);
+    const result = await escalateOverdueChecklistTasks(checklistDb.collection('operationalTasks'), resolveEscalationRoleIds);
+    console.log('[checklistEscalateTasks] Escalonamento limitado concluído.', result);
   }
 );
 

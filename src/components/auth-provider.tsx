@@ -1,7 +1,13 @@
 
 "use client";
 
-import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useMemo, Suspense } from 'react';
+import { useDataDemand } from '@/hooks/use-data-demand';
+import { createCompleteDataResource } from '@/lib/complete-data-resource';
+import { UsersDirectoryBoundary } from '@/components/users-directory-boundary';
+import { type DataDemand } from '@/lib/data-demand';
+import { usePathname } from 'next/navigation';
+import { operationalCivilDate } from '@/lib/operational-unit-periods';
 import { type User, type PermissionSet, defaultGuestPermissions, defaultAdminPermissions } from '@/types';
 import { db, auth, functions } from '@/lib/firebase';
 import { doc, getDoc, getDocFromCache } from "firebase/firestore";
@@ -34,6 +40,9 @@ export interface TerminateUserPayload {
 }
 
 export interface AuthContextType {
+  directoryDemand: DataDemand;
+  readUsersDirectory: () => User[];
+  retryUsersDirectory: () => void;
   user: User | null;
   authenticatedUser: User | null;
   firebaseUser: FirebaseUser | null;
@@ -113,11 +122,15 @@ async function hasEmulatorIdToken(user: FirebaseUser) {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authenticatedAppUser, setAuthenticatedAppUser] = useState<User | null>(null);
   const [appUser, setAppUser] = useState<User | null>(null);
   const [viewAsDirectory, setViewAsDirectory] = useState<DeveloperViewAsDirectory | null>(null);
-  const [users, setUsers] = useState<User[]>([]);
+  const users = useMemo(() => appUser ? [appUser] : [], [appUser]);
+  const { demand: directoryDemand, active: directoryActive } = useDataDemand();
+  const [directoryRevision, setDirectoryRevision] = useState(0);
+  const directoryResource = useMemo(() => createCompleteDataResource<User[]>(), []);
   const [permissions, setPermissions] = useState<PermissionSet>(defaultGuestPermissions);
   const [loading, setLoading] = useState(true);
   const [permissionsReady, setPermissionsReady] = useState(false);
@@ -244,46 +257,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribeAuth();
   }, []);
 
+  const readUsersDirectory = useCallback(() => {
+    if (!appUser) return users;
+    if (!canReadUsersDirectory(permissions)) return users;
+    const current = firebaseUser ?? auth.currentUser;
+    if (!current || !permissionsReady || profilesLoading) return users;
+    const key = JSON.stringify({ uid: current.uid, user: appUser, permissions, directoryRevision, scopeDate: operationalCivilDate() });
+    return directoryResource.read(key, async () => {
+      const payload = await fetchClientBootstrap(current, ["users"]);
+      return payload.users ?? [];
+    });
+  }, [users, appUser, firebaseUser, permissions, permissionsReady, profilesLoading, directoryRevision, directoryResource]);
+  const retryUsersDirectory = useCallback(() => {
+    directoryResource.invalidate(); setDirectoryRevision((version) => version + 1);
+  }, [directoryResource]);
+
   useEffect(() => {
-    if (profilesLoading || !permissionsReady) return;
+    if (!appUser) directoryResource.invalidate();
+  }, [appUser, directoryResource]);
 
-    if (!appUser) {
-      setUsers([]);
-      return;
-    }
-
-    if (!canReadUsersDirectory(permissions)) {
-      setUsers([appUser]);
-      return;
-    }
-
-    let active = true;
-    const currentFirebaseUser = firebaseUser ?? auth.currentUser;
-    if (!currentFirebaseUser) {
-      setUsers([appUser]);
-      return;
-    }
-
-    const loadDirectory = async () => {
-      try {
-        const payload = await fetchClientBootstrap(currentFirebaseUser, ["users"]);
-        if (active) setUsers(payload.users?.length ? payload.users : [appUser]);
-      } catch (error) {
-        console.error("[AuthProvider] Falha ao carregar diretório de usuários.", error);
-        if (active) setUsers([appUser]);
+  useEffect(() => {
+    const onVisible = () => {
+      if (directoryActive && document.visibilityState === "visible" && directoryResource.isStale()) {
+        setDirectoryRevision((version) => version + 1);
       }
     };
-
-    void loadDirectory();
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === "visible") void loadDirectory();
-    }, 60000);
-
-    return () => {
-      active = false;
-      window.clearInterval(intervalId);
-    };
-  }, [appUser, firebaseUser, permissions, permissionsReady, profilesLoading]);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [directoryActive, directoryResource]);
 
   const mergeRecursive = useCallback((target: Record<string, any>, source: Record<string, any>) => {
     if (!source || typeof source !== 'object' || Array.isArray(source)) return;
@@ -492,6 +493,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!response.ok) {
         return { error: result?.error?.message ?? (typeof result?.error === 'string' ? result.error : 'Erro ao criar usuário.') };
       }
+      setDirectoryRevision((version) => version + 1);
       return {
         uid: String(result.uid),
         emailSent: result.emailSent === true,
@@ -529,12 +531,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           : "Erro ao atualizar usuário.";
       throw new Error(message);
     }
+    setDirectoryRevision((version) => version + 1);
   }, []);
   
   const deleteUser = useCallback(async (userId: string) => {
     try {
       const deleteUserFn = httpsCallable(functions, 'deleteUser');
       await deleteUserFn({ uid: userId });
+      setDirectoryRevision((version) => version + 1);
     } catch (error) {
       console.error("Error deleting user:", error);
       throw error;
@@ -545,6 +549,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const terminateUserFn = httpsCallable(functions, 'terminateUser');
       await terminateUserFn(payload);
+      setDirectoryRevision((version) => version + 1);
     } catch (error) {
       console.error("Error terminating user:", error);
       throw error;
@@ -555,6 +560,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const reactivateUserFn = httpsCallable(functions, 'reactivateUser');
       await reactivateUserFn({ uid: userId });
+      setDirectoryRevision((version) => version + 1);
     } catch (error) {
       console.error("Error reactivating user:", error);
       throw error;
@@ -618,6 +624,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [adminProfileId, appUser, profiles]);
 
   const value = useMemo(() => ({
+    directoryDemand,
+    readUsersDirectory,
+    retryUsersDirectory,
     user: appUser,
     authenticatedUser: authenticatedAppUser,
     firebaseUser,
@@ -644,13 +653,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     changePassword,
     recordLoginAccess,
   }), [
-    appUser, authenticatedAppUser, firebaseUser, users, activeUsers, terminatedUsers, loading, profilesLoading, isDefaultAdmin,
+    directoryDemand, readUsersDirectory, retryUsersDirectory, appUser, authenticatedAppUser, firebaseUser, users, activeUsers, terminatedUsers, loading, profilesLoading, isDefaultAdmin,
     permissionsReady, permissions, viewAsDirectory, startViewAs, stopViewAs, login, logout, addUser, updateUser, deleteUser, terminateUser, reactivateUser, resetPassword, changePassword, recordLoginAccess,
   ]);
 
   return (
     <AuthContext.Provider value={value}>
-      {children}
+      <UsersDirectoryBoundary key={`${firebaseUser?.uid ?? ''}:${appUser?.id ?? ''}`} resetKey={JSON.stringify({ pathname, user: appUser, permissions, directoryRevision })} onRetry={retryUsersDirectory}>
+        <Suspense fallback={<p className="p-6 text-sm text-muted-foreground" role="status">Carregando diretório de pessoas…</p>}>{children}</Suspense>
+      </UsersDirectoryBoundary>
       <ChangePasswordModal
         open={!!authenticatedAppUser?.mustChangePassword && !viewAsDirectory?.targetUser}
         onOpenChange={() => undefined}

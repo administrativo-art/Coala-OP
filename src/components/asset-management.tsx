@@ -554,7 +554,7 @@ function LabelPreview({ code, name, brand, model, unitName, category }: { code?:
 function AssetFormSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { addAsset, categories } = useAssets();
   const { kiosks } = useKiosks();
-  const { activeUsers } = useAuth();
+  const { activeUsers } = useAuth({ directory: true });
   const { toast } = useToast();
   const [status, setStatus] = useState<AssetStatus>('ativo');
   const [submitting, setSubmitting] = useState(false);
@@ -924,7 +924,7 @@ function AssetCategoryDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
 function AssetDetailDialog({ asset, onOpenChange }: { asset: Asset | null; onOpenChange: (open: boolean) => void }) {
   const { kiosks } = useKiosks();
-  const { permissions, activeUsers, user } = useAuth();
+  const { permissions, activeUsers, user } = useAuth({ directory: true });
   const { data: financialAccounts } = useFinancialCollection<any>(financialCollection('accounts'));
   const accountingAccounts = useMemo(
     () => (financialAccounts || []).filter((a: any) => a.active !== false && !a.isGroup),

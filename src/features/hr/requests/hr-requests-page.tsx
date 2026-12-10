@@ -51,7 +51,7 @@ function countLabel(count: { value: number; more: boolean } | number | null) {
 }
 
 export function HrRequestsPage() {
-  const { firebaseUser, permissions, isDefaultAdmin, activeUsers } = useAuth();
+  const { firebaseUser, permissions, isDefaultAdmin, activeUsers } = useAuth({ directory: true });
   const { toast } = useToast();
   const [items, setItems] = useState<CollaboratorRequest[]>([]);
   const [loading, setLoading] = useState(true);

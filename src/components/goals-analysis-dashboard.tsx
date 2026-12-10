@@ -116,7 +116,7 @@ function monthLabel(key: string) {
 export function GoalsAnalysisDashboard({ initialTab = 'overview' }: { initialTab?: 'overview' | 'closures' }) {
   const { periods, templates, employeeGoals, loading } = useGoals();
   const { kiosks } = useKiosks();
-  const { users } = useAuth();
+  const { users } = useAuth({ directory: true });
 
   const [tab, setTab] = useState<'overview' | 'closures'>(initialTab);
   const [filterStatus, setFilterStatus] = useState<GoalsHistoryStatus | null>(null);

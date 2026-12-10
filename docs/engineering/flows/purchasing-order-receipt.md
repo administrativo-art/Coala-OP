@@ -1,5 +1,9 @@
 # Compras: cotação, pedido, recebimento e estoque
 
+## Expiração agendada de cotações
+
+`expireQuotations`, em [`functions/src/index.ts`](../../../functions/src/index.ts), consulta cotações com `status` em `quoted`/`partially_converted` e `validUntil` anterior ao dia corrente. A consulta é global, sem prefixo de workspace, e exige o índice composto de `quotations(status, validUntil)` declarado em [`firestore.indexes.json`](../../../firestore.indexes.json). O índice anterior com prefixo `workspaceId` não atende essa consulta. Logs sanitizados de 10/12/2026 confirmaram a ausência do índice na implantação; a correção do manifesto não o cria remotamente nem comprova uma execução bem-sucedida. A agenda e os efeitos de negócio permanecem os existentes.
+
 ## População assistida e padrões recorrentes
 
 O agente consulta [Compras recorrentes](../../../instrucoes/compras-recorrentes/README.md) antes de pedir dados ou transcrever uma compra. O registro por CNPJ reúne vínculos verificados, embalagens e decisões de classificação/centro/destino aprovadas dentro de um escopo explícito. Novos padrões atualizam a mesma fonte no Git; identidades ambíguas ficam separadas. O [procedimento de população](../../../instrucoes/populacao-compras-codex.md) mantém a criação como `created`; confirmação, despesa e envio bancário dependem do pedido correspondente e dos serviços canônicos. O registro é instrução operacional de agentes, sem nova coleção, permissão ou automação implantada no aplicativo.

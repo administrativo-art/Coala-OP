@@ -1528,7 +1528,7 @@ export function FinancialImportPage({
   importDialogOpen?: boolean;
   onImportDialogOpenChange?: (open: boolean) => void;
 } = {}) {
-  const { firebaseUser, permissions, user, users } = useAuth();
+  const { firebaseUser, permissions, user, users } = useAuth({ directory: true });
   const { entities } = useEntities();
   const { kiosks } = useKiosks();
   const { orders } = usePurchaseOrders();

@@ -466,7 +466,7 @@ function TodayShiftsCard({ todayShifts }: {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function DPDashboardPage() {
-  const { permissions, users } = useAuth();
+  const { permissions, users } = useAuth({ directory: true });
   const {
     vacations,
     schedules,

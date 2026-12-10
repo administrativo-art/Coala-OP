@@ -20,7 +20,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "./
 
 export function ReturnRequestManagement() {
     const { permissions } = useAuth();
-    const { requests, loading, deleteReturnRequest } = useReturnRequests();
+    const { requests, loading, deleteReturnRequest, hasMore, loadMore, error } = useReturnRequests();
 
     const [requestToView, setRequestToView] = useState<ReturnRequest | null>(null);
     const [requestToDelete, setRequestToDelete] = useState<ReturnRequest | null>(null);
@@ -157,7 +157,9 @@ export function ReturnRequestManagement() {
                     </div>
                 </CardHeader>
                 <CardContent>
+                    {error && <p role="alert" className="mb-4 text-sm text-destructive">{error}</p>}
                     {renderList(activeRequests)}
+                    {hasMore && <Button variant="outline" className="mt-4" onClick={loadMore}>Carregar mais chamados</Button>}
                 </CardContent>
             </Card>
 

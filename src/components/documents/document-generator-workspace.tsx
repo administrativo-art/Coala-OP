@@ -545,7 +545,7 @@ export function DocumentGeneratorWorkspace(props: {
   onBack?: () => void;
   onGenerated?: (document: GeneratedResult) => void;
 } = {}) {
-  const { firebaseUser, permissions, activeUsers } = useAuth();
+  const { firebaseUser, permissions, activeUsers } = useAuth({ directory: true });
   const canGenerate = hasFormalizationPermission(permissions, "documents.generate");
   const canReview = hasFormalizationPermission(permissions, "documents.review");
   const [templates, setTemplates] = useState<Template[]>([]);
