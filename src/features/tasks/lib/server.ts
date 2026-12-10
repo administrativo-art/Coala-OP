@@ -743,9 +743,7 @@ async function resolveInitialStatusDoc(projectId: string, subprojectId?: string)
   return resolveStatusDoc(projectId, "pending", subprojectId);
 }
 
-export async function createManualTask(params: {
-  context: ServerUserContext;
-  input: {
+type ManualTaskInput = {
     title: string;
     description?: string;
     assigneeType?: Task["assigneeType"];
@@ -767,8 +765,9 @@ export async function createManualTask(params: {
     originLink?: string;
     origin?: Extract<TaskOrigin, { kind: "manual" | "legacy" }>;
     idempotencyKey?: string;
-  };
-}) {
+};
+
+export async function prepareManualTask(params: { context: ServerUserContext; input: ManualTaskInput }) {
   const projectId =
     typeof params.input.projectId === "string" && params.input.projectId.trim()
       ? params.input.projectId.trim()
@@ -783,14 +782,6 @@ export async function createManualTask(params: {
   const history = [buildHistoryItem(params.context, "created", "Tarefa criada manualmente.")];
   const originLink = safeInternalPath(params.input.originLink);
 
-  const taskRef =
-    typeof params.input.idempotencyKey === "string" && params.input.idempotencyKey.trim()
-      ? dbAdmin.collection("tasks").doc(params.input.idempotencyKey.trim())
-      : dbAdmin.collection("tasks").doc();
-  if (params.input.idempotencyKey) {
-    const existing = await taskRef.get();
-    if (existing.exists) return adaptTaskDoc(existing.id, existing.data() ?? {});
-  }
   const payload = {
     workspace_id: params.context.workspace_id,
     project_id: projectId,
@@ -860,6 +851,19 @@ export async function createManualTask(params: {
     updatedAt: now,
   };
 
+  return payload;
+}
+
+export async function createManualTask(params: { context: ServerUserContext; input: ManualTaskInput }) {
+  const taskRef =
+    typeof params.input.idempotencyKey === "string" && params.input.idempotencyKey.trim()
+      ? dbAdmin.collection("tasks").doc(params.input.idempotencyKey.trim())
+      : dbAdmin.collection("tasks").doc();
+  if (params.input.idempotencyKey) {
+    const existing = await taskRef.get();
+    if (existing.exists) return adaptTaskDoc(existing.id, existing.data() ?? {});
+  }
+  const payload = await prepareManualTask(params);
   await taskRef.set(payload);
   return adaptTaskDoc(taskRef.id, payload);
 }

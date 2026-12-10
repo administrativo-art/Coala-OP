@@ -3,8 +3,8 @@
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
 - Arquivos de rota: **634**
-- Totalmente contratados: **334**
-- Legados congelados: **300**
+- Totalmente contratados: **336**
+- Legados congelados: **298**
 - Exceções temporárias: **0**
 - Violações: **0**
 
@@ -365,8 +365,8 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/forms/analytics/criteria/[criterionId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/criteria/[criterionId]/route.ts](../../src/app/api/forms/analytics/criteria/[criterionId]/route.ts) |
 | `/api/forms/analytics/domains` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/domains/route.ts](../../src/app/api/forms/analytics/domains/route.ts) |
 | `/api/forms/analytics/domains/[domainId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/domains/[domainId]/route.ts](../../src/app/api/forms/analytics/domains/[domainId]/route.ts) |
-| `/api/forms/analytics/jobs/anonymize-due` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) |
-| `/api/forms/analytics/jobs/recompute-daily` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) |
+| `/api/forms/analytics/jobs/anonymize-due` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) |
+| `/api/forms/analytics/jobs/recompute-daily` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) |
 | `/api/forms/analytics/occurrences` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/route.ts](../../src/app/api/forms/analytics/occurrences/route.ts) |
 | `/api/forms/analytics/occurrences/[occurrenceId]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts) |
 | `/api/forms/analytics/occurrences/[occurrenceId]/cancel` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts) |
