@@ -26,7 +26,7 @@ function formatDate(value: string | null | undefined) {
 export default function ImageVoiceConsentManagementPage() {
   const params = useParams<{ employeeId: string }>();
   const employeeId = decodeURIComponent(params.employeeId ?? "");
-  const { firebaseUser, permissions, activeUsers } = useAuth();
+  const { firebaseUser, permissions, activeUsers } = useAuth({ directory: true });
   const canView = hasFormalizationPermission(permissions, "consents.view");
   const canManage = hasFormalizationPermission(permissions, "consents.manage");
   const [consent, setConsent] = useState<ImageVoiceConsentState | null>(null);

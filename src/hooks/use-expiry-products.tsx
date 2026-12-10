@@ -2,10 +2,14 @@
 
 "use client";
 
+import { useDataConsumer, useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
+
 import React, { createContext, useState, useEffect, useCallback, useMemo, useContext } from 'react';
 import { type LotEntry, type MovementRecord, type MovementType, type User, type StockAuditSession, type StockAuditAdjustment } from '@/types';
 import { db } from '@/lib/firebase';
-import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, query, where, getDocs, writeBatch, setDoc, runTransaction, increment, serverTimestamp, getDoc } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, getDocs, writeBatch, setDoc, runTransaction, increment, serverTimestamp, getDoc } from 'firebase/firestore';
 import { useAuth } from '@/hooks/use-auth';
 import { fetchClientBootstrap } from '@/lib/client-bootstrap';
 import { pruneUndefined } from '@/lib/utils';
@@ -39,6 +43,7 @@ export type ConsumeLotParams = {
 };
 
 export interface ExpiryProductsContextType {
+  dataDemand: DataDemand;
   lots: LotEntry[];
   loading: boolean;
   addLot: (lot: Omit<LotEntry, 'id'>, user: User) => Promise<void>;
@@ -74,11 +79,20 @@ const destLotIdKey = (params: {
 
 // --- PROVIDER COMPONENT ---
 export function ExpiryProductsProvider({ children }: { children: React.ReactNode }) {
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
   const { user, firebaseUser, loading: authLoading } = useAuth();
   const [lots, setLots] = useState<LotEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dataReady, setDataReady] = useState(false);
 
   useEffect(() => {
+    if (!dataActive) {
+      setDataReady(false);
+      setLots([]);
+      setLoading(false);
+      return;
+    }
+
     if (authLoading) {
       setLoading(true);
       return;
@@ -102,7 +116,7 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
       try {
         const payload = await fetchClientBootstrap(firebaseUser, ["lots"]);
         if (!active) return;
-        setLots(payload.lots ?? []);
+        setLots(payload.lots ?? []); setDataReady(true);
       } catch (fallbackError) {
         console.error("[ExpiryProductsProvider] API fallback failed:", fallbackError);
       } finally {
@@ -111,10 +125,10 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
     };
 
     const q = query(collection(db, "lots"));
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+    const unsubscribe = subscribePagedCollection(q, (querySnapshot) => {
       if (!active) return;
       const lotsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as LotEntry));
-      setLots(lotsData);
+      setLots(lotsData); setDataReady(true);
       setLoading(false);
     }, (error) => {
         console.error("Error fetching lots from Firestore: ", error);
@@ -124,7 +138,7 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
       active = false;
       unsubscribe();
     };
-  }, [authLoading, firebaseUser, user]);
+  }, [authLoading, firebaseUser, user, dataActive]);
 
   const addMovementRecord = (batchOrTx: any, record: Omit<MovementRecord, 'id'>) => {
     const movementHistoryRef = doc(collection(db, "movementHistory"));
@@ -510,8 +524,9 @@ const revertMovement = useCallback(async (movement: MovementRecord) => {
   }, []);
 
   const value = useMemo(() => ({
+      dataDemand,
       lots,
-      loading,
+      loading: loading || (dataActive && !dataReady),
       addLot,
       updateLot,
       deleteLotsByIds,
@@ -521,16 +536,17 @@ const revertMovement = useCallback(async (movement: MovementRecord) => {
       adjustLotQuantity,
       revertMovement,
       optimisticallyUpdateLots,
-  }), [lots, loading, addLot, updateLot, deleteLotsByIds, forceDeleteLotById, moveMultipleLots, consumeFromLot, adjustLotQuantity, revertMovement, optimisticallyUpdateLots]);
+  }), [dataDemand, dataActive, dataReady, lots, loading, addLot, updateLot, deleteLotsByIds, forceDeleteLotById, moveMultipleLots, consumeFromLot, adjustLotQuantity, revertMovement, optimisticallyUpdateLots]);
 
   return <ExpiryProductsContext.Provider value={value}>{children}</ExpiryProductsContext.Provider>;
 }
 
 // --- HOOK ---
-export const useExpiryProducts = (): ExpiryProductsContextType => {
+export const useExpiryProducts = (options: { enabled?: boolean } = {}): ExpiryProductsContextType => {
   const context = useContext(ExpiryProductsContext);
   if (context === undefined) {
     throw new Error('useExpiryProducts must be used within an ExpiryProductsProvider');
   }
+  useDataConsumer(context!.dataDemand, options.enabled !== false);
   return context;
 };

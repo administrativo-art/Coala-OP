@@ -46,7 +46,7 @@ const CHECKLIST_CONFIG: { [key: string]: { texto: string }[] } = {
 
 
 export function ReturnRequestDetailModal({ request, onOpenChange }: ReturnRequestDetailModalProps) {
-  const { updateReturnRequest } = useReturnRequests();
+  const { updateReturnRequest } = useReturnRequests({ mode: 'mutations' });
   const { toast } = useToast();
   const [resultDetails, setResultDetails] = useState('');
   const [checklist, setChecklist] = useState<ReturnRequestChecklistItem[]>([]);

@@ -7,6 +7,7 @@ import { ptBR } from 'date-fns/locale';
 import { useGoals } from '@/contexts/goals-context';
 import { useKiosks } from '@/hooks/use-kiosks';
 import { useAuth } from '@/hooks/use-auth';
+import { useDataConsumer } from '@/hooks/use-data-demand';
 import { canAccessUnit } from '@/lib/unit-access';
 import { useDPStore } from '@/store/use-dp-store';
 import { useDPShifts } from '@/hooks/use-dp-shifts';
@@ -237,11 +238,12 @@ export function GoalTemplateFormModal({ open, onOpenChange }: GoalTemplateFormMo
   const { addTemplate, addPeriod, addEmployeeGoal, periods, templates } = useGoals();
   const { kiosks } = useKiosks();
   const { activeConfigs: goalMethodConfigs } = useGoalMethodConfigs();
-  const { user, permissions, users, isDefaultAdmin } = useAuth();
+  const { user, permissions, users, isDefaultAdmin } = useAuth({ directory: open });
   const { shiftDefinitions, schedules, units, unitGroups, unitOrganizations } = useDPStore();
   const { toast } = useToast();
   const { categories } = useProductSimulationCategories();
   const simCtx = useContext(ProductSimulationContext);
+  useDataConsumer(simCtx?.dataDemand, open);
   const simulations = simCtx?.simulations ?? [];
 
   const availableKiosks = user

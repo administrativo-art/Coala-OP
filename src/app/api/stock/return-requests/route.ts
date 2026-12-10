@@ -1,8 +1,16 @@
 import { addDays, format } from "date-fns";
 import { NextRequest, NextResponse } from "next/server";
+import { FieldPath } from "firebase-admin/firestore";
+import { AppError } from "@/lib/observability/app-error";
+import { createStandardSecurityEnforcer } from "@/lib/security/enforcer";
+import { defineSecurityContract } from "@/lib/security/route-contract";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { toRouteAccessError } from "@/lib/security/route-access.server";
+import { parseReturnRequestPage, returnRequestCreateSchema, returnRequestCursor, RETURN_REQUEST_PAGE_SIZE } from "@/features/return-requests/lib/schema";
+import type { z } from "zod";
 
 import { createManualTask, ensureTaskProject, ensureTaskSubproject } from "@/features/tasks/lib/server";
-import { requireUser } from "@/lib/auth-server";
+import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { type ReturnRequest } from "@/types";
 
@@ -22,63 +30,53 @@ function canCreateRequests(context: Awaited<ReturnType<typeof requireUser>>) {
   return context.isDefaultAdmin || !!context.permissions?.stock?.returns?.add;
 }
 
-export async function GET(request: NextRequest) {
-  try {
-    const context = await requireUser(request);
-    if (!canReadRequests(context)) {
-      return NextResponse.json(
-        { error: "Sem permissão para visualizar avarias." },
-        { status: 403 }
-      );
-    }
-
-    const snap = await dbAdmin.collection("returnRequests").get();
-    const requests = snap.docs
-      .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<ReturnRequest, "id">) }))
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-
-    return NextResponse.json({ requests });
-  } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : "Falha ao carregar avarias.",
-      },
-      { status: 400 }
-    );
-  }
+type RouteContext = { params: Promise<Record<string, never>> };
+async function authenticate(request: NextRequest) {
+  return requireUser(request).catch((cause) => { throw toRouteAccessError(cause, "RETURN_REQUEST"); });
 }
 
-export async function POST(request: NextRequest) {
-  try {
-    const context = await requireUser(request);
-    if (!canCreateRequests(context)) {
-      return NextResponse.json(
-        { error: "Sem permissão para criar avarias." },
-        { status: 403 }
-      );
-    }
+const listContract = defineSecurityContract({
+  schemaVersion: 1, id: "stock.return-request.list", version: 1,
+  surface: { method: "GET", path: "/api/stock/return-requests" },
+  exposure: "authenticated", identity: { kind: "active-user" },
+  authorization: { kind: "permission", action: "stock.returns.view" }, resourceScope: { kind: "none" },
+  input: { kind: "schema", schema: "stock.return-request.page", unknownFields: "reject" },
+  effects: { mode: "read", audit: "none" }, errorExposure: "sanitized",
+});
+const listEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, ServerUserContext, ReturnType<typeof parseReturnRequestPage>>(listContract, {
+  authenticate: ({ request }) => authenticate(request),
+  parseInput: ({ request }) => {
+    try { return parseReturnRequestPage(request.nextUrl.searchParams); }
+    catch (cause) { throw new AppError({ code: "RETURN_REQUEST_PAGE_INVALID", kind: "VALIDATION", safeMessage: "Página de chamados inválida.", cause }); }
+  },
+  authorize: ({ actor }) => { if (!canReadRequests(actor)) throw new AppError({ code: "RETURN_REQUEST_READ_FORBIDDEN", kind: "AUTHORIZATION" }); },
+});
+export const GET = secureRoute({ contract: listContract, enforcer: listEnforcer }, async ({ security: { input } }) => {
+  let source = dbAdmin.collection("returnRequests").orderBy("createdAt", "desc").orderBy(FieldPath.documentId(), "desc").limit(RETURN_REQUEST_PAGE_SIZE);
+  if (input) source = source.startAfter(input.createdAt, input.id);
+  const snap = await source.get();
+  const requests = snap.docs.map((doc) => ({ ...doc.data(), id: doc.id }) as ReturnRequest);
+  return NextResponse.json({ requests, nextCursor: snap.size === RETURN_REQUEST_PAGE_SIZE ? returnRequestCursor(requests.at(-1)!) : null });
+});
 
-    const body = (await request.json().catch(() => null)) as
-      | Record<string, unknown>
-      | null;
-    if (
-      !body ||
-      (body.tipo !== "devolucao" && body.tipo !== "bonificacao") ||
-      typeof body.insumoId !== "string" ||
-      !body.insumoId ||
-      typeof body.lote !== "string" ||
-      !body.lote.trim() ||
-      typeof body.quantidade !== "number" ||
-      body.quantidade <= 0 ||
-      typeof body.motivo !== "string" ||
-      body.motivo.trim().length < 10
-    ) {
-      return NextResponse.json(
-        { error: "Payload inválido para abertura da avaria." },
-        { status: 400 }
-      );
-    }
+const createContract = defineSecurityContract({
+  schemaVersion: 1, id: "stock.return-request.create", version: 1,
+  surface: { method: "POST", path: "/api/stock/return-requests" },
+  exposure: "authenticated", identity: { kind: "active-user" },
+  authorization: { kind: "permission", action: "stock.returns.add" }, resourceScope: { kind: "none" },
+  input: { kind: "schema", schema: "stock.return-request.create", unknownFields: "strip" },
+  effects: { mode: "write", audit: "server-authoritative" }, errorExposure: "sanitized",
+});
+const createEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, ServerUserContext, z.infer<typeof returnRequestCreateSchema>>(createContract, {
+  authenticate: ({ request }) => authenticate(request),
+  parseInput: async ({ request }) => {
+    const parsed = returnRequestCreateSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) throw new AppError({ code: "RETURN_REQUEST_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Payload inválido para abertura da avaria." });
+    return parsed.data;
+  },
+  authorize: ({ actor }) => { if (!canCreateRequests(actor)) throw new AppError({ code: "RETURN_REQUEST_CREATE_FORBIDDEN", kind: "AUTHORIZATION" }); },
+});
+export const POST = secureRoute({ contract: createContract, enforcer: createEnforcer }, async ({ security: { actor: context, input: body } }) => {
 
     const tipo = body.tipo;
     const insumoId = body.insumoId;
@@ -194,13 +192,4 @@ export async function POST(request: NextRequest) {
     const created = { id: requestRef.id, ...finalPayload } as ReturnRequest;
 
     return NextResponse.json({ request: created }, { status: 201 });
-  } catch (error) {
-    return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : "Falha ao criar avaria.",
-      },
-      { status: 400 }
-    );
-  }
-}
+});

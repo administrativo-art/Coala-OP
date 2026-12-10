@@ -356,3 +356,19 @@ test('manutenção separa atores e responsável e recusa terceiros ou namespace 
     if (key === 'assignee') assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', [key]: { ...person, type: 'third_party' } }), false);
   }
 });
+
+
+test('avarias mantêm criador e histórico como lacunas separadas, sob permissão nativa', () => {
+  const actor = { workspace_id: 'w', isDefaultAdmin: false, userDoc: {}, permissions: { stock: { returns: { view: true } } } } as Parameters<typeof canViewPersonSource>[0];
+  for (const [id, field] of [['stock-return-creators-gap', 'createdBy.userId'], ['stock-return-history-actors-gap', 'historico[].changedBy.userId']]) {
+    const source = sourceById(id)!;
+    assert.equal(source.collection, 'returnRequests');
+    assert.equal(source.field, field);
+    assert.equal(source.role, 'actor');
+    assert.equal(source.namespace, 'main.users');
+    assert.equal(source.coverage, 'legacy_gap');
+    assert.equal(canViewPersonSource(actor, source), true);
+    assert.equal(canViewPersonSource({ ...actor, permissions: {} } as typeof actor, source), false);
+    assert.equal(canViewPersonRecord(actor, source, { createdBy: { userId: 'person' } }), false, 'a ausência de workspace não é suprida pelo criador');
+  }
+});

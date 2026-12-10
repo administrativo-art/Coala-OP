@@ -45,6 +45,7 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
     case "assets": return actor.permissions.assets?.view === true;
     case "assets-history": return actor.permissions.assets?.view === true && actor.permissions.assets?.viewHistory === true;
     case "uniforms": return actor.permissions.stock?.uniforms?.view === true;
+    case "stock-returns": return actor.permissions.stock?.returns?.view === true;
     case "rep-p": return actor.permissions.dp?.timeRecording?.view === true;
     case "rep-p-location": return actor.permissions.dp?.timeRecording?.view === true && actor.permissions.dp?.timeRecording?.readLocation === true;
     case "schedule-global": return actor.permissions.dp?.schedules?.view === true && resolveUnitAccess(actor.userDoc).allUnits;

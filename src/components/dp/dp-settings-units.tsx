@@ -93,7 +93,7 @@ export function DPSettingsUnits() {
     updateUnitOrganization,
     deleteUnitOrganization,
   } = useDP();
-  const { permissions, activeUsers, firebaseUser, isDefaultAdmin } = useAuth();
+  const { permissions, activeUsers, firebaseUser, isDefaultAdmin } = useAuth({ directory: true });
   const { roles, functions } = useHrBootstrap();
   const { units, unitGroups, unitOrganizations, shiftDefinitions, unitsLoading, unitsError } = useDPBootstrap();
   const { kiosks } = useKiosks();

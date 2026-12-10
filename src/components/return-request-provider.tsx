@@ -1,16 +1,29 @@
 "use client";
 
-import React, { createContext, useState, useEffect, useCallback, useMemo } from "react";
+import React, { createContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { collection, documentId, endAt, limit, onSnapshot, orderBy, query, startAfter, where, type DocumentData, type QueryDocumentSnapshot } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { type DataDemand } from "@/lib/data-demand";
+import { useDataDemand } from "@/hooks/use-data-demand";
+import { createConfirmedPageReceiver, subscribePagedData } from "@/lib/paged-subscription";
+import { upsertReturnRequestInList } from "@/features/return-requests/lib/list-state";
 import { type ReturnRequest } from "@/types";
 import { useAuth } from "@/hooks/use-auth";
 import {
   createReturnRequest,
   deleteReturnRequestRequest,
-  fetchReturnRequests,
   updateReturnRequestRequest,
 } from "@/features/return-requests/lib/client";
 
 export interface ReturnRequestContextType {
+  dataDemand: DataDemand;
+  notificationsDemand: DataDemand;
+  notificationRequests: ReturnRequest[];
+  notificationLoading: boolean;
+  notificationsHasMore: boolean;
+  hasMore: boolean;
+  loadMore: () => void;
+  error: string | null;
   requests: ReturnRequest[];
   loading: boolean;
   addReturnRequest: (data: {
@@ -32,46 +45,74 @@ export const ReturnRequestContext = createContext<
 >(undefined);
 
 export function ReturnsProvider({ children }: { children: React.ReactNode }) {
-  const { permissions, firebaseUser } = useAuth();
+  const { permissions, firebaseUser, isDefaultAdmin } = useAuth();
+  const { demand: dataDemand, active: listActive } = useDataDemand();
+  const { demand: notificationsDemand, active: notificationsActive } = useDataDemand();
   const [requests, setRequests] = useState<ReturnRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [notificationRequests, setNotificationRequests] = useState<ReturnRequest[]>([]);
+  const [notificationLoading, setNotificationLoading] = useState(false);
+  const [notificationsHasMore, setNotificationsHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pager = useRef<ReturnType<typeof subscribePagedData<QueryDocumentSnapshot<DocumentData>>> | null>(null);
+  const canRead = isDefaultAdmin || !!permissions?.stock?.returns?.view;
+  const canNotify = canRead && (isDefaultAdmin || !!permissions?.stock?.returns?.updateStatus);
 
   useEffect(() => {
-    if (!(permissions?.stock?.returns?.view ?? false) || !firebaseUser) {
+    if (!listActive || !canRead || !firebaseUser) {
       setRequests([]);
       setLoading(false);
+      setHasMore(false);
       return;
     }
-
-    const currentFirebaseUser = firebaseUser;
-
-    let isMounted = true;
-
-    async function load() {
-      try {
-        const payload = await fetchReturnRequests(currentFirebaseUser);
-        if (isMounted) {
-          setRequests(payload.requests);
-        }
-      } catch (error) {
-        console.warn("Error fetching return requests:", error);
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    void load();
-    const intervalId = window.setInterval(() => {
-      void load();
-    }, 30000);
-
-    return () => {
-      isMounted = false;
-      window.clearInterval(intervalId);
+    const start = () => {
+      pager.current?.stop(); pager.current = null;
+      if (document.visibilityState !== "visible") return;
+      setLoading(true); setError(null);
+      pager.current = subscribePagedData<QueryDocumentSnapshot<DocumentData>>({
+        pageSize: 50,
+        autoLoad: false,
+        subscribePage(after, size, next, fail, until) {
+          const receive = createConfirmedPageReceiver(next);
+          return onSnapshot(query(collection(db, "returnRequests"),
+            orderBy("createdAt", "desc"), orderBy(documentId(), "desc"),
+            ...(after ? [startAfter(after)] : []), ...(until ? [endAt(until)] : []), limit(size)), { includeMetadataChanges: true },
+            (snapshot) => receive(snapshot.docs, snapshot.metadata.fromCache), fail);
+        },
+        next(docs, more) {
+          setRequests(docs.map((doc) => ({ ...doc.data(), id: doc.id }) as ReturnRequest));
+          setHasMore(more); setLoading(false);
+        },
+        error() { setError("Não foi possível carregar os chamados."); setLoading(false); },
+      });
     };
-  }, [permissions?.stock?.returns?.view, firebaseUser]);
+    start();
+    document.addEventListener("visibilitychange", start);
+    return () => { pager.current?.stop(); pager.current = null; document.removeEventListener("visibilitychange", start); };
+  }, [canRead, firebaseUser, listActive]);
+
+  useEffect(() => {
+    if (!notificationsActive || !canNotify || !firebaseUser) {
+      setNotificationRequests([]); setNotificationLoading(false); setNotificationsHasMore(false);
+      return;
+    }
+    let stop: (() => void) | undefined;
+    const start = () => {
+      stop?.(); stop = undefined;
+      if (document.visibilityState !== "visible") return;
+      setNotificationLoading(true);
+      stop = onSnapshot(query(collection(db, "returnRequests"),
+        where("status", "==", "em_andamento"), orderBy("createdAt", "desc"), limit(51)), (snapshot) => {
+        setNotificationRequests(snapshot.docs.slice(0, 50).map((doc) => ({ ...doc.data(), id: doc.id }) as ReturnRequest));
+        setNotificationsHasMore(snapshot.size > 50); setNotificationLoading(false);
+      }, () => { setNotificationLoading(false); });
+    };
+    start(); document.addEventListener("visibilitychange", start);
+    return () => { stop?.(); document.removeEventListener("visibilitychange", start); };
+  }, [canNotify, firebaseUser, notificationsActive]);
+
+  const loadMore = useCallback(() => { pager.current?.loadMore(); }, []);
 
   const addReturnRequest = useCallback(
     async (data: {
@@ -84,12 +125,7 @@ export function ReturnsProvider({ children }: { children: React.ReactNode }) {
       if (!firebaseUser) return;
 
       const payload = await createReturnRequest(firebaseUser, data);
-      setRequests((current) =>
-        [payload.request, ...current].sort(
-          (left, right) =>
-            new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()
-        )
-      );
+      setRequests((current) => upsertReturnRequestInList(current, payload.request));
     },
     [firebaseUser]
   );
@@ -126,13 +162,16 @@ export function ReturnsProvider({ children }: { children: React.ReactNode }) {
 
   const value: ReturnRequestContextType = useMemo(
     () => ({
+      dataDemand, notificationsDemand, notificationRequests, notificationLoading, notificationsHasMore,
+      hasMore, loadMore, error,
       requests,
       loading,
       addReturnRequest,
       updateReturnRequest,
       deleteReturnRequest,
     }),
-    [requests, loading, addReturnRequest, updateReturnRequest, deleteReturnRequest]
+    [dataDemand, notificationsDemand, notificationRequests, notificationLoading, notificationsHasMore,
+      hasMore, loadMore, error, requests, loading, addReturnRequest, updateReturnRequest, deleteReturnRequest]
   );
 
   return (
