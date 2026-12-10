@@ -156,7 +156,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/page.tsx`](../../src/app/dashboard/collaborator/page.tsx).
 
-Arquivos locais percorridos: 64.
+Arquivos locais percorridos: 65.
 
 Chamadas candidatas encontradas:
 
@@ -1001,7 +1001,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/operations/page.tsx`](../../src/app/dashboard/operations/page.tsx).
 
-Arquivos locais percorridos: 70.
+Arquivos locais percorridos: 71.
 
 Chamadas candidatas encontradas:
 
@@ -1396,7 +1396,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/page.tsx`](../../src/app/dashboard/page.tsx).
 
-Arquivos locais percorridos: 69.
+Arquivos locais percorridos: 70.
 
 Chamadas candidatas encontradas:
 
@@ -2260,7 +2260,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 
 Páginas: [`src/app/dashboard/stock/returns/page.tsx`](../../src/app/dashboard/stock/returns/page.tsx).
 
-Arquivos locais percorridos: 35.
+Arquivos locais percorridos: 36.
 
 Chamadas candidatas encontradas:
 
@@ -2337,7 +2337,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/tasks/page.tsx`](../../src/app/dashboard/tasks/page.tsx).
 
-Arquivos locais percorridos: 41.
+Arquivos locais percorridos: 42.
 
 Chamadas candidatas encontradas:
 

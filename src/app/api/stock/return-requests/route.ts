@@ -1,4 +1,5 @@
 import { addDays, format } from "date-fns";
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { FieldPath } from "firebase-admin/firestore";
 import { AppError } from "@/lib/observability/app-error";
@@ -9,7 +10,7 @@ import { toRouteAccessError } from "@/lib/security/route-access.server";
 import { parseReturnRequestPage, returnRequestCreateSchema, returnRequestCursor, RETURN_REQUEST_PAGE_SIZE } from "@/features/return-requests/lib/schema";
 import type { z } from "zod";
 
-import { createManualTask, ensureTaskProject, ensureTaskSubproject } from "@/features/tasks/lib/server";
+import { prepareManualTask, ensureTaskProject, ensureTaskSubproject } from "@/features/tasks/lib/server";
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { type ReturnRequest } from "@/types";
@@ -76,7 +77,7 @@ const createEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext,
   },
   authorize: ({ actor }) => { if (!canCreateRequests(actor)) throw new AppError({ code: "RETURN_REQUEST_CREATE_FORBIDDEN", kind: "AUTHORIZATION" }); },
 });
-export const POST = secureRoute({ contract: createContract, enforcer: createEnforcer }, async ({ security: { actor: context, input: body } }) => {
+export const POST = secureRoute({ contract: createContract, enforcer: createEnforcer }, async ({ request, security: { actor: context, input: body } }) => {
 
     const tipo = body.tipo;
     const insumoId = body.insumoId;
@@ -84,64 +85,45 @@ export const POST = secureRoute({ contract: createContract, enforcer: createEnfo
     const quantidade = body.quantidade;
     const motivo = body.motivo.trim();
 
+    const idempotencyKey = request.headers.get("idempotency-key")?.trim();
+    if (idempotencyKey && (idempotencyKey.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(idempotencyKey))) {
+      throw new AppError({ code: "RETURN_REQUEST_KEY_INVALID", kind: "VALIDATION", safeMessage: "Chave da tentativa inválida." });
+    }
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+    const payloadHash = hash(JSON.stringify({ tipo, insumoId, lote, quantidade, motivo }));
+    const requestId = idempotencyKey
+      ? `rr_${hash(JSON.stringify([context.workspace_id, context.userDoc.id, idempotencyKey]))}`
+      : undefined;
+    const requestRef = requestId
+      ? dbAdmin.collection("returnRequests").doc(requestId)
+      : dbAdmin.collection("returnRequests").doc();
+    const matchesExisting = (data: Record<string, unknown>) =>
+      !!idempotencyKey && data.idempotencyPayloadHash === payloadHash &&
+      data.idempotencyUserId === context.userDoc.id && data.idempotencyWorkspaceId === context.workspace_id;
+    const taskRef = dbAdmin.collection("tasks").doc(`return_${requestRef.id}`);
+    if (idempotencyKey) {
+      // Read-only fast path: a committed attempt must not depend on product or task setup.
+      // The transaction below checks the same identity again for concurrent requests.
+      const existing = await requestRef.get();
+      if (existing.exists) {
+        const data = existing.data() ?? {};
+        if (!matchesExisting(data)) {
+          throw new AppError({ code: "RETURN_REQUEST_KEY_CONFLICT", kind: "CONFLICT", httpStatus: 409, safeMessage: "Chave já usada para outro chamado." });
+        }
+        return NextResponse.json({ request: { id: requestRef.id, ...data } as ReturnRequest });
+      }
+    }
     const productSnap = await dbAdmin.collection("products").doc(insumoId).get();
     if (!productSnap.exists) {
       return NextResponse.json({ error: "Insumo não encontrado." }, { status: 404 });
     }
-
     const productData = productSnap.data() ?? {};
-    const productName =
-      typeof productData.name === "string" && productData.name.trim()
-        ? productData.name
-        : body.insumoId;
-
-    const today = format(new Date(), "yyyy-MM-dd");
+    const productName = typeof productData.name === "string" && productData.name.trim()
+      ? productData.name : body.insumoId;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const today = format(now, "yyyy-MM-dd");
     const counterRef = dbAdmin.collection("counters").doc(`returnRequests_${today}`);
-    const requestRef = dbAdmin.collection("returnRequests").doc();
-
-    const { requestPayload, newCount } = await dbAdmin.runTransaction(async (tx) => {
-      const counterSnap = await tx.get(counterRef);
-      const currentCount = Number(counterSnap.data()?.count ?? 0);
-      const nextCount = currentCount + 1;
-      const prefix = body.tipo === "devolucao" ? "DEV" : "BON";
-      const sequence = String(nextCount).padStart(4, "0");
-      const numero = `${prefix}-${today.replace(/-/g, "")}-${sequence}`;
-      const now = new Date();
-      const nowIso = now.toISOString();
-
-      const payload: Omit<ReturnRequest, "id"> = {
-        numero,
-        insumoId,
-        insumoNome: productName,
-        lote,
-        quantidade,
-        tipo,
-        motivo,
-        status: "em_andamento",
-        dataPrevisaoRetorno: addDays(now, 45).toISOString(),
-        historico: [
-          {
-            statusAnterior: "em_andamento",
-            statusNovo: "em_andamento",
-            changedBy: {
-              userId: context.userDoc.id,
-              username: context.userDoc.username,
-            },
-            changedAt: nowIso,
-            detalhes: "Chamado criado.",
-          },
-        ],
-        checklist: {},
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        createdBy: {
-          userId: context.userDoc.id,
-          username: context.userDoc.username,
-        },
-      } as Omit<ReturnRequest, "id">;
-
-      return { requestPayload: payload, newCount: nextCount };
-    });
 
     const projectId = await ensureTaskProject(context, {
       slug: STOCK_TASK_PROJECT_SLUG,
@@ -154,11 +136,12 @@ export const POST = secureRoute({ contract: createContract, enforcer: createEnfo
       name: "Avarias e devoluções",
       description: "Quadro de tarefas geradas por chamados de avaria, devolução e bonificação.",
     });
-
-    const task = await createManualTask({
+    // Project, subproject and initial status are prepared before the transaction.
+    // The canonical task builder is pure after those lookups; the callback only reads/writes Firestore.
+    const makeTask = (numero: string) => prepareManualTask({
       context,
       input: {
-        title: `Avaria ${requestPayload.numero}: ${productName}`,
+        title: `Avaria ${numero}: ${productName}`,
         description: [
           `Tipo: ${tipo === "devolucao" ? "Devolução" : "Bonificação"}`,
           `Insumo: ${productName}`,
@@ -168,11 +151,7 @@ export const POST = secureRoute({ contract: createContract, enforcer: createEnfo
         ].join("\n"),
         assigneeType: "role",
         assigneeId: RETURN_REQUEST_ASSIGNEE_ID,
-        origin: {
-          kind: "legacy",
-          type: "return_request",
-          id: requestRef.id,
-        },
+        origin: { kind: "legacy", type: "return_request", id: requestRef.id },
         projectId,
         subprojectId,
         subprojectName: "Avarias e devoluções",
@@ -182,14 +161,44 @@ export const POST = secureRoute({ contract: createContract, enforcer: createEnfo
         originLink: RETURN_REQUEST_ORIGIN_LINK,
       },
     });
+    // Prepare one payload per possible counter value outside the transaction would be wasteful.
+    // Resolve the status once and let the builder accept a title chosen in the callback.
+    const taskTemplate = await makeTask("__NUMBER__");
 
-    const finalPayload = { ...requestPayload, taskId: task.id };
-    await dbAdmin.runTransaction(async (tx) => {
-      tx.set(requestRef, finalPayload);
-      tx.set(counterRef, { count: newCount }, { merge: true });
+    const result = await dbAdmin.runTransaction(async (tx) => {
+      const [existing, counterSnap] = await Promise.all([tx.get(requestRef), tx.get(counterRef)]);
+      if (existing.exists) {
+        const data = existing.data() ?? {};
+        if (!matchesExisting(data)) {
+          throw new AppError({ code: "RETURN_REQUEST_KEY_CONFLICT", kind: "CONFLICT", httpStatus: 409, safeMessage: "Chave já usada para outro chamado." });
+        }
+        return { request: { id: requestRef.id, ...data } as ReturnRequest, created: false };
+      }
+      const nextCount = Number(counterSnap.data()?.count ?? 0) + 1;
+      const prefix = tipo === "devolucao" ? "DEV" : "BON";
+      const numero = `${prefix}-${today.replace(/-/g, "")}-${String(nextCount).padStart(4, "0")}`;
+      const payload: Omit<ReturnRequest, "id"> & Record<string, unknown> = {
+        numero, insumoId, insumoNome: productName, lote, quantidade, tipo, motivo,
+        status: "em_andamento",
+        dataPrevisaoRetorno: addDays(now, 45).toISOString(),
+        historico: [{
+          statusAnterior: "em_andamento", statusNovo: "em_andamento",
+          changedBy: { userId: context.userDoc.id, username: context.userDoc.username },
+          changedAt: nowIso, detalhes: "Chamado criado.",
+        }],
+        checklist: {}, createdAt: nowIso, updatedAt: nowIso,
+        createdBy: { userId: context.userDoc.id, username: context.userDoc.username },
+        taskId: taskRef.id,
+        ...(idempotencyKey ? {
+          idempotencyPayloadHash: payloadHash,
+          idempotencyUserId: context.userDoc.id,
+          idempotencyWorkspaceId: context.workspace_id,
+        } : {}),
+      };
+      tx.create(requestRef, payload);
+      tx.create(taskRef, { ...taskTemplate, title: `Avaria ${numero}: ${productName}` });
+      tx.set(counterRef, { count: nextCount }, { merge: true });
+      return { request: { id: requestRef.id, ...payload } as ReturnRequest, created: true };
     });
-
-    const created = { id: requestRef.id, ...finalPayload } as ReturnRequest;
-
-    return NextResponse.json({ request: created }, { status: 201 });
+    return NextResponse.json({ request: result.request }, { status: result.created ? 201 : 200 });
 });

@@ -71,11 +71,12 @@ export async function fetchReturnRequests(firebaseUser: FirebaseUserLike, cursor
 
 export async function createReturnRequest(
   firebaseUser: FirebaseUserLike,
-  input: ReturnRequestCreateInput
+  input: ReturnRequestCreateInput,
+  idempotencyKey: string
 ) {
   const response = await authedFetch(firebaseUser, "/api/stock/return-requests", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
     body: JSON.stringify(input),
   });
 
