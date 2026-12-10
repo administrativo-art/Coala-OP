@@ -1,6 +1,6 @@
 # Redução de consultas e custo do Firebase
 
-Situação em 10/12/2026: implementação local autorizada por Tiago; publicação e alterações destrutivas de infraestrutura não incluídas. Base `origin/main` em `246c6190`; produção verificada em `e2c0d6bd`.
+Situação em 10/12/2026: pacote inicial publicado em `4d462001`, com CI aprovado, cinco índices prontos e dez Functions atualizadas. Tiago solicitou concluir as pendências de aplicação e a limpeza delimitada; este complemento parte de `main` em `7315ddb3`. Exclusão de versões exige comprovar consumidores e preservar rollback. As seções abaixo mantêm as evidências e decisões das etapas anteriores.
 
 ## Evidências
 
@@ -65,3 +65,13 @@ A [matriz da revisão](../engineering/client-data-cost.md#revisão-complementar-
 ## Resultado frontend local — 10/12/2026
 
 Providers por demanda, diretório completo por páginas de200 com recuperação de falha, resumo limitado de avarias/validades e heartbeat de60s implementados. O paginador usa intervalos estáveis de100+1 (catálogos) ou50+1 (avarias); divisão local evita reler sufixos distantes. A carga automática inicial custa aproximadamente2N mais sentinelas/confirmações, compensada por zero carga sem consumidor. Não há coleção nova, alteração de regras, migração ou permissão ampliada. O inventário pessoal reconhece lacunas legadas de atores das avarias sem declarar cobertura live. Ver [contrato permanente e preflight](../engineering/client-data-cost.md).
+
+## Ajustes locais complementares — 10/12/2026
+
+O chamado de avaria usa transação única para contador, pedido e tarefa. Chave de tentativa vinculada a usuário/workspace/payload permite replay sem duplicação e retorna 409 quando reutilizada para outro payload. A tarefa usa o builder canônico e o mesmo `dbAdmin`; sem coleção, regra ou migração nova. Integração demo cobre concorrência, replay, permissão e falha de commit.
+
+Recomputação e anonimização analítica agora aceitam somente POST por contrato de serviço, mantendo a query atual e segredo cron para a troca do Scheduler. GET não tem handler de escrita. Antes do deploy, pausar brevemente `forms-analytics-recompute-daily` e `forms-analytics-anonymize-due`; após o deploy, trocar somente método para POST, preservar headers/query, retomar e observar execução agendada. Não disparar manualmente. Os exports de `syncFromBizneo` e `syncBizneoUsersMonthly` saíram do código; cadastros ativos ainda aguardam remoção coordenada. Chamada manual e `checkFieldMapConsistency` permanecem. Nenhuma economia foi medida ou realizada nesta etapa.
+
+## Acompanhamento após uso
+
+O coletor somente leitura `scripts/firebase-cost-report.py` registra contadores agregados e, opcionalmente, cobrança líquida por dia/serviço/SKU com moeda e créditos. A linha de base usa os sete dias completos de 03/12 a 09/12 em America/Belem. A primeira comparação diária será possível após um dia completo posterior ao rollout; a comparação semanal exige sete dias completos e composição de uso comparável. Export de cobrança pode atrasar e receber ajustes. Ausência de série/export não representa zero ou economia. Não há novo polling de aplicação nem job de infraestrutura para coletar esses dados.

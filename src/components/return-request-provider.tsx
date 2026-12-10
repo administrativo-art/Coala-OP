@@ -7,6 +7,7 @@ import { type DataDemand } from "@/lib/data-demand";
 import { useDataDemand } from "@/hooks/use-data-demand";
 import { createConfirmedPageReceiver, subscribePagedData } from "@/lib/paged-subscription";
 import { upsertReturnRequestInList } from "@/features/return-requests/lib/list-state";
+import { createReturnRequestAttemptTracker } from "@/features/return-requests/lib/create-attempts";
 import { type ReturnRequest } from "@/types";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -114,6 +115,7 @@ export function ReturnsProvider({ children }: { children: React.ReactNode }) {
 
   const loadMore = useCallback(() => { pager.current?.loadMore(); }, []);
 
+  const createAttempts = useRef(createReturnRequestAttemptTracker());
   const addReturnRequest = useCallback(
     async (data: {
       tipo: "devolucao" | "bonificacao";
@@ -124,8 +126,16 @@ export function ReturnsProvider({ children }: { children: React.ReactNode }) {
     }) => {
       if (!firebaseUser) return;
 
-      const payload = await createReturnRequest(firebaseUser, data);
-      setRequests((current) => upsertReturnRequestInList(current, payload.request));
+      const normalized = JSON.stringify(data);
+      const key = createAttempts.current.start(firebaseUser.uid, normalized);
+      try {
+        const payload = await createReturnRequest(firebaseUser, data, key);
+        setRequests((current) => upsertReturnRequestInList(current, payload.request));
+        createAttempts.current.finish(firebaseUser.uid, normalized, key, true);
+      } catch (error) {
+        createAttempts.current.finish(firebaseUser.uid, normalized, key, false);
+        throw error;
+      }
     },
     [firebaseUser]
   );
