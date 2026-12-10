@@ -22,6 +22,8 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
   // Validate typed dispatch before the administrator shortcut.
   if (!SOURCE_VALUES.permissionPolicy.includes(source.permissionPolicy) || !SOURCE_VALUES.scopePolicy.includes(source.scopePolicy)) return false;
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;
+  // Tasks remain a declared legacy gap until their per-record native ACL is integrated.
+  if (source.permissionPolicy === "tasks") return false;
   if (source.permissionPolicy === "cursor-private") return false;
   if (source.permissionPolicy === "payroll-private") return false;
   if (source.permissionPolicy === "payroll-finance-review" && actor.viewAs) return false;
