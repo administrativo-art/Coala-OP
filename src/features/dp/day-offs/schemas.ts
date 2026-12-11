@@ -5,6 +5,8 @@ const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => 
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }, 'Data inválida.');
 
+export const dayOffSyncModeSchema = z.enum(['local', 'bizneo']);
+
 export const dayOffSourceSchema = z.enum(['predicted', 'manual', 'retry']);
 
 export const publishDayOffSchema = z.object({
@@ -21,7 +23,11 @@ export const removeDayOffSchema = z.object({
   date: isoDateSchema,
 });
 
+// A dedicated route makes older servers fail closed (404), never silently synchronizing.
+export const removeLocalDayOffSchema = removeDayOffSchema.strict();
+
 export const draftDayOffSchema = publishDayOffSchema.omit({ source: true }).extend({
+  syncMode: dayOffSyncModeSchema.optional(),
   action: z.enum(['add', 'remove']),
   expectedDraftVersion: z.number().int().nonnegative(),
 }).strict();
