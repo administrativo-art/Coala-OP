@@ -19,6 +19,7 @@ import { maskPaymentBarcode, normalizePaymentBarcode } from "@/features/financia
 import { paymentBarcodeHash } from "@/features/financial/inbox/document-identity";
 import { assertExpenseBoletoTarget, expenseBoletoAttachmentId, expenseBoletoSchema } from "./expense-boleto";
 import { governmentCollectionBarcode, inboxBarcodePaymentPreparationSchema, validatedCollectionBarcode } from "./inbox-barcode";
+import { inboxBarcodeDateAllowed } from "./inbox-bank-day";
 import {
   compareFgtsPixReceiver,
   InboxPixPaymentPreparationError,
@@ -429,7 +430,10 @@ export async function createInboxBarcodePaymentRequest(input: {
   if (!isValidIsoDate(scheduledFor) || scheduledFor < today) {
     throw new Error("A data do pagamento não pode estar no passado.");
   }
-  if (dueDate >= today && scheduledFor > dueDate) {
+  if (!inboxBarcodeDateAllowed({
+    dueDate, scheduledFor, today, code,
+    fiscalIdentity: message.classification?.fiscalIdentity,
+  })) {
     throw new Error("Escolha uma data até o vencimento da cobrança.");
   }
   const amountCents = Number(message.classification?.amountCents);
