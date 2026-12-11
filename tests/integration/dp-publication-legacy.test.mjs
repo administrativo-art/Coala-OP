@@ -88,7 +88,7 @@ test('DSR substitui turno legado apenas na publicação e permite retomar o envi
   const publisher = { ...context, decoded: { uid: `${prefix}-second-admin` } };
   const result = await publishSchedule(publisher, schedule.id, 'publish-legacy', 5);
   assert.equal(result.publicationVersion, 2);
-  assert.deepEqual(result.dayOffsToSync, [{ ...dayOff, source: 'retry' }]);
+  assert.deepEqual(result.dayOffsToSync, [{ ...dayOff, source: 'retry', scheduleId: schedule.id }]);
   assert.equal((await schedule.collection('shifts').get()).size, 2);
   const official = async () => (await readOfficialScheduleShifts({ scheduleId: schedule.id })).shifts;
   const published = await official();

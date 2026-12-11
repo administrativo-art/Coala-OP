@@ -12,6 +12,7 @@ import { AppError } from '@/lib/observability/app-error';
 import { canAccessUnit, canAccessUserByUnit } from '@/lib/unit-access';
 import { hasPublishedScheduleVersion, mergeScheduleDraft, scheduleDraftBaseFingerprint, scheduleShiftFingerprint, type DPScheduleDraftEdit } from '@/lib/dp-schedule-publication';
 import type { DraftDayOffInput } from '@/features/dp/day-offs/schemas';
+import { assertLocalDayOffPermission } from '@/features/dp/day-offs/local-service.server';
 import { assertPublishDayOffPermission, dayOffOperationRef } from '@/features/dp/day-offs/service.server';
 import type { ManualJourneyDraftInput, SaveWorkShiftInput, BulkWorkShiftInput } from '@/features/dp/shifts/schemas';
 import { validateScheduleJourneys } from '@/features/dp/journey-validation/service.server';
@@ -177,7 +178,8 @@ export async function discardConflictingDraftShifts(context: ServerUserContext, 
 }
 
 export async function stageScheduleDayOff(context: ServerUserContext, scheduleId: string, input: DraftDayOffInput, requestId: string) {
-  assertPublishDayOffPermission(context);
+  const local = input.syncMode === 'local';
+  if (local) assertLocalDayOffPermission(context); else assertPublishDayOffPermission(context);
   const state = await loadDraft(context, scheduleId, 'edit');
   const unitId = assertAccess(context, state.schedule, 'edit');
   assertPeriod(state.schedule, input.date, unitId, input.unitId);
@@ -194,7 +196,10 @@ export async function stageScheduleDayOff(context: ServerUserContext, scheduleId
     fail('DP_DAY_OFF_DRAFT_NOT_FOUND', 'NOT_FOUND', 'DSR não encontrado no rascunho.');
   }
   if (adding) {
-    if (current?.dayOffDraft === true) return { shiftId };
+    if (current?.dayOffDraft === true) {
+      if ((current.dayOffSyncMode === 'local') !== local) fail('DP_DAY_OFF_DRAFT_MODE_CONFLICT', 'CONFLICT', 'Remova o DSR do rascunho antes de mudar a sincronização.');
+      return { shiftId };
+    }
     if (current || state.published.has(shiftId) || [...state.merged.values()].some(
       (shift) => shift.userId === input.userId && shift.date === input.date,
     )) {
@@ -211,19 +216,23 @@ export async function stageScheduleDayOff(context: ServerUserContext, scheduleId
       fail('DP_SCHEDULE_DRAFT_STALE', 'CONFLICT', 'A escala mudou. Atualize antes de editar o DSR.');
     }
     const now = Timestamp.now();
-    if (adding) {
+    let userName: unknown = null;
+    if (adding || local) {
       const [user, unit] = await tx.getAll(dbAdmin.collection('users').doc(input.userId), dbAdmin.collection('dp_units').doc(unitId));
+      userName = user.get('username') ?? null;
       const bizneoId = Number(String(user.get('registrationIdBizneo') ?? '').trim());
-      if (!user.exists || user.get('isActive') === false || !Number.isInteger(bizneoId) || bizneoId <= 0) {
-        fail('DP_DAY_OFF_DRAFT_USER_UNAVAILABLE', 'VALIDATION', 'A colaboradora precisa estar ativa e vinculada ao Bizneo.');
+      if (!user.exists || user.get('isActive') === false || (!local && (!Number.isInteger(bizneoId) || bizneoId <= 0))) {
+        fail('DP_DAY_OFF_DRAFT_USER_UNAVAILABLE', 'VALIDATION', local ? 'A colaboradora precisa estar ativa.' : 'A colaboradora precisa estar ativa e vinculada ao Bizneo.');
       }
       if (!canAccessUserByUnit(context.userDoc, user.data() ?? {}, { isDefaultAdmin: context.isDefaultAdmin })) {
         fail('DP_DAY_OFF_DRAFT_USER_FORBIDDEN', 'AUTHORIZATION', 'Sem acesso à colaboradora para lançar o DSR.');
       }
       if (!unit.exists || unit.get('isArchived') === true) fail('DP_SCHEDULE_UNIT_UNAVAILABLE', 'VALIDATION', 'A unidade da escala está indisponível.');
-      tx.set(editRef, { generationId: state.generation, shiftId, baseFingerprint: scheduleShiftFingerprint(null),
-        value: { scheduleId, unitId, userId: input.userId, userName: user.get('username') ?? null,
-          date: input.date, startTime: '', endTime: '', type: 'day_off', dayOffSource: 'manual', dayOffDraft: true,
+    }
+    if (adding) {
+      tx.set(editRef, { generationId: state.generation, shiftId, baseFingerprint: scheduleDraftBaseFingerprint(scheduleShiftFingerprint(null), false, local),
+        value: { scheduleId, unitId, userId: input.userId, userName,
+          date: input.date, startTime: '', endTime: '', type: 'day_off', dayOffSource: 'manual', dayOffDraft: true, ...(local ? { dayOffSyncMode: 'local' } : {}),
           createdAt: now, updatedAt: now }, updatedAt: now, updatedBy: context.decoded.uid });
     } else {
       tx.delete(editRef);
@@ -232,7 +241,7 @@ export async function stageScheduleDayOff(context: ServerUserContext, scheduleId
       draftGenerationId: state.generation, draftVersion: draftVersion(schedule) + 1, draftUpdatedAt: now, draftUpdatedBy: context.decoded.uid });
     tx.create(dbAdmin.collection('actionLogs').doc(), { workspace_id: context.workspace_id, user_id: context.decoded.uid,
       username: context.userDoc.username ?? null, module: 'dp.schedules', action: 'day_off_draft_changed',
-      metadata: { request_id: requestId, schedule_id: scheduleId, shift_id: shiftId, action: input.action },
+      metadata: { request_id: requestId, schedule_id: scheduleId, shift_id: shiftId, action: input.action, sync_mode: local ? 'local' : 'bizneo' },
       ip_address: null, timestamp: now, ttl: Timestamp.fromMillis(now.toMillis() + 365 * 24 * 60 * 60 * 1000) });
     return { shiftId };
   });
@@ -467,8 +476,10 @@ async function prepareScheduleActivation(
       'Reabra a jornada manual e salve o regime e a ordem de cada trecho antes de publicar.');
   }
   const draftDayOffs = [...state.merged].filter(([, shift]) => shift.type === 'day_off' && shift.dayOffDraft === true);
-  if (draftDayOffs.length) assertPublishDayOffPermission(context);
-  const dayOffsToSync = draftDayOffs.map(([, shift]) => ({ userId: String(shift.userId), date: String(shift.date), unitId, source: 'retry' as const }));
+  const remoteDayOffs = draftDayOffs.filter(([, shift]) => shift.dayOffSyncMode !== 'local');
+  if (remoteDayOffs.length) assertPublishDayOffPermission(context);
+  if (draftDayOffs.some(([, shift]) => shift.dayOffSyncMode === 'local')) assertLocalDayOffPermission(context);
+  const dayOffsToSync = remoteDayOffs.map(([, shift]) => ({ userId: String(shift.userId), date: String(shift.date), unitId, source: 'retry' as const }));
   const oldVersion = publicationVersion(state.schedule);
   const oldOperationalVersion = Number(state.schedule.get('operationalVersion') ?? 0);
   if (!Number.isSafeInteger(oldOperationalVersion) || oldOperationalVersion < 0) fail('DP_SCHEDULE_OPERATIONAL_VERSION_INVALID', 'DATA_INTEGRITY', 'A versão operacional está inconsistente.');
@@ -537,13 +548,13 @@ async function prepareScheduleActivation(
   if ([...users.values()].some((document) => !document.exists || document.get('isActive') === false)) {
     fail('DP_SHIFT_USER_UNAVAILABLE', 'VALIDATION', 'Uma pessoa da escala está inativa ou indisponível.');
   }
-  for (const dayOff of dayOffsToSync) {
-    const user = users.get(dayOff.userId);
+  for (const [, dayOff] of draftDayOffs) {
+    const user = users.get(String(dayOff.userId));
     if (!canAccessUserByUnit(context.userDoc, user?.data() ?? {}, { isDefaultAdmin: context.isDefaultAdmin })) {
       fail('DP_DAY_OFF_DRAFT_USER_FORBIDDEN', 'AUTHORIZATION', 'Sem acesso a uma colaboradora com DSR no rascunho.');
     }
     const bizneoId = Number(String(user?.get('registrationIdBizneo') ?? '').trim());
-    if (!Number.isInteger(bizneoId) || bizneoId <= 0) {
+    if (dayOff.dayOffSyncMode !== 'local' && (!Number.isInteger(bizneoId) || bizneoId <= 0)) {
       fail('DP_DAY_OFF_DRAFT_USER_UNAVAILABLE', 'VALIDATION', 'Uma colaboradora com DSR no rascunho está sem vínculo com o Bizneo.');
     }
   }
@@ -556,7 +567,7 @@ async function prepareScheduleActivation(
     const { userId, date } = dayOffsToSync[index];
     if (operation.get('workspaceId') !== workspaceId || operation.get('userId') !== userId
       || operation.get('date') !== date || operation.get('scheduleId') !== scheduleId
-      || operation.get('unitId') !== unitId || operation.get('shiftId') !== draftDayOffs[index][0]
+      || operation.get('unitId') !== unitId || operation.get('shiftId') !== remoteDayOffs[index][0]
       || operation.get('status') !== 'removed') {
       fail('DP_DAY_OFF_DRAFT_OPERATION_CONFLICT', 'CONFLICT',
         'Um DSR do rascunho já tem uma operação no Bizneo vinculada a outra escala ou ainda em andamento. Revise a folga antes de publicar.');
@@ -574,8 +585,10 @@ async function prepareScheduleActivation(
     const value: Shift = { ...shift };
     if (value.type === 'day_off' && value.dayOffDraft === true) {
       delete value.dayOffDraft;
-      value.bizneoSyncStatus = 'pending';
-      value.bizneoSyncUpdatedAt = stableAt;
+      if (value.dayOffSyncMode !== 'local') {
+        value.bizneoSyncStatus = 'pending';
+        value.bizneoSyncUpdatedAt = stableAt;
+      }
     }
     return { id: shift.id, value };
   });

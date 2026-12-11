@@ -19,16 +19,18 @@ export function scheduleShiftFingerprint(value: Record<string, unknown> | null):
     ...(value.manualOrder != null ? [value.manualOrder, value.manualSegmentCount ?? null] : []),
     ...(value.manualDay ? [value.manualDay, value.manualBreak ?? null] : []),
     ...(value.travelFromPreviousMinutes != null ? [value.travelFromPreviousMinutes] : []), value.dayOffSource ?? null,
+    ...(value.dayOffSyncMode === 'local' ? ['local-day-off-v1'] : []),
   ]);
 }
 
 // Older publishers see this prefix as a conflict and leave the official revision intact.
+const LOCAL_DAY_OFF_FINGERPRINT_PREFIX = 'local-day-off-draft-v1:';
 const MANUAL_DRAFT_FINGERPRINT_PREFIX = 'manual-day-draft-v1:';
 
-export function scheduleDraftBaseFingerprint(base: string, manualDay: boolean): string {
-  const original = base.startsWith(MANUAL_DRAFT_FINGERPRINT_PREFIX)
-    ? base.slice(MANUAL_DRAFT_FINGERPRINT_PREFIX.length) : base;
-  return manualDay ? MANUAL_DRAFT_FINGERPRINT_PREFIX + original : original;
+export function scheduleDraftBaseFingerprint(base: string, manualDay: boolean, localDayOff = false): string {
+  const prefix = [MANUAL_DRAFT_FINGERPRINT_PREFIX, LOCAL_DAY_OFF_FINGERPRINT_PREFIX].find((item) => base.startsWith(item));
+  const original = prefix ? base.slice(prefix.length) : base;
+  return localDayOff ? LOCAL_DAY_OFF_FINGERPRINT_PREFIX + original : manualDay ? MANUAL_DRAFT_FINGERPRINT_PREFIX + original : original;
 }
 
 export type DPScheduleDraftEdit<T extends Record<string, unknown>> = {
