@@ -189,7 +189,8 @@ private fun shareFile(context: Context, file: File, mimeType: String, title: Str
                 }, color = if (location.evaluation == "inside") Tokens.info else Tokens.muted, style = MaterialTheme.typography.bodySmall) }
             }
             when {
-                punch.receiptId == null -> Unit
+                // Na inclusão do DP o id é o do ajuste: não há comprovante REP-P a esperar.
+                punch.included || punch.receiptId == null -> Unit
                 punch.receiptStatus == "available" -> StatusChip("Comprovante", Tokens.info, Tokens.infoBg)
                 else -> StatusChip("Pendente", Tokens.warning, Tokens.warningBg)
             }

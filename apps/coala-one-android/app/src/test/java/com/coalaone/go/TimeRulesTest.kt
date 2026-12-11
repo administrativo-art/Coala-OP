@@ -250,7 +250,12 @@ class TimeRulesTest {
         val treatments = listOf(Treatment("t1", "a", "2026-10-18", "discard", "r2"), Treatment("t2", "b", "2026-10-18", "inclusion", null, "2026-10-18T16:00:00-03:00", "slz"))
         val day = TimeRules.day("2026-10-18", markings, treatments)
         assertEquals(listOf("08:00", "08:01", "16:00"), day.map { it.time })
-        assertTrue(day[1].discarded); assertTrue(day[2].included); assertNull(day[2].receiptId)
+        assertEquals(listOf<String?>("r1", "r2", "t2"), day.map { it.receiptId })
+        assertEquals(listOf<Long?>(1L, 2L, null), day.map { it.nsr })
+        assertEquals(listOf(false, true, false), day.map { it.discarded })
+        assertEquals(listOf(false, false, true), day.map { it.included })
+        // A original desconsiderada mantém o comprovante. Na inclusão, o id do tratamento só serve de alvo de ajuste.
+        assertEquals(listOf<String?>("available", "available", null), day.map { it.receiptStatus })
         assertEquals("comprovante-ponto-2026-10-18-nsr-2.pdf", TimeRules.receiptFileName(markings[1].markedAt, 2))
         assertEquals("comprovante-ponto-2026-10-18-ensaio-sequencia-2.pdf", TimeRules.receiptFileName(markings[1].markedAt, 2, true))
     }
