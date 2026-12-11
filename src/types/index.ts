@@ -4243,6 +4243,8 @@ export type DPShift = {
   exceptionReason?: string;
   countsTowardGoals?: boolean;
   dayOffDraft?: boolean;
+  /** Ausente preserva o envio legado ao Bizneo; local nunca sincroniza na publicação. */
+  dayOffSyncMode?: 'local' | 'bizneo';
   dayOffSource?: 'predicted' | 'manual';
   dayOffConfirmedAt?: Timestamp;
   dayOffConfirmedBy?: string;

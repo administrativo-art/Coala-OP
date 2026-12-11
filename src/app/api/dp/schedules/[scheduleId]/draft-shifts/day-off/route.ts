@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { draftDayOffSchema, type DraftDayOffInput } from '@/features/dp/day-offs/schemas';
+import { assertLocalDayOffPermission } from '@/features/dp/day-offs/local-service.server';
 import { assertPublishDayOffPermission } from '@/features/dp/day-offs/service.server';
 import { stageScheduleDayOff } from '@/features/dp/schedules/publication-service.server';
 import { bulkWorkShiftRouteSchema } from '@/features/dp/shifts/schemas';
@@ -19,7 +20,7 @@ const contract = defineSecurityContract({
   schemaVersion: 1, id: 'dp.schedules.draft-day-off.edit', version: 1,
   surface: { method: 'PATCH', path: '/api/dp/schedules/[scheduleId]/draft-shifts/day-off' },
   exposure: 'authenticated', identity: { kind: 'active-user' },
-  authorization: { kind: 'permission', action: 'dp.schedules.publish-bizneo' },
+  authorization: { kind: 'permission', action: 'dp.schedules.edit' },
   resourceScope: { kind: 'unit' }, input: { kind: 'schema', schema: 'dp.schedule.draft-day-off', unknownFields: 'reject' },
   effects: { mode: 'write', audit: 'server-authoritative' }, errorExposure: 'sanitized',
 });
@@ -32,12 +33,12 @@ const enforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, Serv
     const actor = await requireUser(request).catch((cause) => {
       throw new AppError({ code: 'AUTHENTICATION_REQUIRED', kind: 'AUTHENTICATION', cause });
     });
-    assertPublishDayOffPermission(actor);
     const route = bulkWorkShiftRouteSchema.safeParse(await routeContext.params);
     const body = draftDayOffSchema.safeParse(await request.json().catch(() => null));
     if (!route.success || !body.success) {
       throw new AppError({ code: 'DP_DAY_OFF_DRAFT_PAYLOAD_INVALID', kind: 'VALIDATION', safeMessage: 'Os dados do DSR são inválidos.' });
     }
+    if (body.data.syncMode === 'local') assertLocalDayOffPermission(actor); else assertPublishDayOffPermission(actor);
     const unitId = body.data.unitId;
     if (!canAccessUnit(actor.userDoc, unitId, { isDefaultAdmin: actor.isDefaultAdmin })) {
       throw new AppError({ code: 'DP_SCHEDULE_UNIT_FORBIDDEN', kind: 'AUTHORIZATION' });
