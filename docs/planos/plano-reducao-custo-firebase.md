@@ -75,3 +75,7 @@ Recomputação e anonimização analítica agora aceitam somente POST por contra
 ## Acompanhamento após uso
 
 O coletor somente leitura `scripts/firebase-cost-report.py` registra contadores agregados e, opcionalmente, cobrança líquida por dia/serviço/SKU com moeda e créditos. A linha de base usa os sete dias completos de 03/12 a 09/12 em America/Belem. A primeira comparação diária será possível após um dia completo posterior ao rollout; a comparação semanal exige sete dias completos e composição de uso comparável. Export de cobrança pode atrasar e receber ajustes. Ausência de série/export não representa zero ou economia. Não há novo polling de aplicação nem job de infraestrutura para coletar esses dados.
+
+## Recuperação do rollout e guarda de limpeza
+
+O complemento foi integrado por PR1129 em main e PR1130 em production (`195d4d88`), após quality integral e checagem de promoção. A primeira tentativa de implantação encontrou referências zeradas para revisões EXPIRED já excluídas. O reparo de metadados preservou todas as tags válidas e 100% na versão anterior; a repetição oficial usa o mesmo SHA aprovado. O [procedimento de conferência](../engineering/client-data-cost.md#referências-de-tráfego-na-limpeza-de-revisões) inclui agora retirar/conferir essas referências e verificar tráfego efetivo antes de concluir. Esta atualização é operacional e fica em main, sem novo rollout de aplicação.
