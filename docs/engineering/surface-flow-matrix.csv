@@ -574,7 +574,6 @@ function,functions/src/index.ts,absenceTerminationEffectsResume,docs/engineering
 function,functions/src/index.ts,reactivateUser,docs/engineering/runtime-surfaces.md,onCall; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/index.ts,reconcileGeneratedDocumentRetention,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/index.ts,reconcilePdvSalesHistory,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
-function,functions/src/index.ts,syncBizneoUsersMonthly,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/index.ts,syncGoalsForRange,docs/engineering/runtime-surfaces.md,onCall; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/index.ts,terminateUser,docs/engineering/runtime-surfaces.md,onCall; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/instagram-insights-snapshot-job.ts,instagramInsightsSnapshotScheduler,docs/engineering/flows/instagram-publishing.md,onSchedule a cada 6 horas; preserva metricas Meta agregadas; deploy nao confirmado.
@@ -596,7 +595,6 @@ api,src/app/api/collaborator/requests/shift-swaps/options/route.ts,,docs/enginee
 api,src/app/api/dev/transport-voucher-templates/[kind]/route.ts,,docs/engineering/flows/collaborator-requests.md,Previa ficticia somente local dos termos de adesao suspensao e reativacao; bloqueada em producao.
 function,functions/src/rh/propagation.ts,checkFieldMapConsistency,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/rh/sync.ts,manualSyncFromBizneo,docs/engineering/runtime-surfaces.md,onCall; consultar familia e consumidores no guia; deploy nao confirmado.
-function,functions/src/rh/sync.ts,syncFromBizneo,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/rh/sync.ts,syncRhAccessCache,docs/engineering/runtime-surfaces.md,onDocumentWritten; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/rh/termination.ts,lgpdScheduledCleanup,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/rh/termination.ts,onTermination,docs/engineering/runtime-surfaces.md,onDocumentWritten; consultar familia e consumidores no guia; deploy nao confirmado.

@@ -22,6 +22,8 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
   // Validate typed dispatch before the administrator shortcut.
   if (!SOURCE_VALUES.permissionPolicy.includes(source.permissionPolicy) || !SOURCE_VALUES.scopePolicy.includes(source.scopePolicy)) return false;
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;
+  // Tasks remain a declared legacy gap until their per-record native ACL is integrated.
+  if (source.permissionPolicy === "tasks") return false;
   if (source.permissionPolicy === "cursor-private") return false;
   if (source.permissionPolicy === "payroll-private") return false;
   if (source.permissionPolicy === "payroll-reference") return !actor.viewAs && actor.permissions.dp?.view === true
@@ -49,6 +51,7 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
     case "assets": return actor.permissions.assets?.view === true;
     case "assets-history": return actor.permissions.assets?.view === true && actor.permissions.assets?.viewHistory === true;
     case "uniforms": return actor.permissions.stock?.uniforms?.view === true;
+    case "stock-returns": return actor.permissions.stock?.returns?.view === true;
     case "rep-p": return actor.permissions.dp?.timeRecording?.view === true;
     case "rep-p-location": return actor.permissions.dp?.timeRecording?.view === true && actor.permissions.dp?.timeRecording?.readLocation === true;
     case "schedule-global": return actor.permissions.dp?.schedules?.view === true && resolveUnitAccess(actor.userDoc).allUnits;

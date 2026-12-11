@@ -473,7 +473,7 @@ type ExpenseFormProps = {
 };
 
 export function ExpenseForm({ presentation = "page" }: ExpenseFormProps) {
-  const { firebaseUser, users, permissions } = useAuth();
+  const { firebaseUser, users, permissions } = useAuth({ directory: true });
   const { entities } = useEntities();
   const { kiosks, loading: unitsLoading } = useKiosks();
   const { toast } = useToast();

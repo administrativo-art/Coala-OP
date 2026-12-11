@@ -1,5 +1,7 @@
 import { toRouteAccessError } from "@/lib/security/route-access.server";
 import { NextResponse, type NextRequest } from "next/server";
+import { FieldPath } from "firebase-admin/firestore";
+import { canReadUsersDirectory } from "@/features/auth/users-directory-access";
 
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -70,14 +72,7 @@ async function rawCollectionData(
 }
 
 function canReadUsers(context: ServerUserContext) {
-  const permissions = context.permissions;
-  return (
-    context.isDefaultAdmin ||
-    permissions.settings.manageUsers ||
-    permissions.dp?.collaborators?.view === true ||
-    permissions.dp?.collaborators?.edit === true ||
-    permissions.dp?.collaborators?.terminate === true
-  );
+  return context.isDefaultAdmin || canReadUsersDirectory(context.permissions);
 }
 
 function canReadLots(context: ServerUserContext) {
@@ -142,10 +137,14 @@ export const GET = secureRoute({
       throw mapped;
     }),
     parseInput: ({ request }) => {
-      if ([...request.nextUrl.searchParams.keys()].some(key => key !== 'collections') || request.nextUrl.searchParams.getAll('collections').length > 1) {
+      if ([...request.nextUrl.searchParams.keys()].some(key => !['collections', 'cursor'].includes(key)) || request.nextUrl.searchParams.getAll('collections').length > 1 || request.nextUrl.searchParams.getAll('cursor').length > 1) {
         throw new AppError({ code: "CLIENT_BOOTSTRAP_QUERY_INVALID", kind: "VALIDATION" });
       }
       const collections = parseCollections(request);
+      const cursor = request.nextUrl.searchParams.get('cursor');
+      if (cursor !== null && (collections.length !== 1 || collections[0] !== 'users' || !cursor || cursor.length > 512 || cursor.includes('/'))) {
+        throw new AppError({ code: "CLIENT_BOOTSTRAP_CURSOR_INVALID", kind: "VALIDATION" });
+      }
       if (collections.length === 0) {
         throw new AppError({ code: "CLIENT_BOOTSTRAP_COLLECTIONS_REQUIRED", kind: "VALIDATION", safeMessage: "Informe ao menos uma coleção." });
       }
@@ -156,7 +155,7 @@ export const GET = secureRoute({
       return collections;
     },
   }),
-}, async ({ security: { actor: context, input: collections } }) => {
+}, async ({ request, security: { actor: context, input: collections } }) => {
   const payload: Record<string, unknown> = {};
 
   try {
@@ -178,7 +177,12 @@ export const GET = secureRoute({
             return;
           }
           try {
-            const users = await rawCollectionData("users");
+            const cursor = request.nextUrl.searchParams.get("cursor");
+            let query = dbAdmin.collection("users").orderBy(FieldPath.documentId()).limit(200);
+            if (cursor) query = query.startAfter(cursor);
+            const page = await query.get();
+            const users = page.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+            payload.usersNextCursor = page.size === 200 ? page.docs.at(-1)!.id : null;
             payload.users = users
               .filter((user) => user.id === context.userDoc.id || canAccessUserByUnit(
                 context.userDoc,
@@ -187,10 +191,9 @@ export const GET = secureRoute({
               ))
               .map(serializeValue);
           } catch (error) {
-            // O diretório é auxiliar: uma falha transitória não deve derrubar
-            // a autenticação nem impedir o restante da aplicação de carregar.
-            console.error("[client/bootstrap:users]", error);
-            payload.users = [serializeValue(context.userDoc)];
+            // Authentication does not depend on this optional directory request.
+            // A failed page must never masquerade as a complete population.
+            throw error;
           }
           return;
         }

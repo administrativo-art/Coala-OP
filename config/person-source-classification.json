@@ -18,7 +18,8 @@
     "stonePixRefundBackfills",
     "stonePixRefundMonths",
     "stoneReceiptMonthSnapshots",
-    "providerPortalLoginAttempts"
+    "providerPortalLoginAttempts",
+    "lots"
   ],
   "approvedLegacyGaps": [
     "goal-period-bonus-participants",
@@ -45,7 +46,14 @@
     "financial-inter-charge-creators",
     "financial-card-statement-creators",
     "financial-card-obligation-creators",
-    "schedule-draft-edit-subjects"
+    "schedule-draft-edit-subjects",
+    "stock-return-creators-gap",
+    "stock-return-history-actors-gap",
+    "task-creators-gap",
+    "task-history-actors-gap",
+    "task-watchers-gap",
+    "task-user-assignees-gap",
+    "stock-return-idempotency-actors-gap"
   ],
   "dynamicCollectionReaders": [
     {

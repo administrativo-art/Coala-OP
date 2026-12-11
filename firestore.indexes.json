@@ -4,6 +4,18 @@
     {"collectionGroup": "providerPortalAudit", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "releaseId", "order": "ASCENDING"}, {"fieldPath": "event", "order": "ASCENDING"}, {"fieldPath": "at", "order": "ASCENDING"}]},
     {"collectionGroup": "providerPortalGrants", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "revokedAt", "order": "ASCENDING"}, {"fieldPath": "expiresAt", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
     {"collectionGroup": "providerPortalGrants", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "revokedAt", "order": "ASCENDING"}, {"fieldPath": "memberId", "order": "ASCENDING"}, {"fieldPath": "officeId", "order": "ASCENDING"}, {"fieldPath": "expiresAt", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
+    {"collectionGroup":"returnRequests","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup":"lots","queryScope":"COLLECTION","fields":[{"fieldPath":"expiryDate","order":"ASCENDING"},{"fieldPath":"quantity","order":"ASCENDING"}]},
+    {"collectionGroup":"lots","queryScope":"COLLECTION","fields":[{"fieldPath":"kioskId","order":"ASCENDING"},{"fieldPath":"expiryDate","order":"ASCENDING"},{"fieldPath":"quantity","order":"ASCENDING"}]},
+
+    {
+      "collectionGroup": "quotations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "validUntil", "order": "ASCENDING" }
+      ]
+    },
     {"collectionGroup":"dp_employmentReferenceHistories","queryScope":"COLLECTION","fields":[{"fieldPath":"userId","order":"ASCENDING"},{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
     {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"createdBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
     {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"createdBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},

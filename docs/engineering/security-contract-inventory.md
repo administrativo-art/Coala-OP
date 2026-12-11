@@ -3,8 +3,8 @@
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
 - Arquivos de rota: **638**
-- Totalmente contratados: **337**
-- Legados congelados: **301**
+- Totalmente contratados: **341**
+- Legados congelados: **297**
 - Exceções temporárias: **0**
 - Violações: **0**
 
@@ -367,8 +367,8 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/forms/analytics/criteria/[criterionId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/criteria/[criterionId]/route.ts](../../src/app/api/forms/analytics/criteria/[criterionId]/route.ts) |
 | `/api/forms/analytics/domains` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/domains/route.ts](../../src/app/api/forms/analytics/domains/route.ts) |
 | `/api/forms/analytics/domains/[domainId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/domains/[domainId]/route.ts](../../src/app/api/forms/analytics/domains/[domainId]/route.ts) |
-| `/api/forms/analytics/jobs/anonymize-due` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) |
-| `/api/forms/analytics/jobs/recompute-daily` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) |
+| `/api/forms/analytics/jobs/anonymize-due` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) |
+| `/api/forms/analytics/jobs/recompute-daily` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) |
 | `/api/forms/analytics/occurrences` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/route.ts](../../src/app/api/forms/analytics/occurrences/route.ts) |
 | `/api/forms/analytics/occurrences/[occurrenceId]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts) |
 | `/api/forms/analytics/occurrences/[occurrenceId]/cancel` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts) |
@@ -516,7 +516,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/jobs/dp/time-closing/overdue` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/time-closing/overdue/route.ts](../../src/app/api/jobs/dp/time-closing/overdue/route.ts) |
 | `/api/jobs/dp/time-recording/automatic-absences` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/time-recording/automatic-absences/route.ts](../../src/app/api/jobs/dp/time-recording/automatic-absences/route.ts) |
 | `/api/jobs/dp/time-recording/review-requests` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/time-recording/review-requests/route.ts](../../src/app/api/jobs/dp/time-recording/review-requests/route.ts) |
-| `/api/jobs/financial-budgets/generate` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/financial-budgets/generate/route.ts](../../src/app/api/jobs/financial-budgets/generate/route.ts) |
+| `/api/jobs/financial-budgets/generate` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/financial-budgets/generate/route.ts](../../src/app/api/jobs/financial-budgets/generate/route.ts) |
 | `/api/jobs/financial-inbox/maintenance` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/financial-inbox/maintenance/route.ts](../../src/app/api/jobs/financial-inbox/maintenance/route.ts) |
 | `/api/jobs/hr/onboarding-document-discard` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/hr/onboarding-document-discard/route.ts](../../src/app/api/jobs/hr/onboarding-document-discard/route.ts) |
 | `/api/jobs/inter/cobrancas/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/inter/cobrancas/reconcile/route.ts](../../src/app/api/jobs/inter/cobrancas/reconcile/route.ts) |
@@ -619,7 +619,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/stock/reposition-activities/[activityId]/revert` | POST | `LEGACY_BASELINE` | [src/app/api/stock/reposition-activities/[activityId]/revert/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/revert/route.ts) |
 | `/api/stock/reposition-requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/stock/reposition-requests/route.ts](../../src/app/api/stock/reposition-requests/route.ts) |
 | `/api/stock/reposition-requests/[requestId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/stock/reposition-requests/[requestId]/route.ts](../../src/app/api/stock/reposition-requests/[requestId]/route.ts) |
-| `/api/stock/return-requests` | GET, POST | `LEGACY_BASELINE` | [src/app/api/stock/return-requests/route.ts](../../src/app/api/stock/return-requests/route.ts) |
+| `/api/stock/return-requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/stock/return-requests/route.ts](../../src/app/api/stock/return-requests/route.ts) |
 | `/api/stock/return-requests/[requestId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/stock/return-requests/[requestId]/route.ts](../../src/app/api/stock/return-requests/[requestId]/route.ts) |
 | `/api/system-notices` | GET ✓ | `CONTRACTED` | [src/app/api/system-notices/route.ts](../../src/app/api/system-notices/route.ts) |
 | `/api/tasks` | GET, POST | `LEGACY_BASELINE` | [src/app/api/tasks/route.ts](../../src/app/api/tasks/route.ts) |

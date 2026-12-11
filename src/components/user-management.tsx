@@ -446,7 +446,7 @@ export function UserManagement({
   contextLabel = 'Gestão do colaborador',
   showTransportVoucher = false,
 }: UserManagementProps = {}) {
-  const { isDefaultAdmin, permissions, users, addUser, terminateUser, user: currentUser, firebaseUser, updateUser, resetPassword, loading: authLoading } = useAuth();
+  const { isDefaultAdmin, permissions, users, addUser, terminateUser, user: currentUser, firebaseUser, updateUser, resetPassword, loading: authLoading } = useAuth({ directory: true });
   const { kiosks, loading: kiosksLoading } = useKiosks();
   const { profiles, adminProfileId, loading: profilesLoading } = useProfiles();
   const { roles, functions, units, loading: hrLoading } = useHrBootstrap();

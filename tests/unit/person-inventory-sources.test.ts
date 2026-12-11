@@ -356,3 +356,44 @@ test('manutenção separa atores e responsável e recusa terceiros ou namespace 
     if (key === 'assignee') assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', [key]: { ...person, type: 'third_party' } }), false);
   }
 });
+
+
+test('avarias mantêm criador e histórico como lacunas separadas, sob permissão nativa', () => {
+  const actor = { workspace_id: 'w', isDefaultAdmin: false, userDoc: {}, permissions: { stock: { returns: { view: true } } } } as Parameters<typeof canViewPersonSource>[0];
+  for (const [id, field] of [['stock-return-creators-gap', 'createdBy.userId'], ['stock-return-history-actors-gap', 'historico[].changedBy.userId']]) {
+    const source = sourceById(id)!;
+    assert.equal(source.collection, 'returnRequests');
+    assert.equal(source.field, field);
+    assert.equal(source.role, 'actor');
+    assert.equal(source.namespace, 'main.users');
+    assert.equal(source.coverage, 'legacy_gap');
+    assert.equal(canViewPersonSource(actor, source), true);
+    assert.equal(canViewPersonSource({ ...actor, permissions: {} } as typeof actor, source), false);
+    assert.equal(canViewPersonRecord(actor, source, { createdBy: { userId: 'person' } }), false, 'a ausência de workspace não é suprida pelo criador');
+  }
+});
+
+test('tarefas declaram atores e participantes legados sem liberar inventário pessoal', () => {
+  const expected = [
+    ['task-creators-gap', 'created_by_user_id', 'actor'],
+    ['task-history-actors-gap', 'history[].author.id', 'actor'],
+    ['task-watchers-gap', 'watcher_user_ids', 'participant'],
+    ['task-user-assignees-gap', 'assignee_id', 'participant'],
+  ];
+  const classification = JSON.parse(readFileSync('config/person-source-classification.json', 'utf8'));
+  assert.equal(classification.nonPersonalCollections.includes('tasks'), false);
+  for (const [id, field, role] of expected) {
+    const source = sourceById(id)!;
+    assert.equal(source.collection, 'tasks'); assert.equal(source.field, field);
+    assert.equal(source.role, role); assert.equal(source.namespace, 'main.users');
+    assert.equal(source.coverage, 'legacy_gap'); assert.equal(source.permissionPolicy, 'tasks');
+    assert.ok(classification.approvedLegacyGaps.includes(id));
+    for (const admin of [false, true]) {
+      const actor = { workspace_id: 'coala', isDefaultAdmin: admin, userDoc: {}, permissions: {} } as Parameters<typeof canViewPersonSource>[0];
+      assert.equal(canViewPersonSource(actor, source), false);
+    }
+  }
+  const idempotency = sourceById('stock-return-idempotency-actors-gap')!;
+  assert.equal(idempotency.field, 'idempotencyUserId'); assert.equal(idempotency.role, 'actor');
+  assert.equal(idempotency.namespace, 'main.users'); assert.equal(idempotency.coverage, 'legacy_gap');
+});

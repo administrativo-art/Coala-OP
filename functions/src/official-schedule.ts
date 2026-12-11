@@ -11,10 +11,13 @@ function normalize(scheduleId: string, id: string, value: Record<string, unknown
   if (typeof value.userId !== "string" || typeof value.date !== "string" || typeof value.type !== "string") {
     throw new Error("Official shift identity invalid.");
   }
+  const normalized = { ...value };
   for (const field of ["unitId", "startTime", "endTime", "shiftDefinitionId"]) {
-    if (value[field] !== undefined && typeof value[field] !== "string") throw new Error("Official shift field invalid.");
+    // Published optional fields may be null; omit them only in the materialized copy.
+    if (normalized[field] === null) delete normalized[field];
+    else if (normalized[field] !== undefined && typeof normalized[field] !== "string") throw new Error("Official shift field invalid.");
   }
-  return { ...value, id, scheduleId } as OfficialShift;
+  return { ...normalized, id, scheduleId } as OfficialShift;
 }
 
 /** Function-native official reader. The schedule snapshot must belong to the supplied transaction when present. */

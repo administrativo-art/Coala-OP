@@ -1,5 +1,6 @@
 "use client";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useMemo, useState, useEffect, Fragment } from 'react';
 import { format, subDays, startOfMonth, endOfMonth, isWithinInterval, parseISO, subMonths, isSameDay, differenceInCalendarDays, startOfWeek } from 'date-fns';
 import { useSalesReports } from '@/contexts/sales-report-context';
@@ -68,9 +69,9 @@ export function SalesAnalysisDashboard() {
 }
 
 function SalesAnalysisDashboardInner() {
-  const { salesReports, loading: reportsLoading } = useSalesReports();
+  const { salesReports, loading: reportsLoading, error: reportsError } = useSalesReports();
   const { kiosks } = useKiosks();
-  const { user, users, firebaseUser, isDefaultAdmin } = useAuth();
+  const { user, users, firebaseUser, isDefaultAdmin } = useAuth({ directory: true });
   const { periods, employeeGoals, templates } = useGoals();
   const { simulations } = useProductSimulation();
   const { categories } = useProductSimulationCategories();
@@ -954,6 +955,8 @@ function SalesAnalysisDashboardInner() {
       return 'Período customizado';
     }
   }, [filterMode, activePreset, dateRange, compareMonths]);
+
+  if (reportsError) return <Alert variant="destructive"><AlertDescription>{reportsError}</AlertDescription></Alert>;
 
   if (loading) return <div className="space-y-4"><Skeleton className="h-10 w-full" /><Skeleton className="h-64 w-full" /></div>;
 

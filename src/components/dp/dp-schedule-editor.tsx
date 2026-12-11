@@ -223,7 +223,7 @@ interface ShiftDialogProps {
 function ShiftDialog({
   scheduleId, shift, defaultDate, defaultUnitId, units, relatedUnits, onEditJourney, shiftDefinitions, open, onOpenChange, siblingOccupied, siblingDraftIds, dayOffOccupied, vacations, onDelete,
 }: ShiftDialogProps) {
-  const { activeUsers, permissions, isDefaultAdmin } = useAuth();
+  const { activeUsers, permissions, isDefaultAdmin } = useAuth({ directory: true });
   const { kiosks } = useKiosks();
   const { addShift, updateShift } = useDPShifts(scheduleId, true);
   const api = useAuthenticatedApi();
@@ -1517,7 +1517,7 @@ interface DPScheduleEditorProps {
 }
 
 export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviousMonth, onNextMonth, canGoNextMonth = true }: DPScheduleEditorProps) {
-  const { activeUsers, permissions, updateUser, user, isDefaultAdmin, firebaseUser } = useAuth();
+  const { activeUsers, permissions, updateUser, user, isDefaultAdmin, firebaseUser } = useAuth({ directory: true });
   const { kiosks } = useKiosks();
   const {
     setSchedules,

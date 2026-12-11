@@ -23,9 +23,10 @@ import { setEmploymentCyclePatch } from './employment-cycle.js';
 import { reconcileOpenResponsibilityTasks } from './responsibility-coverage.js';
 import { occupancyMode } from './absence-occupancy-clock.js';
 import { readOfficialScheduleShifts } from './official-schedule.js';
+import { escalateOverdueChecklistTasks } from './checklist-escalation.js';
 
 // ─── Módulo RH (Coala RH v1.3) ───────────────────────────────────────────────
-export { syncRhAccessCache, syncFromBizneo, manualSyncFromBizneo } from './rh/sync.js';
+export { syncRhAccessCache, manualSyncFromBizneo } from './rh/sync.js';
 export { onFieldUpdate, reviewFieldChangeRequest } from './rh/field-update.js';
 export { scheduledDateAlerts, scheduledProfileCompletion } from './rh/automations.js';
 export { stonePortfolioDailySync } from './stone-portfolio-job.js';
@@ -67,13 +68,11 @@ const hrDb = getFirestore('coala-rh');
 const financialDb = getFirestore('coala-financeiro');
 const auth = getAuth();
 const STORAGE_BUCKET = process.env.FIREBASE_STORAGE_BUCKET ?? 'smart-converter-752gf.firebasestorage.app';
-const BIZNEO_BASE_URL = 'https://coala.bizneohr.com/api/v1';
 const DOCUMENT_UPLOAD_BATCHES = 'documentUploadBatches';
 const DOCUMENT_UPLOAD_ITEMS = 'documentUploadItems';
 const MAX_EXPIRED_DOCUMENT_BATCHES_PER_RUN = 50;
 
 const BRT = 'America/Sao_Paulo';
-const BIZNEO_COLLABORATOR_IMPORT_ENABLED = false;
 const DEV_DELETE_USER_UIDS = new Set(
   (process.env.DEV_DELETE_USER_UIDS ?? 'U0Q9YZIl7XhQU2B0tB5U6Zpt5Td2')
     .split(',')
@@ -149,22 +148,6 @@ function diffCalendarDays(left: string, right: string): number {
   return Math.round((leftDate.getTime() - rightDate.getTime()) / 86400000);
 }
 
-type BizneoUserPayload = {
-  id: number;
-  email: string;
-  first_name?: string;
-  last_name?: string;
-  avatar_url?: string | null;
-  birthday?: string | null;
-  work_contracts?: { start_at?: string | null; end_at?: string | null }[];
-};
-
-function parseBizneoTimestamp(value?: string | null): Timestamp | undefined {
-  if (!value) return undefined;
-  const date = new Date(`${value}T12:00:00`);
-  return Number.isNaN(date.getTime()) ? undefined : Timestamp.fromDate(date);
-}
-
 async function canManageUserAccess(token: Record<string, any>): Promise<boolean> {
   if (token.isDefaultAdmin) return true;
 
@@ -178,143 +161,6 @@ async function canManageUserAccess(token: Record<string, any>): Promise<boolean>
     perms?.settings?.manageUsers === true ||
     perms?.dp?.collaborators?.terminate === true
   );
-}
-
-function resolveBizneoAdmissionDate(user: BizneoUserPayload): string | null {
-  return user.work_contracts?.find((contract) => !contract.end_at && contract.start_at)?.start_at
-    ?? user.work_contracts?.find((contract) => contract.start_at)?.start_at
-    ?? null;
-}
-
-async function uploadBizneoAvatar(userId: string, avatarUrl?: string | null): Promise<string | undefined> {
-  if (!avatarUrl) return undefined;
-
-  const response = await fetch(avatarUrl);
-  if (!response.ok) {
-    console.warn(`[syncBizneoUsersMonthly] Falha ao baixar avatar de ${userId}: ${response.status}`);
-    return undefined;
-  }
-
-  const contentType = response.headers.get('content-type') ?? 'image/jpeg';
-  const buffer = Buffer.from(await response.arrayBuffer());
-  const token = randomUUID();
-  const objectPath = `avatars/${userId}/bizneo-profile`;
-  const file = getStorage().bucket(STORAGE_BUCKET).file(objectPath);
-
-  await file.save(buffer, {
-    resumable: false,
-    metadata: {
-      contentType,
-      metadata: {
-        firebaseStorageDownloadTokens: token,
-      },
-    },
-  });
-
-  return `https://firebasestorage.googleapis.com/v0/b/${STORAGE_BUCKET}/o/${encodeURIComponent(objectPath)}?alt=media&token=${token}`;
-}
-
-async function fetchBizneoUsersForSync(): Promise<BizneoUserPayload[]> {
-  const token = process.env.BIZNEO_TOKEN;
-  if (!token) throw new Error('BIZNEO_TOKEN não configurado.');
-
-  const all: BizneoUserPayload[] = [];
-  let page = 1;
-
-  while (true) {
-    const response = await fetch(`${BIZNEO_BASE_URL}/users?token=${encodeURIComponent(token)}&page_size=100&page=${page}`, {
-      headers: { Accept: 'application/json' },
-    });
-    if (!response.ok) throw new Error(`Bizneo users fetch falhou: ${response.status}`);
-
-    const data = await response.json();
-    const users = (data.users ?? data) as BizneoUserPayload[];
-    if (!Array.isArray(users) || users.length === 0) break;
-    all.push(...users);
-
-    const totalPages = data.pagination?.total_pages;
-    if (!totalPages || page >= totalPages) break;
-    page += 1;
-  }
-
-  const detailed: BizneoUserPayload[] = [];
-  for (const user of all) {
-    try {
-      const response = await fetch(`${BIZNEO_BASE_URL}/users/${user.id}?token=${encodeURIComponent(token)}`, {
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) {
-        detailed.push(user);
-        continue;
-      }
-      const data = await response.json();
-      detailed.push({ ...user, ...(data.user ?? data) });
-    } catch (error) {
-      console.warn(`[syncBizneoUsersMonthly] Falha ao detalhar usuário Bizneo ${user.id}:`, error);
-      detailed.push(user);
-    }
-  }
-
-  return detailed;
-}
-
-async function syncBizneoUsersIntoCoala(source: string) {
-  const [bizneoUsers, coalaUsersSnap] = await Promise.all([
-    fetchBizneoUsersForSync(),
-    db.collection('users').get(),
-  ]);
-
-  const bizneoByEmail = new Map(
-    bizneoUsers
-      .filter((user) => typeof user.email === 'string' && user.email.trim())
-      .map((user) => [user.email.toLowerCase(), user])
-  );
-
-  let matched = 0;
-  let avatarSynced = 0;
-  let unmatched = 0;
-
-  for (const userDoc of coalaUsersSnap.docs) {
-    const userData = userDoc.data();
-    const email = String(userData.email ?? '').toLowerCase();
-    const bizneoUser = bizneoByEmail.get(email);
-
-    if (!bizneoUser) {
-      if (userData.isActive !== false) unmatched += 1;
-      continue;
-    }
-
-    const admissionDate = parseBizneoTimestamp(resolveBizneoAdmissionDate(bizneoUser));
-    const birthDate = parseBizneoTimestamp(bizneoUser.birthday);
-    const avatarUrl = await uploadBizneoAvatar(userDoc.id, bizneoUser.avatar_url);
-    if (avatarUrl) avatarSynced += 1;
-
-    const patch = {
-      registrationIdBizneo: String(bizneoUser.id),
-      ...(avatarUrl ? { avatarUrl } : {}),
-      ...(admissionDate ? { admissionDate } : {}),
-      ...(birthDate ? { birthDate } : {}),
-      bizneoSyncedAt: new Date().toISOString(),
-      bizneoSyncSource: source,
-    };
-    await db.runTransaction(async (transaction) => {
-      const current = await transaction.get(userDoc.ref);
-      if (!current.exists) return;
-      const effectivePatch = { ...patch };
-      const admissionLocallyManaged = Array.isArray(current.get('contractualFieldOverrides'))
-        && current.get('contractualFieldOverrides').includes('admissionDate');
-      if (admissionLocallyManaged) delete effectivePatch.admissionDate;
-      const storedAdmission = current.get('admissionDate');
-      const admissionMillis = admissionLocallyManaged ? undefined : admissionDate?.toMillis();
-      const admissionChanged = admissionMillis !== undefined
-        && (typeof storedAdmission?.toMillis !== 'function'
-          || storedAdmission.toMillis() !== admissionMillis);
-      setEmploymentCyclePatch(transaction, userDoc.ref, current, effectivePatch, admissionChanged);
-    });
-    matched += 1;
-  }
-
-  return { matched, avatarSynced, unmatched, totalBizneoUsers: bizneoUsers.length };
 }
 
 function monthLastDay(date: string): number {
@@ -767,22 +613,6 @@ export const reconcileGeneratedDocumentRetention = onSchedule({
     updatedDocuments: updated,
     unresolved: unresolved.length,
   });
-});
-
-export const syncBizneoUsersMonthly = onSchedule({
-  schedule: '0 3 1 * *',
-  timeZone: BRT,
-  retryCount: 2,
-  memory: '512MiB',
-  secrets: ['BIZNEO_TOKEN'],
-}, async () => {
-  if (!BIZNEO_COLLABORATOR_IMPORT_ENABLED) {
-    console.log('[syncBizneoUsersMonthly] Importação de colaboradores do Bizneo desativada por política operacional.');
-    return;
-  }
-  console.log('[syncBizneoUsersMonthly] Iniciando sincronização mensal Bizneo.');
-  const result = await syncBizneoUsersIntoCoala('monthly-schedule');
-  console.log('[syncBizneoUsersMonthly] Concluído.', result);
 });
 
 // --- Rotina Diária de Sincronização (PDV Legal -> Coala) ---
@@ -1656,48 +1486,10 @@ export const checklistDailyGenerate = onSchedule(
 
 // --- Escalonamento automático de tarefas operacionais ---
 export const checklistEscalateTasks = onSchedule(
-  { schedule: '*/15 * * * *', timeZone: BRT, retryCount: 1, memory: '256MiB' },
+  { schedule: '*/15 * * * *', timeZone: BRT, retryCount: 1, memory: '256MiB', timeoutSeconds: 120, maxInstances: 1 },
   async () => {
-    const now = new Date();
-    const dueSnap = await checklistDb
-      .collection('operationalTasks')
-      .where('slaDeadlineAt', '<=', now)
-      .get();
-
-    const candidates = dueSnap.docs.filter((doc) => {
-      const status = doc.data()?.status;
-      return status === 'open' || status === 'in_progress';
-    });
-
-    if (candidates.length === 0) {
-      console.log('[checklistEscalateTasks] Nenhuma tarefa vencida.');
-      return;
-    }
-
-    for (let i = 0; i < candidates.length; i += 100) {
-      const chunk = candidates.slice(i, i + 100);
-      const nextRoleIds = await Promise.all(
-        chunk.map(async (doc) => {
-          const data = doc.data() ?? {};
-          return resolveEscalationRoleIds(
-            Array.isArray(data.assignedToRoleIds) ? data.assignedToRoleIds : []
-          );
-        })
-      );
-
-      const batch = checklistDb.batch();
-      chunk.forEach((doc, index) => {
-        batch.update(doc.ref, {
-          status: 'escalated',
-          assignedToRoleIds: nextRoleIds[index],
-          escalatedAt: now,
-          updatedAt: now,
-        });
-      });
-      await batch.commit();
-    }
-
-    console.log(`[checklistEscalateTasks] ${candidates.length} tarefa(s) escalada(s).`);
+    const result = await escalateOverdueChecklistTasks(checklistDb.collection('operationalTasks'), resolveEscalationRoleIds);
+    console.log('[checklistEscalateTasks] Escalonamento limitado concluído.', result);
   }
 );
 

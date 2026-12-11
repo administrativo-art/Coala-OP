@@ -92,6 +92,10 @@ const child = spawn(
     "auth,firestore",
     payrollPortalOnly
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-portal-ui.spec.ts tests/e2e/hr/dp-payroll-portal-journey.spec.ts'
+      : process.argv.includes('--data-demand-returns')
+      ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts --grep "avarias paginam"'
+      : process.argv.includes('--data-demand')
+      ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts'
       : process.argv.includes('--salary-history')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/function-salary-history.spec.ts'
       : process.argv.includes('--dp-payroll-http')

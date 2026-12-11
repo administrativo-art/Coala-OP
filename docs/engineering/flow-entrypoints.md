@@ -156,7 +156,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/page.tsx`](../../src/app/dashboard/collaborator/page.tsx).
 
-Arquivos locais percorridos: 62.
+Arquivos locais percorridos: 65.
 
 Chamadas candidatas encontradas:
 
@@ -214,6 +214,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `kiosks` — [`src/components/kiosks-provider.tsx`](../../src/components/kiosks-provider.tsx)
 - `lots` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 - `stockAuditSessions` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
@@ -707,7 +708,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/financial/expenses/new/page.tsx`](../../src/app/dashboard/financial/expenses/new/page.tsx), [`src/app/dashboard/financial/expenses/page.tsx`](../../src/app/dashboard/financial/expenses/page.tsx), [`src/app/dashboard/financial/reconciliation/bank-statements/page.tsx`](../../src/app/dashboard/financial/reconciliation/bank-statements/page.tsx).
 
-Arquivos locais percorridos: 121.
+Arquivos locais percorridos: 122.
 
 Chamadas candidatas encontradas:
 
@@ -883,7 +884,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/goals/analysis/page.tsx`](../../src/app/dashboard/goals/analysis/page.tsx), [`src/app/dashboard/goals/guide/page.tsx`](../../src/app/dashboard/goals/guide/page.tsx), [`src/app/dashboard/goals/registration/page.tsx`](../../src/app/dashboard/goals/registration/page.tsx), [`src/app/dashboard/goals/tracking/page.tsx`](../../src/app/dashboard/goals/tracking/page.tsx).
 
-Arquivos locais percorridos: 65.
+Arquivos locais percorridos: 66.
 
 Chamadas candidatas encontradas:
 
@@ -974,7 +975,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/inventory/page.tsx`](../../src/app/dashboard/inventory/page.tsx).
 
-Arquivos locais percorridos: 10.
+Arquivos locais percorridos: 11.
 
 Chamadas candidatas encontradas:
 
@@ -1012,7 +1013,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/operations/page.tsx`](../../src/app/dashboard/operations/page.tsx).
 
-Arquivos locais percorridos: 68.
+Arquivos locais percorridos: 71.
 
 Chamadas candidatas encontradas:
 
@@ -1048,6 +1049,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `products` — [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
 - `profiles` — [`src/components/profiles-provider.tsx`](../../src/components/profiles-provider.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 - `salesReports` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stockAuditSessions` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 
@@ -1057,6 +1059,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `reposition.prepareDispatch` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `reposition.receive` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `reposition.view` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
+- `stock.analysis.consumption` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stock.audit.view` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 - `stock.returns.updateStatus` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `stock.stockCount.approve` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
@@ -1405,7 +1408,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/page.tsx`](../../src/app/dashboard/page.tsx).
 
-Arquivos locais percorridos: 67.
+Arquivos locais percorridos: 70.
 
 Chamadas candidatas encontradas:
 
@@ -1448,6 +1451,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `lots` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `products` — [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 - `salesReports` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stockAuditSessions` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 
@@ -1460,6 +1464,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `reposition.prepareDispatch` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `reposition.receive` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `reposition.view` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
+- `stock.analysis.consumption` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stock.analysis.restock` — [`src/app/dashboard/page.tsx`](../../src/app/dashboard/page.tsx)
 - `stock.audit.view` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 - `stock.returns.updateStatus` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
@@ -1471,7 +1476,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/pricing/cost-analysis/page.tsx`](../../src/app/dashboard/pricing/cost-analysis/page.tsx), [`src/app/dashboard/pricing/price-comparison/page.tsx`](../../src/app/dashboard/pricing/price-comparison/page.tsx).
 
-Arquivos locais percorridos: 82.
+Arquivos locais percorridos: 83.
 
 Chamadas candidatas encontradas:
 
@@ -1510,7 +1515,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/purchasing/costs/page.tsx`](../../src/app/dashboard/purchasing/costs/page.tsx), [`src/app/dashboard/purchasing/orders/[orderId]/page.tsx`](../../src/app/dashboard/purchasing/orders/%5BorderId%5D/page.tsx), [`src/app/dashboard/purchasing/orders/[orderId]/receipt/page.tsx`](../../src/app/dashboard/purchasing/orders/%5BorderId%5D/receipt/page.tsx), [`src/app/dashboard/purchasing/orders/page.tsx`](../../src/app/dashboard/purchasing/orders/page.tsx), [`src/app/dashboard/purchasing/quotations/[quotationId]/confirm-purchase/page.tsx`](../../src/app/dashboard/purchasing/quotations/%5BquotationId%5D/confirm-purchase/page.tsx), [`src/app/dashboard/purchasing/quotations/[quotationId]/page.tsx`](../../src/app/dashboard/purchasing/quotations/%5BquotationId%5D/page.tsx), [`src/app/dashboard/purchasing/quotations/compare/page.tsx`](../../src/app/dashboard/purchasing/quotations/compare/page.tsx), [`src/app/dashboard/purchasing/quotations/page.tsx`](../../src/app/dashboard/purchasing/quotations/page.tsx), [`src/app/dashboard/purchasing/receipts/page.tsx`](../../src/app/dashboard/purchasing/receipts/page.tsx), [`src/app/dashboard/stock/purchasing/history/page.tsx`](../../src/app/dashboard/stock/purchasing/history/page.tsx), [`src/app/dashboard/stock/purchasing/sessions/[sessionId]/page.tsx`](../../src/app/dashboard/stock/purchasing/sessions/%5BsessionId%5D/page.tsx).
 
-Arquivos locais percorridos: 101.
+Arquivos locais percorridos: 102.
 
 Chamadas candidatas encontradas:
 
@@ -1624,7 +1629,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/registration/base-products/page.tsx`](../../src/app/dashboard/registration/base-products/page.tsx), [`src/app/dashboard/registration/entities/page.tsx`](../../src/app/dashboard/registration/entities/page.tsx), [`src/app/dashboard/registration/items/page.tsx`](../../src/app/dashboard/registration/items/page.tsx).
 
-Arquivos locais percorridos: 75.
+Arquivos locais percorridos: 76.
 
 Chamadas candidatas encontradas:
 
@@ -1706,7 +1711,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx), [`src/app/dashboard/settings/units/page.tsx`](../../src/app/dashboard/settings/units/page.tsx).
 
-Arquivos locais percorridos: 262.
+Arquivos locais percorridos: 263.
 
 Chamadas candidatas encontradas:
 
@@ -2097,7 +2102,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/stock/analysis/consumption/page.tsx`](../../src/app/dashboard/stock/analysis/consumption/page.tsx), [`src/app/dashboard/stock/analysis/movement-analysis/page.tsx`](../../src/app/dashboard/stock/analysis/movement-analysis/page.tsx), [`src/app/dashboard/stock/analysis/projection/page.tsx`](../../src/app/dashboard/stock/analysis/projection/page.tsx), [`src/app/dashboard/stock/analysis/restock/page.tsx`](../../src/app/dashboard/stock/analysis/restock/page.tsx), [`src/app/dashboard/stock/analysis/sales/page.tsx`](../../src/app/dashboard/stock/analysis/sales/page.tsx), [`src/app/dashboard/stock/analysis/valuation/page.tsx`](../../src/app/dashboard/stock/analysis/valuation/page.tsx).
 
-Arquivos locais percorridos: 88.
+Arquivos locais percorridos: 89.
 
 Chamadas candidatas encontradas:
 
@@ -2152,7 +2157,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/expiry/page.tsx`](../../src/app/dashboard/expiry/page.tsx), [`src/app/dashboard/inventory-control/page.tsx`](../../src/app/dashboard/inventory-control/page.tsx), [`src/app/dashboard/stock/inventory-control/page.tsx`](../../src/app/dashboard/stock/inventory-control/page.tsx), [`src/app/dashboard/stock/transfer/page.tsx`](../../src/app/dashboard/stock/transfer/page.tsx), [`src/app/dashboard/stock/write-down/page.tsx`](../../src/app/dashboard/stock/write-down/page.tsx).
 
-Arquivos locais percorridos: 60.
+Arquivos locais percorridos: 61.
 
 Chamadas candidatas encontradas:
 
@@ -2182,6 +2187,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
 - `settings.manageLabels` — [`src/app/dashboard/stock/inventory-control/page.tsx`](../../src/app/dashboard/stock/inventory-control/page.tsx)
+- `stock.analysis.consumption` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stock.inventoryControl` — [`src/components/stock/lot-detail-panel.tsx`](../../src/components/stock/lot-detail-panel.tsx)
 - `stock.inventoryControl.addLot` — [`src/components/expiry-control.tsx`](../../src/components/expiry-control.tsx)
 
@@ -2189,7 +2195,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/audit/page.tsx`](../../src/app/dashboard/audit/page.tsx), [`src/app/dashboard/stock/count/page.tsx`](../../src/app/dashboard/stock/count/page.tsx).
 
-Arquivos locais percorridos: 43.
+Arquivos locais percorridos: 44.
 
 Chamadas candidatas encontradas:
 
@@ -2223,7 +2229,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/stock/reposition/page.tsx`](../../src/app/dashboard/stock/reposition/page.tsx).
 
-Arquivos locais percorridos: 30.
+Arquivos locais percorridos: 31.
 
 Chamadas candidatas encontradas:
 
@@ -2267,7 +2273,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 
 Páginas: [`src/app/dashboard/stock/returns/page.tsx`](../../src/app/dashboard/stock/returns/page.tsx).
 
-Arquivos locais percorridos: 33.
+Arquivos locais percorridos: 36.
 
 Chamadas candidatas encontradas:
 
@@ -2281,6 +2287,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `lots` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `products` — [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
@@ -2343,7 +2350,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/tasks/page.tsx`](../../src/app/dashboard/tasks/page.tsx).
 
-Arquivos locais percorridos: 39.
+Arquivos locais percorridos: 42.
 
 Chamadas candidatas encontradas:
 
@@ -2372,6 +2379,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `lots` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `profiles` — [`src/components/profiles-provider.tsx`](../../src/components/profiles-provider.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 - `stockAuditSessions` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
@@ -2415,7 +2423,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/stock/uniforms/page.tsx`](../../src/app/dashboard/stock/uniforms/page.tsx).
 
-Arquivos locais percorridos: 35.
+Arquivos locais percorridos: 36.
 
 Chamadas candidatas encontradas:
 
