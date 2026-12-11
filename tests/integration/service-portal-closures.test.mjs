@@ -1,3 +1,4 @@
+import { FieldValue } from 'firebase-admin/firestore';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -50,7 +51,7 @@ test('liberação individual usa extrato real e invalida versão, movimento, ví
   main.set(dbAdmin.collection('dp_units').doc(employerUnitId), { name: 'Empresa teste', cnpj });
   main.set(dbAdmin.collection('providerMembers').doc(memberId), { id: memberId, workspaceId, officeId, active: true, status: 'active', accountType: 'service_provider', profile: 'accounting' });
   main.set(dbAdmin.collection('providerOffices').doc(officeId), { id: officeId, workspaceId, active: true });
-  main.set(grant, { id: grantId, workspaceId, officeId, memberId, employerUnitId, competence, revokedAt: null, expiresAt: '2026-04-01T12:00:00Z' });
+  main.set(grant, { id: grantId, workspaceId, officeId, memberId, employerUnitId, competence, revokedAt: null, createdAt: '2026-03-01T00:00:00Z', expiresAt: '2026-04-01T12:00:00Z' });
   main.set(dbAdmin.collection('dp_employmentReferenceHeads').doc(headId), { revision: 1, historyId });
   main.set(dbAdmin.collection('dp_employmentReferenceHistories').doc(historyId), {
     workspaceId, userId: uid, revision: 1, historyId, periods: [{
@@ -94,16 +95,27 @@ test('liberação individual usa extrato real e invalida versão, movimento, ví
   const releaseInput = { ...selection, requestId: randomUUID(), expectedSourceHash: preview.sourceHash, expectedEmploymentProofHash: preview.employmentProofHash };
   const [first, retry] = await Promise.all([releaseClosureToProvider(context, releaseInput, deps), releaseClosureToProvider(context, releaseInput, deps)]);
   assert.equal(first.releaseId, retry.releaseId);
-  const original = await readReleasedClosure(principal, grantId, first.releaseId, deps);
+  await assert.rejects(readReleasedClosure(principal, grantId, first.releaseId, deps), { code: 'PROVIDER_CLOSURE_UNAVAILABLE' });
+  await assert.rejects(readReleasedPayslip(principal, grantId, first.releaseId, deps), { code: 'PROVIDER_CLOSURE_UNAVAILABLE' });
+  const historical = hrDbAdmin.collection('providerClosureReleases').doc(first.releaseId);
+  await historical.update({ deliveryProtocol: FieldValue.delete() });
+  await assert.rejects(recordClosureAccess(principal, { grantId, releaseId: first.releaseId, action: 'open' }, deps),
+    { code: 'PROVIDER_CLOSURE_UNAVAILABLE' });
+  await dbAdmin.collection('providerPortalAudit').doc(randomUUID()).create({ workspaceId, officeId, memberId,
+    actorMemberId: memberId, actorUid: null, employerUnitId, employeeUid: uid, competence,
+    closureVersion: 1, releaseId: first.releaseId, event: 'closure_open', at: now().toISOString() });
+  const original = preview.content;
   assert.equal(original.documents.length, 1);
   assert.doesNotMatch(JSON.stringify(original), /Diagnóstico privado|Revisor privado|private-absence|12345678901/);
-  assert.equal((await listReleasedClosures(principal, grantId, deps))[0].status, 'available');
+  assert.equal((await listReleasedClosures(principal, grantId, deps))[0].status, 'awaiting_accountant_seal');
   const before = await dbAdmin.collection('providerPortalAudit').where('employeeUid', '==', uid).limit(100).get();
   await listReleasedClosures(principal, grantId, deps);
   assert.equal((await dbAdmin.collection('providerPortalAudit').where('employeeUid', '==', uid).limit(100).get()).size, before.size);
-  await recordClosureAccess(principal, { grantId, releaseId: first.releaseId, action: 'open' }, deps);
-  assert.ok((await dbAdmin.collection('providerPortalAudit').where('employeeUid', '==', uid).limit(100).get()).size > before.size);
-  assert.equal(hash((await readReleasedPayslip(principal, grantId, first.releaseId, deps)).bytes), pdfHash);
+  await assert.rejects(readReleasedClosure(principal, grantId, first.releaseId, deps), { code: 'PROVIDER_CLOSURE_UNAVAILABLE' });
+  await assert.rejects(recordClosureAccess(principal, { grantId, releaseId: first.releaseId, action: 'open' }, deps),
+    { code: 'PROVIDER_CLOSURE_UNAVAILABLE' });
+  await assert.rejects(readReleasedPayslip(principal, grantId, first.releaseId, deps), { code: 'PROVIDER_CLOSURE_UNAVAILABLE' });
+  assert.equal((await dbAdmin.collection('providerPortalAudit').where('employeeUid', '==', uid).limit(100).get()).size, before.size);
   await assert.rejects(readReleasedClosure({ ...principal, memberId: randomUUID() }, grantId, first.releaseId, deps));
   await assert.rejects(readReleasedPayslip(principal, grantId, first.releaseId, { ...deps, readStorage: async () => Buffer.from('%PDF-altered') }));
   const movement = closure.collection('timeBankMovements').doc(randomUUID());
@@ -148,7 +160,8 @@ test('entregas contábeis recusam acesso direto pelo cliente RH administrador', 
     });
     const client = env.authenticatedContext('rule-manager', { isDefaultAdmin: true, sessionVersion: 0 }).firestore();
     await assertSucceeds(getDoc(doc(client, 'employees/rule-employee')));
-    for (const collection of ['providerClosureReleases', 'providerClosureAccess']) {
+    for (const collection of ['providerClosureReleases', 'providerClosureAccess', 'dp_payrollPortalMessages',
+      'dp_payrollDeliveryGuards', 'dp_payrollPersonPreviewHeads']) {
       await assertFails(getDoc(doc(client, collection + '/private-test')));
       await assertFails(setDoc(doc(client, collection + '/private-test'), { employeeUid: 'private-test' }));
     }

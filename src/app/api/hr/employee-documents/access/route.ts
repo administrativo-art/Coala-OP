@@ -54,7 +54,7 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
     const accessSettings = await loadEmployeeDocumentAccessSettings(access);
     const subject = buildEmployeeDocumentAccessSubject(access, accessSettings, String(snap.get("employeeId") ?? ""));
     const { allowed, policy } = canAccessDocument(
-      { documentTypeCode: snap.get("documentTypeCode"), category: snap.get("category"), accessLevel: snap.get("accessLevel") },
+      { accessPolicyId: snap.get("accessPolicyId"), documentTypeCode: snap.get("documentTypeCode"), category: snap.get("category"), accessLevel: snap.get("accessLevel") },
       subject,
       accessSettings.visibilityConfig,
     );

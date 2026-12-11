@@ -30,6 +30,12 @@ test('seletor móvel volta ao resumo regional e mantém chaves reais de pessoas 
   peopleSelect.props.onChange({ target: { value: '' } });
   peopleSelect.props.onChange({ target: { value: 'uid-bia' } });
   assert.deepEqual(calls, ['overview', 'uid-bia']);
+  // No desktop não há o seletor: a volta à regional é um botão da lateral, só dentro do mês aberto na lista de pessoas.
+  const overviewButton = (tree) => elements(tree).find((element) => element.type === 'button'
+    && React.Children.toArray(element.props.children).includes('Visão da regional'));
+  overviewButton(people).props.onClick();
+  assert.deepEqual(calls.splice(2), ['overview']);
+  assert.equal(overviewButton(ClosureSidebar({ ...props, showBack: false, mode: 'people', groups: [] })), undefined);
 
   const regions = ClosureSidebar({ ...props, mode: 'organizations', groups: [{ organization: '',
     people: [person('org:norte', true), person('unit:sul')] }] });

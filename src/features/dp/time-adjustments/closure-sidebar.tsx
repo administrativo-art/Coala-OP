@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ClipboardCheck, Search } from "lucide-react";
+import { ChevronLeft, ClipboardCheck, Search, Users } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -10,9 +10,11 @@ export type ClosureSidebarPerson = { key: string; name: string; pending: number;
 export type ClosureSidebarGroup = { organization: string; people: ClosureSidebarPerson[] };
 
 /** Lista lateral do fechamento: pessoas por organização, no mesmo padrão da lateral das Escalas. */
-export function ClosureSidebar({ mode, title, subtitle, groups, query, onQueryChange, onBack, onRegionalOverview, showBack, compactMobile = false, doneCount, totalCount, doneLabel = "sem pendência", organizationSwitch }: {
+export function ClosureSidebar({ mode, title, subtitle, groups, query, onQueryChange, onBack, onRegionalOverview, regionalOverviewActive = false, showBack, compactMobile = false,doneCount, totalCount, doneLabel = "sem pendência", organizationSwitch }: {
   mode: "organizations" | "people"; title: string; subtitle: string; groups: ClosureSidebarGroup[]; query: string; onQueryChange: (value: string) => void; onBack: () => void; showBack: boolean;
   onRegionalOverview: () => void;
+  /** Nenhuma pessoa aberta. Não se deduz da lista, que a busca pode ter filtrado. */
+  regionalOverviewActive?: boolean;
   compactMobile?: boolean;
   doneCount: number; totalCount: number;
   doneLabel?: string;
@@ -55,6 +57,11 @@ export function ClosureSidebar({ mode, title, subtitle, groups, query, onQueryCh
       </label> : null}
       {showBack ? <button type="button" onClick={onBack} className={cn("mt-3 flex items-center gap-[7px] px-[5px] text-[11.5px] font-extrabold text-[#7f8ea6] transition-colors hover:text-slate-200", compactMobile && "hidden lg:flex")}>
         <ChevronLeft className="h-3 w-3" strokeWidth={2.8} />Todos os meses
+      </button> : null}
+      {mode === "people" && showBack ? <button type="button" onClick={onRegionalOverview} aria-pressed={regionalOverviewActive}
+        className={cn("mt-3 hidden h-8 shrink-0 items-center gap-[7px] rounded-[10px] px-[10px] text-left text-[11.5px] font-extrabold outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ds-accent-kicker lg:flex",
+          regionalOverviewActive ? "bg-slate-700 text-white" : "bg-slate-800 text-slate-200 hover:bg-slate-700")}>
+        <Users aria-hidden="true" className="h-[13px] w-[13px] shrink-0" strokeWidth={2.4} />Visão da regional
       </button> : null}
       {mode === "people" ? <p className="mt-2 hidden flex-wrap gap-x-2.5 px-[5px] text-[10px] font-bold text-slate-400 lg:flex">
         <span><strong className="text-slate-200">P</strong> pedidos</span><span><strong className="text-slate-200">A</strong> alertas</span><span><strong className="text-slate-200">F</strong> faltas</span>

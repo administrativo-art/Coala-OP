@@ -10,7 +10,17 @@ export const payrollCycleContextSchema = z.object({ competence, limit: z.coerce.
   cursor: z.string().min(1).max(1024).optional() }).strict();
 export const preparePayrollCycleSchema = z.object({ action: z.literal('prepare'), competence, organizationKey,
   closureVersion: z.number().int().positive(), operationId: z.string().uuid() }).strict();
-export const sendPayrollCycleSchema = z.object({ cycleId: z.string().regex(/^[a-f0-9]{64}$/),
+const deliveryHash = z.string().regex(/^[a-f0-9]{64}$/);
+export const deliveryConfirmationSchema = z.object({
+  uid: z.string().regex(/^[A-Za-z0-9_-]{1,180}$/),
+  antecedentHash: deliveryHash, launched: z.boolean(),
+  reference: z.string().trim().min(3).max(160), reason: z.string().trim().min(10).max(450),
+}).strict();
+export const deliveryConfirmationsSchema = z.array(deliveryConfirmationSchema).max(500)
+  .refine((items) => new Set(items.map((item) => item.uid)).size === items.length);
+export const sendPayrollPreviewSchema = z.object({ cycleId: deliveryHash }).strict();
+export const sendPayrollCycleSchema = z.object({ cycleId: deliveryHash,
+  previewHash: deliveryHash.optional(), confirmations: deliveryConfirmationsSchema.optional(),
   expectedRevision: z.number().int().positive(), operationId: z.string().uuid() }).strict();
 export const payrollContactQuerySchema = z.object({ organizationKey }).strict();
 export const payrollContactOptionsSchema = z.object({ organizationKey, limit: z.coerce.number().int().min(1).max(25).default(25),
@@ -24,6 +34,10 @@ export const statementPersonReviewSchema = z.object({ cycleId, version: z.number
   statementHash: z.string().regex(/^[a-f0-9]{64}$/), acknowledged: z.literal(true),
   explanation: z.string().trim().min(1).max(2000),
   expectedReviewVersion: z.number().int().min(0).default(0),
+  goalBonus: z.object({ referenceHash: z.string().regex(/^[a-f0-9]{64}$/),
+    lineIndices: z.array(z.number().int().min(0).max(99)).max(100)
+      .refine((indices) => new Set(indices).size === indices.length, 'Indique cada linha uma vez.'),
+    justification: z.string().trim().min(20).max(2000).optional() }).strict().optional(),
   manualEvidence: z.object({ findingIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(100),
     justification: z.string().trim().min(20).max(2000), accountantConfirmed: z.literal(true),
     channel: z.enum(['email', 'phone', 'meeting', 'other']), confirmedAt: z.string().datetime({ offset: true }),
@@ -71,6 +85,12 @@ export const sendStatementCorrectionsSchema = z.object({ cycleId, version: z.num
   statementHash: z.string().regex(/^[a-f0-9]{64}$/), expectedRevision: z.number().int().positive(),
   entryIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(20), message: z.string().trim().min(20).max(5000),
   operationId: z.string().uuid() }).strict();
+export const receiptRequestQuerySchema = z.object({ cycleId }).strict();
+/** The recipient is never part of the request: the server derives it from the registered regional contact. */
+export const sendReceiptRequestSchema = z.object({ cycleId, version: z.number().int().positive(),
+  statementHash: z.string().regex(/^[a-f0-9]{64}$/), approvalHash: z.string().regex(/^[a-f0-9]{64}$/),
+  expectedRevision: z.number().int().positive(), expectedContactVersion: z.number().int().positive(),
+  message: z.string().trim().min(20).max(5000), confirmed: z.literal(true), operationId: z.string().uuid() }).strict();
 export const receiptPageQuerySchema = z.object({ cycleId, version: z.coerce.number().int().positive(),
   page: z.coerce.number().int().min(1).max(1000) }).strict();
 export const receiptListSchema = z.object({ cycleId, view: z.enum(['people', 'pages', 'versions']),
@@ -99,19 +119,21 @@ export const releasePayrollPreviewSchema = z.object({ cycleId,
   uid: z.string().regex(/^[A-Za-z0-9_-]{1,180}$/), receiptVersionId: z.string().regex(/^[a-f0-9]{64}$/),
   receiptHash: z.string().regex(/^[a-f0-9]{64}$/), visualHash: z.string().regex(/^[a-f0-9]{64}$/),
   closureVersion: z.number().int().positive(), expectedCycleRevision: z.number().int().positive(),
+  expectedPreviewRevision: z.number().int().nonnegative().optional(),
   operationId: z.string().uuid() }).strict();
 export const releaseReadinessSchema = z.object({ cycleId,
   uid: z.string().regex(/^[A-Za-z0-9_-]{1,180}$/) }).strict();
-export const ownPayrollPreviewQuerySchema = z.object({ competence: competence.optional(), year: z.coerce.number().int().min(2000).max(2100).optional(),
+const previewId = z.string().regex(/^[a-f0-9]{64}$/);
+export const ownPayrollPreviewQuerySchema = z.object({ competence: competence.optional(), previewId: previewId.optional(), year: z.coerce.number().int().min(2000).max(2100).optional(),
   view: z.enum(['list', 'detail', 'notices']).default('detail'),
   limit: z.coerce.number().int().min(1).max(20).default(20),
   cursor: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict().superRefine((value, context) => {
     if (value.view === 'detail' && (!value.competence || value.year || value.cursor)
-      || value.view === 'list' && (!value.year || value.competence)
-      || value.view === 'notices' && (value.year || value.competence))
+      || value.view === 'list' && (!value.year || value.competence || value.previewId)
+      || value.view === 'notices' && (value.year || value.competence || value.previewId))
       context.addIssue({ code: 'custom', message: 'Escolha ano para lista, competência para detalhe ou avisos sem filtro.' });
   });
-export const payrollConversationReadSchema = z.object({ competence, conversationId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+export const payrollConversationReadSchema = z.object({ competence, previewId: previewId.optional(), conversationId: previewId.optional(),
   limit: z.coerce.number().int().min(1).max(30).default(30), cursor: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 export const payrollConversationActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('open'), competence, expectedPreviewHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -141,7 +163,7 @@ export const ownPayrollSignatureActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('refuse'), competence, expectedPreviewHash: z.string().regex(/^[a-f0-9]{64}$/),
     reason: z.string().trim().min(10).max(2000), operationId: z.string().uuid() }).strict(),
 ]);
-export const ownPayrollSignatureQuerySchema = z.object({ competence, view: z.enum(['status', 'link', 'signed']).default('status') }).strict();
+export const ownPayrollSignatureQuerySchema = z.object({ competence, previewId: previewId.optional(), view: z.enum(['status', 'link', 'signed']).default('status') }).strict();
 export const payrollFinanceHandoffSchema = z.object({ cycleId, uid: z.string().regex(/^[A-Za-z0-9_-]{1,180}$/),
   employeeId: z.string().regex(/^[A-Za-z0-9_-]{1,180}$/), receiptVersionId: z.string().regex(/^[a-f0-9]{64}$/),
   receiptHash: z.string().regex(/^[a-f0-9]{64}$/), approvedStatementHash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -166,4 +188,10 @@ export type RegionalPayrollCycle = {
   status: 'prepared' | 'preparing_send' | 'send_uncertain' | 'awaiting_statement' | 'statement_review' | 'preparing_correction' | 'correction_uncertain' | 'awaiting_receipts' | 'receipt_review' | 'financial_handoff' | 'documents_available';
   macro: 'payroll'; micro: 'ready_to_send' | 'awaiting_statement' | 'review_statement' | 'awaiting_receipts' | 'review_receipts' | 'handoff_finance' | 'complete';
   revision: number; preparedAt: string; preparedBy: string; actorKeys: string[]; operationId: string; operationHash: string;
+  latestStatementVersionId?: string;
+  /** Existing recipient explicitly enabled by RH; these references never grant portal access. */
+  portalMemberId?: string; portalOfficeId?: string; portalEnabledAt?: string; portalEnableId?: string;
+  /** Projection of the receipt request outbox for the approved version; absent means no request was recorded. */
+  receiptRequest?: { versionId: string; status: 'sending' | 'uncertain' | 'sent' | 'needs_reconciliation';
+    leaseUntil: string | null; sentAt: string | null };
 };

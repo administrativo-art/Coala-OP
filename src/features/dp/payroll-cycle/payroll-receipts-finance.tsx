@@ -7,11 +7,15 @@ import { LiftRow } from "@/components/patterns/lift-row";
 import { SidePanel } from "@/components/patterns/side-panel";
 import { errorMessageOf } from "@/components/patterns/panel-form";
 import { PayrollReleasePanel } from "./payroll-release-panel";
+import { StatusPill } from "@/components/ui/status-pill";
+import { PayrollAmount, PayrollCard, PayrollDisclosure, PayrollPersonRow } from "./payroll-cards";
+import { PayrollPrintedValues } from "./payroll-printed-values";
 import type { PermissionSet } from "@/types";
 
+import { PayrollPortalConversation } from "@/features/service-portal/payroll-portal-conversation";
+import type { RhPayrollRequest as Request } from "@/features/service-portal/payroll-portal-client";
 type Grants = NonNullable<PermissionSet["dp"]["payroll"]>;
-type Request = <T>(path: string, init: { method?: string; json?: unknown; fallbackError: string }) => Promise<T>;
-type ReceiptVersion = { versionId: string; version: number; current: boolean; status: string; pageCount: number | null; receiptHash: string | null; receivedAt: string | null };
+type ReceiptVersion = { channel?: "portal" | "email"; versionId: string; version: number; current: boolean; status: string; pageCount: number | null; receiptHash: string | null; receivedAt: string | null };
 type ReceiptPerson = { uid: string; employeeId: string; displayName: string; status: string; current: boolean; version: number; netCents: number | null; receiptHash: string; financialStatus: string | null; previousPaymentExists: boolean };
 type ReceiptPageItem = { pageId: string; page: number; version: number; current: boolean; receiptHash: string; pageTextHash: string; analysisHash: string | null;
   status: string; ownerStatus: string | null; displayName: string | null; uid: string | null; employeeId: string | null; differences: string[] };
@@ -56,8 +60,32 @@ const listUrl = (cycleId: string, view: "versions" | "people" | "pages", version
   return `/api/dp/payroll-cycles/receipts?${params}`;
 };
 
-export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, regionName, grants, request, getToken, view = "receipts" }: { cycleId: string; cycleRevision: number; competence: string; regionName: string; grants: Grants; request: Request; getToken: () => Promise<string | null>; view?: "receipts" | "payment" | "documents" }) {
+type View = "receipts" | "finance" | "payment" | "documents";
+const VIEW_COPY: Record<View, { region: string; heading: string; peopleTitle: string; description: string }> = {
+  receipts: { region: "Recibos da folha", heading: "Recibos", peopleTitle: "Pessoas", description: "Cada página é comparada ao extrato aprovado. Uma pessoa correta pode avançar enquanto outras aguardam ajuste." },
+  finance: { region: "Encaminhamento financeiro", heading: "Financeiro", peopleTitle: "Ordens para o Financeiro", description: "Encaminhe uma pessoa por vez, com recibo conferido. Esta tela não autoriza nem faz pagamento no banco." },
+  payment: { region: "Pagamento da folha", heading: "Pagamento", peopleTitle: "", description: "Consulte as ordens sob demanda. Esta tela não autoriza pagamento no banco." },
+  documents: { region: "Documentos e assinatura", heading: "Documentos e assinatura", peopleTitle: "Entrega e assinatura", description: "Disponibilize a prévia individual depois da conferência; assinatura e recusa são escolhas da pessoa." },
+};
+/** Marcos derivados apenas da situação devolvida, sem horários. */
+const MILESTONES: Array<{ label: string; reached: string[] }> = [
+  { label: "Ordem enviada", reached: ["awaiting_financial_authorization", "submitted", "authorized", "scheduled", "paid"] },
+  { label: "Agendado", reached: ["scheduled", "paid"] },
+  { label: "Pago", reached: ["paid"] },
+];
+
+export function PayrollPaymentMilestones({ status }: { status: string }) {
+  if (status === "source_inconsistent") return <p role="alert" className="rounded-ds-btn bg-ds-danger-bg px-3 py-2 text-ds-danger">A fonte da ordem está inconsistente. Peça a conferência do Financeiro antes de qualquer nova ação.</p>;
+  return <ol aria-label="Marcos do pagamento" className="grid grid-cols-3 gap-2">{MILESTONES.map((step) => { const done = step.reached.includes(status);
+    return <li key={step.label} className={`border-t-4 pt-1 text-xs font-bold ${done ? "border-ds-ok text-ds-ink" : "border-ds-border text-ds-ink-muted"}`}>
+      {step.label}<span className="block font-semibold">{done ? "Confirmado" : "Ainda não"}</span></li>; })}</ol>;
+}
+
+export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, regionName, grants, request, getToken, view = "receipts", portalMemberId, portalReadOnlyFallback }: { cycleId: string; cycleRevision: number; competence: string; regionName: string; grants: Grants; request: Request; getToken: () => Promise<string | null>; view?: View; portalMemberId?: string; portalReadOnlyFallback?: boolean }) {
   const [versions, setVersions] = useState<ReceiptVersion[]>([]);
+  const [peopleLoaded, setPeopleLoaded] = useState(false);
+  const [peopleDescending, setPeopleDescending] = useState(false);
+  const [releases, setReleases] = useState<Record<string, string>>({});
   const [people, setPeople] = useState<ReceiptPerson[]>([]);
   const [pages, setPages] = useState<ReceiptPageItem[]>([]);
   const [versionCursor, setVersionCursor] = useState<string | null>(null);
@@ -101,11 +129,11 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
     const result = await request<List<T>>(listUrl(cycleId, view, version, cursor), { fallbackError: "Não foi possível carregar os recibos." });
     if (view === "pages" && version !== selectedVersionRef.current) return result;
     if (view === "versions") { setVersions((old) => append ? [...old, ...result.items as ReceiptVersion[]] : result.items as ReceiptVersion[]); setVersionCursor(result.nextCursor); }
-    if (view === "people") { setPeople((old) => append ? [...old, ...result.items as ReceiptPerson[]] : result.items as ReceiptPerson[]); setPeopleCursor(result.nextCursor); }
+    if (view === "people") { setPeople((old) => append ? [...old, ...result.items as ReceiptPerson[]] : result.items as ReceiptPerson[]); setPeopleCursor(result.nextCursor); setPeopleLoaded(true); }
     if (view === "pages") { setPages((old) => append ? [...old, ...result.items as ReceiptPageItem[]] : result.items as ReceiptPageItem[]); setPageCursor(result.nextCursor); }
     return result;
   }, [cycleId, request]);
-  useEffect(() => { if (view === "payment") return; let active = true; selectedVersionRef.current = null; setSelectedVersion(null); setVersions([]); setPeople([]); setPages([]);
+  useEffect(() => { if (view === "payment") return; let active = true; selectedVersionRef.current = null; setSelectedVersion(null); setVersions([]); setPeople([]); setPages([]); setPeopleLoaded(false);
     Promise.all([...(view === "receipts" ? [loadList<ReceiptVersion>("versions")] : []), loadList<ReceiptPerson>("people")])
       .then(([result]) => { if (active && view === "receipts") { const next = (result.items as ReceiptVersion[]).find((item) => item.current)?.version ?? null; selectedVersionRef.current = next; setSelectedVersion(next); } })
       .catch((cause) => { if (active) setError(errorMessageOf(cause, "Não foi possível carregar os recibos.")); });
@@ -116,6 +144,8 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
     return () => { active = false; }; }, [selectedVersion, loadList, view]);
   const currentVersion = versions.find((item) => item.version === selectedVersion);
   const current = !!currentVersion?.current;
+  const canEmailCorrection = !!grants?.sendCorrections && current && currentVersion?.channel !== "portal";
+  const portalConversation = !!grants?.view && (currentVersion?.channel === "portal" || portalMemberId || portalReadOnlyFallback);
   const displayName = (uid: string | null) => uid ? people.find((person) => person.uid === uid)?.displayName ?? "Pessoa da equipe" : "Titular não identificado";
   const openPage = (item: ReceiptPageItem) => { const expectedPage = ++pageEpoch.current;
     setSelectedPage(item); setSourcePage(null); setAnalysis(null); clearVisual(); setAttested(false); setAttestedValues(false); setReviewConfirm(false); setReviewAttempt(null);
@@ -158,13 +188,13 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
     setReviewAttempt(null); setReviewConfirm(false); setNotice("Recibo individual conferido. Outros recibos seguem independentes.");
     await loadList<ReceiptPageItem>("pages", selectedPage.version); await loadList<ReceiptPerson>("people");
   }); };
-  const previewCorrection = () => { const hash = currentVersion?.receiptHash; if (!selectedVersion || !hash || !selectedCorrectionPages.length) return; const expectedPreview = ++previewEpoch.current; void run(async () => {
+  const previewCorrection = () => { if (!canEmailCorrection) return; const hash = currentVersion?.receiptHash; if (!selectedVersion || !hash || !selectedCorrectionPages.length) return; const expectedPreview = ++previewEpoch.current; void run(async () => {
     const params = new URLSearchParams({ cycleId, version: String(selectedVersion), receiptHash: hash,
       pageIds: selectedCorrectionPages.join(",") });
     const result = await request<CorrectionPreview>(`/api/dp/payroll-cycles/receipts/corrections?${params}`, { fallbackError: "Não foi possível preparar o pedido de correção." });
     if (expectedPreview === previewEpoch.current) setCorrectionPreview(result);
   }); };
-  const sendCorrection = () => { if (!correctionPreview) return; void run(async () => {
+  const sendCorrection = () => { if (!canEmailCorrection || !correctionPreview) return; void run(async () => {
     const frozen = correctionAttempt ?? { cycleId, version: correctionPreview.version, receiptHash: correctionPreview.receiptHash,
       pageIds: correctionPreview.items.map((item) => item.pageId), expectedRevision: correctionPreview.expectedRevision,
       message: correctionText.trim(), confirmed: true, operationId: crypto.randomUUID() };
@@ -203,42 +233,86 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
     && !!sourcePage && !!analysis?.uid && !!analysis?.employeeId && !!visual && visual.hash === analysis.visualHash
     && visual.sourceHash === analysis.receiptHash && analysis.suggestion.people.length === 1
     && analysis.suggestion.people[0]?.printedCompetence === competence && attested && attestedValues && !!grants?.reviewReceipts;
-  return <section aria-label={view === "payment" ? "Pagamento da folha" : view === "documents" ? "Documentos e assinatura" : "Recibos e encaminhamento financeiro"} className="rounded-ds-xl border border-ds-border bg-ds-surface p-4 space-y-5 sm:p-6">
-    <div><p className="text-xs font-semibold uppercase tracking-wide text-ds-ink-muted">{view === "payment" ? "Acompanhamento" : view === "documents" ? "Prévia pessoal" : "Recibos · conferência individual"}</p><h2 className="text-xl font-bold">{view === "payment" ? "Pagamento" : view === "documents" ? "Documentos e assinatura" : "Recibos e encaminhamento"}</h2>
-      <p className="text-sm text-ds-ink-muted">{view === "payment" ? "Consulte as ordens sob demanda. Esta tela não autoriza pagamento no banco." : view === "documents" ? "Disponibilize a prévia individual depois da conferência; assinatura e recusa são escolhas da pessoa." : "Cada página é comparada ao extrato aprovado. Uma pessoa correta pode avançar enquanto outras aguardam ajuste."}</p></div>
-    {busy ? <p role="status">Atualizando dados…</p> : null}{error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}{notice ? <p role="status" className="text-sm text-ds-ok">{notice}</p> : null}
-    {view !== "payment" ? <div className="grid gap-5 lg:grid-cols-[minmax(220px,300px)_minmax(0,1fr)]"><div className="space-y-3">{view === "receipts" ? <><div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Versões recebidas</h3><Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(async () => { const result = await loadList<ReceiptVersion>("versions"); await loadList<ReceiptPerson>("people"); setSelectedVersion(result.items.find((item) => item.current)?.version ?? null); })}>Atualizar</Button></div>
-      {!versions.length ? <p className="text-sm text-ds-ink-muted">Nenhum recibo recebido.</p> : null}
-      {versions.map((item) => <LiftRow key={item.versionId} selected={selectedVersion === item.version} onClick={() => { selectedVersionRef.current = item.version; pageEpoch.current += 1; previewEpoch.current += 1; setSelectedVersion(item.version); }}>
-        <strong className="text-sm">Versão {item.version} · {item.current ? "atual" : "histórica"}</strong><span className="block text-xs text-ds-ink-muted">{item.pageCount ?? "?"} página(s) · recebida em {dateBR(item.receivedAt)}</span></LiftRow>)}
-      {versionCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptVersion>("versions", undefined, versionCursor, true).then(() => undefined))}>Mais versões</Button> : null}</> : null}
-      <h3 className="pt-3 font-semibold">Pessoas</h3>{!people.length ? <p className="text-sm text-ds-ink-muted">Nenhum recibo vinculado.</p> : null}
-      {people.map((person) => <div key={person.uid} className="border-b border-ds-divider py-2 text-sm"><strong>{person.displayName}</strong><span className="block text-xs text-ds-ink-muted">{receiptStatus[person.status] ?? person.status} · {person.current ? "versão atual" : "histórico"}{person.netCents !== null ? ` · líquido ${moneyCents(person.netCents)}` : ""}</span>
-        {view === "documents" && grants?.releaseReceipts && person.current && person.status === "approved" ? <PayrollReleasePanel cycleId={cycleId} uid={person.uid} displayName={person.displayName}
-          competence={competence} regionName={regionName} request={request} onReleased={async () => { await loadList<ReceiptPerson>("people"); }} /> : null}
-        {view === "receipts" && grants?.handoffFinance && person.current && person.status === "approved" && !person.previousPaymentExists ? <Button type="button" variant="ds-secondary" size="sm" disabled={busy} onClick={() => openFinance(person.uid)}>Preparar encaminhamento</Button> : null}</div>)}
-      {peopleCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptPerson>("people", undefined, peopleCursor, true).then(() => undefined))}>Mais pessoas</Button> : null}</div>
-      {view === "receipts" ? <div className="space-y-4"><h3 className="font-semibold">Páginas da versão {selectedVersion ?? "—"}</h3>
-        {selectedVersion && !pages.length ? <p className="text-sm text-ds-ink-muted">Nenhuma página analisada. Abra uma página da versão para iniciar a conferência.</p> : null}
-        {pages.map((item) => <div key={item.pageId} className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-divider py-2 text-sm">
-          <label className="flex items-center gap-2">{grants?.sendCorrections && current && ["divergent", "unbound", "segregation_required"].includes(item.status) ? <input type="checkbox" checked={selectedCorrectionPages.includes(item.pageId)} onChange={(event) => {
+  const copy = VIEW_COPY[view];
+  const sortedPeople = [...people].sort((a, b) => (peopleDescending ? -1 : 1) * a.displayName.localeCompare(b.displayName, "pt-BR"));
+  const approvedLoaded = people.filter((person) => person.current && person.status === "approved").length;
+  const orderToggle = <Button type="button" variant="ds-secondary" size="sm" onClick={() => setPeopleDescending((value) => !value)}>Ordenar {peopleDescending ? "A–Z" : "Z–A"}</Button>;
+  const morePeople = peopleCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptPerson>("people", undefined, peopleCursor, true).then(() => undefined))}>Mais pessoas</Button> : null;
+  const personRows = sortedPeople.map((person) => {
+    const approved = person.current && person.status === "approved";
+    const canHandoff = view === "finance" && !!grants?.handoffFinance && approved && !person.previousPaymentExists;
+    const canRelease = view === "documents" && !!grants?.releaseReceipts && approved;
+    const releaseSource = JSON.stringify([cycleRevision, person.uid, person.version, person.receiptHash]);
+    return <PayrollPersonRow key={person.uid} name={person.displayName} subtitle={person.current ? "versão atual" : "histórico"} defaultOpen={canHandoff || canRelease}
+      chips={<><StatusPill variant={approved ? "ok" : person.status === "divergent" ? "danger" : "warn"}>{receiptStatus[person.status] ?? person.status}</StatusPill>
+        {view === "documents" && releases[releaseSource] === "available" ? <StatusPill variant="info">Disponibilizada</StatusPill> : null}</>}
+      summary={<PayrollAmount label="Líquido" value={person.netCents} emphasis />}>
+      {view === "finance" ? <>
+        <p>{person.previousPaymentExists ? "Já existe pagamento anterior para esta pessoa; não crie outra ordem por aqui."
+          : approved ? "Recibo conferido. A ordem criada ainda depende de autorização do Financeiro." : "O encaminhamento depende do recibo atual conferido."}</p>
+        {canHandoff ? <div className="flex justify-end"><Button type="button" variant="ds-secondary" size="sm" disabled={busy} onClick={() => openFinance(person.uid)}>Preparar encaminhamento</Button></div> : null}
+      </> : view === "documents" ? <>
+        <p>Contracheque e ponto aparecem na tela da própria pessoa. O PDF único é gerado quando ela toca em assinar.</p>
+        {canRelease ? <div className="flex justify-end"><PayrollReleasePanel key={releaseSource} cycleId={cycleId} uid={person.uid} displayName={person.displayName}
+          competence={competence} regionName={regionName} request={request} onStatus={(status) => setReleases((old) => ({ ...old, [releaseSource]: status }))}
+          onReleased={async () => { await loadList<ReceiptPerson>("people"); }} /></div>
+          : <p className="text-ds-ink-muted">{grants?.releaseReceipts ? "A disponibilização exige o recibo atual conferido." : "Seu perfil pode consultar os recibos. Disponibilizar a prévia exige permissão do RH."}</p>}
+      </> : <p>A conferência é feita pela página do recibo original, na lista de páginas acima.</p>}
+    </PayrollPersonRow>;
+  });
+  const peopleEmpty = !people.length ? <p role="status" className="text-sm text-ds-ink-muted">{peopleLoaded ? "Nenhum recibo vinculado." : error ? "Lista de pessoas não carregada." : "Carregando pessoas…"}</p> : null;
+  return <section aria-label={copy.region} className="space-y-3">
+    <h2 className="sr-only">{copy.heading}</h2>
+    <p className="text-sm text-ds-ink-muted">{copy.description}</p>
+    {busy ? <p role="status" className="text-sm">Atualizando dados…</p> : null}{error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}{notice ? <p role="status" className="text-sm text-ds-ok">{notice}</p> : null}
+    {view === "receipts" ? <>
+      <PayrollCard title="Versões recebidas" actions={<>
+        {versionCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptVersion>("versions", undefined, versionCursor, true).then(() => undefined))}>Mais versões</Button> : null}
+        <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(async () => { const result = await loadList<ReceiptVersion>("versions"); await loadList<ReceiptPerson>("people"); setSelectedVersion(result.items.find((item) => item.current)?.version ?? null); })}>Atualizar</Button></>}>
+        {!versions.length ? <p className="text-ds-ink-muted">Nenhum recibo recebido.</p> : <div>{versions.map((item) => <LiftRow key={item.versionId} selected={selectedVersion === item.version} onClick={() => { selectedVersionRef.current = item.version; pageEpoch.current += 1; previewEpoch.current += 1; setSelectedVersion(item.version); }}>
+          <strong className="text-sm">Versão {item.version} · {item.current ? "atual" : "histórica"}</strong><span className="block text-xs text-ds-ink-muted">{item.pageCount ?? "?"} página(s) · recebida em {dateBR(item.receivedAt)}</span></LiftRow>)}</div>}
+      </PayrollCard>
+      <PayrollCard title={`Páginas da versão ${selectedVersion ?? "—"}`} actions={canEmailCorrection && selectedCorrectionPages.length ? <Button type="button" disabled={busy || selectedCorrectionPages.length > 20 || correctionUncertain} onClick={previewCorrection}>Revisar pedido de correção</Button> : undefined}>
+        {selectedVersion && !pages.length ? <p className="text-ds-ink-muted">Nenhuma página analisada. Abra uma página da versão para iniciar a conferência.</p> : null}
+        {pages.map((item) => <div key={item.pageId} className="flex flex-wrap items-center justify-between gap-2 border-b border-ds-divider py-2">
+          <label className="flex min-w-0 items-center gap-2">{canEmailCorrection && ["divergent", "unbound", "segregation_required"].includes(item.status) ? <input type="checkbox" checked={selectedCorrectionPages.includes(item.pageId)} onChange={(event) => {
             previewEpoch.current += 1; setCorrectionPreview(null); setCorrectionAttempt(null); setSelectedCorrectionPages((old) => event.target.checked ? [...old, item.pageId] : old.filter((id) => id !== item.pageId)); }} /> : null}
             <span><strong>Página {item.page}</strong> · {item.displayName || displayName(item.uid)} · {receiptStatus[item.ownerStatus || item.status] ?? item.status}</span></label>
           <Button type="button" variant="ds-secondary" size="sm" disabled={busy} onClick={() => openPage(item)}>Abrir origem</Button></div>)}
         {pageCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptPageItem>("pages", selectedVersion!, pageCursor, true).then(() => undefined))}>Mais páginas</Button> : null}
-        {selectedVersion && current && currentVersion?.pageCount ? <div className="flex items-end gap-2"><label className="block text-sm">Página para conferir<input type="number" min="1" max={currentVersion.pageCount} className="mt-1 block w-24 rounded-ds-sm border border-ds-border p-2" value={pageToOpen} onChange={(event) => setPageToOpen(Number(event.target.value))} /></label>
+        {selectedVersion && current && currentVersion?.pageCount ? <div className="flex flex-wrap items-end gap-2"><label className="block">Página para conferir<input type="number" min="1" max={currentVersion.pageCount} className="mt-1 block h-10 w-24 rounded-ds-sm border border-ds-border-input bg-ds-surface px-2" value={pageToOpen} onChange={(event) => setPageToOpen(Number(event.target.value))} /></label>
           <Button type="button" variant="ds-secondary" disabled={busy || pageToOpen < 1 || pageToOpen > currentVersion.pageCount} onClick={() => openPage(pages.find((item) => item.page === pageToOpen) ?? { pageId: "", page: pageToOpen, version: selectedVersion,
             current: true, receiptHash: currentVersion.receiptHash!, pageTextHash: "", analysisHash: null, status: "not_analyzed", ownerStatus: null,
             displayName: null, uid: null, employeeId: null, differences: [] })}>Abrir página</Button></div> : null}
-        {grants?.sendCorrections && current && selectedCorrectionPages.length ? <Button type="button" disabled={busy || selectedCorrectionPages.length > 20 || correctionUncertain} onClick={previewCorrection}>Revisar pedido de correção</Button> : null}
-        {correctionUncertain ? <p role="alert" className="text-sm text-ds-danger">Envio sem confirmação. Solicite reconciliação antes de outra tentativa; a operação desta sessão foi preservada.</p> : null}
-      </div> : null}</div> : null}
-    {view === "payment" ? <div className="space-y-3 border-t border-ds-divider pt-4"><div className="flex flex-wrap items-center gap-2"><h3 className="mr-auto font-semibold">Situação das ordens</h3><Button type="button" variant="ds-secondary" disabled={busy} onClick={() => loadFinanceStatus()}>Consultar situação</Button></div>
-      {!financeStatuses.length ? <p className="text-sm text-ds-ink-muted">Consulte sob demanda para ver ordens da regional.</p> : null}
-      {financeStatuses.map((item, index) => <div key={`${item.uid}-${index}`} className="flex flex-wrap justify-between gap-2 border-b border-ds-divider py-2 text-sm"><span>{item.displayName || displayName(item.uid)} · {receiptStatus[item.receiptStatus] ?? item.receiptStatus}</span>
-        <span>{paymentStatus[item.paymentStatus] ?? item.paymentStatus}{item.amount !== undefined ? ` · ${moneyValue(item.amount)}` : ""}{item.scheduledFor ? ` · previsão ${dateBR(item.scheduledFor)}` : ""}</span></div>)}
+        {correctionUncertain ? <p role="alert" className="text-ds-danger">Envio sem confirmação. Solicite reconciliação antes de outra tentativa; a operação desta sessão foi preservada.</p> : null}
+      </PayrollCard>
+    </> : null}
+    {view !== "payment" ? <>
+      <PayrollCard title={copy.peopleTitle} status={view === "documents" && peopleLoaded ? { label: `${approvedLoaded} de ${people.length} com recibo conferido`, variant: "neutral" } : null} actions={morePeople ?? undefined}>
+        {view === "documents" ? <dl className="grid grid-cols-2 gap-2">
+          <div className="rounded-ds-btn border border-ds-border bg-ds-muted px-3 py-2"><dt className="text-[11px] font-semibold text-ds-ink-muted">Colaboradores carregados</dt><dd className="font-ds-mono text-2xl font-extrabold">{peopleLoaded ? people.length : "—"}</dd></div>
+          <div className="rounded-ds-btn border border-ds-border bg-ds-muted px-3 py-2"><dt className="text-[11px] font-semibold text-ds-ink-muted">Recibos conferidos nos carregados</dt><dd className="font-ds-mono text-2xl font-extrabold">{peopleLoaded ? approvedLoaded : "—"}</dd></div>
+        </dl> : null}
+        {people.length > 1 ? <div className="flex justify-end">{orderToggle}</div> : null}
+        {peopleEmpty}
+        <div className="space-y-2">{personRows}</div>
+      </PayrollCard>
+    </> : null}
+    {view === "payment" ? <PayrollCard title="Acompanhamento do pagamento" actions={<>
       {financeCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => loadFinanceStatus(financeCursor, true)}>Mais situações</Button> : null}
-      <p className="text-xs text-ds-ink-muted">A consulta é paginada: esta página não prova que todas as pessoas foram pagas. Uma data prevista não é agendamento bancário; somente situação “Agendado no banco” ou “Pago” confirma avanço posterior.</p></div> : null}
+      <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => loadFinanceStatus()}>Consultar situação</Button></>}>
+      {!financeStatuses.length ? <p className="text-ds-ink-muted">Consulte sob demanda para ver ordens da regional.</p> : null}
+      <div className="space-y-2">{financeStatuses.map((item, index) => <PayrollPersonRow key={`${item.uid}-${index}`} name={item.displayName || displayName(item.uid)}
+        subtitle={receiptStatus[item.receiptStatus] ?? item.receiptStatus}
+        chips={<StatusPill variant={item.paymentStatus === "paid" ? "ok" : item.paymentStatus === "source_inconsistent" ? "danger" : item.paymentStatus === "not_ordered" ? "neutral" : "info"}>{paymentStatus[item.paymentStatus] ?? item.paymentStatus}</StatusPill>}>
+        <dl className="grid grid-cols-2 gap-2">
+          <div><dt className="text-xs text-ds-ink-muted">Valor da ordem</dt><dd className="font-ds-mono font-bold">{item.amount !== undefined ? moneyValue(item.amount) : "—"}</dd></div>
+          <div><dt className="text-xs text-ds-ink-muted">Previsão</dt><dd className="font-ds-mono font-bold">{dateBR(item.scheduledFor)}</dd></div>
+        </dl>
+        <PayrollPaymentMilestones status={item.paymentStatus} />
+      </PayrollPersonRow>)}</div>
+      <p className="text-xs text-ds-ink-muted">A consulta é paginada: esta página não prova que todas as pessoas foram pagas. Uma data prevista não é agendamento bancário; somente situação “Agendado no banco” ou “Pago” confirma avanço posterior. A assinatura não interfere no pagamento.</p>
+    </PayrollCard> : null}
     <SidePanel open={!!selectedPage} onOpenChange={(open) => { if (!open) setSelectedPage(null); }} kicker="Recibo individual" title={selectedPage ? `Página ${selectedPage.page}` : "Página"} subtitle={current ? "Conferência da versão atual" : "Versão histórica somente leitura"}>
       {selectedPage ? <div className="space-y-3 text-sm"><p>{displayName(analysis?.uid ?? selectedPage.uid)} · {receiptStatus[analysis?.status ?? selectedPage.status] ?? analysis?.status ?? selectedPage.status}</p>
         {!visual ? <p role="status">Carregando imagem completa do recibo…</p> : <div className="space-y-2"><p>Imagem original · página {selectedPage.page} · versão {selectedPage.version} · competência {competence.slice(5, 7)}/{competence.slice(0, 4)}</p>
@@ -246,10 +320,8 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
           <div className="max-h-[65vh] overflow-auto rounded-ds-sm border border-ds-border bg-ds-surface"><img src={visual.url} alt={`Recibo original completo, página ${selectedPage.page} da versão ${selectedPage.version}`} className={zoom ? "max-w-none w-[160%] h-auto" : "block w-full h-auto"} /></div></div>}
         {!sourcePage ? <p role="status">Carregando texto original…</p> : <details><summary className="cursor-pointer font-semibold">Texto extraído da página</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-ds-sm bg-ds-surface p-3 text-xs">{sourcePage.page.text}</pre></details>}
         {analysis ? <><p>{analysis.suggestion.people.length} pessoa(s) transcrita(s) · {analysis.suggestion.warnings.length} alerta(s) da página</p>
-          {analysis.suggestion.people.map((printed, index) => <div key={index} className="space-y-2 rounded-ds-sm bg-ds-surface p-3"><strong>{printed.printedName || "Nome ilegível"} · matrícula {printed.registration || "ilegível"}</strong>
-            <p>Rubricas: {printed.lines.map((line) => `${line.code ?? "sem código"} ${line.description} ${moneyCents(line.amountCents)} (${line.reference ?? "sem referência"})`).join(" · ") || "ausentes"}</p>
-            <p>Totais: {printed.totals.map((item) => `${item.label} ${moneyCents(item.amountCents)}`).join(" · ") || "ausentes"}</p>
-            <p>Bases: {printed.bases.map((item) => `${item.label} ${moneyCents(item.amountCents)}`).join(" · ") || "ausentes"}</p></div>)}
+          {analysis.suggestion.people.map((printed, index) => <div key={index} className="space-y-2 rounded-ds-btn border border-ds-border bg-ds-surface p-3"><strong>{printed.printedName || "Nome ilegível"} · matrícula {printed.registration || "ilegível"}</strong>
+            <PayrollPrintedValues stacked lines={printed.lines} totals={printed.totals} bases={printed.bases} /></div>)}
           {chosenPage?.differences.length ? <p role="alert" className="text-ds-danger">Diferenças: {chosenPage.differences.map((item) => differences[item] ?? item).join(" · ")}</p> : null}</> : null}
         {!analysis && current && grants?.reviewReceipts && sourcePage ? <Button type="button" disabled={busy} onClick={analyze}>Analisar página</Button> : null}
         {analysis && current && grants?.reviewReceipts && chosenPage?.status === "matched" && chosenPage.ownerStatus === "matched" ? <>
@@ -258,8 +330,12 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
           {visual?.hash === analysis.visualHash ? <label className="flex items-start gap-2"><input type="checkbox" checked={attestedValues} onChange={(event) => setAttestedValues(event.target.checked)} /> Comparei na imagem cada lançamento, código, referência, valor, base e total com a transcrição exibida. Qualquer diferença exige correção antes da liberação.</label> : null}
           {reviewConfirm ? <InlineConfirm message="Isolar e conferir este recibo individual?" confirmLabel="Conferir recibo" loading={busy} onConfirm={review} onCancel={() => setReviewConfirm(false)} />
             : <Button type="button" disabled={busy || !canReview} onClick={() => setReviewConfirm(true)}>Revisar recibo</Button>}</> : null}
+        {portalConversation && analysis?.uid && analysis.employeeId ? <PayrollDisclosure title="Conversa no portal do contador">
+          <PayrollPortalConversation key={`${cycleId}/${analysis.uid}/${portalMemberId ?? ""}`} cycleId={cycleId} uid={analysis.uid}
+            name={displayName(analysis.uid)} mode={{ kind: "rh", request, memberId: grants?.sendCorrections ? portalMemberId : undefined }} />
+        </PayrollDisclosure> : null}
         {analysis && analysis.status !== "matched" ? <p role="alert" className="text-ds-danger">Esta página exige ajuste, vínculo ou segregação antes de liberar recibo.</p> : null}</div> : null}</SidePanel>
-    <SidePanel open={!!correctionPreview} onOpenChange={(open) => { if (!open) setCorrectionPreview(null); }} kicker="Correção de recibos" title="Revisar pedido ao contador" subtitle="Resposta humana na mesma conversa da regional.">
+    <SidePanel open={canEmailCorrection && !!correctionPreview} onOpenChange={(open) => { if (!open) setCorrectionPreview(null); }} kicker="Correção de recibos" title="Revisar pedido ao contador" subtitle="Resposta humana na mesma conversa da regional.">
       {correctionPreview ? <div className="space-y-3 text-sm"><p>Destinatário: {correctionPreview.accountant}</p>
         {correctionPreview.items.map((item) => <p key={item.pageId}>Página {item.page} · {receiptStatus[item.status] ?? item.status} · {item.differences.map((part) => differences[part] ?? part).join(", ")}</p>)}
         <label className="block">Mensagem<textarea className="mt-1 min-h-28 w-full rounded-ds-sm border border-ds-border p-2" value={correctionText} onChange={(event) => { setCorrectionText(event.target.value); setCorrectionAttempt(null); }} /></label>

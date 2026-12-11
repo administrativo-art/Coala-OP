@@ -5,7 +5,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 
 import { assertOrganizationAccess } from '@/features/dp/time-adjustments/organization-access.server';
 import type { ClosureOrganizationKey } from '@/features/dp/time-adjustments/closure-organization';
-import { competenceDocument } from '@/features/dp/time-adjustments/organization-closure.server';
+import { assertCurrentPayrollTeam } from './launch-team.server';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
@@ -39,16 +39,12 @@ async function context(actor: ServerUserContext, cycleId: string, deps: Dependen
     sendState?: { inboundRecipient?: string; recipientHash?: string } } | undefined;
   if (!cycle || cycle.workspaceId !== actor.workspace_id) throw fail('DP_PAYROLL_CYCLE_MISSING', 'Ciclo não encontrado.');
   await assertOrganizationAccess(actor, deps.mainDb, cycle.organizationKey as ClosureOrganizationKey, cycle.unitIds);
-  const closureRef = competenceDocument(deps.hrDb, cycle.workspaceId, cycle.competence);
-  const closure = await closureRef.get();
-  const entry = (closure.get('organizations') as Record<string, { status: string; version: number; manifestHash: string }> | undefined)?.[cycle.organizationKey];
-  if (entry?.status !== 'closed' || entry.version !== cycle.closureVersion
-    || entry.manifestHash !== cycle.closureManifestHash) throw fail('DP_PAYROLL_CLOSURE_STALE', 'Fechamento da regional mudou.');
-  return { cycle, ref, closureRef };
+  await assertCurrentPayrollTeam(deps.hrDb, cycle);
+  return { cycle, ref };
 }
 
 async function selectedPages(actor: ServerUserContext, input: ReturnType<typeof receiptCorrectionPreviewSchema.parse>, deps: Dependencies) {
-  const { cycle, ref, closureRef } = await context(actor, input.cycleId, deps);
+  const { cycle, ref } = await context(actor, input.cycleId, deps);
   if (cycle.status !== 'receipt_review' || !cycle.latestReceiptVersionId)
     throw fail('DP_PAYROLL_RECEIPT_CORRECTION_STATE', 'Recibos não estão em revisão.');
   const versionRef = deps.hrDb.collection('dp_payrollReceiptVersions').doc(cycle.latestReceiptVersionId);
@@ -78,7 +74,7 @@ async function selectedPages(actor: ServerUserContext, input: ReturnType<typeof 
     status: String(page.get('status')), uid: page.get('uid') ?? null, employeeId: page.get('employeeId') ?? null,
     pageTextHash: page.get('pageTextHash'), analysisHash: page.get('analysisHash'),
     differences: page.get('status') === 'divergent' ? (page.get('comparison.differences') ?? []) : [] }));
-  return { cycle, ref, closureRef, versionRef, version, contactRef, contact, resolved, items };
+  return { cycle, ref, versionRef, version, contactRef, contact, resolved, items };
 }
 
 export async function previewReceiptCorrections(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
@@ -108,6 +104,7 @@ export async function sendReceiptCorrections(actor: ServerUserContext, raw: unkn
     const [freshCycle, freshVersion, freshContact, existing, ...freshPages] = await Promise.all([
       tx.get(ref), tx.get(source.versionRef), tx.get(source.contactRef), tx.get(outboxRef),
       ...input.pageIds.map((id) => tx.get(deps.hrDb.collection('dp_payrollReceiptPages').doc(id)))]);
+    await assertCurrentPayrollTeam(deps.hrDb, freshCycle.data() as RegionalPayrollCycle, tx);
     if (freshCycle.get('latestReceiptVersionId') !== source.version.id || freshCycle.get('status') !== 'receipt_review'
       || freshVersion.get('receiptHash') !== input.receiptHash || freshVersion.get('status') !== 'awaiting_review'
       || freshContact.get('version') !== source.contact.get('version')
@@ -138,6 +135,7 @@ export async function sendReceiptCorrections(actor: ServerUserContext, raw: unkn
   if (outbox.providerId) return { status: 'sent' as const, providerId: outbox.providerId, replayed: true };
   if (deps.now().getTime() - Date.parse(outbox.startedAt) > MAX_RETRY_MS)
     throw fail('DP_PAYROLL_RECEIPT_CORRECTION_EXPIRED', 'Envio incerto excedeu 23 horas; reconcilie no provedor.');
+  await assertCurrentPayrollTeam(deps.hrDb, cycle);
   try {
     const sent = await deps.send({ to: source.resolved.email,
       subject: `Re: Recibos da folha regional ${cycle.competence}`,

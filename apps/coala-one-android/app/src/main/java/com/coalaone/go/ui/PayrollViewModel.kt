@@ -76,7 +76,9 @@ data class PayrollState(val owner: String? = null, val year: Int = YearMonth.now
     val conversation: PayrollConversationDetail? = null, val nextMessageCursor: String? = null,
     val payments: List<PayrollPaymentItem> = emptyList(), val nextPaymentCursor: String? = null,
     val paymentStates: Map<String, PayrollPaymentStatus> = emptyMap(),
-    val busy: Boolean = false, val error: String? = null, val notice: String? = null)
+    val busy: Boolean = false, val error: String? = null, val notice: String? = null,
+    /** Um aviso de resposta do RH pede a conversa já aberta; a tela consome o pedido uma vez. */
+    val chatRequested: Boolean = false)
 fun PayrollState.visibleFor(owner: String, viewingAs: Boolean): PayrollState =
     takeIf { !viewingAs && it.owner == owner } ?: PayrollState(owner = owner)
 data class PayrollHomeNotices(val owner: String? = null, val items: List<PayrollNotice> = emptyList(),
@@ -164,7 +166,7 @@ fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHom
         if (viewingAs) return
         if (!more) { epoch++; mutable.value = mutable.value.copy(year = year, months = emptyList(), nextMonthCursor = null,
             competence = null, detail = null, signature = null, conversations = null, conversation = null,
-            payments = emptyList(), paymentStates = emptyMap(), notice = null) }
+            payments = emptyList(), paymentStates = emptyMap(), notice = null, chatRequested = false) }
         val cursor = if (more) mutable.value.nextMonthCursor else null
         launch(owner) { version ->
             val result = api().payrollMonths(year = year, cursor = cursor, expectedOwner = owner)
@@ -173,14 +175,16 @@ fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHom
                 nextMonthCursor = result.nextCursor)
         }
     }
-    fun openMonth(competence: String) {
+    fun chatShown() { mutable.value = mutable.value.copy(chatRequested = false) }
+    fun finishingConversation() { mutable.value = mutable.value.copy(notice = payrollNoticeOnFinishing(mutable.value.notice)) }
+    fun openMonth(competence: String, chat: Boolean = false) {
         val owner = mutable.value.owner ?: return
         if (viewingAs || !Regex("^20\\d{2}-(0[1-9]|1[0-2])$").matches(competence)) return
         epoch++
         attempts.clear()
         mutable.value = mutable.value.copy(competence = competence, detail = null, signature = null, signatureLink = null,
             conversations = null, conversation = null, payments = emptyList(), nextPaymentCursor = null,
-            paymentStates = emptyMap(), error = null, notice = null)
+            paymentStates = emptyMap(), error = null, notice = null, chatRequested = chat)
         refreshMonth()
     }
     fun refreshMonth() {
@@ -192,14 +196,17 @@ fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHom
             if (detail.status == "not_available") {
                 val payments = api().payrollPayments(competence, expectedOwner = owner)
                 if (active(owner, version, competence)) mutable.value = mutable.value.copy(detail = detail,
-                    payments = payments.items, nextPaymentCursor = payments.nextCursor)
+                    payments = payments.items, nextPaymentCursor = payments.nextCursor,
+                    paymentStates = mutable.value.paymentStates.filterKeys { !it.endsWith(":current") })
                 return@launch
             }
             val signature = api().payrollSignature(competence, expectedOwner = owner)
             val conversations = api().payrollConversations(competence, expectedOwner = owner)
             val payments = api().payrollPayments(competence, expectedOwner = owner)
             if (active(owner, version, competence)) mutable.value = mutable.value.copy(detail = detail, signature = signature,
-                conversations = conversations, payments = payments.items, nextPaymentCursor = payments.nextCursor)
+                conversations = conversations, payments = payments.items, nextPaymentCursor = payments.nextCursor,
+                // A situação da ordem atual é relida depois de cada atualização; a anterior não muda.
+                paymentStates = mutable.value.paymentStates.filterKeys { !it.endsWith(":current") })
         }
     }
     fun loadMorePayments() {
@@ -220,12 +227,17 @@ fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHom
             if (active(owner, version, competence)) mutable.value = mutable.value.copy(paymentStates = mutable.value.paymentStates + ("$cycleId:$source" to result))
         }
     }
-    fun requestLink() {
+    /** Pede o link pessoal e entrega ao navegador somente se for permitido e a tela ainda for da mesma pessoa e mês. */
+    fun requestLink(onReady: (String) -> Unit) {
         val owner = mutable.value.owner ?: return
         val competence = mutable.value.competence ?: return
         launch(owner, competence) { version ->
             val result = api().payrollSignature(competence, "link", owner)
-            if (active(owner, version, competence)) mutable.value = mutable.value.copy(signatureLink = result.link)
+            if (!active(owner, version, competence)) return@launch
+            val link = result.link?.takeIf(::payrollAllowedLink)
+            mutable.value = mutable.value.copy(signatureLink = link,
+                notice = if (link == null) "O link pessoal ainda não está disponível. Atualize e tente de novo." else null)
+            if (link != null) payrollDeliverIfActive({ active(owner, version, competence) }, link, onReady)
         }
     }
     fun loadMoreConversations() {
@@ -274,12 +286,13 @@ fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHom
                     "sign" -> "Link pessoal solicitado. Assine no provedor para concluir."
                     "refuse" -> "Recusa definitiva registrada."
                     "close" -> "Conversa encerrada com seu resultado."
-                    else -> "Mensagem registrada na conversa."
+                    else -> PAYROLL_MESSAGE_NOTICE
                 })
                 // A fresh read verifies the server result; the stable attempt remains for a retry after an uncertain response.
                 refreshMonth()
                 refreshHomeNotices()
-                convo?.id?.let { conversation(it) }
+                // Ao abrir uma conversa nova a tela carrega a ativa; reler a anterior traria o histórico errado.
+                convo?.id?.takeIf { kind != "open" }?.let { conversation(it) }
             }
         }
     }

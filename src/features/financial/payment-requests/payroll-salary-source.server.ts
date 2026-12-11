@@ -2,46 +2,21 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
+import { AppError } from '@/lib/observability/app-error';
 import { WORKSPACE_ID } from '@/lib/workspace';
-import { competenceDocument } from '@/features/dp/time-adjustments/organization-closure.server';
+import { assertCurrentPayrollTeam } from '@/features/dp/payroll-cycle/launch-team.server';
+import type { RegionalPayrollCycle } from '@/features/dp/payroll-cycle/model';
+import { matchesPayrollOperation, type PayrollFinanceOperation } from '@/features/dp/payroll-cycle/finance-operation';
 import { payrollSemanticHash } from '@/features/dp/payroll-cycle/semantic-hash';
 
 import { PaymentRequestRuleError, paymentRequestError } from './business-error';
 import { assertSalaryPaymentTarget, type SalaryPaymentInput } from './salary-payment';
 
 type PayrollExpense = Record<string, unknown>;
-type PayrollRequest = SalaryPaymentInput & { id?: string; sourceType?: string; workspaceId?: string };
+type PayrollRequest = SalaryPaymentInput & { id?: string; sourceType?: string; workspaceId?: string; payrollFinanceOperation?: PayrollFinanceOperation };
 const validHash = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export class PayrollSalarySourceStaleError extends PaymentRequestRuleError {}
 const stale = (message: string) => new PayrollSalarySourceStaleError(message);
-export type PayrollClosurePart = { key: string; version: number; manifestHash: string };
-
-/** Exact frozen participation, without a Ponto grant on the financial operator. */
-export function verifiedPayrollClosureParts(raw: Record<string, unknown> | undefined, organizationKey: string,
-  uid: string, cycleVersion: number, cycleManifestHash: string): PayrollClosurePart[] | null {
-  const organizations = raw?.organizations as Record<string, { status?: unknown; version?: unknown;
-    manifestHash?: unknown; frozenDays?: Record<string, unknown> }> | undefined;
-  const regional = organizations?.[organizationKey];
-  if (!regional || regional.status !== 'closed' || regional.version !== cycleVersion
-    || regional.manifestHash !== cycleManifestHash || !regional.frozenDays?.[uid]) return null;
-  const completion = (raw?.completions as Record<string, { parts?: Record<string, unknown> } | null> | undefined)?.[uid];
-  const participating = Object.entries(organizations ?? {}).filter(([, entry]) => Boolean(entry?.frozenDays?.[uid]))
-    .map(([key]) => key).sort();
-  if (!completion || !participating.length) return null;
-  const parts = completion.parts ?? {};
-  const keys = Object.keys(parts).sort();
-  if (!keys.length || !keys.includes(organizationKey) || keys.length !== participating.length
-    || keys.some((key, index) => key !== participating[index])) return null;
-  const result: PayrollClosurePart[] = [];
-  for (const key of keys) {
-    const entry = organizations?.[key], version = parts[key];
-    if (!entry || entry.status !== 'closed' || !Number.isSafeInteger(version) || version !== entry.version
-      || typeof entry.manifestHash !== 'string' || !entry.manifestHash || !entry.frozenDays?.[uid]) return null;
-    result.push({ key, version: version as number, manifestHash: entry.manifestHash });
-  }
-  return result;
-}
-
 /** HR proof is read by exact ID before each financial transition; the financial expense is reread in its own transaction. */
 export async function assertPayrollSalarySourceCurrent(request: PayrollRequest, expense: PayrollExpense | null,
   options: { requireOrderLink: boolean } = { requireOrderLink: true }) {
@@ -70,19 +45,32 @@ export async function assertPayrollSalarySourceCurrent(request: PayrollRequest, 
     || !validHash(expense.payrollStatementHash) || !validHash(expense.payrollDerivedHash)
     || !artifactId.startsWith('payroll-receipt-'))
     throw stale('A origem da folha não tem IDs e hashes íntegros.');
-  const [cycle, receipt, statement, artifact] = await Promise.all([
-    hrDbAdmin.collection('dp_payrollCycles').doc(cycleId).get(),
-    hrDbAdmin.collection('dp_payrollReceipts').doc(receiptId).get(),
-    hrDbAdmin.collection('dp_payrollStatementVersions').doc(statementId).get(),
-    hrDbAdmin.collection('employeeDocuments').doc(artifactId).get(),
-  ]);
   const workspaceId = String(expense.workspaceId ?? '');
   const uid = String(expense.employeeUserId ?? '');
-  const closure = cycle.exists && typeof cycle.get('competence') === 'string'
-    ? await competenceDocument(hrDbAdmin, workspaceId, String(cycle.get('competence'))).get() : null;
-  const closureParts = closure?.exists && closure.get('workspaceId') === workspaceId
-    ? verifiedPayrollClosureParts(closure.data(), String(cycle.get('organizationKey') ?? ''), uid,
-      Number(cycle.get('closureVersion')), String(cycle.get('closureManifestHash') ?? '')) : null;
+  const operation = expense.payrollFinanceOperation as PayrollFinanceOperation | null | undefined;
+  const handoffId = payrollSemanticHash([cycleId, uid, expense.payrollReceiptVersionId]);
+  if (operation != null && (operation.handoffId !== handoffId || !validHash(operation.operationHash)
+    || typeof operation.operationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(operation.operationId)))
+    throw stale('A fonte aprovada da folha mudou; a operação de encaminhamento diverge.');
+  const { cycle, receipt, statement, artifact, closureParts, handoff, preparation } = await hrDbAdmin.runTransaction(async (tx) => {
+    const [cycle, receipt, statement, artifact, handoff, preparation] = await Promise.all([
+      tx.get(hrDbAdmin.collection('dp_payrollCycles').doc(cycleId)),
+      tx.get(hrDbAdmin.collection('dp_payrollReceipts').doc(receiptId)),
+      tx.get(hrDbAdmin.collection('dp_payrollStatementVersions').doc(statementId)),
+      tx.get(hrDbAdmin.collection('employeeDocuments').doc(artifactId)),
+      operation ? tx.get(hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId)) : null,
+      operation ? tx.get(hrDbAdmin.collection('dp_payrollFinanceHandoffEvents').doc(`${handoffId}_prepared`)) : null,
+    ]);
+    const payrollCycle = cycle.data() as RegionalPayrollCycle | undefined;
+    let closureParts;
+    if (payrollCycle?.workspaceId === workspaceId && payrollCycle.id === cycleId) {
+      try { closureParts = (await assertCurrentPayrollTeam(hrDbAdmin, payrollCycle, tx)).partsByUid.get(uid); }
+      catch (cause) {
+        if (!(cause instanceof AppError) || cause.code !== 'DP_PAYROLL_CLOSURE_STALE') throw cause;
+      }
+    }
+    return { cycle, receipt, statement, artifact, closureParts, handoff, preparation };
+  }, { readOnly: true });
   const frozenParts = expense.payrollClosureParts;
   if (!cycle.exists || cycle.get('workspaceId') !== workspaceId || !uid
     || !Array.isArray(frozenParts) || !closureParts
@@ -102,6 +90,21 @@ export async function assertPayrollSalarySourceCurrent(request: PayrollRequest, 
     || artifact.get('payrollReceiptVersionId') !== expense.payrollReceiptVersionId
     || artifact.get('accessPolicyId') !== 'ADMIN_ONLY' || artifact.get('status') !== 'stored'
     || artifact.get('contentHash') !== expense.payrollDerivedHash
+    || operation && (receipt.get('financialIntentId') !== handoffId || handoff?.get('id') !== handoffId
+      || handoff.get('workspaceId') !== workspaceId || handoff.get('cycleId') !== cycleId || handoff.get('uid') !== uid
+      || handoff.get('competence') !== cycle.get('competence') || handoff.get('employeeId') !== expense.employeeId
+      || handoff.get('receiptId') !== receiptId || handoff.get('receiptVersionId') !== expense.payrollReceiptVersionId
+      || handoff.get('receiptHash') !== expense.payrollReceiptHash || handoff.get('derivedHash') !== expense.payrollDerivedHash
+      || handoff.get('statementHash') !== expense.payrollStatementHash || handoff.get('expenseId') !== request.expenseId
+      || handoff.get('provisionId') !== expense.sourceProvisionId || expense.sourceProvisionId !== expense.reconciledProvisionId
+      || handoff.get('operationId') !== operation.operationId || handoff.get('operationHash') !== operation.operationHash
+      || handoff.get('scheduledFor') !== request.scheduledFor || handoff.get('scheduledForConfirmed') !== true
+      || !['expense_ready', 'order_created'].includes(handoff.get('status'))
+      || preparation?.get('handoffId') !== handoffId || preparation.get('workspaceId') !== workspaceId
+      || preparation.get('action') !== 'prepared'
+      || options.requireOrderLink && (handoff.get('status') !== 'order_created' || handoff.get('paymentRequestId') !== request.id))
+    || options.requireOrderLink && expense.payrollFinanceOperation != null
+      && !matchesPayrollOperation(expense.payrollFinanceOperation, request.payrollFinanceOperation)
     || options.requireOrderLink && (receipt.get('paymentRequestId') !== request.id
       || expense.paymentRequestId !== request.id))
     throw stale('A fonte aprovada da folha mudou; tratamento financeiro necessário antes de autorizar ou enviar.');

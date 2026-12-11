@@ -16,6 +16,7 @@ import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 import type { BankLineReason, BankStatement } from "./core";
 import { RESIDUAL_LABELS } from "./cycle";
 import { restReviewText } from "./rest";
+import { readTimeBankStatement } from "./time-bank-load";
 
 export type TimeBankStatementResponse = StatementResponse;
 type StatementResponse = { closedIntervals?: Record<string, number | null>; closedReview?: import('./overtime-decision').MonthReview; policy: { name: string; enabled: boolean } | null; statement: BankStatement | null;
@@ -95,16 +96,7 @@ export function TimeBankCard({ firebaseUser, employeeUid, date, canManage = fals
   const load = useCallback(async () => {
     setError(null);
     try {
-      const url = `/api/dp/time-recording/time-bank${query ? `?${query}` : ""}`;
-      let response = await request<StatementResponse>(url, { fallbackError: "Não foi possível ler o banco de horas." });
-      const pending = (response.statement?.missing ?? []).filter((competence) => response.closures[competence]);
-      if (autoGenerate && pending.length && (!employeeUid || canManage)) {
-        for (const competence of pending) {
-          await request("/api/dp/time-recording/time-bank", { method: "POST", json: { action: "generate", competence, expectedVersion: response.closures[competence], ...(employeeUid ? { employeeUid } : {}) },
-            fallbackError: "Não foi possível apurar o banco de horas." });
-        }
-        response = await request<StatementResponse>(url, { fallbackError: "Não foi possível ler o banco de horas." });
-      }
+      const response = await readTimeBankStatement<StatementResponse>(request, { query, employeeUid, canManage, autoGenerate });
       setData(response);
       onLoaded?.(response);
     } catch (cause) {

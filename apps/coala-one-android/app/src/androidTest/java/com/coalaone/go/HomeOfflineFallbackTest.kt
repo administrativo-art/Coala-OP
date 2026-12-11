@@ -52,6 +52,25 @@ class HomeOfflineFallbackTest {
         compose.onNodeWithText("Ponto").assertDoesNotExist()
     }
 
+    @Test fun payrollTileDoesNotDependOnModules() {
+        compose.setContent { CoalaTheme { Column {
+            HomeModuleContent(Modules(), HomeToday(contextKey = "owner", loaded = true), 0, {}, showPayroll = true) {}
+        } } }
+
+        compose.onNodeWithText("Contracheques").assertExists()
+        compose.onNodeWithText("Recibos e pagamentos").assertExists()
+        compose.onNodeWithText("Nenhum módulo liberado").assertDoesNotExist()
+    }
+
+    @Test fun viewAsHidesThePersonalPayrollTile() {
+        compose.setContent { CoalaTheme { Column {
+            HomeModuleContent(Modules(timeRecording = true), HomeToday(contextKey = "target", loaded = true),
+                0, {}, readOnly = true) {}
+        } } }
+
+        compose.onNodeWithText("Contracheques").assertDoesNotExist()
+    }
+
     @Test fun viewAsPointSummaryHasNoRecordAction() {
         compose.setContent { CoalaTheme { Column {
             HomeModuleContent(Modules(timeRecording = true), HomeToday(contextKey = "target", loaded = true),

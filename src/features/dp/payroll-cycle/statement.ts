@@ -5,6 +5,7 @@ import { generateStructuredOutput } from '@/ai/google-genai';
 import { renderSystemPrompt } from '@/ai/prompts/registry';
 import { assertPayrollExternalProvider } from './demo-external-guard';
 import { payrollSemanticHash } from './semantic-hash';
+import { statementTotalKind } from './statement-totals';
 
 const printed = z.string().trim().max(240);
 const cents = z.number().int().min(0).max(1_000_000_000_00);
@@ -73,14 +74,7 @@ export function compareStatementFindings(previous: readonly Finding[], current: 
   return { resolved, continued, fresh };
 }
 
-const normalized = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-export function statementTotalKind(label: string): 'gross' | 'deductions' | 'net' | null {
-  const value = normalized(label);
-  if (/^(total de )?(proventos|vencimentos|rendimentos|bruto)$/.test(value)) return 'gross';
-  if (/^(total de )?(descontos|deducoes)$/.test(value)) return 'deductions';
-  if (/^(total )?(liquido|a receber|valor liquido)$/.test(value)) return 'net';
-  return null;
-}
+export { statementTotalKind };
 
 /** Document math only. It never claims tax/rubric compliance without a system source and approved rule. */
 export function analyzePrintedPerson(person: StatementPrintedPerson) {

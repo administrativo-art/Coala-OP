@@ -359,7 +359,9 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.collaborators.edit` — [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx)
 - `dp.collaborators.ownProfileOnly` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `dp.collaborators.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.payroll.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `dp.settings.manageTime` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.inbox.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `financial.paymentRequests.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.paymentRequests.viewProof` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
@@ -390,7 +392,9 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 - `dp.collaborators.ownProfileOnly` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `dp.collaborators.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.payroll.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `dp.settings.manageTime` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.inbox.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `financial.paymentRequests.authorize` — [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx)
 - `financial.paymentRequests.create` — [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx)
@@ -421,7 +425,9 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 - `dp.collaborators.ownProfileOnly` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `dp.collaborators.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.payroll.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `dp.settings.manageTime` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.inbox.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `financial.paymentRequests.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.paymentRequests.viewProof` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
@@ -524,7 +530,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/time-recording/page.tsx`](../../src/app/dashboard/collaborator/time-recording/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/time-recording/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/time-recording/page.tsx), [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx).
 
-Arquivos locais percorridos: 198.
+Arquivos locais percorridos: 232.
 
 Chamadas candidatas encontradas:
 
@@ -534,21 +540,23 @@ Chamadas candidatas encontradas:
 - `/api/collaborator/absence-requests/preparations` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts); rota candidata [`src/app/api/collaborator/absence-requests/preparations/route.ts`](../../src/app/api/collaborator/absence-requests/preparations/route.ts)
 - `/api/collaborator/absence-requests/preview` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts); rota candidata [`src/app/api/collaborator/absence-requests/preview/route.ts`](../../src/app/api/collaborator/absence-requests/preview/route.ts)
 - `/api/dp/absence-operational/` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts)
-- `/api/dp/payroll-contacts` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-contacts/route.ts`](../../src/app/api/dp/payroll-contacts/route.ts)
+- `/api/dp/payroll-contacts` — interface [`src/features/dp/payroll-cycle/payroll-accountant-card.tsx`](../../src/features/dp/payroll-cycle/payroll-accountant-card.tsx); rota candidata [`src/app/api/dp/payroll-contacts/route.ts`](../../src/app/api/dp/payroll-contacts/route.ts)
 - `/api/dp/payroll-contacts/options` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-contacts/options/route.ts`](../../src/app/api/dp/payroll-contacts/options/route.ts)
 - `/api/dp/payroll-cycles` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/route.ts`](../../src/app/api/dp/payroll-cycles/route.ts)
 - `/api/dp/payroll-cycles/context` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/context/route.ts`](../../src/app/api/dp/payroll-cycles/context/route.ts)
 - `/api/dp/payroll-cycles/conversations` — interface [`src/features/dp/payroll-cycle/payroll-conversation-queue.tsx`](../../src/features/dp/payroll-cycle/payroll-conversation-queue.tsx); rota candidata [`src/app/api/dp/payroll-cycles/conversations/route.ts`](../../src/app/api/dp/payroll-cycles/conversations/route.ts)
 - `/api/dp/payroll-cycles/corrections` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/corrections/route.ts`](../../src/app/api/dp/payroll-cycles/corrections/route.ts)
 - `/api/dp/payroll-cycles/finance` — interface [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx); rota candidata [`src/app/api/dp/payroll-cycles/finance/route.ts`](../../src/app/api/dp/payroll-cycles/finance/route.ts)
+- `/api/dp/payroll-cycles/portal` — interface [`src/features/service-portal/payroll-portal-client.ts`](../../src/features/service-portal/payroll-portal-client.ts); rota candidata [`src/app/api/dp/payroll-cycles/portal/route.ts`](../../src/app/api/dp/payroll-cycles/portal/route.ts)
 - `/api/dp/payroll-cycles/previews` — interface [`src/features/dp/payroll-cycle/payroll-release-panel.tsx`](../../src/features/dp/payroll-cycle/payroll-release-panel.tsx); rota candidata [`src/app/api/dp/payroll-cycles/previews/route.ts`](../../src/app/api/dp/payroll-cycles/previews/route.ts)
+- `/api/dp/payroll-cycles/receipt-request` — interface [`src/features/dp/payroll-cycle/payroll-receipt-request.tsx`](../../src/features/dp/payroll-cycle/payroll-receipt-request.tsx); rota candidata [`src/app/api/dp/payroll-cycles/receipt-request/route.ts`](../../src/app/api/dp/payroll-cycles/receipt-request/route.ts)
 - `/api/dp/payroll-cycles/receipts` — interface [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx); rota candidata [`src/app/api/dp/payroll-cycles/receipts/route.ts`](../../src/app/api/dp/payroll-cycles/receipts/route.ts)
 - `/api/dp/payroll-cycles/receipts/corrections` — interface [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx); rota candidata [`src/app/api/dp/payroll-cycles/receipts/corrections/route.ts`](../../src/app/api/dp/payroll-cycles/receipts/corrections/route.ts)
 - `/api/dp/payroll-cycles/rubrics` — interface [`src/features/dp/payroll-cycle/payroll-rubric-panel.tsx`](../../src/features/dp/payroll-cycle/payroll-rubric-panel.tsx); rota candidata [`src/app/api/dp/payroll-cycles/rubrics/route.ts`](../../src/app/api/dp/payroll-cycles/rubrics/route.ts)
-- `/api/dp/payroll-cycles/send` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/send/route.ts`](../../src/app/api/dp/payroll-cycles/send/route.ts)
+- `/api/dp/payroll-cycles/send` — interface [`src/features/dp/payroll-cycle/payroll-accountant-card.tsx`](../../src/features/dp/payroll-cycle/payroll-accountant-card.tsx); rota candidata [`src/app/api/dp/payroll-cycles/send/route.ts`](../../src/app/api/dp/payroll-cycles/send/route.ts)
 - `/api/dp/payroll-cycles/statement` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/route.ts`](../../src/app/api/dp/payroll-cycles/statement/route.ts)
 - `/api/dp/payroll-cycles/statement/analysis` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/analysis/route.ts`](../../src/app/api/dp/payroll-cycles/statement/analysis/route.ts)
-- `/api/dp/payroll-cycles/statement/candidates` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/candidates/route.ts`](../../src/app/api/dp/payroll-cycles/statement/candidates/route.ts)
+- `/api/dp/payroll-cycles/statement/candidates` — interface [`src/features/dp/payroll-cycle/payroll-delivery-review.tsx`](../../src/features/dp/payroll-cycle/payroll-delivery-review.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/candidates/route.ts`](../../src/app/api/dp/payroll-cycles/statement/candidates/route.ts)
 - `/api/dp/payroll-cycles/statement/sources` — interface [`src/features/dp/payroll-cycle/payroll-statement-sources.tsx`](../../src/features/dp/payroll-cycle/payroll-statement-sources.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/sources/route.ts`](../../src/app/api/dp/payroll-cycles/statement/sources/route.ts)
 - `/api/dp/time-recording/adjustments` — interface [`src/features/dp/time-adjustments/adjustment-panel.tsx`](../../src/features/dp/time-adjustments/adjustment-panel.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/route.ts`](../../src/app/api/dp/time-recording/adjustments/route.ts)
 - `/api/dp/time-recording/adjustments/` — interface [`src/features/dp/time-adjustments/closure-focus-mode.tsx`](../../src/features/dp/time-adjustments/closure-focus-mode.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/[adjustmentId]/route.ts`](../../src/app/api/dp/time-recording/adjustments/%5BadjustmentId%5D/route.ts)
@@ -574,6 +582,7 @@ Chamadas candidatas encontradas:
 - `/api/dp/time-recording/review-requests/` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/review-requests/[requestId]/route.ts`](../../src/app/api/dp/time-recording/review-requests/%5BrequestId%5D/route.ts)
 - `/api/dp/time-recording/time-bank` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/time-bank/route.ts`](../../src/app/api/dp/time-recording/time-bank/route.ts)
 - `/api/financial/inbox/` — interface [`src/features/dp/time-adjustments/payroll-finance-panel.tsx`](../../src/features/dp/time-adjustments/payroll-finance-panel.tsx); rota candidata [`src/app/api/financial/inbox/[id]/route.ts`](../../src/app/api/financial/inbox/%5Bid%5D/route.ts)
+- `/api/service-portal/payroll` — interface [`src/features/service-portal/payroll-portal-client.ts`](../../src/features/service-portal/payroll-portal-client.ts); rota candidata [`src/app/api/service-portal/payroll/route.ts`](../../src/app/api/service-portal/payroll/route.ts)
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
 
@@ -607,6 +616,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.requests.review` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.responsibilities.manage` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
 - `dp.responsibilities.receiveUnassignedAlerts` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
+- `dp.rh_role` — [`src/features/hr/lib/employee-document-access-server.ts`](../../src/features/hr/lib/employee-document-access-server.ts)
 - `dp.settings.manageTime` — [`src/features/dp/rep-p/location-policy.server.ts`](../../src/features/dp/rep-p/location-policy.server.ts)
 - `dp.timeClosure` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
 - `dp.timeClosure.close` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
@@ -684,7 +694,9 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.collaborators.edit` — [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx)
 - `dp.collaborators.ownProfileOnly` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `dp.collaborators.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.payroll.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `dp.settings.manageTime` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.inbox.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `financial.paymentRequests.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.paymentRequests.viewProof` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
@@ -1087,7 +1099,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/financial/expenses/authorizations/page.tsx`](../../src/app/dashboard/financial/expenses/authorizations/page.tsx).
 
-Arquivos locais percorridos: 35.
+Arquivos locais percorridos: 38.
 
 Chamadas candidatas encontradas:
 
@@ -1127,7 +1139,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/dp/collaborators/[userId]/edit/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/edit/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx), [`src/app/dashboard/dp/collaborators/page.tsx`](../../src/app/dashboard/dp/collaborators/page.tsx), [`src/app/dashboard/dp/prestadores/page.tsx`](../../src/app/dashboard/dp/prestadores/page.tsx), [`src/app/dashboard/users/inactive/page.tsx`](../../src/app/dashboard/users/inactive/page.tsx).
 
-Arquivos locais percorridos: 130.
+Arquivos locais percorridos: 131.
 
 Chamadas candidatas encontradas:
 
@@ -1720,6 +1732,7 @@ Chamadas candidatas encontradas:
 - `/api/documents/templates/system-dp-combined-payroll-statement/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-dp-isolated-payroll-receipt/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-dp-person-payroll-bundle/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
+- `/api/documents/templates/system-dp-regional-payroll-closing/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-editor-document/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-financial-dre-report/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-letterhead-blank/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)

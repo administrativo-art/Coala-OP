@@ -76,6 +76,8 @@ O vínculo de aparelho empresarial usa `GET/POST /api/mobile/corporate-device` n
 
 `/api/auth/last-login`, `/api/auth/password-changed`, `/api/profile-compliance`, `/api/client/bootstrap` e `/api/hr/login-access` são fronteiras compartilhadas de sessão, cadastro e acesso: consultar seus handlers individuais no [inventário](surface-inventory.md), além de [pessoas e acesso](flows/people-access.md). Ter uma sessão não certifica escopo de unidade ou permissão de cada operação.
 
+O diretório de `users` no bootstrap é solicitado explicitamente pelo consumidor, em páginas de até 200, preservando unidade, vínculos vigentes e `ownProfileOnly`. Não existe recarga integral por minuto. O cliente só publica todas as páginas depois de sucesso completo; falha intermediária bloqueia o consumidor e oferece nova tentativa, sem promover o próprio cadastro a diretório completo. Cache e invalidação são separados por identidade/escopo/revisão, conforme [dados por demanda e custo](client-data-cost.md). Isso não altera a autenticação mínima de `currentUser` nem cria projeção/migração pessoal.
+
 O piloto local adiciona `GET /api/dp/natasha/team` como leitura mínima de equipe e `GET /api/dp/natasha/availability` para as férias necessárias à montagem. As rotas ainda não estão implantadas. Ambas exigem autenticação, visualização de escalas e acesso a colaboradores sem restrição ao próprio perfil (ou gestão de usuários), e revalidam o acesso a cada unidade. A equipe omite contatos, documentos, remuneração, perfil de acesso e demais campos do diretório; inclui somente ID, nome, situação ativa, unidades solicitadas, IDs de cargo/funções e turno padrão. A disponibilidade projeta somente pessoa, datas, tipo e status das férias, devolve dados apenas dos candidatos autorizados e omite identificadores de documentos externos a esse escopo. Consultas e respostas têm sentinelas documentadas no [fluxo de escalas](flows/dp-schedules.md). `ready_for_confirmation` não substitui a confirmação humana da equipe, férias, folgas ou indisponibilidades externas, nem autoriza publicação de escala.
 
 `GET /api/dp/natasha/shift-definitions` é uma terceira leitura mínima, sem dados pessoais: exige visualização de escalas, revalida as unidades e retorna apenas horário, intervalo, dias, nome/código e vínculos aplicáveis. Definições fora do escopo são omitidas. O catálogo ainda exige confirmação humana e não fornece classificação de abertura, fechamento ou intermediário. A rota é local, limitada e não implantada.
@@ -165,11 +167,29 @@ A categoria Prestador de serviço possui diretório e sessão próprios, gestão
 
 [Remuneração por função](flows/function-remuneration.md) exige usuário ativo, permissão `dp.rh.can_view_salary`, acesso ao catálogo ou ao perfil/unidade e bloqueio de impersonação. Ajuste exige gestão do catálogo. `jobFunctionSalaryHistory` é server-only; dados autoritativos de ator/registro vêm do servidor. A descoberta de pessoas consulta somente `actorUserId` em `main.users`, sob política `salary-catalog` e escopo global autorizado. Não confundir operador com colaborador cuja função tem essa referência.
 
+## Sessão financeira Google renovável
+
+A CLI financeira oferece `login --email EMAIL --google` com sessão renovável guardada pelo helper do Chaves. A página usa o SDK oficial para a autenticação pessoal e entrega ao processo local apenas a credencial OIDC temporária do Google. O processo recebe sua própria sessão diretamente do Firebase por `accounts:signInWithIdp`, com `autoCreate:false` e `returnIdpCredential:false`. Exige Google, identidade e e-mail verificados e recusa confirmação pendente ou MFA incompleto. O acesso ao Coala também é conferido antes da gravação. O SDK conserva a gestão da sessão do navegador. [API de autenticação do Firebase](https://firebase.google.com/docs/reference/rest/auth#section-sign-in-with-oauth-credential)
+
+O helper mantém a sessão no Chaves por conta, com bloqueio de arquivo privado para coordenar leitores e escritores. A renovação compara o estado esperado antes de substituir o item e tenta novamente uma única vez se outro login o alterou. A repetição ocorre antes de executar a operação financeira. As demais CLIs reutilizam o login com `--email EMAIL`. Revogação e exigências do provedor continuam demandando confirmação pessoal.
+
+Os modos `session --google` e `--temporary-session --google` são opções de uso temporário. O [guia de solicitações](flows/payment-requests.md#login-google-renovável-nas-clis) registra os comandos e o uso compartilhado.
+
 ## Autorização durável de consulta local pela CLI
 
 `POST /api/auth/cli-read` registra uma chave pública Ed25519 por titular em `users/{uid}`. O UID imutável é o próprio ID do documento no namespace `main.users`. A rota exige sessão recente da pessoa e perfil de administrador padrão. Uma nova chave substitui a anterior. `DELETE` revoga a chave do titular mediante sessão humana recente, inclusive a partir de outro computador. Escrita direta do cliente em `users` já é negada. A mesma transação grava a última alteração. Nenhuma coleção ou identificador pessoal paralelo é criado.
 
 A [CLI de consulta](../../scripts/financial/coala-cli-read.mts) cria a chave privada no computador do operador e a guarda em arquivo 0600, dentro de diretório 0700 do próprio usuário, fora do repositório. A senha do pareamento é digitada no terminal e usada apenas para a autenticação inicial. A chave fica disponível sem prazo fixo. Cada prova assinada vale até um minuto e vincula usuário, método, rota e consulta. A única rota que aceita a prova relê a chave ativa, sessão, estado da conta e perfil atual. Revogação, mudança da versão de sessão ou perda do perfil interrompem o acesso subsequente. O comando de leitura registra UID, workspace, intervalo e contagem sem registrar assinatura, chave ou conteúdo das despesas.
+
+Contas que usam Entrar com Google fazem o pareamento e a revogação com `--google`. A CLI abre uma página local que usa o SDK oficial do Firebase, na versão do lockfile, para a pessoa escolher e autorizar a conta Google. A sessão do SDK usa persistência somente em memória. O retorno ocorre em um servidor temporário ligado apenas a 127.0.0.1, com origem e Host exatos, nonce aleatório por tentativa, corpo limitado, conferência do e-mail verificado no Firebase e expiração em cinco minutos. O token permanece em memória durante o pareamento. O servidor local é encerrado ao concluir ou expirar. A leitura posterior reutiliza a chave Ed25519 local.
+
+```sh
+node --import tsx scripts/financial/coala-cli-read.mts pair --email SEU_EMAIL_COALA --google
+node --import tsx scripts/financial/coala-cli-read.mts provisions --from 2026-12-01 --to 2026-12-10
+node --import tsx scripts/financial/coala-cli-read.mts revoke --email SEU_EMAIL_COALA --google
+```
+
+Para contas que entram por senha, o modo existente permanece disponível.
 
 ```sh
 node --import tsx scripts/financial/coala-cli-read.mts pair --email SEU_EMAIL_COALA
@@ -177,4 +197,12 @@ node --import tsx scripts/financial/coala-cli-read.mts provisions --from 2026-12
 node --import tsx scripts/financial/coala-cli-read.mts revoke --email SEU_EMAIL_COALA
 ```
 
-O uso requer a publicação das rotas no Coala. A autorização permite a operação de leitura especificada no [fluxo de solicitações](flows/payment-requests.md#consulta-de-provisões-via-cli); o comando de pareamento não cria uma ordem bancária.
+As rotas foram publicadas pela promoção #1120, commit `597adb2a`, com rollout confirmado em 08/12/2026. A autorização permite a operação de leitura especificada no [fluxo de solicitações](flows/payment-requests.md#consulta-de-provisões-via-cli).
+
+Na instalação local de Tiago, a cópia operacional fica em `/Users/imated/Coala Sistemas/Coala-OP-cli-leitura`, com as dependências locais existentes ligadas por `node_modules`. Execute os comandos nesse diretório. O `AGENTS.md` do projeto e o da raiz do workspace apontam para este guia. O `CLAUDE.md` de cada entrada importa `@AGENTS.md` e o `GEMINI.md` importa `@./AGENTS.md`. CLIs executadas pelo mesmo usuário do sistema usam o mesmo arquivo privado de autorização por meio do script. Cada titular possui uma chave pública ativa, portanto um novo pareamento substitui o anterior também para outro computador.
+
+As instruções são carregadas conforme as regras de cada ferramenta. A descoberta por projeto do Codex e as importações do Claude e do Gemini foram conferidas nos guias oficiais. [AGENTS no Codex](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [instruções no Claude Code](https://code.claude.com/docs/en/memory), [instruções no Gemini CLI](https://geminicli.com/docs/cli/gemini-md/)
+
+10/12/2026 — Folha no portal externo usa `main.providerMembers` e cookie próprio. Habilitação humana aponta para membro e escritório já existentes. A conversa registra titular, autor e destinatário com IDs separados. O principal externo só recebe projeções de suas liberações e a trilha dos próprios envios. Originais e objetos Storage continuam no Acervo administrativo da regional. [Acesso de prestadores](service-provider-access.md) · [Folha regional](flows/dp-payroll.md#portal-do-contador-integrado-ao-ciclo-regional).
+
+10/12/2026 — Manifestos de exposição e ponteiros mensais da folha são dados exclusivos do servidor. A descoberta por titular, ator e destinatário usa chaves exatas, workspace e unidades autorizadas. O resultado da API de Privacidade contém referências sem mostrar o manifesto. Assinatura e conversa pessoais continuam vinculadas à edição que originou a ação, com confirmação recíproca de titular. [Rastreabilidade](document-person-traceability.md#remessa-retificadora-e-edição-pessoal).

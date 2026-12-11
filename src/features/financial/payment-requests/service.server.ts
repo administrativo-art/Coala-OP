@@ -27,6 +27,7 @@ import {
   pixCopyPasteBeneficiary,
   planInboxPixCopyPastePreparation,
 } from "./inbox-pix-copy-paste";
+import { matchesPayrollOperation, type PayrollFinanceOperation } from "@/features/dp/payroll-cycle/finance-operation";
 import { assertSalaryPaymentTarget } from "./salary-payment";
 import { assertPayrollSalarySourceCurrent, PayrollSalarySourceStaleError, recordStalePayrollSalarySource } from "./payroll-salary-source.server";
 import { assertArchivedBoletoUnused, assertExpenseSupplierPixTarget, assertSupplierPixInstallmentHistory, assertSupplierPixBankClosed, assertSupplierPixBeneficiary, hasConflictingSupplierPixHistory, supplierPixDestinationUnchanged, supplierPixSourceFingerprint, SUPPLIER_PIX_HISTORY_LIMIT } from "./expense-supplier-pix.server";
@@ -128,8 +129,14 @@ export async function createPaymentRequest(input: {
   } }
   const salaryEmployee = input.sourceType === "salary" && input.beneficiaryReference.sourceType === "employee"
     ? await hrDbAdmin.collection("employees").doc(input.beneficiaryReference.sourceId).get() : null;
+  let salaryOperation: PayrollFinanceOperation | undefined;
+  const assertOperation = (value: unknown) => {
+    if (salaryOperation ? !matchesPayrollOperation(value, salaryOperation) : value != null)
+      throw paymentRequestError("A operação da folha não corresponde à despesa salarial.");
+  };
   if (input.sourceType === "salary") {
     const salaryExpense = input.expenseId ? await financialDbAdmin.collection("expenses").doc(input.expenseId).get() : null;
+    salaryOperation = salaryExpense?.get('payrollFinanceOperation');
     assertSalaryPaymentTarget(input, salaryExpense?.exists ? salaryExpense.data()! : null,
       salaryEmployee?.exists ? { id: salaryEmployee.id, authUid: salaryEmployee.get("auth_uid"),
         sourceUserId: salaryEmployee.get("source_user_id") } : null, WORKSPACE_ID);
@@ -152,7 +159,9 @@ export async function createPaymentRequest(input: {
       }
       if (current.sourceType !== input.sourceType || current.sourceId !== input.sourceId
         || current.workspaceId !== WORKSPACE_ID
-        || Math.abs(current.amount - Number(input.amount.toFixed(2))) > 0.01
+        || (input.sourceType === "salary"
+          ? !Number.isFinite(current.amount) || Math.round(current.amount * 100) !== Math.round(input.amount * 100)
+          : Math.abs(current.amount - Number(input.amount.toFixed(2))) > 0.01)
         || current.expenseId !== input.expenseId
         || current.beneficiaryReference?.sourceType !== input.beneficiaryReference.sourceType
         || current.beneficiaryReference?.sourceId !== input.beneficiaryReference.sourceId
@@ -165,6 +174,8 @@ export async function createPaymentRequest(input: {
         if (expense.get("supplierPixInstallmentLock")) throw paymentRequestError("Despesa reservada para Pix parcelado.");
         if (current.sourceType === "generated_receipt") assertGeneratedReceiptPaymentTarget(input, expense.data());
         if (current.sourceType === "salary") {
+          assertOperation(current.payrollFinanceOperation);
+          assertOperation(expense.get('payrollFinanceOperation'));
           assertSalaryPaymentTarget(input, expense.data()!,
             salaryEmployee?.exists ? { id: salaryEmployee.id, authUid: salaryEmployee.get("auth_uid"),
               sourceUserId: salaryEmployee.get("source_user_id") } : null, WORKSPACE_ID);
@@ -216,6 +227,7 @@ export async function createPaymentRequest(input: {
     id: ref.id,
     workspaceId: WORKSPACE_ID,
     ...input,
+    ...(salaryOperation ? { payrollFinanceOperation: salaryOperation } : {}),
     amount: Number(input.amount.toFixed(2)),
     description: input.description.trim().slice(0, 140),
     beneficiarySnapshot: createBeneficiarySnapshot(beneficiary, now),
@@ -235,6 +247,7 @@ export async function createPaymentRequest(input: {
       if (expense.get("supplierPixInstallmentLock")) throw paymentRequestError("Despesa reservada para Pix parcelado.");
       if (input.sourceType === "generated_receipt") assertGeneratedReceiptPaymentTarget(input, expense.data());
       if (input.sourceType === "salary") {
+        assertOperation(expense.get('payrollFinanceOperation'));
         assertSalaryPaymentTarget(input, expense.data()!,
           salaryEmployee?.exists ? { id: salaryEmployee.id, authUid: salaryEmployee.get("auth_uid"),
             sourceUserId: salaryEmployee.get("source_user_id") } : null, WORKSPACE_ID);

@@ -1,498 +1,3874 @@
 {
   "indexes": [
-    {"collectionGroup":"dp_timeReviewRequests","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"employeeUid","order":"ASCENDING"},{"fieldPath":"date","order":"ASCENDING"}]},
-    {"collectionGroup":"dp_timeReviewRequests","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"date","order":"ASCENDING"}]},
-    {"collectionGroup":"repP_events","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"establishmentId","order":"ASCENDING"},{"fieldPath":"recordedDate","order":"ASCENDING"},{"fieldPath":"nsr","order":"ASCENDING"}]},
-    {"collectionGroup":"repP_receipts","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"employeeId","order":"ASCENDING"},{"fieldPath":"recordedDate","order":"ASCENDING"}]},
-    {"collectionGroup":"repP_receipts","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"establishmentId","order":"ASCENDING"},{"fieldPath":"recordedDate","order":"ASCENDING"}]},
-    {"collectionGroup":"repP_receipts","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"createdAt","order":"ASCENDING"}]},
-    {"collectionGroup":"repP_receipts","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"nextAttemptAt","order":"ASCENDING"}]},
-    {"collectionGroup": "providerClosureReleases", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "employeeUid", "order": "ASCENDING"}]},
-    {"collectionGroup":"providerClosureAccess","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"grantId","order":"ASCENDING"}]},
-    {"collectionGroup":"ptrp_dayCorrections","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"employeeUid","order":"ASCENDING"},{"fieldPath":"competence","order":"ASCENDING"}]},
-    {"collectionGroup":"ptrp_dayCorrections","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"competence","order":"ASCENDING"},{"fieldPath":"status","order":"ASCENDING"}]},
-    {"collectionGroup":"ptrp_treatments","queryScope":"COLLECTION","fields":[{"fieldPath":"employeeUid","order":"ASCENDING"},{"fieldPath":"executionUnitId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
-    {"collectionGroup":"terminationProcesses","queryScope":"COLLECTION","fields":[{"fieldPath":"employeeId","order":"ASCENDING"},{"fieldPath":"unitId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
-    {"collectionGroup":"dp_absenceRequests","queryScope":"COLLECTION","fields":[{"fieldPath":"beneficiaryUid","order":"ASCENDING"},{"fieldPath":"unitId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
-    {"collectionGroup":"repP_pilotMarkings","queryScope":"COLLECTION","fields":[{"fieldPath":"employeeId","order":"ASCENDING"},{"fieldPath":"executionUnitId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
-    {"collectionGroup":"dp_journeyLocationEvents","queryScope":"COLLECTION","fields":[{"fieldPath":"employeeId","order":"ASCENDING"},{"fieldPath":"executionUnitId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
-    {"collectionGroup":"ptrp_automaticAbsences","queryScope":"COLLECTION","fields":[{"fieldPath":"employeeUid","order":"ASCENDING"},{"fieldPath":"unitId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
-    {"collectionGroup":"ptrp_markingClassificationRequests","queryScope":"COLLECTION","fields":[{"fieldPath":"employeeId","order":"ASCENDING"},{"fieldPath":"unitId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
-    {"collectionGroup": "ptrp_automaticAbsences", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "workDate", "order": "ASCENDING"}]},
-    {"collectionGroup": "ptrp_automaticAbsences", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "scheduleSyncStatus", "order": "ASCENDING"}]},
-    {"collectionGroup": "ptrp_automaticAbsences", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "employeeUid", "order": "ASCENDING"}, {"fieldPath": "workDate", "order": "ASCENDING"}]},
-    { "collectionGroup": "onboardingProcesses", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "probationV2.config.effectivenessRule", "order": "ASCENDING" },
-      { "fieldPath": "probationV2.status", "order": "ASCENDING" },
-      { "fieldPath": "probationV2.schedule.finalEndDate", "order": "ASCENDING" },
-      { "fieldPath": "probationV2.employmentCycleVersion", "order": "ASCENDING" }
-    ] },
-    {"collectionGroup": "dp_journeyLocationEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "employeeId", "order": "ASCENDING"}, {"fieldPath": "executionUnitId", "order": "ASCENDING"}, {"fieldPath": "workDate", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "repP_pilotMarkings", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "employeeId", "order": "ASCENDING"}, {"fieldPath": "cycleCandidate.committedAt", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-
-    { "collectionGroup": "ptrp_treatments", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "establishmentId", "order": "ASCENDING"}, {"fieldPath": "workDate", "order": "ASCENDING"}]},
-    { "collectionGroup": "ptrp_adjustmentRequests", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "workDate", "order": "ASCENDING"}]},
-    { "collectionGroup": "repP_pilotAdjustmentRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "employeeUid", "order": "ASCENDING" },
-      { "fieldPath": "workDate", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "repP_pilotAdjustmentRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "employeeUid", "order": "ASCENDING" },
-      { "fieldPath": "workDate", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "repP_pilotAdjustmentRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "createdAt", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "startDate", "order": "DESCENDING"}]},
-    { "collectionGroup": "ptrp_adjustmentRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "employeeUid", "order": "ASCENDING" },
-      { "fieldPath": "workDate", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "ptrp_adjustmentRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "employeeUid", "order": "ASCENDING" },
-      { "fieldPath": "workDate", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "ptrp_adjustmentRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "createdAt", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "ptrp_markingClassificationRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "createdAt", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "ptrp_markingClassificationRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "workDate", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "ptrp_treatments", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "originalReceiptId", "order": "ASCENDING" },
-      { "fieldPath": "status", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "ptrp_treatments", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "employeeUid", "order": "ASCENDING" },
-      { "fieldPath": "workDate", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "reviewSla.deadlineAt", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "unitId", "order": "ASCENDING" }, { "fieldPath": "reviewSla.deadlineAt", "order": "ASCENDING" },
-      { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "beneficiaryUid", "order": "ASCENDING" }, { "fieldPath": "reviewSla.deadlineAt", "order": "ASCENDING" },
-      { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "unitId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "reviewSla.deadlineAt", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assignedReviewerIds", "arrayConfig": "CONTAINS" },
-      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "reviewSla.deadlineAt", "order": "ASCENDING" },
-      { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assignedReviewerIds", "arrayConfig": "CONTAINS" },
-      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "reviewSla.deadlineAt", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assignedReviewerIds", "arrayConfig": "CONTAINS" },
-      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "reviewSla.deadlineAt", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assignedReviewerIds", "arrayConfig": "CONTAINS" },
-      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "beneficiaryUid", "order": "ASCENDING" }, { "fieldPath": "reviewSla.deadlineAt", "order": "ASCENDING" },
-      { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" },
-      { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "ASCENDING" },
-      { "fieldPath": "endDate", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "requesterUid", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "requesterUid", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "requesterUid", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "requesterUid", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assignedReviewerIds", "arrayConfig": "CONTAINS" }, { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assignedReviewerIds", "arrayConfig": "CONTAINS" }, { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "requesterUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "requesterUid", "order": "ASCENDING" },
-      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "startDate", "order": "DESCENDING" },
-      { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "startDate", "order": "DESCENDING" },
-      { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assignedReviewerIds", "arrayConfig": "CONTAINS" },
-      { "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "unitId", "order": "ASCENDING" }, { "fieldPath": "startDate", "order": "DESCENDING" },
-      { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assignedReviewerIds", "arrayConfig": "CONTAINS" },
-      { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" },
-      { "fieldPath": "unitId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "startDate", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
     {
-      "collectionGroup": "dp_absencePreparations", "queryScope": "COLLECTION",
+      "collectionGroup": "dp_payrollCycles",
+      "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "expiresAt", "order": "ASCENDING" }
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycles",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycleEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "action",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycleEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "uid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "providerClosureReleases",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "memberId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "closureVersion",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPersonPreviewHeads",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPersonPreviewHeads",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPersonPreviewEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPersonPreviewEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "employeeDocuments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycles",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "portalMemberId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "portalOfficeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollIdentityBindings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "uid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "statementVersionId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPortalMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "conversationId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPortalMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "conversationId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recipientMemberId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recipientOfficeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPortalMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPortalMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPortalMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recipientMemberId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycles",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "portalMemberId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycleEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recipientMemberId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "origin.memberId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "origin.officeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "origin.memberId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "origin.officeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptRequestOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptRequestOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "employeeDocuments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "participantKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "employeeDocuments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "archiveContext",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "employeeDocuments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "payrollCycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_timeReviewRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "date",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_timeReviewRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "date",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_events",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "establishmentId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recordedDate",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "nsr",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_receipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recordedDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_receipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "establishmentId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recordedDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_receipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_receipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "nextAttemptAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "providerClosureReleases",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "providerClosureAccess",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "grantId",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_dayCorrections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_dayCorrections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_treatments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "executionUnitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "terminationProcesses",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_pilotMarkings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "executionUnitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_journeyLocationEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "executionUnitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_automaticAbsences",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_markingClassificationRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_automaticAbsences",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_automaticAbsences",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "scheduleSyncStatus",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_automaticAbsences",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "onboardingProcesses",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "probationV2.config.effectivenessRule",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "probationV2.status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "probationV2.schedule.finalEndDate",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "probationV2.employmentCycleVersion",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_journeyLocationEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "executionUnitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_pilotMarkings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "cycleCandidate.committedAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_treatments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "establishmentId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_adjustmentRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_pilotAdjustmentRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_pilotAdjustmentRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_pilotAdjustmentRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_adjustmentRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_adjustmentRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_adjustmentRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_markingClassificationRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_markingClassificationRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_treatments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "originalReceiptId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_treatments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewSla.deadlineAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewSla.deadlineAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewSla.deadlineAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewSla.deadlineAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "assignedReviewerIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewSla.deadlineAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "assignedReviewerIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewSla.deadlineAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "assignedReviewerIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewSla.deadlineAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "assignedReviewerIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewSla.deadlineAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "endDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "requesterUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "requesterUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "requesterUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "requesterUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "assignedReviewerIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "assignedReviewerIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "requesterUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "requesterUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "assignedReviewerIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "assignedReviewerIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "startDate",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absencePreparations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "expiresAt",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "hrNotifications",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "type", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
+        {
+          "fieldPath": "type",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "unit_id", "order": "ASCENDING" },
-        { "fieldPath": "status",  "order": "ASCENDING" }
+        {
+          "fieldPath": "unit_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "unit_id", "order": "ASCENDING" },
-        { "fieldPath": "name",    "order": "ASCENDING" }
+        {
+          "fieldPath": "unit_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "name",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "name",   "order": "ASCENDING" }
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "name",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "job_role_id", "order": "ASCENDING" },
-        { "fieldPath": "name",        "order": "ASCENDING" }
+        {
+          "fieldPath": "job_role_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "name",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "unit_id", "order": "ASCENDING" },
-        { "fieldPath": "status",  "order": "ASCENDING" },
-        { "fieldPath": "name",    "order": "ASCENDING" }
+        {
+          "fieldPath": "unit_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "name",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "unit_id",     "order": "ASCENDING" },
-        { "fieldPath": "job_role_id", "order": "ASCENDING" },
-        { "fieldPath": "name",        "order": "ASCENDING" }
+        {
+          "fieldPath": "unit_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "job_role_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "name",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "status",      "order": "ASCENDING" },
-        { "fieldPath": "job_role_id", "order": "ASCENDING" },
-        { "fieldPath": "name",        "order": "ASCENDING" }
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "job_role_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "name",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "unit_id",     "order": "ASCENDING" },
-        { "fieldPath": "status",      "order": "ASCENDING" },
-        { "fieldPath": "job_role_id", "order": "ASCENDING" },
-        { "fieldPath": "name",        "order": "ASCENDING" }
+        {
+          "fieldPath": "unit_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "job_role_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "name",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "status",   "order": "ASCENDING" },
-        { "fieldPath": "synced_at","order": "DESCENDING" }
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "synced_at",
+          "order": "DESCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "employees",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "unit_id",         "order": "ASCENDING" },
-        { "fieldPath": "profile_completion","order": "ASCENDING" }
+        {
+          "fieldPath": "unit_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "profile_completion",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "audit_log",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "employee_id", "order": "ASCENDING" },
-        { "fieldPath": "changed_at",  "order": "DESCENDING" }
+        {
+          "fieldPath": "employee_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "changed_at",
+          "order": "DESCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "audit_log",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "employee_id", "order": "ASCENDING" },
-        { "fieldPath": "field_key",   "order": "ASCENDING" },
-        { "fieldPath": "changed_at",  "order": "DESCENDING" }
+        {
+          "fieldPath": "employee_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "field_key",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "changed_at",
+          "order": "DESCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "automation_tasks",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "idempotency_key", "order": "ASCENDING" },
-        { "fieldPath": "status",          "order": "ASCENDING" }
+        {
+          "fieldPath": "idempotency_key",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "automation_tasks",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "status",     "order": "ASCENDING" },
-        { "fieldPath": "created_at", "order": "ASCENDING" }
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "created_at",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "onboardingProcesses",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "probationV2.status", "order": "ASCENDING" }
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "probationV2.status",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "onboardingProcesses",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "createdAt", "order": "DESCENDING" },
-        { "fieldPath": "__name__", "order": "DESCENDING" }
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "onboardingProcesses",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "providerCnpj", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
+        {
+          "fieldPath": "providerCnpj",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
       "collectionGroup": "field_values",
       "queryScope": "COLLECTION_GROUP",
       "fields": [
-        { "fieldPath": "field_key",   "order": "ASCENDING" },
-        { "fieldPath": "updated_at",  "order": "DESCENDING" }
+        {
+          "fieldPath": "field_key",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updated_at",
+          "order": "DESCENDING"
+        }
       ]
     },
-    { "collectionGroup": "dp_absenceRetentionCases", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "updatedAt", "order": "DESCENDING" }, { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRetentionCases", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "unitId", "order": "ASCENDING" },
-      { "fieldPath": "state", "order": "ASCENDING" }, { "fieldPath": "updatedAt", "order": "DESCENDING" },
-      { "fieldPath": "__name__", "order": "DESCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRetentionCases", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "state", "order": "ASCENDING" }, { "fieldPath": "reviewAfter", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRetentionCases", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "state", "order": "ASCENDING" }, { "fieldPath": "noticeStatus", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRequests", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "beneficiaryUid", "order": "ASCENDING" },
-      { "fieldPath": "__name__", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "dp_absenceRetentionReconciliations", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "state", "order": "ASCENDING" }, { "fieldPath": "updatedAt", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "repP_pilotMarkings", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "employeeId", "order": "ASCENDING" }, { "fieldPath": "recordedDate", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "employeeDocuments", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "employeeId", "order": "ASCENDING" }, { "fieldPath": "publication.status", "order": "ASCENDING" }
-    ] },
-    { "collectionGroup": "ptrp_markingClassifications", "queryScope": "COLLECTION", "fields": [
-      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "employeeId", "order": "ASCENDING" }, { "fieldPath": "workDate", "order": "ASCENDING" }
-    ] },
-    {"collectionGroup": "repP_pilotMarkings","queryScope": "COLLECTION","fields": [{"fieldPath": "workspaceId","order": "ASCENDING"},{"fieldPath": "employeeId","order": "ASCENDING"},{"fieldPath": "__name__","order": "ASCENDING"}]},
+    {
+      "collectionGroup": "dp_absenceRetentionCases",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRetentionCases",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRetentionCases",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "reviewAfter",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRetentionCases",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "noticeStatus",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "beneficiaryUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_absenceRetentionReconciliations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_pilotMarkings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recordedDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "employeeDocuments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "publication.status",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "ptrp_markingClassifications",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "workDate",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_pilotMarkings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
     {
       "collectionGroup": "jobFunctionSalaryHistory",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "workspaceId", "order": "ASCENDING" },
-        { "fieldPath": "functionId", "order": "ASCENDING" },
-        { "fieldPath": "effectiveFrom", "order": "DESCENDING" },
-        { "fieldPath": "recordedAt", "order": "DESCENDING" }
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "functionId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "effectiveFrom",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "recordedAt",
+          "order": "DESCENDING"
+        }
       ]
     },
-    {"collectionGroup": "dp_payrollCycles", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollCycles", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollCycles", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "responseReminderRecipientUid", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollCycles", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "responseReminderStatus", "order": "ASCENDING"}, {"fieldPath": "responseReminderDueAt", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollCycleEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementVersions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementVersions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "approvalActorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementVersions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "version", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementVersions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "version", "order": "DESCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementVersions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementSources", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollInboundTriage", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementSources", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollRubricCatalog", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollRubricCatalog", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollRubricEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollRubricEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReminderIntents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptVersions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "version", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptVersions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptPages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "versionId", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptVersions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptPages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptPages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceipts", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceipts", "queryScope": "COLLECTION", "fields": [{"fieldPath": "uid", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceipts", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "uid", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceipts", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceipts", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollFinanceHandoffs", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollFinanceHandoffs", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollFinanceHandoffEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollFinanceHandoffEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementPeople", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementPeople", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementReviewEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementReviewEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementPages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementEntries", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollStatementEntries", "queryScope": "COLLECTION", "fields": [{"fieldPath": "cycleId", "order": "ASCENDING"}, {"fieldPath": "version", "order": "ASCENDING"}, {"fieldPath": "printedKey", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollIdentityBindings", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollIdentityBindings", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollIdentityBindingEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollIdentityBindingEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollCorrectionOutbox", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollCorrectionOutbox", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptCorrectionOutbox", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptCorrectionOutbox", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptCorrectionEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollReceiptCorrectionEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollContacts", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollContactEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "actorKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollPersonPreviews", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "uid", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollPersonPreviews", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "uid", "order": "ASCENDING"}, {"fieldPath": "noticePending", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "DESCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollConversations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "previewId", "order": "ASCENDING"}, {"fieldPath": "openedAt", "order": "DESCENDING"}]},
-    {"collectionGroup": "dp_payrollConversationMessages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "conversationId", "order": "ASCENDING"}, {"fieldPath": "sequence", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollConversations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "unitIds", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollConversations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "waitingFor", "order": "ASCENDING"}, {"fieldPath": "deadlineAt", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollPersonPreviews", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollConversations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollConversationMessages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "subjectKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
-    {"collectionGroup": "dp_payrollSignatureEvents", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "signerKeys", "arrayConfig": "CONTAINS"}, {"fieldPath": "__name__", "order": "ASCENDING"}]}
+    {
+      "collectionGroup": "dp_payrollCycles",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycles",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycles",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "responseReminderRecipientUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycles",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "responseReminderStatus",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "responseReminderDueAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCycleEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "approvalActorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "version",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "version",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementSources",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollInboundTriage",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementSources",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollRubricCatalog",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollRubricCatalog",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollRubricEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollRubricEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReminderIntents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "version",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptPages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "versionId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptVersions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptPages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptPages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "uid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "uid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceipts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollFinanceHandoffs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollFinanceHandoffs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollFinanceHandoffEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollFinanceHandoffEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementPeople",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementPeople",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementReviewEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementReviewEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementPages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementEntries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollStatementEntries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "cycleId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "version",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "printedKey",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollIdentityBindings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollIdentityBindings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollIdentityBindingEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollIdentityBindingEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCorrectionOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollCorrectionOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptCorrectionOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptCorrectionOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptCorrectionEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollReceiptCorrectionEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollContacts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollContactEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "actorKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPersonPreviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "uid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPersonPreviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "uid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "noticePending",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "competence",
+          "order": "DESCENDING"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollConversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "previewId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "openedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollConversationMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "conversationId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "sequence",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollConversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unitIds",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollConversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "waitingFor",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "deadlineAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollPersonPreviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollConversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollConversationMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "subjectKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "dp_payrollSignatureEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "workspaceId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "signerKeys",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "__name__",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "documentUploadBatches",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "employeeId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        }
+      ]
+    }
   ],
   "fieldOverrides": [
-    {"collectionGroup":"documentStorageScopes","fieldPath":"subjectKeys","indexes":[{"arrayConfig":"CONTAINS","queryScope":"COLLECTION"},{"arrayConfig":"CONTAINS","queryScope":"COLLECTION_GROUP"}]},
-    {"collectionGroup":"documentFiles","fieldPath":"subjectKeys","indexes":[{"arrayConfig":"CONTAINS","queryScope":"COLLECTION"},{"arrayConfig":"CONTAINS","queryScope":"COLLECTION_GROUP"}]},
-    {"collectionGroup":"generatedDocuments","fieldPath":"generatedBy","indexes":[{"order":"ASCENDING","queryScope":"COLLECTION"},{"order":"DESCENDING","queryScope":"COLLECTION"},{"order":"ASCENDING","queryScope":"COLLECTION_GROUP"}]},
-    {"collectionGroup":"generatedDocuments","fieldPath":"kind","indexes":[{"order":"ASCENDING","queryScope":"COLLECTION"},{"order":"DESCENDING","queryScope":"COLLECTION"},{"order":"ASCENDING","queryScope":"COLLECTION_GROUP"}]},
-    {"collectionGroup":"audit","fieldPath":"actorKeys","indexes":[{"arrayConfig":"CONTAINS","queryScope":"COLLECTION"},{"arrayConfig":"CONTAINS","queryScope":"COLLECTION_GROUP"}]},
-    {"collectionGroup":"repP_locationEvidence","fieldPath":"expiresAt","ttl":true,"indexes":[]},
-    { "collectionGroup": "dp_journeyLocationEvents", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
-    { "collectionGroup": "dp_journeyLocationSessions", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
-    { "collectionGroup": "dp_journeyLocationLeases", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
-    { "collectionGroup": "dp_timeRecordingAccessAudit", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
-    { "collectionGroup": "packages", "fieldPath": "status", "indexes": [
-      { "order": "ASCENDING", "queryScope": "COLLECTION" },
-      { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
-    ] }
+    {
+      "collectionGroup": "documentStorageScopes",
+      "fieldPath": "subjectKeys",
+      "indexes": [
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "documentFiles",
+      "fieldPath": "subjectKeys",
+      "indexes": [
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "generatedDocuments",
+      "fieldPath": "generatedBy",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "generatedDocuments",
+      "fieldPath": "kind",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "audit",
+      "fieldPath": "actorKeys",
+      "indexes": [
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "repP_locationEvidence",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "dp_journeyLocationEvents",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "dp_journeyLocationSessions",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "dp_journeyLocationLeases",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "dp_timeRecordingAccessAudit",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "packages",
+      "fieldPath": "cancelRequestedAt",
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "packages",
+      "fieldPath": "status",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    }
   ]
 }

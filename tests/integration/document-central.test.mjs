@@ -21,6 +21,11 @@ const generated = await import("../../src/app/api/documents/generated/route.ts")
 const folder = await import("../../src/app/api/documents/company/folder/route.ts");
 const employeeAccess = await import("../../src/app/api/hr/employee-documents/access/route.ts");
 const employeeDocuments = await import("../../src/app/api/hr/employee-documents/route.ts");
+const employeeClassification = await import("../../src/app/api/hr/employee-documents/classification/route.ts");
+const employeeSummary = await import("../../src/app/api/hr/employee-documents/summary/route.ts");
+const employeePublication = await import("../../src/app/api/hr/employee-documents/publication/route.ts");
+const ownDocuments = await import("../../src/app/api/collaborator/documents/route.ts");
+const ownDocumentAccess = await import("../../src/app/api/collaborator/documents/access/route.ts");
 const intake = await import("../../src/app/api/documents/company/intake/route.ts");
 const companyUnits = await import("../../src/app/api/documents/company/units/route.ts");
 const financialNaming = await import("../../src/app/api/financial/inbox/[id]/files/[fileId]/naming/route.ts");
@@ -267,6 +272,77 @@ test("central: autorização atual, paginação e proposta preservadas pelas API
   await dbAdmin.collection("users").doc(uid).update({ isActive: false });
   assert.deepEqual((await Promise.all(authRoutes(idToken))).map((response) => response.status), [403, 403, 403, 403]);
   await dbAdmin.collection("users").doc(uid).update({ isActive: true });
+  await t.test("ADMIN_ONLY protege pacote pessoal antes da assinatura nas rotas genéricas", async () => {
+    const bucket = getStorage(adminApp).bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
+    const path = `central-integration/${uid}/private-payroll-package.pdf`;
+    const bytes = Buffer.from("%PDF-1.4 synthetic private payroll package");
+    await bucket.file(path).save(bytes, { resumable: false });
+    t.after(() => bucket.file(path).delete({ ignoreNotFound: true }));
+    const ref = await seed(hrDbAdmin, "employeeDocuments", `${uid}-private-payroll-package`, {
+      employeeId, workspaceId: "coala", category: "remuneration", documentTypeCode: "TIME_CLOSING_PACKAGE",
+      systemTemplateId: "system-dp-person-payroll-bundle", accessPolicyId: "ADMIN_ONLY", status: "stored",
+      payrollPreviewId: "a".repeat(64), storagePath: path, mimeType: "application/pdf", signatureStatus: "not_started",
+    });
+    const original = (await ref.get()).data();
+    const headers = { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" };
+    const open = () => employeeAccess.POST(new NextRequest("http://localhost/api/hr/employee-documents/access", {
+      method: "POST", headers, body: JSON.stringify({ id: ref.id, action: "download" }),
+    }));
+    const listing = await employeeDocuments.GET(new NextRequest(`http://localhost/api/hr/employee-documents?employeeId=${employeeId}`, { headers }));
+    assert.equal(listing.status, 200);
+    assert.equal((await listing.json()).documents.some((doc) => doc.id === ref.id), false);
+    assert.equal((await open()).status, 403);
+    assert.equal((await employeeDocuments.PATCH(new NextRequest("http://localhost/api/hr/employee-documents", {
+      method: "PATCH", headers, body: JSON.stringify({ id: ref.id, status: "validated" }),
+    }))).status, 403);
+    assert.equal((await employeeClassification.POST(new NextRequest("http://localhost/api/hr/employee-documents/classification", {
+      method: "POST", headers, body: JSON.stringify({ id: ref.id, documentTypeCode: "PAYSLIP" }),
+    }))).status, 403);
+    assert.equal((await employeeDocuments.DELETE(new NextRequest(`http://localhost/api/hr/employee-documents?id=${ref.id}`, { method: "DELETE", headers }))).status, 403);
+    assert.deepEqual((await ref.get()).data(), original);
+    assert.deepEqual((await bucket.file(path).download())[0], bytes);
+    assert.equal((await employeeSummary.GET(new NextRequest("http://localhost/api/hr/employee-documents/summary"))).status, 401);
+    const summary = await employeeSummary.GET(new NextRequest("http://localhost/api/hr/employee-documents/summary", { headers }));
+    assert.equal(summary.status, 200);
+    assert.equal((await summary.json()).summaries.some((item) => item.employeeId === employeeId && item.total > 0), false);
+    await profile.set({ permissions: { ...permissions, settings: { manageUsers: true } } });
+    try {
+      const allowed = await open();
+      assert.equal(allowed.status, 200);
+      assert.deepEqual(Buffer.from(await allowed.arrayBuffer()), bytes);
+      const beforePublish = (await ref.get()).data();
+      const publish = () => employeePublication.POST(new NextRequest("http://localhost/api/hr/employee-documents/publication", {
+        method: "POST", headers, body: JSON.stringify({ id: ref.id, action: "publish" }),
+      }));
+      assert.equal((await publish()).status, 409);
+      assert.deepEqual((await ref.get()).data(), beforePublish);
+      // Existing malformed publication flags cannot expose the preparatory PDF.
+      await ref.update({ publication: { status: "published", at: "2026-12-11T12:00:00Z", by: uid, source: "manual" } });
+      const legacyPublished = (await ref.get()).data();
+      assert.equal((await publish()).status, 409);
+      assert.deepEqual((await ref.get()).data(), legacyPublished);
+      const ownerProfile = await seed(dbAdmin, "profiles", `${employeeId}-profile`, { permissions: {} });
+      await person.update({ profileId: ownerProfile.id, isActive: true, sessionVersion: 0,
+        profileCompliance: { status: "complete", policyVersion: 1 } });
+      await authAdmin.createUser({ uid: employeeId, email: `${employeeId}@example.test`, password: "synthetic-test-password" });
+      t.after(() => authAdmin.deleteUser(employeeId).catch(() => undefined));
+      await authAdmin.setCustomUserClaims(employeeId, { profileId: ownerProfile.id, sessionVersion: 0 });
+      const signedIn = await fetch(`http://${host}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: `${employeeId}@example.test`, password: "synthetic-test-password", returnSecureToken: true }),
+      });
+      assert.equal(signedIn.ok, true);
+      const ownerToken = (await signedIn.json()).idToken;
+      const ownerHeaders = { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" };
+      const ownList = await ownDocuments.GET(new NextRequest("http://localhost/api/collaborator/documents", { headers: ownerHeaders }));
+      assert.equal(ownList.status, 200);
+      assert.equal((await ownList.json()).documents.some((doc) => doc.id === ref.id), false);
+      assert.equal((await ownDocumentAccess.POST(new NextRequest("http://localhost/api/collaborator/documents/access", {
+        method: "POST", headers: ownerHeaders, body: JSON.stringify({ id: ref.id, action: "download" }),
+      }))).status, 404);
+      assert.deepEqual((await bucket.file(path).download())[0], bytes);
+    } finally { await profile.set({ permissions }); }
+    await ref.delete();
+  });
   await t.test("projeção RH publicada pagina mesmo com página filtrada vazia e mantém unidade", async () => {
     const base = { employeeId, category:"admission", documentTypeCode:"ADMISSION_PACKAGE", storagePath:"private/fixture.pdf",
       publication:{status:"published",at:"2026-11-03",by:uid,source:"manual"}, deletedAt:null };

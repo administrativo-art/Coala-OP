@@ -539,6 +539,8 @@ Chave do fechamento: empregador/estabelecimento fiscal e competência, com pesso
 
 Reabertura exige permissão, motivo e referência à versão anterior; gera manifesto de diferenças em eventos, banco e documentos. Jobs não modificam pacote fechado/enviado. Correção após remessa requer nova versão e retificação identificada, preservando o envio anterior e reavaliando efeitos em ciclos/competências seguintes.
 
+Em 10/12/2026, o ciclo contábil local passou a selar exposição por canal e vincular a retificação a UID, empregador fiscal e competência. A edição pessoal usa o recibo do ciclo que completou o mês e um ponteiro com revisão. Assinatura, pagamento e confirmação externa pendente exigem tratamento documentado com RH, Financeiro, contador e advogado conforme o caso. Implementação de interface, ensaio demo atualizado e nova revisão antes do commit estão pendentes. [Contrato e verificações](../engineering/flows/dp-payroll.md#retificação-contábil-e-versões-pessoais).
+
 ## 11. Contador e conciliação
 
 Resumo por pessoa/geral; CSV/XLSX estruturado e PDF; leiaute e unidades acordados. Envio registra destinatários, arquivos e versão; e-mail é canal. Retorno vincula prévia/definitivos à versão. Conciliação aponta diferenças de pessoa, quantidade, evento e competência; correção gera nova prévia.

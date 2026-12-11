@@ -23,7 +23,7 @@ const { finalizeClosingMonth, readClosingSummary } = await import('../../src/fea
 // Ligada só neste arquivo: os testes do fechamento geral rodam com ela desligada.
 process.env.DP_TIME_ORGANIZATION_CLOSURE_ENABLED = 'true';
 const { readOrganizationOverview } = await import('../../src/features/dp/time-adjustments/organization-overview.server.ts');
-const { checkOverdueClosingPackages } = await import('../../src/features/dp/time-adjustments/closing-package.server.ts');
+const { checkOverdueClosingPackages, listClosingPackageFiles, readClosingPackageFile } = await import('../../src/features/dp/time-adjustments/closing-package.server.ts');
 const competence = '2026-08';
 const clock = { async read() { return { instant: new Date('2026-10-17T12:00:00.000Z') }; } };
 
@@ -225,7 +225,7 @@ test('banco, espelho e fechamento geral de quem mudou só saem na versão que co
   assert.deepEqual((await generateBankClosedCompetence(admin, competence, 1, bankDeps)).total, 1);
   let pending = (await summary(ids.orgB)).people.find((person) => person.uid === ids.mover);
   assert.equal(pending.awaitingOrganization, true);
-  assert.match((await readiness(ids.orgB)).people.find((person) => person.uid === ids.mover).reason, /outras organizações/);
+  assert.deepEqual((await readiness(ids.orgB)).people.map(({ uid }) => uid), [ids.stayer]);
   assert.equal((await readClosingSummary(admin, competence, packageDeps)).counts.total, 0);
 
   const first = await close(ids.orgA, 1);
@@ -237,7 +237,8 @@ test('banco, espelho e fechamento geral de quem mudou só saem na versão que co
   assert.notEqual(first.manifestHash, second.manifestHash);
   pending = (await summary(ids.orgB)).people.find((person) => person.uid === ids.mover);
   assert.equal(pending.closureVersion, 2);
-  assert.equal((await readiness(ids.orgB)).total, 2);
+  assert.deepEqual((await readiness(ids.orgB)).people.map(({ uid }) => uid), [ids.stayer]);
+  assert.deepEqual((await readiness(ids.orgA)).people.map(({ uid }) => uid), [ids.mover]);
   const statement = await readBankStatement(admin, { employeeUid: ids.mover, date: `${competence}-20` }, { ...bankDeps, now: () => new Date('2026-10-17T12:00:00.000Z') });
   assert.ok(!statement.statement || statement.closures[competence] === 2);
   const unassignedAdmin = { ...admin, decoded: { uid: `${ids.workspaceId}-unassigned-admin` } };
@@ -359,12 +360,12 @@ test('documento com assinatura ou recusa nunca é excluído, mesmo com o retorno
     // Sem conseguir consultar o provedor, nada é excluído e a intenção continua.
     { label: 'unknown', request: 'sent', providerActed: null },
   ];
-  for (const [index, item] of cases.entries()) {
+  for (const item of cases) {
     const { cancelRequestedPackage } = await import('../../src/features/dp/time-adjustments/closing-package-cancel.server.ts');
     const id = `${ids.workspaceId}-${item.label}`;
-    const pack = documentRef.collection('versions').doc('2').collection('packages').doc(`${ids.mover}-${index}`);
+    const pack = documentRef.collection('versions').doc('2').collection('packages').doc(ids.mover);
     await pack.set({ status: 'sent', uid: ids.mover, competence, closureVersion: 2, signatureRequestId: id, providerDocumentId: `doc-${item.label}`, cancelRequestedAt: '2026-10-17T12:00:00.000Z' });
-    await hrDbAdmin.collection('hrSignatureRequests').doc(id).set({ status: item.request, purpose: 'time_closing_package', employeeUid: ids.mover, competence, closureVersion: 2 });
+    await hrDbAdmin.collection('hrSignatureRequests').doc(id).set({ status: item.request, workspaceId: ids.workspaceId, purpose: 'time_closing_package', employeeUid: ids.mover, competence, closureVersion: 2 });
     const outcome = await cancelRequestedPackage(pack, { hrDb: hrDbAdmin, now: () => new Date('2026-10-17T13:00:00.000Z'),
       deleteDocument: async () => assert.fail('não pode excluir'),
       hasProviderAct: async () => { if (item.providerActed === null) throw new Error('fora do ar'); return item.providerActed; } });
@@ -375,15 +376,78 @@ test('documento com assinatura ou recusa nunca é excluído, mesmo com o retorno
   }
 });
 
+test('pacotes mensais anteriores são preservados na reabertura e no job; efeito anterior sem recibo continua bloqueado', async () => {
+  const { prepareRegionalPayrollCycle } = await import('../../src/features/dp/payroll-cycle/service.server.ts');
+  const { assertNoPriorPayrollEffect } = await import('../../src/features/dp/payroll-cycle/rectification-effects.server.ts');
+  for (const status of ['sending', 'sent', 'signed', 'failed']) {
+    const { ids, deps, admin, documentRef, close } = await scenario('org-protected-' + status);
+    await close(ids.orgA, 0);
+    await close(ids.orgB, 1);
+    const organizationKey = 'org:' + ids.orgB;
+    const cycle = await prepareRegionalPayrollCycle(admin, { action: 'prepare', competence, organizationKey, closureVersion: 2,
+      operationId: randomUUID() }, deps);
+    const pack = documentRef.collection('versions').doc('2').collection('packages').doc(ids.mover);
+    const request = hrDbAdmin.collection('hrSignatureRequests').doc(randomUUID());
+    const bytes = Buffer.from('%PDF-1.7\nPacote mensal sintético');
+    const bundle = { storagePath: 'fixture/' + pack.id, sha256: createHash('sha256').update(bytes).digest('hex') };
+    const saved = { uid: ids.mover, competence, closureVersion: 2, status, signatureRequestId: request.id,
+      providerDocumentId: status === 'failed' ? null : 'provider-' + request.id, bundle, sentAt: '2026-10-17T11:00:00Z' };
+    await pack.create(saved);
+    const signature = { status, workspaceId: ids.workspaceId, purpose: 'time_closing_package',
+      employeeUid: ids.mover, competence, closureVersion: 2, documentHash: bundle.sha256, providerDocumentId: saved.providerDocumentId };
+    await request.create(signature);
+    let consults = 0, deletes = 0;
+    const noProvider = { hasProviderAct: async () => { consults++; throw new Error('Provedor sintético indisponível'); },
+      deleteDocument: async () => { deletes++; } };
+    const originalSource = { workspaceId: ids.workspaceId, uid: ids.mover, competence, closureVersion: 2, cycleId: cycle.id };
+    const guard = (source = originalSource) => hrDbAdmin.runTransaction((tx) => assertNoPriorPayrollEffect(hrDbAdmin, tx, source));
+    await assert.rejects(guard(), { code: 'DP_PAYROLL_RECTIFICATION_MATERIAL_TREATMENT' });
+    await guard({ ...originalSource, uid: ids.stayer });
+    await guard({ ...originalSource, closureVersion: 1 });
+    await guard({ ...originalSource, workspaceId: ids.workspaceId + '-foreign' });
+    const reopened = await reopenOrganizationCompetence(admin, { competence, organizationKey: 'org:' + ids.orgA,
+      expectedVersion: 1, reason: 'Conferência técnica após reabertura' }, { ...deps, ...noProvider });
+    assert.deepEqual(reopened.cancellations, { requested: 0, cancelled: 0, failed: 0 });
+    assert.deepEqual((await pack.get()).data(), saved);
+    await pack.update({ cancelRequestedAt: '2026-10-17T12:00:00Z' });
+    const job = { ...deps, ...noProvider, now: () => new Date('2026-10-17T13:00:00Z'),
+      notices: { open: async () => assert.fail('intenção encerrada'), resolve: async () => {} } };
+    assert.equal((await checkOverdueClosingPackages(ids.workspaceId, job)).checked, 1);
+    assert.equal((await checkOverdueClosingPackages(ids.workspaceId, job)).checked, 0);
+    const kept = (await pack.get()).data();
+    assert.equal(kept.cancelRequestedAt, null);
+    assert.equal(kept.cancelPreservationReason, 'linked');
+    assert.equal(kept.status, status);
+    assert.equal(kept.cancelledAt, undefined);
+    assert.deepEqual((await request.get()).data(), signature);
+    assert.deepEqual(kept.bundle, bundle);
+    assert.equal(consults, 0); assert.equal(deletes, 0);
+    const history = await listClosingPackageFiles(admin, { competence, employeeUid: ids.mover }, deps);
+    assert.ok(history.entries.some((entry) => entry.version === 2 && entry.status === status && entry.files.includes('sent')));
+    const file = await readClosingPackageFile(admin, { competence, employeeUid: ids.mover, version: 2, attempt: 1, file: 'sent' },
+      { ...job, storage: { download: async (path) => { assert.equal(path, bundle.storagePath); return bytes; } } });
+    assert.deepEqual(file.bytes, bytes);
+  }
+});
+
 test('solicitação de outra pessoa não autoriza excluir documento', async () => {
   const { ids, documentRef } = await scenario('org-foreign');
   const { cancelRequestedPackage } = await import('../../src/features/dp/time-adjustments/closing-package-cancel.server.ts');
   const id = `${ids.workspaceId}-foreign`;
   const pack = documentRef.collection('versions').doc('2').collection('packages').doc(ids.mover);
+  await pack.parent.parent.set({ workspaceId: ids.workspaceId, competence, manifestHash: '1'.repeat(64) });
   await pack.set({ status: 'sent', uid: ids.mover, competence, closureVersion: 2, signatureRequestId: id, providerDocumentId: 'doc-x', cancelRequestedAt: '2026-10-17T12:00:00.000Z' });
   await hrDbAdmin.collection('hrSignatureRequests').doc(id).set({ status: 'sent', purpose: 'time_closing_package', employeeUid: ids.stayer, competence, closureVersion: 2 });
-  assert.equal(await cancelRequestedPackage(pack, { hrDb: hrDbAdmin, now: () => new Date('2026-10-17T13:00:00.000Z'),
-    deleteDocument: async () => assert.fail('não pode excluir'), hasProviderAct: async () => false }), 'failed');
+  for (const mismatch of [
+    { workspaceId: ids.workspaceId, employeeUid: ids.stayer, closureVersion: 2 },
+    { workspaceId: ids.workspaceId, employeeUid: ids.mover, closureVersion: 1 },
+    { workspaceId: 'another-workspace', employeeUid: ids.mover, closureVersion: 2 },
+  ]) {
+    await hrDbAdmin.collection('hrSignatureRequests').doc(id).update(mismatch);
+    assert.equal(await cancelRequestedPackage(pack, { hrDb: hrDbAdmin, now: () => new Date('2026-10-17T13:00:00.000Z'),
+      deleteDocument: async () => assert.fail('não pode excluir'),
+      hasProviderAct: async () => assert.fail('não pode consultar com vínculo alheio') }), 'failed');
+  }
   assert.equal((await pack.get()).get('status'), 'sent');
 });
 

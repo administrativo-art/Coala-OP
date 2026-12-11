@@ -3,6 +3,7 @@ import { hasFormalizationPermission } from "@/lib/hr-formalization-permissions";
 import { resolveUnitAccess, type UnitAccessUser } from "@/lib/unit-access";
 
 export const CONTEXT_ARCHIVE_FOLDERS = {
+  regionalPayroll: { label: "Folha regional" },
   admissionUploads: { label: "Anexos da admissão" },
   aso: { label: "Guias de ASO" },
   accountant: { label: "Formulários para contabilidade" },
@@ -21,6 +22,8 @@ export function managesUniformArchive(actor: Actor) {
     || actor.permissions.dp?.collaborators?.view === true && !actor.permissions.dp.collaborators.ownProfileOnly;
 }
 export function canViewContextArchive(source: ContextArchiveSource, actor: Actor) {
+  if (source === "regionalPayroll") return actor.permissions.dp?.view === true && actor.permissions.dp?.payroll?.view === true
+    && (actor.isDefaultAdmin || actor.permissions.settings?.manageUsers === true);
   if (source === "admissionUploads") return hasFormalizationPermission(actor.permissions, "documents.view", actor.isDefaultAdmin) && hasFormalizationPermission(actor.permissions, "view", actor.isDefaultAdmin);
   if (source === "receipts" || source === "pilotReceipts" || source === "uniforms") return true; // Only the authenticated person's records unless explicitly authorized otherwise.
   if (source === "aso" || source === "accountant") return hasFormalizationPermission(actor.permissions, source === "aso" ? "aso.view" : "accountant.view", actor.isDefaultAdmin);

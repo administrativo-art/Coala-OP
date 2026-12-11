@@ -9,6 +9,7 @@ import { adminApp, dbAdmin } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { isDocumentsDp, subjectFromPermissions } from '@/lib/hr/employee-document-access';
+import { assertEmployeeDocumentStoredPolicy } from '@/features/hr/lib/employee-document-access-server';
 import {
   canPublishManually, isPublishedToEmployee, resolvePublicationPolicy, shouldAutoPublish,
   type DocumentPublication, type DocumentPublicationPolicy, type DocumentPublicationTrigger,
@@ -146,6 +147,7 @@ async function documentForDp(context: ServerUserContext, id: string, deps: Depen
   const data = snapshot.data();
   if (!data || data.deletedAt) throw notFound();
   await assertDocumentUnitScope(context, text(data.employeeId), deps);
+  assertEmployeeDocumentStoredPolicy(context, data);
   return data;
 }
 
@@ -167,6 +169,8 @@ export async function changeDocumentPublication(context: ServerUserContext, inpu
     const current = data.publication as DocumentPublication | undefined;
     const at = deps.now().toISOString();
     if (input.action === 'publish') {
+      if (data.accessPolicyId === 'ADMIN_ONLY') throw new AppError({ code: 'EMPLOYEE_DOCUMENT_NOT_PUBLISHABLE', kind: 'CONFLICT',
+        safeMessage: 'Este pacote é restrito à administração. Use a trilha própria de documentos e assinatura.' });
       if (current?.status === 'published') return current;
       if (!canPublishManually(resolvePublicationPolicy(text(data.documentTypeCode), overrides), data)) {
         throw new AppError({ code: 'EMPLOYEE_DOCUMENT_NOT_PUBLISHABLE', kind: 'CONFLICT', safeMessage: 'Este documento não pode ser publicado: tipo restrito, não identificado ou assinatura pendente.' });
@@ -360,6 +364,7 @@ export async function organizeEmployeeArchiveDocument(context: ServerUserContext
   const employeeId = text(rows[0].data.employeeId);
   if (!employeeId || rows.some((row) => text(row.data.employeeId) !== employeeId)) throw notFound();
   await assertDocumentUnitScope(context, employeeId, deps);
+  for (const row of rows) assertEmployeeDocumentStoredPolicy(context, row.data);
   if (rows.length > 1) {
     const groupKey = organizationGroupKey(rows[0].data, rows[0].id);
     if (!groupKey || rows.some((row) => organizationGroupKey(row.data, row.id) !== groupKey)) {

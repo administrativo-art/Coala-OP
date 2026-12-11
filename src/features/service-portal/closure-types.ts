@@ -24,6 +24,7 @@ export type ProviderClosureContent = {
   };
   documents: Array<{ kind: 'payslip'; filename: string; sha256: string }>;
 };
+export type DeliveredClosureContent = ProviderClosureContent & { deliveryInstruction?: string; payslipFilename?: string };
 export type ClosureReleaseSelection = { grantId: string; employeeUid: string; includePayslip: boolean };
 export type ClosureReleaseInput = ClosureReleaseSelection & {
   requestId: string; expectedSourceHash: string; expectedEmploymentProofHash: string;
@@ -31,7 +32,7 @@ export type ClosureReleaseInput = ClosureReleaseSelection & {
 export type ClosureReleasePreview = { content: ProviderClosureContent; sourceHash: string; employmentProofHash: string };
 export type ProviderClosureRow = {
   releaseId: string; employeeUid: string; employeeName: string; cpfMasked?: string; closureVersion: number;
-  status: 'available' | 'reopened' | 'outdated' | 'employment_changed'; releasedAt: string;
+  status: 'available' | 'reopened' | 'outdated' | 'employment_changed' | 'awaiting_accountant_seal'; releasedAt: string;
 };
 export type ClosureAccessInput = { grantId: string; releaseId: string; action: 'open' | 'download_payslip' };
 export type ClosureReleaseDependencies = {
@@ -43,6 +44,7 @@ export type ClosureReleaseDependencies = {
 export type ProviderClosureRelease = {
   id: string; workspaceId: string; memberId: string; officeId: string; grantId: string;
   employeeUid: string; employerUnitId: string; competence: string; closureVersion: number;
+  deliveryProtocol?: 'monthly_seal_v1';
   content: ProviderClosureContent; contentHash: string; sourceHash: string; employmentProofHash: string;
   historyId: string; historyRevision: number; createdAt: string; createdBy: string; requestId: string;
   payslip: { documentId: string; employeeId: string; version: number; storagePath: string; sha256: string } | null;

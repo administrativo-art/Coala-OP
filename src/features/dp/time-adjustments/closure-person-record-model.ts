@@ -153,6 +153,38 @@ export type ClosurePersonFlags = { requests: number; alerts: number | null; auto
 /** Falta automática fica marcada na pessoa, mas não há o que decidir nela: não conta como pendência. */
 export const hasSomethingToTreat = (flags: ClosurePersonFlags) => flags.requests > 0 || (flags.alerts ?? 0) > 0;
 
+/**
+ * Abertura direta numa pessoa, uma vez por competência e regional, com o mês aberto ou fechado.
+ * `openedFor` é a última chave atendida, pela abertura automática ou pela volta à visão da regional.
+ * Sem chave (carregando, erro ou equipe vazia) a tela mantém o próprio aviso.
+ */
+export function closureAutoOpen({ competence, region, team, open, awaitingAlerts, openedFor }: {
+  competence: string;
+  /** Regional ativa; `null` enquanto o mês ou a separação por regional não responderam. */
+  region: string | null;
+  /** Equipe da regional, na ordem da lista. */
+  team: Array<{ uid: string; flags: ClosurePersonFlags }>;
+  /** Só no mês aberto a pendência escolhe quem abre; fechado, abre a primeira da equipe. */
+  open: boolean;
+  /** Alertas pedidos ao servidor e ainda sem resposta. Mês fechado não os pede, então não os espera. */
+  awaitingAlerts: boolean;
+  openedFor: string | null;
+}): { key: string | null; opening: boolean; target: string | null } {
+  const key = region && team.length ? `${competence}/${region}` : null;
+  const opening = key !== null && openedFor !== key;
+  const target = !opening || (open && awaitingAlerts) ? null : open ? firstPersonToOpen(team) : team[0].uid;
+  return { key, opening, target };
+}
+
+/**
+ * Abrir uma pessoa só pode gerar apuração do banco de horas com o mês ou a regional comprovadamente abertos.
+ * Em regional fechada, quem aguarda outra organização ainda aparece com o mês próprio aberto, e navegar não grava.
+ * Enquanto a separação por regional não respondeu, a situação é desconhecida e nada é gerado.
+ */
+export function closureBankAutoGeneration({ regionOpen, regionResolved }: { regionOpen: boolean; regionResolved: boolean }) {
+  return regionOpen && regionResolved;
+}
+
 /** Quem abre ao entrar no mês: a primeira da lista (alfabética) com algo a tratar; sem ninguém, a primeira. */
 export function firstPersonToOpen(people: Array<{ uid: string; flags: ClosurePersonFlags }>) {
   return (people.find((item) => hasSomethingToTreat(item.flags)) ?? people[0])?.uid ?? null;
