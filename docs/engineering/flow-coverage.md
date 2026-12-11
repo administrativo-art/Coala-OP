@@ -190,3 +190,14 @@ Itens 6/7 do fechamento implementados localmente: grade por situação e closing
 [Fluxo](flows/function-remuneration.md): catálogo → API transacional → eventos imutáveis e referências atuais; leitura protegida na ficha DP e RH. Testes direcionados incluem base/líder, concorrência, replay, cursor, escopo e entrada BRL. Evidências de execução no chamado; implantação depende de CI e conferência do rollout.
 
 03/12/2026 — O [reconhecimento de boleto direto](flows/financial-inbox.md#reconhecimento-de-boleto-já-tratado) liga mensagens existentes ao pedido atual com prova documental. As projeções da Caixa acompanham observação do banco, substituição e conciliação. Aplicação local com publicação e conferência real pendentes.
+
+2026-12-10 — Folha regional no Portal do Contador traçada entre habilitação RH, prova vigente de toda a equipe, conversa individual, recepção, Acervo e revisão humana. A UI autenticada está ligada às APIs locais. O ensaio Playwright e a capacidade de upload no gateway publicado seguem pendentes. [Folha regional](flows/dp-payroll.md#portal-do-contador-integrado-ao-ciclo-regional).
+
+10/12/2026 — A [folha regional](flows/dp-payroll.md#premiação-de-metas-na-revisão-do-extrato) consome a premiação individual congelada de [Metas](flows/goals.md#origem-de-premiação-na-folha-regional) sob prova de identidade, unidade e workspace. A cobertura legada é delimitada no guia de Metas e segue pendente no inventário pessoal.
+
+
+10/12/2026 — Correção multirregional da equipe de lançamento traçada desde a conclusão canônica no RH até a prontidão, as listas, o portal e o Financeiro. A prova distingue a regional e a versão que completaram a pessoa e recusa uma parte reaberta. [Contrato, custo e limites](flows/dp-payroll.md#equipe-de-lançamento-em-fechamento-multirregional).
+
+10/12/2026 — Retificação contábil e edições do contracheque traçadas nas fontes locais. A instrução selada é comum aos canais, com projeção individual autorizada e edição pessoal selecionada por ponteiro. A validação em demo desta alteração e a integração visual estão pendentes. [Folha regional](flows/dp-payroll.md#retificação-contábil-e-versões-pessoais).
+
+10/12/2026 — Ajustes locais no caminho individual do contador, na retomada do job PTRP e no encaminhamento salarial foram registrados no [fluxo de retificação](flows/dp-payroll.md#retificação-contábil-e-versões-pessoais). Os cenários de integração para o novo delta aguardam execução em emulador. Os grupos mantêm sua classificação anterior.

@@ -64,7 +64,10 @@ test('webhook recebe recibo no ciclo aprovado, vincula titular exato, isola e bl
         jobRoleName: null, jobFunctionNames: [], employer: { unitId, unitName: 'Fiscal', address: 'Address', cnpj,
           identityStatus: 'catalog_identifiers_consistent_unverified' } }] }),
     track(closureRef).set({ workspaceId, competence, organizations: { [organizationKey]: { status: 'closed', version: 1,
-      manifestHash: 'manifest', unitIds: [unitId], peopleCount: 1 } } }),
+      manifestHash: 'manifest', unitIds: [unitId], peopleCount: 1, frozenDays: { [uid]: '1'.repeat(30) } } },
+      completions: { [uid]: { version: 1, parts: { [organizationKey]: 1 } } } }),
+    track(closureRef.collection('versions').doc('1')).set({ workspaceId, competence, organizationKey, status: 'closed', manifestHash: 'manifest' }),
+    track(closureRef.collection('versions').doc('1').collection('people').doc(uid)).set({ uid }),
     track(cycleRef).set({ id: cycleId, workspaceId, competence, organizationKey, closureVersion: 1, closureManifestHash: 'manifest',
       unitIds: [unitId], personCount: 1, subjectKeys: [`main.users:${uid}`], status: 'awaiting_receipts', micro: 'awaiting_receipts',
       revision: 4, approvedStatementVersionId: statementId, approvedStatementHash: statementHash,
@@ -149,6 +152,8 @@ test('webhook recebe recibo no ciclo aprovado, vincula titular exato, isola e bl
   assert.equal((await reviewReceipt(actor, review, reviewDeps)).replayed, true);
   assert.equal(storageAttempts, 2, 'replay após Storage não regrava');
   assert.equal((await ownerRef.get()).get('status'), 'approved');
+  assert.equal((await ownerRef.get()).get('fiscalEmployerUnitId'), null,
+    'vínculo legado não inventa unidade fiscal ausente');
   assert.equal((await derivativeRef.get()).get('status'), 'stored');
   track(hrDbAdmin.collection('dp_payrollReceiptEvents').doc(`${receiptId}_${versionId}`));
   // Divergent v2 gets a human correction in the RFC receipt thread; v3 can be reviewed without reopening the statement.

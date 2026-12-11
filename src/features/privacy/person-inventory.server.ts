@@ -24,11 +24,15 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;
   if (source.permissionPolicy === "cursor-private") return false;
   if (source.permissionPolicy === "payroll-private") return false;
+  if (source.permissionPolicy === "payroll-reference") return !actor.viewAs && actor.permissions.dp?.view === true
+    && actor.permissions.dp?.payroll?.view === true;
   if (source.permissionPolicy === "payroll-finance-review" && actor.viewAs) return false;
   if (source.permissionPolicy === "salary-catalog" && actor.viewAs) return false;
   if (DP_ADMIN_POLICIES.has(source.permissionPolicy) && actor.viewAs) return false;
   if (source.permissionPolicy === "responsibility-admin") return actor.permissions.dp?.view === true
     && actor.permissions.dp?.responsibilities?.manage === true && resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin }).allUnits;
+  if (["payroll-regional-original-actors", "payroll-regional-original-participants"].includes(source.id)
+    && !(actor.isDefaultAdmin || actor.permissions.settings?.manageUsers === true)) return false;
   if (source.permissionPolicy === "payroll-admin") return actor.permissions.dp?.view === true
     && actor.permissions.dp?.payroll?.view === true && resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin }).allUnits;
   if (source.permissionPolicy === "shift-swap-inventory") return actor.permissions.dp?.view === true
@@ -101,6 +105,8 @@ export function canViewPersonRecord(actor: ServerUserContext, source: Source, da
     case "finance-workspace": case "admin-global": case "parent-employee": case "person-workspace-unit": case "record-workspace": return true;
     case "receipt-execution-unit": return unit((data?.snapshot as Record<string, unknown> | undefined)?.executionUnitId);
     case "execution-unit": return unit(data?.executionUnitId);
+    case "payroll-record-units": return data?.workspaceId === actor.workspace_id && Array.isArray(data.unitIds)
+      && data.unitIds.length > 0 && data.unitIds.every(unit);
     case "adjustment-units": {
       const units = data?.unitIds;
       return Array.isArray(units) && units.length > 0 ? units.every(unit) : unit(data?.unitId);
@@ -155,6 +161,9 @@ function coherentPurchasePixIndication(request: FirebaseFirestore.DocumentData, 
 }
 
 export async function canViewPersonSourceRow(actor: ServerUserContext, source: Source, doc: FirebaseFirestore.QueryDocumentSnapshot) {
+  if (["payroll-regional-original-actors", "payroll-regional-original-participants"].includes(source.id))
+    return doc.get("archiveContext") === "regionalPayroll" && doc.get("accessPolicyId") === "ADMIN_ONLY"
+      && canViewPersonRecord(actor, source, doc.data());
   if (source.id === "financial-entity-person-pix-requests" || source.id === "financial-purchase-pix-request-confirmers") {
     const data = doc.data();
     const expenseId = data.expenseId;
@@ -272,17 +281,26 @@ function sourceRef(source: Source, refs: SubjectRef[], selected: SubjectRef) {
 }
 
 function referenceItem(doc: FirebaseFirestore.DocumentSnapshot, source: Source) {
-  const processFields = ["onboardingId", "signatureRequestId", "sourceGeneratedDocumentId", "sourceOnboardingId", "sourceCustodyTransferId", "sourceAssetId"];
+  const processFields = ["payrollCycleId", "payrollStatementVersionId", "payrollReceiptVersionId", "payrollStatementSourceId", "onboardingId", "signatureRequestId", "sourceGeneratedDocumentId", "sourceOnboardingId", "sourceCustodyTransferId", "sourceAssetId"];
   const links = Object.fromEntries(processFields.flatMap((field) => {
     const value = doc.get(field);
     return typeof value === "string" && value && !value.includes("/") ? [[field, value]] : [];
   }));
-  const version = doc.get("version");
+  const version = doc.get("version") ?? (source.permissionPolicy === "payroll-reference" ? doc.get("revision") : undefined);
+  if (source.permissionPolicy === "payroll-reference") return { id: doc.id, recordPath: doc.ref.path, database: source.database,
+    collection: source.collection, role: source.role, links: Object.fromEntries(["currentPreviewId", "previewId", "cycleId", "receiptId"]
+      .flatMap((field) => /^[a-f0-9]{64}$/.test(doc.get(field)) ? [[field, doc.get(field)]] : [])),
+    version: Number.isSafeInteger(version) ? version : null, storageReferences: [] };
   const storageReferences = ["storagePath", "pdfStoragePath", "signedStoragePath"].flatMap((field) => {
     const path = doc.get(field);
     if (typeof path !== "string" || !path) return [];
     const safe = /^(generated-documents|hr\/employee-documents|signed-documents|signature-documents)\/[a-zA-Z0-9/_-]+\.[a-zA-Z0-9]+$/.test(path);
-    return [{ field, path: safe ? path : null, available: true }];
+    const payrollPath = doc.get("archiveContext") === "regionalPayroll" && doc.get("accessPolicyId") === "ADMIN_ONLY"
+      && ["payroll-regional-original-actors", "payroll-regional-original-participants"].includes(source.id)
+      && typeof doc.get("workspaceId") === "string" && typeof doc.get("payrollCycleId") === "string"
+      && path.startsWith(`hr/payroll-cycles/${doc.get("workspaceId")}/${doc.get("payrollCycleId")}/`)
+      && /^hr\/payroll-cycles\/[A-Za-z0-9_-]+\/[a-f0-9]{64}\/[A-Za-z0-9/_-]+\.pdf$/.test(path);
+    return [{ field, path: safe || payrollPath ? path : null, available: true }];
   });
   return { id: doc.id, recordPath: doc.ref.path, database: source.database, collection: source.collection, role: source.role,
     links, version: typeof version === "number" || typeof version === "string" ? version : null, storageReferences };
@@ -319,7 +337,7 @@ export async function collectPersonSource(params: {
       : group ? db.collectionGroup(source.collection) : db.collection(source.collection);
     let query: FirebaseFirestore.Query = collection;
     if (source.field !== "__parent__") query = source.namespace === "subjectKeys" ? query.where(source.field, "array-contains-any", prepared.resolution.refs.map(subjectKey)) : query.where(source.field, source.queryMode === "array-contains" ? "array-contains" : "==", value);
-    if (["responsibility-admin", "payroll-admin", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
+    if (["responsibility-admin", "payroll-admin", "payroll-reference", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
     else if (DP_ADMIN_POLICIES.has(source.permissionPolicy)) query = query.where(Filter.or(
       Filter.where("workspaceId", "==", actor.workspace_id), Filter.where("workspace_id", "==", actor.workspace_id),
     ));

@@ -46,16 +46,19 @@ function snapshot(ref: MemoryReference, row?: Row) {
   return { exists: Boolean(row), id: ref.id, ref, data: () => row ? structuredClone(row) : undefined, get: (key: string) => row?.[key] };
 }
 class MemoryCollection {
-  private filters: Array<[string, unknown]> = [];
+  private filters: Array<[string, string, unknown]> = [];
+  private order = '';
   private maximum = Infinity;
   constructor(private db: MemoryDatabase, private name: string) {}
   doc(id: string) { return new MemoryReference(this.db, this.name + '/' + id); }
-  where(field: string, _operator: string, value: unknown) { this.filters.push([field, value]); return this; }
+  where(field: string, operator: string, value: unknown) { this.filters.push([field, operator, value]); return this; }
+  orderBy(field: string) { this.order = field; return this; }
   limit(value: number) { this.maximum = value; return this; }
   async get() {
     const depth = this.name.split('/').length + 1;
     const docs = [...this.db.rows].filter(([path, row]) => path.startsWith(this.name + '/') && path.split('/').length === depth
-      && this.filters.every(([field, value]) => row[field] === value)).sort(([left], [right]) => left.localeCompare(right))
+      && this.filters.every(([field, op, value]) => op === 'in' ? (value as unknown[]).includes(row[field]) : row[field] === value))
+      .sort(([leftId, left], [rightId, right]) => String(left[this.order] ?? '').localeCompare(String(right[this.order] ?? '')) || leftId.localeCompare(rightId))
       .slice(0, this.maximum).map(([path, row]) => snapshot(new MemoryReference(this.db, path), row));
     return { docs, size: docs.length, empty: !docs.length };
   }
@@ -97,7 +100,7 @@ function fixture() {
   main.rows.set('dp_units/employer-a', { name: 'Empresa A', cnpj });
   main.rows.set('providerMembers/member-a', { id: 'member-a', workspaceId: 'coala', officeId: 'office-a', active: true, status: 'active', profile: 'accounting', accountType: 'service_provider' });
   main.rows.set('providerOffices/office-a', { id: 'office-a', workspaceId: 'coala', active: true });
-  main.rows.set('providerPortalGrants/' + grantId, { id: grantId, workspaceId: 'coala', officeId: 'office-a', memberId: 'member-a', employerUnitId: 'employer-a', competence, expiresAt: '2026-04-01T12:00:00Z', revokedAt: null });
+  main.rows.set('providerPortalGrants/' + grantId, { id: grantId, workspaceId: 'coala', officeId: 'office-a', memberId: 'member-a', employerUnitId: 'employer-a', competence, createdAt: '2026-03-03T12:00:00Z', expiresAt: '2026-04-01T12:00:00Z', revokedAt: null });
   const head = createHash('sha256').update(JSON.stringify(['coala', uid])).digest('hex');
   const historyId = head + '_r1';
   main.rows.set('dp_employmentReferenceHeads/' + head, { revision: 1, historyId });
@@ -135,6 +138,15 @@ function fixture() {
   return { main, hr, month, mirror, deps, context, principal, grantId, selection, closurePath, frozen, release, historyId, addLines: (lines: typeof extraLines) => { extraLines = lines; }, setMissing: (months: string[], days: number | null) => { missing = months; expiration = { days, destination: 'payroll' }; } };
 }
 
+function historicalExposure(f: ReturnType<typeof fixture>, releaseId: string) {
+  const release = f.hr.rows.get('providerClosureReleases/' + releaseId)!;
+  delete release.deliveryProtocol;
+  f.main.rows.set('providerPortalAudit/' + releaseId, { releaseId, event: 'closure_open', actorUid: null,
+    workspaceId: f.principal.workspaceId, officeId: f.principal.officeId, memberId: f.principal.memberId,
+    actorMemberId: f.principal.memberId, employeeUid: uid, employerUnitId: 'employer-a', competence,
+    closureVersion: 1, at: release.createdAt });
+}
+
 test('projection preserves accounting quantities and omits HR reasons, third parties and full CPF', () => {
   const f = fixture();
   const content = buildProviderClosureContent({ mirror: f.mirror, month: f.month, movements: [], employer: { unitId: 'employer-a', name: 'Empresa A', cnpj } });
@@ -169,11 +181,21 @@ test('preview and release require explicit source confirmation and repeat withou
   const [first, second] = await Promise.all([releaseClosureToProvider(f.context, input, f.deps), releaseClosureToProvider(f.context, input, f.deps)]);
   assert.equal(first.releaseId, second.releaseId);
   assert.equal([...f.hr.rows.keys()].filter((key) => key.startsWith('providerClosureReleases/')).length, 1);
+  await assert.rejects(readReleasedClosure(f.principal, f.grantId, first.releaseId, f.deps));
+  await assert.rejects(recordClosureAccess(f.principal, { grantId: f.grantId, releaseId: first.releaseId, action: 'open' }, f.deps));
+  assert.equal((await listReleasedClosures(f.principal, f.grantId, f.deps))[0].status, 'awaiting_accountant_seal');
+  historicalExposure(f, first.releaseId);
+  const audit = f.main.rows.get('providerPortalAudit/' + first.releaseId)!;
+  audit.actorMemberId = 'another-member';
+  await assert.rejects(readReleasedClosure(f.principal, f.grantId, first.releaseId, f.deps));
+  f.main.rows.delete('providerPortalAudit/' + first.releaseId);
+  await assert.rejects(readReleasedClosure(f.principal, f.grantId, first.releaseId, f.deps));
+  historicalExposure(f, first.releaseId);
   const beforeReads = f.main.rows.size + f.hr.rows.size;
-  assert.equal((await readReleasedClosure(f.principal, f.grantId, first.releaseId, f.deps)).employee.uid, uid);
-  assert.equal((await listReleasedClosures(f.principal, f.grantId, f.deps))[0].status, 'available');
+  await assert.rejects(readReleasedClosure(f.principal, f.grantId, first.releaseId, f.deps));
+  assert.equal((await listReleasedClosures(f.principal, f.grantId, f.deps))[0].status, 'awaiting_accountant_seal');
   assert.equal(f.main.rows.size + f.hr.rows.size, beforeReads);
-  await recordClosureAccess(f.principal, { grantId: f.grantId, releaseId: first.releaseId, action: 'open' }, f.deps);
+  await assert.rejects(recordClosureAccess(f.principal, { grantId: f.grantId, releaseId: first.releaseId, action: 'open' }, f.deps));
   assert.equal([...f.main.rows].filter(([key]) => key.startsWith('providerPortalAudit/')).length, 1);
 });
 
@@ -228,10 +250,13 @@ test('payslip requires explicit selection, reciprocal HR identity and the packag
   const preview = await previewClosureRelease(f.context, selected, f.deps);
   assert.equal(preview.content.documents[0].kind, 'payslip');
   const released = await releaseClosureToProvider(f.context, { ...selected, requestId: randomUUID(), expectedSourceHash: preview.sourceHash, expectedEmploymentProofHash: preview.employmentProofHash }, f.deps);
-  assert.deepEqual((await readReleasedPayslip(f.principal, f.grantId, released.releaseId, f.deps)).bytes, bytes);
+  await assert.rejects(readReleasedPayslip(f.principal, f.grantId, released.releaseId, f.deps));
+  historicalExposure(f, released.releaseId);
+  await assert.rejects(readReleasedPayslip(f.principal, f.grantId, released.releaseId, f.deps));
+  assert.equal(preview.content.documents[0].sha256, createHash('sha256').update(bytes).digest('hex'));
   f.hr.rows.get(f.frozen + '/packages/' + uid)!.status = 'signed';
   f.hr.rows.get(f.frozen + '/packages/' + uid)!.updatedAt = '2026-03-04T12:00:00Z';
-  assert.equal((await listReleasedClosures(f.principal, f.grantId, f.deps))[0].status, 'available');
+  assert.equal((await listReleasedClosures(f.principal, f.grantId, f.deps))[0].status, 'awaiting_accountant_seal');
   f.deps.readStorage = async () => Buffer.from('%PDF-1.7\nArquivo adulterado');
   await assert.rejects(readReleasedPayslip(f.principal, f.grantId, released.releaseId, f.deps));
   f.hr.rows.get('employees/hr-a')!.source_user_id = 'another-person';
@@ -272,7 +297,9 @@ test('a newly approved release replaces the pointer without overwriting the old 
   assert.notEqual(first.releaseId, second.releaseId);
   assert.equal([...f.hr.rows.keys()].filter((key) => key.startsWith('providerClosureReleases/')).length, 2);
   await assert.rejects(readReleasedClosure(f.principal, f.grantId, first.releaseId, f.deps));
-  assert.equal((await readReleasedClosure(f.principal, f.grantId, second.releaseId, f.deps)).payroll.creditMinutes, 10);
+  historicalExposure(f, second.releaseId);
+  await assert.rejects(readReleasedClosure(f.principal, f.grantId, second.releaseId, f.deps));
+  assert.equal(second.content.payroll.creditMinutes, 10);
   assert.equal(sha256(f.hr.rows.get('providerClosureReleases/' + first.releaseId)!.content), sha256(first.content));
 });
 
@@ -383,7 +410,7 @@ test('unrelated legacy calculations from the previous month do not block a month
   assert.equal(preview.content.payroll.payrollOvertimeMinutes, 60);
 });
 
-test('closed v3 calculation reaches accounting without reprocessing or changing its source', async () => {
+test('closed v3 calculation is prepared without reprocessing and waits for the accounting seal', async () => {
   const f = fixture();
   const path = f.frozen + '/timeBank/' + uid;
   const saved = { ...f.hr.rows.get(path)!, algorithmVersion: 'time-bank-v3' };
@@ -392,8 +419,9 @@ test('closed v3 calculation reaches accounting without reprocessing or changing 
   const preview = await previewClosureRelease(f.context, f.selection, f.deps);
   assert.equal(preview.content.payroll.payrollOvertimeMinutes, 60);
   const result = await f.release();
-  const released = await readReleasedClosure(f.principal, f.grantId, result.releaseId, f.deps);
-  assert.ok(released);
+  historicalExposure(f, result.releaseId);
+  await assert.rejects(readReleasedClosure(f.principal, f.grantId, result.releaseId, f.deps));
+  assert.equal(result.content.payroll.payrollOvertimeMinutes, 60);
   assert.deepEqual(f.hr.rows.get(path), before);
   assert.equal(f.hr.rows.get(f.closurePath)?.version, 1);
 });

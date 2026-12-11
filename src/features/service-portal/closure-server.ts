@@ -1,6 +1,11 @@
 import { withFrozenHolidays } from '@/features/dp/time-bank/frozen-holidays.server';
 import 'server-only';
 
+import { assertCurrentPayrollTeam, assertPayrollPartManifests, proveFrozenPayrollPerson } from '@/features/dp/payroll-cycle/launch-team.server';
+
+import { deliveryInstruction, portalDeliveryRow, publicDeliveryRow, readPortalSeal } from '@/features/dp/payroll-cycle/delivery.server';
+import type { RegionalPayrollCycle } from '@/features/dp/payroll-cycle/model';
+import { payrollCycleId } from '@/features/dp/payroll-cycle/semantic-hash';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DocumentData, DocumentReference, Firestore, Transaction } from 'firebase-admin/firestore';
 import type { ServerUserContext } from '@/lib/auth-server';
@@ -21,7 +26,7 @@ import { competenceRange, sha256, type ClosurePerson } from '@/features/dp/time-
 import { MIRROR_RENDERER_VERSION, mirrorSnapshotHash, type MirrorSnapshot } from '@/features/dp/time-adjustments/mirror-core';
 import { checkedPayrollRubrics } from './payroll-rubrics';
 import type { PortalPrincipal, ProviderGrant, ProviderOffice, StoredProviderMember } from './types';
-import type { ClosureAccessInput, ClosureReleaseDependencies, ClosureReleaseInput, ClosureReleaseSelection, ProviderClosureAccess, ProviderClosureContent, ProviderClosureRelease, ProviderClosureRow } from './closure-types';
+import type { ClosureAccessInput, ClosureReleaseDependencies, ClosureReleaseInput, ClosureReleaseSelection, DeliveredClosureContent, ProviderClosureAccess, ProviderClosureContent, ProviderClosureRelease, ProviderClosureRow } from './closure-types';
 
 const defaults: ClosureReleaseDependencies = {
   mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date(), randomId: randomUUID,
@@ -58,7 +63,7 @@ function manager(context: ServerUserContext, employerUnitId?: string) {
 async function grantFor(deps: ClosureReleaseDependencies, workspaceId: string, grantId: string, principal?: PortalPrincipal) {
   return deps.mainDb.runTransaction(async (tx) => {
     const grant = (await tx.get(deps.mainDb.collection('providerPortalGrants').doc(grantId))).data() as ProviderGrant | undefined;
-    if (!grant || grant.id !== grantId || grant.workspaceId !== workspaceId || grant.revokedAt || grant.expiresAt <= deps.now().toISOString()) throw fail('Autorização indisponível.', 'AUTHORIZATION');
+    if (!grant || grant.id !== grantId || grant.workspaceId !== workspaceId || grant.revokedAt !== null || !(Date.parse(grant.expiresAt) > deps.now().getTime())) throw fail('Autorização indisponível.', 'AUTHORIZATION');
     if (principal && (grant.memberId !== principal.memberId || grant.officeId !== principal.officeId || grant.workspaceId !== principal.workspaceId)) throw fail('Autorização indisponível.', 'AUTHORIZATION');
     const [memberDoc, officeDoc, employer] = await Promise.all([
       tx.get(deps.mainDb.collection('providerMembers').doc(grant.memberId)),
@@ -91,7 +96,7 @@ async function employmentProof(deps: ClosureReleaseDependencies, workspaceId: st
 }
 type MirrorRecord = { snapshot: MirrorSnapshot; snapshotHash: string; rendererVersion: string };
 type HrSources = {
-  closureVersion: number; manifestHash: string; person: ClosurePerson; mirror: MirrorRecord;
+  organizationKey?: string; closureVersion: number; manifestHash: string; person: ClosurePerson; mirror: MirrorRecord;
   month: BankMonthDocument; previous?: BankMonthDocument; movements: BankManualMovement[];
   statement: { lines: BankStatementLine[]; policy: unknown; missing: string[]; expiration: { days: number | null; destination: string } | null };
   package: DocumentData | null; payslipEmployee: DocumentData | null; payslipDoc: DocumentData | null; payslipId: string | null;
@@ -104,7 +109,9 @@ function assertBank(month: BankMonthDocument | undefined, uid: string, competenc
 type FrozenClosure = { status?: string; version?: number; manifestHash?: string; workspaceId?: string; competence?: string; peopleCount?: number };
 async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, workspaceId: string, competence: string, uid: string, includePayslip: boolean): Promise<HrSources> {
   const closure = closureRecords(deps.hrDb).doc(closureKey(workspaceId, competence));
-  const current = personClosureView((await tx.get(closure)).data() as FrozenClosure | undefined, uid);
+  const stored = await tx.get(closure);
+  const current = personClosureView(stored.data() as FrozenClosure | undefined, uid);
+  const organizationKey = (current as (FrozenClosure & { organizationKey?: string }) | undefined)?.organizationKey;
   const version = Number(current?.version);
   if (current?.status !== 'closed' || !Number.isSafeInteger(version) || version < 1) throw fail('A competência precisa estar fechada.');
   const frozen = closureVersions(closure).doc(String(version));
@@ -118,6 +125,19 @@ async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, work
   const mirror = mirrorDoc.data() as MirrorRecord | undefined;
   if (current.workspaceId !== workspaceId || current.competence !== competence || !manifest.exists || manifest.get('manifestHash') !== manifestHash
     || !person || person.uid !== uid || !mirror || mirror.rendererVersion !== MIRROR_RENDERER_VERSION) throw fail('O fechamento ou o espelho desta pessoa está incompleto.');
+  if (organizationKey) {
+    const scope = { workspaceId, competence, organizationKey, closureVersion: version };
+    const parts = proveFrozenPayrollPerson(stored, manifest, personDoc, scope, manifestHash);
+    if (stored.get('competence') !== competence || manifest.get('workspaceId') !== workspaceId
+      || manifest.get('competence') !== competence || manifest.get('organizationKey') !== organizationKey || !parts) {
+      throw fail('Uma parte congelada do mês da pessoa mudou.');
+    }
+    try { await assertPayrollPartManifests(stored, scope, parts, tx); }
+    catch (cause) {
+      if (cause instanceof AppError && cause.code === 'DP_PAYROLL_CLOSURE_STALE') throw fail('Uma parte congelada do mês da pessoa mudou.');
+      throw cause;
+    }
+  }
   const snapshot = mirror.snapshot;
   if (snapshot?.schemaVersion !== 1 || snapshot.workspaceId !== workspaceId || snapshot.employee.uid !== uid
     || snapshot.competence !== competence || snapshot.closureVersion !== version || snapshot.manifestHash !== manifestHash
@@ -171,7 +191,7 @@ async function hrSources(deps: ClosureReleaseDependencies, tx: Transaction, work
   const policy = statement.policy ? { id: statement.policy.id, version: statement.policy.version, enabled: statement.policy.enabled, cycle: statement.policy.cycle } : null;
   const financial = { lines: statement.statement.lines.filter((line) => line.competence === competence), policy, expiration: statement.expiration,
     missing: statement.statement.missing.filter((month) => month <= competence) };
-  return { closureVersion: version, manifestHash, person, mirror, month, previous, movements, statement: financial, package: pack, payslipEmployee, payslipDoc, payslipId };
+  return { organizationKey, closureVersion: version, manifestHash, person, mirror, month, previous, movements, statement: financial, package: pack, payslipEmployee, payslipDoc, payslipId };
 }
 
 function activityDates(source: HrSources) {
@@ -306,7 +326,7 @@ function sourceHash(source: HrSources) {
       replacesMinutes: item.replacesMinutes ?? null, sourceClosureVersion: item.sourceClosureVersion ?? null, line: item.line, counterLine: item.counterLine ?? null })),
     statement: { lines: source.statement.lines, policy: source.statement.policy, expiration: source.statement.expiration }, package: source.package, payslip: source.payslipDoc, payslipEmployee: source.payslipEmployee });
 }
-function accessId(grantId: string, uid: string) { return sha256([grantId, uid]); }
+export function providerClosureAccessId(grantId: string, uid: string) { return sha256([grantId, uid]); }
 async function ready(deps: ClosureReleaseDependencies, context: ServerUserContext, competence: string, version: number, uid: string) {
   // Por organização, a prontidão é a da organização que completou o mês da pessoa, na versão dela.
   const stored = await closureRecords(deps.hrDb).doc(closureKey(context.workspace_id, competence)).get();
@@ -427,9 +447,9 @@ export async function releaseClosureToProvider(context: ServerUserContext, input
     const at = deps.now().toISOString();
     const release: ProviderClosureRelease = { id: ref.id, workspaceId: grant.workspaceId, memberId: grant.memberId, officeId: grant.officeId,
       grantId: grant.id, employeeUid: input.employeeUid, employerUnitId: grant.employerUnitId, competence: grant.competence, closureVersion: source.closureVersion,
-      content, contentHash: sha256(content), sourceHash: input.expectedSourceHash, employmentProofHash: proof.hash,
+      deliveryProtocol: 'monthly_seal_v1', content, contentHash: sha256(content), sourceHash: input.expectedSourceHash, employmentProofHash: proof.hash,
       historyId: proof.history.historyId, historyRevision: proof.history.revision, createdAt: at, createdBy: context.decoded.uid, requestId: input.requestId, payslip };
-    const pointer: ProviderClosureAccess = { id: accessId(grant.id, input.employeeUid), workspaceId: grant.workspaceId, memberId: grant.memberId, officeId: grant.officeId,
+    const pointer: ProviderClosureAccess = { id: providerClosureAccessId(grant.id, input.employeeUid), workspaceId: grant.workspaceId, memberId: grant.memberId, officeId: grant.officeId,
       grantId: grant.id, employeeUid: input.employeeUid, releaseId: ref.id, closureVersion: source.closureVersion, updatedAt: at, updatedBy: context.decoded.uid };
     tx.create(ref, release);
     tx.set(deps.hrDb.collection('providerClosureAccess').doc(pointer.id), pointer);
@@ -437,7 +457,7 @@ export async function releaseClosureToProvider(context: ServerUserContext, input
   });
 }
 
-async function releaseFor(deps: ClosureReleaseDependencies, principal: PortalPrincipal, grantId: string, releaseId: string, transaction?: Transaction, requireMonthlyEmployer = false) {
+async function releaseFor(deps: ClosureReleaseDependencies, principal: PortalPrincipal, grantId: string, releaseId: string, transaction?: Transaction, requireMonthlyEmployer = false, external = false) {
   const { grant, employerCnpj } = await grantFor(deps, principal.workspaceId, grantId, principal);
   const releaseRef = deps.hrDb.collection('providerClosureReleases').doc(releaseId);
   const initial = (await (transaction ? transaction.get(releaseRef) : releaseRef.get())).data() as ProviderClosureRelease | undefined;
@@ -448,20 +468,59 @@ async function releaseFor(deps: ClosureReleaseDependencies, principal: PortalPri
   const read = async (tx: Transaction) => {
     const [releaseDoc, pointerDoc] = await Promise.all([
       tx.get(deps.hrDb.collection('providerClosureReleases').doc(releaseId)),
-      tx.get(deps.hrDb.collection('providerClosureAccess').doc(accessId(grant.id, initial.employeeUid))),
+      tx.get(deps.hrDb.collection('providerClosureAccess').doc(providerClosureAccessId(grant.id, initial.employeeUid))),
     ]);
     const current = releaseDoc.data() as ProviderClosureRelease | undefined;
     const pointer = pointerDoc.data() as ProviderClosureAccess | undefined;
-    if (!current || sha256(current) !== sha256(initial) || pointer?.releaseId !== releaseId || pointer.workspaceId !== grant.workspaceId
-      || pointer.memberId !== principal.memberId || pointer.officeId !== principal.officeId || pointer.employeeUid !== initial.employeeUid) throw fail('A entrega foi substituída. Atualize a página.');
+    if (!current || current.id !== releaseId || sha256(current) !== sha256(initial)
+      || pointer?.id !== pointerDoc.id || pointer.releaseId !== releaseId || pointer.grantId !== grant.id
+      || pointer.closureVersion !== current.closureVersion || pointer.workspaceId !== grant.workspaceId
+      || pointer.memberId !== principal.memberId || pointer.officeId !== principal.officeId
+      || pointer.employeeUid !== initial.employeeUid) throw fail('A entrega foi substituída. Atualize a página.');
     const source = await hrSources(deps, tx, grant.workspaceId, grant.competence, current.employeeUid, Boolean(current.payslip));
     if (source.closureVersion !== current.closureVersion || sourceHash(source) !== current.sourceHash || sha256(current.content) !== current.contentHash
       || current.content.employer.cnpj !== employerCnpj) throw fail('O fechamento mudou. Aguarde uma nova liberação do RH.');
     employerFor(source, proof.history, proof.user, grant, employerCnpj, requireMonthlyEmployer);
     if (current.payslip && proof.user.hrEmployeeId !== current.payslip.employeeId) throw fail('O vínculo do documento precisa de nova conferência do RH.');
-    return current;
+    const delivery = external ? await authorizeClosureExposure(deps, tx, principal, current, source) : null;
+    return { release: current, manifestHash: source.manifestHash, delivery,
+      employeeId: typeof proof.user.hrEmployeeId === 'string' ? proof.user.hrEmployeeId : null };
   };
   return transaction ? read(transaction) : deps.hrDb.runTransaction(read);
+}
+async function authorizeClosureExposure(deps: ClosureReleaseDependencies, tx: Transaction, principal: PortalPrincipal,
+  release: ProviderClosureRelease, source: Pick<HrSources, 'manifestHash' | 'organizationKey'>, view: 'content' | 'list' = 'content') {
+  if (release.deliveryProtocol !== undefined && release.deliveryProtocol !== 'monthly_seal_v1')
+    throw fail('O protocolo da liberação não pôde ser confirmado.');
+  if (source.organizationKey) {
+    const cycleId = payrollCycleId(release.workspaceId, release.competence, source.organizationKey, release.closureVersion);
+    const cycle = (await tx.get(deps.hrDb.collection('dp_payrollCycles').doc(cycleId))).data() as
+      (RegionalPayrollCycle & { portalEnableId?: string; portalMemberId?: string; portalOfficeId?: string }) | undefined;
+    if (cycle?.id === cycleId && cycle.workspaceId === release.workspaceId && cycle.competence === release.competence
+      && cycle.organizationKey === source.organizationKey && cycle.closureVersion === release.closureVersion
+      && cycle.closureManifestHash === source.manifestHash && cycle.portalEnableId
+      && cycle.portalMemberId === principal.memberId && cycle.portalOfficeId === principal.officeId) {
+      // The list projects only metadata. The content path also rechecks the entire launch team.
+      if (view === 'content') await assertCurrentPayrollTeam(deps.hrDb, cycle, tx);
+      const seal = await readPortalSeal(deps.hrDb, tx, cycle, principal);
+      const row = portalDeliveryRow(seal, { release, manifestHash: source.manifestHash });
+      if (row) return { exposureId: seal.id, ...publicDeliveryRow(row) };
+    }
+  }
+  throw fail('Aguardando confirmação da remessa pelo RH.');
+}
+
+function deliveredClosure(release: ProviderClosureRelease, delivery: Awaited<ReturnType<typeof authorizeClosureExposure>> | null): DeliveredClosureContent {
+  if (!delivery) throw fail('Aguardando confirmação da remessa pelo RH.');
+  const suffix = (delivery.kind === 'rectification' ? '-retificacao' : '') + (delivery.copy ? '-copia' : '');
+  return { ...release.content, deliveryInstruction: deliveryInstruction(delivery),
+    ...(release.payslip ? { payslipFilename: `contracheque-${release.competence}-v${release.closureVersion}${suffix}.pdf` } : {}) };
+}
+
+/** Fresh monthly fiscal proof for a regional payroll recipient, using the canonical release. */
+export function provePayrollClosureRelease(principal: PortalPrincipal, grantId: string, releaseId: string,
+  tx: Transaction, injected: Partial<ClosureReleaseDependencies> = {}) {
+  return releaseFor(dependencies(injected), principal, grantId, releaseId, tx, true);
 }
 export async function listReleasedClosures(principal: PortalPrincipal, grantId: string, injected: Partial<ClosureReleaseDependencies> = {}): Promise<ProviderClosureRow[]> {
   const deps = dependencies(injected);
@@ -477,7 +536,8 @@ export async function listReleasedClosures(principal: PortalPrincipal, grantId: 
       if (pointer.memberId !== principal.memberId || pointer.officeId !== principal.officeId) throw fail('Entrega indisponível.', 'AUTHORIZATION');
       const release = (await deps.hrDb.collection('providerClosureReleases').doc(pointer.releaseId).get()).data() as ProviderClosureRelease | undefined;
       if (!release || release.employeeUid !== pointer.employeeUid || release.workspaceId !== grant.workspaceId || release.grantId !== grant.id
-        || release.memberId !== principal.memberId || release.officeId !== principal.officeId || sha256(release.content) !== release.contentHash) throw fail('Entrega indisponível.');
+        || release.memberId !== principal.memberId || release.officeId !== principal.officeId
+        || release.competence !== grant.competence || release.employerUnitId !== grant.employerUnitId || sha256(release.content) !== release.contentHash) throw fail('Entrega indisponível.');
       const own = personClosureView(closure.data() as FrozenClosure | undefined, release.employeeUid);
       let status: ProviderClosureRow['status'] = own?.status !== 'closed' ? 'reopened'
         : own.version !== release.closureVersion ? 'outdated' : 'available';
@@ -487,9 +547,18 @@ export async function listReleasedClosures(principal: PortalPrincipal, grantId: 
           if (currentProof.hash !== release.employmentProofHash) status = 'employment_changed';
           else {
             try {
-              const fresh = await deps.hrDb.runTransaction((tx) => hrSources(deps, tx, grant.workspaceId, grant.competence, release.employeeUid, Boolean(release.payslip)));
-              employerFor(fresh, currentProof.history, currentProof.user, grant, employerCnpj);
-              if (sourceHash(fresh) !== release.sourceHash) status = 'outdated';
+              status = await deps.hrDb.runTransaction(async (tx) => {
+                const fresh = await hrSources(deps, tx, grant.workspaceId, grant.competence, release.employeeUid, Boolean(release.payslip));
+                employerFor(fresh, currentProof.history, currentProof.user, grant, employerCnpj);
+                if (sourceHash(fresh) !== release.sourceHash) return 'outdated';
+                try {
+                  await authorizeClosureExposure(deps, tx, principal, release, fresh, 'list');
+                  return 'available';
+                } catch (cause) {
+                  if (!(cause instanceof AppError)) throw cause;
+                  return 'awaiting_accountant_seal';
+                }
+              }, { readOnly: true });
             } catch (cause) {
               if (!(cause instanceof AppError)) throw cause;
               status = 'outdated';
@@ -508,29 +577,33 @@ export async function listReleasedClosures(principal: PortalPrincipal, grantId: 
   return result.sort((left, right) => left.employeeName.localeCompare(right.employeeName));
 }
 export async function readReleasedClosure(principal: PortalPrincipal, grantId: string, releaseId: string, injected: Partial<ClosureReleaseDependencies> = {}) {
-  return (await releaseFor(dependencies(injected), principal, grantId, releaseId)).content;
+  const { release, delivery } = await releaseFor(dependencies(injected), principal, grantId, releaseId, undefined, false, true);
+  return deliveredClosure(release, delivery);
 }
 export async function recordClosureAccess(principal: PortalPrincipal, input: ClosureAccessInput, injected: Partial<ClosureReleaseDependencies> = {}) {
   const deps = dependencies(injected);
-  const release = await releaseFor(deps, principal, input.grantId, input.releaseId);
+  const { release, delivery } = await releaseFor(deps, principal, input.grantId, input.releaseId, undefined, false, true);
   if (input.action === 'download_payslip' && !release.payslip) throw fail('Não há contracheque liberado nesta entrega.', 'NOT_FOUND');
   await grantFor(deps, principal.workspaceId, input.grantId, principal);
   await deps.mainDb.collection('providerPortalAudit').doc(deps.randomId()).create({
     workspaceId: principal.workspaceId, officeId: principal.officeId, memberId: principal.memberId, actorMemberId: principal.memberId,
-    actorUid: null, employeeUid: release.employeeUid, event: 'closure_' + input.action, releaseId: release.id,
+    actorUid: null, employeeUid: release.employeeUid, event: 'closure_' + input.action + (delivery ? '_sealed' : ''), releaseId: release.id,
+    ...(delivery ? { deliveryProtocol: 'monthly_seal_v1', exposureId: delivery.exposureId } : {}),
     employerUnitId: release.employerUnitId, competence: release.competence, closureVersion: release.closureVersion, at: deps.now().toISOString(),
   });
-  return release.content;
+  return deliveredClosure(release, delivery);
 }
 export async function readReleasedPayslip(principal: PortalPrincipal, grantId: string, releaseId: string, injected: Partial<ClosureReleaseDependencies> = {}) {
   const deps = dependencies(injected);
-  const release = await releaseFor(deps, principal, grantId, releaseId);
+  const { release } = await releaseFor(deps, principal, grantId, releaseId, undefined, false, true);
   if (!release.payslip || !deps.readStorage) throw fail('Não há contracheque disponível nesta entrega.', 'NOT_FOUND');
   const bytes = await deps.readStorage(release.payslip.storagePath);
   if (bytes.length > 20 * 1024 * 1024 || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw fail('O contracheque precisa ser um PDF de até 20 MiB.');
   if (bytesHash(bytes) !== release.payslip.sha256) throw fail('O documento falhou na conferência de integridade.');
-  await releaseFor(deps, principal, grantId, releaseId);
-  return { bytes, filename: 'contracheque-' + release.competence + '.pdf' };
+  const { delivery } = await releaseFor(deps, principal, grantId, releaseId, undefined, false, true);
+  const content = deliveredClosure(release, delivery);
+  return { bytes, filename: content.payslipFilename ?? 'contracheque-' + release.competence + '.pdf',
+    instruction: content.deliveryInstruction };
 }
 
 
@@ -542,6 +615,6 @@ export async function readStaffClosureRelease(context: ServerUserContext, releas
   const ref = deps.hrDb.collection('providerClosureReleases').doc(releaseId);
   const record = (await (transaction ? transaction.get(ref) : ref.get())).data() as ProviderClosureRelease | undefined;
   if (!record || record.workspaceId !== context.workspace_id) throw fail('Entrega não encontrada.', 'NOT_FOUND');
-  return releaseFor(deps, { memberId: record.memberId, officeId: record.officeId, workspaceId: record.workspaceId,
-    name: '', email: '', accountType: 'service_provider', profile: 'accounting' }, record.grantId, releaseId, transaction, true);
+  return (await releaseFor(deps, { memberId: record.memberId, officeId: record.officeId, workspaceId: record.workspaceId,
+    name: '', email: '', accountType: 'service_provider', profile: 'accounting' }, record.grantId, releaseId, transaction, true)).release;
 }

@@ -18,7 +18,8 @@ import { mirrorSnapshotHash, type MirrorSnapshot } from '@/features/dp/time-adju
 
 import { ownPayrollSignatureActionSchema, ownPayrollSignatureQuerySchema } from './model';
 import { assertPayrollExternalProvider } from './demo-external-guard';
-import { loadPayrollPreviewSource, payrollPreviewId } from './payroll-preview.server';
+import { loadPayrollPreviewSource } from './payroll-preview.server';
+import { assertActionablePayrollPreview, currentPayrollPreview } from './preview-head.server';
 import { payrollSemanticHash } from './semantic-hash';
 import { allowedPayrollSignedUrl, downloadPayrollSignedBytes } from './signed-download';
 import { assertSignedPayrollContent } from './signed-content.server';
@@ -59,18 +60,22 @@ const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => ne
     return downloadPayrollSignedBytes(url, fetch);
   } };
 
-async function owner(actor: ServerUserContext, competence: string, deps: Dependencies) {
+async function owner(actor: ServerUserContext, competence: string, deps: Dependencies, previewId?: string) {
   if (actor.viewAs || !/^[A-Za-z0-9_-]{1,180}$/.test(actor.decoded.uid))
     throw fail('DP_PAYSLIP_SIGNATURE_OWNER_DENIED', 'Somente o titular pode decidir este documento.', 'AUTHORIZATION');
   const user = await deps.mainDb.collection('users').doc(actor.decoded.uid).get();
   const employeeId = String(user.get('hrEmployeeId') ?? '');
   const employee = employeeId ? await deps.hrDb.collection('employees').doc(employeeId).get() : null;
-  const ref = deps.hrDb.collection('dp_payrollPersonPreviews').doc(payrollPreviewId(actor.workspace_id, competence, actor.decoded.uid));
-  const preview = await ref.get();
+  const preview = previewId ? await deps.hrDb.collection('dp_payrollPersonPreviews').doc(previewId).get()
+    : (await currentPayrollPreview(deps.hrDb, actor.workspace_id, competence, actor.decoded.uid)).preview;
+  const ref = preview.ref;
   if (!user.exists || user.get('workspaceId') && user.get('workspaceId') !== actor.workspace_id
     || !employee?.exists || employee.get('auth_uid') !== actor.decoded.uid
     || !preview.exists || preview.get('workspaceId') !== actor.workspace_id || preview.get('uid') !== actor.decoded.uid
-    || preview.get('employeeId') !== employeeId || preview.get('previewHash') !== previewHashOf(preview))
+    || preview.get('employeeId') !== employeeId || preview.get('competence') !== competence
+    || !(preview.get('subjectKeys') as string[] | undefined)?.includes(`main.users:${actor.decoded.uid}`)
+    || !(preview.get('subjectKeys') as string[] | undefined)?.includes(`hr.employees:${employeeId}`)
+    || preview.get('previewHash') !== previewHashOf(preview))
     throw fail('DP_PAYSLIP_SIGNATURE_OWNER_DENIED', 'Origem congelada não pertence ao titular.', 'AUTHORIZATION');
   return { user, employee, ref, preview, employeeId };
 }
@@ -145,6 +150,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
       if (request.exists || fresh.get('signatureStatus') && fresh.get('signatureStatus') !== 'not_started')
         throw fail('DP_PAYSLIP_PROVIDER_REFUSAL_REQUIRED', 'Há envio ao provedor; recuse no link pessoal ou reconcilie o estado antes de concluir.');
       if (fresh.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes da decisão.');
+      await assertActionablePayrollPreview(deps.hrDb, tx, fresh);
       const at = deps.now().toISOString();
       tx.update(ref, { signatureStatus: 'refused', noticePending: fresh.get('conversationStatus') === 'awaiting_employee', refusedAt: at, refusedBy: actor.decoded.uid,
         refusalReason: input.reason, refusalOperationId: input.operationId, updatedAt: at });
@@ -160,6 +166,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
   if (preview.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes de assinar.');
   if (existingRequest.exists) {
     if (existingRequest.get('workspaceId') !== actor.workspace_id || existingRequest.get('previewHash') !== input.expectedPreviewHash
+      || existingRequest.get('previewId') !== ref.id
       || existingRequest.get('signerUid') !== actor.decoded.uid)
       throw fail('DP_PAYSLIP_SIGNATURE_REQUEST_CONFLICT', 'Solicitação de assinatura não corresponde à prévia.');
     if (existingRequest.get('providerDocumentId')) return { status: 'sent' as const,
@@ -197,6 +204,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
     const artifactRef = deps.hrDb.collection('employeeDocuments').doc(`payroll-bundle-${ref.id}`);
     await deps.hrDb.runTransaction(async (tx) => {
       const [fresh, request, artifact] = await Promise.all([tx.get(ref), tx.get(requestRef), tx.get(artifactRef)]);
+      await assertActionablePayrollPreview(deps.hrDb, tx, fresh);
       if (fresh.get('previewHash') !== input.expectedPreviewHash || fresh.get('signatureStatus') !== 'preparing'
         || request.get('operationId') !== input.operationId || request.get('operationHash') !== existingRequest.get('operationHash')
         || !['preparing', 'storage_uncertain'].includes(String(request.get('status'))) || request.get('providerDocumentId')
@@ -232,6 +240,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
   const operationHash = payrollSemanticHash({ input, bundleHash: bundle.sha256, companyHash: bytesHash(Buffer.from(company.bytes)) });
   await deps.hrDb.runTransaction(async (tx) => {
     const [fresh, request, artifact] = await Promise.all([tx.get(ref), tx.get(requestRef), tx.get(artifactRef)]);
+    await assertActionablePayrollPreview(deps.hrDb, tx, fresh);
     if (fresh.get('previewHash') !== input.expectedPreviewHash || fresh.get('signatureStatus') === 'refused'
       || fresh.get('signatureStatus') === 'signed' || fresh.get('activeConversationId') || request.exists || artifact.exists)
       throw fail('DP_PAYSLIP_SIGNATURE_RACE', 'Documento ou decisão mudou durante a preparação.');
@@ -240,6 +249,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
       sourceDocumentId: source.artifact.id, payrollPreviewId: ref.id, payrollPreviewHash: input.expectedPreviewHash,
       systemTemplateId: 'system-dp-person-payroll-bundle', systemTemplateVersion: 1,
       documentTypeCode: 'TIME_CLOSING_PACKAGE', category: 'remuneration', accessPolicyId: 'ADMIN_ONLY',
+      signatureRequired: true, signatureStatus: 'not_started',
       folderCode: 'REMUNERATION', caseId: `month-${input.competence}`, status: 'pending_storage',
       mimeType: 'application/pdf', size: bundle.bytes.length, contentHash: bundle.sha256,
       storagePath: bundlePath, employerSignatureStoragePath: companyPath,
@@ -265,6 +275,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
   }
   await deps.hrDb.runTransaction(async (tx) => {
     const [fresh, request, artifact] = await Promise.all([tx.get(ref), tx.get(requestRef), tx.get(artifactRef)]);
+    await assertActionablePayrollPreview(deps.hrDb, tx, fresh);
     if (fresh.get('signatureStatus') !== 'preparing' || request.get('operationHash') !== operationHash
       || artifact.get('contentHash') !== bundle.sha256) throw fail('DP_PAYSLIP_SIGNATURE_RACE', 'Intenção mudou após Storage.');
     tx.update(artifactRef, { status: 'stored', storedAt: deps.now().toISOString() });
@@ -278,20 +289,22 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
 
 export async function readOwnPayrollSignature(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
   const input = ownPayrollSignatureQuerySchema.parse(raw), deps = { ...defaults, ...injected };
-  const { ref, preview } = await owner(actor, input.competence, deps);
+  const { ref, preview } = await owner(actor, input.competence, deps, input.previewId);
   const request = await deps.hrDb.collection('hrSignatureRequests').doc(signatureRequestId(ref.id)).get();
   const status = String(preview.get('signatureStatus') ?? 'not_started');
-  if (input.view === 'status') return { status, previewHash: preview.get('previewHash'),
-    providerState: request.exists ? request.get('status') : null, signedAvailable: Boolean(preview.get('signedDocumentId')) };
+  const requestMatches = request.exists && request.get('previewId') === ref.id && request.get('workspaceId') === actor.workspace_id
+    && request.get('signerUid') === actor.decoded.uid && request.get('previewHash') === preview.get('previewHash');
+  if (input.view === 'status') return { status, previewId: ref.id, version: preview.get('version') ?? 1, previewHash: preview.get('previewHash'),
+    providerState: requestMatches ? request.get('status') : null, signedAvailable: requestMatches && Boolean(preview.get('signedDocumentId')) };
   if (input.view === 'link') {
-    if (status !== 'sent' || request.get('signerUid') !== actor.decoded.uid
-      || request.get('previewHash') !== preview.get('previewHash'))
+    if (status !== 'sent' || !requestMatches)
       throw fail('DP_PAYSLIP_SIGNATURE_LINK_UNAVAILABLE', 'Link pessoal ainda não está disponível.');
     return { status, link: await signerLink(deps, request) };
   }
   const documentId = String(preview.get('signedDocumentId') ?? '');
   const signed = documentId ? await deps.hrDb.collection('employeeDocuments').doc(documentId).get() : null;
-  if (status !== 'signed' || !signed?.exists || signed.get('payrollPreviewId') !== ref.id
+  if (status !== 'signed' || !requestMatches || !signed?.exists || signed.get('workspaceId') !== actor.workspace_id
+    || signed.get('accessPolicyId') !== 'HR_FINANCE' || signed.get('payrollPreviewId') !== ref.id
     || signed.get('payrollPreviewHash') !== preview.get('previewHash')
     || signed.get('signatureRequestId') !== request.id || signed.get('status') !== 'validated'
     || signed.get('employeeId') !== preview.get('employeeId')
@@ -323,7 +336,7 @@ export async function projectPayrollSignatureEvent(input: { signatureRequestId: 
     await deps.hrDb.runTransaction(async (tx) => {
       const [fresh, event] = await Promise.all([tx.get(previewRef), tx.get(deps.hrDb.collection('dp_payrollSignatureEvents').doc(input.eventId))]);
       if (event.exists || ['refused', 'signed'].includes(String(fresh.get('signatureStatus')))) return;
-      tx.update(previewRef, { signatureStatus: 'refused', noticePending: fresh.get('conversationStatus') === 'awaiting_employee',
+      tx.update(previewRef, { signatureStatus: 'refused', noticePending: !fresh.get('supersededBy') && fresh.get('conversationStatus') === 'awaiting_employee',
         refusedAt: input.at, refusalSource: 'autentique', updatedAt: input.at });
       tx.create(deps.hrDb.collection('dp_payrollSignatureEvents').doc(input.eventId), { workspaceId: preview.get('workspaceId'),
         previewId: preview.id, action: 'provider_refused', at: input.at, providerDocumentId: input.providerDocumentId,
@@ -404,7 +417,7 @@ export async function projectPayrollSignatureEvent(input: { signatureRequestId: 
     tx.update(requestRef, { status: 'signed', signedAt: input.at, signedDocumentId: documentId,
       verificationStatus: 'verified', verifiedOriginalHash: request.get('bundleSha256'),
       verifiedSignedHash: sha256, updatedAt: input.at });
-    tx.update(previewRef, { signatureStatus: 'signed', noticePending: fresh.get('conversationStatus') === 'awaiting_employee',
+    tx.update(previewRef, { signatureStatus: 'signed', noticePending: !fresh.get('supersededBy') && fresh.get('conversationStatus') === 'awaiting_employee',
       signedAt: input.at, signedDocumentId: documentId, updatedAt: input.at });
     if (!event.exists) tx.create(deps.hrDb.collection('dp_payrollSignatureEvents').doc(input.eventId), {
       workspaceId: preview.get('workspaceId'), previewId: preview.id, action: 'signed_archived', at: input.at,

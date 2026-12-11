@@ -1,6 +1,5 @@
 import 'server-only';
 
-import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 
 import { competenceDocument, type OrganizationClosureDocument } from '@/features/dp/time-adjustments/organization-closure.server';
@@ -12,16 +11,14 @@ import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { AppError } from '@/lib/observability/app-error';
 
 import { payrollCycleContextSchema, payrollCycleQuerySchema, preparePayrollCycleSchema, type RegionalPayrollCycle } from './model';
-import { payrollSemanticHash } from './semantic-hash';
+import { isCurrentPayrollTeam, readRegionalLaunchTeam, payrollClosureStale } from './launch-team.server';
+import { payrollCycleId, payrollSemanticHash } from './semantic-hash';
 
-const MAX_PEOPLE = 500;
 const cycles = (db: Firestore) => db.collection('dp_payrollCycles');
 const audit = (db: Firestore) => db.collection('dp_payrollCycleEvents');
-const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const fail = (code: string, message: string, kind: 'CONFLICT' | 'AUTHORIZATION' | 'DATA_INTEGRITY' = 'CONFLICT') =>
   new AppError({ code, kind, safeMessage: message });
-export const payrollCycleId = (workspaceId: string, competence: string, organizationKey: string, version: number) =>
-  digest([workspaceId, competence, organizationKey, version].join(':'));
+export { payrollCycleId };
 
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; now: () => Date };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date() };
@@ -57,9 +54,17 @@ export async function listRegionalPayrollContext(actor: ServerUserContext, raw: 
       ? deps.mainDb.collection('dp_unitOrganizations').doc(id).get()
       : deps.mainDb.collection('dp_units').doc(id).get())).get('name') ?? key);
     const entry = organizations[key];
+    const scope = { workspaceId: actor.workspace_id, competence: input.competence, organizationKey: key, closureVersion: Number(entry.version ?? 0) };
+    let personCount: number | null = null;
+    if (entry.status === 'closed') {
+      try { personCount = (await readRegionalLaunchTeam(deps.hrDb, scope, undefined, closure)).people.length; }
+      catch (cause) {
+        if (!(cause instanceof AppError) || cause.code !== 'DP_PAYROLL_CLOSURE_STALE') throw cause;
+      }
+    }
     return { organizationKey: key, name, status: entry.status === 'closed' ? 'closed' : 'open',
-      closureVersion: Number(entry.version ?? 0), personCount: Number(entry.peopleCount ?? 0),
-      cycleId: entry.status === 'closed' && entry.version ? payrollCycleId(actor.workspace_id, input.competence, key, entry.version) : null };
+      closureVersion: Number(entry.version ?? 0), personCount,
+      cycleId: entry.status === 'closed' && entry.version && personCount !== 0 ? payrollCycleId(actor.workspace_id, input.competence, key, entry.version) : null };
   }));
   return { regions: result, nextCursor: hasMore && page.length ? Buffer.from(JSON.stringify({
     workspaceId: actor.workspace_id, competence: input.competence, lastKey: page.at(-1) })).toString('base64url') : null };
@@ -71,50 +76,29 @@ export function assertPayrollCyclePermission(actor: ServerUserContext, permissio
   }
 }
 
-function closedOrganization(data: OrganizationClosureDocument | undefined, organizationKey: string, version: number) {
-  const entry = data?.organizations?.[organizationKey];
-  if (entry?.status !== 'closed' || entry.version !== version || !entry.manifestHash || !entry.unitIds?.length || entry.peopleCount < 1) {
-    throw fail('DP_PAYROLL_CLOSURE_CHANGED', 'Feche e confira esta regional antes de preparar a folha.');
-  }
-  if (entry.peopleCount > MAX_PEOPLE) throw fail('DP_PAYROLL_TEAM_LIMIT', 'A regional ultrapassa o limite deste lote; divida a preparação operacional.', 'DATA_INTEGRITY');
-  return entry;
-}
-
-/** Bounded, read-only projection of the frozen team's canonical UIDs. No name/CPF matching. */
-async function frozenPeople(db: Firestore, workspaceId: string, competence: string, version: number, expectedCount: number) {
-  const snapshot = await competenceDocument(db, workspaceId, competence).collection('versions').doc(String(version))
-    .collection('people').limit(MAX_PEOPLE + 1).get();
-  if (snapshot.size !== expectedCount || snapshot.size > MAX_PEOPLE || snapshot.docs.some((doc) => doc.get('uid') !== doc.id)) {
-    throw fail('DP_PAYROLL_TEAM_INCOMPLETE', 'A equipe congelada diverge do fechamento.', 'DATA_INTEGRITY');
-  }
-  return snapshot.docs.map((doc) => `main.users:${doc.id}`).sort();
-}
-
 export async function prepareRegionalPayrollCycle(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
   const input = preparePayrollCycleSchema.parse(raw), deps = { ...defaults, ...injected };
   assertPayrollCyclePermission(actor, 'sendToAccountant');
   const closureRef = competenceDocument(deps.hrDb, actor.workspace_id, input.competence);
   const closure = await closureRef.get();
-  const entry = closedOrganization(closure.data() as OrganizationClosureDocument | undefined, input.organizationKey, input.closureVersion);
+  const entry = (closure.data() as OrganizationClosureDocument | undefined)?.organizations?.[input.organizationKey];
+  if (entry?.status !== 'closed' || entry.version !== input.closureVersion || !entry.unitIds?.length)
+    throw fail('DP_PAYROLL_CLOSURE_CHANGED', 'Feche e confira esta regional antes de preparar a folha.');
   await assertOrganizationAccess(actor, deps.mainDb, input.organizationKey as ClosureOrganizationKey, entry.unitIds);
-  const versionRef = closureRef.collection('versions').doc(String(input.closureVersion));
-  const version = await versionRef.get();
-  if (version.get('workspaceId') !== actor.workspace_id || version.get('competence') !== input.competence
-    || version.get('organizationKey') !== input.organizationKey || version.get('manifestHash') !== entry.manifestHash) {
-    throw fail('DP_PAYROLL_VERSION_INVALID', 'A versão congelada da regional não corresponde ao fechamento.', 'DATA_INTEGRITY');
-  }
-  const subjectKeys = await frozenPeople(deps.hrDb, actor.workspace_id, input.competence, input.closureVersion, entry.peopleCount);
+  const scope = { workspaceId: actor.workspace_id, ...input };
   const id = payrollCycleId(actor.workspace_id, input.competence, input.organizationKey, input.closureVersion);
-  const operationHash = payrollSemanticHash({ actorUid: actor.decoded.uid, ...input, manifestHash: entry.manifestHash, subjectKeys });
   const ref = cycles(deps.hrDb).doc(id);
   return deps.hrDb.runTransaction(async (tx) => {
-    const [freshClosure, freshVersion, prior] = await Promise.all([tx.get(closureRef), tx.get(versionRef), tx.get(ref)]);
-    const fresh = closedOrganization(freshClosure.data() as OrganizationClosureDocument | undefined, input.organizationKey, input.closureVersion);
-    if (fresh.manifestHash !== entry.manifestHash || freshVersion.get('manifestHash') !== entry.manifestHash) {
-      throw fail('DP_PAYROLL_CLOSURE_CHANGED', 'O fechamento mudou durante a preparação. Atualize a tela.');
-    }
+    const [team, prior] = await Promise.all([readRegionalLaunchTeam(deps.hrDb, scope, tx), tx.get(ref)]);
+    const { subjectKeys } = team;
+    if (team.entry.manifestHash !== entry.manifestHash || payrollSemanticHash(team.entry.unitIds) !== payrollSemanticHash(entry.unitIds))
+      throw payrollClosureStale();
+    if (!subjectKeys.length) throw fail('DP_PAYROLL_NO_LAUNCH_PEOPLE', 'Esta regional não tem pessoas para lançamento nesta versão.');
+    const operationHash = payrollSemanticHash({ actorUid: actor.decoded.uid, ...input, manifestHash: entry.manifestHash, subjectKeys });
     if (prior.exists) {
       const previous = prior.data() as RegionalPayrollCycle;
+      if (previous.personCount !== subjectKeys.length || payrollSemanticHash(previous.subjectKeys) !== payrollSemanticHash(subjectKeys)
+        || previous.closureManifestHash !== entry.manifestHash) throw payrollClosureStale();
       if (previous.operationId !== input.operationId || previous.operationHash !== operationHash) {
         throw fail('DP_PAYROLL_CYCLE_EXISTS', 'O ciclo regional já foi preparado por outra operação. Atualize a tela.');
       }
@@ -143,10 +127,9 @@ export async function readRegionalPayrollCycle(actor: ServerUserContext, raw: un
   const snapshot = await ref.get();
   if (!snapshot.exists || snapshot.get('workspaceId') !== actor.workspace_id) return null;
   const data = snapshot.data() as RegionalPayrollCycle;
+  if (data.id !== ref.id || data.competence !== input.competence || data.organizationKey !== input.organizationKey
+    || data.closureVersion !== input.closureVersion) return null;
   await assertOrganizationAccess(actor, deps.mainDb, input.organizationKey as ClosureOrganizationKey, data.unitIds);
-  const closure = await competenceDocument(deps.hrDb, actor.workspace_id, input.competence).get();
-  const current = closure.get(`organizations.${input.organizationKey}`);
-  const stale = !current || current.status !== 'closed' || current.version !== input.closureVersion
-    || current.manifestHash !== data.closureManifestHash;
+  const stale = !(await isCurrentPayrollTeam(deps.hrDb, data));
   return { cycle: data, stale };
 }

@@ -1,6 +1,6 @@
 kind,source,symbol,guide,note
 api,src/app/api/collaborator/payroll/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Conversa própria do contracheque por UID do token com mensagens imutáveis revisão CAS e encerramento explícito.
-api,src/app/api/collaborator/payroll/previews/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia própria congelada e avisos paginados de todos os anos sem Visualizar como; somente campos públicos do titular.
+api,src/app/api/collaborator/payroll/previews/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia própria vigente por competência ou edição por ID e avisos paginados com campos públicos do titular.
 api,src/app/api/collaborator/payroll/signature/route.ts,,docs/engineering/flows/dp-payroll.md,Assinatura ou recusa pessoal com revalidação da fonte e pacote único no Acervo; download assinado por hash e titular.
 api,src/app/api/dp/payroll-cycles/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Fila e resposta RH por permissão respond e cobertura nominal atual das unidades pessoais sem diretório global.
 api,src/app/api/dp/payroll-cycles/previews/route.ts,,docs/engineering/flows/dp-payroll.md,Prontidão e liberação humana da prévia individual com recibo visual aprovado partes completas e hashes congelados.
@@ -8,13 +8,15 @@ api,src/app/api/jobs/dp-payroll/conversations/route.ts,,docs/engineering/flows/d
 function,functions/src/system-notice-jobs.ts,dpPayrollConversationInactivityJob,docs/engineering/flows/dp-payroll.md,Agendamento horário no minuto 45 America/Belem chama o job de inatividade com segredo existente sem assinar recusar ou pagar.
 api,src/app/api/dp/payroll-cycles/route.ts,,docs/engineering/flows/dp-payroll.md,GET de um ciclo regional por chave exata e POST de preparação transacional sem envio; escopo por todas as unidades e permissões dp.payroll.
 api,src/app/api/dp/payroll-cycles/context/route.ts,,docs/engineering/flows/dp-payroll.md,Contexto mínimo paginado de regionais e versões fechadas para operadores segregados de folha sem permissões do ponto ou diretório global.
-api,src/app/api/dp/payroll-cycles/send/route.ts,,docs/engineering/flows/dp-payroll.md,Envio humano do PDF regional ao contador com outbox idempotente e Acervo restrito antes do provedor.
+api,src/app/api/dp/payroll-cycles/send/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia de reconciliação e envio humano do PDF regional com manifesto por canal e Acervo restrito antes do provedor.
 api,src/app/api/dp/payroll-cycles/statement/route.ts,,docs/engineering/flows/dp-payroll.md,Leitura de página e ações explícitas de sugestão IA revisão pessoal e aprovação regional do extrato versionado.
 api,src/app/api/dp/payroll-cycles/statement/candidates/route.ts,,docs/engineering/flows/dp-payroll.md,Lista paginada mínima da equipe congelada com UID e vínculo RH recíproco para confirmação contábil sem diretório global.
 api,src/app/api/dp/payroll-cycles/statement/analysis/route.ts,,docs/engineering/flows/dp-payroll.md,Leitura histórica limitada de análise canônica e comparação de versões por página sob permissão de folha e escopo regional.
 api,src/app/api/dp/payroll-cycles/statement/sources/route.ts,,docs/engineering/flows/dp-payroll.md,Lista original contábil restrito e compõe manifesto regional de fontes selecionadas por operador com CAS e PDF combinado.
 api,src/app/api/dp/payroll-cycles/rubrics/route.ts,,docs/engineering/flows/dp-payroll.md,Consulta e confirma código do contador por CNPJ com grant DP específico versão auditoria e explicação sem validar cálculo monetário.
 api,src/app/api/dp/payroll-cycles/corrections/route.ts,,docs/engineering/flows/dp-payroll.md,Envio humano de ajustes ao contador na mesma thread com outbox idempotente por versão e retorno de falha incerta.
+api,src/app/api/dp/payroll-cycles/receipt-request/route.ts,,docs/engineering/flows/dp-payroll.md,Pedido humano inicial de recibos após extrato aprovado na mesma thread do contador com outbox idempotente por versão; GET só lê.
+api,src/app/api/dp/payroll-cycles/portal/route.ts,,docs/engineering/flows/dp-payroll.md,Habilitação individual explícita e atendimento do ciclo pelo RH no Portal do Contador.
 api,src/app/api/dp/payroll-cycles/receipts/route.ts,,docs/engineering/flows/dp-payroll.md,Análise e conferência individual de recibos do contador com vínculo explícito e derivado rasterizado restrito por titular.
 api,src/app/api/dp/payroll-cycles/receipts/corrections/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia e envio humano de correções de páginas divergentes de recibos na mesma thread regional com outbox próprio e CAS.
 api,src/app/api/dp/payroll-cycles/finance/route.ts,,docs/engineering/flows/dp-payroll.md,Encaminhamento humano de recibo aprovado para despesa salarial efetiva e ordem aguardando autorização financeira; leitura regional de estado.
@@ -715,6 +717,8 @@ page,src/app/prestadores/page.tsx,,docs/engineering/access-and-privacy.md,Portal
 page,src/app/prestadores/ativar/page.tsx,,docs/engineering/access-and-privacy.md,Portal proprio de prestadores sem providers internos.
 api,src/app/api/dp/service-providers/closures/route.ts,,docs/engineering/service-provider-access.md,Conferencia e liberacao explicita do fechamento individual para uma concessao do contador.
 api,src/app/api/service-portal/closures/route.ts,,docs/engineering/service-provider-access.md,Consulta e abertura auditada de fechamento individual e download protegido do contracheque selecionado.
+api,src/app/api/service-portal/payroll/route.ts,,docs/engineering/service-provider-access.md,Leituras de folha liberada e conversa de membro externo por ciclo e pessoa.
+api,src/app/api/service-portal/payroll/upload/route.ts,,docs/engineering/flows/dp-payroll.md,Recepção de PDF autenticado com prova regional integral antes do corpo.
 api,src/app/api/dp/time-recording/payslip-reconciliation/route.ts,,docs/engineering/flows/dp-time-recording.md,Conferencia RH de eventos do contracheque contra entrega imutavel com revisao fechamento todas unidades documento exato e bloqueio de assinatura.
 api,src/app/api/dp/time-recording/closing-progress/route.ts,,docs/engineering/flows/dp-time-recording.md,Acompanhamento DP limitado por competencia sem extrato ou PDF por pessoa e sem escrita.
 api,src/app/api/dp/time-recording/payroll-finance/route.ts,,docs/engineering/flows/dp-time-recording.md,Conferencia documental com permissao RH e financeira de titulos existentes sem criar lancamento ou pagamento.

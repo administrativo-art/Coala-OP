@@ -13,8 +13,11 @@ import { canAccessUnit } from "@/lib/unit-access";
 import { assertEmployeeUnitAccess } from "@/features/hr/lib/employee-document-access-server";
 import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { getOwnRepPReceipt } from "@/features/dp/rep-p/service.server";
+import { operatorCycle, portalPayrollDefaults, cursorPosition, portalCursor } from "@/features/service-portal/payroll-portal-scope.server";
+import { assertPayrollOperatorIdentity } from "@/features/dp/payroll-cycle/owner-route-security";
+import { canViewContextArchive } from "./context-archive-access";
 import { AppError } from "@/lib/observability/app-error";
-import { contextFileReference } from "./context-archive-reference";
+import { contextFileReference, isRegionalPayrollArchiveRecord } from "./context-archive-reference";
 import { CONTEXT_ARCHIVE_FOLDERS, contextWorkspaceAllowed, managesUniformArchive, type ContextArchiveSource } from "./context-archive-access";
 
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
@@ -84,7 +87,47 @@ async function admissionPage(source: "aso" | "accountant", actor: ServerUserCont
   return { items, nextCursor: page.size > limit ? encode({ source, id: page.docs[limit - 1].ref.path }) : null };
 }
 
+async function allowedPayrollCycle(actor: ServerUserContext, cycleId: string) {
+  if (!/^[a-f0-9]{64}$/.test(cycleId)) throw fail();
+  return operatorCycle(actor, cycleId, "view", portalPayrollDefaults);
+}
+function assertPayrollArchiveActor(actor: ServerUserContext) {
+  assertPayrollOperatorIdentity(actor);
+  if (!canViewContextArchive("regionalPayroll", actor)) throw fail();
+}
+async function regionalPayrollPage(actor: ServerUserContext, limit: number, cursor?: string, parent?: string) {
+  assertPayrollArchiveActor(actor);
+  const scope = ["regionalPayroll", actor.workspace_id, actor.decoded.uid, parent ?? null];
+  const position = cursorPosition(cursor, scope, /^[A-Za-z0-9_-]{1,256}$/);
+  if (parent) await allowedPayrollCycle(actor, parent);
+  const records = hrDbAdmin.collection("employeeDocuments").where("workspaceId", "==", actor.workspace_id);
+  let query = (parent ? records.where("payrollCycleId", "==", parent)
+    : records.where("archiveContext", "==", "regionalPayroll")).orderBy(FieldPath.documentId()).limit(limit + 1);
+  if (position) query = query.startAfter(position);
+  const page = await query.get(), allowed = new Map<string, boolean>(), items: Item[] = [];
+  if (parent) allowed.set(parent, true);
+  for (const doc of page.docs.slice(0, limit)) {
+    const record = doc.data(), cycleId = text(record.payrollCycleId);
+    if (!cycleId || record.workspaceId !== actor.workspace_id || (parent && parent !== cycleId)
+      || !isRegionalPayrollArchiveRecord(record)) continue;
+    if (!allowed.has(cycleId)) {
+      try { await allowedPayrollCycle(actor, cycleId); allowed.set(cycleId, true); }
+      catch (error) {
+        if (!(error instanceof AppError) || !["AUTHORIZATION", "NOT_FOUND"].includes(error.kind)) throw error;
+        allowed.set(cycleId, false);
+      }
+    }
+    if (!allowed.get(cycleId)) continue;
+    const available = Boolean(contextFileReference("regionalPayroll", doc.id, record, { workspaceId: actor.workspace_id, parentId: cycleId }));
+    items.push({ id: doc.id, title: text(record.displayName) ?? "Folha regional", updatedAt: text(record.storedAt) ?? text(record.createdAt),
+      available, pdfAvailable: available, mimeType: "application/pdf", fileUrl: fileUrl("regionalPayroll", doc.id, cycleId),
+      description: available ? text(record.caseId) ?? "Folha regional" : "Aguardando armazenamento" });
+  }
+  return { items, nextCursor: page.size > limit ? portalCursor(scope, page.docs[limit - 1].id) : null };
+}
+
 export async function contextArchivePage(source: ContextArchiveSource, actor: ServerUserContext, limit: number, cursor?: string, mine = false, parentId?: string) {
+  if (source === "regionalPayroll") return regionalPayrollPage(actor, limit, cursor, parentId);
   if (source === "admissionUploads") return admissionArchivePage(actor, limit, cursor, parentId);
   const position = decode(source, cursor);
   if (source === "aso" || source === "accountant") return admissionPage(source, actor, limit, position);
@@ -129,6 +172,28 @@ export async function contextArchivePage(source: ContextArchiveSource, actor: Se
   return { items, nextCursor: page.size > limit ? encode({ source, id: page.docs[limit - 1].id }) : null };
 }
 
+async function assertRegionalPayrollArtifact(id: string, record: Record<string, unknown>) {
+  const cycleId = String(record.payrollCycleId);
+  const hash = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : null;
+  const statementSourceId = hash(record.payrollStatementSourceId);
+  const statementVersionId = hash(record.payrollStatementVersionId);
+  const receiptVersionId = hash(record.payrollReceiptVersionId);
+  if (statementSourceId || statementVersionId || receiptVersionId) {
+    const version = statementSourceId ? await hrDbAdmin.collection("dp_payrollStatementSources").doc(statementSourceId).get()
+      : statementVersionId ? await hrDbAdmin.collection("dp_payrollStatementVersions").doc(statementVersionId).get()
+      : await hrDbAdmin.collection("dp_payrollReceiptVersions").doc(receiptVersionId!).get();
+    const hashField = statementSourceId ? "sha256" : statementVersionId ? "statementHash" : "receiptHash";
+    if (version.get("workspaceId") !== record.workspaceId || version.get("cycleId") !== cycleId
+      || version.get("documentId") !== id || version.get(hashField) !== record.contentHash
+      || (statementSourceId && version.get("storagePath") !== record.storagePath)) throw fail();
+  } else {
+    const cycle = await hrDbAdmin.collection("dp_payrollCycles").doc(cycleId).get();
+    const artifact = cycle.get("sendState.artifact");
+    if (cycle.get("workspaceId") !== record.workspaceId || artifact?.id !== id || artifact?.path !== record.storagePath
+      || artifact?.sha256 !== record.contentHash) throw fail();
+  }
+}
+
 export async function readContextArchiveFile(source: ContextArchiveSource, actor: ServerUserContext, id: string, parentId?: string) {
   if (source === "admissionUploads") return readAdmissionArchiveFile(actor, id, parentId);
   if (source === "receipts" || source === "pilotReceipts") {
@@ -137,7 +202,15 @@ export async function readContextArchiveFile(source: ContextArchiveSource, actor
     return { bytes: receipt.bytes, filename: receipt.filename, mimeType: "application/pdf" };
   }
   let record: Record<string, unknown>;
-  if (source === "aso" || source === "accountant") {
+  if (source === "regionalPayroll") {
+    assertPayrollArchiveActor(actor);
+    if (!parentId) throw fail();
+    const cycle = await allowedPayrollCycle(actor, parentId);
+    const doc = await hrDbAdmin.collection("employeeDocuments").doc(id).get();
+    record = doc.data() ?? {};
+    if (!doc.exists || record.workspaceId !== cycle.workspaceId || record.payrollCycleId !== cycle.id
+      || !isRegionalPayrollArchiveRecord(record) || record.status !== "stored") throw fail();
+  } else if (source === "aso" || source === "accountant") {
     if (!parentId) throw fail();
     const parent = await hrDbAdmin.collection("onboardingProcesses").doc(parentId).get();
     if (!parent.exists || !processAllowed(actor, parent.data() ?? {})) throw fail();
@@ -160,6 +233,11 @@ export async function readContextArchiveFile(source: ContextArchiveSource, actor
   const stored = contextFileReference(source, id, record, { workspaceId: actor.workspace_id, parentId, fiscalBucket: process.env.REP_P_FISCAL_STORAGE_BUCKET?.trim() });
   if (!stored) throw fail();
   const file = getStorage(adminApp).bucket(stored.bucket ?? firebaseClientConfig.storageBucket).file(stored.path, stored.generation ? { generation: stored.generation } : undefined);
+  if (source === "regionalPayroll") {
+    await assertRegionalPayrollArtifact(id, record);
+    const [metadata] = await file.getMetadata();
+    if (Number(metadata.size) !== stored.size) throw fail();
+  }
   const [bytes] = await file.download();
   if (!validContextArchiveBytes(bytes, stored)) throw new AppError({ code: "ARCHIVE_SOURCE_INTEGRITY_FAILED", kind: "DATA_INTEGRITY", safeMessage: "Não foi possível conferir a integridade do documento arquivado." });
   return { bytes, filename: stored.filename, mimeType: stored.mimeType };

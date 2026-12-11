@@ -5,7 +5,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 
 import { assertOrganizationAccess } from '@/features/dp/time-adjustments/organization-access.server';
 import type { ClosureOrganizationKey } from '@/features/dp/time-adjustments/closure-organization';
-import { competenceDocument } from '@/features/dp/time-adjustments/organization-closure.server';
+import { assertCurrentPayrollTeam } from './launch-team.server';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
@@ -33,14 +33,11 @@ async function source(actor: ServerUserContext, input: ReturnType<typeof rubricQ
   const versionQuery = permission === 'view' ? await deps.hrDb.collection('dp_payrollStatementVersions')
     .where('cycleId', '==', cycle.id).where('version', '==', input.version).limit(2).get() : null;
   if (versionQuery && versionQuery.size !== 1) throw fail('DP_PAYROLL_RUBRIC_SOURCE_STALE', 'Versão do extrato não encontrada.');
-  const [version, entry, closure] = await Promise.all([
+  const [version, entry] = await Promise.all([
     versionQuery ? Promise.resolve(versionQuery.docs[0]) : deps.hrDb.collection('dp_payrollStatementVersions').doc(cycle.latestStatementVersionId ?? '').get(),
     deps.hrDb.collection('dp_payrollStatementEntries').doc(input.entryId).get(),
-    competenceDocument(deps.hrDb, cycle.workspaceId, cycle.competence).get(),
   ]);
-  const closureEntry = (closure.get('organizations') as Record<string, { status: string; version: number; manifestHash: string }> | undefined)?.[cycle.organizationKey];
-  if (permission !== 'view' && (closureEntry?.status !== 'closed' || closureEntry.version !== cycle.closureVersion
-    || closureEntry.manifestHash !== cycle.closureManifestHash)) throw fail('DP_PAYROLL_RUBRIC_CLOSURE_STALE', 'Fechamento mudou.');
+  if (permission !== 'view') await assertCurrentPayrollTeam(deps.hrDb, cycle);
   if (!version.exists || version.get('workspaceId') !== cycle.workspaceId || version.get('cycleId') !== cycle.id
     || version.get('version') !== input.version || version.get('statementHash') !== input.statementHash
     || permission !== 'view' && version.get('status') !== 'awaiting_review'
@@ -110,6 +107,7 @@ export async function confirmPayrollRubric(actor: ServerUserContext, raw: unknow
   return deps.hrDb.runTransaction(async (tx) => {
     const [current, cycle, version, entry, freshContact] = await Promise.all([
       tx.get(ref), tx.get(resolved.cycleRef), tx.get(resolved.version.ref), tx.get(resolved.entry.ref), tx.get(contact.ref)]);
+    await assertCurrentPayrollTeam(deps.hrDb, cycle.data() as RegionalPayrollCycle, tx);
     if (cycle.get('latestStatementVersionId') !== resolved.version.id || version.get('status') !== 'awaiting_review'
       || entry.get('analysisHash') !== resolved.entry.get('analysisHash')
       || freshContact.get('version') !== contact.get('version'))

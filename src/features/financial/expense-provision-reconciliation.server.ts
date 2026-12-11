@@ -8,6 +8,7 @@ import {
 } from "@/features/financial/lib/expense-provisions";
 import { financialExpenseAccountingFields } from "@/features/financial/lib/expense-accounting-contract";
 import { inheritExpenseReferenceCenter } from "@/features/financial/lib/expense-reference-center";
+import { matchesPayrollOperation } from "@/features/dp/payroll-cycle/finance-operation";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { AppError } from "@/lib/observability";
 
@@ -65,6 +66,17 @@ export async function reconcileExpenseProvisionOnServer(
         kind: "NOT_FOUND",
         safeMessage: "Despesa não encontrada.",
       });
+    }
+    const payrollOperation = options.createIfMissing?.payrollFinanceOperation;
+    if (payrollOperation && expenseSnapshot.exists) {
+      // A racing retry can observe the same completed conversion. Never patch an existing obligation here.
+      if (matchesPayrollOperation(expenseSnapshot.get('payrollFinanceOperation'), payrollOperation)
+        && expenseSnapshot.get('reconciledProvisionId') === options.requiredProvisionId) {
+        return { status: "already_reconciled" as const, provisionId: options.requiredProvisionId!,
+          obligationId: String(expenseSnapshot.get('obligationId') ?? ''), variance: null };
+      }
+      throw new AppError({ code: "DP_PAYROLL_FINANCE_ACTUAL_CONFLICT", kind: "CONFLICT",
+        safeMessage: "Já há despesa salarial diferente para a pessoa e competência." });
     }
     const initialExpensePatch = expenseSnapshot.exists ? {} : options.createIfMissing ?? {};
     const actual = {
@@ -145,6 +157,7 @@ export async function reconcileExpenseProvisionOnServer(
 
     if (consultation.status === "ambiguous") return { status: "ambiguous" as const };
     if (consultation.status === "missing") {
+      if (payrollOperation) return { status: "missing" as const };
       transaction.set(expenseRef, {
         ...initialExpensePatch,
         ...options.expensePatch,

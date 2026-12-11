@@ -20,6 +20,7 @@ const { readOwnPayrollPreview } = await import('../../src/features/dp/payroll-cy
 const { payrollExpenseDocumentId, payrollSalaryProvisionSeriesKey } = await import('../../src/features/financial/lib/payroll-provisions.ts');
 const { financialServiceApprovalRejection } = await import('../../src/features/financial/payment-requests/service-approval-policy.ts');
 const { authorizePaymentRequest, completeSource, createPaymentRequest, submitPaymentRequest } = await import('../../src/features/financial/payment-requests/service.server.ts');
+const { payrollSemanticHash } = await import('../../src/features/dp/payroll-cycle/semantic-hash.ts');
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 test('consulta regional de pagamentos nomeia cada titular da página autorizada', async (t) => {
@@ -32,12 +33,17 @@ test('consulta regional de pagamentos nomeia cada titular da página autorizada'
     permissions: { dp: { view: true, payroll: { view: true } } } };
   const created = [], track = (ref) => { created.push(ref); return ref; };
   t.after(async () => { await Promise.all(created.reverse().map((ref) => ref.delete().catch(() => undefined))); });
+  const closure = track(competenceDocument(hrDbAdmin, workspaceId, competence));
+  const frozen = track(closure.collection('versions').doc('1'));
   const users = uids.map((uid) => track(dbAdmin.collection('users').doc(uid)));
   const receipts = uids.map((uid) => track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([cycleId, uid]))));
   await Promise.all([
     track(dbAdmin.collection('dp_units').doc(unitId)).set({ workspaceId, name: 'Regional Demo' }),
-    track(competenceDocument(hrDbAdmin, workspaceId, competence)).set({ workspaceId, competence,
-      organizations: { [organizationKey]: { status: 'closed', version: 1, manifestHash: 'manifest', unitIds: [unitId], peopleCount: 2 } } }),
+    closure.set({ workspaceId, competence, organizations: { [organizationKey]: { status: 'closed', version: 1, manifestHash: 'manifest',
+      unitIds: [unitId], peopleCount: 2, frozenDays: Object.fromEntries(uids.map((uid) => [uid, '1'.repeat(30)])) } },
+      completions: Object.fromEntries(uids.map((uid) => [uid, { version: 1, parts: { [organizationKey]: 1 } }])) }),
+    frozen.set({ workspaceId, competence, organizationKey, manifestHash: 'manifest' }),
+    ...uids.map((uid) => track(frozen.collection('people').doc(uid)).set({ uid })),
     track(hrDbAdmin.collection('dp_payrollCycles').doc(cycleId)).set({ id: cycleId, workspaceId, competence, organizationKey,
       closureVersion: 1, closureManifestHash: 'manifest', unitIds: [unitId], personCount: 2,
       subjectKeys: uids.map((uid) => `main.users:${uid}`), status: 'receipt_review', revision: 1 }),
@@ -63,8 +69,8 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
   const workspaceId = 'coala', competence = '2026-11', suffix = randomUUID().slice(0, 8);
   const uid = `salary-${suffix}-uid`, employeeId = `salary-${suffix}-employee`, unitId = `salary-${suffix}-unit`;
   const actorUid = `salary-${suffix}-actor`, organizationKey = `unit:${unitId}`;
-  const otherPartKey = `unit:${unitId}-other`;
-  const cycleId = payrollCycleId(workspaceId, competence, organizationKey, 1), receiptVersionId = 'a'.repeat(64);
+  const otherUnitId = unitId + '-other', otherPartKey = `unit:${otherUnitId}`;
+  const cycleId = payrollCycleId(workspaceId, competence, organizationKey, 2), receiptVersionId = 'a'.repeat(64);
   const receiptHash = 'b'.repeat(64), statementHash = 'c'.repeat(64), derivedHash = 'd'.repeat(64);
   const statementId = hash([cycleId, 'statement']), bindingId = hash([cycleId, 'binding']);
   const receiptId = hash([cycleId, uid]), headId = hash([workspaceId, uid]), historyId = `${headId}_r1`;
@@ -73,6 +79,16 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
   const artifactId = `payroll-receipt-${suffix}-document`;
   const orderId = `salary-${suffix}-request`, employerCnpj = '12345678000190';
   const secondCycleId = hash([cycleId, 'second-region']), otherUid = `salary-${suffix}-other`;
+  const oldReceiptId = hash([secondCycleId, uid]);
+  const originalRef = hrDbAdmin.collection('dp_payrollReceipts').doc(oldReceiptId);
+  const original = { id: oldReceiptId, workspaceId, cycleId: secondCycleId, competence, uid, employeeId,
+    subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`], status: 'approved',
+    versionId: hash([secondCycleId, 'receipt-version']), receiptHash: hash([secondCycleId, 'receipt-hash']) };
+  const exposureId = hash([cycleId, 'rectification-exposure']);
+  const manifest = { workspaceId, competence, cycleId, closureVersion: 2, closureManifestHash: 'manifest', channel: 'email',
+    recipient: ['contabilidade@example.test'], rows: [{ uid, employerUnitId: unitId, employerCnpj, proofHash: hash(uid),
+      antecedent: { cycleId: secondCycleId, closureVersion: 1, revision: 4, exposureId: hash(secondCycleId), hash: hash([secondCycleId]) },
+      copyOf: null, confirmation: { launched: true, reference: 'Lançamento conferido', reason: 'Retificação sintética' } }] };
   const cycleRef = hrDbAdmin.collection('dp_payrollCycles').doc(cycleId);
   const receiptRef = hrDbAdmin.collection('dp_payrollReceipts').doc(receiptId);
   const provisionRef = financialDbAdmin.collection('expenses').doc(provisionId);
@@ -85,14 +101,18 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
     userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: [unitId], email: 'operator@example.test' }, isDefaultAdmin: false,
     permissions: { dp: { view: true, payroll: { view: true, handoffFinance: true } } } };
   const fakeNow = () => new Date('2026-12-09T12:00:00Z');
+  const frozen = track(closureRef.collection('versions').doc('2'));
+  const part = track(closureRef.collection('versions').doc('1'));
   await Promise.all([
     track(dbAdmin.collection('dp_units').doc(unitId)).set({ workspaceId, name: 'Demo' }),
+    track(dbAdmin.collection('dp_units').doc(otherUnitId)).set({ workspaceId, name: 'Parte anterior' }),
     track(dbAdmin.collection('users').doc(uid)).set({ hrEmployeeId: employeeId }),
     track(dbAdmin.collection('users').doc(otherUid)).set({ hrEmployeeId: `other-${employeeId}` }),
     track(hrDbAdmin.collection('employees').doc(employeeId)).set({ auth_uid: uid }),
     track(hrDbAdmin.collection('employees').doc(`other-${employeeId}`)).set({ auth_uid: otherUid }),
-    track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([secondCycleId, uid]))).set({ workspaceId, cycleId: secondCycleId,
-      competence, uid, employeeId, subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`], status: 'approved' }),
+    track(originalRef).set(original),
+    track(hrDbAdmin.collection('dp_payrollCycleEvents').doc(exposureId)).set({ workspaceId, competence, cycleId, revision: 3,
+      action: 'accountant_exposure', deliveryManifest: manifest, deliveryManifestHash: payrollSemanticHash(manifest) }),
     track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([secondCycleId, otherUid]))).set({ workspaceId, cycleId: secondCycleId,
       competence, uid: otherUid, employeeId: `other-${employeeId}`,
       subjectKeys: [`main.users:${otherUid}`, `hr.employees:other-${employeeId}`], status: 'approved' }),
@@ -101,16 +121,21 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
     track(hrDbAdmin.collection('dp_payrollReceipts').doc(hash([secondCycleId, uid, 'old-employee']))).set({ workspaceId, cycleId: secondCycleId,
       competence, uid, employeeId: `old-${employeeId}`, subjectKeys: [`main.users:${uid}`, `hr.employees:old-${employeeId}`], status: 'approved' }),
     track(dbAdmin.collection('dp_employmentReferenceHeads').doc(headId)).set({ historyId, revision: 1 }),
-    track(closureRef).set({ workspaceId, competence,
-      organizations: { [organizationKey]: { status: 'closed', version: 1, manifestHash: 'manifest', unitIds: [unitId],
-        peopleCount: 1, frozenDays: { [uid]: '1'.repeat(30) }, lockedDays: {}, reopenings: [],
+    track(closureRef).set({ workspaceId, competence, status: 'open', organizationVersion: 2,
+      organizations: { [organizationKey]: { status: 'closed', version: 2, manifestHash: 'manifest', unitIds: [unitId],
+        peopleCount: 1, frozenDays: { [uid]: '0'.repeat(15) + '1'.repeat(15) + '0' }, lockedDays: {}, reopenings: [],
         counts: { adjustments: 0, absences: 0, shiftSwaps: 0 }, changes: null },
-        [otherPartKey]: { status: 'closed', version: 2, manifestHash: 'other-manifest', unitIds: [unitId],
-          frozenDays: { [uid]: '0'.repeat(15) + '1'.repeat(15) }, reopenings: [] } },
-      completions: { [uid]: { version: 2, parts: { [organizationKey]: 1, [otherPartKey]: 2 } } } }),
-    track(cycleRef).set({ id: cycleId, workspaceId, competence, organizationKey, closureVersion: 1,
+        [otherPartKey]: { status: 'closed', version: 1, manifestHash: 'other-manifest', unitIds: [otherUnitId], peopleCount: 1,
+          frozenDays: { [uid]: '1'.repeat(15) + '0'.repeat(16) }, lockedDays: {}, reopenings: [] } },
+      completions: { [uid]: { version: 2, parts: { [organizationKey]: 2, [otherPartKey]: 1 } } } }),
+    frozen.set({ workspaceId, competence, organizationKey, manifestHash: 'manifest',
+      composed: { [uid]: { hash: hash(uid), parts: { [organizationKey]: 2, [otherPartKey]: 1 } } } }),
+    track(frozen.collection('people').doc(uid)).set({ uid, completes: true }),
+    part.set({ workspaceId, competence, organizationKey: otherPartKey, manifestHash: 'other-manifest' }),
+    track(part.collection('people').doc(uid)).set({ uid, partial: true }),
+    track(cycleRef).set({ id: cycleId, workspaceId, competence, organizationKey, closureVersion: 2,
       closureManifestHash: 'manifest', unitIds: [unitId], subjectKeys: [`main.users:${uid}`], personCount: 1,
-      status: 'receipt_review', revision: 5, approvedStatementVersionId: statementId, approvedStatementHash: statementHash }),
+      status: 'receipt_review', revision: 5, sendState: { exposureId, providerId: 'email-demo', }, approvedStatementVersionId: statementId, approvedStatementHash: statementHash }),
     track(hrDbAdmin.collection('dp_payrollStatementVersions').doc(statementId)).set({ workspaceId, cycleId,
       statementHash, status: 'approved' }),
     track(hrDbAdmin.collection('dp_payrollIdentityBindings').doc(bindingId)).set({ workspaceId, competence,
@@ -122,6 +147,7 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
       receiptHash, versionId: receiptVersionId, approvedStatementVersionId: statementId,
       approvedStatementHash: statementHash, bindingId, bindingVersion: 1,
       netCents: 180000, derivedHash, derivedDocumentId: artifactId,
+      supersedesReceipt: { id: oldReceiptId, cycleId: secondCycleId, versionId: original.versionId, receiptHash: original.receiptHash },
       subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`] }),
     track(provisionRef).set({ workspaceId, employeeId: uid,
       payrollEarningType: 'salary', provisionType: 'forecast', status: 'provisioned',
@@ -159,23 +185,17 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
     assert.ok([actorUid, `${actorUid}-second`].includes(paymentActor.uid), 'ator financeiro continua humano autenticado');
     assert.equal(request.sourceType, 'salary'); assert.equal(request.amount, 1800);
     if (calls === 1) throw new Error('Demo provider interruption before order');
-    await financialDbAdmin.runTransaction(async (tx) => {
-      const currentExpense = await tx.get(expenseRef);
-      assert.equal(currentExpense.get('status'), 'pending');
-      tx.update(expenseRef, { paymentRequestId: orderId });
-      tx.create(requestRef, { workspaceId, sourceType: 'salary', sourceId: expenseId, expenseId,
-        beneficiaryReference: request.beneficiaryReference, amount: request.amount, description: request.description,
-        scheduledFor: request.scheduledFor, status: 'awaiting_financial_authorization', proofStoragePath: null });
-    });
-    return { id: orderId, status: 'awaiting_financial_authorization' };
+    const found = await createPaymentRequest(request, paymentActor);
+    assert.equal(found.id, orderId);
+    throw new Error('Demo provider interruption after order');
   };
   const deps = { createOrder, reconcile: reconcileExpenseProvisionOnServer, now: fakeNow };
   await closureRef.update({ [`completions.${uid}`]: null });
   await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps),
-    { code: 'DP_PAYROLL_FINANCE_SOURCE_STALE' });
+    { code: 'DP_PAYROLL_CLOSURE_STALE' });
   assert.equal((await provisionRef.get()).get('status'), 'provisioned');
   await closureRef.update({ [`completions.${uid}`]: { version: 2,
-    parts: { [organizationKey]: 1, [otherPartKey]: 2 } } });
+    parts: { [organizationKey]: 2, [otherPartKey]: 1 } } });
   await assert.rejects(handoffPayrollReceiptToFinance(actor, { ...input, scheduledFor: '2026-12-08' }, deps),
     { code: 'DP_PAYROLL_FINANCE_DATE_PAST' });
   assert.equal((await provisionRef.get()).get('status'), 'provisioned');
@@ -183,22 +203,80 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
   await assert.rejects(handoffPayrollReceiptToFinance({ ...actor,
     permissions: { dp: { view: true, payroll: { view: true, handoffFinance: false } } } }, input,
   deps), { code: 'DP_PAYROLL_PERMISSION_DENIED' });
+  await originalRef.update({ paymentRequestId: 'ordem-do-antecedente' });
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps), { code: 'DP_PAYROLL_RECTIFICATION_MATERIAL_TREATMENT' });
+  assert.equal((await originalRef.get()).get('paymentRequestId'), 'ordem-do-antecedente');
+  await originalRef.set(original);
+  // The canonical source can already have an order even without an expense pointer.
+  const intentRef = hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId);
+  await requestRef.create({ workspaceId, sourceType: 'salary', sourceId: expenseId, expenseId,
+    beneficiaryReference: { sourceType: 'employee', sourceId: employeeId }, amount: 1800.01,
+    scheduledFor: input.scheduledFor, status: 'awaiting_financial_authorization' });
+  const discoveryRefs = [intentRef, receiptRef, provisionRef, expenseRef, requestRef];
+  const untouched = await Promise.all(discoveryRefs.map((ref) => ref.get().then((doc) => doc.data())));
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps), { code: 'DP_PAYROLL_FINANCE_ORDER_INCONSISTENT' });
+  assert.deepEqual(await Promise.all(discoveryRefs.map((ref) => ref.get().then((doc) => doc.data()))), untouched);
+  assert.equal(calls, 0);
+  await requestRef.delete();
   await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps), /Demo provider interruption/);
   assert.equal((await expenseRef.get()).get('totalValue'), 1800);
   assert.equal((await provisionRef.get()).get('status'), 'reconciled');
   assert.equal((await hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId).get()).get('status'), 'expense_ready');
+  const partial = await expenseRef.get();
+  const operation = partial.get('payrollFinanceOperation');
+  assert.equal(operation.operationId, input.operationId);
+  assert.equal((await requestRef.get()).exists, false);
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, { ...input, operationId: randomUUID() }, deps),
+    { code: 'DP_PAYROLL_FINANCE_HANDOFF_CONFLICT' });
+  await expenseRef.update({ 'payrollFinanceOperation.operationHash': hash(['divergent']) });
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps), { code: 'DP_PAYROLL_FINANCE_HANDOFF_CONFLICT' });
+  await expenseRef.update({ payrollFinanceOperation: operation });
+  const existingOrder = { workspaceId, sourceType: 'salary', sourceId: expenseId, expenseId, paymentRail: 'pix',
+    beneficiaryReference: { sourceType: 'employee', sourceId: employeeId }, amount: 1800.01,
+    description: partial.get('description'), scheduledFor: input.scheduledFor, payrollFinanceOperation: operation,
+    status: 'awaiting_financial_authorization', proofStoragePath: null, idempotencyKey: 'demo-existing-order' };
+  await requestRef.create(existingOrder);
+  await intentRef.update({ status: 'prepared' });
+  const beforeDivergent = await Promise.all(discoveryRefs.map((ref) => ref.get().then((doc) => doc.data())));
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps), { code: 'DP_PAYROLL_FINANCE_ORDER_INCONSISTENT' });
+  assert.deepEqual(await Promise.all(discoveryRefs.map((ref) => ref.get().then((doc) => doc.data()))), beforeDivergent,
+    'o handoff recusa 1 centavo antes de alterar intencao, recibo, provisao, despesa ou ordem');
+  // Also exercise the final financial transaction if an order appears after
+  // the HR preflight, retaining the strict-cent guard before linking the expense.
+  await intentRef.update({ status: 'expense_ready' });
+  const beforeLateOrder = await Promise.all(discoveryRefs.map((ref) => ref.get().then((doc) => doc.data())));
+  await assert.rejects(createPaymentRequest({ sourceType: 'salary', sourceId: expenseId, expenseId,
+    beneficiaryReference: existingOrder.beneficiaryReference, amount: 1800, description: existingOrder.description,
+    scheduledFor: input.scheduledFor }, { uid: actorUid, email: null }), /existente diverge/i);
+  assert.deepEqual(await Promise.all(discoveryRefs.map((ref) => ref.get().then((doc) => doc.data()))), beforeLateOrder);
+  await intentRef.update({ status: 'prepared' });
+  // The next phase explicitly corrects the same fixture to exercise valid replay.
+  await requestRef.update({ amount: 1800 });
   await cycleRef.update({ revision: 6 }); // outra pessoa mudou o ciclo, sem alterar este recibo
   const pending = await readPayrollFinancePreview(actor, { cycleId, view: 'preview', uid }, { now: fakeNow });
   assert.equal(pending.pendingHandoff.operationId, input.operationId);
   assert.equal(pending.pendingHandoff.expectedCycleRevision, input.expectedCycleRevision);
   const secondActor = { ...actor, decoded: { uid: `${actorUid}-second` } };
-  const result = await handoffPayrollReceiptToFinance(secondActor, { ...input,
-    expectedCycleRevision: pending.pendingHandoff.expectedCycleRevision,
-    operationId: pending.pendingHandoff.operationId }, deps);
+  const resumedInput = { ...input, expectedCycleRevision: pending.pendingHandoff.expectedCycleRevision,
+    operationId: pending.pendingHandoff.operationId };
+  await assert.rejects(handoffPayrollReceiptToFinance(secondActor, resumedInput, deps), /Demo provider interruption after order/);
+  assert.equal((await requestRef.get()).get('status'), 'awaiting_financial_authorization');
+  const result = await handoffPayrollReceiptToFinance(secondActor, resumedInput, deps);
   assert.deepEqual({ request: result.paymentRequestId, status: result.paymentRequestStatus },
     { request: orderId, status: 'awaiting_financial_authorization' });
   assert.equal(calls, 2);
   assert.equal((await handoffPayrollReceiptToFinance(actor, input, deps)).replayed, true);
+  const actualCount = await financialDbAdmin.collection('expenses').where('payrollReceiptId', '==', receiptId).limit(2).get();
+  const orderCount = await financialDbAdmin.collection('bankPaymentRequests').where('expenseId', '==', expenseId).limit(2).get();
+  assert.deepEqual(actualCount.docs.map((doc) => doc.id), [expenseId]);
+  assert.equal(actualCount.docs[0].createTime.isEqual(partial.createTime), true);
+  assert.deepEqual(orderCount.docs.map((doc) => doc.id), [orderId]);
+  assert.deepEqual((await originalRef.get()).data(), original);
+  await requestRef.update({ 'payrollFinanceOperation.operationId': randomUUID() });
+  const beforeWrongOperation = await Promise.all(discoveryRefs.map((ref) => ref.get().then((doc) => doc.data())));
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, input, deps), { code: 'DP_PAYROLL_FINANCE_ORDER_INCONSISTENT' });
+  assert.deepEqual(await Promise.all(discoveryRefs.map((ref) => ref.get().then((doc) => doc.data()))), beforeWrongOperation);
+  await requestRef.update({ payrollFinanceOperation: operation });
   assert.equal(calls, 2, 'retry não emite segunda ordem');
   const status = await readRegionalPayrollPaymentStatus(actor, { cycleId });
   assert.equal(status.people[0].paymentStatus, 'awaiting_financial_authorization');
@@ -215,26 +293,27 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
   await expenseRef.update({ totalValue: 1800 });
   let bankCalls = 0;
   const forbiddenBank = async () => { bankCalls += 1; throw new Error('Banco real proibido no ensaio demo'); };
-  const timeCoverageId = responsibilityCoverageId(workspaceId, 'time', { kind: 'unit', id: unitId });
+  const timeCoverageId = responsibilityCoverageId(workspaceId, 'time', { kind: 'unit', id: otherUnitId });
   const timeProfileId = `${actorUid}-time-profile`;
   await Promise.all([
     track(dbAdmin.collection('profiles').doc(timeProfileId)).set({ permissions: { dp: { view: true,
       timeClosure: { reopen: true } } } }),
     track(dbAdmin.collection('dp_responsibilityCoverages').doc(timeCoverageId)).set({ workspaceId,
-      activity: 'time', scope: { kind: 'unit', id: unitId }, state: 'active', version: 1,
+      activity: 'time', scope: { kind: 'unit', id: otherUnitId }, state: 'active', version: 1,
       levels: [{ kind: 'people', personIds: [actorUid] }], participantKeys: [`main.users:${actorUid}`] }),
     track(dbAdmin.collection('users').doc(actorUid)).set({ isActive: true, profileId: timeProfileId,
-      unitAccessScope: 'selected', unitAccessUnitIds: [unitId] }),
+      unitAccessScope: 'selected', unitAccessUnitIds: [unitId, otherUnitId] }),
   ]);
   track(repPCompetenceFenceRef(hrDbAdmin, workspaceId, competence));
   const reopened = await reopenOrganizationCompetence({ ...actor,
-    permissions: { dp: { view: true, timeClosure: { reopen: true } } } },
-  { competence, organizationKey, expectedVersion: 1, reason: 'Revisão do ponto antes de autorizar salário' },
+    userDoc: { ...actor.userDoc, unitAccessUnitIds: [unitId, otherUnitId] }, permissions: { dp: { view: true, timeClosure: { reopen: true } } } },
+  { competence, organizationKey: otherPartKey, expectedVersion: 1, reason: 'Revisão do ponto antes de autorizar salário' },
   { hrDb: hrDbAdmin, repDb: hrDbAdmin, mainDb: dbAdmin,
     clock: { read: async () => ({ instant: fakeNow() }) },
     deleteDocument: async () => { throw new Error('Provider não deve ser chamado'); },
     hasProviderAct: async () => { throw new Error('Provider não deve ser chamado'); } });
   assert.equal(reopened.status, 'open');
+  assert.equal((await closureRef.get()).get('organizations')[organizationKey].manifestHash, 'manifest');
   await assert.rejects(authorizePaymentRequest(orderId, { uid: actorUid, email: 'operator@example.test' }, forbiddenBank),
     /fonte aprovada da folha mudou/i);
   await requestRef.update({ status: 'ready_to_submit' });
@@ -244,8 +323,8 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
   assert.equal((await hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId).get()).get('status'),
     'needs_financial_treatment');
   await requestRef.update({ status: 'awaiting_financial_authorization' });
-  await closureRef.update({ [`organizations.${organizationKey}.status`]: 'closed',
-    [`completions.${uid}`]: { version: 2, parts: { [organizationKey]: 1, [otherPartKey]: 2 } } });
+  await closureRef.update({ [`organizations.${otherPartKey}.status`]: 'closed',
+    [`completions.${uid}`]: { version: 2, parts: { [organizationKey]: 2, [otherPartKey]: 1 } } });
   await closureRef.update({ [`organizations.${otherPartKey}.manifestHash`]: 'changed-manifest' });
   await assert.rejects(authorizePaymentRequest(orderId, { uid: actorUid, email: 'operator@example.test' }, forbiddenBank),
     /fonte aprovada da folha mudou/i);
@@ -284,7 +363,10 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
   track(financialDbAdmin.collection('payments').doc(`inter_${orderId}`));
   track(financialDbAdmin.collection('transactions').doc(`inter_${orderId}`));
   await requestRef.update({ status: 'paid', proofStoragePath: proofPath, proofSha256: proofHash, proofGeneration,
-    paidAt: '2026-12-10T12:00:00.000Z' });
+    paidAt: '2026-12-10T12:00:00' });
+  assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, view: 'status' })).paidAt, '2026-12-10');
+  assert.equal((await requestRef.get()).get('paidAt'), '2026-12-10T12:00:00');
+  await requestRef.update({ paidAt: '2026-12-10T12:00:00.000Z' });
   await closureRef.update({ [`organizations.${organizationKey}.status`]: 'open', [`completions.${uid}`]: null });
   const paidRequest = { id: orderId, ...(await requestRef.get()).data() };
   assert.equal((await readOwnPayrollPayment(owner, { competence, cycleId, view: 'status' })).proofAvailable, false,

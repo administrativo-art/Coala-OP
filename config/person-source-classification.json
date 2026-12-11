@@ -4,6 +4,7 @@
     "onboardingDocumentDiscardQueue",
     "accounts",
     "dailySalesRefundWatches",
+    "dp_payrollDeliveryGuards",
     "dp_units",
     "expenseCliBusinessClaims",
     "feeAutoPendingMonths",
@@ -20,8 +21,14 @@
     "providerPortalLoginAttempts"
   ],
   "approvedLegacyGaps": [
+    "goal-period-bonus-participants",
+    "goal-period-closure-actors",
+    "employee-goal-participants",
     "closure-version-mirrors-gap",
     "closure-version-people-gap",
+    "closure-version-package-users-gap",
+    "closure-version-package-employees-gap",
+    "closure-version-package-creators-gap",
     "purchase-order-person-suppliers-gap",
     "purchase-order-confirmers-gap",
     "audit-targets",
@@ -42,6 +49,12 @@
   ],
   "dynamicCollectionReaders": [
     {
+      "file": "src/features/dp/time-adjustments/closing-package-evidence.server.ts",
+      "function": "closingPackageVersion",
+      "call": "db.collection(CLOSURES)",
+      "functionSha256": "0c8b4b38d1a30c143730be4b075a96ec1797ecd82ceb2fe394283b9ca1337a10"
+    },
+    {
       "file": "src/features/dp/time-adjustments/closing-accountant.server.ts",
       "function": "storedClosure",
       "call": "hrDb.collection(CLOSURES)",
@@ -51,19 +64,19 @@
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",
-      "functionSha256": "4679ac059292f1ef6f35163db76e727e289a5253020861e4a7b7f144c999dd34"
+      "functionSha256": "a9dcb19c44aad0567b38824acf3101f9e5782f52a145a086c58b19e7ce5d068c"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(\"employees\").doc(value).collection(source.collection)",
-      "functionSha256": "4679ac059292f1ef6f35163db76e727e289a5253020861e4a7b7f144c999dd34"
+      "functionSha256": "a9dcb19c44aad0567b38824acf3101f9e5782f52a145a086c58b19e7ce5d068c"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collectionGroup(source.collection)",
-      "functionSha256": "4679ac059292f1ef6f35163db76e727e289a5253020861e4a7b7f144c999dd34"
+      "functionSha256": "a9dcb19c44aad0567b38824acf3101f9e5782f52a145a086c58b19e7ce5d068c"
     },
     {
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",

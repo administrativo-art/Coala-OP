@@ -15,6 +15,7 @@ import type { AbsenceRequestRecord } from '@/features/dp/absences/requests/workf
 import { competenceRange, OPEN_ABSENCE_STATUSES, sha256, type ClosureAdjustment, type ClosurePerson } from '@/features/dp/time-adjustments/closure-core';
 import { canReadEmployeeTimeRecording } from '@/features/dp/rep-p/employee-time-access.server';
 import { assertClosureAccess, canDecideForPerson, readCompetenceClosure, type ClosureRecord } from '@/features/dp/time-adjustments/closure.server';
+import { readRegionalLaunchTeam } from '@/features/dp/payroll-cycle/launch-team.server';
 import { completedPeople, organizationClosureView, personClosureView, usesOrganizations } from '@/features/dp/time-adjustments/closure-view';
 import { ADJUSTMENTS, CLOSURES, closureKey, adjustmentOperations, type AdjustmentRecord } from '@/features/dp/time-adjustments/service.server';
 import { AUTOMATIC_ABSENCES, type AutomaticAbsenceRecord } from '@/features/dp/time-adjustments/automatic-absence.server';
@@ -457,8 +458,12 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
     const version = Number(team?.version ?? 0);
     if (team?.status !== 'closed') return { competence, version: null, ready: false, total: 0, readyCount: 0, people: [] };
     const teamVersion = ref.collection('versions').doc(String(version));
-    const roster = await tx.get(frozenPeople(teamVersion).select('breakReviewDates').limit(501));
-    if (roster.size > 500 || roster.size !== team.peopleCount) throw fail('PTRP_BANK_ROSTER_INCOMPLETE', 'A lista congelada está incompleta. Confira o fechamento.', 'CONFLICT');
+    const roster = byOrganization && organizationKey
+      ? (await readRegionalLaunchTeam(deps.hrDb, { workspaceId: context.workspace_id, competence, organizationKey, closureVersion: version }, tx, current)).people
+      : (await tx.get(frozenPeople(teamVersion).select('breakReviewDates').limit(501))).docs;
+    if (roster.length > 500 || !byOrganization && roster.length !== team.peopleCount)
+      throw fail('PTRP_BANK_ROSTER_INCOMPLETE', 'A lista congelada está incompleta. Confira o fechamento.', 'CONFLICT');
+    if (!roster.length) return { competence, version, ready: false, total: 0, readyCount: 0, people: [] };
     const first = new Date(competence + '-01T00:00:00Z');
     const initialWeekDays = (8 - (first.getUTCDay() || 7)) % 7;
     first.setUTCDate(0);
@@ -467,22 +472,14 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
     let publishedPolicies: Promise<DPOvertimePolicy[]> | undefined;
     let openPriorTeam: Promise<Set<string>> | undefined;
     const people: PayrollPersonStatus[] = [];
-    for (let offset = 0; offset < roster.size; offset += 12) {
-      const group = roster.docs.slice(offset, offset + 12);
-      // Por organização, o resultado de quem mudou fica na versão que completou o mês, com os intervalos reunidos.
-      const completedAt = new Map(byOrganization ? completedPeople(stored).map((person) => [person.uid, person.version]) : []);
-      const versionOf = (uid: string) => byOrganization ? completedAt.get(uid) : version;
-      const frozenOf = (uid: string) => ref.collection('versions').doc(String(versionOf(uid) ?? version));
-      const docs = await tx.getAll(...group.map((doc) => bankMonths(frozenOf(doc.id)).doc(doc.id)), {
+    for (let offset = 0; offset < roster.length; offset += 12) {
+      const group = roster.slice(offset, offset + 12);
+      const docs = await tx.getAll(...group.map((doc) => bankMonths(teamVersion).doc(doc.id)), {
         fieldMask: ['uid', 'competence', 'closureVersion', 'algorithmVersion', 'days'],
       });
-      const moved = group.filter((doc) => byOrganization && versionOf(doc.id) !== undefined && versionOf(doc.id) !== version);
-      const merged = new Map((moved.length ? await tx.getAll(...moved.map((doc) => frozenPeople(frozenOf(doc.id)).doc(doc.id)),
-        { fieldMask: ['breakReviewDates'] }) : []).map((doc) => [doc.id, doc.get('breakReviewDates') as string[] | undefined]));
       const statuses = await Promise.all(docs.map(async (doc, index): Promise<PayrollPersonStatus> => {
         const uid = doc.id;
-        const personVersion = versionOf(uid);
-        if (personVersion === undefined) return { uid, status: 'review', reason: 'Aguarda o fechamento das outras organizações em que a pessoa teve dias neste mês.' };
+        const personVersion = version;
         if (!doc.exists) {
           const error = current.get(new FieldPath('bankCalculationErrors', uid));
           return error ? { uid, status: 'failed', reason: String(error) } : { uid, status: 'missing', reason: 'Ainda sem apuração gravada nesta versão.' };
@@ -492,7 +489,7 @@ export async function readPayrollReadiness(context: ServerUserContext, competenc
           return { uid, status: 'outdated', reason: 'Apuração incompatível. Reabra e feche a competência para gerar uma nova versão.' };
         }
         month = await withFrozenHolidays(deps.mainDb, month);
-        const breakDates = merged.has(uid) ? merged.get(uid) : group[index].get('breakReviewDates') as string[] | undefined;
+        const breakDates = group[index].get('breakReviewDates') as string[] | undefined;
         const needsDecision = Boolean(breakDates?.length) || month.days.some((day) => day.issues.includes('BREAK_REVIEW'));
         let movements: BankManualMovement[] = [];
         if (needsDecision || month.days.some((day) => day.lines.some((line) => line.reason === 'pending_approval'))) {

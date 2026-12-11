@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { assertOrganizationAccess } from '@/features/dp/time-adjustments/organization-access.server';
 import type { ClosureOrganizationKey } from '@/features/dp/time-adjustments/closure-organization';
-import { competenceDocument } from '@/features/dp/time-adjustments/organization-closure.server';
+import { assertCurrentPayrollTeam } from './launch-team.server';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
@@ -37,11 +37,7 @@ export async function sendStatementCorrections(actor: ServerUserContext, raw: un
   const cycle = snapshot.data() as RegionalPayrollCycle & { latestStatementVersionId?: string; sendState?: { inboundRecipient: string; recipientHash: string } } | undefined;
   if (!cycle || cycle.workspaceId !== actor.workspace_id) throw fail('DP_PAYROLL_CYCLE_MISSING', 'Ciclo não encontrado.');
   await assertOrganizationAccess(actor, deps.mainDb, cycle.organizationKey as ClosureOrganizationKey, cycle.unitIds);
-  const closure = await competenceDocument(deps.hrDb, cycle.workspaceId, cycle.competence).get();
-  const entry = (closure.get('organizations') as Record<string, { status: string; version: number; manifestHash: string }> | undefined)?.[cycle.organizationKey];
-  if (entry?.status !== 'closed' || entry.version !== cycle.closureVersion || entry.manifestHash !== cycle.closureManifestHash) {
-    throw fail('DP_PAYROLL_CLOSURE_STALE', 'O fechamento da regional mudou.');
-  }
+  await assertCurrentPayrollTeam(deps.hrDb, cycle);
   const versionId = cycle.latestStatementVersionId;
   if (!versionId) throw fail('DP_PAYROLL_STATEMENT_MISSING', 'Extrato não encontrado.');
   const versionRef = deps.hrDb.collection('dp_payrollStatementVersions').doc(versionId), version = await versionRef.get();
@@ -62,6 +58,7 @@ export async function sendStatementCorrections(actor: ServerUserContext, raw: un
   const outboxRef = deps.hrDb.collection('dp_payrollCorrectionOutbox').doc(`${cycle.id}_${input.version}`);
   const outbox = await deps.hrDb.runTransaction(async (tx) => {
     const [freshCycle, freshVersion, existing] = await Promise.all([tx.get(cycleRef), tx.get(versionRef), tx.get(outboxRef)]);
+    await assertCurrentPayrollTeam(deps.hrDb, freshCycle.data() as RegionalPayrollCycle, tx);
     if (existing.exists) {
       if (existing.get('operationId') !== input.operationId || existing.get('operationHash') !== operationHash) {
         throw fail('DP_PAYROLL_CORRECTIONS_CONFLICT', 'Já existe envio de ajustes para esta versão.');
@@ -85,6 +82,7 @@ export async function sendStatementCorrections(actor: ServerUserContext, raw: un
   if (deps.now().getTime() - Date.parse(outbox.startedAt) > MAX_RETRY_MS) {
     throw fail('DP_PAYROLL_CORRECTIONS_UNCERTAIN_EXPIRED', 'Envio incerto fora da janela do provedor; reconcilie antes de tentar novamente.');
   }
+  await assertCurrentPayrollTeam(deps.hrDb, cycle);
   try {
     const sent = await deps.send({ to: contact.email, subject: `Re: Fechamento regional ${cycle.competence}`,
       html: `<p>Revisão humana do extrato v${input.version}:</p><p>${html(input.message)}</p>`,

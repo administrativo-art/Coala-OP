@@ -351,3 +351,14 @@ Entrada localizada em Cargos e funções e perfis DP/RH; contrato e dependência
 2026-12-01: mapa financeiro → `flows/financial-inbox.md` e `flows/expenses.md` → rotas de caixa e despesa, serviço e CLI. Implementação local de vínculo documental adicional entre despesa efetiva e PDF de NF já arquivado, com referência recíproca por IDs/hash, sem alterar obrigação ou pagamento. E2E local em emulador cobre despesa paga, concorrência, permissões, hash, download e escopo; publicação/operação reais pendentes. Grupos `expenses` e `financial-inbox` permanecem Traçados.
 
 03/12/2026 — Financeiro, Caixa → análise de documento → pedido direto da despesa → projeção confirmada pelo fluxo Inter/extrato. O [guia de reconhecimento](flows/financial-inbox.md#reconhecimento-de-boleto-já-tratado) cobre o caminho exato de prévia, confirmação, custo e retomada. A projeção retoma lembretes de cobranças da própria Caixa pela referência exata do alvo e pelo pedido atual. Operação histórica e publicação permanecem pendentes.
+
+2026-12-10 — Portal do Contador traçado da UI autenticada da Folha regional até o Acervo. Habilitação, consultas, conversa e recepção agora têm entradas operacionais na web. Ensaio Playwright e rollout pendentes. [Folha regional](flows/dp-payroll.md#portal-do-contador-integrado-ao-ciclo-regional).
+
+10/12/2026 — Fluxo traçado entre Metas, revisão regional de folha e DTO pessoal de pagamento. A redescoberta limitada, a prova de escopo e os casos sem origem verificável estão nos guias de [Metas](flows/goals.md#origem-de-premiação-na-folha-regional) e [Folha regional](flows/dp-payroll.md#premiação-de-metas-na-revisão-do-extrato). A projeção pessoal trata datas civis do Inter na fronteira de leitura.
+
+
+10/12/2026 — Correção multirregional da equipe de lançamento traçada desde a conclusão canônica no RH até a prontidão, as listas, o portal e o Financeiro. A prova distingue a regional e a versão que completaram a pessoa e recusa uma parte reaberta. [Contrato, custo e limites](flows/dp-payroll.md#equipe-de-lançamento-em-fechamento-multirregional).
+
+10/12/2026 — Retificação e histórico da prévia pessoal traçados da equipe congelada à prova fiscal, exposição, recibo, ponteiro mensal e recursos pessoais por ID. O estado atual tem contratos locais e aceites preparados. Integração demo, acompanhamento dos novos índices e cobertura visual permanecem pendentes. [Fluxo e verificações](flows/dp-payroll.md#retificação-contábil-e-versões-pessoais).
+
+10/12/2026 — Ajustes locais no caminho individual do contador, na retomada do job PTRP e no encaminhamento salarial foram registrados no [fluxo de retificação](flows/dp-payroll.md#retificação-contábil-e-versões-pessoais). Os cenários de integração para o novo delta aguardam execução em emulador. Os grupos mantêm sua classificação anterior.

@@ -19,6 +19,7 @@ const { sendStatementCorrections } = await import('../../src/features/dp/payroll
 const { ingestPayrollInbound, payrollInboundRecipient } = await import('../../src/features/dp/payroll-cycle/inbound.server.ts');
 const { resendThreadHeaders } = await import('../../src/lib/email/resend.ts');
 const { readPayrollPdfPages } = await import('../../src/features/dp/payroll-cycle/pdf-pages.server.ts');
+const { MIRROR_PREVIEW_SNAPSHOT, mirrorSnapshotHash } = await import('../../src/features/dp/time-adjustments/mirror-core.ts');
 const { analyzeStatementPageForReview, bindStatementIdentity, listStatementIdentityCandidates,
   recordStatementPersonReview, approveRegionalStatement, readStatementAnalysis, readStatementPage } = await import('../../src/features/dp/payroll-cycle/review.server.ts');
 
@@ -34,12 +35,14 @@ test('ciclo regional congela versão, separa ator/titular e recusa escopo/replay
   const employmentHistoryId = `${employmentHeadId}_r1`;
   const identityBindingId = createHash('sha256').update(JSON.stringify([workspaceId, competence, employerCnpj, registration])).digest('hex');
   const eventRef = hrDbAdmin.collection('dp_payrollCycleEvents').doc(`${cycleId}_1`);
-  const sentEventRef = hrDbAdmin.collection('dp_payrollCycleEvents').doc(`${cycleId}_2`);
+  const deliveryEvents = [];
+  const mirrorRef = versionRef.collection('mirrors').doc(uid);
   const artifactRef = hrDbAdmin.collection('employeeDocuments').doc(`payroll-${cycleId}-accountant-v${closureVersion}`);
   const oldInbound = process.env.PAYROLL_INBOUND_ADDRESS;
   process.env.PAYROLL_INBOUND_ADDRESS = 'folha@example.test';
   t.after(async () => { await Promise.all([closureRef.delete(), versionRef.delete(), versionRef.collection('people').doc(uid).delete(),
-    hrDbAdmin.collection('dp_payrollCycles').doc(cycleId).delete(), eventRef.delete(), sentEventRef.delete(), artifactRef.delete(), dbAdmin.collection('dp_units').doc(unitId).delete(),
+    hrDbAdmin.collection('dp_payrollCycles').doc(cycleId).delete(), eventRef.delete(), mirrorRef.delete(), artifactRef.delete(), dbAdmin.collection('dp_units').doc(unitId).delete(),
+    ...deliveryEvents.map((ref) => ref.delete()),
     dbAdmin.collection('entities').doc(entityId).delete(), hrDbAdmin.collection('dp_payrollContacts').doc(contactId).delete(),
     hrDbAdmin.collection('dp_payrollContactEvents').doc(`${contactId}_1`).delete(),
     dbAdmin.collection('users').doc(uid).delete(), hrDbAdmin.collection('employees').doc(employeeId).delete(),
@@ -50,12 +53,16 @@ test('ciclo regional congela versão, separa ator/titular e recusa escopo/replay
       hrDbAdmin.collection('dp_payrollIdentityBindings').doc(identityBindingId).delete(),
       hrDbAdmin.collection('dp_payrollIdentityBindingEvents').doc(`${identityBindingId}_1`).delete()]);
     if (oldInbound === undefined) delete process.env.PAYROLL_INBOUND_ADDRESS; else process.env.PAYROLL_INBOUND_ADDRESS = oldInbound; });
+  const snapshot = { ...MIRROR_PREVIEW_SNAPSHOT, workspaceId, competence, closureVersion, manifestHash: 'manifest-demo', truncated: false,
+    employee: { ...MIRROR_PREVIEW_SNAPSHOT.employee, uid }, employer: { legalName: 'Empregador da competência', cnpj: employerCnpj } };
   await Promise.all([
+    mirrorRef.set({ snapshot, snapshotHash: mirrorSnapshotHash(snapshot) }),
     dbAdmin.collection('dp_units').doc(unitId).set({ name: 'Demo', workspaceId }),
     dbAdmin.collection('entities').doc(entityId).set({ type: 'company', cnpj: '12345678000190', status: 'active', departmentEmailPurposes: ['payroll'],
       contact: { emails: [{ email: 'contador@example.test', department: 'Contabilidade', purposes: ['payroll'] }] } }),
     closureRef.set({ workspaceId, competence, organizations: { [organizationKey]: { status: 'closed', version: closureVersion,
-      manifestHash: 'manifest-demo', unitIds: [unitId], peopleCount: 1 } } }),
+      manifestHash: 'manifest-demo', unitIds: [unitId], peopleCount: 1, frozenDays: { [uid]: '1'.repeat(30) } } },
+      completions: { [uid]: { version: closureVersion, parts: { [organizationKey]: closureVersion } } } }),
     versionRef.set({ workspaceId, competence, organizationKey, status: 'closed', manifestHash: 'manifest-demo' }),
     versionRef.collection('people').doc(uid).set({ uid }),
     dbAdmin.collection('users').doc(uid).set({ workspaceId, hrEmployeeId: employeeId, employerCnpj: '99999999000199',
@@ -116,7 +123,12 @@ test('ciclo regional congela versão, separa ator/titular e recusa escopo/replay
   assert.equal(sentEmails[0].replyTo, `folha+${'a'.repeat(43)}@example.test`);
   assert.deepEqual(await sendRegionalPayrollCycle(actor, sendInput, sendDeps), sent);
   assert.equal(sentEmails.length, 1, 'replay não chama provedor novamente');
+  const state = (await hrDbAdmin.collection('dp_payrollCycles').doc(cycleId).get()).get('sendState');
+  const exposureRef = hrDbAdmin.collection('dp_payrollCycleEvents').doc(state.exposureId);
+  const sentEventRef = hrDbAdmin.collection('dp_payrollCycleEvents').doc(`${state.exposureId}_accepted`);
+  deliveryEvents.push(exposureRef, sentEventRef, hrDbAdmin.collection('dp_payrollCycleEvents').doc(`${state.exposureId}_dispatch`));
   assert.equal((await sentEventRef.get()).get('action'), 'sent_to_accountant');
+  assert.equal((await exposureRef.get()).get('deliveryManifest.rows')[0].uid, uid);
   const inbound = payrollInboundRecipient([sentEmails[0].replyTo]);
   assert.ok(inbound);
   assert.equal(payrollInboundRecipient(['financeiro@example.test']), null);

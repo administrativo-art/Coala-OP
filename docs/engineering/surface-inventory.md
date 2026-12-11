@@ -1,6 +1,6 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **634 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **638 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
 Inclui **74 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
@@ -173,11 +173,13 @@ Inclui **74 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/dp/payroll-cycles/conversations` | GET, POST | [src/app/api/dp/payroll-cycles/conversations/route.ts](../../src/app/api/dp/payroll-cycles/conversations/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/corrections` | POST | [src/app/api/dp/payroll-cycles/corrections/route.ts](../../src/app/api/dp/payroll-cycles/corrections/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/finance` | GET, POST | [src/app/api/dp/payroll-cycles/finance/route.ts](../../src/app/api/dp/payroll-cycles/finance/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/portal` | GET, POST | [src/app/api/dp/payroll-cycles/portal/route.ts](../../src/app/api/dp/payroll-cycles/portal/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/previews` | GET, POST | [src/app/api/dp/payroll-cycles/previews/route.ts](../../src/app/api/dp/payroll-cycles/previews/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/receipt-request` | GET, POST | [src/app/api/dp/payroll-cycles/receipt-request/route.ts](../../src/app/api/dp/payroll-cycles/receipt-request/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/receipts` | GET, POST | [src/app/api/dp/payroll-cycles/receipts/route.ts](../../src/app/api/dp/payroll-cycles/receipts/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/receipts/corrections` | GET, POST | [src/app/api/dp/payroll-cycles/receipts/corrections/route.ts](../../src/app/api/dp/payroll-cycles/receipts/corrections/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/rubrics` | GET, POST | [src/app/api/dp/payroll-cycles/rubrics/route.ts](../../src/app/api/dp/payroll-cycles/rubrics/route.ts) | [dp-payroll](flows/dp-payroll.md) |
-| `/api/dp/payroll-cycles/send` | POST | [src/app/api/dp/payroll-cycles/send/route.ts](../../src/app/api/dp/payroll-cycles/send/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/send` | POST, GET | [src/app/api/dp/payroll-cycles/send/route.ts](../../src/app/api/dp/payroll-cycles/send/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/statement` | GET, POST | [src/app/api/dp/payroll-cycles/statement/route.ts](../../src/app/api/dp/payroll-cycles/statement/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/statement/analysis` | GET | [src/app/api/dp/payroll-cycles/statement/analysis/route.ts](../../src/app/api/dp/payroll-cycles/statement/analysis/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/statement/candidates` | GET | [src/app/api/dp/payroll-cycles/statement/candidates/route.ts](../../src/app/api/dp/payroll-cycles/statement/candidates/route.ts) | [dp-payroll](flows/dp-payroll.md) |
@@ -595,6 +597,8 @@ Inclui **74 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/service-portal/closures` | GET, POST | [src/app/api/service-portal/closures/route.ts](../../src/app/api/service-portal/closures/route.ts) | [service-provider-access](service-provider-access.md) |
 | `/api/service-portal/login` | POST | [src/app/api/service-portal/login/route.ts](../../src/app/api/service-portal/login/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/service-portal/logout` | POST | [src/app/api/service-portal/logout/route.ts](../../src/app/api/service-portal/logout/route.ts) | [access-and-privacy](access-and-privacy.md) |
+| `/api/service-portal/payroll` | GET, POST | [src/app/api/service-portal/payroll/route.ts](../../src/app/api/service-portal/payroll/route.ts) | [service-provider-access](service-provider-access.md) |
+| `/api/service-portal/payroll/upload` | POST | [src/app/api/service-portal/payroll/upload/route.ts](../../src/app/api/service-portal/payroll/upload/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/service-portal/session` | GET | [src/app/api/service-portal/session/route.ts](../../src/app/api/service-portal/session/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/settings/ai-management` | GET | [src/app/api/settings/ai-management/route.ts](../../src/app/api/settings/ai-management/route.ts) | [settings](flows/settings.md) |
 | `/api/settings/public-bio` | GET, PUT | [src/app/api/settings/public-bio/route.ts](../../src/app/api/settings/public-bio/route.ts) | [settings](flows/settings.md) |

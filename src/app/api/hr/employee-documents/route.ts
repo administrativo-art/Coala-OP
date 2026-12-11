@@ -15,7 +15,7 @@ import {
   fileExtension,
 } from "@/lib/hr/employee-document-planning";
 import { canAccessDocument, resolveDocumentVisibility } from "@/lib/hr/employee-document-access";
-import { assertEmployeeUnitAccess, buildEmployeeDocumentAccessSubject, loadEmployeeDocumentAccessSettings } from "@/features/hr/lib/employee-document-access-server";
+import { assertEmployeeDocumentStoredPolicy, assertEmployeeUnitAccess, buildEmployeeDocumentAccessSubject, loadEmployeeDocumentAccessSettings } from "@/features/hr/lib/employee-document-access-server";
 import { getDocumentTypeConfig } from "@/lib/hr/employee-document-catalog";
 import {
   resolveDocumentDestination,
@@ -155,6 +155,7 @@ async function documentResource(access: HrAccess, id: string): Promise<DocumentR
     safeMessage: "Documento não encontrado." });
   const employeeId = String(snap.get("employeeId") ?? "");
   await assertUnit(access, employeeId);
+  assertEmployeeDocumentStoredPolicy(access, snap.data() ?? {});
   return { workspaceId: access.workspaceId, employeeId, ref, snap };
 }
 
@@ -342,8 +343,9 @@ export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer },
     const collection = hrDbAdmin.collection(COLLECTION);
     const query = paged
       ? collection.where("employeeId", "==", employeeId).where("publication.status", "==", "published").orderBy(FieldPath.documentId()).limit(pageSize + 1)
-      : collection.where("employeeId", "==", employeeId);
+      : collection.where("employeeId", "==", employeeId).limit(501);
     const snap = await (paged && cursor ? query.startAfter(cursor) : query).get();
+    if (!paged && snap.size > 500) throw new AppError({ code: "EMPLOYEE_DOCUMENT_LIST_LIMIT", kind: "CONFLICT", safeMessage: "Há muitos documentos. Use a lista publicada com paginação." });
     const page = paged ? snap.docs.slice(0, pageSize) : snap.docs;
     const nextCursor = paged && snap.docs.length > pageSize ? page.at(-1)?.id ?? null : null;
     // Aplica a política de sigilo por documento; o usuário só recebe o que pode ver.
@@ -355,7 +357,7 @@ export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer },
       .filter((doc) => !doc.get("deletedAt"))
       .filter((doc) => !paged || isPublishedToEmployee(doc.data()))
       .filter((doc) => canAccessDocument(
-        { documentTypeCode: doc.get("documentTypeCode"), category: doc.get("category"), accessLevel: doc.get("accessLevel") },
+        { accessPolicyId: doc.get("accessPolicyId"), documentTypeCode: doc.get("documentTypeCode"), category: doc.get("category"), accessLevel: doc.get("accessLevel") },
         subject,
         accessSettings.visibilityConfig,
       ).allowed)
@@ -366,7 +368,7 @@ export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer },
         storageSubfolder: undefined,
         signedFileUrl: undefined,
         resolvedVisibility: resolveDocumentVisibility(
-          { documentTypeCode: doc.get("documentTypeCode"), category: doc.get("category") },
+          { accessPolicyId: doc.get("accessPolicyId"), documentTypeCode: doc.get("documentTypeCode"), category: doc.get("category") },
           accessSettings.visibilityConfig,
         ),
       }))

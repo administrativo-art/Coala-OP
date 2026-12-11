@@ -10,7 +10,7 @@ import type { reconcileExpenseProvisionOnServer } from '@/features/financial/exp
 import { payrollExpenseDocumentId, payrollExpenseIdentityKey, payrollSalaryProvisionSeriesKey } from '@/features/financial/lib/payroll-provisions';
 import type { createPaymentRequest } from '@/features/financial/payment-requests/service.server';
 import { assertSalaryPaymentTarget } from '@/features/financial/payment-requests/salary-payment';
-import { verifiedPayrollClosureParts, type PayrollClosurePart } from '@/features/financial/payment-requests/payroll-salary-source.server';
+import { assertCurrentPayrollTeam, isCurrentPayrollTeam, type PayrollClosurePart } from './launch-team.server';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { financialDbAdmin } from '@/lib/firebase-financial-admin';
@@ -22,6 +22,10 @@ import { payrollFinanceHandoffSchema, payrollFinancePreviewSchema, payrollFinanc
 import { assertPayrollCyclePermission } from './service.server';
 import { assertPayrollExternalProvider } from './demo-external-guard';
 import { payrollSemanticHash } from './semantic-hash';
+import { currentPayrollPreview } from './preview-head.server';
+import { sealedPayrollAntecedent } from './delivery.server';
+import { matchesPayrollExpense, matchesPayrollOrder, type CurrentPayrollFinanceChain } from './finance-operation';
+import { assertNoPriorPayrollEffect, payrollMaterialTreatment } from './rectification-effects.server';
 
 const hash = payrollSemanticHash;
 const fail = (code: string, safeMessage: string, kind: 'CONFLICT' | 'AUTHORIZATION' = 'CONFLICT') =>
@@ -94,7 +98,7 @@ async function salaryProvision(deps: Dependencies, cycle: RegionalPayrollCycle, 
   if (asUser.exists && (asUser.id !== uid || asUser.get('hrEmployeeId') !== employeeId)
     || asEmployee.exists && (asEmployee.id !== employeeId || asEmployee.get('auth_uid') !== uid))
     throw fail('DP_PAYROLL_FINANCE_ALIAS_COLLISION', 'ID legado da provisão colide com outra pessoa; resolva no Financeiro.');
-  return { id: candidates[0].id, row: { id: candidates[0].id, ...candidates[0].data() } as Record<string, unknown>,
+  return { id: candidates[0].id, row: { ...candidates[0].data(), id: candidates[0].id } as Record<string, unknown>,
     seriesKey: String(candidates[0].get('provisionSeriesKey')), alias };
 }
 
@@ -108,8 +112,7 @@ async function scope(actor: ServerUserContext, cycleId: string, permission: 'vie
   await assertOrganizationAccess(actor, deps.mainDb, cycle.organizationKey as ClosureOrganizationKey, cycle.unitIds);
   const closureRef = competenceDocument(deps.hrDb, cycle.workspaceId, cycle.competence);
   const closure = await closureRef.get();
-  const entry = (closure.get('organizations') as Record<string, { status: string; version: number; manifestHash: string }> | undefined)?.[cycle.organizationKey];
-  const stale = entry?.status !== 'closed' || entry.version !== cycle.closureVersion || entry.manifestHash !== cycle.closureManifestHash;
+  const stale = !await isCurrentPayrollTeam(deps.hrDb, cycle, undefined, closure);
   if (permission === 'handoffFinance' && stale)
     throw fail('DP_PAYROLL_CLOSURE_STALE', 'O fechamento mudou.');
   return { cycle, ref, closureRef, stale };
@@ -217,22 +220,27 @@ export async function handoffPayrollReceiptToFinance(actor: ServerUserContext, r
     deps.hrDb.collection('dp_payrollStatementVersions').doc(cycle.approvedStatementVersionId).get(),
   ]);
   if (!receipt.exists || receipt.get('workspaceId') !== cycle.workspaceId || receipt.get('status') !== 'approved'
+    || receipt.get('cycleId') !== cycle.id || receipt.get('uid') !== input.uid || receipt.get('competence') !== cycle.competence
     || receipt.get('versionId') !== input.receiptVersionId || receipt.get('receiptHash') !== input.receiptHash
     || receipt.get('approvedStatementHash') !== input.approvedStatementHash
     || receipt.get('approvedStatementVersionId') !== cycle.approvedStatementVersionId
     || receipt.get('employeeId') !== input.employeeId || receipt.get('previousFinancialIntentId')
     || receipt.get('previousPaymentRequestId') || !Number.isSafeInteger(receipt.get('netCents')) || receipt.get('netCents') <= 0
-    || !user.exists || user.get('hrEmployeeId') !== input.employeeId || !employee.exists || employee.get('auth_uid') !== input.uid
+    || !user.exists || user.get('hrEmployeeId') !== input.employeeId || user.get('workspaceId') && user.get('workspaceId') !== cycle.workspaceId
+    || !employee.exists || employee.get('auth_uid') !== input.uid || employee.get('workspaceId') && employee.get('workspaceId') !== cycle.workspaceId
+    || approvedStatement.get('workspaceId') !== cycle.workspaceId || approvedStatement.get('cycleId') !== cycle.id
     || approvedStatement.get('status') !== 'approved' || approvedStatement.get('statementHash') !== input.approvedStatementHash)
     throw fail('DP_PAYROLL_FINANCE_SOURCE_STALE', 'Recibo conferido, identidade ou extrato não corresponde à fonte vigente.');
   const artifact = await deps.hrDb.collection('employeeDocuments').doc(String(receipt.get('derivedDocumentId') ?? '')).get();
   if (artifact.get('status') !== 'stored' || artifact.get('accessPolicyId') !== 'ADMIN_ONLY'
+    || artifact.get('workspaceId') !== cycle.workspaceId || artifact.get('payrollCycleId') !== cycle.id
     || artifact.get('contentHash') !== receipt.get('derivedHash') || artifact.get('payrollReceiptVersionId') !== input.receiptVersionId)
     throw fail('DP_PAYROLL_FINANCE_DOCUMENT_STALE', 'Derivado individual do recibo não está íntegro.');
   const binding = await deps.hrDb.collection('dp_payrollIdentityBindings').doc(String(receipt.get('bindingId') ?? '')).get();
   const head = await readEmploymentHeadVersionForSystem({ workspaceId: cycle.workspaceId, userId: input.uid, database: deps.mainDb });
   const employerCnpj = String(binding.get('employerCnpj') ?? ''), employerUnitId = String(binding.get('fiscalEmployerUnitId') ?? '');
-  if (binding.get('uid') !== input.uid || binding.get('employeeId') !== input.employeeId
+  if (binding.get('workspaceId') !== cycle.workspaceId || binding.get('competence') !== cycle.competence
+    || binding.get('uid') !== input.uid || binding.get('employeeId') !== input.employeeId
     || binding.get('version') !== receipt.get('bindingVersion') || head?.historyId !== binding.get('employmentHistoryId')
     || head?.revision !== binding.get('employmentRevision') || !/^\d{14}$/.test(employerCnpj) || !employerUnitId)
     throw fail('DP_PAYROLL_FINANCE_EMPLOYER_STALE', 'Vínculo fiscal ou contábil mudou.');
@@ -254,34 +262,131 @@ export async function handoffPayrollReceiptToFinance(actor: ServerUserContext, r
     throw fail('DP_PAYROLL_FINANCE_PROVISION_CHANGED', 'Provisão da prévia mudou. Atualize antes de encaminhar.');
   const { row: provision, seriesKey } = resolvedProvision;
   const amount = Number(receipt.get('netCents')) / 100;
-  const closureBeforeHandoff = await closureRef.get();
-  const closureParts = closureBeforeHandoff.get('workspaceId') === cycle.workspaceId
-    ? verifiedPayrollClosureParts(closureBeforeHandoff.data(), cycle.organizationKey, input.uid,
-      cycle.closureVersion, cycle.closureManifestHash) : null;
+  const closureParts = (await assertCurrentPayrollTeam(deps.hrDb, cycle)).partsByUid.get(input.uid);
   if (!closureParts) throw fail('DP_PAYROLL_FINANCE_SOURCE_STALE', 'Partes congeladas do ponto mudaram antes do encaminhamento.');
-  const actual = expenseFields(provision, cycle, input.uid, input.employeeId, Number(receipt.get('netCents')),
-    employerCnpj, employerUnitId, receipt, closureParts);
+  const operationHash = hash({ input, expenseId, provisionId: input.provisionId,
+    netCents: receipt.get('netCents'), derivedHash: receipt.get('derivedHash') });
+  const operation = { handoffId: intentRef.id, operationId: input.operationId, operationHash };
+  const actual = { ...expenseFields(provision, cycle, input.uid, input.employeeId, Number(receipt.get('netCents')),
+    employerCnpj, employerUnitId, receipt, closureParts), payrollFinanceOperation: operation };
+  const { workspaceId, provisionType, payrollEarningType, employeeId, employeeUserId, payrollIdentityKey, provisionSeriesKey,
+    provisionCompetence, totalValue, employerUnitId: fiscalUnit, payrollCycleId, payrollReceiptId, payrollReceiptVersionId,
+    payrollReceiptHash, payrollStatementVersionId, payrollStatementHash, payrollDerivedDocumentId, payrollDerivedHash,
+    payrollClosureParts, sourceProvisionId } = actual;
+  const chain: CurrentPayrollFinanceChain = { expenseId, operation, amount, scheduledFor: input.scheduledFor,
+    source: { workspaceId, provisionType, payrollEarningType, employeeId, employeeUserId, payrollIdentityKey,
+      provisionSeriesKey, provisionCompetence, totalValue, employerCnpj, employerUnitId: fiscalUnit, payrollCycleId,
+      payrollReceiptId, payrollReceiptVersionId, payrollReceiptHash, payrollStatementVersionId, payrollStatementHash,
+      payrollDerivedDocumentId, payrollDerivedHash, payrollClosureParts, sourceProvisionId, reconciledProvisionId: input.provisionId } };
+  const expectedIntent = { id: intentRef.id, workspaceId, cycleId: cycle.id, competence: cycle.competence, uid: input.uid, employeeId,
+    operationId: input.operationId, operationHash, receiptId: ownerRef.id, receiptVersionId: input.receiptVersionId,
+    receiptHash: input.receiptHash, statementHash: input.approvedStatementHash, derivedHash: payrollDerivedHash, netCents: receipt.get('netCents'),
+    provisionId: input.provisionId, expenseId, scheduledFor: input.scheduledFor, scheduledForConfirmed: true,
+    expectedCycleRevision: input.expectedCycleRevision };
+  const conflict = () => fail('DP_PAYROLL_FINANCE_HANDOFF_CONFLICT', 'O encaminhamento financeiro não corresponde à operação aprovada.');
+  const preparedRef = deps.hrDb.collection('dp_payrollFinanceHandoffEvents').doc(`${intentRef.id}_prepared`);
+  const orderAudit = preparedRef.parent.doc(`${intentRef.id}_order`);
+  const matchesIntent = (current: FirebaseFirestore.DocumentSnapshot) =>
+    current.exists && Object.entries(expectedIntent).every(([key, value]) => current.get(key) === value)
+    && ['prepared', 'expense_ready', 'order_created'].includes(current.get('status'));
+  const pinned = [approvedStatement, artifact, binding, employee];
+  const receiptFields = ['workspaceId', 'cycleId', 'competence', 'uid', 'employeeId', 'status', 'receiptHash', 'versionId',
+    'bindingId', 'bindingVersion', 'derivedDocumentId', 'derivedHash', 'netCents', 'approvedStatementVersionId',
+    'approvedStatementHash', 'supersedesReceipt', 'previousFinancialIntentId', 'previousPaymentRequestId'];
+  function currentReceipt(fresh: FirebaseFirestore.DocumentSnapshot) {
+    return receiptFields.every((key) => hash(fresh.get(key)) === hash(receipt.get(key)));
+  }
+  async function currentSource(tx: FirebaseFirestore.Transaction, freshCycle: FirebaseFirestore.DocumentSnapshot,
+    freshReceipt: FirebaseFirestore.DocumentSnapshot, closure?: FirebaseFirestore.DocumentSnapshot) {
+    const launch = await assertCurrentPayrollTeam(deps.hrDb, freshCycle.data() as RegionalPayrollCycle, tx, closure);
+    const [hrSources, currentUser, employment] = await Promise.all([tx.getAll(...pinned.map((doc) => doc.ref)),
+      user.ref.get(), readEmploymentHeadVersionForSystem({ workspaceId, userId: input.uid, database: deps.mainDb })]);
+    return freshCycle.get('approvedStatementHash') === input.approvedStatementHash
+      && freshCycle.get('approvedStatementVersionId') === approvedStatement.id && currentReceipt(freshReceipt)
+      && currentUser.get('hrEmployeeId') === employeeId && (!currentUser.get('workspaceId') || currentUser.get('workspaceId') === workspaceId)
+      && employment?.historyId === head?.historyId && employment?.revision === head?.revision
+      && hrSources.every((doc, index) => doc.updateTime?.isEqual(pinned[index].updateTime!))
+      && hash(launch.partsByUid.get(input.uid)) === hash(closureParts);
+  }
+  async function verifyAntecedent(tx: FirebaseFirestore.Transaction, freshCycle: FirebaseFirestore.DocumentSnapshot,
+    freshReceipt: FirebaseFirestore.DocumentSnapshot, currentChain?: CurrentPayrollFinanceChain) {
+    const predecessor = freshReceipt.get('supersedesReceipt');
+    const sealed = await sealedPayrollAntecedent(deps.hrDb, tx, freshCycle, input.uid);
+    if (sealed || predecessor) {
+      const priorCycle = sealed?.cycleId ?? predecessor.cycleId;
+      if (typeof priorCycle !== 'string' || !/^[a-f0-9]{64}$/.test(priorCycle)) throw payrollMaterialTreatment();
+      const priorId = receiptId(priorCycle, input.uid);
+      const original = await tx.get(deps.hrDb.collection('dp_payrollReceipts').doc(priorId));
+      if (predecessor && (predecessor.id !== priorId || predecessor.cycleId !== priorCycle
+        || original.get('receiptHash') !== predecessor.receiptHash || original.get('versionId') !== predecessor.versionId
+        || original.get('employeeId') !== input.employeeId || original.get('status') !== 'approved')) throw payrollMaterialTreatment();
+      const historicalCycle = sealed ? null : await tx.get(deps.hrDb.collection('dp_payrollCycles').doc(priorCycle));
+      if (historicalCycle && (historicalCycle.get('workspaceId') !== workspaceId || historicalCycle.get('competence') !== cycle.competence
+        || historicalCycle.get('id') !== priorCycle || !Array.isArray(historicalCycle.get('subjectKeys')) || !historicalCycle.get('subjectKeys').includes(`main.users:${input.uid}`)
+        || historicalCycle.get('closureVersion') >= cycle.closureVersion)) throw payrollMaterialTreatment();
+      const { preview } = await currentPayrollPreview(deps.hrDb, workspaceId, cycle.competence, input.uid, tx);
+      if (preview.exists && preview.get('cycleId') !== cycle.id && preview.get('receiptId') !== priorId) throw payrollMaterialTreatment();
+      await assertNoPriorPayrollEffect(deps.hrDb, tx, { workspaceId, competence: cycle.competence, uid: input.uid, employeeId,
+        cycleId: priorCycle, closureVersion: sealed?.closureVersion ?? historicalCycle?.get('closureVersion') },
+      { previewId: preview.get('receiptId') === priorId ? preview.id : undefined, financialDb: deps.financialDb,
+        currentChain });
+    }
+  }
+  const readOrder = async (requestId: unknown) => {
+    if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,180}$/.test(requestId)) throw conflict();
+    const doc = await deps.financialDb.collection('bankPaymentRequests').doc(requestId).get();
+    if (!matchesPayrollOrder(doc, chain)) throw fail('DP_PAYROLL_FINANCE_ORDER_INCONSISTENT', 'A ordem existente diverge da fonte aprovada.');
+    return { id: doc.id, status: String(doc.get('status')) };
+  };
+  const assertCanonicalOrder = async (expense: FirebaseFirestore.DocumentSnapshot) => {
+    const orders = await deps.financialDb.collection('bankPaymentRequests')
+      // Discover the exact canonical origin, including malformed legacy rows
+      // without workspaceId. They must conflict rather than permit a duplicate.
+      .where('sourceType', '==', 'salary').where('sourceId', '==', expenseId).limit(2).get();
+    const linked = expense.get('paymentRequestId');
+    if (orders.size > 1 || linked != null && (typeof linked !== 'string' || orders.docs[0]?.id !== linked))
+      throw fail('DP_PAYROLL_FINANCE_ORDER_INCONSISTENT', 'A origem salarial possui ordem ambígua ou incompatível.');
+    const order = orders.docs[0];
+    if (order && (!matchesPayrollOrder(order, chain) || !matchesPayrollExpense(expense, chain)
+      || order.get('paymentRail') != null && order.get('paymentRail') !== 'pix'))
+      throw fail('DP_PAYROLL_FINANCE_ORDER_INCONSISTENT', 'A ordem existente diverge da fonte aprovada.');
+  };
   const requestInput = { sourceType: 'salary' as const, sourceId: expenseId, expenseId,
     beneficiaryReference: { sourceType: 'employee' as const, sourceId: input.employeeId },
     amount, description: actual.description, scheduledFor: input.scheduledFor };
   assertSalaryPaymentTarget(requestInput, actual, { id: employee.id, authUid: employee.get('auth_uid') }, cycle.workspaceId);
-  const operationHash = hash({ input, expenseId, provisionId: input.provisionId,
-    netCents: receipt.get('netCents'), derivedHash: receipt.get('derivedHash') });
-  await deps.hrDb.runTransaction(async (tx) => {
-    const [freshCycle, freshReceipt, existing, closure] = await Promise.all([
-      tx.get(cycleRef), tx.get(ownerRef), tx.get(intentRef), tx.get(closureRef)]);
-    const entry = (closure.get('organizations') as Record<string, { status: string; version: number; manifestHash: string }> | undefined)?.[cycle.organizationKey];
-    if (freshCycle.get('approvedStatementHash') !== input.approvedStatementHash
-      || freshReceipt.get('status') !== 'approved' || freshReceipt.get('receiptHash') !== input.receiptHash
-      || freshReceipt.get('versionId') !== input.receiptVersionId
-      || entry?.status !== 'closed' || entry.version !== cycle.closureVersion || entry.manifestHash !== cycle.closureManifestHash
-      || payrollSemanticHash(verifiedPayrollClosureParts(closure.data(), cycle.organizationKey, input.uid,
-        cycle.closureVersion, cycle.closureManifestHash)) !== payrollSemanticHash(closureParts))
+  await assertCanonicalOrder(existingActual);
+  const replay = await deps.hrDb.runTransaction(async (tx) => {
+    const [freshCycle, freshReceipt, existing, closure, prepared, recordedOrder] = await Promise.all([
+      tx.get(cycleRef), tx.get(ownerRef), tx.get(intentRef), tx.get(closureRef), tx.get(preparedRef), tx.get(orderAudit)]);
+    if (!await currentSource(tx, freshCycle, freshReceipt, closure))
       throw fail('DP_PAYROLL_FINANCE_SOURCE_STALE', 'Fonte da folha mudou durante o encaminhamento.');
+    if (existing.exists && (!matchesIntent(existing) || freshReceipt.get('financialIntentId') !== intentRef.id
+      || prepared.get('action') !== 'prepared' || prepared.get('workspaceId') !== workspaceId
+      || prepared.get('handoffId') !== intentRef.id || hash(prepared.get('subjectKeys')) !== hash(existing.get('subjectKeys'))
+      || hash(prepared.get('actorKeys')) !== hash([`main.users:${existing.get('createdBy')}`]))) throw conflict();
+    const finalId = existing.get('paymentRequestId');
+    if (existing.get('status') === 'order_created') {
+      if (!finalId || freshReceipt.get('expenseId') !== expenseId || freshReceipt.get('paymentRequestId') !== finalId
+        || recordedOrder.get('action') !== 'order_created' || recordedOrder.get('workspaceId') !== workspaceId
+        || recordedOrder.get('handoffId') !== intentRef.id || recordedOrder.get('paymentRequestId') !== finalId
+        || hash(recordedOrder.get('subjectKeys')) !== hash(existing.get('subjectKeys'))) throw conflict();
+    } else if (finalId || freshReceipt.get('expenseId') || freshReceipt.get('paymentRequestId') || recordedOrder.exists) throw conflict();
+    const freshActual = await existingActual.ref.get();
+    if (freshActual.exists) {
+      const forecast = await deps.financialDb.collection('expenses').doc(input.provisionId).get();
+      if (!existing.exists || !matchesPayrollExpense(freshActual, chain)
+        || forecast.get('workspaceId') !== workspaceId || forecast.get('status') !== 'reconciled'
+        || forecast.get('replacedByExpenseId') !== expenseId || forecast.get('provisionSeriesKey') !== seriesKey
+        || !canonicalProvision({ ...forecast.data(), status: 'provisioned' }, workspaceId, input.uid,
+          input.employeeId, cycle.competence, employerCnpj, employerUnitId)) throw conflict();
+    } else if (finalId || existing.get('status') === 'expense_ready') throw conflict();
+    await assertCanonicalOrder(freshActual);
+    await verifyAntecedent(tx, freshCycle, freshReceipt, freshActual.exists ? { ...chain, paymentRequestId: finalId } : undefined);
     if (existing.exists) {
-      if (existing.get('operationId') !== input.operationId || existing.get('operationHash') !== operationHash
-        || freshReceipt.get('financialIntentId') !== intentRef.id)
-        throw fail('DP_PAYROLL_FINANCE_HANDOFF_CONFLICT', 'Já há encaminhamento financeiro para este recibo.');
+      const linked = freshActual.get('paymentRequestId');
+      if (finalId && finalId !== linked) throw conflict();
+      const existingOrder = linked != null ? await readOrder(linked) : null;
       if (existing.get('createdBy') !== actor.decoded.uid) {
         const resumeRef = deps.hrDb.collection('dp_payrollFinanceHandoffEvents')
           .doc(`${intentRef.id}_resume_${hash(actor.decoded.uid)}`);
@@ -291,78 +396,88 @@ export async function handoffPayrollReceiptToFinance(actor: ServerUserContext, r
           subjectKeys: [`main.users:${input.uid}`, `hr.employees:${input.employeeId}`],
           actorKeys: [`main.users:${actor.decoded.uid}`] });
       }
-      return;
+      return finalId ? existingOrder : null;
     }
-    if (freshReceipt.get('financialIntentId') || freshReceipt.get('previousFinancialIntentId') || freshReceipt.get('paymentRequestId'))
+    if (prepared.exists || freshReceipt.get('financialIntentId') || freshReceipt.get('previousFinancialIntentId') || freshReceipt.get('paymentRequestId'))
       throw fail('DP_PAYROLL_FINANCE_HANDOFF_CONFLICT', 'Já há encaminhamento ou pagamento para este titular/competência.');
     if (freshCycle.get('revision') !== input.expectedCycleRevision)
       throw fail('DP_PAYROLL_FINANCE_CYCLE_REVISION', 'O ciclo mudou. Atualize a tela.');
     const at = deps.now().toISOString();
-    tx.create(intentRef, { id: intentRef.id, workspaceId: cycle.workspaceId, cycleId: cycle.id, competence: cycle.competence,
-      uid: input.uid, employeeId: input.employeeId, subjectKeys: [`main.users:${input.uid}`, `hr.employees:${input.employeeId}`],
-      actorKeys: [`main.users:${actor.decoded.uid}`], createdBy: actor.decoded.uid,
-      status: 'prepared', operationId: input.operationId, operationHash,
-      receiptId: ownerRef.id, receiptVersionId: input.receiptVersionId, receiptHash: input.receiptHash,
-      statementHash: input.approvedStatementHash, derivedHash: receipt.get('derivedHash'), netCents: receipt.get('netCents'),
-      provisionId: input.provisionId, expenseId, scheduledFor: input.scheduledFor, scheduledForConfirmed: true,
-      expectedCycleRevision: input.expectedCycleRevision,
-      createdAt: at, updatedAt: at });
+    tx.create(intentRef, { ...expectedIntent, subjectKeys: [`main.users:${input.uid}`, `hr.employees:${input.employeeId}`],
+      actorKeys: [`main.users:${actor.decoded.uid}`], createdBy: actor.decoded.uid, status: 'prepared', createdAt: at, updatedAt: at });
     tx.update(ownerRef, { financialIntentId: intentRef.id, updatedAt: at });
-    tx.create(deps.hrDb.collection('dp_payrollFinanceHandoffEvents').doc(`${intentRef.id}_prepared`), {
+    tx.create(preparedRef, {
       workspaceId: cycle.workspaceId, handoffId: intentRef.id, action: 'prepared', at,
       subjectKeys: [`main.users:${input.uid}`, `hr.employees:${input.employeeId}`], actorKeys: [`main.users:${actor.decoded.uid}`] });
+    return null;
   });
-  const currentIntent = await intentRef.get();
-  if (currentIntent.get('status') === 'order_created' && currentIntent.get('paymentRequestId')) {
-    const requestId = String(currentIntent.get('paymentRequestId'));
-    const request = await deps.financialDb.collection('bankPaymentRequests').doc(requestId).get();
-    if (request.get('sourceType') !== 'salary' || request.get('sourceId') !== expenseId
-      || request.get('beneficiaryReference.sourceId') !== input.employeeId || existingActual.get('paymentRequestId') !== requestId)
-      throw fail('DP_PAYROLL_FINANCE_ORDER_INCONSISTENT', 'A ordem existente não corresponde ao recibo.');
-    return { handoffId: intentRef.id, expenseId, paymentRequestId: requestId, paymentRequestStatus: request.get('status'), replayed: true };
-  }
-  if (!existingActual.exists || existingActual.get('reconciledProvisionId') !== input.provisionId) {
+  if (replay) return { handoffId: intentRef.id, expenseId, paymentRequestId: replay.id, paymentRequestStatus: replay.status, replayed: true };
+
+  const beforeExpense = await existingActual.ref.get();
+  await assertCanonicalOrder(beforeExpense);
+  if (beforeExpense.exists && !matchesPayrollExpense(beforeExpense, chain)) throw conflict();
+  if (!beforeExpense.exists) {
     const reconciliation = await deps.reconcile(expenseId, { uid: actor.decoded.uid }, {
       identity: { provisionSeriesKey: seriesKey, provisionCompetence: cycle.competence, provisionType: 'actual' },
       requiredProvisionId: input.provisionId, allowApprovedPayrollVariance: true,
       approvedPayrollIdentity: { employeeUid: input.uid, hrEmployeeId: input.employeeId },
-      createIfMissing: actual, expensePatch: actual });
+      createIfMissing: actual, expensePatch: actual,
+      assertRequiredProvisionAccess: (fresh) => {
+        if (!canonicalProvision(fresh, workspaceId, input.uid, employeeId, cycle.competence, employerCnpj, employerUnitId)
+          || fresh.provisionSeriesKey !== seriesKey || fresh.totalValue !== provision.totalValue) throw conflict();
+      } });
     if (!('provisionId' in reconciliation) || reconciliation.provisionId !== input.provisionId
       || !['reconciled', 'already_reconciled'].includes(reconciliation.status)) {
       throw fail('DP_PAYROLL_FINANCE_RECONCILIATION_INCOMPLETE', 'A previsão não foi convertida de modo inequívoco.');
     }
   }
-  await intentRef.update({ status: 'expense_ready', updatedAt: deps.now().toISOString() });
-  const beforeOrder = await ownerRef.get();
-  const currentCycle = await cycleRef.get();
-  const closureBeforeOrder = await closureRef.get();
-  if (beforeOrder.get('financialIntentId') !== intentRef.id || beforeOrder.get('receiptHash') !== input.receiptHash
-    || beforeOrder.get('status') !== 'approved' || currentCycle.get('approvedStatementHash') !== input.approvedStatementHash
-    || payrollSemanticHash(verifiedPayrollClosureParts(closureBeforeOrder.data(), cycle.organizationKey, input.uid,
-      cycle.closureVersion, cycle.closureManifestHash)) !== payrollSemanticHash(closureParts)) {
-    await intentRef.update({ status: 'stale_after_expense', updatedAt: deps.now().toISOString() });
-    throw fail('DP_PAYROLL_FINANCE_SOURCE_STALE', 'A fonte mudou após criar a despesa; tratamento financeiro necessário.');
-  }
-  const actualAfter = await deps.financialDb.collection('expenses').doc(expenseId).get();
-  const priorRequestId = String(actualAfter.get('paymentRequestId') ?? '');
-  const order = priorRequestId ? await (async () => {
-    const request = await deps.financialDb.collection('bankPaymentRequests').doc(priorRequestId).get();
-    if (request.get('sourceType') !== 'salary' || request.get('sourceId') !== expenseId
-      || request.get('expenseId') !== expenseId || request.get('beneficiaryReference.sourceId') !== input.employeeId
-      || request.get('amount') !== amount || request.get('scheduledFor') !== input.scheduledFor) {
-      throw fail('DP_PAYROLL_FINANCE_ORDER_INCONSISTENT', 'A ordem existente diverge da fonte aprovada.');
+  const ready = await deps.hrDb.runTransaction(async (tx) => {
+    const [freshReceipt, intent, freshCycle] = await Promise.all([tx.get(ownerRef), tx.get(intentRef), tx.get(cycleRef)]);
+    if (!matchesIntent(intent) || freshReceipt.get('financialIntentId') !== intentRef.id) throw conflict();
+    await assertCanonicalOrder(await existingActual.ref.get());
+    let current = false;
+    try { current = await currentSource(tx, freshCycle, freshReceipt); }
+    catch (cause) {
+      if (!(cause instanceof AppError) || cause.code !== 'DP_PAYROLL_CLOSURE_STALE') throw cause;
     }
-    return { id: request.id, status: String(request.get('status')) };
-  })() : await deps.createOrder(requestInput, { uid: actor.decoded.uid,
-    email: typeof actor.userDoc?.email === 'string' ? actor.userDoc.email : null });
+    if (!current) {
+      if (intent.get('status') !== 'order_created') tx.update(intentRef, { status: 'stale_after_expense', updatedAt: deps.now().toISOString() });
+      return false;
+    }
+    await verifyAntecedent(tx, freshCycle, freshReceipt, { ...chain, paymentRequestId: intent.get('paymentRequestId') });
+    if (intent.get('status') === 'prepared') tx.update(intentRef, { status: 'expense_ready', updatedAt: deps.now().toISOString() });
+    return true;
+  });
+  if (!ready) throw fail('DP_PAYROLL_FINANCE_SOURCE_STALE', 'A fonte mudou após criar a despesa; tratamento financeiro necessário.');
+  const actualAfter = await existingActual.ref.get();
+  await assertCanonicalOrder(actualAfter);
+  if (!matchesPayrollExpense(actualAfter, chain)) throw conflict();
+  const priorRequestId = actualAfter.get('paymentRequestId');
+  const submitted = priorRequestId != null ? await readOrder(priorRequestId)
+    : await deps.createOrder(requestInput, { uid: actor.decoded.uid,
+      email: typeof actor.userDoc?.email === 'string' ? actor.userDoc.email : null });
+  const [order, linkedExpense] = await Promise.all([readOrder(submitted.id), existingActual.ref.get()]);
+  if (!matchesPayrollExpense(linkedExpense, chain) || linkedExpense.get('paymentRequestId') !== order.id) throw conflict();
   if (order.status !== 'awaiting_financial_authorization' && order.status !== 'paid' && order.status !== 'scheduled'
     && order.status !== 'processing' && order.status !== 'awaiting_bank_approval') {
     throw fail('DP_PAYROLL_FINANCE_ORDER_STATE', 'A ordem salarial retornou estado incompatível.');
   }
   const finalized = await deps.hrDb.runTransaction(async (tx) => {
     const [freshReceipt, intent, freshCycle] = await Promise.all([tx.get(ownerRef), tx.get(intentRef), tx.get(cycleRef)]);
-    if (intent.get('operationHash') !== operationHash || freshReceipt.get('financialIntentId') !== intentRef.id
-      || freshReceipt.get('receiptHash') !== input.receiptHash || freshCycle.get('approvedStatementHash') !== input.approvedStatementHash) {
+    if (intent.get('status') === 'order_created') {
+      const audit = await tx.get(orderAudit);
+      if (!matchesIntent(intent) || intent.get('paymentRequestId') !== order.id
+        || freshReceipt.get('financialIntentId') !== intentRef.id || freshReceipt.get('paymentRequestId') !== order.id
+        || audit.get('handoffId') !== intentRef.id || audit.get('paymentRequestId') !== order.id) throw conflict();
+      return true;
+    }
+    if (!matchesIntent(intent) || freshReceipt.get('financialIntentId') !== intentRef.id) throw conflict();
+    let current = false;
+    try { current = await currentSource(tx, freshCycle, freshReceipt); }
+    catch (cause) {
+      if (!(cause instanceof AppError) || cause.code !== 'DP_PAYROLL_CLOSURE_STALE') throw cause;
+    }
+    if (!current) {
       tx.update(intentRef, { status: 'order_created_source_changed', paymentRequestId: order.id, updatedAt: deps.now().toISOString() });
       return false;
     }
@@ -370,7 +485,7 @@ export async function handoffPayrollReceiptToFinance(actor: ServerUserContext, r
     tx.update(intentRef, { status: 'order_created', paymentRequestId: order.id, paymentRequestStatus: order.status,
       updatedAt: at });
     tx.update(ownerRef, { financialStatus: 'order_created', expenseId, paymentRequestId: order.id, updatedAt: at });
-    tx.create(deps.hrDb.collection('dp_payrollFinanceHandoffEvents').doc(`${intentRef.id}_order`), {
+    tx.create(orderAudit, {
       workspaceId: cycle.workspaceId, handoffId: intentRef.id, action: 'order_created', at, paymentRequestId: order.id,
       subjectKeys: [`main.users:${input.uid}`, `hr.employees:${input.employeeId}`], actorKeys: [`main.users:${actor.decoded.uid}`] });
     return true;

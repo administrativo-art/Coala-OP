@@ -37,6 +37,7 @@ import type { ClosingPackageActionInput } from './schemas';
 import { CLOSURES, closureKey } from './service.server';
 import { organizationClosureView, personClosureView, usesOrganizations } from './closure-view';
 import { assertOrganizationAccess } from './organization-access.server';
+import { closingPackageScope } from './closing-package-evidence.server';
 import { cancelRequestedPackage } from './closing-package-cancel.server';
 import type { ClosureOrganizationKey } from './closure-organization';
 
@@ -114,7 +115,8 @@ function sameAttemptEvidence(left: { bundle: { sha256: string } | null; reconcil
 export type ClosingPackageRecord = {
   reconciliation?: PayslipReconciliationStamp | null;
   /** Reabertura de organização: intenção de cancelar o envio ainda não assinado, e o resultado. */
-  cancelRequestedAt?: string; cancelledAt?: string; cancelError?: string | null;
+  cancelRequestedAt?: string | null; cancelledAt?: string; cancelError?: string | null;
+  cancelPreservedAt?: string; cancelPreservationReason?: 'linked' | 'uncertain';
   schemaVersion: 1; status: 'sending' | 'sent' | 'signed' | 'refused' | 'failed' | 'cancelled'; uid: string; employeeId: string; competence: string; closureVersion: number;
   mirrorHash: string; payslip: { documentId: string; sha256: string }; bundle: { storagePath: string; sha256: string; pageCount: number };
   employerSignature: { storagePath: string; certificateCnpj: string }; signatureRequestId: string; providerDocumentId: string | null;
@@ -448,12 +450,15 @@ export const closureNoticeKey = (workspaceId: string, competence: string, versio
 export async function checkOverdueClosingPackages(workspaceId: string, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   const now = deps.now();
-  // Varre somente pacotes legados com cancelamento solicitado; não gera prazo de assinatura.
-  const packs = await deps.hrDb.collectionGroup('packages').where('status', 'in', ['sent', 'refused', 'failed', 'sending']).limit(1000).get();
+  // Name bounds include legacy packages with no workspace field, within this workspace's competence paths.
+  const bound = (year: string) => deps.hrDb.doc(`${CLOSURES}/${workspaceId}_${year}/versions/0/packages/0`);
+  const packs = await deps.hrDb.collectionGroup('packages').where('cancelRequestedAt', '>', '')
+    .where(FieldPath.documentId(), '>=', bound('2000-01')).where(FieldPath.documentId(), '<', bound('2100-01'))
+    .limit(1001).get();
+  if (packs.size > 1000) throw fail('PTRP_PACKAGE_CANCEL_LIMIT', 'Há cancelamentos legados demais para a reconciliação automática.');
   const overdueByClosure = new Map<string, { competence: string; version: number; count: number }>();
   for (const doc of packs.docs) {
-    const closureRef = doc.ref.parent.parent?.parent.parent;
-    if (!closureRef || closureRef.parent.id !== CLOSURES || !closureRef.id.startsWith(`${workspaceId}_`)) continue;
+    if (closingPackageScope(doc)?.workspaceId !== workspaceId) continue;
     // Cancelamento pedido por reabertura e ainda não confirmado: tenta de novo, e não conta como atraso de assinatura.
     if (doc.get('cancelRequestedAt')) {
       // Falha de um cancelamento não derruba a rodada nem os avisos dos demais.

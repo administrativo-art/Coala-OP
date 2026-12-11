@@ -15,7 +15,7 @@ export async function readPayrollPdfPages(bytes: Buffer, options: { startPage: n
   if (!Number.isInteger(options.startPage) || options.startPage < 1 || !Number.isInteger(options.limit)
     || options.limit < 1 || options.limit > MAX_BATCH) throw new Error('Lote de páginas inválido.');
   const pdfjs = await import(/* webpackIgnore: true */ 'pdfjs-dist/legacy/build/pdf.mjs');
-  const loading = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: true });
+  const loading = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: true, verbosity: 0 });
   try {
     const document = await loading.promise;
     if (document.numPages > MAX_PAGES) throw new Error('O extrato excede 1000 páginas; segregue o arquivo antes de continuar.');

@@ -29,6 +29,12 @@ export async function deliverPayrollNotice(ref: DocumentReference, workspaceId: 
     if (event.get('notificationId') !== notificationId) throw fail();
     return { notificationId, replayed: true };
   }
+  const previewId = event.get('previewId');
+  if (typeof previewId !== 'string' || !/^[a-f0-9]{64}$/.test(previewId)) throw fail();
+  const preview = await deps.hrDb.collection('dp_payrollPersonPreviews').doc(previewId).get();
+  if (preview.get('workspaceId') !== workspaceId || preview.get('uid') !== uid
+    || kind === 'released' && preview.get('previewHash') !== event.get('previewHash')) throw fail();
+  if (preview.get('supersededBy')) return { notificationId, replayed: false, historical: true };
   const user = await deps.mainDb.collection('users').doc(uid).get();
   if (!user.exists || user.get('isActive') === false || user.get('workspaceId') && user.get('workspaceId') !== workspaceId)
     throw fail();

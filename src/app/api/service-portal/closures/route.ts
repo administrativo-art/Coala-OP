@@ -27,6 +27,7 @@ export const POST = secureRoute({ contract: contract('POST'), enforcer: portalCl
   await recordClosureAccess(security.actor, input);
   return new NextResponse(new Uint8Array(file.bytes), {
     headers: { 'Cache-Control': 'private, no-store', 'Content-Type': 'application/pdf',
+      ...(file.instruction ? { 'X-Coala-Payroll-Instruction': encodeURIComponent(file.instruction) } : {}),
       'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.filename), 'X-Content-Type-Options': 'nosniff' },
   });
 });

@@ -17,7 +17,7 @@ import {
 } from "@/features/hr/documents/document-form-schema";
 
 export type SystemDocumentTemplateKind = "system_pdf" | "reference_docx";
-export type SystemDocumentTemplateRenderer = "letterhead" | "uniform" | "admission_docx" | "rep_p_receipt" | "rep_p_pilot_receipt" | "time_mirror" | "asset_custody_term" | "asset_maintenance_order" | "editor_html" | "dre_report" | "payroll_receipt_isolation" | "payroll_statement_composition" | "payroll_person_bundle";
+export type SystemDocumentTemplateRenderer = "letterhead" | "uniform" | "admission_docx" | "rep_p_receipt" | "rep_p_pilot_receipt" | "time_mirror" | "asset_custody_term" | "asset_maintenance_order" | "editor_html" | "dre_report" | "payroll_receipt_isolation" | "payroll_statement_composition" | "payroll_person_bundle" | "payroll_regional_closing";
 export type SystemDocumentGenerationMode = "direct" | "contextual" | "reference";
 
 export type SystemDocumentTemplate = {
@@ -611,7 +611,7 @@ const payrollReceiptTemplates: SystemDocumentTemplate[] = [{
 }, {
   id: "system-dp-combined-payroll-statement", name: "Extrato regional combinado da folha",
   category: "Financeiro e recibos",
-  description: "Concatenação contextual de originais contábeis selecionados explicitamente, com manifesto imutável por e-mail, anexo, hash e página.",
+  description: "Concatenação contextual de originais contábeis selecionados explicitamente, com manifesto imutável por origem autenticada, anexo, hash e página.",
   status: "published", version: 1, templateKind: "system_pdf", renderer: "payroll_statement_composition", generationMode: "contextual",
   sourceModule: "dp", sourceModulePath: "src/features/dp/payroll-cycle/statement-sources.server.ts",
   variables: ["payrollCycle.id", "statementVersion.id", "sourceManifest", "source.sha256"],
@@ -619,6 +619,17 @@ const payrollReceiptTemplates: SystemDocumentTemplate[] = [{
   sourceFormat: "pdf", isSystem: true,
   previewUrl: "/api/documents/templates/system-dp-combined-payroll-statement/preview",
   updatedAt: "2026-12-09T00:00:00.000Z",
+}, {
+  id: "system-dp-regional-payroll-closing", name: "Fechamento regional para a contabilidade",
+  category: "Financeiro e recibos",
+  description: "Lista da apuração congelada por empregador fiscal e pessoa, com instrução de primeira remessa, cópia ou retificação. Arquivada na pasta Folha regional.",
+  status: "published", version: 2, templateKind: "system_pdf", renderer: "payroll_regional_closing", generationMode: "contextual",
+  sourceModule: "dp", sourceModulePath: "src/features/dp/payroll-cycle/send.server.ts",
+  variables: ["payrollCycle.id", "closureVersion", "closureManifestHash", "employer.cnpj", "deliveryManifestHash"],
+  letterheadVersion: "none", signatureScope: "none", retentionPolicyId: "manual_review",
+  sourceFormat: "pdf", isSystem: true,
+  previewUrl: "/api/documents/templates/system-dp-regional-payroll-closing/preview",
+  updatedAt: "2026-12-10T00:00:00.000Z",
 }];
 
 export const SYSTEM_DOCUMENT_TEMPLATES: readonly SystemDocumentTemplate[] = [
