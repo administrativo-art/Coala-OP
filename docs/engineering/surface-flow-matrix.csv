@@ -733,3 +733,4 @@ api,src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts,,docs/e
 api,src/app/api/hr/recruitment/bank-decision/route.ts,,docs/engineering/flows/recruitment.md,Decisão transacional do RH no banco por cargo com versão e histórico.
 api,src/app/api/auth/cli-read/route.ts,,docs/engineering/access-and-privacy.md,Pareamento e revogacao de uma chave de leitura CLI por conta
 api,src/app/api/financial/cli-provisions/route.ts,,docs/engineering/flows/payment-requests.md,Leitura autenticada de despesas e ordens vinculadas pelo Coala
+api,src/app/api/dp/schedules/[scheduleId]/day-offs/local/route.ts,,docs/engineering/flows/dp-schedules.md,Remoção explícita de DSR somente no Coala com alvo estrito ACL trava de competência overlay fence e auditoria sem cliente Bizneo.
