@@ -14,6 +14,8 @@ import { mirrorSnapshotHash, type MirrorSnapshot } from '@/features/dp/time-adju
 import { readEmploymentHeadVersionForSystem } from '@/features/dp/employment-reference/service.server';
 import type { EmploymentHistory } from '@/features/dp/employment-reference/resolve';
 
+import { assertCurrentPayrollTeam } from './launch-team.server';
+import type { RegionalPayrollCycle } from './model';
 import { ownPayrollPreviewQuerySchema, releasePayrollPreviewSchema, releaseReadinessSchema } from './model';
 import { assertPayslipCoverage } from './payslip-coverage.server';
 import { assertPayrollCyclePermission } from './service.server';
@@ -21,12 +23,18 @@ import { payrollRubricCatalogId, statementPrintedPersonSchema } from './statemen
 import { payrollSemanticHash as digest } from './semantic-hash';
 import { coveredPayrollUnits } from './preview-units';
 import { deliverPayrollNotice } from './payroll-notification.server';
+import { currentPayrollPreview, payrollPreviewId } from './preview-head.server';
+import { sealedPayrollAntecedent } from './delivery.server';
+import { assertNoPriorPayrollEffect, payrollMaterialTreatment } from './rectification-effects.server';
 
 const fail = (code: string, safeMessage: string, kind: 'CONFLICT' | 'AUTHORIZATION' = 'CONFLICT') =>
   new AppError({ code, kind, safeMessage });
-export const payrollPreviewId = (workspaceId: string, competence: string, uid: string) =>
-  digest([workspaceId, competence, uid]);
+export { payrollPreviewId };
 const receiptId = (cycleId: string, uid: string) => digest([cycleId, uid]);
+const approvedReceipts = (db: Firestore, workspaceId: string, uid: string, competence: string, cycleId: string) =>
+  db.collection('dp_payrollReceipts').where('workspaceId', '==', workspaceId)
+    .where('uid', '==', uid).where('competence', '==', competence).where('cycleId', '==', cycleId)
+    .where('status', '==', 'approved').limit(2);
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; now: () => Date;
   coverage: typeof assertPayslipCoverage };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date(), coverage: assertPayslipCoverage };
@@ -61,7 +69,7 @@ async function completeMonth(deps: Dependencies, workspaceId: string, competence
     hash: key === 'whole' ? String((view as { manifestHash?: string }).manifestHash ?? '')
       : String(data.organizations?.[key]?.manifestHash ?? '') }));
   if (partManifest.some((part) => !part.hash)) throw fail('DP_PAYROLL_PREVIEW_PARTS_CHANGED', 'Manifesto do fechamento incompleto.');
-  return { closureRef: closure.ref, completion: parts, partManifest, organizations: data.organizations,
+  return { closureRef: closure.ref, person, mirror, completion: parts, partManifest, organizations: data.organizations,
     snapshot, mirrorHash: String(mirror.get('snapshotHash')) };
 }
 
@@ -75,12 +83,20 @@ export async function loadPayrollPreviewSource(actor: ServerUserContext, cycleId
     || !user.exists || user.get('workspaceId') && user.get('workspaceId') !== actor.workspace_id
     || !/^[A-Za-z0-9_-]{1,180}$/.test(employeeId))
     throw fail('DP_PAYROLL_PREVIEW_SOURCE_MISSING', 'Fonte da pessoa indisponível.');
+  await assertCurrentPayrollTeam(deps.hrDb, cycle.data() as RegionalPayrollCycle);
   const employee = await deps.hrDb.collection('employees').doc(employeeId).get();
   if (!employee.exists || employee.get('auth_uid') !== uid || !((cycle.get('subjectKeys') ?? []) as string[]).includes(`main.users:${uid}`))
     throw fail('DP_PAYROLL_PREVIEW_OWNER_INVALID', 'Vínculo da pessoa com a regional não comprovado.');
   if (user.get('isActive') === false) throw fail('DP_PAYROLL_PREVIEW_OWNER_INVALID', 'Titular inativo; confira antes de disponibilizar.');
-  const receipt = await deps.hrDb.collection('dp_payrollReceipts').doc(receiptId(cycle.id, uid)).get();
+  const selected = await approvedReceipts(deps.hrDb, actor.workspace_id, uid, competence, cycle.id).get();
+  if (selected.size > 1) throw fail('DP_PAYROLL_PREVIEW_MULTIPLE_RECEIPTS', 'Há dois recibos aprovados no ciclo vigente.');
+  const receipt = selected.docs[0];
+  if (!receipt || receipt.id !== receiptId(cycle.id, uid))
+    throw fail('DP_PAYROLL_PREVIEW_SOURCE_STALE', 'O recibo aprovado deste ciclo está indisponível.');
   const versionId = String(receipt.get('versionId') ?? ''), statementId = String(receipt.get('approvedStatementVersionId') ?? '');
+  if ([versionId, statementId, receipt.get('pageId'), receipt.get('bindingId'), receipt.get('derivedDocumentId')]
+    .some((id) => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,180}$/.test(id)))
+    throw fail('DP_PAYROLL_PREVIEW_SOURCE_STALE', 'As referências do recibo precisam de conferência.');
   const [page, artifact, statement, binding] = await Promise.all([
     deps.hrDb.collection('dp_payrollReceiptPages').doc(String(receipt.get('pageId') ?? '')).get(),
     deps.hrDb.collection('employeeDocuments').doc(String(receipt.get('derivedDocumentId') ?? '')).get(),
@@ -111,8 +127,7 @@ export async function loadPayrollPreviewSource(actor: ServerUserContext, cycleId
     || printed.data.ambiguous || printed.data.continuesOnNextPage || printed.data.warnings.length)
     throw fail('DP_PAYROLL_PREVIEW_PRINTED_INVALID', 'Dados impressos do recibo inconsistentes.');
   const month = await completeMonth(deps, actor.workspace_id, competence, uid,
-    expectedClosureVersion ?? Number((await competenceDocument(deps.hrDb, actor.workspace_id, competence).get()).get('completions')?.[uid]?.version
-      ?? (await competenceDocument(deps.hrDb, actor.workspace_id, competence).get()).get('version')));
+    expectedClosureVersion ?? Number(cycle.get('closureVersion')));
   if (month.snapshot.employer.cnpj !== printed.data.employerCnpj)
     throw fail('DP_PAYROLL_PREVIEW_EMPLOYER_MISMATCH', 'Empregador do espelho e do recibo divergem; confira o histórico fiscal.');
   const head = await readEmploymentHeadVersionForSystem({ workspaceId: actor.workspace_id, userId: uid, database: deps.mainDb });
@@ -124,10 +139,6 @@ export async function loadPayrollPreviewSource(actor: ServerUserContext, cycleId
     && history.revision === head.revision ? coveredPayrollUnits(history, competence, uid,
       printed.data.employerCnpj!, month.partManifest, month.organizations) : null;
   if (!unitIds) throw fail('DP_PAYROLL_PREVIEW_UNITS_UNPROVEN', 'Unidades da pessoa no mês não estão comprovadas pelas partes congeladas e histórico fiscal.');
-  const all = await deps.hrDb.collection('dp_payrollReceipts').where('workspaceId', '==', actor.workspace_id)
-    .where('uid', '==', uid).where('competence', '==', competence).limit(3).get();
-  if (all.size > 2 || all.docs.filter((doc) => doc.get('status') === 'approved').length !== 1)
-    throw fail('DP_PAYROLL_PREVIEW_MULTIPLE_RECEIPTS', 'Há mais de um recibo da pessoa no mês; segregue e componha a obrigação antes de disponibilizar.');
   return { deps, cycle, receipt, page, artifact, statement, binding, user, employee, employeeId, competence, printed: printed.data, month, unitIds };
 }
 
@@ -139,18 +150,18 @@ export async function readPayrollReleaseReadiness(actor: ServerUserContext, raw:
   await assertOrganizationAccess(actor, deps.mainDb, String(source.cycle.get('organizationKey')) as ClosureOrganizationKey,
     (source.cycle.get('unitIds') ?? []) as string[]);
   await deps.coverage(actor.workspace_id, source.unitIds);
-  const existingId = payrollPreviewId(actor.workspace_id, source.competence, parsed.uid);
-  const existing = await deps.hrDb.collection('dp_payrollPersonPreviews').doc(existingId).get();
+  const { preview: existing, revision } = await currentPayrollPreview(deps.hrDb, actor.workspace_id, source.competence, parsed.uid);
   if (existing.exists && (existing.get('workspaceId') !== actor.workspace_id || existing.get('uid') !== parsed.uid
     || existing.get('competence') !== source.competence))
     throw fail('DP_PAYROLL_PREVIEW_SOURCE_STALE', 'Prévia pessoal inconsistente; confira antes de disponibilizar.');
   return { cycleId: source.cycle.id, uid: parsed.uid, receiptVersionId: source.receipt.get('versionId'),
     receiptHash: source.receipt.get('receiptHash'), visualHash: source.page.get('visualHash'),
     closureVersion: source.month.snapshot.closureVersion, expectedCycleRevision: source.cycle.get('revision'),
-    existingPreviewId: existingId, existingStatus: existing.exists ? existing.get('status') : null };
+    expectedPreviewRevision: revision, existingPreviewId: existing.id, existingStatus: existing.exists ? existing.get('status') : null,
+    replacesPreview: existing.exists && existing.get('receiptId') !== source.receipt.id };
 }
 
-/** Human release creates one immutable person/month preview. It cannot reissue a refused or signed identity. */
+/** Human release freezes a new edition and advances the person's monthly head atomically. */
 export async function releasePayrollPreview(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
   const input = releasePayrollPreviewSchema.parse(raw), deps = { ...defaults, ...injected };
   assertPayrollCyclePermission(actor, 'releaseReceipts');
@@ -189,35 +200,66 @@ export async function releasePayrollPreview(actor: ServerUserContext, raw: unkno
     closureParts: source.month.partManifest, mirrorHash: source.month.mirrorHash,
     mirrorSnapshot: source.month.snapshot, printed: { ...source.printed, lines },
     rubricManifest: manifest.filter((item) => rubricIds.includes(item.id)), unitIds };
-  const previewHash = digest(freeze), id = payrollPreviewId(actor.workspace_id, source.competence, input.uid);
+  const previewHash = digest(freeze);
+  const id = digest([actor.workspace_id, source.competence, `main.users:${input.uid}`, previewHash]);
   const ref = deps.hrDb.collection('dp_payrollPersonPreviews').doc(id);
+  const pinned = [source.receipt, source.page, source.artifact, source.statement, source.binding, source.employee, source.month.person, source.month.mirror];
+  const rechecked = await loadPayrollPreviewSource(actor, input.cycleId, input.uid, input.closureVersion, deps);
+  if (!rechecked.user.updateTime?.isEqual(source.user.updateTime!) || !rechecked.binding.updateTime?.isEqual(source.binding.updateTime!)
+    || digest(rechecked.unitIds) !== digest(unitIds))
+    throw fail('DP_PAYROLL_PREVIEW_CAS', 'A identidade fiscal ou as unidades mudaram durante a conferência.');
   const result = await deps.hrDb.runTransaction(async (tx) => {
-    const [existing, cycle, receipt, closure] = await Promise.all([tx.get(ref), tx.get(source.cycle.ref),
-      tx.get(source.receipt.ref), tx.get(source.month.closureRef)]);
-    if (existing.exists) {
-      if (existing.get('previewHash') !== previewHash || existing.get('operationId') !== input.operationId)
-        throw fail('DP_PAYROLL_PREVIEW_ALREADY_RELEASED', 'Já existe documento congelado nesta competência; trate mudança de fonte sem substituição automática.');
-      return { previewId: id, previewHash, replayed: true };
-    }
+    const [currentHead, existing, cycle, closure, selected, ...fresh] = await Promise.all([
+      currentPayrollPreview(deps.hrDb, actor.workspace_id, source.competence, input.uid, tx), tx.get(ref),
+      tx.get(source.cycle.ref), tx.get(source.month.closureRef),
+      tx.get(approvedReceipts(deps.hrDb, actor.workspace_id, input.uid, source.competence, input.cycleId)),
+      ...pinned.map((doc) => tx.get(doc.ref))]);
+    await assertCurrentPayrollTeam(deps.hrDb, cycle.data() as RegionalPayrollCycle, tx, closure);
+    const previous = currentHead.preview;
+    const same = previous.exists && previous.get('previewHash') === previewHash;
     const current = personClosureView(closure.data() as { status?: string; version?: number; organizations?: Record<string, Part>;
       completions?: Record<string, { version: number; parts: Record<string, number> } | null> } | undefined, input.uid);
-    if (cycle.get('revision') !== input.expectedCycleRevision || receipt.get('status') !== 'approved'
-      || receipt.get('receiptHash') !== input.receiptHash || receipt.get('attestedVisualHash') !== input.visualHash
+    if (cycle.get('revision') !== input.expectedCycleRevision || selected.size !== 1 || selected.docs[0].id !== source.receipt.id
+      || fresh.some((doc, index) => !doc.updateTime?.isEqual(pinned[index].updateTime!))
       || current?.status !== 'closed' || current.version !== input.closureVersion)
       throw fail('DP_PAYROLL_PREVIEW_CAS', 'A fonte mudou durante a disponibilização.');
+    if (same) return { previewId: previous.id, previewHash, replayed: true };
+    if (existing.exists || currentHead.revision !== (input.expectedPreviewRevision ?? 0))
+      throw fail('DP_PAYROLL_PREVIEW_CAS', 'A versão vigente mudou. Confira antes de disponibilizar.');
+    if (previous.exists) {
+      const predecessor = source.receipt.get('supersedesReceipt');
+      if (previous.get('employeeId') !== source.employeeId || predecessor?.id !== previous.get('receiptId')
+        || predecessor?.receiptHash !== previous.get('receiptHash'))
+        throw fail('DP_PAYROLL_PREVIEW_PREDECESSOR', 'O recibo vigente precisa comprovar a substituição do anterior.');
+    }
+    const antecedent = await sealedPayrollAntecedent(deps.hrDb, tx, cycle, input.uid);
+    if (previous.exists && antecedent && previous.get('cycleId') !== antecedent.cycleId) throw payrollMaterialTreatment();
+    if (antecedent || previous.exists) {
+      await assertNoPriorPayrollEffect(deps.hrDb, tx, { workspaceId: actor.workspace_id, uid: input.uid, competence: source.competence, employeeId: source.employeeId,
+        cycleId: antecedent?.cycleId ?? previous.get('cycleId'), closureVersion: antecedent?.closureVersion ?? previous.get('closureVersion') },
+      { previewId: previous.exists ? previous.id : undefined });
+    }
     const at = deps.now().toISOString();
+    const version = currentHead.revision + 1;
+    const subjectKeys = [`main.users:${input.uid}`, `hr.employees:${source.employeeId}`];
+    const actorKeys = [`main.users:${actor.decoded.uid}`];
     tx.create(ref, { ...freeze, id, previewHash, status: 'available', operationId: input.operationId,
+      version, supersedes: previous.exists ? previous.id : null,
       signatureStatus: 'not_started', conversationStatus: 'none', noticePending: true,
-      createdAt: at, releasedBy: actor.decoded.uid, subjectKeys: [`main.users:${input.uid}`, `hr.employees:${source.employeeId}`],
-      actorKeys: [`main.users:${actor.decoded.uid}`] });
+      createdAt: at, releasedBy: actor.decoded.uid, subjectKeys, actorKeys });
+    tx.set(currentHead.head.ref, { workspaceId: actor.workspace_id, competence: source.competence, uid: input.uid,
+      employeeId: source.employeeId, currentPreviewId: id, currentPreviewHash: previewHash,
+      revision: version, unitIds, subjectKeys, actorKeys, updatedAt: at });
+    if (previous.exists) tx.update(previous.ref, { supersededBy: id, noticePending: false });
     tx.create(deps.hrDb.collection('dp_payrollPersonPreviewEvents').doc(`${id}_released`), {
       workspaceId: actor.workspace_id, previewId: id, action: 'released', previewHash, at,
       recipientUid: input.uid, notificationKind: 'released', notificationStatus: 'pending',
-      subjectKeys: [`main.users:${input.uid}`, `hr.employees:${source.employeeId}`], actorKeys: [`main.users:${actor.decoded.uid}`] });
+      subjectKeys, actorKeys, unitIds, version, supersedes: previous.exists ? previous.id : null });
     return { previewId: id, previewHash, replayed: false };
   });
-  await deliverPayrollNotice(deps.hrDb.collection('dp_payrollPersonPreviewEvents').doc(`${id}_released`),
-    actor.workspace_id, input.uid, 'released', deps);
+  const notice = deps.hrDb.collection('dp_payrollPersonPreviewEvents').doc(`${result.previewId}_released`);
+  if (!result.replayed || (await notice.get()).exists)
+    await deliverPayrollNotice(notice, actor.workspace_id, input.uid, 'released', deps);
   return result;
 }
 
@@ -236,12 +278,16 @@ export async function readOwnPayrollPreview(actor: ServerUserContext, raw: unkno
     && (doc.get('subjectKeys') as string[] | undefined)?.includes(`main.users:${uid}`)
     && (doc.get('subjectKeys') as string[] | undefined)?.includes(`hr.employees:${employeeId}`);
   if (input.view === 'detail') {
-    const doc = await deps.hrDb.collection('dp_payrollPersonPreviews').doc(payrollPreviewId(actor.workspace_id, input.competence!, uid)).get();
+    const doc = input.previewId ? await deps.hrDb.collection('dp_payrollPersonPreviews').doc(input.previewId).get()
+      : (await currentPayrollPreview(deps.hrDb, actor.workspace_id, input.competence!, uid)).preview;
     if (!doc.exists) return { status: 'not_available' as const };
-    if (!own(doc)) throw fail('DP_PAYROLL_PREVIEW_OWNER_DENIED', 'Prévia não pertence ao titular.', 'AUTHORIZATION');
+    if (!own(doc) || doc.get('competence') !== input.competence)
+      throw fail('DP_PAYROLL_PREVIEW_OWNER_DENIED', 'Prévia não pertence ao titular.', 'AUTHORIZATION');
     const printed = doc.get('printed') as { lines: unknown[]; bases: unknown[]; totals: unknown[] };
     const mirror = doc.get('mirrorSnapshot') as MirrorSnapshot;
-    return { status: doc.get('status'), previewHash: doc.get('previewHash'), competence: input.competence,
+    return { status: doc.get('status'), previewId: doc.id, version: doc.get('version') ?? 1,
+      supersedes: doc.get('supersedes') ?? null, supersededBy: doc.get('supersededBy') ?? null,
+      previewHash: doc.get('previewHash'), competence: input.competence,
       employerCnpj: doc.get('employerCnpj'), receiptVersionId: doc.get('receiptVersionId'),
       printed: { lines: printed.lines, bases: printed.bases, totals: printed.totals },
       point: { days: mirror.days, employer: mirror.employer, truncated: mirror.truncated },
@@ -256,7 +302,10 @@ export async function readOwnPayrollPreview(actor: ServerUserContext, raw: unkno
     if (cursor) query = query.startAfter(cursor);
     const page = await query.get();
     if (page.docs.some((doc) => !own(doc))) throw fail('DP_PAYROLL_PREVIEW_OWNER_DENIED', 'Fonte pessoal inconsistente.', 'AUTHORIZATION');
-    return { items: page.docs.slice(0, input.limit).map((doc) => ({ competence: doc.get('competence'),
+    const rows = page.docs.slice(0, input.limit);
+    const heads = await deps.hrDb.runTransaction((tx) => Promise.all(rows.map((doc) =>
+      currentPayrollPreview(deps.hrDb, actor.workspace_id, doc.get('competence'), uid, tx))), { readOnly: true });
+    return { items: rows.filter((doc, index) => heads[index].preview.id === doc.id).map((doc) => ({ competence: doc.get('competence'),
       previewHash: doc.get('previewHash'), signatureStatus: doc.get('signatureStatus') ?? 'not_started',
       conversationStatus: doc.get('conversationStatus') ?? 'none' })),
       nextCursor: page.size > input.limit ? page.docs[input.limit - 1].id : null,
@@ -265,14 +314,15 @@ export async function readOwnPayrollPreview(actor: ServerUserContext, raw: unkno
   const cursor = input.cursor ? await deps.hrDb.collection('dp_payrollPersonPreviews').doc(input.cursor).get() : null;
   if (cursor && (!own(cursor) || !String(cursor.get('competence') ?? '').startsWith(`${input.year}-`)))
     throw fail('DP_PAYROLL_PREVIEW_CURSOR_INVALID', 'Atualize seus contracheques.');
-  let query = deps.hrDb.collection('dp_payrollPersonPreviews').where('workspaceId', '==', actor.workspace_id)
-    .where('uid', '==', uid).where('competence', '>=', `${input.year}-01`)
-    .where('competence', '<=', `${input.year}-12`).orderBy('competence').orderBy('__name__').limit(input.limit + 1);
-  if (cursor) query = query.startAfter(cursor);
-  const page = await query.get();
-  if (page.docs.some((doc) => !own(doc))) throw fail('DP_PAYROLL_PREVIEW_OWNER_DENIED', 'Fonte pessoal inconsistente.', 'AUTHORIZATION');
-  return { items: page.docs.slice(0, input.limit).map((doc) => ({ competence: doc.get('competence'),
+  const months = Array.from({ length: 12 }, (_, i) => `${input.year}-${String(i + 1).padStart(2, '0')}`)
+    .filter((month) => !cursor || month > cursor.get('competence'));
+  const heads = await deps.hrDb.runTransaction((tx) => Promise.all(months.map((month) =>
+    currentPayrollPreview(deps.hrDb, actor.workspace_id, month, uid, tx))), { readOnly: true });
+  const page = heads.map(({ preview }) => preview).filter((doc) => doc.exists);
+  if (page.some((doc) => !own(doc))) throw fail('DP_PAYROLL_PREVIEW_OWNER_DENIED', 'Fonte pessoal inconsistente.', 'AUTHORIZATION');
+  return { items: page.slice(0, input.limit).map((doc) => ({ competence: doc.get('competence'), previewId: doc.id,
+    version: doc.get('version') ?? 1,
     status: doc.get('status'), previewHash: doc.get('previewHash'), signatureStatus: doc.get('signatureStatus') ?? 'not_started',
     conversationStatus: doc.get('conversationStatus') ?? 'none' })),
-    nextCursor: page.size > input.limit ? page.docs[input.limit - 1].id : null };
+    nextCursor: page.length > input.limit ? page[input.limit - 1].id : null };
 }

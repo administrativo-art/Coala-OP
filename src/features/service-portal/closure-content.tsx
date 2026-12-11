@@ -15,7 +15,7 @@ const additionalLabel = (rubric: PayrollRubric) => rubric.additional === 'includ
   : rubric.additional === 'discount' ? 'Desconto' : rubric.additional === 'check' ? rubric.nature === '1205' ? 'Conferir a base' : 'Conferir a origem'
     : rubric.nature === '1205' ? `20% não incluído${rubric.baseRatePercent === undefined ? '' : ` · base com ${rubric.baseRatePercent.toLocaleString('pt-BR')}% de extra`}` : 'Não incluído';
 /** Uma linha por rubrica: o que digitar na folha, com a explicação em campo próprio. */
-function PayrollRubrics({ rubrics }: { rubrics: PayrollRubric[] }) {
+export function PayrollRubrics({ rubrics }: { rubrics: PayrollRubric[] }) {
   return <section className="space-y-3" aria-label="Lançamentos para a folha"><h4 className="font-bold">Lançamentos para a folha</h4>
     {!rubrics.length ? <p className="text-sm text-ds-ink-muted">Nada a lançar nesta entrega.</p> : <ul className="space-y-3">
       {rubrics.map((rubric, index) => <li key={index} className="space-y-3 rounded-ds-md border border-ds-border p-3 text-sm">

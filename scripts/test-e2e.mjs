@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { FIREBASE_TEST_CREDENTIAL_ENV_KEYS } from "../tests/helpers/firestore-emulator-safety.mjs";
 
 const TEST_PROJECT_ID = "demo-coala-e2e";
+const payrollPortalOnly = process.argv.includes("--dp-payroll-portal");
 const inboxTreatmentOnly = process.argv.includes("--inbox-treatment");
 
 function javaHomeFromMac() {
@@ -71,6 +72,11 @@ const env = {
   GCLOUD_PROJECT: TEST_PROJECT_ID,
   NEXT_DIST_DIR: ".next-e2e",
   ...(process.argv.includes('--salary-history') ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '18087', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '19087' } : {}),
+  ...(payrollPortalOnly ? {
+    PAYROLL_PORTAL_E2E: "1", E2E_PORT: "3026", NEXT_DIST_DIR: ".next-payroll-portal-e2e",
+    NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: "8180", NEXT_PUBLIC_AUTH_EMULATOR_PORT: "9190",
+    NEXT_PUBLIC_ACCOUNTANT_PORTAL_PREVIEW: "0", NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=tsx"].filter(Boolean).join(" "),
+  } : {}),
   ...(inboxTreatmentOnly ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '8180', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '9190' } : {}),
 };
 
@@ -81,10 +87,12 @@ const child = spawn(
     "--project",
     TEST_PROJECT_ID,
     "--config",
-    inboxTreatmentOnly ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
+    (inboxTreatmentOnly || payrollPortalOnly) ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
     "--only",
     "auth,firestore",
-    process.argv.includes('--data-demand-returns')
+    payrollPortalOnly
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-portal-ui.spec.ts tests/e2e/hr/dp-payroll-portal-journey.spec.ts'
+      : process.argv.includes('--data-demand-returns')
       ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts --grep "avarias paginam"'
       : process.argv.includes('--data-demand')
       ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts'

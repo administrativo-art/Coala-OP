@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import type { z } from 'zod';
 
 import { payrollCycleQuerySchema, preparePayrollCycleSchema, type RegionalPayrollCycle } from '@/features/dp/payroll-cycle/model';
+import { receiptRequestStatusOf } from '@/features/dp/payroll-cycle/receipt-request-model';
 import { prepareRegionalPayrollCycle, readRegionalPayrollCycle } from '@/features/dp/payroll-cycle/service.server';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
@@ -19,7 +20,10 @@ type Query = z.infer<typeof payrollCycleQuerySchema>;
 type Prepare = z.infer<typeof preparePayrollCycleSchema>;
 const dto = (cycle: RegionalPayrollCycle) => ({ id: cycle.id, competence: cycle.competence,
   organizationKey: cycle.organizationKey, closureVersion: cycle.closureVersion, personCount: cycle.personCount,
-  status: cycle.status, macro: cycle.macro, micro: cycle.micro, revision: cycle.revision });
+  status: cycle.status, macro: cycle.macro, micro: cycle.micro, revision: cycle.revision,
+  receiptRequestStatus: receiptRequestStatusOf(cycle),
+  portalMemberId: cycle.portalMemberId ?? null, portalOfficeId: cycle.portalOfficeId ?? null,
+  portalEnabledAt: cycle.portalEnabledAt ?? null });
 
 const getContract = defineSecurityContract({ schemaVersion: 1, id: 'dp.payroll-cycles.read', version: 1,
   surface: { method: 'GET', path }, exposure: 'authenticated', identity: { kind: 'active-user' },

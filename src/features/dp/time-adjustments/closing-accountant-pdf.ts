@@ -10,11 +10,12 @@ import type { PayrollRubric } from '@/features/service-portal/payroll-rubrics';
 import { rubricName } from './closing-hours-pdf';
 import { COLORS, CONTENT_WIDTH, PAGE, createKit } from './closing-pdf-kit';
 
-export type AccountantPerson = { name: string; cpf: string | null; rubrics: PayrollRubric[] };
+export type AccountantPerson = { name: string; cpf: string | null; rubrics: PayrollRubric[]; instruction?: string };
 export type AccountantList = {
   competence: string; version: number; generatedAt: string; scope: 'organization' | 'all';
   companies: Array<{ legalName: string; cnpj: string; people: AccountantPerson[] }>;
   review: Array<{ name: string; reason: string }>;
+  delivery?: { id: string; rectification: boolean };
 };
 
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -30,10 +31,12 @@ export async function renderAccountantPdf(list: AccountantList) {
   const document = await PDFDocument.create({ updateMetadata: false });
   const [year, month] = list.competence.split('-').map(Number);
   const label = `${MONTHS[month - 1]} de ${year}`;
-  document.setTitle(`Lançamentos da folha - ${list.competence} - versão ${list.version}`);
+  const title = list.delivery?.rectification ? 'Retificação de folha' : 'Lançamentos para a folha';
+  document.setTitle(`${title} - ${list.competence} - versão ${list.version}`);
   const kit = await createKit(document);
   const x = PAGE.margin;
-  kit.heading(`Fechamento de ponto · ${label}`, 'Lançamentos para a folha', `Quantidades que entram no contracheque, por pessoa. Horas em HH:MM. ${list.scope === 'all' ? 'Todas as pessoas do mês.' : 'Pessoas cujo mês foi completado por esta organização.'}`);
+  kit.heading(`Fechamento de ponto · ${label}`, title, `Quantidades que entram no contracheque, por pessoa. Horas em HH:MM. ${list.scope === 'all' ? 'Todas as pessoas do mês.' : 'Pessoas cujo mês foi completado por esta organização.'}`);
+  if (list.delivery) kit.paragraph(`Remessa ${list.delivery.id}. Confira a instrução de cada pessoa.`);
   if (!list.companies.length) kit.paragraph('Nenhuma pessoa com apuração pronta para lançar.', { color: COLORS.muted });
   for (const company of list.companies) {
     kit.section(`${company.legalName} · CNPJ ${formatCnpj(company.cnpj)}`, 80);
@@ -41,6 +44,7 @@ export async function renderAccountantPdf(list: AccountantList) {
       kit.ensure(60);
       kit.space(4);
       kit.paragraph(`${person.name}${maskCpf(person.cpf) ? ` · CPF ${maskCpf(person.cpf)}` : ''}`, { size: 9.5, font: 'bold' });
+      if (person.instruction) kit.paragraph(person.instruction, { size: 8 });
       if (!person.rubrics.length) { kit.paragraph('Nada além do salário neste mês.', { color: COLORS.muted }); continue; }
       kit.table([{ title: 'RUBRICA', x: x + 6, width: 227 }, { title: 'eSOCIAL', x: x + 238, width: 54 },
         { title: 'BASE EM HORAS', x: x + 300, width: 91, align: 'right' },

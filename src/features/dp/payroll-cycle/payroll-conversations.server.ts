@@ -9,7 +9,7 @@ import { AppError } from '@/lib/observability/app-error';
 import { resolveResponsibilityCoverage } from '@/features/dp/responsibility-coverage/service.server';
 import { payrollConversationActionSchema, payrollConversationReadSchema, payrollStaffConversationSchema,
   payrollStaffQueueSchema } from './model';
-import { payrollPreviewId } from './payroll-preview.server';
+import { assertActionablePayrollPreview, currentPayrollPreview } from './preview-head.server';
 import { assertPayslipCoverage } from './payslip-coverage.server';
 import { payrollSemanticHash } from './semantic-hash';
 import { deliverPayrollNotice } from './payroll-notification.server';
@@ -22,21 +22,35 @@ type Dependencies = { mainDb: Firestore; hrDb: Firestore; now: () => Date;
   coverage: typeof assertPayslipCoverage };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date(), coverage: assertPayslipCoverage };
 
-async function ownerPreview(actor: ServerUserContext, competence: string, deps: Dependencies) {
+async function ownerPreview(actor: ServerUserContext, competence: string, deps: Dependencies, previewId?: string) {
   if (actor.viewAs || !/^[A-Za-z0-9_-]{1,180}$/.test(actor.decoded.uid))
     throw fail('DP_PAYSLIP_OWNER_DENIED', 'Consulte apenas seu contracheque.', 'AUTHORIZATION');
   const user = await deps.mainDb.collection('users').doc(actor.decoded.uid).get();
   const employeeId = String(user.get('hrEmployeeId') ?? '');
   const employee = employeeId ? await deps.hrDb.collection('employees').doc(employeeId).get() : null;
-  const ref = deps.hrDb.collection('dp_payrollPersonPreviews').doc(payrollPreviewId(actor.workspace_id, competence, actor.decoded.uid));
-  const preview = await ref.get();
+  const preview = previewId ? await deps.hrDb.collection('dp_payrollPersonPreviews').doc(previewId).get()
+    : (await currentPayrollPreview(deps.hrDb, actor.workspace_id, competence, actor.decoded.uid)).preview;
+  const ref = preview.ref;
   if (!user.exists || user.get('workspaceId') && user.get('workspaceId') !== actor.workspace_id
     || !employee?.exists || employee.get('auth_uid') !== actor.decoded.uid
     || !preview.exists || preview.get('workspaceId') !== actor.workspace_id
-    || preview.get('uid') !== actor.decoded.uid || preview.get('employeeId') !== employeeId
-    || !(preview.get('subjectKeys') as string[] | undefined)?.includes(`main.users:${actor.decoded.uid}`))
+    || preview.get('uid') !== actor.decoded.uid || preview.get('employeeId') !== employeeId || preview.get('competence') !== competence
+    || !(preview.get('subjectKeys') as string[] | undefined)?.includes(`main.users:${actor.decoded.uid}`)
+    || !(preview.get('subjectKeys') as string[] | undefined)?.includes(`hr.employees:${employeeId}`))
     throw fail('DP_PAYSLIP_OWNER_DENIED', 'Contracheque não pertence ao titular.', 'AUTHORIZATION');
   return { ref, preview, employeeId };
+}
+
+async function ownerConversation(actor: ServerUserContext, competence: string, id: string, deps: Dependencies) {
+  const conversation = await deps.hrDb.collection('dp_payrollConversations').doc(id).get();
+  const previewId = conversation.get('previewId');
+  if (conversation.get('workspaceId') !== actor.workspace_id || conversation.get('competence') !== competence
+    || conversation.get('uid') !== actor.decoded.uid || !/^[a-f0-9]{64}$/.test(previewId))
+    throw fail('DP_PAYSLIP_CONVERSATION_OWNER_DENIED', 'Conversa não pertence ao titular.', 'AUTHORIZATION');
+  const result = await ownerPreview(actor, competence, deps, previewId);
+  if (conversation.get('previewHash') !== result.preview.get('previewHash') || conversation.get('employeeId') !== result.employeeId)
+    throw fail('DP_PAYSLIP_CONVERSATION_OWNER_DENIED', 'O vínculo da conversa mudou.', 'AUTHORIZATION');
+  return { ...result, conversation };
 }
 
 async function staffPreview(actor: ServerUserContext, previewId: string, deps: Dependencies) {
@@ -53,7 +67,8 @@ async function staffPreview(actor: ServerUserContext, previewId: string, deps: D
 /** Employee opens, writes or closes; HR cannot close on their behalf. Messages are append-only. */
 export async function actOnOwnPayrollConversation(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
   const input = payrollConversationActionSchema.parse(raw), deps = { ...defaults, ...injected };
-  const { ref, preview, employeeId } = await ownerPreview(actor, input.competence, deps);
+  const { ref, preview, employeeId } = input.action === 'open' ? await ownerPreview(actor, input.competence, deps)
+    : await ownerConversation(actor, input.competence, input.conversationId, deps);
   const uid = actor.decoded.uid, at = deps.now().toISOString();
   const activeId = String(preview.get('activeConversationId') ?? '');
   const targetId = input.action === 'open'
@@ -74,6 +89,7 @@ export async function actOnOwnPayrollConversation(actor: ServerUserContext, raw:
         throw fail('DP_PAYSLIP_CONVERSATION_FINAL', 'Este documento já iniciou a decisão de assinatura.');
       if (freshPreview.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_ALREADY_OPEN', 'Já existe conversa aberta.');
       if (input.expectedPreviewHash !== preview.get('previewHash')) throw fail('DP_PAYSLIP_CONVERSATION_SOURCE_STALE', 'A prévia mudou.');
+      await assertActionablePayrollPreview(deps.hrDb, tx, freshPreview);
       const sequence = Number(freshPreview.get('conversationSequence') ?? 0) + 1;
       tx.create(conversationRef, { id: targetId, workspaceId: actor.workspace_id, previewId: ref.id,
         previewHash: preview.get('previewHash'), uid, employeeId, competence: input.competence,
@@ -107,7 +123,7 @@ export async function actOnOwnPayrollConversation(actor: ServerUserContext, raw:
         result: input.result, closeReason: input.reason, closedBy: uid, closedAt: at, revision,
         lastOperationId: input.operationId, lastOperationHash: operationHash });
       tx.update(ref, { activeConversationId: null, conversationStatus: 'closed',
-        noticePending: !['signed', 'refused'].includes(String(freshPreview.get('signatureStatus'))), updatedAt: at });
+        noticePending: !freshPreview.get('supersededBy') && !['signed', 'refused'].includes(String(freshPreview.get('signatureStatus'))), updatedAt: at });
     } else {
       const sequence = Number(conversation.get('messageCount') ?? 0) + 1;
       tx.create(deps.hrDb.collection('dp_payrollConversationMessages').doc(messageId(targetId, sequence)), {
@@ -118,7 +134,7 @@ export async function actOnOwnPayrollConversation(actor: ServerUserContext, raw:
       tx.update(conversationRef, { waitingFor: 'hr', deadlineAt: null, messageCount: sequence,
         revision, lastEmployeeAt: at, lastOperationId: input.operationId, lastOperationHash: operationHash });
       tx.update(ref, { conversationStatus: 'awaiting_hr',
-        noticePending: !['signed', 'refused'].includes(String(freshPreview.get('signatureStatus'))), updatedAt: at });
+        noticePending: !freshPreview.get('supersededBy') && !['signed', 'refused'].includes(String(freshPreview.get('signatureStatus'))), updatedAt: at });
     }
     return { conversationId: targetId, revision, replayed: false };
   });
@@ -161,7 +177,7 @@ export async function replyPayrollConversation(actor: ServerUserContext, raw: un
     tx.update(conversationRef, { waitingFor: 'employee', deadlineAt: deadline(deps.now()),
       messageCount: sequence, revision, lastHrReplyAt: at, lastHrName: authorName,
       lastOperationId: input.operationId, lastOperationHash: operationHash });
-    tx.update(previewRef, { conversationStatus: 'awaiting_employee', noticePending: true, updatedAt: at });
+    tx.update(previewRef, { conversationStatus: 'awaiting_employee', noticePending: !latestPreview.get('supersededBy'), updatedAt: at });
     return { conversationId: current.id, revision, messageId: replyMessageId, replayed: false };
   });
   await deliverPayrollNotice(deps.hrDb.collection('dp_payrollConversationMessages').doc(result.messageId),
@@ -189,17 +205,16 @@ async function messages(deps: Dependencies, conversationId: string, workspaceId:
 
 export async function readOwnPayrollConversation(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
   const input = payrollConversationReadSchema.parse(raw), deps = { ...defaults, ...injected };
-  const { ref, preview } = await ownerPreview(actor, input.competence, deps);
   if (input.conversationId) {
-    const conversation = await deps.hrDb.collection('dp_payrollConversations').doc(input.conversationId).get();
-    if (!conversation.exists || conversation.get('previewId') !== ref.id || conversation.get('uid') !== actor.decoded.uid
-      || conversation.get('workspaceId') !== actor.workspace_id)
+    const { conversation, ref } = await ownerConversation(actor, input.competence, input.conversationId, deps);
+    if (input.previewId && input.previewId !== ref.id)
       throw fail('DP_PAYSLIP_CONVERSATION_OWNER_DENIED', 'Conversa não pertence ao titular.', 'AUTHORIZATION');
-    return { conversation: { id: conversation.id, status: conversation.get('status'), waitingFor: conversation.get('waitingFor'),
+    return { conversation: { id: conversation.id, previewId: ref.id, status: conversation.get('status'), waitingFor: conversation.get('waitingFor'),
       deadlineAt: conversation.get('deadlineAt'), revision: conversation.get('revision'), result: conversation.get('result') ?? null,
       closeReason: conversation.get('closeReason') ?? null },
       messages: await messages(deps, conversation.id, actor.workspace_id, actor.decoded.uid, input.limit, input.cursor) };
   }
+  const { ref, preview } = await ownerPreview(actor, input.competence, deps, input.previewId);
   const cursor = input.cursor ? await deps.hrDb.collection('dp_payrollConversations').doc(input.cursor).get() : null;
   if (cursor && (!cursor.exists || cursor.get('previewId') !== ref.id || cursor.get('uid') !== actor.decoded.uid))
     throw fail('DP_PAYSLIP_CONVERSATION_CURSOR_INVALID', 'Atualize suas conversas.');
@@ -291,7 +306,7 @@ export async function closeInactivePayrollConversations(workspaceId: string, inj
         result: 'inactivity_after_hr_reply', closeReason: null, closedBy: 'system:inactivity', closedAt: at,
         revision: Number(current.get('revision')) + 1 });
       tx.update(previewRef, { activeConversationId: null, conversationStatus: 'closed',
-        noticePending: !['signed', 'refused'].includes(String(preview.get('signatureStatus'))), updatedAt: at });
+        noticePending: !preview.get('supersededBy') && !['signed', 'refused'].includes(String(preview.get('signatureStatus'))), updatedAt: at });
       return true;
     });
     if (changed) closed++;

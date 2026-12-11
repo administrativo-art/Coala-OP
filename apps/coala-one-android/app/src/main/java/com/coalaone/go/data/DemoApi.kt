@@ -363,6 +363,8 @@ import javax.inject.Singleton
     private var payrollConversationState = "none"
     private var payrollWaitingFor = "hr"
     private var payrollRevision = 1
+    private var payrollConversationResult: String? = null
+    private var payrollClosedAt: String? = null
     private val payrollConversationId = "c".repeat(64)
     private val payrollMessages = mutableListOf<PayrollMessage>()
     override suspend fun payrollMonths(view: String, year: Int, limit: Int, cursor: String?, expectedOwner: String) =
@@ -386,7 +388,8 @@ import javax.inject.Singleton
             "12345678000190", "recibo-demo", PayrollPrinted(
                 listOf(PayrollLine("100", "Salário base", "earning", "30 dias", 240000, "Valor demonstrativo do salário base."),
                     PayrollLine("200", "Desconto demonstrativo", "deduction", null, 20000)),
-                listOf(PayrollAmount("Base INSS", 240000)), listOf(PayrollAmount("Líquido", 220000))),
+                listOf(PayrollAmount("Base INSS", 240000)), listOf(PayrollAmount("Total de proventos", 240000),
+                    PayrollAmount("Total de descontos", 20000), PayrollAmount("Líquido", 220000))),
             PayrollPoint(listOf(PayrollDay("$competence-01", "08:00–17:00",
                 listOf(PayrollPunch("08:01", "$competence-01T08:01:00-03:00", 101, "original"),
                     PayrollPunch("17:02", "$competence-01T17:02:00-03:00", 102, "original")), 541)),
@@ -413,8 +416,9 @@ import javax.inject.Singleton
         PayrollConversationList(if (payrollConversationState == "open") payrollConversationId else null,
             if (payrollConversationState == "none") emptyList() else listOf(PayrollConversationSummary(payrollConversationId,
                 payrollConversationState, payrollWaitingFor.takeIf { payrollConversationState == "open" },
-                if (payrollWaitingFor == "employee") "2026-12-11T12:00:00Z" else null,
-                null, "2026-12-09T12:00:00Z", null, payrollRevision)))
+                deadlineAt = if (payrollWaitingFor == "employee") "2026-12-11T12:00:00Z" else null,
+                result = payrollConversationResult, openedAt = "2026-12-09T12:00:00Z", closedAt = payrollClosedAt,
+                revision = payrollRevision)))
     override suspend fun payrollConversation(competence: String, conversationId: String, limit: Int, cursor: String?, expectedOwner: String) =
         PayrollConversationDetail(payrollConversations(competence, limit, null, expectedOwner).items.first(),
             PayrollMessagePage(payrollMessages.toList()))
@@ -422,9 +426,12 @@ import javax.inject.Singleton
         val action = request["action"]?.jsonPrimitive?.content
         val text = request["message"]?.jsonPrimitive?.content
         when (action) {
-            "open" -> { payrollConversationState = "open"; payrollWaitingFor = "hr"; payrollRevision = 1 }
+            "open" -> { payrollConversationState = "open"; payrollWaitingFor = "hr"; payrollRevision = 1
+                payrollConversationResult = null; payrollClosedAt = null }
             "message" -> { payrollWaitingFor = "hr"; payrollRevision++ }
-            "close" -> { payrollConversationState = "closed"; payrollRevision++ }
+            "close" -> { payrollConversationState = "closed"; payrollRevision++
+                payrollConversationResult = request["result"]?.jsonPrimitive?.content
+                payrollClosedAt = java.time.Instant.now().toString() }
         }
         if (text != null) payrollMessages += PayrollMessage("demo-${payrollMessages.size}", payrollMessages.size + 1,
             "employee", null, text, java.time.Instant.now().toString())

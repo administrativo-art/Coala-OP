@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 import type { ServerUserContext } from '@/lib/auth-server';
-import { payrollRouteOwner } from '@/features/dp/payroll-cycle/owner-route-security';
+import { assertPayrollOperatorIdentity, payrollRouteOwner } from '@/features/dp/payroll-cycle/owner-route-security';
 
 // Only the Next build marker is replaced for direct Node imports. secureRoute and
 // its contract/enforcer registration run unchanged for every route below.
@@ -30,6 +30,26 @@ test('todas as rotas da folha registram contrato e enforcer durante o bootstrap'
   for (const file of files) {
     const route = await import(pathToFileURL(file).href);
     assert.ok(['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].some((method) => typeof route[method] === 'function'), file);
+  }
+});
+
+test('operador da folha precisa agir com a própria identidade e sem ViewAs', () => {
+  const actor = { decoded: { uid: 'operator-1' }, userDoc: { id: 'operator-1' },
+    authenticatedActor: { uid: 'operator-1', email: null, username: 'Operator' },
+    workspace_id: 'workspace-1', viewAs: null } as unknown as ServerUserContext;
+  assert.doesNotThrow(() => assertPayrollOperatorIdentity(actor));
+  for (const patch of [
+    { viewAs: { targetUserId: 'other', targetUsername: 'Other', readOnly: true } },
+    { userDoc: { id: 'other' } },
+    { userDoc: undefined },
+    { decoded: {} },
+    { decoded: { uid: 'other' } },
+    { authenticatedActor: undefined },
+    { authenticatedActor: { uid: 'other', email: null, username: 'Other' } },
+    { workspace_id: '' },
+  ]) {
+    assert.throws(() => assertPayrollOperatorIdentity({ ...actor, ...patch } as unknown as ServerUserContext),
+      { code: 'DP_PAYROLL_OPERATOR_CONTEXT_DENIED' });
   }
 });
 

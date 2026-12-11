@@ -128,6 +128,16 @@ export async function renderSystemDocumentTemplatePreview(template: SystemDocume
       name: "Pessoa de demonstracao", month: "2026-11" });
     return stampDocumentTemplateDemoPreview(composed.bytes);
   }
+  if (template.renderer === "payroll_regional_closing") {
+    const { renderAccountantPdf } = await import("@/features/dp/time-adjustments/closing-accountant-pdf");
+    return stampDocumentTemplateDemoPreview(await renderAccountantPdf({
+      competence: "2026-11", version: 2, generatedAt: "2026-12-01", scope: "organization",
+      delivery: { id: "DEMONSTRACAO", rectification: true },
+      companies: [{ legalName: "Empregador de demonstração", cnpj: "00000000000000",
+        people: [{ name: "Pessoa de demonstração", cpf: null, rubrics: [],
+          instruction: "Retificação do fechamento v1, remessa de demonstração. Ajustar o registro existente." }] }], review: [],
+    }));
+  }
   if (template.renderer === "payroll_statement_composition") {
     const { PDFDocument, StandardFonts } = await import("pdf-lib");
     const pdf = await PDFDocument.create({ updateMetadata: false });

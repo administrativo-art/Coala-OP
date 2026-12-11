@@ -47,5 +47,7 @@ Orçamentos por categoria/projeto, [comparação com despesas](../../src/app/das
 
 Prestadores de serviço e Portal do Contador — [gestão e acesso](service-provider-access.md), [página administrativa](../../src/app/dashboard/dp/prestadores/page.tsx).
 
+Retificação contábil da folha e histórico do contracheque — [exposição, recibo vigente, edição pessoal e efeitos anteriores](flows/dp-payroll.md#retificação-contábil-e-versões-pessoais).
+
 
 26/11/2026 — Document Central também projeta fontes contextuais em pastas por origem e anexos por processo de admissão. Consultar document-central e plano-garantia-pastas-documentais para permissões, índices locais e limitações de legado/preparação; projeção de pasta não cria titular, cópia ou autorização.

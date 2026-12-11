@@ -13,7 +13,7 @@ import { secureRoute } from '@/lib/security/secure-route.server';
 import { rethrowServerAuthenticationFailure } from '@/lib/server-authentication-failure';
 
 export const runtime = 'nodejs'; export const dynamic = 'force-dynamic';
-const getContract = defineSecurityContract({ schemaVersion: 1, id: 'collaborator.payroll.previews.read', version: 1,
+const getContract = defineSecurityContract({ schemaVersion: 1, id: 'collaborator.payroll.previews.read', version: 2,
   surface: { method: 'GET', path: '/api/collaborator/payroll/previews' }, exposure: 'authenticated', identity: { kind: 'active-user' },
   authorization: { kind: 'owner', strategy: 'payroll-preview-token-uid' }, resourceScope: { kind: 'owner' },
   input: { kind: 'schema', schema: 'dp.payroll-preview.own', unknownFields: 'reject' },

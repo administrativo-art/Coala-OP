@@ -26,10 +26,27 @@ const { actOnOwnPayrollSignature, projectPayrollSignatureEvent } = await import(
 const { payrollSemanticHash } = await import('../../src/features/dp/payroll-cycle/semantic-hash.ts');
 const { MIRROR_PREVIEW_SNAPSHOT, mirrorSnapshotHash } = await import('../../src/features/dp/time-adjustments/mirror-core.ts');
 const { responsibilityCoverageId } = await import('../../src/features/dp/responsibility-coverage/service.server.ts');
+const { currentPayrollPreview } = await import('../../src/features/dp/payroll-cycle/preview-head.server.ts');
 const frozenFields = ['schemaVersion', 'workspaceId', 'uid', 'employeeId', 'competence', 'cycleId', 'receiptId',
   'receiptVersionId', 'receiptHash', 'visualHash', 'derivedDocumentId', 'derivedHash', 'statementVersionId',
   'statementHash', 'employerCnpj', 'closureVersion', 'closureParts', 'mirrorHash', 'mirrorSnapshot', 'printed',
   'rubricManifest', 'unitIds'];
+
+async function seedActionableClosure(t, { workspaceId, competence, uid, cycleId, unitId }) {
+  const closure = competenceDocument(hrDbAdmin, workspaceId, competence);
+  const version = closure.collection('versions').doc('1'), person = version.collection('people').doc(uid);
+  const cycle = hrDbAdmin.collection('dp_payrollCycles').doc(cycleId);
+  const organizationKey = 'unit:' + unitId, manifestHash = 'a'.repeat(64);
+  t.after(async () => Promise.all([person.delete(), version.delete(), closure.delete(), cycle.delete()]));
+  await Promise.all([
+    closure.set({ workspaceId, competence, organizations: { [organizationKey]: { status: 'closed', version: 1,
+      manifestHash, unitIds: [unitId], peopleCount: 1, frozenDays: { [uid]: '1'.repeat(30) } } },
+      completions: { [uid]: { version: 1, parts: { [organizationKey]: 1 } } } }),
+    version.set({ workspaceId, competence, organizationKey, manifestHash }), person.set({ uid }),
+    cycle.set({ workspaceId, competence, organizationKey, closureVersion: 1, closureManifestHash: manifestHash,
+      unitIds: [unitId], personCount: 1, subjectKeys: [`main.users:${uid}`] }),
+  ]);
+}
 
 test('liberação regional U1+U2 fixa pessoa U1; atendimento só pelo nomeado U1', async (t) => {
   const { createHash } = await import('node:crypto');
@@ -74,7 +91,8 @@ test('liberação regional U1+U2 fixa pessoa U1; atendimento só pelo nomeado U1
         jobRoleName: null, jobFunctionNames: [], employer: { unitId: u1, unitName: 'Fiscal', address: 'Demo', cnpj,
           identityStatus: 'catalog_identifiers_consistent_unverified' } }] }),
     put(hrDbAdmin.collection('dp_payrollCycles').doc(cycleId), { workspaceId, competence, organizationKey,
-      unitIds: [u1, u2], subjectKeys: [`main.users:${uid}`, `main.users:${otherUid}`], revision: 4,
+      unitIds: [u1, u2], closureVersion: 1, closureManifestHash: manifestHash, personCount: 2,
+      subjectKeys: [`main.users:${uid}`, `main.users:${otherUid}`], revision: 4,
       latestReceiptVersionId: versionId,
       approvedStatementVersionId: statementId, approvedStatementHash: statementHash }),
     put(hrDbAdmin.collection('dp_payrollReceipts').doc(receiptId), { workspaceId, cycleId, uid, employeeId, competence,
@@ -101,10 +119,11 @@ test('liberação regional U1+U2 fixa pessoa U1; atendimento só pelo nomeado U1
   ]);
   const closureRef = competenceDocument(hrDbAdmin, workspaceId, competence);
   await put(closureRef, { workspaceId, competence, organizations: { [organizationKey]: { status: 'closed', version: 1,
-    manifestHash, unitIds: [u1, u2], frozenDays: { [uid]: '1'.repeat(30) + '0' } } },
-    completions: { [uid]: { version: 1, parts: { [organizationKey]: 1 } } } });
+    manifestHash, unitIds: [u1, u2], peopleCount: 2, frozenDays: { [uid]: '1'.repeat(30) + '0', [otherUid]: '1'.repeat(30) + '0' } } },
+    completions: Object.fromEntries([uid, otherUid].map((id) => [id, { version: 1, parts: { [organizationKey]: 1 } }])) });
   await Promise.all([
-    put(closureRef.collection('versions').doc('1').collection('people').doc(uid), { uid }),
+    put(closureRef.collection('versions').doc('1'), { workspaceId, competence, organizationKey, manifestHash }),
+    ...[uid, otherUid].map((id) => put(closureRef.collection('versions').doc('1').collection('people').doc(id), { uid: id })),
     put(closureRef.collection('versions').doc('1').collection('mirrors').doc(uid), { snapshot: mirror,
       snapshotHash: mirrorSnapshotHash(mirror) }),
   ]);
@@ -121,14 +140,15 @@ test('liberação regional U1+U2 fixa pessoa U1; atendimento só pelo nomeado U1
     permissions: { dp: { view: true, payroll: { view: true, releaseReceipts: true } } } };
   const ready = await readPayrollReleaseReadiness(manager, { cycleId, uid });
   assert.deepEqual(ready, { cycleId, uid, receiptVersionId: versionId, receiptHash, visualHash,
-    closureVersion: 1, expectedCycleRevision: 5, existingPreviewId: payrollPreviewId(workspaceId, competence, uid), existingStatus: null });
-  const { existingPreviewId: _existingPreviewId, existingStatus: _existingStatus, ...releaseInput } = ready;
+    closureVersion: 1, expectedCycleRevision: 5, expectedPreviewRevision: 0, replacesPreview: false,
+    existingPreviewId: payrollPreviewId(workspaceId, competence, uid), existingStatus: null });
+  const { existingPreviewId: _existingPreviewId, existingStatus: _existingStatus, replacesPreview: _replacesPreview, ...releaseInput } = ready;
   const releaseOperationId = randomUUID();
   const released = await releasePayrollPreview(manager, { ...releaseInput, operationId: releaseOperationId });
   const previewRef = hrDbAdmin.collection('dp_payrollPersonPreviews').doc(released.previewId);
   const releasedEventRef = hrDbAdmin.collection('dp_payrollPersonPreviewEvents').doc(`${released.previewId}_released`);
   const releaseNoticeRef = dbAdmin.collection('userNotifications').doc(payrollSemanticHash([releasedEventRef.path, uid]));
-  refs.push(previewRef, releasedEventRef, releaseNoticeRef);
+  refs.push(previewRef, releasedEventRef, releaseNoticeRef, (await currentPayrollPreview(hrDbAdmin, workspaceId, competence, uid)).head.ref);
   assert.deepEqual((await previewRef.get()).get('unitIds'), [u1]);
   assert.equal((await previewRef.get()).get('noticePending'), true);
   assert.equal((await readPayrollReleaseReadiness(manager, { cycleId, uid })).existingStatus, 'available');
@@ -177,14 +197,15 @@ test('liberação regional U1+U2 fixa pessoa U1; atendimento só pelo nomeado U1
 test('conversa pessoal pausa 48h enquanto RH deve responder; recusa e webhook preservam finalidade', async (t) => {
   const workspaceId = `preview-${randomUUID().slice(0, 8)}`, uid = `${workspaceId}-uid`;
   const hrUid = `${workspaceId}-hr`, employeeId = `${workspaceId}-employee`, unitId = `${workspaceId}-unit`;
-  const competence = '2026-11', previewId = payrollPreviewId(workspaceId, competence, uid), cycleId = '1'.repeat(64);
+  const competence = '2026-11', previewId = payrollPreviewId(workspaceId, competence, uid), cycleId = payrollSemanticHash([workspaceId, 'cycle']);
+  await seedActionableClosure(t, { workspaceId, competence, uid, cycleId, unitId });
   const owner = { workspace_id: workspaceId, decoded: { uid }, viewAs: null, permissions: {} };
   const outsider = { ...owner, decoded: { uid: `${uid}-other` } };
   const staff = { workspace_id: workspaceId, decoded: { uid: hrUid }, viewAs: null,
     permissions: { dp: { view: true, payslips: { respond: true } } } };
   const refs = [dbAdmin.collection('users').doc(uid), dbAdmin.collection('users').doc(hrUid),
     hrDbAdmin.collection('employees').doc(employeeId), hrDbAdmin.collection('dp_payrollPersonPreviews').doc(previewId)];
-  const freeze = { workspaceId, uid, employeeId, competence, cycleId, unitIds: [unitId],
+  const freeze = { workspaceId, uid, employeeId, competence, cycleId, closureVersion: 1, unitIds: [unitId],
     mirrorSnapshot: { employee: { name: 'Pessoa demonstrativa' } } };
   const previewHash = payrollSemanticHash(Object.fromEntries(frozenFields.map((key) => [key, freeze[key]])));
   t.after(async () => { await Promise.all(refs.reverse().map((ref) => ref.delete().catch(() => undefined))); });
@@ -207,7 +228,7 @@ test('conversa pessoal pausa 48h enquanto RH deve responder; recusa e webhook pr
   refs.push(conversationRef);
   assert.equal((await closeInactivePayrollConversations(workspaceId, at('2026-12-10T00:00:00Z'))).closed, 0);
   await assert.rejects(readOwnPayrollConversation(outsider, { competence, conversationId: opened.conversationId }, at('2026-12-01T00:00:00Z')),
-    { code: 'DP_PAYSLIP_OWNER_DENIED' });
+    { code: 'DP_PAYSLIP_CONVERSATION_OWNER_DENIED' });
   await assert.rejects(actOnOwnPayrollConversation({ ...owner, viewAs: { uid } }, { action: 'open', competence,
     expectedPreviewHash: previewHash, message: 'Tentativa proibida', operationId: randomUUID() }, at('2026-12-01T00:00:00Z')),
   { code: 'DP_PAYSLIP_OWNER_DENIED' });
@@ -373,7 +394,8 @@ test('job de 48 horas escoa 101 conversas em lotes e respeita mensagem concorren
 
 test('clique pessoal compõe PDF sintético único, cria só um envio fake e arquiva assinado do mesmo titular', async (t) => {
   const workspaceId = `sign-${randomUUID().slice(0, 8)}`, uid = `${workspaceId}-uid`, employeeId = `${workspaceId}-employee`;
-  const competence = '2026-11', cnpj = '11222333000181', cycleId = `${workspaceId}-cycle`;
+  const competence = '2026-11', cnpj = '11222333000181', cycleId = payrollSemanticHash([workspaceId, 'cycle']);
+  await seedActionableClosure(t, { workspaceId, competence, uid, cycleId, unitId: `${workspaceId}-unit` });
   const previewId = payrollPreviewId(workspaceId, competence, uid), receiptPath = `hr/demo/${uid}/receipt.pdf`;
   const owner = { workspace_id: workspaceId, decoded: { uid }, viewAs: null, permissions: {} };
   const mirror = JSON.parse(JSON.stringify(MIRROR_PREVIEW_SNAPSHOT)

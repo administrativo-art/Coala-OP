@@ -5,6 +5,8 @@
  * partir do cliente. Ele é derivado do TIPO documental (fonte oficial) e, para
  * documentos legados sem código, do `accessLevel` armazenado. A autorização é
  * calculada no backend a partir do perfil/permissões do usuário autenticado.
+ * A restrição ADMIN_ONLY persistida pelo produtor tem precedência e não pode
+ * ser reduzida pelo catálogo, matriz ou publicação.
  *
  * Este módulo é puro (sem Firestore/Next) para ser testável isoladamente.
  */
@@ -98,9 +100,10 @@ export function normalizeDocumentVisibilityConfig(value?: DocumentVisibilityConf
 }
 
 export function resolveDocumentVisibility(
-  doc: { documentTypeCode?: string | null; category?: string | null },
+  doc: { documentTypeCode?: string | null; category?: string | null; accessPolicyId?: string | null },
   config?: DocumentVisibilityConfig | null,
 ): NormalizedFieldVisibility {
+  if (doc.accessPolicyId === "ADMIN_ONLY") return "confidential";
   const normalized = normalizeDocumentVisibilityConfig(config);
   if (doc.documentTypeCode && normalized.document_types?.[doc.documentTypeCode]) {
     return normalized.document_types[doc.documentTypeCode];
@@ -124,7 +127,10 @@ const LEGACY_LEVEL_TO_POLICY: Record<string, AccessPolicyId> = {
 export function resolveDocumentAccessPolicy(input: {
   documentTypeCode?: string | null;
   accessLevel?: string | null;
+  accessPolicyId?: string | null;
 }): AccessPolicyId {
+  // A stored restriction may tighten the catalog, never loosen it.
+  if (input.accessPolicyId === "ADMIN_ONLY") return "ADMIN_ONLY";
   const byType = input.documentTypeCode ? DOCUMENT_TYPE_ACCESS_POLICY[input.documentTypeCode] : undefined;
   if (byType) return byType;
   const byLevel = input.accessLevel ? LEGACY_LEVEL_TO_POLICY[input.accessLevel] : undefined;
@@ -217,11 +223,12 @@ export function isDocumentsDp(s: DocumentAccessSubject) {
  * - qualquer outra pessoa: nada.
  */
 export function canAccessDocument(
-  doc: { documentTypeCode?: string | null; category?: string | null; accessLevel?: string | null; publication?: DocumentPublication | null; deletedAt?: unknown },
+  doc: { documentTypeCode?: string | null; category?: string | null; accessLevel?: string | null; accessPolicyId?: string | null; publication?: DocumentPublication | null; deletedAt?: unknown },
   subject: DocumentAccessSubject,
   visibilityConfig?: DocumentVisibilityConfig | null,
 ): { allowed: boolean; policy: AccessPolicyId } {
   const policy = resolveDocumentAccessPolicy(doc);
+  if (policy === "ADMIN_ONLY") return { allowed: canAccessUnderPolicy(policy, subject), policy };
   if (!isDocumentsDp(subject)) return { allowed: subject.isOwner && isPublishedToEmployee(doc), policy };
   if (subject.accessMatrix) {
     const visibility = resolveDocumentVisibility(doc, visibilityConfig);

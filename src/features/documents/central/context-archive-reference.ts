@@ -5,6 +5,32 @@ const text = (value: unknown) => typeof value === "string" && value.trim() ? val
 const segment = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value !== "." && value !== ".." && !/[/\\\u0000]/.test(value);
 const hash = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : null;
 export type ContextFileReference = { path: string; filename: string; hash?: string; bucket?: string; generation?: string; size?: number; mimeType: string };
+export function isRegionalPayrollArchiveRecord(record: Data) {
+  return record.archiveContext === "regionalPayroll" && record.accessPolicyId === "ADMIN_ONLY"
+    && (record.status === "pending_storage" || record.status === "stored");
+}
+
+function regionalPayrollFilePath(id: string, relative: string, record: Data, cycleId: string, digest: string) {
+  const sourceId = hash(record.payrollStatementSourceId);
+  const statementId = hash(record.payrollStatementVersionId);
+  const receiptId = hash(record.payrollReceiptVersionId);
+  if (receiptId && id === `payroll-receipt-${receiptId}`) {
+    const directory = `receipts/${receiptId}/`;
+    return relative === directory + digest + ".pdf" || (relative.startsWith(directory)
+      && /^attachments\/[a-f0-9]{64}\.pdf$/.test(relative.slice(directory.length)));
+  }
+  if (statementId && id === `payroll-statement-composed-${statementId}`) return relative === `statements/composed/${statementId}/${digest}.pdf`;
+  if (statementId && id === `payroll-statement-${statementId}`) {
+    return relative === `statements/${statementId}/${digest}.pdf`
+      || /^statements\/sources\/[a-f0-9]{64}\/(?:attachments\/)?[a-f0-9]{64}\.pdf$/.test(relative);
+  }
+  if (sourceId && id === `payroll-statement-source-${sourceId}`) {
+    const directory = `statements/sources/${sourceId}/`;
+    return relative.startsWith(directory) && /^(?:attachments\/)?[a-f0-9]{64}\.pdf$/.test(relative.slice(directory.length));
+  }
+  return id.startsWith(`payroll-${cycleId}-accountant-v`) && relative === `accountant/${digest}.pdf`;
+}
+
 /** These paths come from the existing producers. A source record cannot redirect a reader to another artifact. */
 export function contextFileReference(source: ContextArchiveSource, id: string, record: Data, scope: { workspaceId: string; parentId?: string; fiscalBucket?: string }): ContextFileReference | null {
   if (!segment(id)) return null;
@@ -14,6 +40,16 @@ export function contextFileReference(source: ContextArchiveSource, id: string, r
     const path = `hr/onboarding/${scope.parentId}/generated/${source === "aso" ? "aso-guides" : "accountant-forms"}/${id}.pdf`;
     const digest = hash(record.hashSha256);
     return validKind && record.storagePath === path && digest ? { path, hash: digest, filename: text(record.fileName) ?? "documento-admissao.pdf", mimeType: "application/pdf" } : null;
+  }
+  if (source === "regionalPayroll") {
+    const cycleId = record.payrollCycleId, digest = hash(record.contentHash), path = text(record.storagePath);
+    if (!segment(scope.workspaceId) || typeof cycleId !== "string" || !/^[a-f0-9]{64}$/.test(cycleId)
+      || (scope.parentId && scope.parentId !== cycleId) || record.workspaceId !== scope.workspaceId
+      || !isRegionalPayrollArchiveRecord(record) || record.status !== "stored" || !digest || !path
+      || !Number.isSafeInteger(record.size) || Number(record.size) < 5 || Number(record.size) > 25 * 1024 * 1024) return null;
+    const prefix = `hr/payroll-cycles/${scope.workspaceId}/${cycleId}/`;
+    const valid = path.startsWith(prefix) && regionalPayrollFilePath(id, path.slice(prefix.length), record, cycleId, digest);
+    return valid ? { path, hash: digest, size: Number(record.size), filename: "folha-regional.pdf", mimeType: "application/pdf" } : null;
   }
   if (source === "paymentProof") {
     const path = `financial/payment-proofs/${id}/comprovante-pagamento.pdf`;

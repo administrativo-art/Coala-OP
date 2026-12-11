@@ -1,14 +1,29 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import sharp from 'sharp';
 import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-safety.mjs';
 import { E2E_STOCK_MIN } from '../support/global-setup';
-import { composeStatementSchema, confirmRubricSchema, payrollFinanceHandoffSchema, payrollStaffConversationSchema, releasePayrollPreviewSchema, reviewReceiptSchema, sendReceiptCorrectionsSchema, statementPersonReviewSchema } from '../../../src/features/dp/payroll-cycle/model';
+import { composeStatementSchema, confirmRubricSchema, payrollFinanceHandoffSchema, payrollStaffConversationSchema, releasePayrollPreviewSchema, reviewReceiptSchema, sendPayrollCycleSchema, sendReceiptCorrectionsSchema, statementPersonReviewSchema } from '../../../src/features/dp/payroll-cycle/model';
 
-test('Ponto e folha compartilham mês e regional nas sete etapas, sem escrita ao navegar', async ({ page }) => {
+const SHOTS = '.ai-work/development-technology/2026-12-09-ponto-abertura-apuracao/capturas';
+const macroNav = (page: Page) => page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
+const macroButton = (page: Page, macro: string) => macroNav(page).getByRole('button', { name: new RegExp(`^${macro}`) });
+const partButton = (page: Page, macro: string, part: string) => page.getByRole('navigation', { name: `Partes de ${macro}` }).getByRole('button', { name: new RegExp(`^${part}`) });
+async function openArea(page: Page, macro: string, part?: string) {
+  await macroButton(page, macro).click();
+  if (part) await partButton(page, macro, part).click();
+}
+/** "Arquivos e versões" começa recolhido quando já existe versão vigente. */
+async function openSources(page: Page) {
+  const summary = page.getByText('Arquivos e versões', { exact: true });
+  if (await summary.locator('..').getAttribute('open') === null) await summary.click();
+}
+const statementPerson = (page: Page) => page.getByRole('button', { name: /Ana Demo.*matrícula contábil MAT-01/ });
+
+test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional nas quatro etapas, sem escrita ao navegar', async ({ page }) => {
   test.setTimeout(240_000);
   assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
   const { month, calendarYear } = await page.evaluate(() => {
@@ -34,6 +49,9 @@ test('Ponto e folha compartilham mês e regional nas sete etapas, sem escrita ao
   const otherKey = 'unit:other-demo', noneKey = 'none';
   const firstCycle = 'a'.repeat(64), secondCycle = 'b'.repeat(64);
   const postCalls: string[] = [], contextCalls: string[] = [], queueCycles: string[] = [];
+  // Abrir uma pessoa é leitura auditada: a API é POST para registrar `employee_month_viewed`. Só essa chamada exata é permitida.
+  const accessPath = '/api/dp/time-recording/employees/synthetic-person';
+  const accessReads: { method: string; path: string; body: unknown }[] = [];
   const delayed = { release: null as (() => void) | null };
   const conversationDelayed = { release: null as (() => void) | null };
   let holdContact = true;
@@ -41,9 +59,30 @@ test('Ponto e folha compartilham mês e regional nas sete etapas, sem escrita ao
   const organization = (key: string) => ({ key, status: 'closed', version: 1, closedAt, finalizedAt: null,
     people: [{ uid: 'synthetic-person', name: 'Pessoa Sintética', days: [`${month}-10`], pending: 0, awaiting: false }],
     pending: { adjustments: 0, absences: 0, shiftSwaps: 0 } });
+  // Abrir a pessoa automaticamente não altera o ponto. Registrada antes: a rota de fechamento abaixo tem prioridade.
+  await page.route('**/api/dp/time-recording/**', (route) => {
+    const url = new URL(route.request().url()), method = route.request().method();
+    if (method !== 'GET') {
+      if (url.pathname === accessPath) accessReads.push({ method, path: `${url.pathname}${url.search}`, body: route.request().postDataJSON() });
+      else postCalls.push(url.pathname);
+    }
+    const closure = { status: 'closed', version: 1 };
+    if (url.pathname.includes('/employees/')) return route.fulfill({ json: { employee: { uid: 'synthetic-person', name: 'Pessoa Sintética' },
+      schedule: { month, shifts: [], truncated: false }, history: { truncated: false, markings: [] }, absences: [], adjustments: [], treatments: [], unitNames: {} } });
+    if (url.pathname.endsWith('/closing-progress')) return route.fulfill({ json: { closure, counts: { total: 1, closed: 0, pending: 1, overdue: 0 }, overdue: [], finalization: null, people: [] } });
+    if (url.pathname.endsWith('/closing-packages/files')) return route.fulfill({ json: { entries: [] } });
+    if (url.pathname.endsWith('/closing-packages')) return route.fulfill({ json: { closure, payslip: null, email: true, reconciliation: { status: 'missing' }, package: null } });
+    if (url.pathname.endsWith('/mirrors')) return route.fulfill({ json: { closure: null, mirror: null, package: null } });
+    if (url.pathname.endsWith('/time-bank')) return route.fulfill({ json: url.searchParams.get('breaksOf')
+      ? { competence: month, closureVersion: 1, canDecide: false, items: [] } : { policy: null, statement: null, closures: {}, previewCompetences: [] } });
+    if (url.pathname.endsWith('/day-corrections')) return route.fulfill({ json: { items: [] } });
+    return route.fallback();
+  });
   await page.route('**/api/dp/time-recording/closures?**', (route) => {
     const url = new URL(route.request().url());
     if (route.request().method() !== 'GET') postCalls.push(url.pathname);
+    if (url.searchParams.get('marksOf')) return route.fulfill({ json: { competence: month, closed: true, revision: 0, canMark: false, canAbonar: false, monthChecked: null, warnings: {}, abonos: {} } });
+    if (url.searchParams.get('overtimeOf')) return route.fulfill({ json: { enabled: false, competence: month, closed: true, closureVersion: 1, canDecide: false, revision: 0, days: [] } });
     const body = url.searchParams.get('organizations') ? { competence: url.searchParams.get('competence'), mode: 'organization', organizationVersion: 1,
       organizations: [organization(otherKey), organization(noneKey)], hiddenOrganizations: 0, inconsistent: [], can: { close: false, reopen: false } }
       : url.searchParams.get('payroll') ? { competence: url.searchParams.get('competence'), version: 1, ready: true, total: 1, readyCount: 1, people: [] }
@@ -68,8 +107,8 @@ test('Ponto e folha compartilham mês e regional nas sete etapas, sem escrita ao
       if (url.searchParams.get('organizationKey') === otherKey && holdContact) {
         await new Promise<void>((resolve) => { delayed.release = resolve; }); holdContact = false;
       }
-      return route.fulfill({ json: { accountantEntityId: 'demo', version: 1, responseReminderHours: null,
-        recipient: { companyName: url.searchParams.get('organizationKey') === otherKey ? 'Contato antigo' : 'Contato novo', department: 'Contábil', email: 'demo@example.test' } } });
+      return route.fulfill({ json: { contact: { accountantEntityId: 'demo', version: 1, responseReminderHours: null,
+        recipient: { companyName: url.searchParams.get('organizationKey') === otherKey ? 'Contato antigo' : 'Contato novo', department: 'Contábil', email: 'demo@example.test' } } } });
     }
     if (url.pathname.endsWith('/receipts')) {
       const view = url.searchParams.get('view');
@@ -95,15 +134,22 @@ test('Ponto e folha compartilham mês e regional nas sete etapas, sem escrita ao
     await page.goto('/dashboard/dp/fechamento');
     if (Number(month.slice(0, 4)) !== calendarYear) await page.getByRole('button', { name: /encerrado/ }).click();
     await page.getByRole('button', { name: new RegExp(`^${monthName}`, 'i') }).click();
-    const stages = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
-    await expect(stages.getByRole('button')).toHaveCount(7);
+    const stages = macroNav(page);
+    await expect(stages.getByRole('button')).toHaveCount(4);
+    for (const macro of ['Fechamento do ponto', 'Fechamento da folha', 'Pagamento', 'Documentos e assinatura']) await expect(macroButton(page, macro)).toBeVisible();
     await expect(stages.getByRole('button').first()).toContainText('Fechada');
     await expect(page.getByText('Aberta', { exact: true })).toHaveCount(0);
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/ponto-desktop-demo.png', fullPage: false });
+    // Mês fechado abre direto na pessoa, com a trilha dela, sem clique extra.
+    await expect(page.getByRole('heading', { name: 'Pessoa Sintética', exact: true })).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Trilha de fechamento' })).toBeVisible();
+    const readiness = page.getByRole('region', { name: 'Apuração para a folha' });
+    await expect(readiness.getByText('Pronta para o contador')).toBeVisible();
+    await expect(readiness.getByText('1 de 1 pessoa pronta')).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/ponto-desktop-demo.png`, fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/ponto-mobile-demo.png', fullPage: true });
+    await page.screenshot({ path: `${SHOTS}/ponto-mobile-demo.png`, fullPage: true });
     await page.setViewportSize({ width: 1280, height: 720 });
-    await stages.getByRole('button', { name: /Contador/ }).click();
+    await openArea(page, 'Fechamento da folha');
     await page.locator('aside').getByRole('button', { name: /Unidade sem nome/ }).click();
     await expect.poll(() => Boolean(delayed.release)).toBe(true);
     await expect(page.getByRole('heading', { name: 'Folha regional' })).toBeVisible();
@@ -112,28 +158,38 @@ test('Ponto e folha compartilham mês e regional nas sete etapas, sem escrita ao
     delayed.release?.();
     await expect(page.getByText('Contato novo')).toBeVisible();
     await expect(page.getByText('Contato antigo')).toHaveCount(0);
-    const contexts = ['Contador', 'Extrato', 'Recibos e financeiro', 'Pagamento', 'Documentos e assinatura', 'Conversas'];
-    for (const label of contexts) {
-      await stages.getByRole('button', { name: new RegExp(label) }).click();
-      await expect(stages.getByRole('button', { name: new RegExp(label) })).toHaveAttribute('aria-current', 'step');
-      await expect(page.getByText(`Sem unidade financeira · ${monthLabel}`)).toBeVisible();
+    const areas: Array<[string, string?]> = [['Fechamento da folha', 'Enviar ao contador'], ['Fechamento da folha', 'Extrato'], ['Fechamento da folha', 'Recibos'],
+      ['Fechamento da folha', 'Financeiro'], ['Pagamento'], ['Documentos e assinatura', 'Entrega e assinatura'], ['Documentos e assinatura', 'Conversas']];
+    for (const [macro, part] of areas) {
+      const label = part ?? macro;
+      const current = part ? partButton(page, macro, part) : macroButton(page, macro);
+      await openArea(page, macro, part);
+      await expect(macroButton(page, macro)).toHaveAttribute('aria-current', 'step');
+      await expect(current).toHaveAttribute('aria-current', 'step');
+      await expect(stages.getByRole('button')).toHaveCount(4);
+      await expect(page.getByText(`Sem unidade financeira · ${monthLabel}`).first()).toBeVisible();
+      if (label === 'Financeiro') {
+        await expect(page.getByRole('region', { name: 'Encaminhamento financeiro' }).getByRole('button', { name: 'Preparar encaminhamento' })).toBeVisible();
+      }
       if (label === 'Pagamento') {
-        await page.getByRole('region', { name: 'Pagamento da folha' }).getByRole('button', { name: 'Consultar situação' }).click();
+        const payment = page.getByRole('region', { name: 'Pagamento da folha' });
+        await payment.getByRole('button', { name: 'Consultar situação' }).click();
         await expect(page.getByText('Aguardando autorização financeira')).toBeVisible();
-        await expect(page.getByText('Pessoa Sintética · Recibo conferido')).toBeVisible();
+        await expect(payment.getByRole('button', { name: /Pessoa Sintética/ })).toContainText('Recibo conferido');
       }
       if (label === 'Conversas') {
         await expect(page.getByRole('region', { name: 'Conversas de contracheques' }).getByRole('button', { name: /Pessoa Sintética/ })).toBeVisible();
       }
-      await page.screenshot({ path: `.ai-work/development-technology/2026-12-09-folha-etapas-macro/${label.toLowerCase().replaceAll(' ', '-')}-desktop-demo.png`, fullPage: false });
+      await page.screenshot({ path: `${SHOTS}/${label.toLowerCase().replaceAll(' ', '-')}-desktop-demo.png`, fullPage: false });
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(stages.getByRole('button', { name: new RegExp(label) })).toBeInViewport({ ratio: 0.8 });
-      await page.screenshot({ path: `.ai-work/development-technology/2026-12-09-folha-etapas-macro/${label.toLowerCase().replaceAll(' ', '-')}-mobile-demo.png`, fullPage: true });
+      await expect(macroButton(page, macro)).toBeInViewport({ ratio: 0.8 });
+      await expect(current).toBeInViewport({ ratio: 0.8 });
+      await page.screenshot({ path: `${SHOTS}/${label.toLowerCase().replaceAll(' ', '-')}-mobile-demo.png`, fullPage: true });
       await page.setViewportSize({ width: 1280, height: 720 });
       if (label === 'Conversas') {
         await page.getByRole('region', { name: 'Conversas de contracheques' }).getByRole('button', { name: /Pessoa Sintética/ }).click();
         await expect(page.getByText('Mensagem sintética para RH.')).toBeVisible();
-        await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/conversa-detalhe-desktop-demo.png', fullPage: false, animations: 'disabled' });
+        await page.screenshot({ path: `${SHOTS}/conversa-detalhe-desktop-demo.png`, fullPage: false, animations: 'disabled' });
       }
     }
     await expect.poll(() => queueCycles.includes(secondCycle)).toBe(true);
@@ -148,8 +204,20 @@ test('Ponto e folha compartilham mês e regional nas sete etapas, sem escrita ao
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(queueCycles).toContain(firstCycle);
     expect(contextCalls).toEqual([]);
-    expect(postCalls).toEqual([]);
+    // De volta ao Ponto, a regional trocada abre na pessoa dela; a volta manual à regional não é desfeita.
     await stages.getByRole('button').first().click();
+    await expect(page.getByRole('heading', { name: 'Pessoa Sintética', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Visão da regional' }).click();
+    await expect(page.getByRole('heading', { name: 'Histórico de assinaturas anteriores' })).toBeVisible();
+    await openArea(page, 'Pagamento');
+    await stages.getByRole('button').first().click();
+    await expect(page.getByRole('heading', { name: 'Histórico de assinaturas anteriores' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Pessoa Sintética', exact: true })).toHaveCount(0);
+    await page.screenshot({ path: `${SHOTS}/visao-da-regional-desktop-demo.png`, fullPage: true });
+    // Navegar não altera o ponto (nem banco de horas, fechamento ou envio) e preserva o registro de acesso.
+    expect(postCalls).toEqual([]);
+    expect(accessReads.length).toBeGreaterThan(0);
+    for (const read of accessReads) expect(read).toStrictEqual({ method: 'POST', path: accessPath, body: { month } });
     await expect(page.getByRole('button', { name: 'Todos os meses' }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Todos os meses' }).first().click();
     await expect(stages).toHaveCount(0);
@@ -191,16 +259,21 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     if (url.pathname.endsWith('/payroll-contacts/options')) return json({ options: [{ id: 'conta-demo', companyName: 'Contador Demo', department: 'Contabilidade', email: 'contador@example.test' }], nextCursor: null });
     if (url.pathname.endsWith('/payroll-contacts')) {
       if (method === 'PUT') { expect(body).toMatchObject({ organizationKey, accountantEntityId: 'conta-demo', responseReminderHours: null, expectedVersion: 0 }); contact = true; actions.push('contact'); }
-      if (url.searchParams.get('organizationKey') === 'unit:outra-demo') return json(null);
+      if (url.searchParams.get('organizationKey') === 'unit:outra-demo') return json({ contact: null });
       if (method === 'GET' && delayContact) { await new Promise<void>((resolve) => { delayedContact.release = resolve; }); delayContact = false; }
-      return json(contact ? { organizationKey, accountantEntityId: 'conta-demo', version: 1, responseReminderHours: null, recipient: { companyName: 'Contador Demo', department: 'Contabilidade', email: 'contador@example.test' } } : null);
+      return json({ contact: contact ? { organizationKey, accountantEntityId: 'conta-demo', version: 1, responseReminderHours: null, recipient: { companyName: 'Contador Demo', department: 'Contabilidade', email: 'contador@example.test' } } : null });
     }
     if (url.pathname.endsWith('/payroll-cycles')) {
       if (method === 'POST') { expect(body).toMatchObject({ action: 'prepare', organizationKey, closureVersion: 1 }); prepared = true; actions.push('prepare'); return json({ cycle: cycle() }); }
       if (url.searchParams.get('organizationKey') === 'unit:outra-demo') return json({ cycle: null, stale: false });
       return json({ cycle: prepared ? cycle() : null, stale: false });
     }
-    if (url.pathname.endsWith('/send')) { expect(body).toMatchObject({ cycleId, expectedRevision: 1 }); sent = true; actions.push('send'); return json({ status: 'awaiting_statement' }); }
+    if (url.pathname.endsWith('/send')) {
+      const previewHash = '8'.repeat(64);
+      if (method === 'GET') return json({ cycleId, expectedRevision: 1, previewHash, deliveryHash: previewHash, rectifications: [] });
+      expect(sendPayrollCycleSchema.parse(body)).toMatchObject({ cycleId, expectedRevision: 1, previewHash, confirmations: [] });
+      sent = true; actions.push('send'); return json({ status: 'awaiting_statement' });
+    }
     if (url.pathname.endsWith('/statement/sources')) {
       if (method === 'POST') { composeStatementSchema.parse(body); expect(body).toMatchObject({ cycleId, sourceIds: [sourceId], expectedRevision: 3 }); composed = true; actions.push('compose'); return json({ version: 2 }); }
       if (url.searchParams.get('view') === 'page') return json({ sourceId, sha256: 'f'.repeat(64), pageCount: 1,
@@ -255,16 +328,20 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await expect(page.getByText('Regional Demo').first()).toBeVisible();
     await expect(page.getByText('Visão geral do ano')).toHaveCount(0);
     await page.getByRole('button', { name: /Regional Demo/ }).first().click();
-    const stages = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
-    await expect(stages.getByRole('button')).toHaveCount(6);
+    // Sem acesso ao Ponto restam três das quatro etapas.
+    await expect(macroNav(page).getByRole('button')).toHaveCount(3);
+    await expect(macroButton(page, 'Fechamento do ponto')).toHaveCount(0);
     await expect(page.getByLabel('Competência')).toHaveCount(1);
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/folha-desktop-demo.png', fullPage: false });
+    await page.screenshot({ path: `${SHOTS}/folha-desktop-demo.png`, fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/folha-mobile-demo.png', fullPage: true });
+    await page.screenshot({ path: `${SHOTS}/folha-mobile-demo.png`, fullPage: true });
     await page.setViewportSize({ width: 1280, height: 720 });
-    for (const label of ['Extrato', 'Recibos e financeiro', 'Pagamento', 'Documentos e assinatura', 'Conversas', 'Contador']) {
-      await stages.getByRole('button', { name: new RegExp(label) }).click();
-      await expect(stages.getByRole('button', { name: new RegExp(label) })).toHaveAttribute('aria-current', 'step');
+    const areas: Array<[string, string?]> = [['Fechamento da folha', 'Extrato'], ['Fechamento da folha', 'Recibos'], ['Fechamento da folha', 'Financeiro'], ['Pagamento'],
+      ['Documentos e assinatura', 'Entrega e assinatura'], ['Documentos e assinatura', 'Conversas'], ['Fechamento da folha', 'Enviar ao contador']];
+    for (const [macro, part] of areas) {
+      await openArea(page, macro, part);
+      await expect(macroButton(page, macro)).toHaveAttribute('aria-current', 'step');
+      if (part) await expect(partButton(page, macro, part)).toHaveAttribute('aria-current', 'step');
       await expect(page.getByText('Regional Demo · Novembro de 2026').first()).toBeVisible();
     }
     expect(actions).toEqual([]);
@@ -275,15 +352,17 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await page.getByRole('button', { name: 'Preparar folha da regional' }).click();
     await page.getByRole('button', { name: 'Revisar envio ao contador' }).click();
     await expect(page.getByText(/Contador Demo \(contador@example.test\)/)).toBeVisible();
-    await page.getByRole('button', { name: 'Enviar ao contador' }).click();
-    await stages.getByRole('button', { name: /Extrato/ }).click();
+    // A confirmação tem o mesmo nome da parte interna, que aqui carrega a situação no rótulo.
+    await page.getByRole('button', { name: 'Enviar ao contador', exact: true }).click();
+    await openArea(page, 'Fechamento da folha', 'Extrato');
     await expect(page.getByText('Versão selecionada: 1 (atual)')).toBeVisible();
+    await openSources(page);
     await page.getByRole('button', { name: 'Ler origem' }).click();
     await expect(page.getByText('Ana Demo MAT-01').first()).toBeVisible();
     await page.getByRole('button', { name: 'Abrir página' }).click();
     await page.getByRole('button', { name: 'Analisar esta página' }).click();
-    await page.getByText(/Ana Demo · matrícula contábil MAT-01/).click();
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/extrato-populado-demo.png', fullPage: false });
+    await statementPerson(page).click();
+    await page.screenshot({ path: `${SHOTS}/extrato-populado-demo.png`, fullPage: false });
     await page.getByRole('button', { name: 'Carregar equipe congelada' }).click();
     await expect(page.getByRole('option', { name: /Ana Demo · Atendente · CPF final 8909/ })).toBeAttached();
     await page.getByRole('combobox', { name: 'Titular' }).selectOption('ana-1');
@@ -291,15 +370,15 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await page.getByRole('button', { name: 'Confirmar vínculo' }).click();
     await page.reload();
     await page.getByRole('button', { name: /Regional Demo/ }).first().click();
-    await page.getByRole('navigation', { name: 'Etapas do fechamento mensal' }).getByRole('button', { name: /Extrato/ }).click();
+    await openArea(page, 'Fechamento da folha', 'Extrato');
     await expect(page.getByText('Versão selecionada: 1 (atual)')).toBeVisible();
     await page.getByRole('button', { name: 'Abrir página' }).click();
-    await page.getByText(/Ana Demo · matrícula contábil MAT-01/).click();
+    await statementPerson(page).click();
     await expect(page.getByText('Vínculo vigente nesta versão.')).toBeVisible();
     await page.getByLabel('Conclusão e motivo').fill('Revisei todas as linhas; falta regra monetária aprovada para a rubrica.');
     await page.getByRole('button', { name: 'Registrar revisão' }).click();
     await expect(page.getByRole('button', { name: 'Revisar aprovação regional' })).toBeVisible();
-    await page.getByRole('button', { name: 'Rubrica' }).click();
+    await page.getByRole('button', { name: 'Rubrica', exact: true }).click();
     const rubricPanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Catálogo contábil' });
     await rubricPanel.getByRole('textbox', { name: 'Explicação simples da rubrica' }).fill('Salário base confirmado com o contador para esta competência.');
     await rubricPanel.getByRole('textbox', { name: 'Data e hora da confirmação' }).fill('2026-12-09T09:00');
@@ -321,6 +400,7 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await page.getByRole('button', { name: 'Abrir página' }).click();
     await expect(page.getByText(/Versão histórica: consulte a análise/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Revisar pedido de ajustes' })).toHaveCount(0);
+    await openSources(page);
     await page.getByRole('checkbox', { name: /extrato-demo.pdf/ }).check();
     await page.getByRole('button', { name: 'Revisar conjunto selecionado' }).click();
     await page.getByRole('button', { name: 'Compor extrato' }).click();
@@ -419,6 +499,7 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
       unitAccessScope: 'selected', unitAccessUnitIds: [E2E_STOCK_MIN.cdUnitId], profileCompliance: { status: 'complete', policyVersion: 1 } }),
   ]);
   let analyzed = false, reviewed = false, released = false, corrected = false, handedOff = false;
+  const releaseAttempts: unknown[] = [];
   const actions: string[] = [];
   const printed = { employerCnpj: '12345678000190', registration: 'MAT-01', printedName: 'Ana Sintética', printedCompetence: '2026-11', ambiguous: false, continuesOnNextPage: false,
     lines: [{ code: 'R01', description: 'Salário', side: 'earning', reference: '30 dias', amountCents: 123456, unreadable: false }],
@@ -446,8 +527,8 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     const json = (value: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
     const body = method === 'GET' ? null : route.request().postDataJSON();
     if (url.pathname.endsWith('/context')) return json({ regions: [{ organizationKey, name: 'Regional Demo', status: 'closed', closureVersion: 1, personCount: 2, cycleId }], nextCursor: null });
-    if (url.pathname.endsWith('/payroll-contacts')) return json({ organizationKey, accountantEntityId: 'conta-demo', responseReminderHours: null, version: 1,
-      recipient: { companyName: 'Contador Demo', department: 'Contabilidade', email: 'contador@example.test' } });
+    if (url.pathname.endsWith('/payroll-contacts')) return json({ contact: { organizationKey, accountantEntityId: 'conta-demo', responseReminderHours: null, version: 1,
+      recipient: { companyName: 'Contador Demo', department: 'Contabilidade', email: 'contador@example.test' } } });
     if (url.pathname.endsWith('/payroll-cycles')) return json({ cycle: { id: cycleId, competence: '2026-11', organizationKey, closureVersion: 1, personCount: 2,
       status: 'receipt_review', macro: 'payroll', micro: 'review_receipts', revision: 5 }, stale: false });
     if (url.pathname.endsWith('/statement/sources')) return json({ sources: [], nextCursor: null,
@@ -455,9 +536,13 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
       nextVersionCursor: null, pendingComposition: null });
     if (url.pathname.endsWith('/previews')) {
       if (method === 'GET') return json({ cycleId, uid: 'ana-demo', receiptVersionId, receiptHash, visualHash,
-        closureVersion: 1, expectedCycleRevision: 5, existingStatus: released ? 'available' : null });
-      releasePayrollPreviewSchema.parse(body); expect(body).toMatchObject({ cycleId, uid: 'ana-demo', receiptVersionId, receiptHash, visualHash,
-        closureVersion: 1, expectedCycleRevision: 5 }); released = true; actions.push('release'); return json({ previewId: '8'.repeat(64), previewHash: '7'.repeat(64) });
+        closureVersion: 1, expectedCycleRevision: 5, existingPreviewId: (released ? '8' : '9').repeat(64),
+        expectedPreviewRevision: released ? 2 : 1, existingStatus: 'available', replacesPreview: !released });
+      releaseAttempts.push(releasePayrollPreviewSchema.parse(body));
+      expect(body).toMatchObject({ cycleId, uid: 'ana-demo', receiptVersionId, receiptHash, visualHash,
+        closureVersion: 1, expectedCycleRevision: 5, expectedPreviewRevision: 1 });
+      if (releaseAttempts.length === 1) return route.fulfill({ status: 503, json: { error: { message: 'Disponibilização ainda sem confirmação.' } } });
+      released = true; actions.push('release'); return json({ previewId: '8'.repeat(64), previewHash: '7'.repeat(64), replayed: true });
     }
     if (url.pathname.endsWith('/receipts/corrections')) {
       if (method === 'GET') { expect(url.searchParams.get('pageIds')).toBe(pageId2); actions.push('correction-preview'); return json({
@@ -505,10 +590,9 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     await page.getByRole('button', { name: 'Entrar no sistema' }).click();
     await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
     await page.goto('/dashboard/dp/fechamento'); await page.getByRole('button', { name: /Regional Demo/ }).first().click();
-    const stages = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
-    await stages.getByRole('button', { name: /Recibos e financeiro/ }).click();
-    await expect(page.getByRole('heading', { name: 'Recibos e encaminhamento' })).toBeVisible();
-    const receiptsRegion = page.getByRole('region', { name: 'Recibos e encaminhamento financeiro' });
+    await openArea(page, 'Fechamento da folha', 'Recibos');
+    await expect(page.getByRole('heading', { name: 'Recibos', exact: true })).toBeVisible();
+    const receiptsRegion = page.getByRole('region', { name: 'Recibos da folha' });
     await receiptsRegion.getByRole('button', { name: 'Abrir página', exact: true }).click();
     const sourcePanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Página 1' });
     await expect(sourcePanel.getByText(/Ana Sintética MAT-01 R01/)).toBeAttached();
@@ -517,37 +601,44 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     const reviewPanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Página 1' });
     await expect(reviewPanel.getByText(/Total de proventos/)).toBeVisible();
     await expect(reviewPanel.getByRole('img', { name: /Recibo original completo/ })).toBeVisible();
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/receipt-visual-ui.png', fullPage: false });
+    await page.screenshot({ path: `${SHOTS}/receipt-visual-ui.png`, fullPage: false });
     await reviewPanel.getByRole('checkbox', { name: /Conferi a imagem inteira, a competência impressa/ }).check();
     await reviewPanel.getByRole('checkbox', { name: /Comparei na imagem cada lançamento, código, referência, valor, base e total/ }).check();
     await reviewPanel.getByRole('button', { name: 'Revisar recibo' }).click();
     await reviewPanel.getByRole('button', { name: 'Conferir recibo' }).click();
     await reviewPanel.getByRole('button', { name: 'Fechar' }).click();
-    await stages.getByRole('button', { name: /Documentos e assinatura/ }).click();
+    await openArea(page, 'Documentos e assinatura');
     await expect(page.getByRole('heading', { name: 'Documentos e assinatura' })).toBeVisible();
     const documentsRegion = page.getByRole('region', { name: 'Documentos e assinatura' });
     await documentsRegion.getByRole('button', { name: 'Conferir disponibilização' }).click();
     const releasePanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Prévia pessoal' });
-    await expect(releasePanel.getByText(/Fechamento completo da pessoa: versão 1/)).toBeVisible();
-    await releasePanel.getByRole('button', { name: 'Revisar liberação individual' }).click();
-    await releasePanel.getByRole('button', { name: 'Disponibilizar para a pessoa' }).click();
-    await expect(releasePanel.getByText(/Prévia já disponibilizada/)).toBeVisible();
-    await page.screenshot({ path: '.ai-work/development-technology/2026-12-09-folha-etapas-macro/release-preview-ui.png', fullPage: false });
+    await expect(releasePanel.getByText(/Fechamento completo da pessoa · versão 1/)).toBeVisible();
+    await expect(releasePanel.getByText(/edição anterior 1 permanece no histórico/)).toBeVisible();
+    expect(releaseAttempts).toEqual([]);
+    await releasePanel.getByRole('button', { name: 'Revisar substituição' }).click();
+    await releasePanel.getByRole('button', { name: 'Confirmar substituição' }).click();
+    await expect(releasePanel.getByRole('alert')).toContainText('Disponibilização ainda sem confirmação.');
+    await releasePanel.getByRole('button', { name: 'Retomar disponibilização' }).click();
+    await expect(releasePanel.getByRole('status')).toContainText('edição 2');
+    expect(releaseAttempts).toHaveLength(2);
+    expect(releaseAttempts[1]).toEqual(releaseAttempts[0]);
+    await page.screenshot({ path: test.info().outputPath('release-preview-v2-ui.png'), fullPage: false });
     await releasePanel.getByRole('button', { name: 'Fechar' }).click();
-    await stages.getByRole('button', { name: /Recibos e financeiro/ }).click();
+    await openArea(page, 'Fechamento da folha', 'Recibos');
     await receiptsRegion.getByRole('checkbox', { name: /Página 2/ }).check();
     await receiptsRegion.getByRole('button', { name: 'Revisar pedido de correção' }).click();
     const correctionPanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Revisar pedido ao contador' });
     await expect(correctionPanel.getByText(/Rubricas, referências ou valores divergentes/)).toBeVisible();
     await correctionPanel.getByRole('textbox', { name: 'Mensagem' }).fill('Favor conferir as rubricas da página 2 e enviar recibo individual corrigido.');
     await correctionPanel.getByRole('button', { name: 'Enviar correção' }).click();
-    await receiptsRegion.getByRole('button', { name: 'Preparar encaminhamento' }).click();
+    await openArea(page, 'Fechamento da folha', 'Financeiro');
+    await page.getByRole('region', { name: 'Encaminhamento financeiro' }).getByRole('button', { name: 'Preparar encaminhamento' }).click();
     const financePanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Encaminhamento salarial' });
     await expect(financePanel.getByText(/líquido R\$\s*1\.234,56/)).toBeVisible();
     await financePanel.getByRole('checkbox', { name: /Confirmo pessoalmente a data/ }).check();
     await financePanel.getByRole('button', { name: 'Revisar encaminhamento' }).click();
     await financePanel.getByRole('button', { name: 'Enviar ao Financeiro' }).click();
-    await stages.getByRole('button', { name: /Pagamento/ }).click();
+    await openArea(page, 'Pagamento');
     await page.getByRole('region', { name: 'Pagamento da folha' }).getByRole('button', { name: 'Consultar situação' }).click();
     await expect(page.getByText(/Aguardando autorização financeira/)).toBeVisible();
     expect(corrected).toBe(true); expect(actions).toEqual(['analyze-receipt', 'review-receipt', 'release', 'correction-preview', 'correction', 'handoff']);

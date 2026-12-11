@@ -48,15 +48,15 @@ export function ClosureReleasePanel({ grantId, firebaseUser, fixedEmployeeUid, o
     try {
       await api({ action: "release", grantId, employeeUid, includePayslip, requestId: requestId.current,
         expectedSourceHash: preview.sourceHash, expectedEmploymentProofHash: preview.employmentProofHash });
-      setMessage("Fechamento de " + preview.content.employee.name + " disponibilizado ao contador.");
+      setMessage("Fechamento de " + preview.content.employee.name + " preparado. Confirme a remessa no ciclo da folha para disponibilizá-lo.");
       setPreview(null); requestId.current = null;
       onReleased?.();
       setCandidates(await api<Candidates>());
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível liberar o fechamento."); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível preparar o fechamento."); }
     finally { setBusy(false); }
   }
   return <section className="w-full space-y-3 border-t border-ds-border pt-3">
-    <Button variant="ds-secondary" size="sm" disabled={busy} onClick={() => { setExpanded(!expanded); if (!expanded) void load(); }}>{fixedEmployeeUid ? "Preparar a liberação por este acesso" : "Disponibilizar fechamento por colaborador"}</Button>
+    <Button variant="ds-secondary" size="sm" disabled={busy} onClick={() => { setExpanded(!expanded); if (!expanded) void load(); }}>{fixedEmployeeUid ? "Preparar fechamento por este acesso" : "Preparar fechamento por colaborador"}</Button>
     {expanded ? <div className="space-y-4 rounded-ds-md bg-ds-page p-4">
       {error ? <p role="alert" className="text-sm text-ds-danger">{error}</p> : null}
       {message ? <p role="status" className="text-sm">{message}</p> : null}
@@ -68,22 +68,22 @@ export function ClosureReleasePanel({ grantId, firebaseUser, fixedEmployeeUid, o
         {fixedEmployeeUid ? (() => {
           const person = candidates.people.find((item) => item.uid === fixedEmployeeUid);
           return <p className="text-sm">{!person ? "Este acesso não vale para esta pessoa no mês. Confira o vínculo dela e a empresa do acesso."
-            : `${person.name}${person.hasOtherEmployer ? " · vínculo do mês em conferência" : person.releaseId ? " · já disponibilizado por este acesso" : ""}`}</p>;
+            : `${person.name}${person.hasOtherEmployer ? " · vínculo do mês em conferência" : person.releaseId ? " · já preparado por este acesso" : ""}`}</p>;
         })() : <label className="block space-y-1 text-sm">Colaborador
           <span className="relative block"><select aria-label="Colaborador" className="h-10 w-full appearance-none rounded-md border border-ds-border bg-ds-surface pl-3 pr-9" value={employeeUid} disabled={busy} onChange={(event) => setEmployeeUid(event.target.value)}>
             <option value="">Selecione uma pessoa</option>
-            {candidates.people.map((person) => <option key={person.uid} value={person.uid}>{person.name}{person.hasOtherEmployer ? " · Vínculo do mês em conferência" : person.releaseId ? " · Já disponibilizado" : ""}</option>)}
+            {candidates.people.map((person) => <option key={person.uid} value={person.uid}>{person.name}{person.hasOtherEmployer ? " · Vínculo do mês em conferência" : person.releaseId ? " · Já preparado" : ""}</option>)}
           </select><ChevronDown aria-hidden className="pointer-events-none absolute right-3 top-3 h-4 w-4" /></span>
         </label>}
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={includePayslip} disabled={busy} onChange={(event) => setIncludePayslip(event.target.checked)} />
-          Liberar também o contracheque vinculado a esta versão do fechamento
+          Incluir também o contracheque vinculado a esta versão do fechamento
         </label>
-        <Button variant="ds-secondary" size="sm" disabled={busy || !candidates.people.some((person) => person.uid === employeeUid)} onClick={() => void prepare()}>{busy ? "Conferindo…" : "Conferir informações para liberação"}</Button>
+        <Button variant="ds-secondary" size="sm" disabled={busy || !candidates.people.some((person) => person.uid === employeeUid)} onClick={() => void prepare()}>{busy ? "Conferindo…" : "Conferir informações do fechamento"}</Button>
       </> : busy ? <p role="status" className="text-sm">Consultando pessoas da competência…</p> : null}
       {preview ? <section className="space-y-5 rounded-ds-card border border-ds-border bg-ds-surface p-4">
         <ProviderClosureContentView content={preview.content} />
         {preview.content.documents.map((document) => <p key={document.kind} className="text-sm">Documento selecionado · {document.filename}</p>)}
-        <Button variant="primary-modal" disabled={busy} onClick={() => void release()}>{busy ? "Disponibilizando…" : includePayslip ? "Confirmar liberação dos dados e do contracheque" : "Confirmar liberação deste fechamento"}</Button>
+        <Button variant="primary-modal" disabled={busy} onClick={() => void release()}>{busy ? "Preparando…" : includePayslip ? "Preparar dados e contracheque" : "Confirmar preparação do fechamento"}</Button>
       </section> : null}
     </div> : null}
   </section>;

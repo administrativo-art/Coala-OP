@@ -29,5 +29,5 @@ Este mapa manual liga as **21 páginas** do [inventário gerado](surface-invento
 
 Quando uma página externa for criada, movida ou removida, regenere o [inventário](surface-inventory.md) e atualize esta tabela no mesmo trabalho. O CI detecta mudança de caminho no inventário; a relação com o fluxo depende de revisão humana.
 
-| [`/prestadores`](../../src/app/prestadores/page.tsx) | [Acesso de prestadores](service-provider-access.md) | Login individual e consulta de empresas e competências autorizadas. |
+| [`/prestadores`](../../src/app/prestadores/page.tsx) | [Acesso de prestadores](service-provider-access.md) | Login individual, folha regional autorizada com extrato, conversa e envio de arquivos, e consulta de fechamentos individuais com exposição condicionada ao selo ou à auditoria histórica comprovada. |
 | [`/prestadores/ativar`](../../src/app/prestadores/ativar/page.tsx) | [Acesso de prestadores](service-provider-access.md) | Definição da senha por convite de uso único no fragmento da URL. |

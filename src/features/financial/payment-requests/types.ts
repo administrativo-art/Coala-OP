@@ -148,6 +148,7 @@ type BankPaymentRequestBase = {
 
 export type PixBankPaymentRequest = BankPaymentRequestBase & {
   sourceType: LegacyBankPaymentSourceType | "expense_supplier_pix";
+  payrollFinanceOperation?: import("@/features/dp/payroll-cycle/finance-operation").PayrollFinanceOperation;
   paymentRail?: "pix";
   beneficiaryReference: PaymentBeneficiaryReference;
   beneficiarySnapshot: BeneficiarySnapshot;

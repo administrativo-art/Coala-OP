@@ -1,5 +1,8 @@
 import 'server-only';
 
+import { readDeliveryEvent } from './delivery.server';
+import { currentPayrollPreview } from './preview-head.server';
+
 import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
@@ -7,7 +10,7 @@ import { PDFDocument } from 'pdf-lib';
 
 import { assertOrganizationAccess } from '@/features/dp/time-adjustments/organization-access.server';
 import type { ClosureOrganizationKey } from '@/features/dp/time-adjustments/closure-organization';
-import { competenceDocument } from '@/features/dp/time-adjustments/organization-closure.server';
+import { assertCurrentPayrollTeam } from './launch-team.server';
 import { readEmploymentHeadVersionForSystem } from '@/features/dp/employment-reference/service.server';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { adminApp, dbAdmin } from '@/lib/firebase-admin';
@@ -79,10 +82,7 @@ async function scopedCycle(actor: ServerUserContext, cycleId: string, permission
   const cycle = snap.data() as RegionalPayrollCycle & { approvedStatementVersionId?: string; approvedStatementHash?: string } | undefined;
   if (!cycle || cycle.workspaceId !== actor.workspace_id) throw fail('DP_PAYROLL_CYCLE_MISSING', 'Ciclo não encontrado.');
   await assertOrganizationAccess(actor, deps.mainDb, cycle.organizationKey as ClosureOrganizationKey, cycle.unitIds);
-  const closure = await competenceDocument(deps.hrDb, cycle.workspaceId, cycle.competence).get();
-  const entry = (closure.get('organizations') as Record<string, { status: string; version: number; manifestHash: string }> | undefined)?.[cycle.organizationKey];
-  if (permission !== 'view' && (entry?.status !== 'closed' || entry.version !== cycle.closureVersion
-    || entry.manifestHash !== cycle.closureManifestHash)) throw fail('DP_PAYROLL_CLOSURE_STALE', 'O fechamento mudou.');
+  if (permission !== 'view') await assertCurrentPayrollTeam(deps.hrDb, cycle);
   return { cycle, ref };
 }
 async function receiptVersion(deps: Dependencies, cycle: RegionalPayrollCycle, version: number, allowHistorical = false) {
@@ -142,6 +142,7 @@ export async function listRegionalReceipts(actor: ServerUserContext, raw: unknow
   else if (input.view === 'versions') items = docs.map((doc) => ({ versionId: doc.id, version: doc.get('version'),
     status: doc.get('status'), current: doc.id === latestId, receiptHash: doc.get('receiptHash') ?? null,
     pageCount: doc.get('pageCount') ?? null, receivedAt: doc.get('receivedAt') ?? null,
+    channel: doc.get('origin.kind') === 'portal' ? 'portal' : 'email',
     approvedStatementHash: doc.get('approvedStatementHash') ?? null }));
   else {
     const owners = await Promise.all(docs.map((doc) => doc.get('uid')
@@ -235,11 +236,17 @@ export async function analyzeReceiptPage(actor: ServerUserContext, raw: unknown,
   await deps.hrDb.runTransaction(async (tx) => {
     const [freshCycle, freshVersion, freshPage, previous] = await Promise.all([
       tx.get(cycleRef), tx.get(version.ref), tx.get(pageRef), ownerRef ? tx.get(ownerRef) : Promise.resolve(null)]);
+    await assertCurrentPayrollTeam(deps.hrDb, freshCycle.data() as RegionalPayrollCycle, tx);
     if (freshCycle.get('approvedStatementVersionId') !== cycle.approvedStatementVersionId
       || freshCycle.get('latestReceiptVersionId') !== version.id || freshVersion.get('receiptHash') !== version.get('receiptHash')
       || freshPage.exists) throw fail('DP_PAYROLL_RECEIPT_ANALYSIS_RACE', 'O recibo mudou durante a análise.');
     if (previous?.exists && previous.get('versionId') === version.id && previous.get('pageNumber') !== input.page) {
       throw fail('DP_PAYROLL_RECEIPT_PERSON_AMBIGUOUS', 'A pessoa aparece em mais de uma página nesta versão; segregue o recibo.');
+    }
+    if (previous?.get('status') === 'approved' && linked) {
+      const { preview } = await currentPayrollPreview(deps.hrDb, cycle.workspaceId, cycle.competence, linked.uid, tx);
+      if (preview.get('receiptId') === previous.id || previous.get('versionId') === version.id)
+        throw fail('DP_PAYROLL_RECEIPT_APPROVED_IMMUTABLE', 'O recibo aprovado está vinculado a uma prévia ou à versão em análise. Confira a cadeia de correção.');
     }
     const at = deps.now().toISOString();
     tx.create(pageRef, { id: pageId, workspaceId: cycle.workspaceId, cycleId: cycle.id, versionId: version.id,
@@ -320,21 +327,18 @@ export async function reviewReceipt(actor: ServerUserContext, raw: unknown, inje
   const rendered = await receiptPdfFromPixels(pixels), derivedHash = hash(rendered);
   const artifactId = `payroll-receipt-${ownerRef.id}-${version.id}`;
   const artifactRef = deps.hrDb.collection('employeeDocuments').doc(artifactId);
-  const closureRef = competenceDocument(deps.hrDb, cycle.workspaceId, cycle.competence);
   const path = `hr/payroll-cycles/${cycle.workspaceId}/${cycle.id}/people/${input.uid}/receipts/${version.id}/${derivedHash}.pdf`;
   const operationHash = payrollSemanticHash({ ...input, actorUid: actor.decoded.uid, derivedHash });
   const claimed = await deps.hrDb.runTransaction(async (tx) => {
-    const [freshCycle, freshOwner, freshPage, artifact, closure] = await Promise.all([
-      tx.get(cycleRef), tx.get(ownerRef), tx.get(pageRef), tx.get(artifactRef), tx.get(closureRef)]);
-    const closureEntry = (closure.get('organizations') as Record<string, { status: string; version: number; manifestHash: string }> | undefined)?.[cycle.organizationKey];
+    const [freshCycle, freshOwner, freshPage, artifact] = await Promise.all([
+      tx.get(cycleRef), tx.get(ownerRef), tx.get(pageRef), tx.get(artifactRef)]);
+    await assertCurrentPayrollTeam(deps.hrDb, freshCycle.data() as RegionalPayrollCycle, tx);
     if (freshCycle.get('approvedStatementVersionId') !== cycle.approvedStatementVersionId
       || freshCycle.get('approvedStatementHash') !== cycle.approvedStatementHash
       || freshCycle.get('latestReceiptVersionId') !== version.id
       || freshOwner.get('receiptHash') !== input.receiptHash
       || freshOwner.get('analysisHash') !== input.analysisHash || freshPage.get('analysisHash') !== input.analysisHash
-      || freshOwner.get('visualHash') !== input.visualHash || freshPage.get('visualHash') !== input.visualHash
-      || closureEntry?.status !== 'closed' || closureEntry.version !== cycle.closureVersion
-      || closureEntry.manifestHash !== cycle.closureManifestHash) {
+      || freshOwner.get('visualHash') !== input.visualHash || freshPage.get('visualHash') !== input.visualHash) {
       throw fail('DP_PAYROLL_RECEIPT_STALE', 'O recibo mudou durante a revisão.');
     }
     if (freshOwner.get('status') === 'approved') {
@@ -361,31 +365,81 @@ export async function reviewReceipt(actor: ServerUserContext, raw: unknown, inje
     return 'write' as const;
   });
   if (claimed === 'approved') return { status: 'approved' as const, replayed: true, receiptId: ownerRef.id };
+  await assertCurrentPayrollTeam(deps.hrDb, cycle);
   await deps.saveFile(path, rendered);
   await deps.hrDb.runTransaction(async (tx) => {
-    const [freshOwner, artifact, freshCycle, closure] = await Promise.all([
-      tx.get(ownerRef), tx.get(artifactRef), tx.get(cycleRef), tx.get(closureRef)]);
-    const closureEntry = (closure.get('organizations') as Record<string, { status: string; version: number; manifestHash: string }> | undefined)?.[cycle.organizationKey];
+    const [freshOwner, artifact, freshCycle, freshPage, freshBinding, freshVersion, freshApproved] = await Promise.all([
+      tx.get(ownerRef), tx.get(artifactRef), tx.get(cycleRef), tx.get(pageRef), tx.get(binding.ref), tx.get(version.ref), tx.get(approved.ref)]);
+    await assertCurrentPayrollTeam(deps.hrDb, freshCycle.data() as RegionalPayrollCycle, tx);
     if (freshOwner.get('operationHash') !== operationHash || artifact.get('contentHash') !== derivedHash
       || freshOwner.get('receiptHash') !== input.receiptHash || freshOwner.get('visualHash') !== input.visualHash
       || freshCycle.get('approvedStatementVersionId') !== cycle.approvedStatementVersionId
       || freshCycle.get('approvedStatementHash') !== cycle.approvedStatementHash
       || freshCycle.get('latestReceiptVersionId') !== version.id
-      || closureEntry?.status !== 'closed' || closureEntry.version !== cycle.closureVersion
-      || closureEntry.manifestHash !== cycle.closureManifestHash) {
+      || freshPage.get('analysisHash') !== input.analysisHash || freshPage.get('visualHash') !== input.visualHash
+      || !freshBinding.updateTime?.isEqual(binding.updateTime!) || !freshApproved.updateTime?.isEqual(approved.updateTime!)
+      || freshVersion.get('receiptHash') !== input.receiptHash) {
       throw fail('DP_PAYROLL_RECEIPT_STALE', 'Recibo mudou durante o armazenamento.');
     }
+    if (freshOwner.get('status') === 'approved') return;
+    if (freshOwner.get('status') !== 'isolating') throw fail('DP_PAYROLL_RECEIPT_STALE', 'A reserva do recibo mudou.');
+    const active = await currentPayrollPreview(deps.hrDb, cycle.workspaceId, cycle.competence, input.uid, tx);
+    const exposureIds = [...new Set([freshCycle.get('portalEnableId'), freshCycle.get('sendState.exposureId')].filter(Boolean))];
+    const exposures = exposureIds.length ? await tx.getAll(...exposureIds.map((id) => deps.hrDb.collection('dp_payrollCycleEvents').doc(id))) : [];
+    const deliveryRows = exposures.filter((snapshot) => snapshot.get('action') === 'accountant_exposure')
+      .flatMap((snapshot) => readDeliveryEvent(snapshot, cycle).manifest.rows.filter((row) => row.uid === input.uid));
+    if (deliveryRows.some((row) => row.employerCnpj !== freshBinding.get('employerCnpj')
+      || row.employerUnitId !== freshBinding.get('fiscalEmployerUnitId')))
+      throw fail('DP_PAYROLL_RECEIPT_STALE', 'O empregador do recibo diverge da prova fiscal da remessa.');
+    const priorCycles = [...new Set(deliveryRows.flatMap((row) => row.antecedent ? [row.antecedent.cycleId] : []))];
+    if (priorCycles.length > 1) throw fail('DP_PAYROLL_RECEIPT_STALE', 'As remessas não concordam sobre o recibo anterior.');
+    const prior = priorCycles[0] ? await tx.get(deps.hrDb.collection('dp_payrollReceipts').doc(personId(priorCycles[0], input.uid))) : null;
+    const supersedesReceipt = prior?.get('status') === 'approved'
+      ? { id: prior.id, cycleId: prior.get('cycleId'), versionId: prior.get('versionId'), receiptHash: prior.get('receiptHash') } : null;
+    if (supersedesReceipt && (prior!.get('workspaceId') !== cycle.workspaceId || prior!.get('cycleId') !== priorCycles[0] || prior!.get('uid') !== input.uid
+      || prior!.get('employeeId') !== input.employeeId || prior!.get('competence') !== cycle.competence))
+      throw fail('DP_PAYROLL_RECEIPT_STALE', 'O recibo anterior não pertence à mesma pessoa e competência.');
+    if (supersedesReceipt) {
+      // The accountant binding is a current pointer. A re-edition advances it;
+      // the prior approval remains pinned to its immutable review and entry.
+      const priorStatementId = String(prior!.get('approvedStatementVersionId') ?? '');
+      const priorEntryId = String(prior!.get('statementEntryId') ?? '');
+      if (!/^[a-f0-9]{64}$/.test(priorStatementId) || !/^[a-f0-9]{64}$/.test(priorEntryId))
+        throw fail('DP_PAYROLL_RECEIPT_STALE', 'Falta a prova da aprovação do recibo anterior.');
+      const [priorStatement, priorReview, priorEntry] = await Promise.all([
+        tx.get(deps.hrDb.collection('dp_payrollStatementVersions').doc(priorStatementId)),
+        tx.get(deps.hrDb.collection('dp_payrollStatementPeople').doc(reviewId(priorStatementId, input.uid))),
+        tx.get(deps.hrDb.collection('dp_payrollStatementEntries').doc(priorEntryId)),
+      ]);
+      const priorCnpj = priorEntry.get('printed.employerCnpj');
+      if (priorStatement.get('workspaceId') !== cycle.workspaceId || priorStatement.get('cycleId') !== priorCycles[0]
+        || priorStatement.get('status') !== 'approved' || priorStatement.get('statementHash') !== prior!.get('approvedStatementHash')
+        || !Array.isArray(priorStatement.get('personReviewIds')) || !priorStatement.get('personReviewIds').includes(priorReview.id)
+        || priorReview.get('workspaceId') !== cycle.workspaceId || priorReview.get('uid') !== input.uid
+        || priorReview.get('employeeId') !== input.employeeId || priorReview.get('status') !== 'confirmed'
+        || priorReview.get('bindingId') !== prior!.get('bindingId') || priorReview.get('bindingVersion') !== prior!.get('bindingVersion')
+        || priorReview.get('entryId') !== priorEntryId || priorReview.get('statementHash') !== prior!.get('approvedStatementHash')
+        || priorEntry.get('workspaceId') !== cycle.workspaceId || priorEntry.get('versionId') !== priorStatementId
+        || priorEntry.get('analysisHash') !== priorReview.get('analysisHash') || priorCnpj !== freshBinding.get('employerCnpj')
+        || prior!.get('employerCnpj') && prior!.get('employerCnpj') !== priorCnpj
+        || prior!.get('fiscalEmployerUnitId') && prior!.get('fiscalEmployerUnitId') !== freshBinding.get('fiscalEmployerUnitId'))
+        throw fail('DP_PAYROLL_RECEIPT_STALE', 'O vínculo fiscal do recibo anterior precisa de conferência.');
+    }
+    if (active.preview.exists && active.preview.get('cycleId') !== cycle.id
+      && (active.preview.get('receiptId') !== supersedesReceipt?.id || active.preview.get('receiptHash') !== supersedesReceipt?.receiptHash))
+      throw fail('DP_PAYROLL_RECEIPT_STALE', 'A remessa precisa comprovar o vínculo com o recibo da prévia anterior.');
     const at = deps.now().toISOString();
     tx.update(artifactRef, { status: 'stored', storedAt: at });
     tx.update(ownerRef, { status: 'approved', reviewedAt: at, reviewedBy: actor.decoded.uid,
       attestedSinglePersonPage: true, attestedPrintedValues: true,
-      attestedVisualHash: input.visualHash, updatedAt: at });
+      attestedVisualHash: input.visualHash, employerCnpj: freshBinding.get('employerCnpj'),
+      fiscalEmployerUnitId: freshBinding.get('fiscalEmployerUnitId') ?? null, supersedesReceipt, updatedAt: at });
     tx.create(deps.hrDb.collection('dp_payrollReceiptEvents').doc(`${ownerRef.id}_${version.id}`), {
       workspaceId: cycle.workspaceId, cycleId: cycle.id, receiptId: ownerRef.id, versionId: version.id,
       action: 'receipt_approved', uid: input.uid, employeeId: input.employeeId,
       subjectKeys: [`main.users:${input.uid}`, `hr.employees:${input.employeeId}`],
       actorKeys: [`main.users:${actor.decoded.uid}`], at, receiptHash: input.receiptHash,
-      visualHash: input.visualHash, attestedPrintedValues: true, derivedHash });
+      visualHash: input.visualHash, attestedPrintedValues: true, derivedHash, supersedesReceipt, unitIds: cycle.unitIds });
   });
   return { status: 'approved' as const, replayed: false, receiptId: ownerRef.id };
 }
