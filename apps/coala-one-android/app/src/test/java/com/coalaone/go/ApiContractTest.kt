@@ -76,6 +76,36 @@ class ApiContractTest {
             "Recusa demonstrativa.", "", "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e"), "simulation-owner")
         assertFalse(demo.payrollNotices(expectedOwner = "simulation-owner").items.any { it.competence == old.competence })
     }
+    @Test fun demoClosedConversationKeepsTheSentResultAndReopeningClearsIt() = runTest {
+        val demo = DemoApi()
+        val owner = "simulation-owner"
+        val competence = "2026-11"
+        val hash = "a".repeat(64)
+        suspend fun act(kind: String, conversation: PayrollConversationSummary?, text: String, result: String = "") =
+            demo.payrollConversationAction(payrollActionPayload(kind, competence, hash, conversation, text, result,
+                "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e"), owner)
+        suspend fun list() = demo.payrollConversations(competence, expectedOwner = owner)
+
+        act("open", null, "Dúvida demonstrativa.")
+        val open = list().items.single()
+        assertNull(open.result); assertNull(open.closedAt)
+
+        act("close", open, "Explicação demonstrativa.", "unresolved")
+        val closed = list()
+        assertNull(closed.activeConversationId)
+        val summary = closed.items.single()
+        assertEquals("closed", summary.status)
+        assertEquals("unresolved", summary.result)
+        assertEquals(open.revision + 1, summary.revision)
+        java.time.Instant.parse(summary.closedAt!!)
+        assertEquals(summary, demo.payrollConversation(competence, summary.id, expectedOwner = owner).conversation)
+
+        act("open", null, "Outra dúvida demonstrativa.")
+        val reopened = list().items.single()
+        assertEquals("open", reopened.status)
+        assertNull(reopened.result); assertNull(reopened.closedAt)
+        assertEquals(1, reopened.revision)
+    }
     @Test fun goVersionQueryCannotSelectLegacyInstallerAndAttestationNamesGo() = runTest {
         MockWebServer().use { server ->
             val api = Retrofit.Builder().baseUrl(server.url("/")).addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build().create(ApiService::class.java)

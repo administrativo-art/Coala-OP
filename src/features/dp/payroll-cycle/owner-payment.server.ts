@@ -13,6 +13,7 @@ import { AppError } from '@/lib/observability/app-error';
 
 import { ownerPayrollPaymentQuerySchema } from './model';
 import { assertPayrollExternalProvider } from './demo-external-guard';
+import { ownerPayrollPaidAt } from './owner-payment-date';
 
 const fail = (code: string, safeMessage: string, kind: 'AUTHORIZATION' | 'CONFLICT' | 'NOT_FOUND' = 'AUTHORIZATION') =>
   new AppError({ code, kind, safeMessage });
@@ -107,7 +108,7 @@ export async function readOwnPayrollPayment(actor: ServerUserContext, raw: unkno
     && /^[a-f0-9]{64}$/.test(proofHash) && /^[1-9][0-9]*$/.test(proofGeneration)
     && expense.get('paymentProofSha256') === proofHash && String(expense.get('paymentProofGeneration') ?? '') === proofGeneration;
   if (input.view === 'status') return { status, amount: request.get('amount'),
-    scheduledFor: request.get('scheduledFor') ?? null, paidAt: status === 'paid' ? request.get('paidAt') ?? null : null,
+    scheduledFor: request.get('scheduledFor') ?? null, paidAt: ownerPayrollPaidAt(status, request.get('paidAt')),
     proofAvailable };
   if (!proofAvailable) {
     throw fail('DP_PAYROLL_OWNER_PROOF_NOT_PAID', 'Comprovante ainda não disponível.', 'NOT_FOUND');

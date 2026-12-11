@@ -14,7 +14,7 @@ import { rethrowServerAuthenticationFailure } from '@/lib/server-authentication-
 
 export const runtime = 'nodejs'; export const dynamic = 'force-dynamic';
 const contract = (method: 'GET' | 'POST') => defineSecurityContract({ schemaVersion: 1,
-  id: `collaborator.payroll.conversations.${method.toLowerCase()}`, version: 1,
+  id: `collaborator.payroll.conversations.${method.toLowerCase()}`, version: 2,
   surface: { method, path: '/api/collaborator/payroll/conversations' }, exposure: 'authenticated', identity: { kind: 'active-user' },
   authorization: { kind: 'owner', strategy: 'payroll-conversation-token-uid' }, resourceScope: { kind: 'owner' },
   input: { kind: 'schema', schema: `dp.payroll-conversation.own.${method.toLowerCase()}`, unknownFields: 'reject' },

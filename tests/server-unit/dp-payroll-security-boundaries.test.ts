@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { readBoundedPayrollAttachment } from '../../src/features/dp/payroll-cycle/inbound.server';
+import { readBoundedPayrollAttachment, savePayrollOriginal } from '../../src/features/dp/payroll-cycle/inbound.server';
 import { uniqueQueryParams } from '../../src/lib/security/unique-query-params';
 import { createAndStoreConfirmedPaymentProof } from '../../src/lib/integrations/inter/proof.server';
 
@@ -63,4 +63,25 @@ test('produtor fixa hash e generation da escrita e reconcilia só bytes idêntic
     if (oldProject === undefined) delete process.env.GCLOUD_PROJECT;
     else process.env.GCLOUD_PROJECT = oldProject;
   }
+});
+
+test('original da folha cria uma vez e só retoma o objeto que ainda contém os mesmos bytes', async () => {
+  const path = 'hr/payroll-cycles/demo/cycle/statements/source/demo.pdf';
+  const bytes = Buffer.from('%PDF-1.4\n%%EOF'), sha256 = createHash('sha256').update(bytes).digest('hex');
+  let stored: Buffer | null = null;
+  const file = {
+    async save(current: Buffer, options: { preconditionOpts: { ifGenerationMatch: number }; metadata: { metadata: { sha256: string } } }) {
+      assert.equal(options.preconditionOpts.ifGenerationMatch, 0);
+      assert.equal(options.metadata.metadata.sha256, sha256);
+      if (stored) throw Object.assign(new Error('object already exists'), { code: 412 });
+      stored = Buffer.from(current);
+    },
+    async getMetadata() { return [{ size: String(bytes.length), metadata: { sha256 } }]; },
+    async download() { return [stored]; },
+  };
+  const fakeStorage = ((key: string) => { assert.equal(key, path); return file; }) as unknown as NonNullable<Parameters<typeof savePayrollOriginal>[3]>;
+  await savePayrollOriginal(path, bytes, {}, fakeStorage);
+  await savePayrollOriginal(path, bytes, {}, fakeStorage);
+  stored = Buffer.alloc(bytes.length, 'x');
+  await assert.rejects(savePayrollOriginal(path, bytes, {}, fakeStorage), { code: 'DP_PAYROLL_INBOUND_ARTIFACT_CONFLICT' });
 });

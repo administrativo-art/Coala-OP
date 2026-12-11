@@ -44,8 +44,11 @@ test('perfil somente Ponto conserva calendário e etapas sem consultar a folha',
     await expect(page.getByRole('heading', { name: 'Fechamento mensal' })).toBeVisible();
     await page.getByRole('button', { name: cardName(month) }).click();
     const macro = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
-    await expect(macro.getByRole('button')).toHaveCount(7);
-    await macro.getByRole('button', { name: /Contador/ }).click();
+    await expect(macro.getByRole('button')).toHaveCount(4);
+    // Equipe vazia não fica presa em "Abrindo…".
+    await expect(page.getByText('Nenhuma pessoa na equipe desta competência.')).toBeVisible();
+    await expect(page.getByText(/Abrindo a primeira pessoa/)).toHaveCount(0);
+    await macro.getByRole('button', { name: /^Fechamento da folha/ }).click();
     await expect(page.getByText('Esta etapa exige acesso à folha regional.')).toBeVisible();
     await macro.getByRole('button').first().click();
     await page.getByRole('button', { name: 'Todos os meses' }).first().click();
@@ -54,7 +57,7 @@ test('perfil somente Ponto conserva calendário e etapas sem consultar a folha',
   } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
 });
 
-test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado mantém a visão da organização', async ({ page }, testInfo) => {
+test('Fechamento do ponto: mês aberto e fechado abrem no registro da pessoa; a visão da regional continua acessível', async ({ page }, testInfo) => {
   test.setTimeout(420_000);
   // Dois meses já terminados: um aberto (com alertas do servidor) e um fechado.
   const openMonth = monthsAgo(2);
@@ -180,9 +183,9 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await page.locator('aside').getByRole('button', { name: /Sem unidade financeira/ }).click();
   await openCard(openMonth);
   const macro = page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
-  await expect(macro.getByRole('button')).toHaveCount(7);
-  await macro.getByRole('button', { name: /Contador/ }).click();
-  await expect(macro.getByRole('button', { name: /Contador/ })).toHaveAttribute('aria-current', 'step');
+  await expect(macro.getByRole('button')).toHaveCount(4);
+  await macro.getByRole('button', { name: /^Fechamento da folha/ }).click();
+  await expect(macro.getByRole('button', { name: /^Fechamento da folha/ })).toHaveAttribute('aria-current', 'step');
   await macro.getByRole('button').first().click();
 
   // Abre direto na primeira pessoa com algo a tratar (Bia, a segunda da lista).
@@ -202,7 +205,7 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await expect(page.getByRole('combobox', { name: 'Pessoa da regional' })).toHaveValue('');
   await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Todos os meses' }).first()).toBeVisible();
-  await macro.getByRole('button', { name: /Contador/ }).click();
+  await macro.getByRole('button', { name: /^Fechamento da folha/ }).click();
   await macro.getByRole('button').first().click();
   await expect(page.getByRole('combobox', { name: 'Pessoa da regional' })).toHaveValue('');
   await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toHaveCount(0);
@@ -310,9 +313,18 @@ test('Fechamento do ponto: mês aberto abre no registro da pessoa; mês fechado 
   await openCard(closedMonth);
   await expect.poll(() => Boolean(closedGate.release)).toBe(true);
   await expect(page.getByText('Consultando Ponto')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Bia Fechamento E2E', exact: true })).toHaveCount(0);
+  // Enquanto o mês carrega, nenhuma pessoa do mês anterior reaparece.
+  await expect(page.getByRole('heading', { name: /Fechamento E2E/ })).toHaveCount(0);
   closedGate.release?.();
   await expect(page.getByText('Ponto fechado · versão 1')).toBeVisible({ timeout: 60_000 });
+  // Mês fechado também abre numa pessoa (a primeira da equipe), sem esperar alertas.
+  await expect(page.getByRole('heading', { name: 'Ana Fechamento E2E', exact: true })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Trilha de fechamento' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('mes-fechado-pessoa.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Visão da regional' }).click();
+  await expect(page.getByRole('button', { name: 'Consultar justificativas do fechamento' })).toBeVisible();
+  await macro.getByRole('button', { name: /^Pagamento/ }).click();
+  await macro.getByRole('button').first().click();
   await expect(page.getByRole('button', { name: 'Consultar justificativas do fechamento' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Fechamento E2E/ })).toHaveCount(0);
   // Mês fechado: a lateral agrupa as pessoas pela etapa de cada uma.
@@ -355,7 +367,11 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   const sent: Array<{ method: string; body: Record<string, unknown> }> = [];
   let firstClosed = false;
   let released = false;
-  const organization = (key: string, own: string[], closed: boolean, awaiting: boolean) => ({ key, status: closed ? 'closed' : 'open', version: closed ? 1 : null,
+  // Simula um mês fechado ainda sem apuração no banco de horas: abrir a tela não pode gravá-la.
+  let bankPending = false;
+  let bankPendingReads = 0;
+  const bankWrites: unknown[] = [];
+  const organization =(key: string, own: string[], closed: boolean, awaiting: boolean) => ({ key, status: closed ? 'closed' : 'open', version: closed ? 1 : null,
     closedAt: closed ? `${month}-28T12:00:00.000Z` : null, finalizedAt: null, pending: counts,
     people: [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', days: own, pending: 0, awaiting }] });
 
@@ -398,10 +414,17 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
       schedule: { month, shifts: [], truncated: false }, history: { truncated: false, markings: [] }, absences: [], adjustments: [], treatments: [], unitNames: {} });
     if (url.pathname.endsWith('/closing-progress')) return json({ closure: { status: 'closed', version: 1 }, counts: { total: 1, closed: 0, pending: 1, overdue: 0 }, overdue: [], finalization: null,
       people: [{ uid: 'org-bia-e2e', name: 'Bia Organização E2E', status: 'pending', packageStatus: 'not_sent', awaitingOrganization: true, sentAt: null, closedAt: null, overdue: false }] });
-    if (url.pathname.endsWith('/time-bank')) return json({ policy: null, statement: { reviewDays: [], lines: [
-      { competence: month, date: date(5), line: { nature: 'payroll_overtime', minutes: 90, ratePercent: 50 } },
-      { competence: month, date: date(6), line: { nature: 'bank_debit', minutes: 45 } },
-      { competence: month, date: date(20), line: { nature: 'bank_debit', minutes: 600 } }] }, closures: {}, previewCompetences: [] });
+    if (url.pathname.endsWith('/time-bank') && method !== 'GET') {
+      bankWrites.push(route.request().postDataJSON());
+      return json({});
+    }
+    if (url.pathname.endsWith('/time-bank')) {
+      if (bankPending) bankPendingReads++;
+      return json({ policy: null, statement: { reviewDays: [], missing: bankPending ? [month] : [], lines: [
+        { competence: month, date: date(5), line: { nature: 'payroll_overtime', minutes: 90, ratePercent: 50 } },
+        { competence: month, date: date(6), line: { nature: 'bank_debit', minutes: 45 } },
+        { competence: month, date: date(20), line: { nature: 'bank_debit', minutes: 600 } }] }, closures: bankPending ? { [month]: 1 } : {}, previewCompetences: [] });
+    }
     if (url.pathname.endsWith('/day-corrections')) return json({ items: [] });
     if (url.pathname.endsWith('/options')) return json({ workDate: date(1), eligible: false, markingEnabled: false, executionUnits: [],
       officialClock: { available: true, instant: `${date(1)}T12:00:00.000Z`, timeZone: 'America/Belem' } });
@@ -443,16 +466,27 @@ test('Fechamento por organização: escolher a organização, dias de quem mudou
   await alerts.getByRole('button', { name: /^Fechar / }).click();
   await expect(page.getByText('Ponto fechado · versão 1')).toBeVisible();
   expect(sent[0]).toMatchObject({ method: 'POST', body: { action: 'closeOrganization', competence: month, organizationKey: 'org:norte-e2e', expectedVersion: 0 } });
-  // A visão da organização (com a reabertura) fica na entrada do mês, fora do registro da pessoa.
+  // A organização fechada também abre na pessoa; a reabertura fica na visão da regional.
   await page.getByRole('button', { name: 'Todos os meses' }).first().click();
+  bankPending = true;
   await page.getByRole('button', { name: cardName(month) }).click();
+  await expect(page.getByRole('heading', { name: 'Bia Organização E2E', exact: true })).toBeVisible();
+  // A pessoa aguarda a outra organização, então não está "fechada"; mesmo assim a regional está e nada é gravado.
+  await expect.poll(() => bankPendingReads).toBeGreaterThan(0);
+  await page.waitForTimeout(1_000);
+  expect(bankWrites).toEqual([]);
+  bankPending = false;
+  await page.getByRole('button', { name: 'Visão da regional' }).click();
   await expect(page.getByText(/aguarda o fechamento dela\./)).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('organizacao-fechada.png'), fullPage: true });
 
   // A outra organização continua aberta.
   await page.locator('aside').getByRole('combobox').selectOption({ label: 'Unidade sem nome' });
   await expect(page.getByText('Ponto aberto', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bia Organização E2E', exact: true })).toBeVisible();
   await page.locator('aside').getByRole('combobox').selectOption({ label: 'Organização sem nome' });
+  await expect(page.getByRole('heading', { name: 'Bia Organização E2E', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Visão da regional' }).click();
 
   await page.getByRole('textbox', { name: 'Motivo da reabertura' }).fill('Correção conferida com a unidade.');
   await page.getByRole('button', { name: 'Reabrir organização' }).click();

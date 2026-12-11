@@ -28,11 +28,16 @@ import {
 } from "../../src/features/hr/documents/system-template-catalog";
 
 test("catálogo reúne base institucional, uniformes, kit admissional e comprovante de ponto", () => {
-  assert.equal(SYSTEM_DOCUMENT_TEMPLATES.length, 27);
+  assert.equal(SYSTEM_DOCUMENT_TEMPLATES.length, 28);
   assert.deepEqual(
     [...new Set(SYSTEM_DOCUMENT_TEMPLATES.map((template) => template.category))].sort(),
     ["Admissão", "Base institucional", "Benefícios", "Contratos", "Controle de ponto", "Documentos", "Financeiro e recibos", "Patrimônio", "Uniformes"].sort(),
   );
+  const closing = systemDocumentTemplateById("system-dp-regional-payroll-closing");
+  assert.equal(closing?.generationMode, "contextual");
+  assert.equal(closing?.version, 2);
+  assert.equal(closing?.signatureScope, "none");
+  assert.equal(closing?.sourceModulePath, "src/features/dp/payroll-cycle/send.server.ts");
   const repPReceipt = systemDocumentTemplateById("system-rep-p-marking-receipt");
   assert.equal(repPReceipt?.renderer, "rep_p_receipt");
   assert.equal(repPReceipt?.generationMode, "contextual");
@@ -280,7 +285,7 @@ test("identificadores são únicos e originais ou pacote de folha não recebem t
   assert.deepEqual(
     SYSTEM_DOCUMENT_TEMPLATES.filter((template) => template.letterheadVersion !== "coala-letterhead-v2")
       .map((template) => template.id),
-    ["system-rep-p-marking-receipt", "system-rep-p-pilot-receipt", "system-dp-person-payroll-bundle", "system-dp-isolated-payroll-receipt", "system-dp-combined-payroll-statement"],
+    ["system-rep-p-marking-receipt", "system-rep-p-pilot-receipt", "system-dp-person-payroll-bundle", "system-dp-isolated-payroll-receipt", "system-dp-combined-payroll-statement", "system-dp-regional-payroll-closing"],
   );
   const bundle = systemDocumentTemplateById("system-dp-person-payroll-bundle");
   assert.equal(bundle?.renderer, "payroll_person_bundle");

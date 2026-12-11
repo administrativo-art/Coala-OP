@@ -91,9 +91,10 @@ export function PayrollConversationQueue({ competence, cycleId }: { competence?:
       {detail ? <div className="space-y-3 text-sm"><p>{detail.conversation.waitingFor === "employee" && detail.conversation.deadlineAt
         ? `Resposta do RH enviada. Prazo de retorno: ${dateTime(detail.conversation.deadlineAt)}.`
         : "O prazo de 48 horas está pausado enquanto o RH deve responder."}</p>
-        <ol className="space-y-2">{detail.messages.items.map((item) => <li key={item.id} className="rounded-ds-sm bg-ds-input p-3">
-          <strong>{item.authorRole === "hr" ? item.authorName || "RH" : detail.conversation.displayName || "Colaborador"}</strong>
-          <span className="ml-2 text-ds-ink-muted">{dateTime(item.at)}</span><p className="whitespace-pre-wrap">{item.text}</p></li>)}</ol>
+        <ol aria-label="Mensagens" className="flex flex-col gap-2">{detail.messages.items.map((item) => <li key={item.id} data-author={item.authorRole}
+          className={`max-w-[85%] rounded-ds-btn-lg border px-3 py-2 ${item.authorRole === "hr" ? "self-end border-ds-accent-soft bg-ds-accent-soft" : "self-start border-ds-border bg-ds-surface"}`}>
+          <p className="text-xs text-ds-ink-muted"><strong className="text-ds-ink">{item.authorRole === "hr" ? item.authorName || "RH" : detail.conversation.displayName || "Colaborador"}</strong> · {dateTime(item.at)}</p>
+          <p className="whitespace-pre-wrap break-words text-ds-ink">{item.text}</p></li>)}</ol>
         {messageCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void open(detail.conversation.id, messageCursor, true)}>Mais mensagens</Button> : null}
         {detail.conversation.status === "open" ? <><label className="block">Resposta do RH<textarea className="mt-1 min-h-28 w-full rounded-ds-sm border border-ds-border p-2" value={reply}
           onChange={(event) => { setReply(event.target.value); setAttempt(null); setConfirm(false); }} /></label>

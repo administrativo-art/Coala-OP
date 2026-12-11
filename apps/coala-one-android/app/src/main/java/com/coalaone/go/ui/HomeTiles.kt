@@ -101,7 +101,7 @@ fun personColor(hex: String?): Color? = hex?.trim()?.takeIf { Regex("#[0-9a-fA-F
                 visibleBadge?.let { StatusChip(it, if (badgeWarm) Tokens.warning else Tokens.info, if (badgeWarm) Tokens.warningBg else Tokens.infoBg) }
             }
             Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp))
-            Text(subtitle ?: when (route) { "payroll" -> "Folha, ponto, conversa e pagamento"; "purchase" -> "Notas e compras da unidade"; "count" -> "Saídas e sobras do turno"; "receive" -> "O que chegou da reposição"; "schedule" -> "Turnos, folgas e trocas"; "goals" -> "O que falta e o placar da equipe"; "time" -> "Bater ponto e ver registros"; "requests" -> "Ausências, trocas e benefícios"; else -> "Conecte os monitores" }, color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
+            Text(subtitle ?: when (route) { "payroll" -> "Recibos e pagamentos"; "purchase" -> "Notas e compras da unidade"; "count" -> "Saídas e sobras do turno"; "receive" -> "O que chegou da reposição"; "schedule" -> "Turnos, folgas e trocas"; "goals" -> "O que falta e o placar da equipe"; "time" -> "Bater ponto e ver registros"; "requests" -> "Ausências, trocas e benefícios"; else -> "Conecte os monitores" }, color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
         }
     }
 }

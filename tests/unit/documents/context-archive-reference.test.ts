@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { validContextArchiveBytes } from "../../../src/features/documents/central/context-archive-bytes";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contextFileReference } from "../../../src/features/documents/central/context-archive-reference";
+import { contextFileReference, isRegionalPayrollArchiveRecord } from "../../../src/features/documents/central/context-archive-reference";
 const scope = { workspaceId: "coala", parentId: "parent", fiscalBucket: "private-fiscal" };
 const hash = "a".repeat(64);
 test("documentos contextuais não podem redirecionar o leitor a bytes de outra origem", () => {
@@ -30,4 +30,23 @@ test("pacote fiscal fixa workspace, bucket, geração e tamanho da origem persis
   assert.equal(validContextArchiveBytes(Buffer.from("%PDF-corrupt"), { hash, mimeType: "application/pdf" }), false);
   assert.equal(validContextArchiveBytes(bytes, { size: bytes.length + 1, mimeType: "application/pdf" }), false);
   assert.equal(validContextArchiveBytes(bytes, { mimeType: "application/zip" }), false);
+});
+
+test("Folha regional mostra a reserva e só libera a referência armazenada no ciclo correto", () => {
+  const cycleId = "c".repeat(64), versionId = "b".repeat(64), digest = "d".repeat(64);
+  const id = "payroll-receipt-" + versionId;
+  const scope = { workspaceId: "coala", parentId: cycleId };
+  const bytesPath = `hr/payroll-cycles/coala/${cycleId}/receipts/${versionId}/${digest}.pdf`;
+  const reservation = { workspaceId: "coala", payrollCycleId: cycleId, payrollReceiptVersionId: versionId,
+    archiveContext: "regionalPayroll", accessPolicyId: "ADMIN_ONLY", status: "pending_storage",
+    storagePath: bytesPath, contentHash: digest, size: 123, subjectKeys: [] };
+  assert.equal(isRegionalPayrollArchiveRecord(reservation), true);
+  assert.equal(contextFileReference("regionalPayroll", id, reservation, scope), null);
+  const stored = { ...reservation, status: "stored" };
+  assert.deepEqual(contextFileReference("regionalPayroll", id, stored, scope),
+    { path: bytesPath, hash: digest, size: 123, filename: "folha-regional.pdf", mimeType: "application/pdf" });
+  assert.equal(contextFileReference("regionalPayroll", id, stored, { ...scope, workspaceId: "other" }), null);
+  assert.equal(contextFileReference("regionalPayroll", id, stored, { ...scope, parentId: "x".repeat(64) }), null);
+  assert.equal(contextFileReference("regionalPayroll", id, { ...stored, storagePath: bytesPath.replace(versionId, hash) }, scope), null);
+  assert.equal(isRegionalPayrollArchiveRecord({ ...stored, accessPolicyId: "EMPLOYEE_VISIBLE" }), false);
 });

@@ -45,8 +45,10 @@ function destinationOf(line: BankStatementLine["line"]): { label: string; varian
  * Trilha de fechamento de uma pessoa: cada etapa só abre quando a anterior termina, e a tela abre na primeira etapa
  * ainda não concluída. A situação das etapas vem da consulta do ponto e do extrato do banco de horas do mês.
  */
-export function ClosurePersonTrail({ firebaseUser, competence, person, closed, payrollStatus, onBankUpdated, canManage, alerts, onDecided, requests, closing, ownDays }: {
+export function ClosurePersonTrail({ firebaseUser, competence, person, closed, bankAutoGeneration, payrollStatus, onBankUpdated, canManage, alerts, onDecided, requests, closing, ownDays }: {
   ownDays?: ReadonlySet<string>;
+  /** Falso em mês ou regional fechados: abrir a pessoa não gera apuração do banco de horas. */
+  bankAutoGeneration: boolean;
   firebaseUser: FirebaseUser | null;
   competence: string;
   person: ClosurePerson;
@@ -115,7 +117,7 @@ export function ClosurePersonTrail({ firebaseUser, competence, person, closed, p
   const totals = monthTotals(lines);
   const { payrollByRate } = totals;
 
-  const bankCard = <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed hideMonth={review ? competence : undefined} onLoaded={onBank} autoGenerate={!closed} onUpdated={onBankUpdated} />;
+  const bankCard = <TimeBankCard key={`bank-${dataKey}`} firebaseUser={firebaseUser} employeeUid={person.uid} date={lastDayOf(competence)} canManage={canManage} detailed hideMonth={review ? competence : undefined} onLoaded={onBank} autoGenerate={bankAutoGeneration && !closed} onUpdated={onBankUpdated} />;
 
   return (
     <div className="space-y-4">

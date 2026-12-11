@@ -49,3 +49,11 @@ test("perfil próprio não vira gestor de termos e fonte de manutenção preserv
   assert.equal(canViewContextArchive("admissionUploads", actor({ hr: { formalization: { documents: { view: true } } } })), false);
   assert.equal(canViewContextArchive("admissionUploads", actor({ hr: { formalization: { view: true, documents: { view: true } } } })), true);
 });
+
+test("Folha regional exige permissão de folha e política administrativa do original", () => {
+  const payroll = { dp: { view: true, payroll: { view: true } } };
+  assert.equal(canViewContextArchive("regionalPayroll", actor(payroll)), false);
+  assert.equal(canViewContextArchive("regionalPayroll", actor({}, { isDefaultAdmin: true })), false);
+  assert.equal(canViewContextArchive("regionalPayroll", actor(payroll, { isDefaultAdmin: true })), true);
+  assert.equal(canViewContextArchive("regionalPayroll", actor({ ...payroll, settings: { manageUsers: true } })), true);
+});

@@ -1,13 +1,10 @@
 import 'server-only';
 
-/**
- * Reabrir uma organização cancela, na Autentique, os pacotes ainda não assinados de quem perdeu o resultado do mês.
- * A intenção é gravada na transação da reabertura; a exclusão no provedor vem depois e, se falhar, a rotina de hora
- * em hora tenta de novo. Pacote já assinado nunca é tocado. O fechamento geral não usa este caminho.
- */
-import type { DocumentReference, Firestore, Transaction } from 'firebase-admin/firestore';
+import type { DocumentReference, DocumentSnapshot, Firestore, Transaction } from 'firebase-admin/firestore';
 
 import { deleteAutentiqueDocument, getAutentiqueDocumentSignatures } from '@/lib/autentique.server';
+
+import { closingPackageMonthlyLink, closingPackageScope, closingRequestBelongs } from './closing-package-evidence.server';
 
 const CANCELLABLE = ['sending', 'sent'];
 export const CANCELLED_BY_REOPENING = 'Cancelado pela reabertura da organização.';
@@ -28,7 +25,9 @@ async function providerAct(providerDocumentId: string) {
 /** Na transação da reabertura: leia todos antes de gravar. Devolve os pacotes que precisam de cancelamento. */
 export async function readCancellationIntents(tx: Transaction, refs: DocumentReference[]) {
   const found = refs.length ? await tx.getAll(...refs) : [];
-  return found.filter((doc) => doc.exists && CANCELLABLE.includes(String(doc.get('status'))));
+  const eligible = found.filter((doc) => doc.exists && CANCELLABLE.includes(String(doc.get('status'))));
+  const links = await Promise.all(eligible.map((doc) => closingPackageMonthlyLink(tx, doc)));
+  return eligible.filter((_, index) => links[index] === 'unlinked');
 }
 
 /**
@@ -36,22 +35,56 @@ export async function readCancellationIntents(tx: Transaction, refs: DocumentRef
  * recusou. Com ato do trabalhador, a intenção é encerrada e o documento fica. Sem conseguir consultar, nada é excluído.
  */
 export async function cancelRequestedPackage(ref: DocumentReference, deps: CancelPackageDependencies): Promise<'cancelled' | 'skipped' | 'failed'> {
-  const pack = (await ref.get()).data();
-  if (!pack?.cancelRequestedAt || !CANCELLABLE.includes(String(pack.status))) return 'skipped';
-  const requestRef = deps.hrDb.collection('hrSignatureRequests').doc(String(pack.signatureRequestId));
+  const check = async (expected?: DocumentSnapshot, signature?: DocumentSnapshot) => deps.hrDb.runTransaction(async (tx) => {
+    const current = await tx.get(ref);
+    if (!current.get('cancelRequestedAt')) return null;
+    const link = await closingPackageMonthlyLink(tx, current);
+    if (link !== 'unlinked') {
+      tx.update(ref, { cancelRequestedAt: null,
+        cancelError: link === 'linked' ? 'Pacote preservado pelo vínculo com a folha.' : 'Pacote preservado: vínculo ou origem não pôde ser confirmado.',
+        cancelPreservedAt: deps.now().toISOString(), cancelPreservationReason: link });
+      return null;
+    }
+    if (expected && !current.updateTime?.isEqual(expected.updateTime!)) return null;
+    const status = String(current.get('status'));
+    if (!CANCELLABLE.includes(status)) {
+      tx.update(ref, { cancelRequestedAt: null, cancelPreservedAt: deps.now().toISOString(),
+        cancelError: ACTED.includes(status) || status === 'refused' ? KEPT : 'Intenção encerrada: pacote fora do estado de cancelamento.' });
+      return null;
+    }
+    if (signature) {
+      const fresh = await tx.get(signature.ref);
+      if (!fresh.updateTime?.isEqual(signature.updateTime!)) return null;
+    }
+    return current;
+  });
+  let snapshot = await check();
+  if (!snapshot) return 'skipped';
+  const pack = snapshot.data()!;
+  const scope = closingPackageScope(snapshot)!;
+  const requestId = pack.signatureRequestId;
+  const retry = async (message: string) => {
+    await ref.update({ cancelError: message }, { lastUpdateTime: snapshot!.updateTime! });
+    return 'failed' as const;
+  };
+  if (typeof requestId !== 'string' || !requestId || requestId.includes('/'))
+    return retry('A solicitação de assinatura não confere com este pacote.');
+  const requestRef = deps.hrDb.collection('hrSignatureRequests').doc(requestId);
   const request = await requestRef.get();
-  const keep = async () => { await ref.update({ cancelRequestedAt: null, cancelError: KEPT }); return 'skipped' as const; };
-  const retry = async (message: string) => { await ref.update({ cancelError: message }); return 'failed' as const; };
+  const keep = async () => {
+    await ref.update({ cancelRequestedAt: null, cancelError: KEPT }, { lastUpdateTime: snapshot!.updateTime! });
+    return 'skipped' as const;
+  };
+  if (!closingRequestBelongs(request, scope)
+    || pack.providerDocumentId && request.get('providerDocumentId') && pack.providerDocumentId !== request.get('providerDocumentId'))
+    return retry('A solicitação de assinatura não confere com este pacote. Confira com o desenvolvimento.');
   if (ACTED.includes(String(request.get('status')))) return keep();
-  // Só exclui o que a própria solicitação diz ser deste pacote: mesma finalidade, pessoa, mês e versão.
-  const belongs = request.exists && request.get('purpose') === 'time_closing_package' && request.get('employeeUid') === pack.uid
-    && request.get('competence') === pack.competence && Number(request.get('closureVersion')) === Number(pack.closureVersion);
-  if (!belongs) return retry('A solicitação de assinatura não confere com este pacote. Confira com o desenvolvimento.');
   const providerDocumentId = String(pack.providerDocumentId ?? request.get('providerDocumentId') ?? '');
   if (!providerDocumentId) return retry('O envio ainda não tem documento criado na Autentique.');
   const confirm = deps.hasProviderAct ?? providerAct;
   const remove = deps.deleteDocument ?? deleteAutentiqueDocument;
   try {
+    if (!await check(snapshot, request)) return 'skipped';
     if (await confirm(providerDocumentId)) return keep();
     // Tentativas anteriores continuam assináveis no provedor: as sem ato nenhum também saem, uma vez cada.
     const earlier = (Array.isArray(pack.attempts) ? pack.attempts : []) as Array<{ providerDocumentId?: string | null; signedStoragePath?: string | null; endedStatus?: string }>;
@@ -59,11 +92,17 @@ export async function cancelRequestedPackage(ref: DocumentReference, deps: Cance
     for (const attempt of earlier) {
       const id = attempt.providerDocumentId;
       if (!id || done.has(id) || id === providerDocumentId || attempt.signedStoragePath || ['signed', 'refused'].includes(String(attempt.endedStatus))) continue;
+      if (!await check(snapshot, request)) return 'skipped';
       if (await confirm(id)) continue;
+      if (!await check(snapshot, request)) return 'skipped';
       await remove(id);
       done.add(id);
-      await ref.update({ cancelledDocumentIds: [...done] });
+      const updated = await ref.update({ cancelledDocumentIds: [...done] }, { lastUpdateTime: snapshot.updateTime! });
+      const latest = await ref.get();
+      if (!latest.updateTime?.isEqual(updated.writeTime)) return 'skipped';
+      snapshot = latest;
     }
+    if (!await check(snapshot, request)) return 'skipped';
     await remove(providerDocumentId);
   } catch {
     return retry('A Autentique não confirmou o cancelamento. Nova tentativa na próxima hora.');
@@ -72,8 +111,9 @@ export async function cancelRequestedPackage(ref: DocumentReference, deps: Cance
   return deps.hrDb.runTransaction(async (tx) => {
     const [current, signature] = await Promise.all([tx.get(ref), tx.get(requestRef)]);
     // O webhook pode ter gravado um ato entre a conferência e agora: ele prevalece sobre o cancelamento.
-    if (!CANCELLABLE.includes(String(current.get('status'))) || ACTED.includes(String(signature.get('status')))) return 'skipped' as const;
-    tx.update(ref, { status: 'cancelled', cancelledAt: at, cancelError: null, lastError: CANCELLED_BY_REOPENING });
+    if (!current.updateTime?.isEqual(snapshot!.updateTime!) || !closingRequestBelongs(signature, scope)
+      || !signature.updateTime?.isEqual(request.updateTime!) || ACTED.includes(String(signature.get('status')))) return 'skipped' as const;
+    tx.update(ref, { cancelRequestedAt: null, status: 'cancelled', cancelledAt: at, cancelError: null, lastError: CANCELLED_BY_REOPENING });
     if (signature.exists) tx.update(requestRef, { status: 'cancelled', cancelledAt: at, updatedAt: at });
     return 'cancelled' as const;
   });

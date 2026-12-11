@@ -14,7 +14,7 @@ export async function uploadAccessFilter(actor: ServerUserContext) {
       return assertEmployeeUnitAccess(access, employeeId).then(() => true, () => false);
     },
     allowedDocument: (item, employeeId) => canAccessDocument(
-      { documentTypeCode: typeof item.documentTypeCode === "string" ? item.documentTypeCode : undefined, category: typeof item.category === "string" ? item.category : undefined, accessLevel: typeof item.accessLevel === "string" ? item.accessLevel : undefined },
+      { accessPolicyId: typeof item.accessPolicyId === "string" ? item.accessPolicyId : undefined, documentTypeCode: typeof item.documentTypeCode === "string" ? item.documentTypeCode : undefined, category: typeof item.category === "string" ? item.category : undefined, accessLevel: typeof item.accessLevel === "string" ? item.accessLevel : undefined },
       buildEmployeeDocumentAccessSubject(access, settings, employeeId), settings.visibilityConfig,
     ).allowed,
   });

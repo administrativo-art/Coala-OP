@@ -7,6 +7,8 @@ import { defineSecurityContract } from "@/lib/security/route-contract";
 import { defineSecurityEnforcer } from "@/lib/security/enforcer";
 import { AppError } from "@/lib/observability/app-error";
 import { canViewContextArchive, isContextArchiveSource, type ContextArchiveSource } from "./context-archive-access";
+import { uniqueQueryParams } from "@/lib/security/unique-query-params";
+import { assertPayrollOperatorIdentity } from "@/features/dp/payroll-cycle/owner-route-security";
 import { requireTimeManager } from "@/features/dp/time-config/access.server";
 
 export type ContextArchiveRoute = { params: Promise<{ source: string }> };
@@ -32,10 +34,11 @@ export function contextArchiveSecurity(file: boolean) {
       // Official personal receipts always use the real authenticated owner, matching their existing service.
       const actor = await ((source === "receipts" || source === "pilotReceipts") ? requireAuthenticatedUser(request) : source === "afd" || source === "aej" ? requireTimeManager(request) : requireUser(request)).catch(rethrowServerAuthenticationFailure);
       if ((source === "afd" || source === "aej") && actor.viewAs) throw new AppError({ code: "ARCHIVE_FISCAL_VIEW_AS_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Use seu próprio perfil para acessar arquivos fiscais coletivos." });
+      if (source === "regionalPayroll") assertPayrollOperatorIdentity(actor);
       if (!canViewContextArchive(source, actor)) throw new AppError({ code: "ARCHIVE_SOURCE_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Sem permissão para acessar esta pasta." });
-      const parsed = (file ? fileSchema : listSchema).safeParse(Object.fromEntries(request.nextUrl.searchParams));
+      const parsed = (file ? fileSchema : listSchema).safeParse(uniqueQueryParams(request.nextUrl.searchParams));
       if (!parsed.success || "mine" in parsed.data && parsed.data.mine && source !== "uniforms") throw new AppError({ code: "ARCHIVE_SOURCE_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Consulta documental inválida." });
-      if (!file && "parent" in parsed.data && parsed.data.parent && !["admissionUploads"].includes(source)) throw new AppError({ code: "ARCHIVE_SOURCE_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Pasta de processo inválida." });
+      if (!file && "parent" in parsed.data && parsed.data.parent && !["admissionUploads", "regionalPayroll"].includes(source)) throw new AppError({ code: "ARCHIVE_SOURCE_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Pasta de processo inválida." });
       return { actor, input: { source, ...parsed.data }, resource: undefined };
     },
   });
