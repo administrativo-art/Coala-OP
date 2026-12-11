@@ -227,6 +227,9 @@ service cloud.firestore {
     match /ptrp_payslipReconciliationAudit/{document=**} { allow read, write: if false; }
     match /providerClosureReleases/{id} { allow read, write: if false; }
     match /providerClosureAccess/{id} { allow read, write: if false; }
+    match /dp_payrollPortalMessages/{id} { allow read, write: if false; }
+    match /dp_payrollDeliveryGuards/{id} { allow read, write: if false; }
+    match /dp_payrollPersonPreviewHeads/{id} { allow read, write: if false; }
     match /ptrp_dayCorrections/{id} { allow read, write: if false; }
     match /dp_timeClosureAlertReviews/{id} { allow read, write: if false; }
     match /dp_timeOvertimeDecisions/{id} { allow read, write: if false; }
