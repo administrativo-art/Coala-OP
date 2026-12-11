@@ -4,6 +4,7 @@ import { CnpjValidator } from "@/lib/company/cnpj-validator";
 import type { BankPaymentRequest } from "./types";
 import { paymentSubmissionAttemptCount } from "./submission-retry";
 import { interOverdueQuoteEvidenceMatches, interOverdueQuoteFromRejection } from "./inter-overdue-quote";
+import { inboxBarcodeDateAllowed } from "./inbox-bank-day";
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const [year, month, day] = value.split("-").map(Number);
@@ -49,6 +50,7 @@ type FinancialInboxMessageSnapshot = {
     amountCents?: unknown;
     dueDate?: unknown;
     barcode?: unknown;
+    fiscalIdentity?: unknown;
     billingIdentity?: { supplierTaxId?: unknown } | null;
   } | null;
   attachments?: Array<{ id?: unknown; archiveStatus?: unknown; storagePath?: unknown; sha256?: unknown }> | null;
@@ -67,10 +69,18 @@ export function assertFinancialInboxPaymentTarget(params: {
   message: FinancialInboxMessageSnapshot;
   expense: FinancialInboxExpenseSnapshot;
   today: string;
+  validateSchedule?: boolean;
 }) {
   const { request, message, expense } = params;
   if (request.sourceType !== "financial_inbox"
     || (request.paymentRail !== "barcode" && request.paymentRail !== "pix_copy_paste")) return;
+  if (params.validateSchedule !== false && request.paymentRail === "barcode" && !inboxBarcodeDateAllowed({
+    dueDate: request.barcodeSnapshot.dueDate,
+    scheduledFor: request.barcodeSnapshot.scheduledFor,
+    today: params.today,
+    code: request.barcodeSnapshot.code,
+    fiscalIdentity: message.classification?.fiscalIdentity,
+  })) throw new Error("Confira a data programada antes do envio.");
   const principalAmountCents = Math.round(request.amount * 100);
   const installments = installmentRecords(expense.installments);
   const installment = request.installmentNumber == null
@@ -148,7 +158,8 @@ export function planOverdueBarcodeSettlementRevision(params: {
   today: string;
 }) {
   const { request, message, input } = params;
-  assertFinancialInboxPaymentTarget({ request, message, expense: params.expense, today: params.today });
+  // A revisão substitui o agendamento antigo e vencido após validar o novo valor.
+  assertFinancialInboxPaymentTarget({ request, message, expense: params.expense, today: params.today, validateSchedule: false });
   const barcode = request.paymentRail === "barcode" ? request.barcodeSnapshot : null;
   const classification = message.classification;
   const storedBarcode = String(classification?.barcode ?? "").replace(/[.\s-]/g, "");
