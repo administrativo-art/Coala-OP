@@ -77,8 +77,13 @@ describe('REP-P API route contracts', () => {
     assert.match(journeyLocationService, /JOURNEY_LOCATION_EVENTS = 'dp_journeyLocationEvents'/);
     assert.match(journeyLocationService, /JOURNEY_LOCATION_SESSIONS = 'dp_journeyLocationSessions'/);
     assert.match(journeyLocationService, /human_review_only/);
-    assert.match(hrIndexes, /"collectionGroup": "dp_journeyLocationEvents", "fieldPath": "expiresAt", "ttl": true/);
-    assert.match(hrIndexes, /"collectionGroup": "dp_journeyLocationSessions", "fieldPath": "expiresAt", "ttl": true/);
+    const config = JSON.parse(hrIndexes) as { fieldOverrides: { collectionGroup: string; fieldPath: string; ttl?: boolean; indexes: unknown[] }[] };
+    for (const collectionGroup of ['dp_journeyLocationEvents', 'dp_journeyLocationSessions']) {
+      const field = config.fieldOverrides.find((entry) => entry.collectionGroup === collectionGroup && entry.fieldPath === 'expiresAt');
+      assert.ok(field, collectionGroup);
+      assert.equal(field.ttl, true, collectionGroup);
+      assert.deepEqual(field.indexes, [], collectionGroup);
+    }
     assert.doesNotMatch(journeyLocationService, /repP_afd|ptrp_|receiptId|\bnsr\b/i);
   });
 

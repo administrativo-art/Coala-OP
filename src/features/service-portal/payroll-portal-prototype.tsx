@@ -43,7 +43,7 @@ const COMPANIES = [
   { id: "aurora", name: "Regional Aurora · fictícia" },
   { id: "horizonte", name: "Regional Horizonte · fictícia" },
 ];
-const CLOSURES: Closure[] = [
+const DEMO_CLOSURES: Closure[] = [
   { id: "aurora-2026-11", companyId: "aurora", competence: "2026-11", releasedAt: "2026-12-03T09:15:00-03:00", scenario: "ajuste_solicitado" },
   { id: "aurora-2026-10", companyId: "aurora", competence: "2026-10", releasedAt: "2026-11-04T10:00:00-03:00", scenario: "recibos_solicitados" },
   { id: "horizonte-2026-11", companyId: "horizonte", competence: "2026-11", releasedAt: "2026-12-02T14:30:00-03:00", scenario: "aguardando_extrato" },
@@ -170,10 +170,10 @@ function Select({ label, value, onChange, children, dark = false }: { label: str
 }
 
 export default function PayrollPortalPrototype() {
-  const [closureId, setClosureId] = useState(CLOSURES[0].id);
+  const [closureId, setClosureId] = useState(DEMO_CLOSURES[0].id);
   const [scenarios, setScenarios] = useState<Record<string, Scenario>>({});
   const [cases, setCases] = useState<Record<string, CaseState>>({});
-  const closure = CLOSURES.find((item) => item.id === closureId) ?? CLOSURES[0];
+  const closure = DEMO_CLOSURES.find((item) => item.id === closureId) ?? DEMO_CLOSURES[0];
   const scenario = scenarios[closure.id] ?? closure.scenario;
   const people = demoPeople(scenario, closure.competence);
   const caseKey = closure.id + ":" + scenario;
@@ -189,8 +189,8 @@ export default function PayrollPortalPrototype() {
         <div className="text-xs sm:text-right"><p className="font-bold">{OFFICE}</p><p className="text-ds-ink-muted">{ACCOUNTANT} · acesso à contabilidade</p></div>
       </header>
       <section aria-label="Fechamento selecionado" className="grid items-center gap-3 rounded-ds-card bg-ds-dark px-4 py-3 text-ds-on-dark sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-        <Select label="Regional" value={closure.companyId} dark onChange={(value) => setClosureId(CLOSURES.find((item) => item.companyId === value)?.id ?? closure.id)}>{COMPANIES.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</Select>
-        <Select label="Competência" value={closure.id} dark onChange={setClosureId}>{CLOSURES.filter((item) => item.companyId === closure.companyId).map((item) => <option key={item.id} value={item.id}>{monthLabel(item.competence)}</option>)}</Select>
+        <Select label="Regional" value={closure.companyId} dark onChange={(value) => setClosureId(DEMO_CLOSURES.find((item) => item.companyId === value)?.id ?? closure.id)}>{COMPANIES.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</Select>
+        <Select label="Competência" value={closure.id} dark onChange={setClosureId}>{DEMO_CLOSURES.filter((item) => item.companyId === closure.companyId).map((item) => <option key={item.id} value={item.id}>{monthLabel(item.competence)}</option>)}</Select>
         <div className="text-xs sm:px-3"><p className="font-bold">{people.length} colaboradores</p><p className="text-ds-on-dark-muted">Fechamento do ponto · versão 2</p></div>
       </section>
       <Workspace key={caseKey} closure={closure} scenario={scenario} people={people} state={state} onChange={(next) => setCases((current) => ({ ...current, [caseKey]: next }))} />

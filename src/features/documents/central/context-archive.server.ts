@@ -104,20 +104,21 @@ async function regionalPayrollPage(actor: ServerUserContext, limit: number, curs
   let query = (parent ? records.where("payrollCycleId", "==", parent)
     : records.where("archiveContext", "==", "regionalPayroll")).orderBy(FieldPath.documentId()).limit(limit + 1);
   if (position) query = query.startAfter(position);
-  const page = await query.get(), allowed = new Map<string, boolean>(), items: Item[] = [];
-  if (parent) allowed.set(parent, true);
+  const page = await query.get(), allowed: Record<string, boolean> = {}, items: Item[] = [];
+  if (parent) allowed[`cycle:${parent}`] = true;
   for (const doc of page.docs.slice(0, limit)) {
     const record = doc.data(), cycleId = text(record.payrollCycleId);
     if (!cycleId || record.workspaceId !== actor.workspace_id || (parent && parent !== cycleId)
       || !isRegionalPayrollArchiveRecord(record)) continue;
-    if (!allowed.has(cycleId)) {
-      try { await allowedPayrollCycle(actor, cycleId); allowed.set(cycleId, true); }
+    const accessKey = `cycle:${cycleId}`;
+    if (!Object.hasOwn(allowed, accessKey)) {
+      try { await allowedPayrollCycle(actor, cycleId); allowed[accessKey] = true; }
       catch (error) {
         if (!(error instanceof AppError) || !["AUTHORIZATION", "NOT_FOUND"].includes(error.kind)) throw error;
-        allowed.set(cycleId, false);
+        allowed[accessKey] = false;
       }
     }
-    if (!allowed.get(cycleId)) continue;
+    if (!allowed[accessKey]) continue;
     const available = Boolean(contextFileReference("regionalPayroll", doc.id, record, { workspaceId: actor.workspace_id, parentId: cycleId }));
     items.push({ id: doc.id, title: text(record.displayName) ?? "Folha regional", updatedAt: text(record.storedAt) ?? text(record.createdAt),
       available, pdfAvailable: available, mimeType: "application/pdf", fileUrl: fileUrl("regionalPayroll", doc.id, cycleId),

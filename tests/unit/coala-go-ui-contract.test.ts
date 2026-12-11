@@ -240,7 +240,7 @@ test('Jornada fica direta no início e separa consultas, escala e benefícios', 
   assert.match(activity, /if \(readOnly\) null else onRecord/);
   assert.match(activity, /navigate\("time\/day\/\$date"\)/);
   assert.match(home, /JORNADA DE TRABALHO/);
-  assert.match(home, /Triple\(modules\.timeRecording, "Ponto", "time"\), Triple\(modules\.schedule, "Escala", "schedule"\)/);
+  assert.match(home, /Triple\(modules\?\.timeRecording == true, "Ponto", "time"\), Triple\(modules\?\.schedule == true, "Escala", "schedule"\)/);
   assert.match(time, /Triple\("records", "Registros"/);
   assert.match(time, /Triple\("adjustments", "Histórico de ajustes"/);
   assert.match(time, /Text\("BENEFÍCIOS"/);
@@ -253,8 +253,8 @@ test('Jornada fica direta no início e separa consultas, escala e benefícios', 
 test('Ponto e Solicitações aparecem só com a liberação do grupo app e a permissão de colaborador', () => {
   assert.match(profileRoute, /timeRecording: collaborator && app\?\.timeRecording\?\.mark === true/);
   assert.match(profileRoute, /requests: collaborator && app\?\.requests\?\.create === true/);
-  assert.match(home, /Triple\(modules\.timeRecording, "Ponto", "time"\), Triple\(modules\.schedule, "Escala", "schedule"\)/);
-  assert.match(home, /Triple\(modules\.requests, "Solicitações", "requests"\)/);
+  assert.match(home, /Triple\(modules\?\.timeRecording == true, "Ponto", "time"\), Triple\(modules\?\.schedule == true, "Escala", "schedule"\)/);
+  assert.match(home, /Triple\(modules\?\.requests == true, "Solicitações", "requests"\)/);
 });
 
 test('Compra local abre por unidade, retoma vínculo e nota no cartão da sangria e filtra só por organização e grupo', () => {
