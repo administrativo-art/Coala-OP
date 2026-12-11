@@ -78,6 +78,7 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
 }
 /** Source-native scope fields; financial result centers never become operational units. */
 export function canViewPersonRecord(actor: ServerUserContext, source: Source, data: Record<string, unknown> | undefined): boolean {
+  if (source.id === "day-off-operation-subjects" && data?.workspaceId !== actor.workspace_id) return false;
   if (source.id === "function-salary-history-actors" && data?.actorNamespace !== "main.users") return false;
   if (source.id === "asset-history-correction-actors") {
     const person = data?.actor as { namespace?: unknown; userId?: unknown } | undefined;
@@ -340,7 +341,7 @@ export async function collectPersonSource(params: {
       : group ? db.collectionGroup(source.collection) : db.collection(source.collection);
     let query: FirebaseFirestore.Query = collection;
     if (source.field !== "__parent__") query = source.namespace === "subjectKeys" ? query.where(source.field, "array-contains-any", prepared.resolution.refs.map(subjectKey)) : query.where(source.field, source.queryMode === "array-contains" ? "array-contains" : "==", value);
-    if (["responsibility-admin", "payroll-admin", "payroll-reference", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
+    if (source.id === "day-off-operation-subjects" || ["responsibility-admin", "payroll-admin", "payroll-reference", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
     else if (DP_ADMIN_POLICIES.has(source.permissionPolicy)) query = query.where(Filter.or(
       Filter.where("workspaceId", "==", actor.workspace_id), Filter.where("workspace_id", "==", actor.workspace_id),
     ));

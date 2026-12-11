@@ -15,8 +15,31 @@ const { dayOffOperationRef } = await import('../../src/features/dp/day-offs/serv
 const { readOfficialScheduleShifts, readOfficialPersonMonth } = await import('../../src/features/dp/schedules/official-revision.server.ts');
 const localRoute = await import('../../src/app/api/dp/schedules/[scheduleId]/day-offs/local/route.ts');
 const draftRoute = await import('../../src/app/api/dp/schedules/[scheduleId]/draft-shifts/day-off/route.ts');
+const { collectPersonSource } = await import('../../src/features/privacy/person-inventory.server.ts');
 
 const date = '2027-11-10';
+test('inventário do DSR consulta o titular por UID e workspace sem confundir referência de ator', async (t) => {
+  const f = await fixture(t); forbidExternal(t);
+  const foreign = db.collection('dp_bizneo_day_off_operations').doc(`${f.key}-foreign`);
+  const actorOnly = db.collection('dp_bizneo_day_off_operations').doc(`${f.key}-actor-only`);
+  const noScope = db.collection('dp_bizneo_day_off_operations').doc(`${f.key}-no-workspace`);
+  t.after(() => Promise.all([foreign.delete(), actorOnly.delete(), noScope.delete()]));
+  await Promise.all([
+    f.operation.set({ workspaceId: f.workspaceId, userId: f.userId, unitId: f.unitId, status: 'removal_failed' }),
+    foreign.set({ workspaceId: 'foreign', userId: f.userId, unitId: f.unitId }),
+    actorOnly.set({ workspaceId: f.workspaceId, userId: 'another-person', unitId: f.unitId, actorId: f.userId }),
+    noScope.set({ userId: f.userId, unitId: f.unitId }),
+  ]);
+  const read = actor => collectPersonSource({ actor, sourceId: 'day-off-operation-subjects', ref: { namespace: 'main.users', id: f.userId }, limit: 10 });
+  const result = await read({ ...f.context, isDefaultAdmin: true });
+  assert.equal(result.status, 'complete');
+  assert.deepEqual(result.items.map(item => item.id), [f.operation.id]);
+  assert.equal(result.items[0].role, 'subject');
+  const restricted = await read(f.context);
+  assert.equal(restricted.status, 'restricted');
+  assert.deepEqual(restricted.items, []);
+});
+
 async function fixture(t) {
   const key = `local-dsr-${randomUUID().slice(0, 8)}`;
   const workspaceId = `${key}-workspace`, unitId = `${key}-unit`, userId = `${key}-person`;

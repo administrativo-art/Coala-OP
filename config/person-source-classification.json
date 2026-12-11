@@ -72,19 +72,19 @@
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",
-      "functionSha256": "a9dcb19c44aad0567b38824acf3101f9e5782f52a145a086c58b19e7ce5d068c"
+      "functionSha256": "72f3364ea871b73cf856d2df872a47d2ba21048248ccd8dfe950293eafc008b4"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(\"employees\").doc(value).collection(source.collection)",
-      "functionSha256": "a9dcb19c44aad0567b38824acf3101f9e5782f52a145a086c58b19e7ce5d068c"
+      "functionSha256": "72f3364ea871b73cf856d2df872a47d2ba21048248ccd8dfe950293eafc008b4"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collectionGroup(source.collection)",
-      "functionSha256": "a9dcb19c44aad0567b38824acf3101f9e5782f52a145a086c58b19e7ce5d068c"
+      "functionSha256": "72f3364ea871b73cf856d2df872a47d2ba21048248ccd8dfe950293eafc008b4"
     },
     {
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",
