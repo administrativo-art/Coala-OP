@@ -71,6 +71,10 @@ const env = {
   GOOGLE_CLOUD_PROJECT: TEST_PROJECT_ID,
   GCLOUD_PROJECT: TEST_PROJECT_ID,
   NEXT_DIST_DIR: ".next-e2e",
+  ...(process.argv.includes("--cash-native") ? {
+    NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: "8288", NEXT_PUBLIC_AUTH_EMULATOR_PORT: "9298",
+    NEXT_DIST_DIR: ".next-cash-native-e2e",
+  } : {}),
   ...(process.argv.includes('--salary-history') ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '18087', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '19087' } : {}),
   ...(payrollPortalOnly ? {
     PAYROLL_PORTAL_E2E: "1", E2E_PORT: "3026", NEXT_DIST_DIR: ".next-payroll-portal-e2e",
@@ -87,7 +91,7 @@ const child = spawn(
     "--project",
     TEST_PROJECT_ID,
     "--config",
-    (inboxTreatmentOnly || payrollPortalOnly) ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
+    process.argv.includes("--cash-native") ? "firebase.cash-native.test.json" : (inboxTreatmentOnly || payrollPortalOnly) ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
     "--only",
     "auth,firestore",
     payrollPortalOnly
@@ -142,6 +146,8 @@ const child = spawn(
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/vacations.spec.ts --grep "descarte exige motivo"'
       : process.argv.includes('--stock-untracked')
       ? 'npm run test:e2e:playwright -- tests/e2e/stock/untracked-lots.spec.ts'
+      : process.argv.includes("--cash-native")
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/cash-counting.spec.ts --grep "PDV e Caixa nativos"'
       : "npm run test:e2e:playwright",
   ],
   { env, shell: process.platform === "win32", stdio: "inherit" },

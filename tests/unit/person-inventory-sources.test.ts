@@ -397,3 +397,17 @@ test('tarefas declaram atores e participantes legados sem liberar inventário pe
   assert.equal(idempotency.field, 'idempotencyUserId'); assert.equal(idempotency.role, 'actor');
   assert.equal(idempotency.namespace, 'main.users'); assert.equal(idempotency.coverage, 'legacy_gap');
 });
+
+
+test('cash sources classify actors under their parent and enforce cash permission plus unit', () => {
+  const actor = { workspace_id: 'coala', isDefaultAdmin: false, userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: ['unit-a'] }, permissions: { financial: { view: true, cashClosures: { view: true } } } } as Parameters<typeof canViewPersonSource>[0];
+  for (const id of ['cash-closure-line-counters', 'cash-closure-operator-approvers']) {
+    const source = PERSON_SOURCES.find(item => item.id === id)!;
+    assert.equal(source.parentCollection, 'cashClosures');
+    assert.equal(source.namespace, 'main.users'); assert.equal(source.role, 'actor');
+    assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', kioskId: 'unit-a' }), true);
+    assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', kioskId: 'unit-b' }), false);
+    assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'other', kioskId: 'unit-a' }), false);
+    assert.equal(canViewPersonSource({ ...actor, permissions: { financial: { view: true } } } as typeof actor, source), false);
+  }
+});

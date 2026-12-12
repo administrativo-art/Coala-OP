@@ -1,4 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
+import { getApps, initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
+import { assertFirestoreEmulatorSafety } from "../../helpers/firestore-emulator-safety.mjs";
+import { todayInClosureTimezone, shiftClosureDate } from "../../../src/features/financial/cash-closures/date";
+import { applyNativeConference } from "../../../src/features/financial/cash-closures/native-conference";
+import { cashSupplyMovementFingerprint } from "../../../src/features/financial/cash-closures/supply-classification";
+import type { CashClosureLine } from "../../../src/features/financial/cash-closures/types";
 
 import { E2E_CASH_COUNTING, E2E_USER, resetFinancialE2EFixtures } from "../support/global-setup";
 
@@ -41,3 +48,90 @@ test("percorre o modal redesenhado da data até a conferência do operador", asy
   await expect(dialog.getByLabel(`Valor informado pelo Caixa em Dinheiro para ${E2E_CASH_COUNTING.operatorName}`)).toBeVisible();
   await expect(dialog.getByLabel(`Valor contado agora em Dinheiro para ${E2E_CASH_COUNTING.operatorName}`)).toBeVisible();
 });
+
+
+async function nativeHydrationFixture(page: Page) {
+  assertFirestoreEmulatorSafety({ projectId: "demo-coala-e2e" });
+  const app = getApps().find(item => item.name === "native-cash-e2e") ?? initializeApp({ projectId: "demo-coala-e2e" }, "native-cash-e2e");
+  const db = getFirestore(app, "coala-financeiro");
+  const date = shiftClosureDate(todayInClosureTimezone(), -1);
+  const closureId = `${E2E_CASH_COUNTING.kioskId}_${date}`;
+  const ref = db.collection("cashClosures").doc(closureId).collection("lines").doc(`${E2E_CASH_COUNTING.operatorId}_cash`);
+  const movement = { id: "e2e-fund", kind: "supply" as const, amountCents: 4000, occurredAt: `${date}T15:00:00`, date, operatorId: E2E_CASH_COUNTING.operatorId, terminalId: "TERM-A", paymentMethodId: "0", paymentMethodName: null, isCash: true, cancelled: false };
+  const now = new Date().toISOString();
+  await ref.update({ expectedCents: 12000, calculatedExpectedCents: 12000, pdvSales: { version: 1, amountCents: 8000 },
+    countedCents: 8000, countedBy: E2E_USER.uid, countedAt: now,
+    metadata: { grossCashCents: 10000, changeCents: 2000, supplyCents: 4000, cashMovements: [movement], supplyClassifications: [{ movementId: movement.id, movementFingerprint: cashSupplyMovementFingerprint(movement), kind: "cash_fund", classifiedAt: now, classifiedBy: E2E_USER.uid, classifiedByName: "Teste" }] } });
+  let calls = 0;
+  let releaseHydration!: () => void;
+  const hydrationGate = new Promise<void>(resolve => { releaseHydration = resolve; });
+  await page.route(`**/api/financial/cash-closures/${closureId}/native-conference`, async route => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({ operatorId: E2E_CASH_COUNTING.operatorId });
+    calls++;
+    await hydrationGate;
+    const current = (await ref.get()).data() as CashClosureLine;
+    await ref.set(applyNativeConference(current, { version: 1, fetchedAt: now, expectedCents: 13200, reportedCents: 12000,
+      entries: [{ conferenceId: "e2e-native-1", operatorNamespace: "pdvlegal.usuariopdv", filialId: "e2e-filial", operatorId: E2E_CASH_COUNTING.operatorId,
+        terminalId: "TERM-A", startedAt: `${date}T15:00:00`, endedAt: `${date}T22:00:00`, paymentMethodId: "1", paymentName: "DINHEIRO", expectedCents: 13200, reportedCents: 12000, differenceCents: -1200 }] }, now));
+    const response = await page.request.get(new URL(`/api/financial/cash-closures/${closureId}`, route.request().url()).toString(), { headers: { Authorization: route.request().headers().authorization } });
+    expect(response.ok()).toBe(true);
+    await route.fulfill({ response });
+  });
+  return { date, closureId, calls: () => calls, releaseHydration };
+}
+
+for (const surface of ["modal", "página"] as const) {
+  test(`hidrata PDV e Caixa nativos e salva somente Financeiro no ${surface}`, async ({ page }) => {
+    test.setTimeout(420_000);
+    const source = await nativeHydrationFixture(page);
+    await login(page);
+    let area = page.locator("body");
+    if (surface === "modal") {
+      await page.goto(`/dashboard/financial/cash-closures/sessions/${E2E_CASH_COUNTING.sessionId}`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: new RegExp(E2E_CASH_COUNTING.kioskName) }).last().click();
+      area = page.getByRole("dialog");
+      await area.getByRole("button", { name: /Ontem/ }).click();
+      await area.getByRole("button", { name: "Escolher operador" }).click();
+      await area.getByRole("button", { name: "Começar contagem" }).click();
+    } else {
+      await page.goto(`/dashboard/financial/cash-closures/${E2E_CASH_COUNTING.kioskId}/${source.date.replaceAll("-", "/")}?sessionId=${E2E_CASH_COUNTING.sessionId}`, { waitUntil: "domcontentloaded" });
+    }
+    const channel = surface === "modal" ? "Dinheiro" : "Dinheiro líquido";
+    const reported = area.getByLabel(`Valor informado pelo Caixa em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
+    const physical = area.getByLabel(`${surface === "modal" ? "Valor contado agora" : "Valor conferido pelo Financeiro"} em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
+    await expect.poll(source.calls, { timeout: 30_000 }).toBe(1);
+    await expect(physical).toHaveValue("80,00");
+    await expect(physical).toBeDisabled();
+    source.releaseHydration();
+    await expect(reported).toHaveValue("120,00", { timeout: 180_000 });
+    await expect(reported).toBeDisabled();
+    await expect(physical).toHaveValue("80,00");
+    await expect(physical).toBeEnabled();
+    await expect(area.getByText("R$ 132,00", { exact: true }).first()).toBeVisible();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const patches: Array<{ lines: Array<Record<string, unknown>> }> = [];
+    await page.route(`**/api/financial/cash-closures/${source.closureId}`, async route => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      patches.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({ response });
+    });
+    await physical.fill("81,00");
+    await expect.poll(() => patches.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    // Hold the server response: these values must be calculated by the local editor.
+    await expect(area.getByText(/11,00/).first()).toBeVisible();
+    await expect(area.getByText(/(?:Sobra|\+)\s*(?:R\$\s*)?1,00|R\$\s*1,00/).first()).toBeVisible();
+    const saved = page.waitForResponse(response => response.request().method() === "PATCH" && response.url().endsWith(`/cash-closures/${source.closureId}`));
+    release();
+    expect((await saved).ok()).toBe(true);
+    for (const patch of patches) for (const line of patch.lines) {
+      expect(Object.hasOwn(line, "reportedCents")).toBe(false);
+      expect(line.countedCents).toBeDefined();
+    }
+    await expect.poll(source.calls).toBe(1);
+    await expect(physical).toHaveValue("81,00");
+  });
+}

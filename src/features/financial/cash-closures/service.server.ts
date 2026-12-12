@@ -5,6 +5,7 @@ import { resolvePdvFilialId } from "@/lib/kiosk-identifiers";
 import {
   fetchAllCouponsForDay,
   fetchPdvLegalCashMovementSources,
+  fetchPdvLegalCashConferences,
   fetchPdvLegalUsers,
   getAccessToken,
 } from "@/lib/integrations/pdv-legal-admin";
@@ -12,7 +13,8 @@ import type { ServerUserContext } from "@/lib/auth-server";
 import { buildCashClosureFromPdv } from "./build-cash-closure";
 import { autoLinkAppPreLinks } from "./withdrawal-classification.server";
 import { parsePdvCashMovements } from "./pdv-cash-movements";
-import { recordCashClosureSyncError, upsertClosureFromPdv } from "./repository.server";
+import { getCashClosure, importNativeCashConference, recordCashClosureSyncError, upsertClosureFromPdv } from "./repository.server";
+import { assertCashClosureAccess } from "./access.server";
 import type { CashClosureActor } from "./types";
 
 async function resolveKiosk(kioskId: string) {
@@ -33,6 +35,21 @@ async function resolveKiosk(kioskId: string) {
     name: typeof data.name === "string" && data.name.trim() ? data.name.trim() : snapshot.id,
     pdvFilialId,
   };
+}
+
+export async function hydrateNativeCashConference(closureId: string, operatorId: string, context: ServerUserContext) {
+  const current = await getCashClosure(closureId);
+  if (!current) throw new Error("Fechamento não encontrado.");
+  if (current.closure.workspaceId !== context.workspace_id) throw new Error("Fechamento fora do workspace.");
+  assertCashClosureAccess(context, "resync", current.closure.kioskId);
+  if (!current.lines.some(line => line.operatorId === operatorId)) throw new Error("Operador não pertence ao fechamento.");
+  if (current.closure.status === "approved" || current.operators.some(operator => operator.operatorId === operatorId && operator.status === "approved")) throw new Error("Operador finalizado; reabra antes de atualizar a origem.");
+  const kiosk = await resolveKiosk(current.closure.kioskId);
+  if (kiosk.pdvFilialId !== current.closure.pdvFilialId) throw new Error("A filial do fechamento mudou.");
+  const token = await getAccessToken();
+  const raw = await fetchPdvLegalCashConferences(token, current.closure.date, kiosk.pdvFilialId);
+  return importNativeCashConference({ id: closureId, operatorId, raw, context,
+    scope: { kioskId: kiosk.id, date: current.closure.date, pdvFilialId: kiosk.pdvFilialId } });
 }
 
 export async function syncCashClosure(input: {

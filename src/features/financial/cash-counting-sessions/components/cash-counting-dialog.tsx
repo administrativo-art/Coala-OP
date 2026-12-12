@@ -180,6 +180,7 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
   const loadRequestId = useRef(0);
   const activeDate = useRef("");
   const initializedKey = useRef<string | null>(null);
+  const nativeHydrationAttempted = useRef(new Set<string>());
 
   useEffect(() => { latestData.current = data; }, [data]);
 
@@ -284,7 +285,7 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
               countingSessionId: session.id,
               lines: draft.lines.filter((line) => dirtyIds.has(line.id)).map((line) => ({
                 id: line.id,
-                reportedCents: line.reportedCents,
+                ...(line.nativeConference || line.nativeConferenceMissing ? {} : { reportedCents: line.reportedCents }),
                 countedCents: line.countedCents,
               })),
             },
@@ -500,6 +501,24 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
   }
 
   const groups = useMemo(() => groupsFromPayload(data), [data]);
+  useEffect(() => {
+    if (!open || !data || loading || working || saveState !== "idle" || (!isDefaultAdmin && !permissions.financial?.cashClosures?.resync) || data.closure.status === "approved") return;
+    const candidate = groups.find(group => group.operator?.status !== "approved"
+      && !nativeHydrationAttempted.current.has(`${data.closure.id}:${group.operatorId}`)
+      && group.lines.some(line => !line.nativeConference));
+    if (!candidate) return;
+    const closureId = data.closure.id;
+    nativeHydrationAttempted.current.add(`${closureId}:${candidate.operatorId}`);
+    const revision = draftRevision.current;
+    setWorking("native");
+    void api<ClosurePayload>(`/api/financial/cash-closures/${encodeURIComponent(closureId)}/native-conference`, { method: "POST", json: { operatorId: candidate.operatorId } }).then(payload => {
+      if (latestData.current?.closure.id !== closureId || !isCurrentDraftRevision(revision, draftRevision.current)) return;
+      const next = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
+      latestData.current = next;
+      setData(next);
+    }).catch(error => toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao consultar o encerramento do PDV." }))
+      .finally(() => setWorking(null));
+  }, [open, data, loading, working, saveState, isDefaultAdmin, permissions.financial?.cashClosures?.resync, groups, api, toast]);
   const savedTime = lastSavedAt
     ? new Date(lastSavedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
     : null;
@@ -511,8 +530,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
     ? cashSupplyClassificationSummary(activeGroup.lines, { operatorStatus: activeOperator?.status })
     : { required: false, total: 0, pending: 0, cashFundCents: 0, supplyCents: 0 };
   const missingSupplyClassification = supplySummary.required && supplySummary.pending > 0;
-  const canEditReported = editable && !!permissions.financial?.cashClosures?.edit && !operatorFinalized;
-  const canEditCounted = editable && !!permissions.financial?.cashClosures?.approve && !operatorFinalized;
+  const canEditReported = editable && !!permissions.financial?.cashClosures?.edit && !operatorFinalized && working !== "native";
+  const canEditCounted = editable && !!permissions.financial?.cashClosures?.approve && !operatorFinalized && working !== "native";
   const canReopen = editable && (isDefaultAdmin || !!permissions.financial?.cashClosures?.reopen);
   const hasWithdrawals = activeGroup?.lines.some((line) => (line.metadata.withdrawalCents ?? 0) > 0) ?? false;
   const operatorTotals = activeGroup?.lines.reduce((totals, line) => ({
@@ -525,8 +544,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
 
   function renderOperatorChannels() {
     if (!activeGroup) return null;
-    const manualLines = activeGroup.lines.filter((line) => !isPdvAutoCountedChannel(line.channel));
-    const automaticLines = activeGroup.lines.filter((line) => isPdvAutoCountedChannel(line.channel));
+    const manualLines = activeGroup.lines.filter((line) => (!isPdvAutoCountedChannel(line.channel) || !!line.nativeConference || !!line.nativeConferenceMissing));
+    const automaticLines = activeGroup.lines.filter((line) => isPdvAutoCountedChannel(line.channel) && !line.nativeConference && !line.nativeConferenceMissing);
     return <div className="space-y-4">
       <div className="overflow-hidden rounded-2xl border border-ds-border bg-white shadow-xs">
         <div className="hidden grid-cols-[minmax(140px,1.1fr)_repeat(3,minmax(0,1fr))] gap-3 border-b border-ds-border bg-ds-muted px-4 py-3 text-[11px] font-extrabold uppercase tracking-wide text-ds-ink-muted sm:grid">
@@ -542,7 +561,7 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
         <div className="grid min-w-0 grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(140px,1.1fr)_repeat(3,minmax(0,1fr))]">
           <strong className="text-sm">{line.channelLabel}</strong>
           <div className="min-w-0"><span className="block text-[11px] font-semibold text-ds-ink-muted sm:hidden">PDV · esperado</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{formatBRL(line.expectedCents)}</strong></div>
-          <div className="min-w-0"><span className="block text-[11px] font-semibold text-ds-ink-muted sm:hidden">Caixa · informado</span><CentsInput value={line.reportedCents} onChange={(value) => updateClosureLine(line.id, { reportedCents: value })} disabled={!canEditReported} ariaLabel={`Valor informado pelo Caixa em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", !canEditReported && "border-transparent bg-transparent px-0 shadow-none")} /></div>
+          <div className="min-w-0"><span className="block text-[11px] font-semibold text-ds-ink-muted sm:hidden">Caixa · informado</span><CentsInput value={line.reportedCents} onChange={(value) => updateClosureLine(line.id, { reportedCents: value })} disabled={!canEditReported || !!line.nativeConference || !!line.nativeConferenceMissing} ariaLabel={`Valor informado pelo Caixa em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", (!canEditReported || !!line.nativeConference || !!line.nativeConferenceMissing) && "border-transparent bg-transparent px-0 shadow-none")} /></div>
           <div className="min-w-0 rounded-lg bg-ds-accent-soft p-1"><span className="block px-2 pt-1 text-[11px] font-semibold text-ds-accent-ink sm:hidden">Financeiro · contado agora</span><CentsInput value={line.countedCents} onChange={(value) => updateClosureLine(line.id, { countedCents: value })} disabled={!canEditCounted} ariaLabel={`Valor contado agora em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", !canEditCounted && "border-transparent bg-transparent px-0 shadow-none")} /></div>
         </div>
         {(line.reportedCents !== null || line.countedCents !== null) && <div className="grid items-stretch gap-2 text-xs lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.1fr)]">

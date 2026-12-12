@@ -52,6 +52,7 @@ import {
   todayInClosureTimezone,
 } from "../date";
 import type { CashClosure, CashClosureLine, CashClosureWithLines } from "../types";
+import { financeExpectedCentsForLine, financeReportedCentsForLine } from "../supply-classification";
 import { isPdvAutoCountedChannel } from "../channel-normalization";
 import { cashDepositBatchReferenceFromId } from "../../cash-deposits/references";
 import { isCurrentDraftRevision, persistLatestDraft } from "../latest-draft-save";
@@ -148,7 +149,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
   const latestData = useRef<CashClosureWithLines | null>(null);
   const draftRevision = useRef(0);
   const saveInFlight = useRef<Promise<void> | null>(null);
-  const intervalBackfillAttempted = useRef(false);
+  const nativeHydrationAttempted = useRef(new Set<string>());
   const closureId = `${kioskId}_${date}`;
   const [dateYear, dateMonth] = date.split("-").map(Number);
   const monthLabel = formatClosureMonthLabel(dateYear, dateMonth);
@@ -231,7 +232,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
               ...(countingSessionId ? { countingSessionId } : {}),
               lines: draft.lines.map((line) => ({
                 id: line.id,
-                reportedCents: line.reportedCents,
+                ...(line.nativeConference || line.nativeConferenceMissing ? {} : { reportedCents: line.reportedCents }),
                 countedCents: line.countedCents,
               })),
             },
@@ -281,10 +282,9 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
       if (line.id !== id) return line;
       const next = { ...line, ...patch };
       next.reportedDifferenceCents = next.reportedCents === null ? null : next.reportedCents - next.expectedCents;
-      next.conferenceDifferenceCents = next.countedCents === null || next.reportedCents === null
-        ? null
-        : next.countedCents - next.reportedCents;
-      next.differenceCents = next.countedCents === null ? null : next.countedCents - next.expectedCents;
+      const financeReported = financeReportedCentsForLine(next);
+      next.conferenceDifferenceCents = next.countedCents === null || financeReported === null ? null : next.countedCents - financeReported;
+      next.differenceCents = next.countedCents === null ? null : next.countedCents - financeExpectedCentsForLine(next);
       next.status = next.differenceCents === null ? "pending" : next.differenceCents === 0 ? "matched" : "divergent";
       return next;
     });
@@ -307,15 +307,46 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     }
   }
 
+  const hydrateNativeOperator = useCallback(async (operatorId: string) => api<CashClosureApiPayload>(
+    `/api/financial/cash-closures/${encodeURIComponent(closureId)}/native-conference`,
+    { method: "POST", json: { operatorId } },
+  ), [api, closureId]);
+
+  useEffect(() => {
+    if (!data || loading || working || saveState !== "idle" || !permissions.financial?.cashClosures?.resync || data.closure.status === "approved") return;
+    const candidate = data.operators.find(operator => operator.status !== "approved"
+      && !nativeHydrationAttempted.current.has(`${closureId}:${operator.operatorId}`)
+      && data.lines.some(line => line.operatorId === operator.operatorId && !line.nativeConference));
+    if (!candidate) return;
+    nativeHydrationAttempted.current.add(`${closureId}:${candidate.operatorId}`);
+    const revision = draftRevision.current;
+    setWorking("native");
+    void hydrateNativeOperator(candidate.operatorId).then(payload => {
+      if (!isCurrentDraftRevision(revision, draftRevision.current)) return;
+      const next = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
+      latestData.current = next;
+      setData(next);
+    }).catch(error => toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao consultar o encerramento do PDV." }))
+      .finally(() => setWorking(null));
+  }, [data, loading, working, saveState, permissions.financial?.cashClosures?.resync, closureId, hydrateNativeOperator, toast]);
+
   const sync = useCallback(async () => {
     setWorking("sync");
     try {
       if (["dirty", "saving", "error"].includes(saveState)) await save();
       const requestRevision = draftRevision.current;
-      const payload = await api<CashClosureApiPayload>("/api/financial/cash-closures/sync", {
-        method: "POST",
-        json: { kioskId, date },
-      });
+      let payload: CashClosureApiPayload;
+      const current = latestData.current;
+      if (current && current.operators.some(operator => operator.status !== "approved")) {
+        payload = current;
+        for (const operator of current.operators.filter(item => item.status !== "approved")) {
+          payload = await hydrateNativeOperator(operator.operatorId);
+        }
+      } else if (current) {
+        return;
+      } else {
+        payload = await api<CashClosureApiPayload>("/api/financial/cash-closures/sync", { method: "POST", json: { kioskId, date } });
+      }
       if (!isCurrentDraftRevision(requestRevision, draftRevision.current)) {
         setSaveState("dirty");
         toast({ title: "PDV ressincronizado; alterações locais mantidas para salvar." });
@@ -331,22 +362,8 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     } finally {
       setWorking(null);
     }
-  }, [api, date, kioskId, save, saveState, toast]);
+  }, [api, date, kioskId, save, saveState, toast, hydrateNativeOperator]);
 
-  useEffect(() => {
-    const needsIntervalBackfill =
-      !!data &&
-      ["draft", "reopened"].includes(data.closure.status) &&
-      data.lines.length > 0 &&
-      data.lines.some((line) => !line.metadata.firstCouponAt || !line.metadata.lastCouponAt);
-    if (
-      !needsIntervalBackfill ||
-      !permissions.financial?.cashClosures?.resync ||
-      intervalBackfillAttempted.current
-    ) return;
-    intervalBackfillAttempted.current = true;
-    void sync();
-  }, [data, permissions.financial?.cashClosures?.resync, sync]);
 
   async function finalizeCount(operatorId: string, operatorName: string) {
     setWorking(`finalize:${operatorId}`);
@@ -578,7 +595,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
 
     <div className="flex items-center gap-2.5 rounded-xl border border-ds-border bg-white px-4 py-2.5 text-[12.5px] text-ds-ink-muted">
       <LockKeyhole className="h-4 w-4 shrink-0 text-ds-ink-faint" />
-      <span><strong className="text-ds-ink-2">Pix e cartões são conferidos automaticamente pelo PDV</strong> e ficam travados. No <strong className="text-ds-ink-2">dinheiro</strong>, Caixa e Financeiro informam contagens independentes.</span>
+      <span><strong className="text-ds-ink-2">PDV e Caixa vêm do encerramento oficial do PDV</strong> e ficam travados após a importação. O <strong className="text-ds-ink-2">Financeiro</strong> registra a conferência física separadamente.</span>
     </div>
     {!countingSessionId && data.closure.status !== "approved" && <div className="flex items-center justify-between gap-3 rounded-xl border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-[12.5px] text-ds-alert-ink"><span>O acesso direto permite informar os valores do Caixa, mas a conferência do Financeiro e a finalização só ficam disponíveis dentro de uma sessão de contagem.</span><Button asChild size="sm" variant="outline" className="shrink-0 border-ds-alert-border bg-white"><Link href="/dashboard/financial/cash-closures/sessions/new">Abrir sessão</Link></Button></div>}
 
@@ -608,8 +625,8 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
       const interval = operatorInterval(group.lines);
       const groupResult = financePending ? null : resultText(difference);
       const operatorFinalized = group.operator?.status === "approved";
-      const groupCashierEditable = cashierEditable && !operatorFinalized;
-      const groupFinanceEditable = financeEditable && !operatorFinalized;
+      const groupCashierEditable = cashierEditable && !operatorFinalized && working !== "native";
+      const groupFinanceEditable = financeEditable && !operatorFinalized && working !== "native";
       return <Card key={group.key} className="overflow-hidden rounded-[18px] border-ds-border shadow-[0_2px_10px_rgba(15,23,42,.05)]">
         <CardHeader className="border-b border-ds-border px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -629,13 +646,14 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
             const result = resultText(line.differenceCents);
             const hasReportedDifference = (line.reportedDifferenceCents ?? 0) < 0;
             const hasFinanceDifference = line.countedCents !== null && (line.differenceCents ?? 0) < 0;
-            const automatic = isPdvAutoCountedChannel(line.channel);
+            const native = !!line.nativeConference || !!line.nativeConferenceMissing;
+            const automatic = isPdvAutoCountedChannel(line.channel) && !native;
             const complete = line.reportedCents !== null && line.countedCents !== null;
             return <div key={line.id} className={cn("grid gap-3 border-b border-ds-border px-5 py-3.5 last:border-b-0 lg:grid-cols-[14px_minmax(170px,1.5fr)_150px_150px_150px_minmax(150px,190px)] lg:items-center", (hasReportedDifference || hasFinanceDifference || line.expectedAdjustmentNeedsReview) && "bg-ds-danger-bg")}>
               <span className={cn("hidden h-[34px] w-[5px] rounded-full lg:block", complete && line.differenceCents === 0 ? "bg-ds-ok" : complete ? "bg-ds-danger" : "bg-ds-warn")} />
-              <div className="flex items-center gap-2.5 font-semibold"><ChannelIcon line={line} /><span>{channelName(line)}{line.channel === "cash" && <span className="mt-0.5 block text-[10.5px] font-medium text-ds-ink-faint">{formatBRL(line.metadata.grossCashCents ?? line.calculatedExpectedCents)} recebido − {formatBRL(line.metadata.changeCents ?? 0)} troco + {formatBRL(line.metadata.supplyCents ?? 0)} suprimentos − {formatBRL(line.metadata.withdrawalCents ?? 0)} sangrias</span>}</span>{line.channel === "cash" && <Popover><PopoverTrigger asChild><Button size="icon" variant="ghost" className="h-7 w-7"><Info className="h-4 w-4" /><span className="sr-only">Ver composição do dinheiro</span></Button></PopoverTrigger><PopoverContent align="start" className="w-80 space-y-2 text-sm"><p className="font-semibold">Composição do dinheiro</p><div className="flex justify-between"><span>Recebido</span><strong>{formatBRL(line.metadata.grossCashCents ?? line.calculatedExpectedCents)}</strong></div><div className="flex justify-between"><span>Troco</span><strong>- {formatBRL(line.metadata.changeCents ?? 0)}</strong></div><div className="flex justify-between"><span>Suprimentos</span><strong>+ {formatBRL(line.metadata.supplyCents ?? 0)}</strong></div><div className="flex justify-between"><span>Sangrias</span><strong>- {formatBRL(line.metadata.withdrawalCents ?? 0)}</strong></div><div className="flex justify-between border-t pt-2"><span>Calculado pelo sistema</span><strong>{formatBRL(line.calculatedExpectedCents)}</strong></div>{line.expectedAdjustedAt && <><div className="flex justify-between"><span>Ajuste manual</span><strong>{formatBRL(line.expectedAdjustmentCents)}</strong></div><p className="rounded-md bg-ds-warn-bg p-2 text-xs text-ds-alert-ink">{line.expectedAdjustmentReason}</p></>}<div className="flex justify-between border-t pt-2"><span>Esperado efetivo</span><strong>{formatBRL(line.expectedCents)}</strong></div></PopoverContent></Popover>}</div>
-              <div className="flex items-center justify-end gap-1.5"><div className="text-right font-mono text-sm">{formatBRL(line.expectedCents)}</div>{line.expectedAdjustedAt && <Badge variant="outline" className={cn("h-5 rounded-full px-1.5 text-[9px]", line.expectedAdjustmentNeedsReview ? "border-ds-confirm-border bg-ds-danger-bg text-ds-danger" : "border-ds-alert-border bg-ds-warn-bg text-ds-alert-ink")}>{line.expectedAdjustmentNeedsReview ? "Revisar" : "Ajustado"}</Badge>}{expectedEditable && !operatorFinalized && <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openExpectedAdjustment(line)}><Pencil className="h-3.5 w-3.5" /><span className="sr-only">Corrigir esperado de {channelName(line)}</span></Button>}</div>
-              <div className="relative"><CentsInput value={line.reportedCents} onChange={(value) => updateLine(line.id, { reportedCents: value })} disabled={!groupCashierEditable || automatic} ariaLabel={`Valor informado pelo Caixa em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", automatic && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", groupCashierEditable && !automatic && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{automatic && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}</div>
+              <div className="flex items-center gap-2.5 font-semibold"><ChannelIcon line={line} /><span>{channelName(line)}{native && <span className="mt-0.5 block text-[10.5px] font-medium text-ds-ink-faint">Conferência de encerramento do PDV</span>}{line.channel === "cash" && !native && <span className="mt-0.5 block text-[10.5px] font-medium text-ds-ink-faint">{formatBRL(line.metadata.grossCashCents ?? line.calculatedExpectedCents)} recebido − {formatBRL(line.metadata.changeCents ?? 0)} troco + {formatBRL(line.metadata.supplyCents ?? 0)} suprimentos − {formatBRL(line.metadata.withdrawalCents ?? 0)} sangrias</span>}</span>{line.channel === "cash" && !native && <Popover><PopoverTrigger asChild><Button size="icon" variant="ghost" className="h-7 w-7"><Info className="h-4 w-4" /><span className="sr-only">Ver composição do dinheiro</span></Button></PopoverTrigger><PopoverContent align="start" className="w-80 space-y-2 text-sm"><p className="font-semibold">Composição do dinheiro</p><div className="flex justify-between"><span>Recebido</span><strong>{formatBRL(line.metadata.grossCashCents ?? line.calculatedExpectedCents)}</strong></div><div className="flex justify-between"><span>Troco</span><strong>- {formatBRL(line.metadata.changeCents ?? 0)}</strong></div><div className="flex justify-between"><span>Suprimentos</span><strong>+ {formatBRL(line.metadata.supplyCents ?? 0)}</strong></div><div className="flex justify-between"><span>Sangrias</span><strong>- {formatBRL(line.metadata.withdrawalCents ?? 0)}</strong></div><div className="flex justify-between border-t pt-2"><span>Calculado pelo sistema</span><strong>{formatBRL(line.calculatedExpectedCents)}</strong></div>{line.expectedAdjustedAt && <><div className="flex justify-between"><span>Ajuste manual</span><strong>{formatBRL(line.expectedAdjustmentCents)}</strong></div><p className="rounded-md bg-ds-warn-bg p-2 text-xs text-ds-alert-ink">{line.expectedAdjustmentReason}</p></>}<div className="flex justify-between border-t pt-2"><span>Esperado efetivo</span><strong>{formatBRL(line.expectedCents)}</strong></div></PopoverContent></Popover>}</div>
+              <div className="flex items-center justify-end gap-1.5"><div className="text-right font-mono text-sm">{line.nativeConferenceMissing ? "—" : formatBRL(line.expectedCents)}</div>{line.expectedAdjustedAt && <Badge variant="outline" className={cn("h-5 rounded-full px-1.5 text-[9px]", line.expectedAdjustmentNeedsReview ? "border-ds-confirm-border bg-ds-danger-bg text-ds-danger" : "border-ds-alert-border bg-ds-warn-bg text-ds-alert-ink")}>{line.expectedAdjustmentNeedsReview ? "Revisar" : "Ajustado"}</Badge>}{expectedEditable && !operatorFinalized && !native && <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openExpectedAdjustment(line)}><Pencil className="h-3.5 w-3.5" /><span className="sr-only">Corrigir esperado de {channelName(line)}</span></Button>}</div>
+              <div className="relative"><CentsInput value={line.reportedCents} onChange={(value) => updateLine(line.id, { reportedCents: value })} disabled={!groupCashierEditable || automatic || native} ariaLabel={`Valor informado pelo Caixa em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", (automatic || native) && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", groupCashierEditable && !automatic && !native && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{(automatic || native) && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}</div>
               <div className="relative"><CentsInput value={line.countedCents} onChange={(value) => updateLine(line.id, { countedCents: value })} disabled={!groupFinanceEditable || automatic} ariaLabel={`Valor conferido pelo Financeiro em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", automatic && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", groupFinanceEditable && !automatic && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{automatic && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}</div>
               <div><strong className={cn("inline-flex min-h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", line.reportedCents === null || line.countedCents === null ? "bg-ds-muted text-ds-ink-muted" : line.differenceCents === 0 ? "bg-ds-ok-bg text-ds-ok" : (line.differenceCents ?? 0) > 0 ? "bg-ds-info-bg text-ds-info" : "bg-ds-danger-bg text-ds-danger")}>{line.reportedCents === null ? "Caixa não informou" : line.countedCents === null ? "Aguardando Financeiro" : automatic ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Conferido</> : result.label}</strong>{hasReportedDifference && <p className="mt-1 text-[10.5px] text-ds-ink-muted">Caixa × PDV: {differenceLabel(line.reportedDifferenceCents)}</p>}{line.conferenceDifferenceCents !== null && line.conferenceDifferenceCents !== 0 && <p className="text-[10.5px] text-ds-ink-muted">Financeiro × Caixa: {differenceLabel(line.conferenceDifferenceCents)}</p>}</div>
               {line.note && <p className="text-xs text-ds-ink-muted lg:col-span-6 lg:pl-[29px]">Justificativa registrada: {line.note}</p>}

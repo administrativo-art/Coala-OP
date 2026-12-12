@@ -82,6 +82,22 @@ Evidências locais: [unitários](../../../tests/unit/cash-withdrawal-classificat
 
 ## Verificação e limites
 
+### Valores originais do encerramento do PDV (12/12/2026)
+
+[`POST /api/financial/cash-closures/[closureId]/native-conference`](../../../src/app/api/financial/cash-closures/%5BclosureId%5D/native-conference/route.ts) importa somente a origem de um operador existente. Exige sessão ativa, `cashClosures.resync`, workspace e unidade; recebe apenas `operatorId`. O servidor consulta `GET conferenciacaixa/get/{dataInicial}/{dataFinal}/{filiais}` para a data de encerramento e filial cadastrada, conforme o [contrato oficial](https://api.tabletcloud.com.br/Help/Api/GET-conferenciacaixa-get-dataInicial-dataFinal-filiais). Não chama a sincronização de cupons, conciliação de sangrias ou geração de despesas.
+
+`valorpdv` é o esperado bruto na coluna PDV e `valorinformado` é a declaração original do Caixa, inclusive zero. Esses dados não são uma contagem humana do Financeiro. O endpoint entrega totais por forma de pagamento; não decompõe o declarado em vendas/fundo/sangria. As deduções de fundo classificado continuam nos helpers existentes, sem subtrair o fundo na gravação dos originais.
+
+O [parser](../../../src/features/financial/cash-closures/native-conference.ts) agrega todos os encerramentos oficiais válidos da filial/ID do operador/data de encerramento, preservando terminal e intervalo de cada registro. A presença do terminal nos cupons ou movimentos não é requisito: a fonte oficial prevalece sobre cupons incompletos. IDs, terminal não vazio, timestamps e intervalo são validados; códigos duplicados divergentes e janelas sobrepostas no mesmo terminal são recusados. A ordenação por início/fim/terminal/código é determinística. Ausência de conferência retorna `available:false`, sem fabricar zero nem apagar fontes. Canais oficiais sem linha de cupons recebem linha própria, com receita de cupons desconhecida. Linhas oficiais e Financeiro nulo sobrevivem à ressincronização dos cupons. Códigos, namespace `pdvlegal.usuariopdv`, terminal, janela e valores ficam em `cashClosures/{id}/lines/{lineId}.nativeConference`; não há equivalência com outra pessoa por nome.
+
+A transação revalida escopo e permissão, mantém notas, contagem humana, autor e horário do Financeiro, e não reabre operadores aprovados. Valores anteriores com autor `system:pdv` deixam de representar uma conferência humana nas linhas nativas. A importação mantém estados e depósitos e grava auditoria `native_conference_imported` e agregados; a projeção mensal usa o mecanismo existente. Os originais são somente leitura também no servidor: o PATCH do rascunho não muda a declaração nativa e o ajuste manual do esperado nativo é recusado.
+
+A página e o modal tentam hidratar operadores legados abertos sem origem nativa uma vez por alvo/montagem, quando há permissão de ressincronizar. Durante essa consulta, as entradas de Caixa e Financeiro ficam temporariamente desabilitadas; ao concluir ou falhar, voltam às permissões normais, preservando o rascunho existente. Não há polling nem escrita em GET. Erros preservam dados carregados; mudanças locais impedem substituir o rascunho pela resposta tardia. A mesma fonte é idempotente. A atualização de fechamento existente pela página usa a operação delimitada de origem.
+
+Pré-voo por operador: leitura do fechamento com limites existentes (350 linhas/50 operadores), até duas leituras do cadastro da unidade, uma autenticação e uma consulta externa de conferências (máximo 500 conferências/100 pagamentos por conferência), seguidas de transação limitada no mesmo fechamento/linhas/operadores e auditoria. Não há varredura de pessoas/históricos. Reconciliação independente de completude dos cupons, catch-up histórico e novos bloqueios por divergência de origem não pertencem a esta entrega.
+
+Evidências: [parser e preservação](../../../tests/unit/cash-native-conference.test.ts), [transação e escopo no emulador](../../../tests/integration/cash-native-conference.test.mjs) e [origens somente leitura na contagem](../../../tests/e2e/financial/cash-counting.spec.ts).
+
 Os [testes de estados](../../../tests/unit/cash-closure-state-machine.test.ts) e verificações do módulo são pontos de partida. Para mudanças, conferir unidade sem filial, dia/fuso, sincronização repetida, sessão de outra pessoa, contagem incompleta, falta justificada, permissão sênior e efeitos em depósito. Este guia não comprova resposta real do PDV Legal nem cobre reabertura/depósito por inteiro.
 
 ## Auditoria, esperado e reabertura rastreados
