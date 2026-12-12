@@ -24,6 +24,11 @@ export function stageOf(input: { signatureStatus: OwnSignatureStatus; conversati
   return input.asked ? 'sign' : 'review';
 }
 
+/** Só `not_started` aceita decisão; qualquer outro valor (inclusive desconhecido) falha fechado. */
+export const canDecide = (status: OwnSignatureStatus) => status === 'not_started';
+/** Conversa nova só nasce antes da assinatura (o servidor também recusa depois). */
+export const canAsk = (status: OwnSignatureStatus, conversationOpen: boolean) => status === 'not_started' || conversationOpen && status !== 'signed' && status !== 'refused';
+
 export const signatureLabel = (status: OwnSignatureStatus) =>
   status === 'signed' ? 'Assinado' : status === 'refused' ? 'Não assinado' : status === 'sent' ? 'Assinatura em andamento'
     : signatureIsReconciling(status) ? 'Preparando a assinatura' : 'Aguardando você';
