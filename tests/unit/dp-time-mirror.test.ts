@@ -78,6 +78,8 @@ test('pacote do fechamento junta espelho e contracheque sem alterar as páginas'
   assert.equal((await PDFDocument.load(bundle.bytes)).getPageCount(), mirrorPages + 2);
   assert.equal(bundle.pageCount, mirrorPages + 2);
   assert.match(closingTermText({ name: 'Maria', month: 'agosto de 2026' }).join(' '), /não é quitação/);
+  assert.match(closingTermText({ name: 'Maria', month: 'agosto de 2026', proof: true }).join(' '), /comprovante de pagamento do salário/);
+  assert.doesNotMatch(closingTermText({ name: 'Maria', month: 'agosto de 2026' }).join(' '), /comprovante/);
   assert.match(bundle.sha256, /^[a-f0-9]{64}$/);
   await assert.rejects(composeClosingPackage({ mirror, payslip: Buffer.from('não é pdf'), title: 'x', name: 'M', month: 'm' }));
   assert.equal(closingPackagePath('ws', '2026-08', 2, 'u'), 'time-closing-packages/ws/2026-08/v2/u');
