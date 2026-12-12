@@ -159,7 +159,7 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
     await expect(page.getByText('Contato novo')).toBeVisible();
     await expect(page.getByText('Contato antigo')).toHaveCount(0);
     const areas: Array<[string, string?]> = [['Fechamento da folha', 'Enviar ao contador'], ['Fechamento da folha', 'Extrato'], ['Fechamento da folha', 'Recibos'],
-      ['Fechamento da folha', 'Financeiro'], ['Pagamento'], ['Documentos e assinatura', 'Entrega e assinatura'], ['Documentos e assinatura', 'Conversas']];
+      ['Pagamento'], ['Documentos e assinatura', 'Entrega e assinatura'], ['Documentos e assinatura', 'Conversas']];
     for (const [macro, part] of areas) {
       const label = part ?? macro;
       const current = part ? partButton(page, macro, part) : macroButton(page, macro);
@@ -168,9 +168,6 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
       await expect(current).toHaveAttribute('aria-current', 'step');
       await expect(stages.getByRole('button')).toHaveCount(4);
       await expect(page.getByText(`Sem unidade financeira · ${monthLabel}`).first()).toBeVisible();
-      if (label === 'Financeiro') {
-        await expect(page.getByRole('region', { name: 'Encaminhamento financeiro' }).getByRole('button', { name: 'Preparar encaminhamento' })).toBeVisible();
-      }
       if (label === 'Pagamento') {
         const payment = page.getByRole('region', { name: 'Pagamento da folha' });
         await payment.getByRole('button', { name: 'Consultar situação' }).click();
@@ -336,7 +333,7 @@ test('operador só de folha percorre contato, envio, análise, vínculo após re
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: `${SHOTS}/folha-mobile-demo.png`, fullPage: true });
     await page.setViewportSize({ width: 1280, height: 720 });
-    const areas: Array<[string, string?]> = [['Fechamento da folha', 'Extrato'], ['Fechamento da folha', 'Recibos'], ['Fechamento da folha', 'Financeiro'], ['Pagamento'],
+    const areas: Array<[string, string?]> = [['Fechamento da folha', 'Extrato'], ['Fechamento da folha', 'Recibos'], ['Pagamento'],
       ['Documentos e assinatura', 'Entrega e assinatura'], ['Documentos e assinatura', 'Conversas'], ['Fechamento da folha', 'Enviar ao contador']];
     for (const [macro, part] of areas) {
       await openArea(page, macro, part);
@@ -571,11 +568,15 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
         expect(body).toMatchObject({ cycleId, version: 1, page: 1, receiptHash, pageTextHash, visualHash, analysisHash,
         uid: 'ana-demo', employeeId: 'emp-demo', attestedSinglePersonPage: true, attestedPrintedValues: true, attestedPrintedCompetence: '2026-11' }); reviewed = true; actions.push('review-receipt'); return json({ status: 'approved' }); }
     }
+    if (url.pathname.endsWith('/finance/release')) {
+      expect(body).toMatchObject({ cycleId, expectedCycleRevision: 5 });
+      handedOff = true; actions.push('release-payments'); return json({ cycleId, results: [{ uid: 'ana-demo', status: 'submitted', paymentRequestId: 'ordem-demo' }] });
+    }
     if (url.pathname.endsWith('/finance')) {
       if (method === 'GET' && url.searchParams.get('view') === 'preview') return json({ status: 'eligible', cycleId, uid: 'ana-demo', employeeId: 'emp-demo',
         receiptVersionId, receiptHash, approvedStatementHash: statementHash, netCents: 123456,
         provision: { id: provisionId, description: 'Salário competência demo', dueDate: future, resultCenter: 'Regional demo', accountPlanName: 'Salários', employerCnpj: '12345678000190' },
-        suggestedScheduledFor: future, dateSource: 'provision_due_date', expectedCycleRevision: 5, pendingHandoff: null });
+        suggestedScheduledFor: future, paymentDeadline: future, paymentLate: false, dateSource: 'payment_deadline', expectedCycleRevision: 5, pendingHandoff: null });
       if (method === 'GET') return json({ cycleId, stale: false, people: [{ uid: 'ana-demo', receiptStatus: 'approved', paymentStatus: handedOff ? 'awaiting_financial_authorization' : 'not_ordered',
         ...(handedOff ? { amount: 1234.56, scheduledFor: future } : {}) }], nextCursor: null });
       payrollFinanceHandoffSchema.parse(body);
@@ -631,16 +632,15 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     await expect(correctionPanel.getByText(/Rubricas, referências ou valores divergentes/)).toBeVisible();
     await correctionPanel.getByRole('textbox', { name: 'Mensagem' }).fill('Favor conferir as rubricas da página 2 e enviar recibo individual corrigido.');
     await correctionPanel.getByRole('button', { name: 'Enviar correção' }).click();
-    await openArea(page, 'Fechamento da folha', 'Financeiro');
-    await page.getByRole('region', { name: 'Encaminhamento financeiro' }).getByRole('button', { name: 'Preparar encaminhamento' }).click();
-    const financePanel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Encaminhamento salarial' });
-    await expect(financePanel.getByText(/líquido R\$\s*1\.234,56/)).toBeVisible();
-    await financePanel.getByRole('checkbox', { name: /Confirmo pessoalmente a data/ }).check();
-    await financePanel.getByRole('button', { name: 'Revisar encaminhamento' }).click();
-    await financePanel.getByRole('button', { name: 'Enviar ao Financeiro' }).click();
+    await openArea(page, 'Fechamento da folha', 'Recibos');
+    const receiptsRegion2 = page.getByRole('region', { name: 'Recibos da folha' });
+    await receiptsRegion2.getByRole('button', { name: 'Liberar para pagamento' }).click();
+    await expect(page.getByText(/5º dia útil da regional/)).toBeVisible();
+    await receiptsRegion2.getByRole('button', { name: 'Confirmar e liberar' }).click();
+    await expect(receiptsRegion2.getByText(/enviada ao Inter/)).toBeVisible();
     await openArea(page, 'Pagamento');
     await page.getByRole('region', { name: 'Pagamento da folha' }).getByRole('button', { name: 'Consultar situação' }).click();
     await expect(page.getByText(/Aguardando autorização financeira/)).toBeVisible();
-    expect(corrected).toBe(true); expect(actions).toEqual(['analyze-receipt', 'review-receipt', 'release', 'correction-preview', 'correction', 'handoff']);
+    expect(corrected).toBe(true); expect(actions).toEqual(['analyze-receipt', 'review-receipt', 'release', 'correction-preview', 'correction', 'release-payments']);
   } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
 });

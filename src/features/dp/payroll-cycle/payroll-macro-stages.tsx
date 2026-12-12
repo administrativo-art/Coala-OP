@@ -4,8 +4,8 @@ import { Check } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-/** Vista de conteúdo exibida. As oito vistas se agrupam em quatro etapas macro. */
-export type PayrollMacroStage = "point" | "accountant" | "statement" | "receipts" | "finance" | "payment" | "documents" | "conversations";
+/** Vista de conteúdo exibida. As sete vistas se agrupam em quatro etapas macro. */
+export type PayrollMacroStage = "point" | "accountant" | "statement" | "receipts" | "payment" | "documents" | "conversations";
 
 type Macro = { id: "point" | "payroll" | "payment" | "documents"; label: string; parts: Array<{ id: PayrollMacroStage; label: string }> };
 
@@ -16,7 +16,6 @@ export const PAYROLL_MACROS: Macro[] = [
     { id: "accountant", label: "Enviar ao contador" },
     { id: "statement", label: "Extrato" },
     { id: "receipts", label: "Recibos" },
-    { id: "finance", label: "Financeiro" },
   ] },
   { id: "payment", label: "Pagamento", parts: [{ id: "payment", label: "Pagamento" }] },
   { id: "documents", label: "Documentos e assinatura", parts: [
@@ -46,7 +45,6 @@ function partState(part: PayrollMacroStage, cycleStatus: string): PartState | nu
   if (part === "statement") return STATEMENT_APPROVED.includes(cycleStatus) ? state("Aprovado", true) : cycleStatus === "statement_review" ? state("Em revisão") : cycleStatus === "awaiting_statement" ? state("Aguardando extrato") : null;
   // Recibos e ordens avançam por pessoa: o ciclo não prova a conclusão de nenhum dos dois.
   if (part === "receipts") return ["receipt_review", "financial_handoff", "documents_available"].includes(cycleStatus) ? state("Em conferência") : RECEIPTS_WAIT[cycleStatus] ? state(RECEIPTS_WAIT[cycleStatus]) : null;
-  if (part === "finance") return ["receipt_review", "financial_handoff", "documents_available"].includes(cycleStatus) ? state("Por pessoa") : null;
   return null;
 }
 
