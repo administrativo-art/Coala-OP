@@ -85,7 +85,7 @@ Classificação atual: **174/174 páginas** — 126 ativas, 6 de navegação, 31
 | `cash-deposits` | 1 | Traçado | [Lote, cobrança Inter e conciliação](flows/cash-deposits.md) — percurso complementado; verificação integrada pendente |
 | `cash-flow` | 4 | Traçado | [Realizados, previsões e lançamento](flows/cash-flow.md) — cronograma de projetos e meses futuros atualizados em 2026-09-26; unitários/integração desse subfluxo executados, homologação global pendente |
 | `catalog` | 1 | Traçado | [Fichas técnicas](flows/catalog.md) — verificação de acesso e custo pendente |
-| `collaborator-dashboard` | 1 | Traçado | [Escala, metas e cartões](flows/collaborator-dashboard.md) — percurso complementado; verificação integrada pendente |
+| `collaborator-dashboard` | 2 | Traçado | [Escala, metas e cartões](flows/collaborator-dashboard.md) — percurso complementado; verificação integrada pendente |
 | `collaborator-requests` | 2 | Traçado | [Solicitações do colaborador](flows/collaborator-requests.md) — vale-transporte, análise, termos e assinatura mapeados; homologação integrada pendente |
 | `collaborator-schedule` | 1 | Traçado | [Escala própria e equipe](flows/collaborator-schedule.md) — seleção final de unidades `"all"`/restrita e contrato local da UI Android cobertos; privacidade/custo e teste integrado pendentes |
 | `dp-time-recording` | 3 | Traçado | [Registro REP-P](flows/dp-time-recording.md) — tela própria na barra lateral, fechamento do ponto em página própria, conferência individual pelo perfil e resumo diário preliminar na Home do Coala Go; [georreferenciamento](time-recording-geolocation.md) implementado localmente para web/Coala Go; validação oficial, gates fiscais/jurídicos e aparelho real pendentes |

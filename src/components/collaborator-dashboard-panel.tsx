@@ -19,6 +19,7 @@ import {
   FileText,
   Flag,
   FolderOpen,
+  Receipt,
   Inbox,
   ListOrdered,
   Loader2,
@@ -2094,6 +2095,13 @@ function CollaboratorDashboardPanelInner() {
                   title="Meus documentos"
                   description="Espelho e contracheque, recibos e termos"
                   tone="bg-ds-ok-bg text-ds-ok"
+                />
+                <QuickAccessCard
+                  href="/dashboard/collaborator/payroll"
+                  icon={<Receipt className="h-5 w-5" />}
+                  title="Recibo de salário"
+                  description="Conferir, tirar dúvidas e assinar"
+                  tone="bg-ds-accent-soft text-ds-accent-ink"
                 />
                 <QuickAccessCard
                   href="/dashboard/collaborator/requests"
