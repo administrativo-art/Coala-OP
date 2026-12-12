@@ -154,13 +154,16 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 ## `collaborator-dashboard`
 
-Páginas: [`src/app/dashboard/collaborator/page.tsx`](../../src/app/dashboard/collaborator/page.tsx).
+Páginas: [`src/app/dashboard/collaborator/page.tsx`](../../src/app/dashboard/collaborator/page.tsx), [`src/app/dashboard/collaborator/payroll/page.tsx`](../../src/app/dashboard/collaborator/payroll/page.tsx).
 
-Arquivos locais percorridos: 65.
+Arquivos locais percorridos: 81.
 
 Chamadas candidatas encontradas:
 
 - `/api/collaborator/dashboard` — interface [`src/components/collaborator-dashboard-panel.tsx`](../../src/components/collaborator-dashboard-panel.tsx); rota candidata [`src/app/api/collaborator/dashboard/route.ts`](../../src/app/api/collaborator/dashboard/route.ts)
+- `/api/collaborator/payroll/conversations` — interface [`src/features/dp/payroll-cycle/own-payroll-chat.tsx`](../../src/features/dp/payroll-cycle/own-payroll-chat.tsx); rota candidata [`src/app/api/collaborator/payroll/conversations/route.ts`](../../src/app/api/collaborator/payroll/conversations/route.ts)
+- `/api/collaborator/payroll/previews` — interface [`src/features/dp/payroll-cycle/own-payroll-page.tsx`](../../src/features/dp/payroll-cycle/own-payroll-page.tsx); rota candidata [`src/app/api/collaborator/payroll/previews/route.ts`](../../src/app/api/collaborator/payroll/previews/route.ts)
+- `/api/collaborator/payroll/signature` — interface [`src/features/dp/payroll-cycle/own-payroll-page.tsx`](../../src/features/dp/payroll-cycle/own-payroll-page.tsx); rota candidata [`src/app/api/collaborator/payroll/signature/route.ts`](../../src/app/api/collaborator/payroll/signature/route.ts)
 - `/api/dp/time-recording/markings` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/markings/route.ts`](../../src/app/api/dp/time-recording/markings/route.ts)
 - `/api/dp/time-recording/month` — interface [`src/features/dp/rep-p/use-today-journey.ts`](../../src/features/dp/rep-p/use-today-journey.ts); rota candidata [`src/app/api/dp/time-recording/month/route.ts`](../../src/app/api/dp/time-recording/month/route.ts)
 - `/api/dp/time-recording/options` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/options/route.ts`](../../src/app/api/dp/time-recording/options/route.ts)

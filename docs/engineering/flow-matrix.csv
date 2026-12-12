@@ -7,6 +7,7 @@ src/app/dashboard/assets/page.tsx,active,assets,
 src/app/dashboard/audit/page.tsx,active,stock-count,
 src/app/dashboard/collaborator/page.tsx,active,collaborator-dashboard,
 src/app/dashboard/collaborator/documents/page.tsx,active,employee-documents,Pasta do colaborador (macro 02): só documentos publicados para o titular.
+src/app/dashboard/collaborator/payroll/page.tsx,active,collaborator-dashboard,Recibo de salário da colaboradora: conferir, conversar com o RH, assinar ou recusar.
 src/app/dashboard/collaborator/requests/page.tsx,active,collaborator-requests,
 src/app/dashboard/collaborator/schedule/page.tsx,active,collaborator-schedule,
 src/app/dashboard/collaborator/time-recording/page.tsx,active,dp-time-recording,Tela própria com batida e conferência mensal; permanece na barra lateral.
