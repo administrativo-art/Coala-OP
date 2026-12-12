@@ -170,6 +170,7 @@ export const payrollFinanceHandoffSchema = z.object({ cycleId, uid: z.string().r
   provisionId: z.string().regex(/^[A-Za-z0-9_-]{1,180}$/), scheduledFor: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).refine(isCivilDate),
   scheduledForConfirmed: z.literal(true), expectedCycleRevision: z.number().int().positive(),
   operationId: z.string().uuid() }).strict();
+export const payrollFinanceReleaseSchema = z.object({ cycleId, expectedCycleRevision: z.number().int().positive() }).strict();
 export const payrollFinanceStatusSchema = z.object({ cycleId, view: z.literal('status').default('status'),
   limit: z.coerce.number().int().min(1).max(25).default(25), cursor: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 export const payrollFinancePreviewSchema = z.object({ cycleId, view: z.literal('preview'),

@@ -8,20 +8,22 @@ import { competenceDocument } from '@/features/dp/time-adjustments/organization-
 import { readEmploymentHeadVersionForSystem } from '@/features/dp/employment-reference/service.server';
 import type { reconcileExpenseProvisionOnServer } from '@/features/financial/expense-provision-reconciliation.server';
 import { payrollExpenseDocumentId, payrollExpenseIdentityKey, payrollSalaryProvisionSeriesKey } from '@/features/financial/lib/payroll-provisions';
-import type { createPaymentRequest } from '@/features/financial/payment-requests/service.server';
+import type { authorizePaymentRequest, createPaymentRequest, submitPaymentRequest } from '@/features/financial/payment-requests/service.server';
 import { assertSalaryPaymentTarget } from '@/features/financial/payment-requests/salary-payment';
 import { assertCurrentPayrollTeam, isCurrentPayrollTeam, type PayrollClosurePart } from './launch-team.server';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { financialDbAdmin } from '@/lib/firebase-financial-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
+import { isInterConfigured } from '@/lib/integrations/inter/config.server';
 import { AppError } from '@/lib/observability/app-error';
 import { WORKSPACE_ID } from '@/lib/workspace';
 
-import { payrollFinanceHandoffSchema, payrollFinancePreviewSchema, payrollFinanceStatusSchema, type RegionalPayrollCycle } from './model';
+import { payrollFinanceHandoffSchema, payrollFinancePreviewSchema, payrollFinanceReleaseSchema, payrollFinanceStatusSchema, type RegionalPayrollCycle } from './model';
 import { assertPayrollCyclePermission } from './service.server';
 import { assertPayrollExternalProvider } from './demo-external-guard';
 import { payrollSemanticHash } from './semantic-hash';
+import { payrollPaymentDeadline } from './payment-deadline';
 import { currentPayrollPreview } from './preview-head.server';
 import { sealedPayrollAntecedent } from './delivery.server';
 import { matchesPayrollExpense, matchesPayrollOrder, type CurrentPayrollFinanceChain } from './finance-operation';
@@ -33,11 +35,15 @@ const fail = (code: string, safeMessage: string, kind: 'CONFLICT' | 'AUTHORIZATI
 const receiptId = (cycleId: string, uid: string) => hash([cycleId, uid]);
 const handoffId = (cycleId: string, uid: string, versionId: string) => hash([cycleId, uid, versionId]);
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; financialDb: Firestore; now: () => Date;
-  reconcile: typeof reconcileExpenseProvisionOnServer; createOrder: typeof createPaymentRequest };
+  reconcile: typeof reconcileExpenseProvisionOnServer; createOrder: typeof createPaymentRequest;
+  authorize: typeof authorizePaymentRequest; submit: typeof submitPaymentRequest; interConfigured: () => boolean };
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, financialDb: financialDbAdmin,
   now: () => new Date(),
   reconcile: async (...args) => { assertPayrollExternalProvider('financial'); return (await import('@/features/financial/expense-provision-reconciliation.server')).reconcileExpenseProvisionOnServer(...args); },
-  createOrder: async (...args) => { assertPayrollExternalProvider('financial'); return (await import('@/features/financial/payment-requests/service.server')).createPaymentRequest(...args); } };
+  createOrder: async (...args) => { assertPayrollExternalProvider('financial'); return (await import('@/features/financial/payment-requests/service.server')).createPaymentRequest(...args); },
+  authorize: async (...args) => { assertPayrollExternalProvider('financial'); return (await import('@/features/financial/payment-requests/service.server')).authorizePaymentRequest(...args); },
+  submit: async (...args) => { assertPayrollExternalProvider('financial'); return (await import('@/features/financial/payment-requests/service.server')).submitPaymentRequest(...args); },
+  interConfigured: isInterConfigured };
 
 function canonicalProvision(row: Record<string, unknown>, workspaceId: string, uid: string, employeeId: string,
   competence: string, employerCnpj: string, employerUnitId: string) {
@@ -67,6 +73,30 @@ function belemToday(now: Date) {
     .formatToParts(now);
   const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
   return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function holidayDate(value: unknown) {
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (value && typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function')
+    return (value.toDate() as Date).toISOString().slice(0, 10);
+  return null;
+}
+
+/** 5º dia útil do mês seguinte, com os feriados dos calendários das escalas das unidades da regional. */
+export async function regionalPaymentDeadline(db: Firestore, cycle: Pick<RegionalPayrollCycle, 'competence' | 'unitIds'>) {
+  const year = Number(cycle.competence.slice(0, 4)) + (cycle.competence.endsWith('-12') ? 1 : 0);
+  const calendarIds = new Set<string>();
+  for (let index = 0; index < cycle.unitIds.length; index += 30) {
+    const schedules = await db.collection('dp_schedules').where('year', '==', year)
+      .where('unitId', 'in', cycle.unitIds.slice(index, index + 30)).select('calendarId').get();
+    for (const schedule of schedules.docs) { const id = schedule.get('calendarId'); if (typeof id === 'string' && id) calendarIds.add(id); }
+  }
+  const snapshots = await Promise.all([...calendarIds].slice(0, 20)
+    .map((id) => db.collection('dp_calendars').doc(id).collection('holidays').limit(400).get()));
+  // Ponto facultativo não é feriado. Sem calendário, só os domingos ficam de fora (resultado mais cedo, seguro).
+  const holidays = snapshots.flatMap((snapshot) => snapshot.docs.filter((doc) => doc.get('type') !== 'optional')
+    .map((doc) => holidayDate(doc.get('date'))).filter((date): date is string => Boolean(date)));
+  return payrollPaymentDeadline(cycle.competence, holidays);
 }
 
 async function salaryProvision(deps: Dependencies, cycle: RegionalPayrollCycle, uid: string, employeeId: string,
@@ -185,10 +215,10 @@ export async function readPayrollFinancePreview(actor: ServerUserContext, raw: u
   if (intent.exists && (intent.get('workspaceId') !== cycle.workspaceId || intent.get('receiptId') !== receipt.id
     || intent.get('receiptHash') !== receipt.get('receiptHash') || intent.get('provisionId') !== provision.id))
     throw fail('DP_PAYROLL_FINANCE_INTENT_CONFLICT', 'Encaminhamento anterior usa outra fonte.');
-  const due = provision.row.dueDate;
-  const suggestedScheduledFor = typeof due === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(due)
-    && !Number.isNaN(Date.parse(`${due}T12:00:00Z`)) && new Date(`${due}T12:00:00Z`).toISOString().slice(0, 10) === due
-    && due >= belemToday(deps.now()) ? due : null;
+  const paymentDeadline = await regionalPaymentDeadline(deps.mainDb, cycle);
+  // Folha fechada depois do prazo: a data passa a ser hoje e o atraso fica explícito.
+  const paymentLate = paymentDeadline < belemToday(deps.now());
+  const suggestedScheduledFor = paymentLate ? belemToday(deps.now()) : paymentDeadline;
   return { status: intent.exists ? 'pending_or_ordered' : 'eligible', cycleId: cycle.id, uid: input.uid,
     employeeId, receiptId: receipt.id, receiptVersionId: receipt.get('versionId'),
     receiptHash: receipt.get('receiptHash'), approvedStatementHash: cycle.approvedStatementHash,
@@ -196,7 +226,7 @@ export async function readPayrollFinancePreview(actor: ServerUserContext, raw: u
       dueDate: provision.row.dueDate ?? null, resultCenter: provision.row.resultCenter,
       accountPlanName: provision.row.accountPlanName ?? null, employerCnpj,
       identitySource: provision.alias === input.uid ? 'main.users' : 'hr.employees' },
-    suggestedScheduledFor, dateSource: suggestedScheduledFor ? 'provision_due_date' : null,
+    suggestedScheduledFor, paymentDeadline, paymentLate, dateSource: paymentLate ? 'payment_late_today' : 'payment_deadline',
     dateConfirmationRequired: true,
     expectedCycleRevision: intent.exists ? intent.get('expectedCycleRevision') : cycle.revision,
     pendingHandoff: intent.exists ? { handoffId: intent.id, status: intent.get('status'),
@@ -214,6 +244,11 @@ export async function handoffPayrollReceiptToFinance(actor: ServerUserContext, r
     || cycle.approvedStatementHash !== input.approvedStatementHash) throw fail('DP_PAYROLL_FINANCE_SOURCE_STALE', 'Extrato ou titular mudou.');
   const ownerRef = deps.hrDb.collection('dp_payrollReceipts').doc(receiptId(cycle.id, input.uid));
   const intentRef = deps.hrDb.collection('dp_payrollFinanceHandoffs').doc(handoffId(cycle.id, input.uid, input.receiptVersionId));
+  // A data é o 5º dia útil da regional. Uma tentativa repetida com a data já gravada segue sem recalcular.
+  const [paymentDeadline, priorIntent] = await Promise.all([regionalPaymentDeadline(deps.mainDb, cycle), intentRef.get()]);
+  const allowedDate = paymentDeadline < belemToday(deps.now()) ? belemToday(deps.now()) : paymentDeadline;
+  if (input.scheduledFor !== allowedDate && !(priorIntent.exists && priorIntent.get('scheduledFor') === input.scheduledFor))
+    throw fail('DP_PAYROLL_FINANCE_DATE_DEADLINE', `A data do pagamento é o 5º dia útil da regional (${paymentDeadline}), ou hoje se o prazo já passou.`);
   const [receipt, user, employee, approvedStatement] = await Promise.all([
     ownerRef.get(), deps.mainDb.collection('users').doc(input.uid).get(),
     deps.hrDb.collection('employees').doc(input.employeeId).get(),
@@ -544,4 +579,52 @@ export async function readRegionalPayrollPaymentStatus(actor: ServerUserContext,
   }
   return { cycleId: cycle.id, stale, people: results,
     nextCursor: receipts.size > input.limit ? receipts.docs[input.limit - 1].id : null };
+}
+
+export type PayrollReleaseResult = { uid: string; status: 'submitted' | 'authorized_not_submitted' | 'failed'; paymentRequestId?: string; code?: string };
+
+const operationUuid = (cycleId: string, uid: string, receiptVersionId: string) => {
+  const hex = hash(['release', cycleId, uid, receiptVersionId]);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+};
+
+/**
+ * Libera a folha de uma vez: só com todos os recibos conferidos, cria a ordem, autoriza e envia ao Inter, na ordem do
+ * fluxo de hoje. Nunca aprova no banco; a aprovação final é do operador no app do Inter. Repetir é seguro: cada pessoa
+ * usa a mesma operação e o mesmo encaminhamento.
+ */
+export async function releasePayrollPaymentsToBank(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
+  const input = payrollFinanceReleaseSchema.parse(raw), deps = { ...defaults, ...injected };
+  const financial = actor.permissions.financial?.paymentRequests;
+  if (!actor.isDefaultAdmin && (!actor.permissions.financial?.view || !financial?.view || !financial.authorize || !financial.submit))
+    throw fail('DP_PAYROLL_RELEASE_FORBIDDEN', 'Liberar o pagamento exige permissão de encaminhar ao Financeiro, autorizar e enviar pagamentos.', 'AUTHORIZATION');
+  const { cycle } = await scope(actor, input.cycleId, 'handoffFinance', deps);
+  if (cycle.revision !== input.expectedCycleRevision) throw fail('DP_PAYROLL_RELEASE_STALE', 'A folha mudou; atualize a tela antes de liberar.');
+  const uids = cycle.subjectKeys.filter((key) => key.startsWith('main.users:')).map((key) => key.slice('main.users:'.length));
+  const receipts = uids.length ? await deps.hrDb.getAll(...uids.map((uid) => deps.hrDb.collection('dp_payrollReceipts').doc(receiptId(cycle.id, uid)))) : [];
+  if (!uids.length || receipts.some((receipt) => !receipt.exists || receipt.get('status') !== 'approved' || receipt.get('previousPaymentRequestId')))
+    throw fail('DP_PAYROLL_RELEASE_INCOMPLETE', 'Só é possível liberar quando todos os recibos da regional estiverem conferidos.');
+  const paymentActor = { uid: actor.decoded.uid, email: actor.decoded.email, name: actor.userDoc.username };
+  const results: PayrollReleaseResult[] = [];
+  for (const uid of uids) {
+    try {
+      const preview = await readPayrollFinancePreview(actor, { cycleId: cycle.id, view: 'preview', uid }, deps) as Awaited<ReturnType<typeof readPayrollFinancePreview>>;
+      const scheduledFor = preview.pendingHandoff?.scheduledFor ?? preview.suggestedScheduledFor;
+      if (!scheduledFor) throw fail('DP_PAYROLL_FINANCE_DATE_PAST', 'Sem data de pagamento válida.');
+      const done = await handoffPayrollReceiptToFinance(actor, { cycleId: cycle.id, uid, employeeId: preview.employeeId,
+        receiptVersionId: preview.receiptVersionId, receiptHash: preview.receiptHash, approvedStatementHash: preview.approvedStatementHash,
+        provisionId: preview.provision.id, scheduledFor, scheduledForConfirmed: true, expectedCycleRevision: preview.expectedCycleRevision,
+        operationId: preview.pendingHandoff?.operationId ?? operationUuid(cycle.id, uid, preview.receiptVersionId) }, deps);
+      let status = done.paymentRequestStatus;
+      if (status === 'awaiting_financial_authorization') status = (await deps.authorize(done.paymentRequestId, paymentActor)).status;
+      if (status === 'ready_to_submit') {
+        if (!deps.interConfigured()) { results.push({ uid, status: 'authorized_not_submitted', paymentRequestId: done.paymentRequestId }); continue; }
+        status = (await deps.submit(done.paymentRequestId, paymentActor)).status;
+      }
+      results.push({ uid, status: 'submitted', paymentRequestId: done.paymentRequestId });
+    } catch (cause) {
+      results.push({ uid, status: 'failed', code: cause instanceof AppError ? cause.code : 'DP_PAYROLL_RELEASE_FAILED' });
+    }
+  }
+  return { cycleId: cycle.id, results };
 }

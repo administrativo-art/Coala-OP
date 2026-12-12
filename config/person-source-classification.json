@@ -19,7 +19,9 @@
     "stonePixRefundMonths",
     "stoneReceiptMonthSnapshots",
     "providerPortalLoginAttempts",
-    "lots"
+    "lots",
+    "dp_calendars",
+    "holidays"
   ],
   "approvedLegacyGaps": [
     "goal-period-bonus-participants",

@@ -61,7 +61,7 @@ function goalSourceChanged(cause: unknown) {
   return payload?.error?.code === GOAL_BONUS_SOURCE_CHANGED;
 }
 type ReceivedSource = { sourceId: string; channel?: string; filename: string | null; sha256: string | null; emailSubject?: string | null; receivedAt?: string | null };
-const RECEIPTS_VIEWS = ["receipts", "finance", "payment", "documents"] as const;
+const RECEIPTS_VIEWS = ["receipts", "payment", "documents"] as const;
 const isReceiptsView = (stage: PayrollMacroStage): stage is typeof RECEIPTS_VIEWS[number] => (RECEIPTS_VIEWS as readonly string[]).includes(stage);
 const issueLabel: Record<string, string> = { identity_or_page_incomplete: "Identidade ou página incompleta", no_lines: "Sem rubricas", line_incomplete: "Rubrica incompleta", line_requires_source_rule: "Rubrica sem regra de conferência aprovada", total_unclassified_or_duplicate: "Total sem classificação ou duplicado", totals_inconsistent_or_missing: "Totais ausentes ou inconsistentes", base_incomplete: "Base incompleta", source_warning: "Alerta da fonte" };
 function previousCompetence() { const now = new Date(); return new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 1)).toISOString().slice(0, 7); }
