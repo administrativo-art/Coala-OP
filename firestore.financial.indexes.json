@@ -581,6 +581,8 @@
     {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "payrollEarningType", "order": "ASCENDING"}, {"fieldPath": "provisionType", "order": "ASCENDING"}, {"fieldPath": "employeeUserId", "order": "ASCENDING"}]}
   ],
   "fieldOverrides": [
+    { "collectionGroup": "lines", "fieldPath": "countedBy", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }, { "order": "DESCENDING", "queryScope": "COLLECTION" }, { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" }, { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
+    { "collectionGroup": "operators", "fieldPath": "approvedBy", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }, { "order": "DESCENDING", "queryScope": "COLLECTION" }, { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" }, { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
     {
       "collectionGroup": "invoiceFiles",
       "fieldPath": "linkedBy",

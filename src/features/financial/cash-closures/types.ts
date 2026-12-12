@@ -90,6 +90,28 @@ export type CashClosureLineMetadata = {
   lastCouponAt?: string;
 };
 
+/** Original totals from the operator's native PDV closing, before Finance fund deductions. */
+export type CashClosureNativeConference = {
+  version: 1;
+  fetchedAt: string;
+  expectedCents: number;
+  reportedCents: number;
+  entries: Array<{
+    conferenceId: string;
+    operatorNamespace: "pdvlegal.usuariopdv";
+    filialId: string;
+    operatorId: string;
+    terminalId: string;
+    startedAt: string;
+    endedAt: string;
+    paymentMethodId: string;
+    paymentName: string;
+    expectedCents: number;
+    reportedCents: number;
+    differenceCents: number;
+  }>;
+};
+
 export type BuiltCashClosureLine = {
   pdvSales?: PdvSalesSource;
   operatorId: string;
@@ -184,6 +206,7 @@ export type CashDepositPeriodPolicy = {
 };
 
 export type CashClosure = {
+  nativeConferenceUpdatedAt?: string;
   pdvSales?: PdvSalesSource;
   finalizedCashDifferences?: CashDifferences;
   /** One source per operator: finalized Finance count, otherwise cashier's PDV count. */
@@ -284,6 +307,8 @@ export type CashClosureOperator = {
 };
 
 export type CashClosureLine = {
+  nativeConference?: CashClosureNativeConference;
+  nativeConferenceMissing?: boolean;
   pdvSales?: PdvSalesSource;
   pdvSourceMissing?: boolean;
   id: string;
@@ -325,6 +350,7 @@ export type CashClosureAuditAction =
   | "withdrawal_unlinked"
   | "created_from_pdv"
   | "pdv_resynced"
+  | "native_conference_imported"
   | "reported_amount_updated"
   | "reported_note_updated"
   | "expected_amount_adjusted"

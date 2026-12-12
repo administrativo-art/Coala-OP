@@ -32,7 +32,7 @@ export const E2E_FINANCIAL_INBOX_BARCODE = "237934930790010049923960001300039156
 export const E2E_INVOICE_DESTINATIONS = { nonAsset: "inbox-e2e-invoice-discard", asset: "inbox-e2e-invoice-asset", assetId: "asset-e2e-invoice", assetCode: "PAT-990911" };
 export const E2E_UBER_EXPENSE_ID = "expense-e2e-uber-0001";
 export const E2E_CASH_COUNTING = {
-  sessionId: "cash-counting-session-e2e",
+  sessionId: "4f0788a9-e48d-4b3b-9840-4cc0f0a27b85",
   kioskId: "kiosk-e2e",
   kioskName: "Quiosque E2E",
   operatorId: "operator-cash-e2e",
@@ -395,7 +395,7 @@ export default async function seedE2E() {
   await resetFinancialE2EFixtures();
 }
 
-export async function resetFinancialE2EFixtures() {
+export async function resetFinancialE2EFixtures(options: { nativeConference?: boolean } = {}) {
   assertFirestoreEmulatorSafety({ projectId: PROJECT_ID });
   const app = getApps().find((entry) => entry.name === "coala-e2e-seed")
     ?? initializeApp({ projectId: PROJECT_ID }, "coala-e2e-seed");
@@ -610,6 +610,14 @@ export async function resetFinancialE2EFixtures() {
     countedBy: null,
     countedAt: null,
     updatedAt: now,
+    ...(options.nativeConference ? {
+      nativeConference: { version: 1, fetchedAt: now, expectedCents: 13200, reportedCents: 12000,
+        entries: [{ conferenceId: "e2e-native-1", operatorNamespace: "pdvlegal.usuariopdv", filialId: "e2e-filial", operatorId: E2E_CASH_COUNTING.operatorId,
+          terminalId: "e2e-terminal", startedAt: `${cashClosureDate}T15:00:00`, endedAt: `${cashClosureDate}T22:00:00`,
+          paymentMethodId: "1", paymentName: "DINHEIRO", expectedCents: 13200, reportedCents: 12000, differenceCents: -1200 }] },
+      expectedCents: 13200, calculatedExpectedCents: 13200, reportedCents: 12000, countedCents: 8100,
+      reportedBy: "system:pdv-conference", reportedAt: now, countedBy: E2E_USER.uid, countedAt: now,
+    } : {}),
   });
   financialBatch.set(financialDb.collection("expenses").doc("expense-e2e"), {
     purchaseOrderId: E2E_ORDER_IDS.confirmed,
