@@ -75,7 +75,7 @@ export function PayrollConversationQueue({ competence, cycleId }: { competence?:
   if (!allowed) return <p role="alert">Sem permissão para atender conversas de contracheques.</p>;
   const sorted = [...items].sort((a, b) => (descending ? -1 : 1) * (a.displayName || "").localeCompare(b.displayName || "", "pt-BR"));
   return <section aria-label="Conversas de contracheques" className="space-y-4 rounded-ds-xl border border-ds-border bg-ds-surface p-4 sm:p-6">
-    <div><h2 className="text-xl font-bold">Conversas de contracheques</h2><p className="text-sm text-ds-ink-muted">{competence ? `Competência ${month(competence)} · ` : ""}Atendimento somente das pessoas cobertas pela sua nomeação atual. A espera de 48 horas pausa enquanto o RH deve responder.</p></div>
+    <div><h2 className="text-xl font-bold">Conversas de contracheques</h2><p className="text-sm text-ds-ink-muted">{competence ? `Competência ${month(competence)} · ` : ""}Atendimento somente das pessoas cobertas pela sua nomeação atual. A espera de 12 horas pausa enquanto o RH deve responder.</p></div>
     <div className="flex flex-wrap gap-2"><Button type="button" variant="ds-secondary" disabled={loading} onClick={() => void load()}>Atualizar fila</Button>
       <Button type="button" variant="ds-secondary" onClick={() => setDescending((value) => !value)}>Ordenar {descending ? "A–Z" : "Z–A"}</Button></div>
     {loading ? <p role="status">Carregando conversas…</p> : null}
@@ -90,7 +90,7 @@ export function PayrollConversationQueue({ competence, cycleId }: { competence?:
       subtitle={detail ? `${month(detail.conversation.competence)} · ${detail.conversation.waitingFor === "hr" ? "Aguardando RH" : "Aguardando colaborador"}` : undefined}>
       {detail ? <div className="space-y-3 text-sm"><p>{detail.conversation.waitingFor === "employee" && detail.conversation.deadlineAt
         ? `Resposta do RH enviada. Prazo de retorno: ${dateTime(detail.conversation.deadlineAt)}.`
-        : "O prazo de 48 horas está pausado enquanto o RH deve responder."}</p>
+        : "O prazo de 12 horas está pausado enquanto o RH deve responder."}</p>
         <ol aria-label="Mensagens" className="flex flex-col gap-2">{detail.messages.items.map((item) => <li key={item.id} data-author={item.authorRole}
           className={`max-w-[85%] rounded-ds-btn-lg border px-3 py-2 ${item.authorRole === "hr" ? "self-end border-ds-accent-soft bg-ds-accent-soft" : "self-start border-ds-border bg-ds-surface"}`}>
           <p className="text-xs text-ds-ink-muted"><strong className="text-ds-ink">{item.authorRole === "hr" ? item.authorName || "RH" : detail.conversation.displayName || "Colaborador"}</strong> · {dateTime(item.at)}</p>
@@ -98,7 +98,7 @@ export function PayrollConversationQueue({ competence, cycleId }: { competence?:
         {messageCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void open(detail.conversation.id, messageCursor, true)}>Mais mensagens</Button> : null}
         {detail.conversation.status === "open" ? <><label className="block">Resposta do RH<textarea className="mt-1 min-h-28 w-full rounded-ds-sm border border-ds-border p-2" value={reply}
           onChange={(event) => { setReply(event.target.value); setAttempt(null); setConfirm(false); }} /></label>
-          {confirm ? <InlineConfirm message="Enviar esta resposta à pessoa? O prazo de 48 horas começa após a resposta." confirmLabel="Responder colaborador" onConfirm={() => void send()} onCancel={() => setConfirm(false)} loading={busy} />
+          {confirm ? <InlineConfirm message="Enviar esta resposta à pessoa? O prazo de 12 horas começa após a resposta." confirmLabel="Responder colaborador" onConfirm={() => void send()} onCancel={() => setConfirm(false)} loading={busy} />
             : <Button type="button" disabled={busy || !reply.trim()} onClick={() => setConfirm(true)}>Revisar resposta</Button>}</> : null}
         <p className="text-xs text-ds-ink-muted">O encerramento da conversa é decisão do colaborador. Esta resposta não altera pagamento nem assinatura.</p>
       </div> : null}

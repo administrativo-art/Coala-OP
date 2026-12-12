@@ -2,8 +2,8 @@ import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 
-import { payrollStaffConversationSchema, payrollStaffQueueSchema } from '@/features/dp/payroll-cycle/model';
-import { readStaffPayrollConversations, replyPayrollConversation } from '@/features/dp/payroll-cycle/payroll-conversations.server';
+import { payrollStaffActionSchema, payrollStaffQueueSchema } from '@/features/dp/payroll-cycle/model';
+import { actOnStaffPayrollConversation, readStaffPayrollConversations } from '@/features/dp/payroll-cycle/payroll-conversations.server';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
 import { defineSecurityEnforcer } from '@/lib/security/enforcer';
@@ -30,16 +30,16 @@ const getEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, Server
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id } };
   } });
 const postEnforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext,
-  z.infer<typeof payrollStaffConversationSchema>, { workspaceId: string }>({ id: 'dp-payroll-staff-conversation-write-v1',
+  z.infer<typeof payrollStaffActionSchema>, { workspaceId: string }>({ id: 'dp-payroll-staff-conversation-write-v1',
   guarantees: ['authenticated-user', 'active-user', 'authorization:named-payslip-coverage-and-respond-grant', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
     if ([...request.nextUrl.searchParams.keys()].length) throw new AppError({ code: 'DP_PAYSLIP_STAFF_INPUT', kind: 'VALIDATION' });
-    const parsed = payrollStaffConversationSchema.safeParse(await request.json().catch(() => null));
+    const parsed = payrollStaffActionSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new AppError({ code: 'DP_PAYSLIP_STAFF_INPUT', kind: 'VALIDATION' });
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id } };
   } });
 export const GET = secureRoute({ contract: contract('GET'), enforcer: getEnforcer }, async ({ security }) =>
   NextResponse.json(await readStaffPayrollConversations(security.actor, security.input), { headers: { 'Cache-Control': 'private, no-store' } }));
 export const POST = secureRoute({ contract: contract('POST'), enforcer: postEnforcer }, async ({ security }) =>
-  NextResponse.json(await replyPayrollConversation(security.actor, security.input), { headers: { 'Cache-Control': 'private, no-store' } }));
+  NextResponse.json(await actOnStaffPayrollConversation(security.actor, security.input), { headers: { 'Cache-Control': 'private, no-store' } }));
