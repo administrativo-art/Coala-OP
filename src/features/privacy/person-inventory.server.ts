@@ -67,6 +67,7 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
     case "financial-counterparty": return actor.permissions.financial?.view === true
       && actor.permissions.financial?.expenses?.view === true
       && actor.permissions.financial?.paymentRequests?.view === true;
+    case "cash-closures": return actor.permissions.financial?.view === true && actor.permissions.financial?.cashClosures?.view === true;
     case "financial": return actor.permissions.financial?.view === true && actor.permissions.financial?.personnelCosts?.view === true && (source.collection !== "bankPaymentRequests" || actor.permissions.financial?.paymentRequests?.view === true);
     case "audit-global": return actor.permissions.dashboard?.audit === true && resolveUnitAccess(actor.userDoc).allUnits;
     case "integrations": return hasFormalizationPermission(actor.permissions, "onboarding.manage");
@@ -107,6 +108,7 @@ export function canViewPersonRecord(actor: ServerUserContext, source: Source, da
   const unit = (value: unknown) => typeof value === "string" && value.length > 0 && canAccessUnit(actor.userDoc, value, { isDefaultAdmin: actor.isDefaultAdmin });
   switch (source.scopePolicy) {
     case "finance-workspace": case "admin-global": case "parent-employee": case "person-workspace-unit": case "record-workspace": return true;
+    case "cash-closure-unit": return unit(data?.kioskId);
     case "receipt-execution-unit": return unit((data?.snapshot as Record<string, unknown> | undefined)?.executionUnitId);
     case "execution-unit": return unit(data?.executionUnitId);
     case "payroll-record-units": return data?.workspaceId === actor.workspace_id && Array.isArray(data.unitIds)
@@ -210,7 +212,7 @@ export async function canViewPersonSourceRow(actor: ServerUserContext, source: S
     if (!parent) return false;
     const parentData = (await parent.get()).data();
     if (!parentData || parentData.workspaceId === undefined || !matchesPersonWorkspace(parentData, actor.workspace_id)) return false;
-    return canViewPersonRecord(actor, source, { ...doc.data(), id: doc.id, workspaceId: parentData.workspaceId });
+    return canViewPersonRecord(actor, source, { ...doc.data(), id: doc.id, workspaceId: parentData.workspaceId, ...(source.parentCollection === "cashClosures" ? { kioskId: parentData.kioskId } : {}) });
   }
   if (source.scopePolicy !== "classification-receipt") return canViewPersonRecord(actor, source, { ...doc.data(), id: doc.id });
   if (!canViewPersonSource(actor, source) || !matchesPersonWorkspace(doc.data(), actor.workspace_id, true)

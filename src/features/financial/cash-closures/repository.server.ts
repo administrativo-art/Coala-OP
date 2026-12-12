@@ -38,6 +38,7 @@ import {
   withCashClosureOperatorAggregate,
 } from "./operators";
 import { refreshCashClosureSummaries } from "./summaries.server";
+import { applyNativeConference, missingNativeConference, newNativeConferenceLine, nativeConferenceHash, nativeConferenceLines } from "./native-conference";
 import {
   assertOpenCashCountingSessionScope,
   prepareCashCountingSessionOperatorAttachment,
@@ -168,6 +169,66 @@ export async function getCashClosure(id: string): Promise<CashClosureWithLines |
 
 export async function getCashClosureByDate(kioskId: string, date: string) {
   return getCashClosure(cashClosureId(kioskId, date));
+}
+
+/** Imports only original PDV/Caixa totals; never reconciles withdrawals or changes physical counts. */
+export async function importNativeCashConference(input: {
+  id: string; operatorId: string; raw: unknown; context: ServerUserContext;
+  scope: { kioskId: string; date: string; pdvFilialId: string };
+}) {
+  const ref = closureRef(input.id);
+  const result = await financialDbAdmin.runTransaction(async transaction => {
+    const [closureSnapshot, lineSnapshot, operatorSnapshot] = await Promise.all([
+      transaction.get(ref), transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)),
+      transaction.get(ref.collection("operators").limit(MAX_CASH_CLOSURE_OPERATORS + 1)),
+    ]);
+    if (!closureSnapshot.exists) throw new Error("Fechamento não encontrado.");
+    assertCashClosureCollectionLimits(lineSnapshot, operatorSnapshot);
+    const rawLines = lineSnapshot.docs.map(document => snapshotValue<CashClosureLine>(document));
+    const normalized = normalizeCashClosureWithLines(snapshotValue<CashClosure>(closureSnapshot), rawLines);
+    const { closure, lines } = normalized;
+    if (closure.workspaceId !== input.context.workspace_id || closure.kioskId !== input.scope.kioskId || closure.date !== input.scope.date || closure.pdvFilialId !== input.scope.pdvFilialId) {
+      throw new Error("Escopo do fechamento mudou durante a consulta.");
+    }
+    assertCashClosureAccess(input.context, "resync", closure.kioskId);
+    const existingOperators = operatorSnapshot.docs.map(document => snapshotValue<CashClosureOperator>(document));
+    if (closure.status === "approved" || existingOperators.some(operator => operator.operatorId === input.operatorId && operator.status === "approved")) {
+      throw new Error("Operador finalizado; reabra antes de atualizar a origem.");
+    }
+    const now = new Date().toISOString();
+    const sources = nativeConferenceLines(input.raw, closure, lines, input.operatorId, now);
+    if (!sources) return { closure, lines, operators: existingOperators, available: false, changed: false };
+    const nextLines = lines.map(line => {
+      if (line.operatorId !== input.operatorId) return line;
+      const source = sources.get(line.channel);
+      const rawLine = rawLines.find(item => item.id === line.id);
+      const original = rawLine && typeof rawLine.countedCents === "number" && rawLine.countedBy && !rawLine.countedBy.startsWith("system:")
+        ? { ...line, countedCents: rawLine.countedCents, countedBy: rawLine.countedBy, countedAt: rawLine.countedAt, note: rawLine.note }
+        : line;
+      return source ? applyNativeConference(original, source, now) : missingNativeConference(original, now);
+    });
+    const template = lines.find(line => line.operatorId === input.operatorId)!;
+    for (const [channel, source] of sources) {
+      if (!nextLines.some(line => line.operatorId === input.operatorId && line.channel === channel)) nextLines.push(newNativeConferenceLine(template, channel, source, now));
+    }
+    if (nextLines.length > MAX_CASH_CLOSURE_LINES) throw new Error("Limite de linhas do fechamento excedido.");
+    const sourceHash = nativeConferenceHash(closure, nextLines);
+    if (sourceHash === closure.sourceHash) return { closure, lines, operators: existingOperators, available: true, changed: false };
+    const nextBase = recomputeCashClosureFromLines({ ...closure, sourceHash, nativeConferenceUpdatedAt: now }, nextLines, now);
+    const operatorResult = buildBoundedCashClosureOperators({ closure: nextBase, lines: nextLines, existingOperators, now });
+    const target = operatorResult.operators.find(operator => operator.operatorId === input.operatorId)!;
+    const operators = [...existingOperators.filter(operator => operator.operatorId !== input.operatorId), target];
+    const nextClosure = withCashClosureOperatorAggregate(nextBase, operators, now);
+    transaction.set(ref, nextClosure);
+    for (const line of nextLines.filter(line => line.operatorId === input.operatorId)) transaction.set(ref.collection("lines").doc(line.id), line);
+    transaction.set(ref.collection("operators").doc(target.id), target);
+    writeAudit(transaction, { workspaceId: closure.workspaceId, closureId: input.id, operatorId: input.operatorId,
+      action: "native_conference_imported", actor: { userId: input.context.decoded.uid, userName: input.context.decoded.email ?? input.context.decoded.uid }, createdAt: now,
+      previousValue: { sourceHash: closure.sourceHash }, newValue: { sourceHash, conferenceIds: [...new Set(nextLines.filter(line => line.operatorId === input.operatorId).flatMap(line => line.nativeConference?.entries.map(entry => entry.conferenceId) ?? []))] } });
+    return { closure: nextClosure, lines: nextLines, operators, available: true, changed: true };
+  });
+  if (result.changed) await refreshCashClosureSummaries(result.closure);
+  return result;
 }
 
 export async function listCashClosures(input: {
@@ -447,14 +508,21 @@ export async function saveCashClosureDraft(
     const finalizedOperatorIds = new Set(
       currentOperators.filter((operator) => operator.status === "approved").map((operator) => operator.operatorId),
     );
+    const legacyNativeCountIds = new Set(normalized.lines.filter((current) => {
+      const update = updateById.get(current.id);
+      return permissions.editCounted && !finalizedOperatorIds.has(current.operatorId)
+        && (current.nativeConference || current.nativeConferenceMissing)
+        && update?.countedCents !== undefined && update.reportedCents !== undefined
+        && update.reportedCents !== current.reportedCents;
+    }).map(line => line.id));
     const hasCountedChanges = permissions.editCounted && normalized.lines.some((current) => {
-      if (isPdvAutoCountedChannel(current.channel)) return false;
+      if (isPdvAutoCountedChannel(current.channel) && !current.nativeConference && !current.nativeConferenceMissing) return false;
       const update = updateById.get(current.id);
       if (!update) return false;
       return (update.countedCents !== undefined && update.countedCents !== current.countedCents)
         || (update.note !== undefined && (update.note?.trim() || null) !== current.note);
     });
-    if (hasCountedChanges && permissions.requireCountingSessionForCountedChanges) {
+    if (legacyNativeCountIds.size > 0 || (hasCountedChanges && permissions.requireCountingSessionForCountedChanges)) {
       if (!permissions.countingSessionId) {
         throw new Error("A conferência do Financeiro exige uma sessão de contagem aberta.");
       }
@@ -473,7 +541,15 @@ export async function saveCashClosureDraft(
       const update = updateById.get(current.id);
       if (!update) return current;
       updateById.delete(current.id);
-      const automatic = isPdvAutoCountedChannel(current.channel);
+      const automatic = isPdvAutoCountedChannel(current.channel) && !current.nativeConference && !current.nativeConferenceMissing;
+      if ((current.nativeConference || current.nativeConferenceMissing) && update.reportedCents !== undefined && update.reportedCents !== current.reportedCents) {
+        // A legacy client may have lost the import response. Its authorized
+        // physical count can still be saved; the native declaration is ignored,
+        // never edited. This exception always requires the validated session,
+        // including an unchanged or null count.
+        const authorizedCount = legacyNativeCountIds.has(current.id);
+        if (!authorizedCount) throw new Error("O valor do Caixa vem da conferência oficial do PDV e não pode ser editado.");
+      }
       if (finalizedOperatorIds.has(current.operatorId)) {
         const reportedChanged = permissions.editReported && (
           (update.reportedCents !== undefined && update.reportedCents !== current.reportedCents)
@@ -489,7 +565,7 @@ export async function saveCashClosureDraft(
         return current;
       }
       let next = current;
-      if (automatic || permissions.editReported) {
+      if (!current.nativeConference && !current.nativeConferenceMissing && (automatic || permissions.editReported)) {
         const reportedCents = automatic
           ? current.expectedCents
           : update.reportedCents !== undefined ? update.reportedCents : next.reportedCents;
@@ -761,6 +837,7 @@ export async function adjustCashClosureExpected(
     );
     const current = normalized.lines.find((line) => line.id === input.lineId);
     if (!current) throw new Error("Linha do fechamento não encontrada.");
+    if (current.nativeConference || current.nativeConferenceMissing) throw new Error("O esperado vem da conferência oficial do PDV e não pode ser editado.");
     const currentOperators = buildBoundedCashClosureOperators({
       closure: normalized.closure,
       lines: normalized.lines,
@@ -840,6 +917,7 @@ export async function restoreCashClosureExpected(
     );
     const current = normalized.lines.find((line) => line.id === input.lineId);
     if (!current) throw new Error("Linha do fechamento não encontrada.");
+    if (current.nativeConference || current.nativeConferenceMissing) throw new Error("O esperado vem da conferência oficial do PDV e não pode ser editado.");
     const currentOperators = buildBoundedCashClosureOperators({
       closure: normalized.closure,
       lines: normalized.lines,
@@ -1044,7 +1122,7 @@ export async function finalizeCashClosureOperator(
     if (supplySummary.required && supplySummary.pending > 0) {
       throw new Error(`Classifique todos os suprimentos de ${currentOperator.operatorName} antes de finalizar.`);
     }
-    if (operatorLines.some((line) => line.reportedCents === null || line.countedCents === null)) {
+    if (operatorLines.some((line) => (!line.nativeConferenceMissing && line.reportedCents === null) || line.countedCents === null)) {
       throw new Error(`Preencha as contagens do Caixa e do Financeiro de ${currentOperator.operatorName} antes de finalizar.`);
     }
     const eligibleCents = currentOperator.countedCashCents;

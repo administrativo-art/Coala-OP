@@ -206,3 +206,8 @@ As instruções são carregadas conforme as regras de cada ferramenta. A descobe
 10/12/2026 — Folha no portal externo usa `main.providerMembers` e cookie próprio. Habilitação humana aponta para membro e escritório já existentes. A conversa registra titular, autor e destinatário com IDs separados. O principal externo só recebe projeções de suas liberações e a trilha dos próprios envios. Originais e objetos Storage continuam no Acervo administrativo da regional. [Acesso de prestadores](service-provider-access.md) · [Folha regional](flows/dp-payroll.md#portal-do-contador-integrado-ao-ciclo-regional).
 
 10/12/2026 — Manifestos de exposição e ponteiros mensais da folha são dados exclusivos do servidor. A descoberta por titular, ator e destinatário usa chaves exatas, workspace e unidades autorizadas. O resultado da API de Privacidade contém referências sem mostrar o manifesto. Assinatura e conversa pessoais continuam vinculadas à edição que originou a ação, com confirmação recíproca de titular. [Rastreabilidade](document-person-traceability.md#remessa-retificadora-e-edição-pessoal).
+
+
+## Origem nativa do fechamento do PDV
+
+`POST /api/financial/cash-closures/[closureId]/native-conference` exige usuário ativo, permissão `cashClosures.resync`, unidade e workspace do fechamento. O corpo estrito aceita somente `operatorId`; valores, filial, conferências e proveniência não são aceitos do cliente. A autorização é repetida na transação após a consulta externa. A rota altera apenas a origem do operador aberto e agregados/auditoria, preservando contagem humana, notas e estados finalizados. Não executa conciliação de sangrias/despesas nem operações bancárias. GET não hidrata nem escreve. Veja [fechamentos](flows/cash-closures.md).

@@ -39,7 +39,7 @@ function aggregateOperatorLines(lines: CashClosureLine[]) {
       surplusCents: isCents(difference) ? Math.max(0, difference) : null };
   }));
   const cashDifferences = sumCashDifferences(lines.filter(line => line.channel === "cash").map(line => {
-    const difference = isCents(line.countedCents) && isCents(line.expectedCents)
+    const difference = !line.nativeConferenceMissing && isCents(line.countedCents) && isCents(line.expectedCents)
       ? line.countedCents - financeExpectedCentsForLine(line) : null;
     return { version: 1 as const,
       shortageCents: difference === null ? null : Math.max(0, -difference),

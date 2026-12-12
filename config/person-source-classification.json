@@ -24,6 +24,8 @@
     "holidays"
   ],
   "approvedLegacyGaps": [
+    "cash-closure-line-counters",
+    "cash-closure-operator-approvers",
     "goal-period-bonus-participants",
     "goal-period-closure-actors",
     "employee-goal-participants",

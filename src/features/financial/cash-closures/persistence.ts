@@ -34,6 +34,7 @@ export function emptyChannelTotals(): CashClosureChannelTotals {
 }
 
 export function withPdvAutomaticClosureTotals(closure: CashClosure): CashClosure {
+  if (closure.nativeConferenceUpdatedAt) return closure;
   const empty = emptyChannelTotals();
   const expectedByChannelCents = { ...empty, ...(closure.expectedByChannelCents ?? {}) };
   const legacy = closure.reportedTotalCents === undefined;
@@ -103,11 +104,11 @@ function lineStatus(countedCents: number | null, differenceCents: number | null)
 
 function normalizeExistingLine(line: CashClosureLine, closureStatus: CashClosure["status"]): CashClosureLine {
   const pdvSales = linePdvSalesSource(line);
-  const automatic = isPdvAutoCountedChannel(line.channel);
+  const automatic = isPdvAutoCountedChannel(line.channel) && !line.nativeConference && !line.nativeConferenceMissing;
   const legacy = line.reportedCents === undefined;
   const calculatedExpectedCents = line.calculatedExpectedCents ?? line.expectedCents;
   const expectedAdjustmentCents = line.expectedAdjustmentCents ?? line.expectedCents - calculatedExpectedCents;
-  const reportedCents = automatic ? line.expectedCents : legacy ? line.countedCents : line.reportedCents;
+  const reportedCents = line.nativeConferenceMissing ? null : automatic ? line.expectedCents : legacy ? line.countedCents : line.reportedCents;
   const countedCents = automatic
     ? line.expectedCents
     : legacy && closureStatus !== "approved"
@@ -117,7 +118,7 @@ function normalizeExistingLine(line: CashClosureLine, closureStatus: CashClosure
   const normalizedLine = { ...line, reportedCents, countedCents };
   const financeExpectedCents = financeExpectedCentsForLine(normalizedLine);
   const financeReportedCents = financeReportedCentsForLine(normalizedLine);
-  const differenceCents = countedCents === null ? null : countedCents - financeExpectedCents;
+  const differenceCents = line.nativeConferenceMissing || countedCents === null ? null : countedCents - financeExpectedCents;
   return {
     ...line,
     pdvSales,
@@ -183,15 +184,15 @@ function builtLineToPersistent(
   now: string,
 ): CashClosureLine {
   const id = cashClosureLineId(line.operatorId, line.channel);
-  const automaticallyCounted = isPdvAutoCountedChannel(line.channel);
-  const calculatedExpectedCents = line.calculatedExpectedAmountCents ?? line.expectedAmountCents;
+  const automaticallyCounted = isPdvAutoCountedChannel(line.channel) && !existing?.nativeConference && !existing?.nativeConferenceMissing;
+  const calculatedExpectedCents = existing?.nativeConference?.expectedCents ?? line.calculatedExpectedAmountCents ?? line.expectedAmountCents;
   const hasExpectedAdjustment = existing?.expectedAdjustedAt != null;
   const expectedCents = hasExpectedAdjustment ? existing.expectedCents : calculatedExpectedCents;
   const expectedAdjustmentCents = expectedCents - calculatedExpectedCents;
-  const reportedCents = automaticallyCounted
+  const reportedCents = existing?.nativeConferenceMissing ? null : existing?.nativeConference ? existing.nativeConference.reportedCents : automaticallyCounted
     ? expectedCents
     : existing?.reportedCents ?? line.reportedAmountCents;
-  const countedCents = automaticallyCounted
+  const countedCents = existing?.nativeConference || existing?.nativeConferenceMissing ? existing.countedCents : automaticallyCounted
     ? expectedCents
     : existing?.countedCents ?? line.countedAmountCents;
   const metadata = {
@@ -205,12 +206,14 @@ function builtLineToPersistent(
   const financeExpectedCents = financeExpectedCentsForLine(financialLine);
   const financeReportedCents = financeReportedCentsForLine(financialLine);
   const reportedDifferenceCents = reportedCents === null ? null : reportedCents - expectedCents;
-  const differenceCents = countedCents === null ? null : countedCents - financeExpectedCents;
+  const differenceCents = existing?.nativeConferenceMissing || countedCents === null ? null : countedCents - financeExpectedCents;
   const automaticCountIsCurrent =
     automaticallyCounted &&
     existing?.countedCents === countedCents &&
     existing.countedBy === "system:pdv";
   const comparable = {
+    ...(existing?.nativeConference ? { nativeConference: existing.nativeConference } : {}),
+    ...(existing?.nativeConferenceMissing ? { nativeConferenceMissing: true } : {}),
     pdvSales: line.pdvSales ?? { version: 1 as const, amountCents: null },
     operatorName: line.operatorName,
     channelLabel: line.channelLabel,
@@ -247,6 +250,8 @@ function builtLineToPersistent(
   };
   const existingComparable = existing
     ? {
+        ...(existing.nativeConference ? { nativeConference: existing.nativeConference } : {}),
+        ...(existing.nativeConferenceMissing ? { nativeConferenceMissing: true } : {}),
         pdvSales: existing.pdvSales,
         operatorName: existing.operatorName,
         channelLabel: existing.channelLabel,
@@ -288,13 +293,15 @@ function builtLineToPersistent(
 }
 
 function staleCountedLine(existing: CashClosureLine, now: string): CashClosureLine {
+  if (existing.nativeConference) return { ...normalizeExistingLine(existing, "draft"),
+    pdvSourceMissing: true, updatedAt: existing.pdvSourceMissing ? existing.updatedAt : now };
   const hasExpectedAdjustment = existing.expectedAdjustedAt !== null;
   const expectedCents = hasExpectedAdjustment ? existing.expectedCents : 0;
   const reportedDifferenceCents = existing.reportedCents === null ? null : existing.reportedCents - expectedCents;
   const financialLine = { ...existing, expectedCents };
   const financeExpectedCents = financeExpectedCentsForLine(financialLine);
   const financeReportedCents = financeReportedCentsForLine(financialLine);
-  const differenceCents = existing.countedCents === null ? null : existing.countedCents - financeExpectedCents;
+  const differenceCents = existing.nativeConferenceMissing || existing.countedCents === null ? null : existing.countedCents - financeExpectedCents;
   return {
     ...existing,
     // A disappeared PDV line has zero source sales, even when its count is retained.
@@ -416,7 +423,7 @@ export function mergeBuiltClosureForPersistence(input: {
 
   const deletedLineIds: string[] = [];
   for (const stale of existingById.values()) {
-    if (stale.reportedCents === null && stale.countedCents === null) deletedLineIds.push(stale.id);
+    if (!stale.nativeConference && !stale.nativeConferenceMissing && stale.reportedCents === null && stale.countedCents === null) deletedLineIds.push(stale.id);
     else nextLines.push(staleCountedLine(stale, now));
   }
   nextLines.sort(
@@ -431,6 +438,7 @@ export function mergeBuiltClosureForPersistence(input: {
   const closureId = cashClosureId(built.kioskId, built.date);
 
   const closure: CashClosure = {
+    ...(nextLines.some(line => line.nativeConference) ? { nativeConferenceUpdatedAt: existingClosure?.nativeConferenceUpdatedAt ?? now } : {}),
     id: closureId,
     workspaceId: built.workspaceId,
     kioskId: built.kioskId,
@@ -486,6 +494,7 @@ export function mergeBuiltClosureForPersistence(input: {
 export function recomputeCashClosureFromLines(closure: CashClosure, lines: CashClosureLine[], now: string): CashClosure {
   return {
     ...closure,
+    ...(lines.some(line => line.nativeConference) ? { nativeConferenceUpdatedAt: closure.nativeConferenceUpdatedAt ?? now } : {}),
     ...aggregateLines(lines),
     // Keep an explicit incomplete import incomplete, including an empty source.
     pdvSales: (!closure.pdvSales && (!Array.isArray(closure.source?.integrityWarnings) || closure.source.integrityWarnings.length > 0))
@@ -541,7 +550,7 @@ export function recalculateCountedLine(
 ): CashClosureLine {
   const financeExpectedCents = financeExpectedCentsForLine(line);
   const financeReportedCents = financeReportedCentsForLine(line);
-  const differenceCents = countedCents === null ? null : countedCents - financeExpectedCents;
+  const differenceCents = line.nativeConferenceMissing || countedCents === null ? null : countedCents - financeExpectedCents;
   return {
     ...line,
     countedCents,
