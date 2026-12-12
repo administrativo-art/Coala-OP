@@ -749,6 +749,14 @@ test('colaboradora confere o recibo, pergunta sobre a rubrica, confirma antes de
     await expect(page.getByText('Tem certeza que quer assinar?')).toBeVisible();
     await page.getByRole('button', { name: 'Cancelar' }).click();
     expect(signed).toHaveLength(0);
+    // Confirmando, o clique cria o envio uma vez e leva ao link do provedor.
+    await page.getByRole('button', { name: 'Assinar o recibo' }).click();
+    await page.getByRole('button', { name: 'Sim, quero assinar' }).click();
+    await expect.poll(() => signed.length).toBe(1);
+    expect(signed[0]).toMatchObject({ action: 'sign', expectedPreviewHash: hash, competence: '2026-11' });
+    await page.waitForURL(/assinatura=iniciada/, { timeout: 90_000 });
+    await page.goto('/dashboard/collaborator/payroll');
+    await page.getByRole('button', { name: /Novembro de 2026/ }).click();
     // Recusa: motivo curto bloqueia, motivo válido pede confirmação e gera a recusa.
     await page.getByRole('button', { name: 'Recusar assinatura' }).click();
     await page.getByRole('textbox', { name: /Por que você não quer assinar/ }).fill('curto');
@@ -756,10 +764,10 @@ test('colaboradora confere o recibo, pergunta sobre a rubrica, confirma antes de
     await expect(page.getByRole('button', { name: 'Revisar recusa' })).toBeDisabled();
     await page.getByRole('textbox', { name: /Por que você não quer assinar/ }).fill('Não concordo com o valor das horas extras.');
     await page.getByRole('button', { name: 'Revisar recusa' }).click();
-    expect(signed).toHaveLength(0);
+    expect(signed).toHaveLength(1);
     await page.getByRole('button', { name: 'Registrar recusa' }).click();
-    await expect.poll(() => signed.length).toBe(1);
-    expect(signed[0]).toMatchObject({ action: 'refuse', reason: 'Não concordo com o valor das horas extras.', expectedPreviewHash: hash });
+    await expect.poll(() => signed.length).toBe(2);
+    expect(signed[1]).toMatchObject({ action: 'refuse', reason: 'Não concordo com o valor das horas extras.', expectedPreviewHash: hash });
     await expect(page.getByRole('button', { name: 'Baixar documento da recusa' })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('recibo-colaboradora-ui.png'), fullPage: false });
   } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
