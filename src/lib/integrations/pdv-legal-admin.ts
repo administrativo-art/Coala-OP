@@ -113,6 +113,12 @@ export async function fetchPdvLegalCashMovementSources(accessToken: string, date
   return { withdrawals, supplies, paymentMethods };
 }
 
+/** Native operator closings, scoped by closing day and filial. No coupon/sales writes. */
+export async function fetchPdvLegalCashConferences(accessToken: string, date: string, filialId: string): Promise<unknown> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d+$/.test(filialId)) throw new PdvApiError("Escopo da conferência inválido.", "INVALID_SCOPE");
+  return pdvGetWithAccessToken(`/conferenciacaixa/get/${date}/${date}/${filialId}`, accessToken);
+}
+
 /** Leitura leve para listas ao vivo: só as sangrias do dia, sem suprimentos. */
 export async function fetchPdvLegalWithdrawals(accessToken: string, date: string) {
   return pdvGetWithAccessToken(`/sangriasuprimento/getSangria/${encodeURIComponent(date)}`, accessToken);
