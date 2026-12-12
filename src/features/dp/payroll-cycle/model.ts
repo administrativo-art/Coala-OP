@@ -157,13 +157,21 @@ export const payrollStaffQueueSchema = z.object({ limit: z.coerce.number().int()
     if (value.conversationId && value.conversationCursor || !value.conversationId && value.messageCursor)
       context.addIssue({ code: 'custom', message: 'Cursor incompatível com a leitura escolhida.' });
   });
+/**
+ * O motivo vai inteiro para o documento da recusa, que usa fonte padrão do PDF. Caractere que ela não reproduz (emoji,
+ * outros alfabetos) viraria "?" e o registro deixaria de ser fiel ao que foi dito: recusa na entrada, com mensagem clara.
+ * Mantém as mesmas faixas de `pdfSafe`, acrescidas da quebra de linha, que o documento trata como parágrafo.
+ */
+const refusalReason = z.string().transform((value) => value.normalize('NFC').replace(/\r\n?/g, '\n').trim())
+  .pipe(z.string().min(10).max(2000).refine((value) => /^[\n\x20-\x7E -ÿ–—‘’“”•…€]*$/u.test(value),
+    { message: 'O motivo usa caracteres que o documento não reproduz (como emojis). Reescreva com letras, números e pontuação comuns.' }));
 export const ownPayrollSignatureActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('sign'), competence, expectedPreviewHash: z.string().regex(/^[a-f0-9]{64}$/),
     operationId: z.string().uuid() }).strict(),
   z.object({ action: z.literal('refuse'), competence, expectedPreviewHash: z.string().regex(/^[a-f0-9]{64}$/),
-    reason: z.string().trim().min(10).max(2000), operationId: z.string().uuid() }).strict(),
+    reason: refusalReason, operationId: z.string().uuid() }).strict(),
 ]);
-export const ownPayrollSignatureQuerySchema = z.object({ competence, previewId: previewId.optional(), view: z.enum(['status', 'link', 'signed']).default('status') }).strict();
+export const ownPayrollSignatureQuerySchema = z.object({ competence, previewId: previewId.optional(), view: z.enum(['status', 'link', 'signed', 'refusal']).default('status') }).strict();
 export const payrollFinanceHandoffSchema = z.object({ cycleId, uid: z.string().regex(/^[A-Za-z0-9_-]{1,180}$/),
   employeeId: z.string().regex(/^[A-Za-z0-9_-]{1,180}$/), receiptVersionId: z.string().regex(/^[a-f0-9]{64}$/),
   receiptHash: z.string().regex(/^[a-f0-9]{64}$/), approvedStatementHash: z.string().regex(/^[a-f0-9]{64}$/),

@@ -324,10 +324,9 @@ test('conversa pessoal pausa 48h enquanto RH deve responder; recusa e webhook pr
   await actOnOwnPayrollConversation(owner, { action: 'close', competence, conversationId: reopened.conversationId,
     expectedRevision: 2, result: 'unresolved', reason: 'Aguardo nova revisão fora desta conversa.',
     operationId: randomUUID() }, at('2026-12-13T01:00:00Z'));
-  const refused = await actOnOwnPayrollSignature(owner, { action: 'refuse', competence,
-    expectedPreviewHash: previewHash, reason: 'Não concordo com este documento.', operationId: randomUUID() },
-  { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date('2026-12-13T02:00:00Z') });
-  assert.equal(refused.status, 'refused');
+  // A recusa em si (documento com tarja, Storage e Acervo) tem teste próprio; aqui só importa o estado final.
+  await hrDbAdmin.collection('dp_payrollPersonPreviews').doc(previewId).update({ signatureStatus: 'refused',
+    refusedAt: '2026-12-13T02:00:00Z', refusalReason: 'Não concordo com este documento.' });
   refs.push(hrDbAdmin.collection('dp_payrollSignatureEvents').doc(`${previewId}_refused`));
   await assert.rejects(actOnOwnPayrollConversation(owner, { action: 'open', competence,
     expectedPreviewHash: previewHash, message: 'Tentativa de reviver documento recusado.', operationId: randomUUID() },
@@ -336,6 +335,107 @@ test('conversa pessoal pausa 48h enquanto RH deve responder; recusa e webhook pr
     providerDocumentId: 'doc-falso', providerSignatureId: 'signer-falso', eventId: randomUUID(),
     eventType: 'document.finished', at: '2026-12-14T00:00:00Z', signedUrl: 'https://assina.ae/false' },
   { hrDb: hrDbAdmin }), { code: 'DP_PAYSLIP_WEBHOOK_SOURCE_INVALID' });
+});
+
+test('recusa gera documento com tarja, assinado pela empresa, no Acervo, e retoma o arquivamento sem nova decisão', async (t) => {
+  const workspaceId = `refuse-${randomUUID().slice(0, 8)}`, uid = `${workspaceId}-uid`, employeeId = `${workspaceId}-employee`;
+  const competence = '2026-11', cnpj = '11222333000181', cycleId = payrollSemanticHash([workspaceId, 'cycle']);
+  await seedActionableClosure(t, { workspaceId, competence, uid, cycleId, unitId: `${workspaceId}-unit` });
+  const previewId = payrollPreviewId(workspaceId, competence, uid), receiptPath = `hr/demo/${uid}/receipt.pdf`;
+  const owner = { workspace_id: workspaceId, decoded: { uid }, viewAs: null, permissions: {} };
+  const mirror = JSON.parse(JSON.stringify(MIRROR_PREVIEW_SNAPSHOT).replaceAll('2026-01', '2026-11').replaceAll('2026-02-02', '2026-12-02'));
+  mirror.workspaceId = workspaceId; mirror.competence = competence; mirror.employee.uid = uid;
+  mirror.employer.cnpj = cnpj; mirror.closureVersion = 1;
+  const mirrorHash = mirrorSnapshotHash(mirror), statementHash = 'b'.repeat(64), receiptHash = 'c'.repeat(64);
+  const pageVisualHash = 'd'.repeat(64), versionId = 'f'.repeat(64);
+  const { createHash } = await import('node:crypto');
+  const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const receiptPdf = await PDFDocument.create(), font = await receiptPdf.embedFont(StandardFonts.Helvetica);
+  receiptPdf.addPage([595, 842]).drawText('RECIBO INDIVIDUAL FICTICIO', { x: 60, y: 760, font, size: 12 });
+  const receiptBytes = Buffer.from(await receiptPdf.save());
+  const proofDoc = await PDFDocument.create();
+  proofDoc.addPage([595, 842]).drawText('Comprovante de pagamento Pix R$ 100,00', { x: 60, y: 700, size: 12 });
+  const proofBytes = Buffer.from(await proofDoc.save());
+  const frozen = { schemaVersion: 1, workspaceId, uid, employeeId, competence, cycleId, receiptId: `${workspaceId}-receipt`,
+    receiptVersionId: versionId, receiptHash, visualHash: pageVisualHash, derivedDocumentId: `${workspaceId}-artifact`,
+    derivedHash: sha(receiptBytes), statementVersionId: `${workspaceId}-statement`, statementHash, employerCnpj: cnpj,
+    closureVersion: 1, closureParts: [{ key: 'whole', version: 1, hash: 'a'.repeat(64) }], mirrorHash, mirrorSnapshot: mirror,
+    printed: { employerCnpj: cnpj, registration: 'M-1', printedCompetence: competence, lines: [], bases: [], totals: [] },
+    rubricManifest: [], unitIds: [`${workspaceId}-unit`] };
+  const previewHash = payrollSemanticHash(frozen), previewRef = hrDbAdmin.collection('dp_payrollPersonPreviews').doc(previewId);
+  const userRef = dbAdmin.collection('users').doc(uid), employeeRef = hrDbAdmin.collection('employees').doc(employeeId);
+  const documentRef = hrDbAdmin.collection('employeeDocuments').doc(`payroll-refusal-${previewId}`);
+  const eventRef = hrDbAdmin.collection('dp_payrollSignatureEvents').doc(`${previewId}_refused`);
+  t.after(async () => { await Promise.all([documentRef, eventRef, previewRef, employeeRef, userRef].map((ref) => ref.delete().catch(() => undefined))); });
+  await Promise.all([userRef.set({ hrEmployeeId: employeeId, email: 'pessoa@example.test', isActive: true }),
+    employeeRef.set({ auth_uid: uid }), previewRef.set({ ...frozen, previewHash, status: 'available', signatureStatus: 'not_started',
+      subjectKeys: [`main.users:${uid}`, `hr.employees:${employeeId}`] })]);
+  const storage = new Map([[receiptPath, receiptBytes]]); let interruptCompany = true, paid = false, signs = 0;
+  const fake = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date('2026-12-10T15:30:00Z'),
+    loadProof: async () => { if (!paid) { const { AppError } = await import('../../src/lib/observability/app-error.ts');
+      throw new AppError({ code: 'DP_PAYSLIP_PAYMENT_PENDING', kind: 'CONFLICT', safeMessage: 'Pagamento pendente.' }); } return proofBytes; },
+    loadSource: async () => ({ employeeId, receipt: { get: (key) => ({ receiptHash })[key] },
+      page: { get: (key) => ({ visualHash: pageVisualHash })[key] },
+      statement: { get: (key) => ({ statementHash, rubricManifest: [] })[key] },
+      artifact: { id: frozen.derivedDocumentId, get: (key) => ({ storagePath: receiptPath })[key] },
+      month: { mirrorHash, partManifest: frozen.closureParts } }),
+    storage: { read: async (path) => { const value = storage.get(path); if (!value) throw new Error('missing fake object'); return value; },
+      save: async (path, bytes) => { storage.set(path, Buffer.from(bytes));
+        if (path.endsWith('.p7s') && interruptCompany) { interruptCompany = false; throw new Error('fake Storage interrupted'); } } },
+    // Cada chamada devolve bytes diferentes, como uma assinatura CAdES real (horário de assinatura próprio).
+    signCompany: async () => { signs += 1; return { certificateCnpj: cnpj, bytes: Buffer.from(`CAdES-demo-${signs}`) }; } };
+  // Motivo no tamanho máximo aceito (2000): precisa aparecer inteiro no documento, até a última palavra.
+  const reason = `Não concordo com os valores do contracheque deste mês. ${'Detalhe do motivo. '.repeat(105)}`.slice(0, 1985).trim() + ' FIM-DO-MOTIVO';
+  assert.ok(reason.length <= 2000 && reason.length > 1900);
+  const operationId = randomUUID();
+  const refuse = (id = operationId) => actOnOwnPayrollSignature(owner, { action: 'refuse', competence,
+    expectedPreviewHash: previewHash, reason, operationId: id }, fake);
+  // Sem pagamento confirmado não há documento: a recusa espera e nada é decidido.
+  await assert.rejects(refuse(), { code: 'DP_PAYSLIP_PAYMENT_PENDING' });
+  assert.equal((await previewRef.get()).get('signatureStatus'), 'not_started');
+  assert.equal((await documentRef.get()).exists, false);
+  paid = true;
+  // Storage cai depois da decisão: a recusa vale e o documento fica como intenção do Acervo, sem bytes validados.
+  await assert.rejects(refuse(), /fake Storage interrupted/);
+  const decided = await previewRef.get(), intent = await documentRef.get();
+  assert.equal(decided.get('signatureStatus'), 'refused');
+  assert.equal(decided.get('refusalDocumentId'), documentRef.id);
+  assert.equal(decided.get('refusalReason'), reason);
+  assert.equal(intent.get('status'), 'pending_storage');
+  assert.equal(intent.get('accessPolicyId'), 'HR_FINANCE');
+  assert.equal(intent.get('folderCode'), 'REMUNERATION');
+  assert.equal(intent.get('systemTemplateId'), 'system-dp-person-payroll-refusal');
+  assert.deepEqual(intent.get('subjectKeys'), [`main.users:${uid}`, `hr.employees:${employeeId}`]);
+  assert.deepEqual(intent.get('signerKeys'), [`main.users:${uid}`]);
+  await assert.rejects(actOnOwnPayrollSignature(owner, { action: 'refuse', competence, expectedPreviewHash: previewHash,
+    reason, operationId: randomUUID() }, fake), { code: 'DP_PAYSLIP_SIGNATURE_FINAL' });
+  await assert.rejects((await import('../../src/features/dp/payroll-cycle/payroll-signature.server.ts'))
+    .readOwnPayrollSignature(owner, { competence, view: 'refusal' }, fake), { code: 'DP_PAYSLIP_REFUSAL_UNAVAILABLE' });
+  // Mesma operação retoma o arquivamento, sem nova decisão nem novo evento.
+  const resumed = await refuse();
+  assert.deepEqual(resumed, { status: 'refused', replayed: true });
+  const archived = await documentRef.get();
+  assert.equal(archived.get('status'), 'validated');
+  assert.equal((await previewRef.get()).get('refusedAt'), decided.get('refusedAt'));
+  const read = await (await import('../../src/features/dp/payroll-cycle/payroll-signature.server.ts'))
+    .readOwnPayrollSignature(owner, { competence, view: 'refusal' }, fake);
+  assert.equal(sha(read.bytes), archived.get('contentHash'));
+  assert.equal(sha(storage.get(archived.get('employerSignatureStoragePath'))), archived.get('employerSignatureHash'));
+  const parsed = await PDFDocument.load(read.bytes);
+  const pages = (await readPayrollPdfPages(read.bytes, { startPage: 1, limit: parsed.getPageCount() })).pages;
+  const last = pages.map((page) => page.text.replace(/\s+/g, ' ')).join(' ');
+  assert.match(last, /RECUSOU A ASSINAR/);
+  assert.match(last, /10\/12\/2026, 12:30/);
+  assert.match(last, /Não concordo com os valores do contracheque deste mês/);
+  assert.match(last, /FIM-DO-MOTIVO/);
+  assert.match(last, /Comprovante de pagamento Pix/);
+  assert.doesNotMatch(last, /DE ACORDO DO COLABORADOR/);
+  const before = signs;
+  assert.deepEqual(await refuse(), { status: 'refused', replayed: true });
+  assert.equal(signs, before + 0, 'repetir uma recusa já arquivada não assina nem grava de novo');
+  const owned = await (await import('../../src/features/dp/payroll-cycle/payroll-signature.server.ts'))
+    .readOwnPayrollSignature(owner, { competence }, fake);
+  assert.equal(owned.status, 'refused');
 });
 
 test('job de 48 horas escoa 101 conversas em lotes e respeita mensagem concorrente', async (t) => {

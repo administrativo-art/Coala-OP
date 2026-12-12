@@ -50,3 +50,30 @@ test('lista do contador mascara o CPF e separa quem precisa conferir', async () 
     review: [{ name: 'Outra Pessoa', reason: 'hora extra aguardando aprovação' }] });
   assert.equal((await PDFDocument.load(bytes)).getPageCount(), 1);
 });
+
+test('recusa troca o termo por um registro com tarja, data, hora e motivo; motivo no tamanho máximo cabe no registro', async () => {
+  const base = await PDFDocument.create(); base.addPage();
+  const bytes = await base.save();
+  const normal = await composeClosingPackage({ mirror: bytes, payslip: bytes, title: 'T', name: 'Pessoa Exemplo', month: '2026-11' });
+  const short = await composeClosingPackage({ mirror: bytes, payslip: bytes, title: 'T', name: 'Pessoa Exemplo', month: '2026-11',
+    refusal: { at: '2026-12-10T15:30:00.000Z', reason: 'Não concordo com os valores.' } });
+  assert.equal(short.pageCount, normal.pageCount);
+  const long = await composeClosingPackage({ mirror: bytes, payslip: bytes, title: 'T', name: 'Pessoa Exemplo', month: '2026-11',
+    refusal: { at: '2026-12-10T15:30:00.000Z', reason: `${'palavra '.repeat(280)}`.slice(0, 1995).trim() + ' FIM.' } });
+  assert.ok(long.pageCount >= short.pageCount);
+  assert.equal((await PDFDocument.load(long.bytes)).getPageCount(), long.pageCount);
+  assert.notEqual(short.sha256, normal.sha256);
+});
+
+test('motivo da recusa só aceita o que o documento reproduz e preserva parágrafos', async () => {
+  const { ownPayrollSignatureActionSchema } = await import('../../src/features/dp/payroll-cycle/model');
+  const base = { action: 'refuse', competence: '2026-11', expectedPreviewHash: 'a'.repeat(64), operationId: '7f0a8c3e-1b52-4d6a-9a47-5c1f2e8b9d10' };
+  const ok = ownPayrollSignatureActionSchema.parse({ ...base, reason: 'Não concordo.\r\nVeja “aspas” e traço – ok.' });
+  assert.equal(ok.action === 'refuse' && ok.reason, 'Não concordo.\nVeja “aspas” e traço – ok.');
+  for (const reason of ['Não aceito 😀 este documento', 'Não aceito este documento 日本語', 'curto'])
+    assert.equal(ownPayrollSignatureActionSchema.safeParse({ ...base, reason }).success, false, reason);
+  const bytes = await (async () => { const d = await PDFDocument.create(); d.addPage(); return d.save(); })();
+  const composed = await composeClosingPackage({ mirror: bytes, payslip: bytes, title: 'T', name: 'Pessoa', month: '2026-11',
+    refusal: { at: '2026-12-10T15:30:00.000Z', reason: 'Primeiro parágrafo.\n\nSegundo parágrafo.' } });
+  assert.equal((await PDFDocument.load(composed.bytes)).getPageCount(), composed.pageCount);
+});
