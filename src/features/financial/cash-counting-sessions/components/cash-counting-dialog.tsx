@@ -22,6 +22,7 @@ import { useAuthenticatedApi } from "@/hooks/use-authenticated-api";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { isCurrentDraftLoad, isCurrentDraftRevision, persistLatestDraft } from "@/features/financial/cash-closures/latest-draft-save";
+import { summarizeCashClosureLines } from "@/features/financial/cash-closures/line-summary";
 import { formatBRL } from "@/features/financial/cash-closures/money";
 import { todayInClosureTimezone } from "@/features/financial/cash-closures/date";
 import { CentsInput } from "@/features/financial/cash-closures/components/cents-input";
@@ -525,8 +526,9 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
   const activeGroup = groups[activeOperatorIndex] ?? null;
   const activeOperator = activeGroup?.operator ?? null;
   const operatorFinalized = activeOperator?.status === "approved";
-  const nativeSourceMissing = activeGroup?.lines.some(line => line.nativeConferenceMissing) ?? false;
-  const incomplete = activeGroup?.lines.some((line) => (!line.nativeConferenceMissing && line.reportedCents === null) || line.countedCents === null) ?? true;
+  const operatorTotals = summarizeCashClosureLines(activeGroup?.lines ?? []);
+  const nativeSourceMissing = operatorTotals.partial;
+  const incomplete = !activeGroup || operatorTotals.unreported > 0 || operatorTotals.pending > 0;
   const supplySummary = activeGroup
     ? cashSupplyClassificationSummary(activeGroup.lines, { operatorStatus: activeOperator?.status })
     : { required: false, total: 0, pending: 0, cashFundCents: 0, supplyCents: 0 };
@@ -535,12 +537,6 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
   const canEditCounted = editable && !!permissions.financial?.cashClosures?.approve && !operatorFinalized && working !== "native" && working !== "sync";
   const canReopen = editable && (isDefaultAdmin || !!permissions.financial?.cashClosures?.reopen);
   const hasWithdrawals = activeGroup?.lines.some((line) => (line.metadata.withdrawalCents ?? 0) > 0) ?? false;
-  const operatorTotals = activeGroup?.lines.reduce((totals, line) => ({
-    expected: totals.expected + (line.nativeConferenceMissing ? 0 : financeExpectedCentsForLine(line)),
-    reported: totals.reported + (line.reportedCents ?? 0),
-    counted: totals.counted + (line.countedCents ?? 0),
-    withdrawals: totals.withdrawals + (line.metadata.withdrawalCents ?? 0),
-  }), { expected: 0, reported: 0, counted: 0, withdrawals: 0 }) ?? { expected: 0, reported: 0, counted: 0, withdrawals: 0 };
   const dateLabel = date ? date.split("-").reverse().join("/") : "—";
 
   function renderOperatorChannels() {
@@ -652,17 +648,17 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
           {groups.map((group, index) => {
             const finalized = group.operator?.status === "approved";
             const selected = index === activeOperatorIndex;
-            const expected = group.operator?.expectedTotalCents ?? group.lines.reduce((sum, line) => sum + line.expectedCents, 0);
+            const summary = summarizeCashClosureLines(group.lines);
             return <button key={group.operatorId} type="button" role="listitem" onClick={() => moveOperator(index)} className={cn("flex w-full items-center gap-3 rounded-xl border bg-white p-3 text-left transition-colors", selected ? "border-ds-modal bg-ds-modal-soft" : finalized ? "border-ds-ok/30 bg-ds-ok-bg" : "border-ds-border hover:bg-ds-muted")}>
               <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl text-xs font-extrabold", finalized ? "bg-ds-ok text-white" : selected ? "bg-ds-modal text-white" : "bg-ds-muted text-ds-ink-muted")}>{finalized ? <Check className="h-4 w-4" /> : group.name.split(" ").slice(0, 2).map((part) => part[0]).join("")}</span>
-              <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{group.name}</strong><span className="mt-0.5 block font-ds-mono text-xs text-ds-ink-muted">{group.lines.some(line => line.nativeConferenceMissing) ? "Origem incompleta" : formatBRL(expected)}</span></span>
+              <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{group.name}</strong><span className="mt-0.5 block font-ds-mono text-xs text-ds-ink-muted">{summary.partial ? summary.knownSourceCount ? `${formatBRL(summary.expected)} · parcial` : "Origem incompleta" : formatBRL(summary.expected)}</span></span>
               <span className={cn("h-2 w-2 shrink-0 rounded-full", finalized ? "bg-ds-ok" : selected ? "bg-ds-modal" : "bg-ds-ink-faint")} />
             </button>;
           })}
         </div>
         <Card className={cn("overflow-hidden rounded-2xl border-ds-border bg-white shadow-xs", operatorFinalized && "border-ds-ok/30 bg-ds-ok-bg")}>
           <CardHeader className="border-b border-ds-border px-5 py-4 sm:px-6"><div className="flex items-center justify-between gap-3"><span className="text-xs font-extrabold uppercase tracking-[.12em] text-ds-ink-muted">Operador {activeOperatorIndex + 1} de {groups.length}</span><span className="flex items-center gap-2">{operatorFinalized ? <Badge className="bg-ds-ok-bg text-ds-ok hover:bg-ds-ok-bg"><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Finalizado</Badge> : <Badge variant="outline" className="border-ds-border bg-ds-muted text-ds-ink-muted">Aguardando conferência</Badge>}{operatorFinalized && canReopen && <Button type="button" variant="outline" size="sm" disabled={!!working} onClick={() => { setReopenTarget({ operatorId: activeGroup.operatorId, name: activeGroup.name }); setReopenReason(""); }}><RotateCcw className="mr-1.5 h-3.5 w-3.5" />Reabrir</Button>}</span></div></CardHeader>
-          <CardContent className="space-y-6 p-5 sm:p-7"><div className="flex items-center gap-4"><span className={cn("grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-sm font-extrabold", operatorFinalized ? "bg-ds-ok-bg text-ds-ok" : "bg-ds-modal-soft text-ds-modal-ink")}>{activeGroup.name.split(" ").slice(0, 2).map((part) => part[0]).join("")}</span><div className="min-w-0"><h3 className="truncate text-xl font-extrabold">{activeGroup.name}</h3><p className="mt-1 text-sm text-ds-ink-muted">{activeGroup.lines.length} canais neste fechamento · malote de {dateLabel}</p></div></div><div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl bg-ds-muted p-4"><span className="block text-xs font-semibold text-ds-ink-muted">Esperado no PDV</span><strong className="mt-1 block font-ds-mono text-lg">{formatBRL(activeOperator?.expectedTotalCents ?? activeGroup.lines.reduce((sum, line) => sum + line.expectedCents, 0))}</strong></div><div className="rounded-xl bg-ds-muted p-4"><span className="block text-xs font-semibold text-ds-ink-muted">Canais manuais</span><strong className="mt-1 block text-lg">{activeGroup.lines.filter((line) => !isPdvAutoCountedChannel(line.channel)).length}</strong></div><div className="rounded-xl bg-ds-muted p-4"><span className="block text-xs font-semibold text-ds-ink-muted">Situação</span><strong className={cn("mt-1 block text-lg", operatorFinalized ? "text-ds-ok" : "text-ds-modal-ink")}>{operatorFinalized ? "Conferido" : "Pendente"}</strong></div></div></CardContent>
+          <CardContent className="space-y-6 p-5 sm:p-7"><div className="flex items-center gap-4"><span className={cn("grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-sm font-extrabold", operatorFinalized ? "bg-ds-ok-bg text-ds-ok" : "bg-ds-modal-soft text-ds-modal-ink")}>{activeGroup.name.split(" ").slice(0, 2).map((part) => part[0]).join("")}</span><div className="min-w-0"><h3 className="truncate text-xl font-extrabold">{activeGroup.name}</h3><p className="mt-1 text-sm text-ds-ink-muted">{activeGroup.lines.length} canais neste fechamento · malote de {dateLabel}</p></div></div><div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl bg-ds-muted p-4"><span className="block text-xs font-semibold text-ds-ink-muted">Esperado no PDV{operatorTotals.partial ? " parcial" : ""}</span><strong className="mt-1 block font-ds-mono text-lg">{operatorTotals.knownSourceCount ? formatBRL(operatorTotals.expected) : "—"}</strong></div><div className="rounded-xl bg-ds-muted p-4"><span className="block text-xs font-semibold text-ds-ink-muted">Canais manuais</span><strong className="mt-1 block text-lg">{activeGroup.lines.filter((line) => !isPdvAutoCountedChannel(line.channel) || line.nativeConference || line.nativeConferenceMissing).length}</strong></div><div className="rounded-xl bg-ds-muted p-4"><span className="block text-xs font-semibold text-ds-ink-muted">Situação</span><strong className={cn("mt-1 block text-lg", operatorFinalized ? "text-ds-ok" : "text-ds-modal-ink")}>{operatorFinalized ? "Conferido" : "Pendente"}</strong></div></div></CardContent>
         </Card>
       </div>
     </div>;
@@ -700,9 +696,9 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
         </Badge>
       </div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-        <div className="rounded-xl border border-ds-border bg-ds-muted px-3.5 py-3"><span className="block text-xs font-bold text-ds-ink-muted">Malote esperado{nativeSourceMissing ? " parcial" : ""}</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{formatBRL(operatorTotals.expected)}</strong><span className="mt-1 block text-xs text-ds-ink-muted">Após fundo de caixa</span></div>
-        <div className={cn("rounded-xl px-3.5 py-3", differenceClass(nativeSourceMissing ? null : activeOperator?.reportedDifferenceTotalCents ?? null))}><span className="block text-xs font-bold opacity-80">Caixa informado</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{formatBRL(operatorTotals.reported)}</strong><span className="mt-1 block text-xs font-semibold">{differenceLabel(nativeSourceMissing ? null : activeOperator?.reportedDifferenceTotalCents ?? null)} vs. PDV</span></div>
-        <div className={cn("rounded-xl px-3.5 py-3", differenceClass(nativeSourceMissing ? null : activeOperator?.differenceTotalCents ?? null))}><span className="block text-xs font-bold opacity-80">Financeiro contado</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{formatBRL(operatorTotals.counted)}</strong><span className="mt-1 block text-xs font-semibold">{differenceLabel(nativeSourceMissing ? null : activeOperator?.differenceTotalCents ?? null)} vs. malote</span></div>
+        <div className="rounded-xl border border-ds-border bg-ds-muted px-3.5 py-3"><span className="block text-xs font-bold text-ds-ink-muted">Malote esperado{nativeSourceMissing ? " parcial" : ""}</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{operatorTotals.knownSourceCount ? formatBRL(operatorTotals.financeExpected) : "—"}</strong><span className="mt-1 block text-xs text-ds-ink-muted">Após fundo de caixa</span></div>
+        <div className={cn("rounded-xl px-3.5 py-3", differenceClass(operatorTotals.reportedDifference))}><span className="block text-xs font-bold opacity-80">Caixa informado{operatorTotals.partial ? " parcial" : ""}</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{operatorTotals.knownSourceCount ? formatBRL(operatorTotals.reported) : "—"}</strong><span className="mt-1 block text-xs font-semibold">{operatorTotals.partial ? "Comparação parcial" : differenceLabel(operatorTotals.reportedDifference)} vs. PDV</span></div>
+        <div className={cn("rounded-xl px-3.5 py-3", differenceClass(operatorTotals.difference))}><span className="block text-xs font-bold opacity-80">Financeiro contado</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{formatBRL(operatorTotals.counted)}</strong><span className="mt-1 block text-xs font-semibold">{operatorTotals.partial ? "Comparação parcial" : differenceLabel(operatorTotals.difference)} vs. malote</span></div>
         <div className="rounded-xl border border-ds-border bg-white px-3.5 py-3"><span className="block text-xs font-bold text-ds-ink-muted">Fundo de caixa</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{formatBRL(supplySummary.cashFundCents)}</strong><span className="mt-1 block text-xs text-ds-ink-muted">{missingSupplyClassification ? `${supplySummary.pending} pendente(s)` : `${supplySummary.total} movimento(s)`}</span></div>
         <div className="rounded-xl border border-ds-border bg-white px-3.5 py-3"><span className="block text-xs font-bold text-ds-ink-muted">Sangrias do turno</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{formatBRL(operatorTotals.withdrawals)}</strong><span className="mt-1 block text-xs text-ds-ink-muted">{hasWithdrawals ? "Despesa criada por sangria" : "Nenhuma sangria"}</span></div>
       </div>

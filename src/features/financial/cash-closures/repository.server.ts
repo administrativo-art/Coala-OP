@@ -536,7 +536,11 @@ export async function saveCashClosureDraft(
       updateById.delete(current.id);
       const automatic = isPdvAutoCountedChannel(current.channel) && !current.nativeConference && !current.nativeConferenceMissing;
       if ((current.nativeConference || current.nativeConferenceMissing) && update.reportedCents !== undefined && update.reportedCents !== current.reportedCents) {
-        throw new Error("O valor do Caixa vem da conferência oficial do PDV e não pode ser editado.");
+        // A legacy client may have lost the import response. Its authorized
+        // physical count can still be saved; the native declaration is ignored,
+        // never edited. Count validation/session checks remain unchanged.
+        const authorizedCount = permissions.editCounted && update.countedCents !== undefined && !finalizedOperatorIds.has(current.operatorId);
+        if (!authorizedCount) throw new Error("O valor do Caixa vem da conferência oficial do PDV e não pode ser editado.");
       }
       if (finalizedOperatorIds.has(current.operatorId)) {
         const reportedChanged = permissions.editReported && (

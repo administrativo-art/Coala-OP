@@ -4,6 +4,7 @@ import { buildCashClosureFromPdv } from "../../src/features/financial/cash-closu
 import { applyNativeConference, missingNativeConference, newNativeConferenceLine, nativeConferenceHash, nativeConferenceLines } from "../../src/features/financial/cash-closures/native-conference";
 import { mergeBuiltClosureForPersistence, normalizeCashClosureWithLines, recalculateCountedLine } from "../../src/features/financial/cash-closures/persistence";
 import { cashSupplyMovementFingerprint } from "../../src/features/financial/cash-closures/supply-classification";
+import { summarizeCashClosureLines } from "../../src/features/financial/cash-closures/line-summary";
 
 const date = "2026-11-28", now = "2026-12-12T20:00:00.000Z";
 function initial() {
@@ -42,6 +43,8 @@ test("native totals retain their original basis, zero and actual Finance count",
   assert.equal(normalized.reportedCents, 12000);
   assert.equal(normalized.differenceCents, -1100);
   assert.equal(normalized.conferenceDifferenceCents, 100);
+  assert.equal(summarizeCashClosureLines([normalized]).expected, 13200);
+  assert.equal(summarizeCashClosureLines([normalized]).financeExpected, 9200);
   const card = applyNativeConference(initialData.lines.find(line => line.channel === "debit_card")!, sources.get("debit_card")!, now);
   const read = normalizeCashClosureWithLines(initialData.closure, [card]);
   assert.equal(read.lines[0].reportedCents, 0);
@@ -124,4 +127,23 @@ test("a native-only payment becomes an actual line; absent payment never fabrica
   assert.equal(normalized.reportedDifferenceCents, null); assert.equal(normalized.conferenceDifferenceCents, null);
   const again = mergeBuiltClosureForPersistence({ built: data.built, existingClosure: data.closure, existingLines: [normalized], now }).lines.find(line => line.id === normalized.id)!;
   assert.equal(again.countedCents, 19900); assert.equal(again.differenceCents, null);
+});
+
+test("source summaries exclude absent legacy evidence and keep comparison unavailable", () => {
+  const data = initial();
+  const cash = data.lines.find(line => line.channel === "cash")!;
+  const source = nativeConferenceLines([conference()], data.closure, data.lines, "42", now)!.get("cash")!;
+  const known = recalculateCountedLine(applyNativeConference(cash, source, now), 9200, null, "human", now);
+  const absent = recalculateCountedLine(missingNativeConference(data.lines.find(line => line.channel === "debit_card")!, now), 20000, null, "human", now);
+  const summary = summarizeCashClosureLines([known, absent]);
+  assert.equal(summary.expected, 13200); assert.equal(summary.financeExpected, 13200);
+  assert.equal(summary.reported, 12000); assert.equal(summary.counted, 29200);
+  assert.equal(summary.sourceMissing, 1); assert.equal(summary.unreported, 0); assert.equal(summary.pending, 0);
+  assert.equal(summary.partial, true); assert.equal(summary.difference, null); assert.equal(summary.reportedDifference, null);
+  const absentOnly = summarizeCashClosureLines([absent]);
+  assert.equal(absentOnly.knownSourceCount, 0); assert.equal(absentOnly.difference, null);
+  const editableMissing = summarizeCashClosureLines([{ ...known, reportedCents: null, countedCents: null }]);
+  assert.equal(editableMissing.unreported, 1); assert.equal(editableMissing.pending, 1); assert.equal(editableMissing.difference, null);
+  const zero = summarizeCashClosureLines([{ ...known, expectedCents: 0, reportedCents: 0, countedCents: 0, differenceCents: 0, reportedDifferenceCents: 0 }]);
+  assert.equal(zero.partial, false); assert.equal(zero.difference, 0); assert.equal(zero.reportedDifference, 0);
 });

@@ -56,6 +56,7 @@ import { financeExpectedCentsForLine, financeReportedCentsForLine } from "../sup
 import { isPdvAutoCountedChannel } from "../channel-normalization";
 import { cashDepositBatchReferenceFromId } from "../../cash-deposits/references";
 import { isCurrentDraftRevision, persistLatestDraft } from "../latest-draft-save";
+import { summarizeCashClosureLines } from "../line-summary";
 import { CentsInput } from "./cents-input";
 import { CashControlNavigation } from "./cash-control-navigation";
 import { CashFlowStepper } from "./cash-flow-stepper";
@@ -335,34 +336,40 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     try {
       if (["dirty", "saving", "error"].includes(saveState)) await save();
       const requestRevision = draftRevision.current;
-      let payload: CashClosureApiPayload;
+      const accept = (payload: CashClosureApiPayload) => {
+        if (!isCurrentDraftRevision(requestRevision, draftRevision.current)) {
+          setSaveState("dirty");
+          toast({ title: "PDV ressincronizado; alterações locais mantidas para salvar." });
+          return false;
+        }
+        const nextData = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
+        latestData.current = nextData;
+        setData(nextData);
+        setSaveState("idle");
+        return true;
+      };
+      let created = false;
       const current = latestData.current;
       if (current && current.operators.some(operator => operator.status !== "approved")) {
-        payload = current;
         for (const operator of current.operators.filter(item => item.status !== "approved")) {
-          payload = await hydrateNativeOperator(operator.operatorId);
+          nativeHydrationAttempted.current.add(`${closureId}:${operator.operatorId}`);
+          const payload = await hydrateNativeOperator(operator.operatorId);
+          if (!accept(payload)) return;
         }
       } else if (current) {
         return;
       } else {
-        payload = await api<CashClosureApiPayload>("/api/financial/cash-closures/sync", { method: "POST", json: { kioskId, date } });
+        const payload = await api<CashClosureApiPayload>("/api/financial/cash-closures/sync", { method: "POST", json: { kioskId, date } });
+        if (!accept(payload)) return;
+        created = !!payload.created;
       }
-      if (!isCurrentDraftRevision(requestRevision, draftRevision.current)) {
-        setSaveState("dirty");
-        toast({ title: "PDV ressincronizado; alterações locais mantidas para salvar." });
-        return;
-      }
-      const nextData = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
-      latestData.current = nextData;
-      setData(nextData);
-      setSaveState("idle");
-      toast({ title: payload.created ? "Fechamento criado a partir do PDV." : "Fechamento ressincronizado." });
+      toast({ title: created ? "Fechamento criado a partir do PDV." : "Fechamento ressincronizado." });
     } catch (error) {
       toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha na sincronização." });
     } finally {
       setWorking(null);
     }
-  }, [api, date, kioskId, save, saveState, toast, hydrateNativeOperator]);
+  }, [api, date, kioskId, closureId, save, saveState, toast, hydrateNativeOperator]);
 
 
   async function finalizeCount(operatorId: string, operatorName: string) {
@@ -511,18 +518,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     [data?.lines, expectedLineId],
   );
 
-  const liveSummary = useMemo(() => {
-    const lines = data?.lines ?? [];
-    return {
-      expected: lines.reduce((total, line) => total + (line.nativeConferenceMissing ? 0 : line.expectedCents), 0),
-      reported: lines.reduce((total, line) => total + (line.reportedCents ?? 0), 0),
-      reportedDifference: lines.reduce((total, line) => total + (line.reportedDifferenceCents ?? 0), 0),
-      counted: lines.reduce((total, line) => total + (line.countedCents ?? 0), 0),
-      difference: lines.reduce((total, line) => total + (line.differenceCents ?? 0), 0),
-      unreported: lines.filter((line) => line.reportedCents === null).length,
-      pending: lines.filter((line) => line.countedCents === null).length,
-    };
-  }, [data?.lines]);
+  const liveSummary = useMemo(() => summarizeCashClosureLines(data?.lines ?? []), [data?.lines]);
 
   const depositBatchIds = useMemo(() => {
     const deposit = data?.closure.cashDeposit;
@@ -619,10 +615,11 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
 
     {groups.length === 0 ? <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Dia sem movimento. O fechamento zerado pode ser finalizado diretamente.</CardContent></Card> : groups.map((group) => {
       const operatorId = group.lines[0].operatorId;
-      const missingNativeSource = group.lines.some(line => line.nativeConferenceMissing);
-      const expected = group.lines.reduce((total, line) => total + (line.nativeConferenceMissing ? 0 : line.expectedCents), 0);
-      const financePending = group.lines.some((line) => line.countedCents === null);
-      const difference = group.lines.reduce((total, line) => total + (line.differenceCents ?? 0), 0);
+      const summary = summarizeCashClosureLines(group.lines);
+      const missingNativeSource = summary.partial;
+      const expected = summary.expected;
+      const financePending = summary.pending > 0;
+      const difference = summary.difference;
       const initials = group.name.split(" ").slice(0, 2).map((part) => part[0]).join("");
       const interval = operatorInterval(group.lines);
       const groupResult = financePending ? null : resultText(missingNativeSource ? null : difference);
@@ -634,8 +631,8 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3"><Avatar className="h-[38px] w-[38px]"><AvatarImage src={operatorAvatars[group.lines[0].operatorId]} alt={group.name} className="object-cover" /><AvatarFallback className="bg-ds-accent-soft text-xs font-black text-ds-accent-ink">{initials}</AvatarFallback></Avatar><div><CardTitle className="text-[15px] font-bold">{group.name}</CardTitle>{interval && <p className="mt-0.5 text-[11.5px] font-semibold text-ds-ink-faint">{interval}</p>}</div></div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <span className="inline-flex h-7 items-center rounded-full bg-ds-muted px-3 font-mono text-[11.5px] font-bold text-ds-ink-muted"><span className="mr-1.5 font-sans font-semibold text-ds-ink-faint">PDV{missingNativeSource ? " parcial" : ""}</span>{formatBRL(expected)}</span>
-              <span className={cn("inline-flex h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", operatorFinalized ? "bg-ds-ok-bg text-ds-ok" : groupResult?.className ?? "text-ds-ink-muted", !operatorFinalized && (!groupResult || missingNativeSource ? "bg-ds-muted" : difference === 0 ? "bg-ds-ok-bg" : difference > 0 ? "bg-ds-info-bg" : "bg-ds-danger-bg"))}>{operatorFinalized ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Contagem finalizada</> : !groupResult ? "Aguardando Financeiro" : missingNativeSource ? "Origem incompleta" : difference === 0 ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Tudo confere</> : groupResult.label}</span>
+              <span className="inline-flex h-7 items-center rounded-full bg-ds-muted px-3 font-mono text-[11.5px] font-bold text-ds-ink-muted"><span className="mr-1.5 font-sans font-semibold text-ds-ink-faint">PDV{missingNativeSource ? " parcial" : ""}</span>{summary.knownSourceCount ? formatBRL(expected) : "—"}</span>
+              <span className={cn("inline-flex h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", operatorFinalized ? "bg-ds-ok-bg text-ds-ok" : groupResult?.className ?? "text-ds-ink-muted", !operatorFinalized && (!groupResult || missingNativeSource ? "bg-ds-muted" : difference === 0 ? "bg-ds-ok-bg" : (difference ?? 0) > 0 ? "bg-ds-info-bg" : "bg-ds-danger-bg"))}>{operatorFinalized ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Contagem finalizada</> : !groupResult ? "Aguardando Financeiro" : missingNativeSource ? "Origem incompleta" : difference === 0 ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Tudo confere</> : groupResult.label}</span>
               {groupFinanceEditable && countingSessionId && <Button size="sm" className="h-8 rounded-lg bg-ds-ok font-bold hover:bg-ds-ok" data-operator-id={operatorId} data-operator-name={group.name} onClick={handleFinalizeOperator} disabled={!!working}>{working === `finalize:${operatorId}` ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />}Finalizar operador</Button>}
               {operatorFinalized && !legacySharedBatchItemIds.has(group.operator?.cashDeposit.batchItemId ?? "") && permissions.financial.cashClosures.reopen && <Button size="sm" variant="outline" className="h-8 rounded-lg font-bold" onClick={() => setReasonAction({ operatorId, operatorName: group.name })} disabled={!!working}><RotateCcw className="mr-1.5 h-3.5 w-3.5" />Reabrir operador</Button>}
               {group.operator?.cashDeposit.manualSplitRequired && permissions.financial?.cashDeposits?.adjust && <Button size="sm" variant="outline" className="h-8 rounded-lg border-ds-alert-border bg-ds-warn-bg font-bold text-ds-alert-ink" onClick={() => void splitOversizedDeposit(group.operator!.operatorId, group.operator!.cashDeposit.eligibleCents)} disabled={!!working}>{working === "split-deposit" && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}Dividir depósito</Button>}
@@ -668,11 +665,11 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     {requiresSeniorApproval && <div className="flex items-start gap-3 rounded-[14px] border border-ds-confirm-border bg-ds-danger-bg px-4 py-3 text-[13px] leading-5 text-ds-confirm-ink"><AlertTriangle className="mt-0.5 h-[18px] w-[18px] shrink-0" /><span><strong>Finalização sênior necessária.</strong> Uma diferença entre PDV, Caixa e Financeiro ultrapassa {formatBRL(seniorDivergenceCents)}; a finalização exige também permissão de reabertura.</span></div>}
 
     <Card className="overflow-hidden border-0 bg-ds-neutral text-white shadow-[0_14px_34px_-12px_rgba(0,0,0,.5)]"><CardContent className="grid items-stretch p-0! sm:grid-cols-3 lg:grid-cols-[1.3fr_1fr_1fr_1fr_.9fr_.9fr]">
-      <SummaryMetric label="Total PDV" value={formatBRL(liveSummary.expected)} prominent />
-      <SummaryMetric label="Informado Caixa" value={liveSummary.unreported > 0 ? "—" : formatBRL(liveSummary.reported)} />
+      <SummaryMetric label={liveSummary.partial ? "Total PDV parcial" : "Total PDV"} value={liveSummary.partial && !liveSummary.knownSourceCount ? "—" : formatBRL(liveSummary.expected)} prominent />
+      <SummaryMetric label={liveSummary.partial ? "Informado Caixa parcial" : "Informado Caixa"} value={liveSummary.unreported > 0 || (liveSummary.partial && !liveSummary.knownSourceCount) ? "—" : formatBRL(liveSummary.reported)} />
       <SummaryMetric label="Conferido Financeiro" value={liveSummary.pending > 0 ? "—" : formatBRL(liveSummary.counted)} />
-      <SummaryMetric label="Diferença final" value={liveSummary.pending ? "—" : differenceLabel(liveSummary.difference)} valueClass={liveSummary.pending ? "text-ds-ink-muted" : resultText(liveSummary.difference).className} />
-      <SummaryMetric label="A informar Caixa" value={String(liveSummary.unreported)} valueClass={liveSummary.unreported ? "text-ds-warn" : "text-ds-ok"} />
+      <SummaryMetric label="Diferença final" value={liveSummary.partial ? "Comparação parcial" : liveSummary.pending ? "—" : differenceLabel(liveSummary.difference)} valueClass={liveSummary.difference === null ? "text-ds-ink-muted" : resultText(liveSummary.difference).className} />
+      <SummaryMetric label="A informar Caixa" value={String(liveSummary.unreported)} note={liveSummary.sourceMissing ? `${liveSummary.sourceMissing} sem declaração na origem` : undefined} valueClass={liveSummary.unreported ? "text-ds-warn" : "text-ds-ok"} />
       <SummaryMetric label="A conferir Financeiro" value={String(liveSummary.pending)} valueClass={liveSummary.pending ? "text-ds-warn" : "text-ds-ok"} />
     </CardContent></Card>
 
@@ -707,6 +704,6 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
   </PageContainer>;
 }
 
-function SummaryMetric({ label, value, valueClass, prominent = false }: { label: string; value: string; valueClass?: string; prominent?: boolean }) {
-  return <div className="flex min-w-0 flex-col justify-center border-ds-border px-5 py-4 text-left sm:border-l sm:first:border-l-0"><p className="text-[9.5px] font-extrabold uppercase tracking-[.06em] text-ds-ink-muted">{label}</p><p className={cn("mt-1 whitespace-nowrap font-mono text-[16px] font-extrabold", prominent && "text-xl", valueClass)}>{value}</p></div>;
+function SummaryMetric({ label, value, note, valueClass, prominent = false }: { label: string; value: string; note?: string; valueClass?: string; prominent?: boolean }) {
+  return <div className="flex min-w-0 flex-col justify-center border-ds-border px-5 py-4 text-left sm:border-l sm:first:border-l-0"><p className="text-[9.5px] font-extrabold uppercase tracking-[.06em] text-ds-ink-muted">{label}</p><p className={cn("mt-1 whitespace-nowrap font-mono text-[16px] font-extrabold", prominent && "text-xl", valueClass)}>{value}</p>{note && <p className="mt-1 text-[10px] text-ds-ink-muted">{note}</p>}</div>;
 }
