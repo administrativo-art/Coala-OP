@@ -19,9 +19,9 @@ test('ordem ainda não paga bloqueia a assinatura em vez de fechar o documento s
       { code: 'DP_PAYSLIP_PAYMENT_PENDING' });
 });
 
-test('pago, mas com comprovante ainda não gravado, também espera', async () => {
+test('pago sem comprovante verificável tem erro próprio, para o RH conferir em vez de a pessoa esperar sem fim', async () => {
   await assert.rejects(ownProofBytes(actor, 'c'.repeat(64), '2026-11', reader({ status: 'paid', proofAvailable: false })),
-    { code: 'DP_PAYSLIP_PAYMENT_PENDING' });
+    { code: 'DP_PAYSLIP_PROOF_UNVERIFIED' });
   await assert.rejects(ownProofBytes(actor, 'c'.repeat(64), '2026-11', reader({ status: 'paid', proofAvailable: true }, { status: 'not_available' })),
     { code: 'DP_PAYSLIP_PAYMENT_PENDING' });
 });
