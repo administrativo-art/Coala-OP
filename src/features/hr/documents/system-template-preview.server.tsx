@@ -128,6 +128,21 @@ export async function renderSystemDocumentTemplatePreview(template: SystemDocume
       name: "Pessoa de demonstracao", month: "2026-11" });
     return stampDocumentTemplateDemoPreview(composed.bytes);
   }
+  if (template.renderer === "payroll_person_refusal") {
+    const { PDFDocument, StandardFonts } = await import("pdf-lib");
+    const { composeClosingPackage } = await import("@/features/dp/time-adjustments/closing-package");
+    const makePage = async (label: string) => {
+      const pdf = await PDFDocument.create({ updateMetadata: false });
+      const font = await pdf.embedFont(StandardFonts.Helvetica);
+      pdf.addPage([595, 842]).drawText(label, { x: 55, y: 760, size: 15, font });
+      return Buffer.from(await pdf.save());
+    };
+    const composed = await composeClosingPackage({ mirror: await makePage("ESPELHO FICTICIO DO MES"),
+      payslip: await makePage("CONTRACHEQUE FICTICIO INDIVIDUAL"), title: "Exemplo de recusa de assinatura",
+      name: "Pessoa de demonstracao", month: "2026-11",
+      refusal: { at: "2026-12-10T15:30:00.000Z", reason: "Motivo fictício informado pela pessoa de demonstração." } });
+    return stampDocumentTemplateDemoPreview(composed.bytes);
+  }
   if (template.renderer === "payroll_regional_closing") {
     const { renderAccountantPdf } = await import("@/features/dp/time-adjustments/closing-accountant-pdf");
     return stampDocumentTemplateDemoPreview(await renderAccountantPdf({

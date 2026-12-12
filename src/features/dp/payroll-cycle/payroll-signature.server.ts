@@ -56,6 +56,8 @@ export async function ownProofBytes(actor: ServerUserContext, cycleId: string, c
   const query = { cycleId, competence, source: 'current' as const };
   const status = await read(actor, { ...query, view: 'status' });
   if (status.status === 'not_available') return null;
+  if (status.status === 'paid' && 'proofAvailable' in status && !status.proofAvailable)
+    throw fail('DP_PAYSLIP_PROOF_UNVERIFIED', 'O pagamento foi confirmado, mas o comprovante ainda não pôde ser verificado. O RH precisa conferir o pagamento.');
   if (status.status !== 'paid' || !('proofAvailable' in status) || !status.proofAvailable)
     throw fail('DP_PAYSLIP_PAYMENT_PENDING', 'O pagamento do salário ainda não foi confirmado. Assine depois da confirmação.');
   const proof = await read(actor, { ...query, view: 'proof' });
@@ -149,47 +151,9 @@ async function dispatchStoredPayrollBundle(deps: Dependencies, actor: ServerUser
   return { status: 'sent' as const, link: await signerLink(deps, await requestRef.get()), replayed: false };
 }
 
-/** One click: recheck frozen source, create restricted Acervo intent, then one provider document. */
-export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
-  const input = ownPayrollSignatureActionSchema.parse(raw), deps = { ...defaults, ...injected };
-  const { user, ref, preview } = await owner(actor, input.competence, deps);
-  if (input.expectedPreviewHash !== preview.get('previewHash'))
-    throw fail('DP_PAYSLIP_SIGNATURE_SOURCE_STALE', 'Prévia mudou. Atualize antes de decidir.');
-  const requestRef = deps.hrDb.collection('hrSignatureRequests').doc(signatureRequestId(ref.id));
-  const existingRequest = await requestRef.get();
-  if (input.action === 'refuse') {
-    return deps.hrDb.runTransaction(async (tx) => {
-      const [fresh, request] = await Promise.all([tx.get(ref), tx.get(requestRef)]);
-      if (fresh.get('signatureStatus') === 'refused' && fresh.get('refusalOperationId') === input.operationId)
-        return { status: 'refused' as const, replayed: true };
-      if (fresh.get('previewHash') !== input.expectedPreviewHash || fresh.get('signatureStatus') === 'signed'
-        || fresh.get('signatureStatus') === 'refused')
-        throw fail('DP_PAYSLIP_SIGNATURE_FINAL', 'Este documento já teve decisão final.');
-      if (request.exists || fresh.get('signatureStatus') && fresh.get('signatureStatus') !== 'not_started')
-        throw fail('DP_PAYSLIP_PROVIDER_REFUSAL_REQUIRED', 'Há envio ao provedor; recuse no link pessoal ou reconcilie o estado antes de concluir.');
-      if (fresh.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes da decisão.');
-      await assertActionablePayrollPreview(deps.hrDb, tx, fresh);
-      const at = deps.now().toISOString();
-      tx.update(ref, { signatureStatus: 'refused', noticePending: fresh.get('conversationStatus') === 'awaiting_employee', refusedAt: at, refusedBy: actor.decoded.uid,
-        refusalReason: input.reason, refusalOperationId: input.operationId, updatedAt: at });
-      tx.create(deps.hrDb.collection('dp_payrollSignatureEvents').doc(`${ref.id}_refused`), {
-        workspaceId: actor.workspace_id, previewId: ref.id, action: 'refused_before_provider', at,
-        subjectKeys: preview.get('subjectKeys'), actorKeys: [`main.users:${actor.decoded.uid}`],
-        signerKeys: [`main.users:${actor.decoded.uid}`] });
-      return { status: 'refused' as const, replayed: false };
-    });
-  }
-  if (preview.get('signatureStatus') === 'refused' || preview.get('signatureStatus') === 'signed')
-    throw fail('DP_PAYSLIP_SIGNATURE_FINAL', 'Este documento já teve decisão final.');
-  if (preview.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes de assinar.');
-  if (existingRequest.exists) {
-    if (existingRequest.get('workspaceId') !== actor.workspace_id || existingRequest.get('previewHash') !== input.expectedPreviewHash
-      || existingRequest.get('previewId') !== ref.id
-      || existingRequest.get('signerUid') !== actor.decoded.uid)
-      throw fail('DP_PAYSLIP_SIGNATURE_REQUEST_CONFLICT', 'Solicitação de assinatura não corresponde à prévia.');
-    if (existingRequest.get('providerDocumentId')) return { status: 'sent' as const,
-      link: await signerLink(deps, existingRequest), replayed: true };
-  }
+
+/** Recarrega as fontes e confirma que ainda são as congeladas na prévia; qualquer divergência impede o documento. */
+async function verifiedPayrollSource(deps: Dependencies, actor: ServerUserContext, preview: FirebaseFirestore.DocumentSnapshot) {
   const source = await deps.loadSource(actor, String(preview.get('cycleId')), actor.decoded.uid,
     Number(preview.get('closureVersion')), { mainDb: deps.mainDb, hrDb: deps.hrDb, now: deps.now });
   if (source.receipt.get('receiptHash') !== preview.get('receiptHash')
@@ -201,6 +165,135 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
       ((preview.get('rubricManifest') ?? []) as Array<{ id: string }>).some((pinned) => pinned.id === item.id)))
       !== payrollSemanticHash(preview.get('rubricManifest') ?? []))
     throw fail('DP_PAYSLIP_SIGNATURE_SOURCE_STALE', 'Fonte congelada mudou; não envie documento diferente para assinatura.');
+  return source;
+}
+
+
+/** Espelho + contracheque + comprovante (+ termo ou registro de recusa), sempre da mesma fonte conferida. */
+async function composePayrollBundle(deps: Dependencies, actor: ServerUserContext, preview: FirebaseFirestore.DocumentSnapshot,
+  source: Awaited<ReturnType<typeof verifiedPayrollSource>>, competence: string, refusal?: { at: string; reason: string }) {
+  const receiptPath = String(source.artifact.get('storagePath'));
+  const receiptBytes = await deps.storage.read(receiptPath);
+  if (bytesHash(receiptBytes) !== preview.get('derivedHash') || receiptBytes.length > 20 * 1024 * 1024)
+    throw fail('DP_PAYSLIP_RECEIPT_BYTES_INVALID', 'Derivado do recibo mudou ou excede o limite.');
+  const mirror = preview.get('mirrorSnapshot') as MirrorSnapshot;
+  if (mirrorSnapshotHash(mirror) !== preview.get('mirrorHash') || mirror.employer.cnpj !== preview.get('employerCnpj'))
+    throw fail('DP_PAYSLIP_MIRROR_SOURCE_INVALID', 'Espelho ou empregador fiscal não corresponde ao recibo.');
+  const mirrorBytes = await renderMirrorPdf(mirror, String(preview.get('mirrorHash')), null);
+  const proofBytes = await deps.loadProof(actor, String(preview.get('cycleId')), competence);
+  const bundle = await composeClosingPackage({ mirror: mirrorBytes, payslip: receiptBytes, proof: proofBytes ?? undefined,
+    title: `${refusal ? 'Recusa de assinatura' : 'Espelho e contracheque'} ${competence}`, name: mirror.employee.name,
+    month: competence, refusal });
+  return { bundle, proofBytes, mirror };
+}
+
+const refusalPaths = (workspaceId: string, uid: string, competence: string, previewId: string, sha256: string) => {
+  const base = `hr/payroll/${workspaceId}/${uid}/${competence}/${previewId}/refusal-${sha256}.pdf`;
+  return { path: base, companyPath: `${base}.p7s` };
+};
+
+/**
+ * Recusa pessoal antes do provedor: gera o documento com a tarja, assina com o e-CNPJ, guarda no Storage e registra no
+ * Acervo. A decisão e a intenção do Acervo entram juntas numa transação; se o Storage falhar, repetir a mesma operação
+ * retoma o arquivamento sem nova decisão.
+ */
+async function refuseOwnPayroll(deps: Dependencies, actor: ServerUserContext,
+  input: Extract<ReturnType<typeof ownPayrollSignatureActionSchema.parse>, { action: 'refuse' }>,
+  ref: FirebaseFirestore.DocumentReference, preview: FirebaseFirestore.DocumentSnapshot,
+  requestRef: FirebaseFirestore.DocumentReference) {
+  const documentRef = deps.hrDb.collection('employeeDocuments').doc(`payroll-refusal-${ref.id}`);
+  const [current, request, existing] = await Promise.all([ref.get(), requestRef.get(), documentRef.get()]);
+  const resuming = current.get('signatureStatus') === 'refused' && current.get('refusalOperationId') === input.operationId;
+  if (resuming && (!current.get('refusalDocumentId') || existing.get('status') === 'validated'))
+    return { status: 'refused' as const, replayed: true };
+  if (!resuming) {
+    if (current.get('previewHash') !== input.expectedPreviewHash || ['signed', 'refused'].includes(String(current.get('signatureStatus'))))
+      throw fail('DP_PAYSLIP_SIGNATURE_FINAL', 'Este documento já teve decisão final.');
+    if (request.exists || current.get('signatureStatus') && current.get('signatureStatus') !== 'not_started')
+      throw fail('DP_PAYSLIP_PROVIDER_REFUSAL_REQUIRED', 'Há envio ao provedor; recuse no link pessoal ou reconcilie o estado antes de concluir.');
+    if (current.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes da decisão.');
+  }
+  const at = resuming ? String(current.get('refusedAt')) : deps.now().toISOString();
+  const reason = resuming ? String(current.get('refusalReason')) : input.reason;
+  const source = await verifiedPayrollSource(deps, actor, preview);
+  const { bundle } = await composePayrollBundle(deps, actor, preview, source, input.competence, { at, reason });
+  if (bundle.bytes.length > 20 * 1024 * 1024) throw fail('DP_PAYSLIP_BUNDLE_LIMIT', 'Documento da recusa excede o limite.');
+  const company = await deps.signCompany(bundle.bytes);
+  if (company.certificateCnpj !== preview.get('employerCnpj'))
+    throw fail('DP_PAYSLIP_CERTIFICATE_EMPLOYER_MISMATCH', 'Certificado e-CNPJ não corresponde ao empregador fiscal histórico.');
+  const companyBytes = Buffer.from(company.bytes);
+  const { path, companyPath } = refusalPaths(actor.workspace_id, actor.decoded.uid, input.competence, ref.id, bundle.sha256);
+  await deps.hrDb.runTransaction(async (tx) => {
+    const [fresh, freshRequest, document] = await Promise.all([tx.get(ref), tx.get(requestRef), tx.get(documentRef)]);
+    if (resuming) {
+      if (fresh.get('signatureStatus') !== 'refused' || fresh.get('refusalOperationId') !== input.operationId
+        || document.get('status') !== 'pending_storage') throw fail('DP_PAYSLIP_SIGNATURE_RACE', 'Recusa mudou antes da retomada.');
+      // Ainda sem bytes guardados: o intento pode apontar para os bytes recompostos.
+      // Cada assinatura CAdES leva o seu próprio horário: mesmo com o PDF idêntico, o .p7s recomposto tem hash novo.
+      if (document.get('contentHash') !== bundle.sha256 || document.get('employerSignatureHash') !== bytesHash(companyBytes))
+        tx.update(documentRef, { contentHash: bundle.sha256, size: bundle.bytes.length, storagePath: path,
+          employerSignatureStoragePath: companyPath, employerSignatureHash: bytesHash(companyBytes) });
+      return;
+    }
+    if (fresh.get('previewHash') !== input.expectedPreviewHash || ['signed', 'refused'].includes(String(fresh.get('signatureStatus')))
+      || freshRequest.exists || document.exists || fresh.get('activeConversationId')
+      || fresh.get('signatureStatus') && fresh.get('signatureStatus') !== 'not_started')
+      throw fail('DP_PAYSLIP_SIGNATURE_RACE', 'Documento ou decisão mudou durante a preparação da recusa.');
+    await assertActionablePayrollPreview(deps.hrDb, tx, fresh);
+    tx.update(ref, { signatureStatus: 'refused', noticePending: fresh.get('conversationStatus') === 'awaiting_employee', refusedAt: at,
+      refusedBy: actor.decoded.uid, refusalReason: reason, refusalOperationId: input.operationId, refusalDocumentId: documentRef.id, updatedAt: at });
+    tx.create(deps.hrDb.collection('dp_payrollSignatureEvents').doc(`${ref.id}_refused`), {
+      workspaceId: actor.workspace_id, previewId: ref.id, action: 'refused_before_provider', at, refusalDocumentId: documentRef.id,
+      subjectKeys: preview.get('subjectKeys'), actorKeys: [`main.users:${actor.decoded.uid}`],
+      signerKeys: [`main.users:${actor.decoded.uid}`] });
+    tx.create(documentRef, { workspaceId: actor.workspace_id, employeeId: preview.get('employeeId'),
+      payrollPreviewId: ref.id, payrollPreviewHash: input.expectedPreviewHash, documentKind: 'payroll_refusal',
+      systemTemplateId: 'system-dp-person-payroll-refusal', systemTemplateVersion: 1,
+      documentTypeCode: 'TIME_CLOSING_PACKAGE', category: 'remuneration', accessLevel: 'confidential',
+      accessPolicyId: 'HR_FINANCE', folderCode: 'REMUNERATION', caseId: `month-${input.competence}`,
+      destinationTrail: [input.competence.slice(0, 4), input.competence.slice(5, 7)],
+      status: 'pending_storage', mimeType: 'application/pdf', size: bundle.bytes.length, contentHash: bundle.sha256,
+      storagePath: path, employerSignatureStoragePath: companyPath, employerSignatureHash: bytesHash(companyBytes),
+      certificateCnpj: company.certificateCnpj, refusedAt: at, subjectKeys: preview.get('subjectKeys'),
+      signerKeys: [`main.users:${actor.decoded.uid}`], actorKeys: [`main.users:${actor.decoded.uid}`], createdAt: at });
+  });
+  await deps.storage.save(path, bundle.bytes, 'application/pdf');
+  await deps.storage.save(companyPath, companyBytes, 'application/pkcs7-signature');
+  // Só valida depois de reler os dois objetos gravados: o Acervo nunca aponta para bytes que não conferem.
+  const [storedPdf, storedCompany] = await Promise.all([deps.storage.read(path), deps.storage.read(companyPath)]);
+  if (bytesHash(storedPdf) !== bundle.sha256 || bytesHash(storedCompany) !== bytesHash(companyBytes))
+    throw fail('DP_PAYSLIP_SIGNATURE_STORAGE_INVALID', 'Arquivos da recusa no Storage não conferem; repita a operação para retomar.');
+  await deps.hrDb.runTransaction(async (tx) => {
+    const document = await tx.get(documentRef);
+    if (document.get('contentHash') !== bundle.sha256 || document.get('storagePath') !== path
+      || document.get('employerSignatureHash') !== bytesHash(companyBytes))
+      throw fail('DP_PAYSLIP_SIGNATURE_RACE', 'Documento da recusa mudou durante o arquivamento.');
+    if (document.get('status') === 'pending_storage') tx.update(documentRef, { status: 'validated', validatedAt: deps.now().toISOString() });
+  });
+  return { status: 'refused' as const, replayed: resuming };
+}
+
+/** One click: recheck frozen source, create restricted Acervo intent, then one provider document. */
+export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
+  const input = ownPayrollSignatureActionSchema.parse(raw), deps = { ...defaults, ...injected };
+  const { user, ref, preview } = await owner(actor, input.competence, deps);
+  if (input.expectedPreviewHash !== preview.get('previewHash'))
+    throw fail('DP_PAYSLIP_SIGNATURE_SOURCE_STALE', 'Prévia mudou. Atualize antes de decidir.');
+  const requestRef = deps.hrDb.collection('hrSignatureRequests').doc(signatureRequestId(ref.id));
+  const existingRequest = await requestRef.get();
+  if (input.action === 'refuse') return refuseOwnPayroll(deps, actor, input, ref, preview, requestRef);
+  if (preview.get('signatureStatus') === 'refused' || preview.get('signatureStatus') === 'signed')
+    throw fail('DP_PAYSLIP_SIGNATURE_FINAL', 'Este documento já teve decisão final.');
+  if (preview.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes de assinar.');
+  if (existingRequest.exists) {
+    if (existingRequest.get('workspaceId') !== actor.workspace_id || existingRequest.get('previewHash') !== input.expectedPreviewHash
+      || existingRequest.get('previewId') !== ref.id
+      || existingRequest.get('signerUid') !== actor.decoded.uid)
+      throw fail('DP_PAYSLIP_SIGNATURE_REQUEST_CONFLICT', 'Solicitação de assinatura não corresponde à prévia.');
+    if (existingRequest.get('providerDocumentId')) return { status: 'sent' as const,
+      link: await signerLink(deps, existingRequest), replayed: true };
+  }
+  const source = await verifiedPayrollSource(deps, actor, preview);
   const email = String(user.get('email') ?? '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail('DP_PAYSLIP_SIGNER_EMAIL_MISSING', 'Cadastre o e-mail pessoal do titular antes de assinar.');
   if (existingRequest.exists) {
@@ -237,18 +330,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
       String(existingRequest.get('operationHash')), bundleBytes, input.competence, email,
       (preview.get('mirrorSnapshot') as MirrorSnapshot).employee.name);
   }
-  const receiptPath = String(source.artifact.get('storagePath'));
-  const receiptBytes = await deps.storage.read(receiptPath);
-  if (bytesHash(receiptBytes) !== preview.get('derivedHash') || receiptBytes.length > 20 * 1024 * 1024)
-    throw fail('DP_PAYSLIP_RECEIPT_BYTES_INVALID', 'Derivado do recibo mudou ou excede o limite.');
-  const mirror = preview.get('mirrorSnapshot') as MirrorSnapshot;
-  if (mirrorSnapshotHash(mirror) !== preview.get('mirrorHash') || mirror.employer.cnpj !== preview.get('employerCnpj'))
-    throw fail('DP_PAYSLIP_MIRROR_SOURCE_INVALID', 'Espelho ou empregador fiscal não corresponde ao recibo.');
-  const mirrorBytes = await renderMirrorPdf(mirror, String(preview.get('mirrorHash')), null);
-  const proofBytes = await deps.loadProof(actor, String(preview.get('cycleId')), input.competence);
-  const bundle = await composeClosingPackage({ mirror: mirrorBytes, payslip: receiptBytes, proof: proofBytes ?? undefined,
-    title: `Espelho e contracheque ${input.competence}`, name: mirror.employee.name,
-    month: input.competence });
+  const { bundle, proofBytes, mirror } = await composePayrollBundle(deps, actor, preview, source, input.competence);
   if (bundle.bytes.length > 20 * 1024 * 1024) throw fail('DP_PAYSLIP_BUNDLE_LIMIT', 'Documento único excede o limite da assinatura.');
   const company = await deps.signCompany(bundle.bytes);
   if (company.certificateCnpj !== preview.get('employerCnpj'))
@@ -316,6 +398,20 @@ export async function readOwnPayrollSignature(actor: ServerUserContext, raw: unk
     && request.get('signerUid') === actor.decoded.uid && request.get('previewHash') === preview.get('previewHash');
   if (input.view === 'status') return { status, previewId: ref.id, version: preview.get('version') ?? 1, previewHash: preview.get('previewHash'),
     providerState: requestMatches ? request.get('status') : null, signedAvailable: requestMatches && Boolean(preview.get('signedDocumentId')) };
+  if (input.view === 'refusal') {
+    const refusalId = String(preview.get('refusalDocumentId') ?? '');
+    const refusal = refusalId ? await deps.hrDb.collection('employeeDocuments').doc(refusalId).get() : null;
+    const refusalFile = refusal?.exists ? refusalPaths(actor.workspace_id, actor.decoded.uid, input.competence, ref.id, String(refusal.get('contentHash'))) : null;
+    if (status !== 'refused' || !refusal?.exists || !refusalFile || refusal.get('workspaceId') !== actor.workspace_id
+      || refusal.get('accessPolicyId') !== 'HR_FINANCE' || refusal.get('payrollPreviewId') !== ref.id
+      || refusal.get('payrollPreviewHash') !== preview.get('previewHash') || refusal.get('status') !== 'validated'
+      || refusal.get('employeeId') !== preview.get('employeeId') || refusal.get('storagePath') !== refusalFile.path)
+      throw fail('DP_PAYSLIP_REFUSAL_UNAVAILABLE', 'Documento da recusa ainda não está disponível.');
+    const bytes = await deps.storage.read(refusalFile.path);
+    if (bytes.length > 30 * 1024 * 1024 || bytes.subarray(0, 5).toString() !== '%PDF-' || bytesHash(bytes) !== refusal.get('contentHash'))
+      throw fail('DP_PAYSLIP_REFUSAL_HASH_CHANGED', 'Documento da recusa mudou.');
+    return { status: 'refused' as const, bytes, sha256: refusal.get('contentHash') };
+  }
   if (input.view === 'link') {
     if (status !== 'sent' || !requestMatches)
       throw fail('DP_PAYSLIP_SIGNATURE_LINK_UNAVAILABLE', 'Link pessoal ainda não está disponível.');

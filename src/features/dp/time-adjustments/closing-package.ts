@@ -16,6 +16,29 @@ export function closingTermText(input: { name: string; month: string; proof?: bo
   ];
 }
 
+/** Recusa registrada pela própria titular antes de qualquer envio ao provedor de assinatura. */
+export type ClosingRefusal = { at: string; reason: string };
+
+/** Data e hora de Brasília, `DD/MM/AAAA, HH:mm`, a partir de um instante ISO. */
+export function closingRefusalMoment(at: string) {
+  const parts = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit',
+    year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${get('day')}/${get('month')}/${get('year')}, ${get('hour')}:${get('minute')}`;
+}
+
+/**
+ * Última página do documento recusado. O texto só registra fatos: o que foi disponibilizado, que a titular optou por não
+ * assinar, quando e por quê. Não afirma ciência de conteúdo nem quitação, e preserva o direito de apresentar divergência.
+ */
+export function closingRefusalText(input: { name: string; month: string; proof?: boolean }) {
+  return [
+    `Este documento reúne o espelho de ponto${input.proof ? ', o contracheque e o comprovante de pagamento do salário' : ' e o contracheque'} de ${input.month}, disponibilizados a ${input.name} para assinatura eletrônica.`,
+    `${input.name} optou por não assinar. O motivo e o momento da recusa estão registrados abaixo, exatamente como informados no sistema.`,
+    'A recusa não é aceite nem quitação e não retira de ninguém o direito de apresentar divergência ao Departamento Pessoal. A empresa assina este registro com o certificado digital (e-CNPJ) em arquivo separado, guardado com este documento.',
+  ];
+}
+
 /** Shared provider placement, rendered field and the small ink-only tolerance in PDF coordinates. */
 export const PAYROLL_SIGNATURE_GEOMETRY = (() => {
   const position = { x: 50, y: 60 };
@@ -54,7 +77,8 @@ async function renderTermPage(name: string, month: string, proof = false) {
  * assinado pelo trabalhador na Autentique. As páginas são copiadas sem alteração; a empresa assina o pacote com o e-CNPJ
  * em arquivo destacado (.p7s), porque a Autentique acrescenta páginas e quebraria uma assinatura embutida.
  */
-export async function composeClosingPackage(input: { mirror: Uint8Array; payslip: Uint8Array; proof?: Uint8Array; title: string; name: string; month: string }) {
+export async function composeClosingPackage(input: { mirror: Uint8Array; payslip: Uint8Array; proof?: Uint8Array; title: string; name: string; month: string;
+  refusal?: ClosingRefusal }) {
   const output = await PDFDocument.create({ updateMetadata: false });
   output.setTitle(input.title);
   output.setProducer('Coala One - pacote do fechamento');
@@ -69,11 +93,36 @@ export async function composeClosingPackage(input: { mirror: Uint8Array; payslip
     copied.forEach((page) => output.addPage(page));
     pages[part] = copied.length;
   }
-  const [term] = await output.copyPages(await PDFDocument.load(await renderTermPage(input.name, input.month, Boolean(input.proof)), { updateMetadata: false }), [0]);
-  output.addPage(term);
+  // Recusa: o registro substitui o termo e pode ter várias páginas; sem campo de assinatura, nada vai ao provedor.
+  const termSource = await PDFDocument.load(input.refusal
+    ? await renderRefusalPages(input.name, input.month, input.refusal, Boolean(input.proof))
+    : await renderTermPage(input.name, input.month, Boolean(input.proof)), { updateMetadata: false });
+  const termPages = await output.copyPages(termSource, termSource.getPageIndices());
+  termPages.forEach((page) => output.addPage(page));
   const bytes = Buffer.from(await output.save({ useObjectStreams: false }));
   // A assinatura do trabalhador fica no termo (última página), sem cobrir o contracheque.
-  return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), pages, pageCount: pages.mirror + pages.payslip + (pages.proof ?? 0) + 1 };
+  return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), pages, pageCount: pages.mirror + pages.payslip + (pages.proof ?? 0) + termPages.length };
+}
+
+/** Termo no lugar do campo de assinatura: tarja da recusa com data, hora e motivo; o motivo pode ocupar mais de uma página. */
+async function renderRefusalPages(name: string, month: string, refusal: ClosingRefusal, proof: boolean) {
+  const document = await PDFDocument.create({ updateMetadata: false });
+  const kit = await createKit(document);
+  kit.heading(`Fechamento de ponto · ${month}`, 'Registro de recusa de assinatura', name);
+  kit.space(8);
+  for (const paragraph of closingRefusalText({ name, month, proof })) kit.paragraph(paragraph, { size: 10, gap: 9 });
+  kit.ensure(150);
+  const top = kit.y() - 6;
+  kit.box(PAGE.margin, top, CONTENT_WIDTH, 44, COLORS.redSoft, 8);
+  kit.box(PAGE.margin, top, 5, 44, COLORS.red, 2);
+  kit.put(`${name} SE RECUSOU A ASSINAR`, PAGE.margin + 18, top - 17, { size: 11, font: 'bold', color: COLORS.red, width: CONTENT_WIDTH - 30 });
+  kit.put(`Registrado em ${closingRefusalMoment(refusal.at)} (horário de Brasília)`, PAGE.margin + 18, top - 33,
+    { size: 8.5, color: COLORS.muted, width: CONTENT_WIDTH - 30 });
+  kit.space(62);
+  kit.paragraph('Motivo informado', { size: 8, font: 'bold', color: COLORS.muted, gap: 4 });
+  // O motivo é declaração da titular: quebra em quantas páginas forem necessárias, nunca é truncado.
+  for (const line of refusal.reason.split('\n')) kit.paragraph(line.trim() || ' ', { size: 10, gap: 4 });
+  return document.save({ useObjectStreams: false });
 }
 
 export const closingPackagePath = (workspaceId: string, competence: string, version: number, uid: string) =>
