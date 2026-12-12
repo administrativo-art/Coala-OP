@@ -56,21 +56,20 @@ function trail(active: PayrollMacroStage, extra: Partial<Parameters<typeof Payro
   return { chosen, navs, buttons, labels };
 }
 
-test('o trilho tem quatro etapas macro, a folha tem quatro etapas internas e cada vista aparece uma vez', () => {
+test('o trilho tem quatro etapas macro, a folha tem três etapas internas e cada vista aparece uma vez', () => {
   assert.deepEqual(PAYROLL_MACROS.map((macro) => macro.label),
     ['Fechamento do ponto', 'Fechamento da folha', 'Pagamento', 'Documentos e assinatura']);
-  assert.deepEqual(PAYROLL_MACROS[1].parts.map((part) => part.label), ['Enviar ao contador', 'Extrato', 'Recibos', 'Financeiro']);
+  assert.deepEqual(PAYROLL_MACROS[1].parts.map((part) => part.label), ['Enviar ao contador', 'Extrato', 'Recibos']);
   assert.deepEqual(PAYROLL_MACROS[3].parts.map((part) => part.label), ['Entrega e assinatura', 'Conversas']);
   assert.deepEqual(PAYROLL_MACROS.flatMap((macro) => macro.parts.map((part) => part.id)),
-    ['point', 'accountant', 'statement', 'receipts', 'finance', 'payment', 'documents', 'conversations']);
+    ['point', 'accountant', 'statement', 'receipts', 'payment', 'documents', 'conversations']);
 });
 
-test('o ciclo prova só envio e aprovação; recibos e financeiro nunca aparecem concluídos', () => {
-  const labels = trail('finance', { cycleStatus: 'documents_available' }).labels(1);
+test('o ciclo prova só envio e aprovação; recibos nunca aparecem concluídos', () => {
+  const labels = trail('receipts', { cycleStatus: 'documents_available' }).labels(1);
   assert.match(labels[0], /Enviado/);
   assert.match(labels[1], /Aprovado/);
   assert.match(labels[2], /Em conferência/);
-  assert.match(labels[3], /Por pessoa/);
   assert.doesNotMatch(labels.slice(2).join('|'), /Aprovado|Enviado|Concluíd|Pago/);
 });
 

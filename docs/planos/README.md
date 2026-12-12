@@ -55,3 +55,4 @@
 
 | [Garantia de pastas documentais](plano-garantia-pastas-documentais.md) | Acervo, gerados, editor e recebidos a classificar |
 | [Responsáveis do DP definidos uma vez (Coberturas)](plano-responsaveis-dp-coberturas.md) | Decisão registrada em 08/12/2026; sem código |
+| [Fechamento mensal da folha: pagamento, documento, conversa e retificação](plano-fechamento-mensal-folha.md) | DP, Financeiro, documentos e assinatura; P0 pronto, P1 em caracterização |
