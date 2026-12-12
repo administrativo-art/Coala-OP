@@ -663,3 +663,104 @@ test('recibos independentes, correção explícita e ordem salarial sem autoriza
     expect(corrected).toBe(true); expect(actions).toEqual(['analyze-receipt', 'review-receipt', 'release', 'correction-preview', 'correction', 'release-payments']);
   } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
 });
+
+test('colaboradora confere o recibo, pergunta sobre a rubrica, confirma antes de assinar e recusa com motivo', async ({ page }) => {
+  test.setTimeout(180_000);
+  assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
+  const app = getApps().find((entry) => entry.name === 'payroll-own-ui-e2e') ?? initializeApp({ projectId: 'demo-coala-e2e' }, 'payroll-own-ui-e2e');
+  const auth = getAuth(app), db = getFirestore(app, 'coala');
+  const uid = `payroll-own-${randomUUID().slice(0, 8)}`, email = `${uid}@coala.test`, password = `payroll-${randomUUID()}`;
+  const profile = db.collection('profiles').doc(uid), user = db.collection('users').doc(uid);
+  const previewId = '4'.repeat(64), hash = '5'.repeat(64), conversationId = '6'.repeat(64);
+  await auth.createUser({ uid, email, password }); await auth.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
+  await Promise.all([
+    profile.set({ name: 'Colaboradora contracheque E2E', isDefaultAdmin: false, permissions: { dashboard: { view: true, collaborator: true } } }),
+    user.set({ username: 'Colaboradora Sintética', email, profileId: uid, isActive: true, sessionVersion: 0,
+      unitAccessScope: 'selected', unitAccessUnitIds: [E2E_STOCK_MIN.cdUnitId], profileCompliance: { status: 'complete', policyVersion: 1 } }),
+  ]);
+  let conversation: 'none' | 'open' | 'closed' = 'none', signature: 'not_started' | 'refused' = 'not_started';
+  const posted: Array<Record<string, any>> = [], signed: Array<Record<string, any>> = [];
+  const json = (route: any, value: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
+  await page.route(/\/api\/collaborator\/payroll\/previews(?:\?|$)/, (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('view') === 'list') return json(route, { items: [{ competence: '2026-11', previewId, version: 1, status: 'released', previewHash: hash,
+      signatureStatus: signature, conversationStatus: conversation === 'open' ? 'awaiting_hr' : 'closed' }] });
+    return json(route, { status: 'released', previewId, version: 1, previewHash: hash, competence: '2026-11', employerCnpj: '12345678000190',
+      conversationStatus: conversation === 'open' ? 'awaiting_hr' : 'closed', signatureStatus: signature,
+      printed: { lines: [
+        { code: 'R010', description: 'Horas extras 50%', side: 'earning', reference: '10:00', amountCents: 50000, publicExplanation: 'Horas trabalhadas além da jornada, pagas com acréscimo de 50%.' },
+        { code: 'R020', description: 'INSS', side: 'deduction', reference: null, amountCents: 8000, publicExplanation: null }],
+      totals: [{ label: 'Líquido a receber', amountCents: 42000 }], bases: [] }, point: { days: [], employer: null, truncated: false } });
+  });
+  await page.route(/\/api\/collaborator\/payroll\/signature(?:\?|$)/, async (route) => {
+    if (route.request().method() === 'POST') { signed.push(route.request().postDataJSON());
+      if (signed.at(-1)!.action === 'refuse') { signature = 'refused'; return json(route, { status: 'refused', replayed: false }); }
+      return json(route, { status: 'sent', link: '/dashboard/collaborator?assinatura=iniciada', replayed: false }); }
+    return json(route, { status: signature, previewId, version: 1, previewHash: hash, providerState: null, signedAvailable: false, rectificationPending: false });
+  });
+  await page.route(/\/api\/collaborator\/payroll\/conversations(?:\?|$)/, async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === 'POST') { const body = route.request().postDataJSON(); posted.push(body);
+      conversation = body.action === 'close' ? 'closed' : 'open'; return json(route, { conversationId, revision: posted.length + 1 }); }
+    if (url.searchParams.get('conversationId')) return json(route, { conversation: { id: conversationId, previewId, status: 'open', waitingFor: 'hr', deadlineAt: null, revision: 2,
+      closeKind: null, pendingSummaryId: null, rubrics: [{ key: 'k1', code: 'R010', name: 'Horas extras 50%', side: 'earning', amountCents: 50000 }] },
+      messages: { items: [{ id: '7'.repeat(64), sequence: 1, kind: 'text', authorRole: 'employee', authorName: 'Colaboradora Sintética', authorPhotoUrl: null,
+        text: posted[0]?.message ?? '', at: new Date().toISOString() }], nextCursor: null } });
+    return json(route, { activeConversationId: conversation === 'open' ? conversationId : null, items: [], nextCursor: null });
+  });
+  try {
+    await page.goto('/login'); await page.getByLabel('E-mail').fill(email); await page.getByLabel('Senha').fill(password);
+    await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
+    await page.goto('/dashboard/collaborator/payroll');
+    await expect(page.getByRole('heading', { name: 'Recibo de salário' })).toBeVisible();
+    const month = page.getByRole('button', { name: /Novembro de 2026/ });
+    await expect(month).toHaveAttribute('aria-expanded', 'false');
+    await month.click();
+    const receipt = page.getByRole('article', { name: 'Recibo de Novembro de 2026' });
+    await expect(receipt.getByText('Horas extras 50%')).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Conferir o recibo' })).toHaveAttribute('aria-current', 'step');
+    // Rubrica explica e leva à conversa; a conversa só nasce com a primeira mensagem (mínimo 10 letras).
+    await receipt.getByRole('button', { name: /Horas extras 50%/ }).click();
+    await expect(receipt.getByText(/acréscimo de 50%/)).toBeVisible();
+    await receipt.getByRole('button', { name: 'Perguntar sobre esta rubrica' }).click();
+    const panel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Conversa com o RH' });
+    await expect(panel.getByRole('list', { name: 'Rubricas desta conversa' })).toContainText('Horas extras 50%');
+    await panel.getByRole('textbox').fill('curto'); await panel.getByRole('button', { name: 'Enviar mensagem' }).click();
+    await expect(panel.getByRole('alert')).toContainText('pelo menos 10 letras'); expect(posted).toHaveLength(0);
+    await panel.getByRole('textbox').fill('Não entendi o valor das horas extras deste mês.');
+    await panel.getByRole('button', { name: 'Enviar mensagem' }).click();
+    await expect.poll(() => posted.length).toBe(1);
+    expect(posted[0]).toMatchObject({ action: 'open', rubricCodes: ['R010'], expectedPreviewHash: hash, competence: '2026-11' });
+    await expect(panel.getByText('Não entendi o valor das horas extras deste mês.')).toBeVisible();
+    // Com a conversa aberta, assinar e recusar ficam travados atrás do painel.
+    await expect(page.getByRole('button', { name: 'Assinar o recibo', includeHidden: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Recusar assinatura', includeHidden: true })).toBeDisabled();
+    // Só a colaboradora encerra, dizendo como ficou.
+    await panel.getByRole('button', { name: 'Encerrar conversa' }).click();
+    await panel.getByRole('textbox', { name: /Conte em poucas palavras/ }).fill('Resolvido pelo chat com o RH.');
+    await panel.getByRole('button', { name: 'Encerrar conversa' }).click();
+    await panel.getByRole('button', { name: 'Encerrar conversa' }).click();
+    await expect.poll(() => posted.length).toBe(2);
+    expect(posted[1]).toMatchObject({ action: 'close', result: 'resolved' });
+    await panel.getByRole('button', { name: 'Fechar' }).click();
+    // Assinar pede confirmação antes de qualquer envio; cancelar não manda nada.
+    await page.getByRole('button', { name: 'Assinar o recibo' }).click();
+    await expect(page.getByText('Tem certeza que quer assinar?')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancelar' }).click();
+    expect(signed).toHaveLength(0);
+    // Recusa: motivo curto bloqueia, motivo válido pede confirmação e gera a recusa.
+    await page.getByRole('button', { name: 'Recusar assinatura' }).click();
+    await page.getByRole('textbox', { name: /Por que você não quer assinar/ }).fill('curto');
+    await expect(page.getByRole('alert').filter({ hasText: '10 letras' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Revisar recusa' })).toBeDisabled();
+    await page.getByRole('textbox', { name: /Por que você não quer assinar/ }).fill('Não concordo com o valor das horas extras.');
+    await page.getByRole('button', { name: 'Revisar recusa' }).click();
+    expect(signed).toHaveLength(0);
+    await page.getByRole('button', { name: 'Registrar recusa' }).click();
+    await expect.poll(() => signed.length).toBe(1);
+    expect(signed[0]).toMatchObject({ action: 'refuse', reason: 'Não concordo com o valor das horas extras.', expectedPreviewHash: hash });
+    await expect(page.getByRole('button', { name: 'Baixar documento da recusa' })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('recibo-colaboradora-ui.png'), fullPage: false });
+  } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
+});
