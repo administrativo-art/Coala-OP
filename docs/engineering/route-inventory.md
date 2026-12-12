@@ -14,12 +14,13 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | --- | --- | --- |
 | `dashboard/audit` | [page.tsx](../../src/app/dashboard/audit/page.tsx) | [stock-session-management.tsx](../../src/components/stock-session-management.tsx) |
 
-## collaborator (5)
+## collaborator (6)
 
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
 | `dashboard/collaborator/documents` | [page.tsx](../../src/app/dashboard/collaborator/documents/page.tsx) | [own-documents-page.tsx](../../src/features/hr/documents/own-documents-page.tsx) |
 | `dashboard/collaborator` | [page.tsx](../../src/app/dashboard/collaborator/page.tsx) | [collaborator-dashboard-panel.tsx](../../src/components/collaborator-dashboard-panel.tsx), [returned-days-notice.tsx](../../src/features/dp/time-adjustments/returned-days-notice.tsx) |
+| `dashboard/collaborator/payroll` | [page.tsx](../../src/app/dashboard/collaborator/payroll/page.tsx) | [own-payroll-page.tsx](../../src/features/dp/payroll-cycle/own-payroll-page.tsx) |
 | `dashboard/collaborator/requests` | [page.tsx](../../src/app/dashboard/collaborator/requests/page.tsx) | [collaborator-requests-page.tsx](../../src/features/hr/requests/collaborator-requests-page.tsx) |
 | `dashboard/collaborator/schedule` | [page.tsx](../../src/app/dashboard/collaborator/schedule/page.tsx) | [collaborator-schedule-page.tsx](../../src/components/collaborator-schedule-page.tsx) |
 | `dashboard/collaborator/time-recording` | [page.tsx](../../src/app/dashboard/collaborator/time-recording/page.tsx) | [my-time-recording-page.tsx](../../src/features/dp/rep-p/my-time-recording-page.tsx) |
@@ -367,4 +368,4 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/users/inactive` | [page.tsx](../../src/app/dashboard/users/inactive/page.tsx) | [inactive-users-screen.tsx](../../src/components/inactive-users-screen.tsx) |
 | `dashboard/users` | [page.tsx](../../src/app/dashboard/users/page.tsx) | Redireciona para `/dashboard/dp/collaborators` |
 
-Total: **185 páginas** no checkout usado para a geração.
+Total: **186 páginas** no checkout usado para a geração.
