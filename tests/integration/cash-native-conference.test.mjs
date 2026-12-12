@@ -52,6 +52,22 @@ test("imports missing official channels without rewriting another approved opera
   assert.deepEqual((await otherRef.get()).data(), other);
   assert.deepEqual((await otherLineRef.get()).data(), otherLine);
   assert.equal(result.closure.pdvChangedAfterApproval, false);
+  await assert.rejects(finalizeCashClosureOperator(closureId, "42", actor, { legacyImmediateAllocation: true, authorizationContext: context }), /Preencha/);
+  await saveCashClosureDraft(closureId, [
+    { id: "42_cash", countedCents: 13200 }, { id: "42_pix", countedCents: 1300 }, { id: "42_debit_card", countedCents: 20100 },
+  ], actor, { editReported: false, editCounted: true });
+  const countedMissing = (await getCashClosure(closureId)).lines.find(line => line.id === "42_debit_card");
+  assert.equal(countedMissing.reportedCents, null); assert.equal(countedMissing.countedCents, 20100);
+  assert.equal(countedMissing.differenceCents, null); assert.equal(countedMissing.conferenceDifferenceCents, null);
+  assert.equal(countedMissing.expectedCents, missing.expectedCents); // retained coupon evidence, not an official value
+  const finalized = await finalizeCashClosureOperator(closureId, "42", actor, { legacyImmediateAllocation: true, authorizationContext: context });
+  assert.equal(finalized.operator.status, "approved");
+  const retained = (await getCashClosure(closureId)).lines.find(line => line.id === "42_debit_card");
+  assert.equal(retained.nativeConferenceMissing, true); assert.equal(retained.reportedCents, null);
+  assert.equal(retained.countedCents, 20100); assert.equal(retained.countedBy, actor.userId);
+  assert.equal(retained.differenceCents, null);
+  assert.deepEqual((await otherRef.get()).data(), other);
+  assert.deepEqual((await otherLineRef.get()).data(), otherLine);
 });
 
 test("native HTTP route authenticates, rejects invalid body/unit and imports with a mocked provider", async () => {

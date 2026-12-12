@@ -84,6 +84,16 @@ test("native association supports distinct shifts and terminal scopes, including
   assert.equal(sources.get("cash")!.reportedCents, 24000);
 });
 
+test("native interval validation preserves fractional precision and equivalent offsets", () => {
+  const data = initial();
+  const parse = (raw: unknown) => nativeConferenceLines(raw, data.closure, data.lines, "42", now);
+  assert.throws(() => parse([conference({ dt_inicial: `${date}T18:00:00.900`, dt_final: `${date}T18:00:00.100` })]), /Intervalo/);
+  const first = conference({ dt_final: `${date}T18:00:00.9001` });
+  assert.throws(() => parse([first, conference({ codigo: 902, dt_inicial: `${date}T21:00:00.9000Z`, dt_final: `${date}T22:00:00-03:00` })]), /sobrepostas/);
+  const touching = conference({ codigo: 902, dt_inicial: `${date}T21:00:00.900100Z`, dt_final: `${date}T22:00:00-03:00` });
+  assert.equal(parse([touching, first])!.get("cash")!.entries.length, 2);
+});
+
 test("reordered conferences with identical times have the same source and hash", () => {
   const data = initial();
   const first = conference();
@@ -106,4 +116,12 @@ test("a native-only payment becomes an actual line; absent payment never fabrica
   const missing = missingNativeConference(data.lines.find(item => item.channel === "debit_card")!, now);
   const read = normalizeCashClosureWithLines(data.closure, [missing]).lines[0];
   assert.equal(read.reportedCents, null); assert.equal(read.countedCents, null); assert.equal(read.nativeConferenceMissing, true);
+  const counted = recalculateCountedLine(read, 19900, "Contagem preservada", "human-test", now);
+  const normalized = normalizeCashClosureWithLines(data.closure, [counted]).lines[0];
+  assert.equal(normalized.countedCents, 19900); assert.equal(normalized.countedBy, "human-test");
+  assert.equal(normalized.expectedCents, missing.expectedCents);
+  assert.equal(normalized.reportedCents, null); assert.equal(normalized.differenceCents, null);
+  assert.equal(normalized.reportedDifferenceCents, null); assert.equal(normalized.conferenceDifferenceCents, null);
+  const again = mergeBuiltClosureForPersistence({ built: data.built, existingClosure: data.closure, existingLines: [normalized], now }).lines.find(line => line.id === normalized.id)!;
+  assert.equal(again.countedCents, 19900); assert.equal(again.differenceCents, null);
 });

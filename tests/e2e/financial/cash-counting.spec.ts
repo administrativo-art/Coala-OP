@@ -50,7 +50,7 @@ test("percorre o modal redesenhado da data até a conferência do operador", asy
 });
 
 
-async function nativeHydrationFixture(page: Page) {
+async function nativeHydrationFixture(page: Page, manualSync: boolean) {
   assertFirestoreEmulatorSafety({ projectId: "demo-coala-e2e" });
   const app = getApps().find(item => item.name === "native-cash-e2e") ?? initializeApp({ projectId: "demo-coala-e2e" }, "native-cash-e2e");
   const db = getFirestore(app, "coala-financeiro");
@@ -69,6 +69,11 @@ async function nativeHydrationFixture(page: Page) {
     expect(route.request().method()).toBe("POST");
     expect(route.request().postDataJSON()).toEqual({ operatorId: E2E_CASH_COUNTING.operatorId });
     calls++;
+    if (manualSync && calls === 1) {
+      const response = await page.request.get(new URL(`/api/financial/cash-closures/${closureId}`, route.request().url()).toString(), { headers: { Authorization: route.request().headers().authorization } });
+      expect(response.ok()).toBe(true);
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...await response.json(), available: false, changed: false }) });
+    }
     await hydrationGate;
     const current = (await ref.get()).data() as CashClosureLine;
     await ref.set(applyNativeConference(current, { version: 1, fetchedAt: now, expectedCents: 13200, reportedCents: 12000,
@@ -84,7 +89,7 @@ async function nativeHydrationFixture(page: Page) {
 for (const surface of ["modal", "página"] as const) {
   test(`hidrata PDV e Caixa nativos e salva somente Financeiro no ${surface}`, async ({ page }) => {
     test.setTimeout(420_000);
-    const source = await nativeHydrationFixture(page);
+    const source = await nativeHydrationFixture(page, surface === "página");
     await login(page);
     let area = page.locator("body");
     if (surface === "modal") {
@@ -101,6 +106,11 @@ for (const surface of ["modal", "página"] as const) {
     const reported = area.getByLabel(`Valor informado pelo Caixa em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
     const physical = area.getByLabel(`${surface === "modal" ? "Valor contado agora" : "Valor conferido pelo Financeiro"} em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
     await expect.poll(source.calls, { timeout: 30_000 }).toBe(1);
+    if (surface === "página") {
+      await expect(physical).toBeEnabled();
+      await area.getByRole("button", { name: "Ressincronizar", exact: true }).click();
+      await expect.poll(source.calls, { timeout: 30_000 }).toBe(2);
+    }
     await expect(physical).toHaveValue("80,00");
     await expect(physical).toBeDisabled();
     source.releaseHydration();
@@ -131,7 +141,7 @@ for (const surface of ["modal", "página"] as const) {
       expect(Object.hasOwn(line, "reportedCents")).toBe(false);
       expect(line.countedCents).toBeDefined();
     }
-    await expect.poll(source.calls).toBe(1);
+    await expect.poll(source.calls).toBe(surface === "página" ? 2 : 1);
     await expect(physical).toHaveValue("81,00");
   });
 }

@@ -1110,7 +1110,7 @@ export async function finalizeCashClosureOperator(
     if (supplySummary.required && supplySummary.pending > 0) {
       throw new Error(`Classifique todos os suprimentos de ${currentOperator.operatorName} antes de finalizar.`);
     }
-    if (operatorLines.some((line) => line.reportedCents === null || line.countedCents === null)) {
+    if (operatorLines.some((line) => (!line.nativeConferenceMissing && line.reportedCents === null) || line.countedCents === null)) {
       throw new Error(`Preencha as contagens do Caixa e do Financeiro de ${currentOperator.operatorName} antes de finalizar.`);
     }
     const eligibleCents = currentOperator.countedCashCents;

@@ -24,6 +24,17 @@ export class NativeConferenceError extends Error {
   constructor(public code: "INVALID" | "IDENTITY" | "AMBIGUOUS", message: string) { super(message); }
 }
 
+// The shared helper normalizes offsets to the closure's civil second. Native
+// intervals also need the decimal fraction, including precision beyond millis.
+function compareNativeTimestamps(left: string, right: string) {
+  const seconds = compareClosureTimestamps(left, right);
+  if (seconds) return seconds;
+  const leftFraction = left.match(/\.(\d+)/)?.[1] ?? "";
+  const rightFraction = right.match(/\.(\d+)/)?.[1] ?? "";
+  const precision = Math.max(leftFraction.length, rightFraction.length);
+  return leftFraction.padEnd(precision, "0").localeCompare(rightFraction.padEnd(precision, "0"));
+}
+
 /** Deduplication never substitutes another operator, terminal or shift by amount/name. */
 export function nativeConferenceLines(raw: unknown, closure: CashClosure, lines: CashClosureLine[], operatorId: string, now: string) {
   const parsed = z.array(conferenceSchema).max(500).safeParse(raw);
@@ -32,21 +43,21 @@ export function nativeConferenceLines(raw: unknown, closure: CashClosure, lines:
   for (const item of parsed.data) {
     if (String(item.codloja) !== closure.pdvFilialId || String(item.codusuario) !== operatorId) continue;
     if (closureDateFromIso(item.dt_final) !== closure.date) continue;
-    if (compareClosureTimestamps(item.dt_inicial, item.dt_final) > 0) throw new NativeConferenceError("INVALID", "Intervalo de conferência inválido.");
+    if (compareNativeTimestamps(item.dt_inicial, item.dt_final) > 0) throw new NativeConferenceError("INVALID", "Intervalo de conferência inválido.");
     const id = String(item.codigo);
     const prior = unique.get(id);
     if (prior && JSON.stringify(prior) !== JSON.stringify(item)) throw new NativeConferenceError("AMBIGUOUS", "Conferência repetida com dados divergentes.");
     unique.set(id, item);
   }
   const conferences = [...unique.values()].sort((a, b) =>
-    compareClosureTimestamps(a.dt_inicial, b.dt_inicial)
-    || compareClosureTimestamps(a.dt_final, b.dt_final)
+    compareNativeTimestamps(a.dt_inicial, b.dt_inicial)
+    || compareNativeTimestamps(a.dt_final, b.dt_final)
     || a.terminal_id.localeCompare(b.terminal_id, "en")
     || a.codigo - b.codigo);
   if (!conferences.length) return null;
   for (let i = 0; i < conferences.length; i++) {
     const current = conferences[i];
-    if (conferences.slice(0, i).some(prior => prior.terminal_id === current.terminal_id && compareClosureTimestamps(prior.dt_final, current.dt_inicial) > 0)) {
+    if (conferences.slice(0, i).some(prior => prior.terminal_id === current.terminal_id && compareNativeTimestamps(prior.dt_final, current.dt_inicial) > 0)) {
       throw new NativeConferenceError("AMBIGUOUS", "Conferências sobrepostas no mesmo terminal.");
     }
   }
