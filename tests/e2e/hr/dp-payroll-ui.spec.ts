@@ -6,7 +6,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import sharp from 'sharp';
 import { assertFirestoreEmulatorSafety } from '../../helpers/firestore-emulator-safety.mjs';
 import { E2E_STOCK_MIN } from '../support/global-setup';
-import { composeStatementSchema, confirmRubricSchema, payrollFinanceHandoffSchema, payrollStaffConversationSchema, releasePayrollPreviewSchema, reviewReceiptSchema, sendPayrollCycleSchema, sendReceiptCorrectionsSchema, statementPersonReviewSchema } from '../../../src/features/dp/payroll-cycle/model';
+import { composeStatementSchema, confirmRubricSchema, payrollFinanceHandoffSchema, payrollStaffActionSchema, releasePayrollPreviewSchema, reviewReceiptSchema, sendPayrollCycleSchema, sendReceiptCorrectionsSchema, statementPersonReviewSchema } from '../../../src/features/dp/payroll-cycle/model';
 
 const SHOTS = '.ai-work/development-technology/2026-12-09-ponto-abertura-apuracao/capturas';
 const macroNav = (page: Page) => page.getByRole('navigation', { name: 'Etapas do fechamento mensal' });
@@ -121,8 +121,8 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
       if (url.searchParams.has('conversationId')) { if (holdConversationDetail) {
         await new Promise<void>((resolve) => { conversationDelayed.release = resolve; }); holdConversationDetail = false;
       } return route.fulfill({ json: { conversation: { id: 'd'.repeat(64), competence: month,
-        displayName: 'Pessoa Sintética', status: 'open', waitingFor: 'hr', deadlineAt: null, revision: 1, openedAt: closedAt },
-        messages: { items: [{ id: 'e'.repeat(64), sequence: 1, authorRole: 'employee', authorName: 'Pessoa Sintética', text: 'Mensagem sintética para RH.', at: closedAt }], nextCursor: null } } }); }
+        displayName: 'Pessoa Sintética', status: 'open', waitingFor: 'hr', deadlineAt: null, revision: 1, openedAt: closedAt, rubrics: [], pendingSummaryId: null }, history: [],
+        messages: { items: [{ id: 'e'.repeat(64), sequence: 1, kind: 'text', authorRole: 'employee', authorName: 'Pessoa Sintética', authorPhotoUrl: null, text: 'Mensagem sintética para RH.', at: closedAt }], nextCursor: null } } }); }
       return route.fulfill({ json: { items: url.searchParams.get('cycleId') === secondCycle ? [{ id: 'd'.repeat(64), competence: month,
         displayName: 'Pessoa Sintética', waitingFor: 'hr', revision: 1, openedAt: closedAt }] : [], nextUnitCursor: null, nextConversationCursor: null } }); }
     return route.fulfill({ json: { sources: [], versions: [], nextCursor: null, nextVersionCursor: null } });
@@ -438,18 +438,25 @@ test('responsável RH nomeado abre fila de contracheques sem grant de solicitaç
     user.set({ username: 'RH contracheque E2E', email, profileId: uid, isActive: true, sessionVersion: 0,
       unitAccessScope: 'selected', unitAccessUnitIds: [E2E_STOCK_MIN.cdUnitId], profileCompliance: { status: 'complete', policyVersion: 1 } }),
   ]);
-  let replied = false;
+  let replied = false, decided = false, summarySent = false;
   await page.route(/\/api\/dp\/payroll-cycles\/conversations(?:\?|$)/, async (route) => {
     const url = new URL(route.request().url());
     const json = (value: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
-    if (route.request().method() === 'POST') { const body = route.request().postDataJSON(); payrollStaffConversationSchema.parse(body);
+    if (route.request().method() === 'POST') { const body = route.request().postDataJSON(); payrollStaffActionSchema.parse(body);
+      if (body.action === 'decide') { expect(body).toMatchObject({ rubricCode: 'R010', status: 'clarified' }); decided = true; return json({ conversationId, revision: 2 }); }
+      if (body.action === 'sendSummary') { summarySent = true; return json({ conversationId, revision: 3 }); }
       expect(body).toMatchObject({ conversationId, expectedRevision: 1, message: 'Conferimos sua dúvida com o contador e estamos retornando pela conversa.' });
       replied = true; return json({ conversationId, revision: 2 }); }
     if (url.searchParams.get('conversationId')) return json({ conversation: { id: conversationId, displayName: 'Ana Sintética', competence: '2026-11',
-      status: 'open', waitingFor: replied ? 'employee' : 'hr', deadlineAt: replied ? '2026-12-11T12:00:00Z' : null, revision: replied ? 2 : 1 },
-      messages: { items: [{ id: '7'.repeat(64), sequence: 1, authorRole: 'employee', authorName: null,
+      status: 'open', waitingFor: replied ? 'employee' : 'hr', deadlineAt: replied ? '2026-12-10T01:00:00Z' : null, revision: replied ? 2 : 1,
+      pendingSummaryId: summarySent ? '9'.repeat(64) : null,
+      rubrics: [{ key: 'k1', code: 'R010', name: 'Horas extras 50%', side: 'earning', amountCents: 50000,
+        review: { status: decided ? 'clarified' : 'analysis', conclusion: decided ? 'Conferido com o espelho.' : null },
+        suggestion: { rule: 'overtime', verdict: 'verify', text: 'Conferir as horas extras com o espelho do mês.', facts: ['Espelho: 10h extras'] } }] },
+      history: [],
+      messages: { items: [{ id: '7'.repeat(64), sequence: 1, kind: 'text', authorRole: 'employee', authorName: null, authorPhotoUrl: null,
         text: 'Preciso entender a rubrica demonstrativa.', at: '2026-12-09T12:00:00Z' },
-        ...(replied ? [{ id: '8'.repeat(64), sequence: 2, authorRole: 'hr', authorName: 'RH Sintético',
+        ...(replied ? [{ id: '8'.repeat(64), sequence: 2, kind: 'text', authorRole: 'hr', authorName: 'RH Sintético', authorPhotoUrl: null,
           text: 'Conferimos sua dúvida com o contador e estamos retornando pela conversa.', at: '2026-12-09T13:00:00Z' }] : [])], nextCursor: null } });
     if (!url.searchParams.get('unitCursor')) return json({ items: [], nextUnitCursor: 'unidade-demo', nextConversationCursor: null });
     return json({ items: [{ id: conversationId, competence: '2026-11', displayName: 'Ana Sintética', waitingFor: replied ? 'employee' : 'hr',
@@ -461,20 +468,32 @@ test('responsável RH nomeado abre fila de contracheques sem grant de solicitaç
     await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
     await page.goto('/dashboard/dp/requests');
     await expect(page.getByRole('heading', { name: 'Conversas de contracheques' })).toBeVisible();
-    await expect(page.getByText('Nenhuma conversa nesta parte da fila.')).toBeVisible();
+    await expect(page.getByText('Nenhuma conversa aberta no momento.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continuar busca' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Para analisar' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Continuar busca' }).click();
     await page.getByText('Ana Sintética').first().click();
     const panel = page.locator('[data-ui="side-panel"]').filter({ hasText: 'Atendimento de contracheque' });
     await expect(panel.getByText('Preciso entender a rubrica demonstrativa.')).toBeVisible();
-    await expect(panel.getByText(/prazo de 48 horas está pausado/)).toBeVisible();
+    await expect(panel.getByText(/prazo de 12 horas está pausado/)).toBeVisible();
     await page.screenshot({ path: '.ai-work/development-technology/2026-12-08-conferencia-organizacao/rh-conversation-ui.png', fullPage: false });
     await panel.getByRole('textbox', { name: 'Resposta do RH' }).fill('Conferimos sua dúvida com o contador e estamos retornando pela conversa.');
-    await panel.getByRole('button', { name: 'Revisar resposta' }).click();
     await panel.getByRole('button', { name: 'Responder colaborador' }).click();
-    await expect(panel.getByText(/Resposta do RH enviada/)).toBeVisible();
+    await panel.getByRole('button', { name: 'Responder colaborador' }).click();
+    await expect(panel.getByText(/Resposta enviada\. A conversa é encerrada se não houver retorno até 09\/12\/2026, 22:00/)).toBeVisible();
     expect(replied).toBe(true);
+    // Painel "Rubricas a tratar": resumo bloqueado até decidir; decisão, depois envio com confirmação inline.
+    await expect(panel.getByText('0 de 1 decididas')).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Enviar resumo à colaboradora' })).toBeDisabled();
+    await panel.getByRole('button', { name: 'Marcar como esclarecida' }).click();
+    await expect(panel.getByText('1 de 1 decididas')).toBeVisible();
+    expect(decided).toBe(true);
+    await panel.getByRole('button', { name: 'Enviar resumo à colaboradora' }).click();
+    await panel.getByRole('button', { name: 'Enviar resumo', exact: true }).click();
+    await expect(panel.getByText(/Resumo enviado · aguardando a colaboradora/)).toBeVisible();
+    expect(summarySent).toBe(true);
+    await panel.getByRole('button', { name: 'Recolher rubricas a tratar' }).click();
+    await expect(panel.getByRole('button', { name: 'Abrir rubricas a tratar' })).toBeVisible();
   } finally { await Promise.all([auth.deleteUser(uid).catch(() => undefined), profile.delete(), user.delete()]); }
 });
 
