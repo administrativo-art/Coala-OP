@@ -8,9 +8,9 @@ import { COLORS, CONTENT_WIDTH, PAGE, createKit } from './closing-pdf-kit';
  * Termo da última página, onde fica a assinatura: recebimento e ciência, nunca quitação (CLT art. 9º), e aceitação do
  * meio eletrônico (MP 2.200-2, art. 10 §2º). Divergência pode ser apresentada ao DP a qualquer tempo.
  */
-export function closingTermText(input: { name: string; month: string }) {
+export function closingTermText(input: { name: string; month: string; proof?: boolean }) {
   return [
-    `Eu, ${input.name}, declaro que recebi o espelho de ponto e o contracheque de ${input.month} que compõem este documento.`,
+    `Eu, ${input.name}, declaro que recebi o espelho de ponto${input.proof ? ', o contracheque e o comprovante de pagamento do salário' : ' e o contracheque'} de ${input.month} que compõem este documento.`,
     'Esta assinatura confirma o recebimento e a ciência do conteúdo. Ela não é quitação nem renúncia a horas, verbas ou direitos, e eventual divergência pode ser apresentada ao Departamento Pessoal a qualquer tempo, inclusive depois de assinar.',
     'Aceito a assinatura eletrônica deste documento pela plataforma Autentique, com o registro de data, hora, e-mail e endereço IP feito por ela. A empresa assina o pacote com o certificado digital (e-CNPJ) em arquivo separado, guardado com este documento.',
   ];
@@ -30,12 +30,12 @@ export const PAYROLL_SIGNATURE_GEOMETRY = (() => {
 export const SIGNATURE_POSITION = PAYROLL_SIGNATURE_GEOMETRY.position;
 
 /** Página do termo, com o campo de assinatura do colaborador. Data e hora ficam no registro eletrônico. */
-async function renderTermPage(name: string, month: string) {
+async function renderTermPage(name: string, month: string, proof = false) {
   const document = await PDFDocument.create({ updateMetadata: false });
   const kit = await createKit(document);
   kit.heading(`Fechamento de ponto · ${month}`, 'Termo de recebimento e ciência', name);
   kit.space(8);
-  for (const paragraph of closingTermText({ name, month })) kit.paragraph(paragraph, { size: 10, gap: 9 });
+  for (const paragraph of closingTermText({ name, month, proof })) kit.paragraph(paragraph, { size: 10, gap: 9 });
   const { anchor, field, inner } = PAYROLL_SIGNATURE_GEOMETRY;
   const { x, top, width } = field;
   kit.box(x, top, width, field.height, COLORS.soft, 10);
@@ -54,23 +54,26 @@ async function renderTermPage(name: string, month: string) {
  * assinado pelo trabalhador na Autentique. As páginas são copiadas sem alteração; a empresa assina o pacote com o e-CNPJ
  * em arquivo destacado (.p7s), porque a Autentique acrescenta páginas e quebraria uma assinatura embutida.
  */
-export async function composeClosingPackage(input: { mirror: Uint8Array; payslip: Uint8Array; title: string; name: string; month: string }) {
+export async function composeClosingPackage(input: { mirror: Uint8Array; payslip: Uint8Array; proof?: Uint8Array; title: string; name: string; month: string }) {
   const output = await PDFDocument.create({ updateMetadata: false });
   output.setTitle(input.title);
   output.setProducer('Coala One - pacote do fechamento');
   output.setCreator('Coala One - pacote do fechamento');
-  const pages: Record<'mirror' | 'payslip', number> = { mirror: 0, payslip: 0 };
-  for (const [part, bytes] of [['mirror', input.mirror], ['payslip', input.payslip]] as const) {
+  const pages: { mirror: number; payslip: number; proof?: number } = { mirror: 0, payslip: 0 };
+  const parts: Array<['mirror' | 'payslip' | 'proof', Uint8Array]> = [['mirror', input.mirror], ['payslip', input.payslip]];
+  // O comprovante do Pix vem depois do contracheque e antes do termo, copiado sem alteração.
+  if (input.proof) parts.push(['proof', input.proof]);
+  for (const [part, bytes] of parts) {
     const source = await PDFDocument.load(bytes, { updateMetadata: false });
     const copied = await output.copyPages(source, source.getPageIndices());
     copied.forEach((page) => output.addPage(page));
     pages[part] = copied.length;
   }
-  const [term] = await output.copyPages(await PDFDocument.load(await renderTermPage(input.name, input.month), { updateMetadata: false }), [0]);
+  const [term] = await output.copyPages(await PDFDocument.load(await renderTermPage(input.name, input.month, Boolean(input.proof)), { updateMetadata: false }), [0]);
   output.addPage(term);
   const bytes = Buffer.from(await output.save({ useObjectStreams: false }));
   // A assinatura do trabalhador fica no termo (última página), sem cobrir o contracheque.
-  return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), pages, pageCount: pages.mirror + pages.payslip + 1 };
+  return { bytes, sha256: createHash('sha256').update(bytes).digest('hex'), pages, pageCount: pages.mirror + pages.payslip + (pages.proof ?? 0) + 1 };
 }
 
 export const closingPackagePath = (workspaceId: string, competence: string, version: number, uid: string) =>

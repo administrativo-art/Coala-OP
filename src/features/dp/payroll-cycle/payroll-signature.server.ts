@@ -18,6 +18,7 @@ import { mirrorSnapshotHash, type MirrorSnapshot } from '@/features/dp/time-adju
 
 import { ownPayrollSignatureActionSchema, ownPayrollSignatureQuerySchema } from './model';
 import { assertPayrollExternalProvider } from './demo-external-guard';
+import { readOwnPayrollPayment } from './owner-payment.server';
 import { loadPayrollPreviewSource } from './payroll-preview.server';
 import { assertActionablePayrollPreview, currentPayrollPreview } from './preview-head.server';
 import { payrollSemanticHash } from './semantic-hash';
@@ -41,11 +42,28 @@ const allowedLink = (value: string) => {
 type Storage = { read(path: string): Promise<Buffer>; save(path: string, bytes: Buffer, mime: string): Promise<void> };
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; now: () => Date; storage: Storage;
   loadSource: typeof loadPayrollPreviewSource;
+  loadProof: (actor: ServerUserContext, cycleId: string, competence: string) => Promise<Buffer | null>;
   signCompany: typeof signPtrpDetached; createDocument: typeof createAutentiqueDocument;
   link: typeof createAutentiqueSignatureLink; inspectDocument: typeof getAutentiquePayrollDocumentProof;
   downloadSigned: (url: string) => Promise<Buffer> };
+/**
+ * Comprovante do Pix do salário. Sem ordem salarial no sistema (competência paga por fora) o pacote segue sem ele;
+ * com ordem ainda não paga, ou paga sem comprovante gravado, a assinatura espera: assinar antes deixaria o documento
+ * definitivo sem a prova do pagamento.
+ */
+export async function ownProofBytes(actor: ServerUserContext, cycleId: string, competence: string,
+  read: typeof readOwnPayrollPayment = readOwnPayrollPayment) {
+  const query = { cycleId, competence, source: 'current' as const };
+  const status = await read(actor, { ...query, view: 'status' });
+  if (status.status === 'not_available') return null;
+  if (status.status !== 'paid' || !('proofAvailable' in status) || !status.proofAvailable)
+    throw fail('DP_PAYSLIP_PAYMENT_PENDING', 'O pagamento do salário ainda não foi confirmado. Assine depois da confirmação.');
+  const proof = await read(actor, { ...query, view: 'proof' });
+  if (!('bytes' in proof) || !proof.bytes) throw fail('DP_PAYSLIP_PAYMENT_PENDING', 'O comprovante do pagamento ainda não está disponível.');
+  return proof.bytes;
+}
 const defaults: Dependencies = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date(),
-  loadSource: loadPayrollPreviewSource,
+  loadSource: loadPayrollPreviewSource, loadProof: ownProofBytes,
   storage: {
     async read(path) { assertPayrollExternalProvider('storage'); return (await getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(path).download())[0]; },
     async save(path, bytes, mime) { assertPayrollExternalProvider('storage'); await getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(path)
@@ -227,7 +245,8 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
   if (mirrorSnapshotHash(mirror) !== preview.get('mirrorHash') || mirror.employer.cnpj !== preview.get('employerCnpj'))
     throw fail('DP_PAYSLIP_MIRROR_SOURCE_INVALID', 'Espelho ou empregador fiscal não corresponde ao recibo.');
   const mirrorBytes = await renderMirrorPdf(mirror, String(preview.get('mirrorHash')), null);
-  const bundle = await composeClosingPackage({ mirror: mirrorBytes, payslip: receiptBytes,
+  const proofBytes = await deps.loadProof(actor, String(preview.get('cycleId')), input.competence);
+  const bundle = await composeClosingPackage({ mirror: mirrorBytes, payslip: receiptBytes, proof: proofBytes ?? undefined,
     title: `Espelho e contracheque ${input.competence}`, name: mirror.employee.name,
     month: input.competence });
   if (bundle.bytes.length > 20 * 1024 * 1024) throw fail('DP_PAYSLIP_BUNDLE_LIMIT', 'Documento único excede o limite da assinatura.');
@@ -259,6 +278,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
       previewId: ref.id, previewHash: input.expectedPreviewHash, employeeUid: actor.decoded.uid,
       employeeId: source.employeeId, competence: input.competence, signerUid: actor.decoded.uid,
       bundleSha256: bundle.sha256, bundlePath, companySignaturePath: companyPath,
+      proofIncluded: Boolean(proofBytes), proofSha256: proofBytes ? bytesHash(proofBytes) : null,
       companySignatureHash: bytesHash(Buffer.from(company.bytes)), certificateCnpj: company.certificateCnpj,
       status: 'preparing', providerDocumentId: null, signerPublicId: null,
       operationId: input.operationId, operationHash, createdAt: at,
