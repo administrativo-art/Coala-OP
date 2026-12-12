@@ -508,6 +508,13 @@ export async function saveCashClosureDraft(
     const finalizedOperatorIds = new Set(
       currentOperators.filter((operator) => operator.status === "approved").map((operator) => operator.operatorId),
     );
+    const legacyNativeCountIds = new Set(normalized.lines.filter((current) => {
+      const update = updateById.get(current.id);
+      return permissions.editCounted && !finalizedOperatorIds.has(current.operatorId)
+        && (current.nativeConference || current.nativeConferenceMissing)
+        && update?.countedCents !== undefined && update.reportedCents !== undefined
+        && update.reportedCents !== current.reportedCents;
+    }).map(line => line.id));
     const hasCountedChanges = permissions.editCounted && normalized.lines.some((current) => {
       if (isPdvAutoCountedChannel(current.channel) && !current.nativeConference && !current.nativeConferenceMissing) return false;
       const update = updateById.get(current.id);
@@ -515,7 +522,7 @@ export async function saveCashClosureDraft(
       return (update.countedCents !== undefined && update.countedCents !== current.countedCents)
         || (update.note !== undefined && (update.note?.trim() || null) !== current.note);
     });
-    if (hasCountedChanges && permissions.requireCountingSessionForCountedChanges) {
+    if (legacyNativeCountIds.size > 0 || (hasCountedChanges && permissions.requireCountingSessionForCountedChanges)) {
       if (!permissions.countingSessionId) {
         throw new Error("A conferência do Financeiro exige uma sessão de contagem aberta.");
       }
@@ -538,8 +545,9 @@ export async function saveCashClosureDraft(
       if ((current.nativeConference || current.nativeConferenceMissing) && update.reportedCents !== undefined && update.reportedCents !== current.reportedCents) {
         // A legacy client may have lost the import response. Its authorized
         // physical count can still be saved; the native declaration is ignored,
-        // never edited. Count validation/session checks remain unchanged.
-        const authorizedCount = permissions.editCounted && update.countedCents !== undefined && !finalizedOperatorIds.has(current.operatorId);
+        // never edited. This exception always requires the validated session,
+        // including an unchanged or null count.
+        const authorizedCount = legacyNativeCountIds.has(current.id);
         if (!authorizedCount) throw new Error("O valor do Caixa vem da conferência oficial do PDV e não pode ser editado.");
       }
       if (finalizedOperatorIds.has(current.operatorId)) {

@@ -64,12 +64,18 @@ test("imports missing official channels without rewriting another approved opera
   assert.equal(countedMissing.reportedCents, null); assert.equal(countedMissing.countedCents, 20100);
   assert.equal(countedMissing.differenceCents, null); assert.equal(countedMissing.conferenceDifferenceCents, null);
   assert.equal(countedMissing.expectedCents, missing.expectedCents); // retained coupon evidence, not an official value
-  await saveCashClosureDraft(closureId, [{ id: countedMissing.id, reportedCents: 20100, countedCents: 20101 }], actor, { editReported: true, editCounted: true });
-  const compatibleMissing = (await getCashClosure(closureId)).lines.find(line => line.id === countedMissing.id);
-  assert.equal(compatibleMissing.countedCents, 20101); assert.equal(compatibleMissing.reportedCents, null);
-  assert.equal(compatibleMissing.nativeConferenceMissing, true); assert.equal(compatibleMissing.differenceCents, null);
-  await assert.rejects(saveCashClosureDraft(closureId, [{ id: countedMissing.id, reportedCents: 20100 }], actor, { editReported: true, editCounted: false }), /não pode ser editado/);
-  await saveCashClosureDraft(closureId, [{ id: countedMissing.id, countedCents: 20100 }], actor, { editReported: false, editCounted: true });
+  const missingSession = await createCashCountingSession({ workspaceId: workspace, units: [{ id: unit, name: "Teste" }], actor });
+  try {
+    await saveCashClosureDraft(closureId, [{ id: countedMissing.id, reportedCents: 20100, countedCents: 20101 }], actor, { editReported: true, editCounted: true, countingSessionId: missingSession.id });
+    const compatibleMissing = (await getCashClosure(closureId)).lines.find(line => line.id === countedMissing.id);
+    assert.equal(compatibleMissing.countedCents, 20101); assert.equal(compatibleMissing.reportedCents, null);
+    assert.equal(compatibleMissing.nativeConferenceMissing, true); assert.equal(compatibleMissing.differenceCents, null);
+    await assert.rejects(saveCashClosureDraft(closureId, [{ id: countedMissing.id, reportedCents: 20100 }], actor, { editReported: true, editCounted: false }), /não pode ser editado/);
+    await saveCashClosureDraft(closureId, [{ id: countedMissing.id, countedCents: 20100 }], actor, { editReported: false, editCounted: true });
+  } finally {
+    await cancelCashCountingSession({ workspaceId: workspace, sessionId: missingSession.id, reason: "Limpar sessão demo do teste", actor });
+    await db.recursiveDelete(db.collection("cashCountingSessions").doc(missingSession.id));
+  }
   const finalized = await finalizeCashClosureOperator(closureId, "42", actor, { legacyImmediateAllocation: true, authorizationContext: context });
   assert.equal(finalized.operator.status, "approved");
   const retained = (await getCashClosure(closureId)).lines.find(line => line.id === "42_debit_card");
@@ -177,10 +183,18 @@ test("native hydration is scoped, preserves human count and is idempotent", asyn
   const official = { expected: cash.expectedCents, source: cash.nativeConference, reported: cash.reportedCents, by: cash.reportedBy, at: cash.reportedAt };
   await assert.rejects(saveCashClosureDraft(id, [{ id: cash.id, reportedCents: 999, countedCents: 8200 }], actor, { editReported: true, editCounted: false }), /não pode ser editado/);
   await assert.rejects(saveCashClosureDraft(id, [{ id: cash.id, reportedCents: 999, countedCents: 8200 }], actor, { editReported: true, editCounted: true, requireCountingSessionForCountedChanges: true }), /sessão/);
+  await assert.rejects(saveCashClosureDraft(id, [{ id: cash.id, reportedCents: 999, countedCents: 8100 }], actor, { editReported: true, editCounted: true }), /sessão/);
+  await assert.rejects(saveCashClosureDraft(id, [{ id: card.id, reportedCents: 999, countedCents: null }], actor, { editReported: true, editCounted: true }), /sessão/);
   assert.equal((await getCashClosure(id)).lines.find(line => line.id === cash.id).countedCents, 8100);
   const session = await createCashCountingSession({ workspaceId: workspace, units: [{ id: kioskId, name: "Teste" }], actor });
   try {
     const countedPermissions = { editReported: true, editCounted: true, requireCountingSessionForCountedChanges: true, countingSessionId: session.id };
+    await assert.rejects(saveCashClosureDraft(id, [{ id: cash.id, reportedCents: 999, countedCents: 8100 }], actor, { ...countedPermissions, editCounted: false }), /não pode ser editado/);
+    await saveCashClosureDraft(id, [{ id: cash.id, reportedCents: 999, countedCents: 8100 }, { id: card.id, reportedCents: 999, countedCents: null }], actor, countedPermissions);
+    const unchanged = await getCashClosure(id);
+    const sameCash = unchanged.lines.find(line => line.id === cash.id);
+    assert.deepEqual({ expected: sameCash.expectedCents, source: sameCash.nativeConference, reported: sameCash.reportedCents, by: sameCash.reportedBy, at: sameCash.reportedAt }, official);
+    assert.deepEqual(unchanged.lines.find(line => line.id === card.id), read.lines.find(line => line.id === card.id));
     await saveCashClosureDraft(id, [{ id: cash.id, reportedCents: 999, countedCents: 8101 }], actor, countedPermissions);
     const compatible = (await getCashClosure(id)).lines.find(line => line.id === cash.id);
     assert.equal(compatible.countedCents, 8101); assert.equal(compatible.countedBy, actor.userId);
