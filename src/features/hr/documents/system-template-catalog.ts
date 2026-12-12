@@ -17,7 +17,7 @@ import {
 } from "@/features/hr/documents/document-form-schema";
 
 export type SystemDocumentTemplateKind = "system_pdf" | "reference_docx";
-export type SystemDocumentTemplateRenderer = "letterhead" | "uniform" | "admission_docx" | "rep_p_receipt" | "rep_p_pilot_receipt" | "time_mirror" | "asset_custody_term" | "asset_maintenance_order" | "editor_html" | "dre_report" | "payroll_receipt_isolation" | "payroll_statement_composition" | "payroll_person_bundle" | "payroll_regional_closing";
+export type SystemDocumentTemplateRenderer = "letterhead" | "uniform" | "admission_docx" | "rep_p_receipt" | "rep_p_pilot_receipt" | "time_mirror" | "asset_custody_term" | "asset_maintenance_order" | "editor_html" | "dre_report" | "payroll_receipt_isolation" | "payroll_statement_composition" | "payroll_person_bundle" | "payroll_person_refusal" | "payroll_regional_closing";
 export type SystemDocumentGenerationMode = "direct" | "contextual" | "reference";
 
 export type SystemDocumentTemplate = {
@@ -526,6 +526,17 @@ const timeRecordingTemplates: SystemDocumentTemplate[] = [{
   letterheadVersion: "none", signatureScope: "bundle", retentionPolicyId: "employment_plus_5y",
   sourceFormat: "pdf", isSystem: true,
   previewUrl: "/api/documents/templates/system-dp-person-payroll-bundle/preview",
+  updatedAt: "2026-12-12T00:00:00.000Z",
+}, {
+  id: "system-dp-person-payroll-refusal", name: "Recusa de assinatura do espelho e contracheque",
+  category: "Financeiro e recibos",
+  description: "Documento da recusa da titular em assinar o pacote da folha: mesmo espelho, contracheque e comprovante, com a tarja da recusa, data, hora e motivo, assinado pela empresa com o e-CNPJ.",
+  status: "published", version: 1, templateKind: "system_pdf", renderer: "payroll_person_refusal", generationMode: "contextual",
+  sourceModule: "dp", sourceModulePath: "src/features/dp/payroll-cycle/payroll-signature.server.ts",
+  variables: ["payrollPreview.id", "payrollPreview.hash", "refusal.at", "refusal.reason", "employerCnpj"],
+  letterheadVersion: "none", signatureScope: "none", retentionPolicyId: "employment_plus_5y",
+  sourceFormat: "pdf", isSystem: true,
+  previewUrl: "/api/documents/templates/system-dp-person-payroll-refusal/preview",
   updatedAt: "2026-12-12T00:00:00.000Z",
 }];
 
