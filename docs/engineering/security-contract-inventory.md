@@ -148,6 +148,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/dp/payroll-cycles/conversations` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/conversations/route.ts](../../src/app/api/dp/payroll-cycles/conversations/route.ts) |
 | `/api/dp/payroll-cycles/corrections` | POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/corrections/route.ts](../../src/app/api/dp/payroll-cycles/corrections/route.ts) |
 | `/api/dp/payroll-cycles/finance` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/finance/route.ts](../../src/app/api/dp/payroll-cycles/finance/route.ts) |
+| `/api/dp/payroll-cycles/finance/release` | POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/finance/release/route.ts](../../src/app/api/dp/payroll-cycles/finance/release/route.ts) |
 | `/api/dp/payroll-cycles/portal` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/portal/route.ts](../../src/app/api/dp/payroll-cycles/portal/route.ts) |
 | `/api/dp/payroll-cycles/previews` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/previews/route.ts](../../src/app/api/dp/payroll-cycles/previews/route.ts) |
 | `/api/dp/payroll-cycles/receipt-request` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/receipt-request/route.ts](../../src/app/api/dp/payroll-cycles/receipt-request/route.ts) |

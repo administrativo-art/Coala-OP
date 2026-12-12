@@ -173,6 +173,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/dp/payroll-cycles/conversations` | GET, POST | [src/app/api/dp/payroll-cycles/conversations/route.ts](../../src/app/api/dp/payroll-cycles/conversations/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/corrections` | POST | [src/app/api/dp/payroll-cycles/corrections/route.ts](../../src/app/api/dp/payroll-cycles/corrections/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/finance` | GET, POST | [src/app/api/dp/payroll-cycles/finance/route.ts](../../src/app/api/dp/payroll-cycles/finance/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/finance/release` | POST | [src/app/api/dp/payroll-cycles/finance/release/route.ts](../../src/app/api/dp/payroll-cycles/finance/release/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/portal` | GET, POST | [src/app/api/dp/payroll-cycles/portal/route.ts](../../src/app/api/dp/payroll-cycles/portal/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/previews` | GET, POST | [src/app/api/dp/payroll-cycles/previews/route.ts](../../src/app/api/dp/payroll-cycles/previews/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/payroll-cycles/receipt-request` | GET, POST | [src/app/api/dp/payroll-cycles/receipt-request/route.ts](../../src/app/api/dp/payroll-cycles/receipt-request/route.ts) | [dp-payroll](flows/dp-payroll.md) |

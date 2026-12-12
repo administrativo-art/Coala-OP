@@ -13,7 +13,7 @@ const { competenceDocument, reopenOrganizationCompetence } = await import('../..
 const { repPCompetenceFenceRef } = await import('../../src/features/dp/rep-p/competence-fence.server.ts');
 const { responsibilityCoverageId } = await import('../../src/features/dp/responsibility-coverage/service.server.ts');
 const { payrollCycleId } = await import('../../src/features/dp/payroll-cycle/service.server.ts');
-const { handoffPayrollReceiptToFinance, readPayrollFinancePreview, readRegionalPayrollPaymentStatus } = await import('../../src/features/dp/payroll-cycle/finance.server.ts');
+const { handoffPayrollReceiptToFinance, readPayrollFinancePreview, readRegionalPayrollPaymentStatus, releasePayrollPaymentsToBank } = await import('../../src/features/dp/payroll-cycle/finance.server.ts');
 const { reconcileExpenseProvisionOnServer } = await import('../../src/features/financial/expense-provision-reconciliation.server.ts');
 const { readOwnPayrollPayment } = await import('../../src/features/dp/payroll-cycle/owner-payment.server.ts');
 const { readOwnPayrollPreview } = await import('../../src/features/dp/payroll-cycle/payroll-preview.server.ts');
@@ -156,7 +156,7 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
       resultCenter: unitId, accountId: 'salaries', plannedPaymentMethodType: 'pix' }),
   ]);
   const input = { cycleId, uid, employeeId, receiptVersionId, receiptHash, approvedStatementHash: statementHash,
-    provisionId, scheduledFor: '2026-12-10', scheduledForConfirmed: true, expectedCycleRevision: 5, operationId: randomUUID() };
+    provisionId, scheduledFor: '2026-12-09', scheduledForConfirmed: true, expectedCycleRevision: 5, operationId: randomUUID() };
   const collisionRef = track(hrDbAdmin.collection('employees').doc(uid));
   await collisionRef.set({ auth_uid: 'another-person' });
   await assert.rejects(readPayrollFinancePreview(actor, { cycleId, view: 'preview', uid },
@@ -172,7 +172,13 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
   const preview = await readPayrollFinancePreview(actor, { cycleId, view: 'preview', uid }, { now: fakeNow });
   assert.equal(preview.provision.id, provisionId);
   assert.equal(preview.provision.identitySource, 'main.users');
+  // Competência 2026-11 vence no sábado 2026-12-05 (sábado conta); em 09/12 o prazo já passou e a data vira hoje.
+  assert.equal(preview.paymentDeadline, '2026-12-05');
+  assert.equal(preview.paymentLate, true);
   assert.equal(preview.suggestedScheduledFor, input.scheduledFor);
+  const early = await readPayrollFinancePreview(actor, { cycleId, view: 'preview', uid }, { now: () => new Date('2026-12-01T12:00:00Z') });
+  assert.equal(early.paymentLate, false);
+  assert.equal(early.suggestedScheduledFor, '2026-12-05');
   assert.equal(preview.receiptVersionId, input.receiptVersionId);
   assert.equal(preview.expectedCycleRevision, input.expectedCycleRevision);
   assert.deepEqual({ uid: preview.uid, employeeId: preview.employeeId, receiptHash: preview.receiptHash,
@@ -198,6 +204,8 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
     parts: { [organizationKey]: 2, [otherPartKey]: 1 } } });
   await assert.rejects(handoffPayrollReceiptToFinance(actor, { ...input, scheduledFor: '2026-12-08' }, deps),
     { code: 'DP_PAYROLL_FINANCE_DATE_PAST' });
+  await assert.rejects(handoffPayrollReceiptToFinance(actor, { ...input, scheduledFor: '2026-12-10' }, deps),
+    { code: 'DP_PAYROLL_FINANCE_DATE_DEADLINE' });
   assert.equal((await provisionRef.get()).get('status'), 'provisioned');
   assert.equal((await hrDbAdmin.collection('dp_payrollFinanceHandoffs').doc(handoffId).get()).exists, false);
   await assert.rejects(handoffPayrollReceiptToFinance({ ...actor,
@@ -266,6 +274,26 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
     { request: orderId, status: 'awaiting_financial_authorization' });
   assert.equal(calls, 2);
   assert.equal((await handoffPayrollReceiptToFinance(actor, input, deps)).replayed, true);
+  // Liberação de uma vez: cria (ou retoma), autoriza e envia; o Inter é simulado e nada sai para o banco.
+  const releaser = { ...actor, permissions: { dp: { view: true, payroll: { view: true, handoffFinance: true } },
+    financial: { view: true, paymentRequests: { view: true, authorize: true, submit: true } } } };
+  const sent = [], releaseDeps = { ...deps, interConfigured: () => true,
+    authorize: async (id, who) => { sent.push(['authorize', id, who.uid]); return { status: 'ready_to_submit' }; },
+    submit: async (id, who) => { sent.push(['submit', id, who.uid]); return { status: 'awaiting_bank_approval' }; } };
+  await assert.rejects(releasePayrollPaymentsToBank(actor, { cycleId, expectedCycleRevision: 6 }, releaseDeps), { code: 'DP_PAYROLL_RELEASE_FORBIDDEN' });
+  await assert.rejects(releasePayrollPaymentsToBank(releaser, { cycleId, expectedCycleRevision: 5 }, releaseDeps), { code: 'DP_PAYROLL_RELEASE_STALE' });
+  await receiptRef.update({ status: 'divergent' });
+  await assert.rejects(releasePayrollPaymentsToBank(releaser, { cycleId, expectedCycleRevision: 6 }, releaseDeps), { code: 'DP_PAYROLL_RELEASE_INCOMPLETE' });
+  await receiptRef.update({ status: 'approved' });
+  assert.deepEqual(sent, [], 'nada é autorizado nem enviado quando a liberação é recusada');
+  const released = await releasePayrollPaymentsToBank(releaser, { cycleId, expectedCycleRevision: 6 }, releaseDeps);
+  assert.deepEqual(released.results, [{ uid, status: 'submitted', paymentRequestId: orderId }]);
+  assert.deepEqual(sent, [['authorize', orderId, actorUid], ['submit', orderId, actorUid]]);
+  sent.length = 0;
+  const offline = await releasePayrollPaymentsToBank(releaser, { cycleId, expectedCycleRevision: 6 }, { ...releaseDeps, interConfigured: () => false });
+  assert.deepEqual(offline.results, [{ uid, status: 'authorized_not_submitted', paymentRequestId: orderId }]);
+  assert.deepEqual(sent, [['authorize', orderId, actorUid]], 'sem Inter configurado só autoriza, não envia');
+  assert.equal(calls, 2, 'liberar não cria segunda ordem');
   const actualCount = await financialDbAdmin.collection('expenses').where('payrollReceiptId', '==', receiptId).limit(2).get();
   const orderCount = await financialDbAdmin.collection('bankPaymentRequests').where('expenseId', '==', expenseId).limit(2).get();
   assert.deepEqual(actualCount.docs.map((doc) => doc.id), [expenseId]);

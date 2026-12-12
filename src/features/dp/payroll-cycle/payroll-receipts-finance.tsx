@@ -31,39 +31,27 @@ type CorrectionPreview = { version: number; receiptHash: string; accountant: str
   items: Array<{ pageId: string; page: number; status: string; differences: string[] }> };
 type FinancePreview = { status: string; uid: string; employeeId: string; receiptVersionId: string; receiptHash: string; approvedStatementHash: string; netCents: number;
   provision: { id: string; description: string; dueDate: string | null; resultCenter: string; accountPlanName: string | null; employerCnpj: string };
-  suggestedScheduledFor: string | null; dateSource: string | null; expectedCycleRevision: number;
+  suggestedScheduledFor: string | null; paymentDeadline: string; paymentLate: boolean; dateSource: string | null; expectedCycleRevision: number;
   pendingHandoff: { status: string; operationId: string; expectedCycleRevision: number; scheduledFor: string; initiatedBy: string } | null };
 type PaymentStatus = { uid: string; displayName: string; receiptStatus: string; paymentStatus: string; amount?: number; scheduledFor?: string | null };
 const moneyCents = (cents: number | null) => cents === null ? "Valor indisponível" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 const moneyValue = (value: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 const dateBR = (value: string | null | undefined) => value ? value.slice(0, 10).split("-").reverse().join("/") : "—";
-const cnpjBR = (value: string) => /^\d{14}$/.test(value) ? value.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") : value;
 const differences: Record<string, string> = { identity_or_page_incomplete: "Identificação ou página incompleta", accountant_identity: "Identidade contábil divergente",
   lines: "Rubricas, referências ou valores divergentes", bases: "Bases divergentes", totals: "Totais divergentes", schema: "Conteúdo ilegível" };
 const receiptStatus: Record<string, string> = { matched: "Comparação sem divergências", approved: "Recibo conferido", divergent: "Divergente", unbound: "Sem vínculo",
   segregation_required: "Página mista ou incompleta", needs_financial_treatment: "Exige tratamento financeiro", isolating: "Isolamento em andamento" };
 const paymentStatus: Record<string, string> = { not_ordered: "Ainda sem ordem", awaiting_financial_authorization: "Aguardando autorização financeira",
   scheduled: "Agendado no banco", paid: "Pago", source_inconsistent: "Fonte inconsistente", submitted: "Enviado ao banco", authorized: "Autorizado" };
-function todayBelem() {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Belem", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
-  const get = (kind: string) => parts.find((part) => part.type === kind)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")}`;
-}
-function civilFutureDate(value: string) {
-  if (!/^20\d{2}-\d{2}-\d{2}$/.test(value) || value < todayBelem()) return false;
-  const parsed = new Date(`${value}T12:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
 const listUrl = (cycleId: string, view: "versions" | "people" | "pages", version?: number, cursor?: string) => {
   const params = new URLSearchParams({ cycleId, view, limit: "25" });
   if (version) params.set("version", String(version)); if (cursor) params.set("cursor", cursor);
   return `/api/dp/payroll-cycles/receipts?${params}`;
 };
 
-type View = "receipts" | "finance" | "payment" | "documents";
+type View = "receipts" | "payment" | "documents";
 const VIEW_COPY: Record<View, { region: string; heading: string; peopleTitle: string; description: string }> = {
   receipts: { region: "Recibos da folha", heading: "Recibos", peopleTitle: "Pessoas", description: "Cada página é comparada ao extrato aprovado. Uma pessoa correta pode avançar enquanto outras aguardam ajuste." },
-  finance: { region: "Encaminhamento financeiro", heading: "Financeiro", peopleTitle: "Ordens para o Financeiro", description: "Encaminhe uma pessoa por vez, com recibo conferido. Esta tela não autoriza nem faz pagamento no banco." },
   payment: { region: "Pagamento da folha", heading: "Pagamento", peopleTitle: "", description: "Consulte as ordens sob demanda. Esta tela não autoriza pagamento no banco." },
   documents: { region: "Documentos e assinatura", heading: "Documentos e assinatura", peopleTitle: "Entrega e assinatura", description: "Disponibilize a prévia individual depois da conferência; assinatura e recusa são escolhas da pessoa." },
 };
@@ -109,11 +97,8 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
   const [correctionUncertain, setCorrectionUncertain] = useState(false);
   const [financeStatuses, setFinanceStatuses] = useState<PaymentStatus[]>([]);
   const [financeCursor, setFinanceCursor] = useState<string | null>(null);
-  const [financePreview, setFinancePreview] = useState<FinancePreview | null>(null);
-  const [scheduledFor, setScheduledFor] = useState("");
-  const [dateConfirmed, setDateConfirmed] = useState(false);
-  const [handoffConfirm, setHandoffConfirm] = useState(false);
-  const [handoffAttempt, setHandoffAttempt] = useState<Record<string, unknown> | null>(null);
+  const [releaseSummary, setReleaseSummary] = useState<{ deadline: string; late: boolean; scheduledFor: string } | null>(null);
+  const [releaseResults, setReleaseResults] = useState<Array<{ uid: string; status: string; code?: string }> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -209,23 +194,16 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
     const result = await request<{ people: PaymentStatus[]; nextCursor: string | null }>(`/api/dp/payroll-cycles/finance?${params}`, { fallbackError: "Não foi possível consultar as ordens." });
     setFinanceStatuses((old) => append ? [...old, ...result.people] : result.people); setFinanceCursor(result.nextCursor);
   }); };
-  const openFinance = (uid: string) => { setFinancePreview(null); setHandoffAttempt(null); setDateConfirmed(false); setHandoffConfirm(false);
-    void run(async () => { const params = new URLSearchParams({ cycleId, view: "preview", uid });
-      const result = await request<FinancePreview>(`/api/dp/payroll-cycles/finance?${params}`, { fallbackError: "Não foi possível preparar o encaminhamento." });
-      setFinancePreview(result); setScheduledFor(result.pendingHandoff?.scheduledFor ?? result.suggestedScheduledFor ?? "");
-    }); };
-  const handoff = () => { if (!financePreview) return; void run(async () => {
-    const frozen = handoffAttempt ?? { cycleId, uid: financePreview.uid, employeeId: financePreview.employeeId,
-      receiptVersionId: financePreview.receiptVersionId, receiptHash: financePreview.receiptHash,
-      approvedStatementHash: financePreview.approvedStatementHash, provisionId: financePreview.provision.id,
-      scheduledFor: financePreview.pendingHandoff?.scheduledFor ?? scheduledFor, scheduledForConfirmed: true,
-      expectedCycleRevision: financePreview.pendingHandoff?.expectedCycleRevision ?? financePreview.expectedCycleRevision,
-      operationId: financePreview.pendingHandoff?.operationId ?? crypto.randomUUID() };
-    setHandoffAttempt(frozen);
-    await request("/api/dp/payroll-cycles/finance", { method: "POST", json: frozen,
-      fallbackError: "Encaminhamento não confirmado. Atualize a prévia; a operação pendente mantém os parâmetros originais." });
-    setHandoffAttempt(null); setHandoffConfirm(false); setFinancePreview(null);
-    setNotice("Ordem criada para autorização financeira. Nenhum pagamento foi autorizado ou feito.");
+  /** Abre o resumo da liberação com o prazo vindo do servidor; nada é criado até a confirmação. */
+  const openRelease = (uid: string) => { setReleaseResults(null); void run(async () => {
+    const params = new URLSearchParams({ cycleId, view: "preview", uid });
+    const result = await request<FinancePreview>(`/api/dp/payroll-cycles/finance?${params}`, { fallbackError: "Não foi possível preparar a liberação." });
+    setReleaseSummary({ deadline: result.paymentDeadline, late: result.paymentLate, scheduledFor: result.pendingHandoff?.scheduledFor ?? result.suggestedScheduledFor ?? result.paymentDeadline });
+  }); };
+  const release = () => { void run(async () => {
+    const result = await request<{ results: Array<{ uid: string; status: string; code?: string }> }>("/api/dp/payroll-cycles/finance/release", { method: "POST",
+      json: { cycleId, expectedCycleRevision: cycleRevision }, fallbackError: "Liberação não confirmada. Consulte Pagamento antes de tentar de novo." });
+    setReleaseSummary(null); setReleaseResults(result.results);
     await loadList<ReceiptPerson>("people");
   }); };
   const chosenPage = selectedPage ? pages.find((item) => item.pageId === selectedPage.pageId) ?? selectedPage : null;
@@ -240,18 +218,13 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
   const morePeople = peopleCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => void run(() => loadList<ReceiptPerson>("people", undefined, peopleCursor, true).then(() => undefined))}>Mais pessoas</Button> : null;
   const personRows = sortedPeople.map((person) => {
     const approved = person.current && person.status === "approved";
-    const canHandoff = view === "finance" && !!grants?.handoffFinance && approved && !person.previousPaymentExists;
     const canRelease = view === "documents" && !!grants?.releaseReceipts && approved;
     const releaseSource = JSON.stringify([cycleRevision, person.uid, person.version, person.receiptHash]);
-    return <PayrollPersonRow key={person.uid} name={person.displayName} subtitle={person.current ? "versão atual" : "histórico"} defaultOpen={canHandoff || canRelease}
+    return <PayrollPersonRow key={person.uid} name={person.displayName} subtitle={person.current ? "versão atual" : "histórico"} defaultOpen={canRelease}
       chips={<><StatusPill variant={approved ? "ok" : person.status === "divergent" ? "danger" : "warn"}>{receiptStatus[person.status] ?? person.status}</StatusPill>
         {view === "documents" && releases[releaseSource] === "available" ? <StatusPill variant="info">Disponibilizada</StatusPill> : null}</>}
       summary={<PayrollAmount label="Líquido" value={person.netCents} emphasis />}>
-      {view === "finance" ? <>
-        <p>{person.previousPaymentExists ? "Já existe pagamento anterior para esta pessoa; não crie outra ordem por aqui."
-          : approved ? "Recibo conferido. A ordem criada ainda depende de autorização do Financeiro." : "O encaminhamento depende do recibo atual conferido."}</p>
-        {canHandoff ? <div className="flex justify-end"><Button type="button" variant="ds-secondary" size="sm" disabled={busy} onClick={() => openFinance(person.uid)}>Preparar encaminhamento</Button></div> : null}
-      </> : view === "documents" ? <>
+      {view === "documents" ? <>
         <p>Contracheque e ponto aparecem na tela da própria pessoa. O PDF único é gerado quando ela toca em assinar.</p>
         {canRelease ? <div className="flex justify-end"><PayrollReleasePanel key={releaseSource} cycleId={cycleId} uid={person.uid} displayName={person.displayName}
           competence={competence} regionName={regionName} request={request} onStatus={(status) => setReleases((old) => ({ ...old, [releaseSource]: status }))}
@@ -260,6 +233,10 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
       </> : <p>A conferência é feita pela página do recibo original, na lista de páginas acima.</p>}
     </PayrollPersonRow>;
   });
+  const currentPeople = people.filter((person) => person.current);
+  const allApproved = currentPeople.length > 0 && currentPeople.every((person) => person.status === "approved" && !person.previousPaymentExists);
+  const releasableUid = currentPeople[0]?.uid ?? "";
+  const releaseTotal = currentPeople.reduce((sum, person) => sum + (person.netCents ?? 0), 0);
   const peopleEmpty = !people.length ? <p role="status" className="text-sm text-ds-ink-muted">{peopleLoaded ? "Nenhum recibo vinculado." : error ? "Lista de pessoas não carregada." : "Carregando pessoas…"}</p> : null;
   return <section aria-label={copy.region} className="space-y-3">
     <h2 className="sr-only">{copy.heading}</h2>
@@ -298,6 +275,17 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
         <div className="space-y-2">{personRows}</div>
       </PayrollCard>
     </> : null}
+    {view === "receipts" && peopleLoaded && !peopleCursor && releasableUid ? <PayrollCard title="Liberar para pagamento" status={allApproved ? { label: "Todos os recibos conferidos", variant: "ok" } : { label: `${currentPeople.filter((person) => person.status === "approved").length} de ${currentPeople.length} conferidos`, variant: "neutral" }}>
+      <p>A liberação cria uma ordem de pagamento por colaboradora e a envia ao Banco Inter. A aprovação final continua sendo feita por você no app do Inter.</p>
+      {releaseResults ? <div role="status" className="space-y-1">{releaseResults.map((item) => <p key={item.uid}><strong>{displayName(item.uid)}</strong> · {item.status === "submitted" ? "enviada ao Inter" : item.status === "authorized_not_submitted" ? "autorizada, envio ao Inter pendente neste ambiente" : `não liberada (${item.code ?? "erro"})`}</p>)}</div> : null}
+      {releaseSummary ? <div className="space-y-2 rounded-ds-sm bg-ds-surface p-3"><strong>Confirmar a liberação?</strong>
+        <ul className="list-disc pl-5"><li>{currentPeople.length} ordens de pagamento, total {moneyCents(releaseTotal)}.</li>
+          <li>Pagamento em {dateBR(releaseSummary.scheduledFor)}, 5º dia útil da regional (até {dateBR(releaseSummary.deadline)}), com os feriados do calendário.</li>
+          {releaseSummary.late ? <li role="alert" className="text-ds-danger">O prazo legal já passou: o pagamento fica para hoje e será registrado como atrasado.</li> : null}
+          <li>Cada ordem é autorizada e enviada ao Inter. Nada é pago até você aprovar no app do Inter.</li></ul>
+        <InlineConfirm message="Criar, autorizar e enviar as ordens ao Inter?" confirmLabel="Confirmar e liberar" loading={busy} onConfirm={release} onCancel={() => setReleaseSummary(null)} /></div>
+        : <div className="flex justify-end"><Button type="button" disabled={busy || !allApproved || !grants?.handoffFinance} title={allApproved ? undefined : "Confira todos os recibos para liberar"} onClick={() => openRelease(releasableUid)}>Liberar para pagamento</Button></div>}
+    </PayrollCard> : null}
     {view === "payment" ? <PayrollCard title="Acompanhamento do pagamento" actions={<>
       {financeCursor ? <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => loadFinanceStatus(financeCursor, true)}>Mais situações</Button> : null}
       <Button type="button" variant="ds-secondary" disabled={busy} onClick={() => loadFinanceStatus()}>Consultar situação</Button></>}>
@@ -342,22 +330,5 @@ export function PayrollReceiptsFinance({ cycleId, cycleRevision, competence, reg
         <div className="whitespace-pre-wrap rounded-ds-sm bg-ds-surface p-3">{correctionText || "Escreva a mensagem para prévia."}</div>
         {correctionText.trim().length >= 20 ? <InlineConfirm message="Enviar este pedido explícito de correção?" confirmLabel="Enviar correção" loading={busy}
           onConfirm={sendCorrection} onCancel={() => setCorrectionPreview(null)} /> : <p className="text-ds-ink-muted">Escreva pelo menos 20 caracteres antes de enviar.</p>}</div> : null}</SidePanel>
-    <SidePanel open={!!financePreview} onOpenChange={(open) => { if (!open) setFinancePreview(null); }} kicker="Encaminhamento salarial" title={financePreview ? displayName(financePreview.uid) : "Encaminhamento"}
-      subtitle="A ordem criada aguardará autorização do Financeiro; esta ação não agenda nem paga no banco.">
-      {financePreview ? <div className="space-y-3 text-sm"><p>Regional {regionName} · competência {competence.slice(5, 7)}/{competence.slice(0, 4)} · {displayName(financePreview.uid)}.</p>
-        <p>Recibo conferido · líquido {moneyCents(financePreview.netCents)}. Valor recebido da fonte, sem edição nesta tela.</p>
-        <div className="rounded-ds-sm bg-ds-surface p-3"><strong>Provisão salarial</strong><p>{financePreview.provision.description}</p>
-          <p>Vencimento {dateBR(financePreview.provision.dueDate)} · centro {financePreview.provision.resultCenter} · plano {financePreview.provision.accountPlanName || "Não informado"}</p>
-          <p>Empregador fiscal: CNPJ {cnpjBR(financePreview.provision.employerCnpj)}</p></div>
-        {financePreview.pendingHandoff ? <p role="status">Operação anterior: {financePreview.pendingHandoff.status}. Data e revisão originais serão preservadas ao retomar.</p> : null}
-        <label className="block">Data pretendida<input type="date" min={todayBelem()} className="mt-1 w-full rounded-ds-sm border border-ds-border p-2" value={scheduledFor}
-          disabled={!!financePreview.pendingHandoff} onChange={(event) => { setScheduledFor(event.target.value); setDateConfirmed(false); setHandoffAttempt(null); }} /></label>
-        <p>{financePreview.suggestedScheduledFor ? `Sugestão da provisão: ${dateBR(financePreview.suggestedScheduledFor)}. Confirme ou escolha outra data válida.` : "Sem data sugerida válida; escolha hoje ou uma data futura."}</p>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={dateConfirmed} onChange={(event) => setDateConfirmed(event.target.checked)} /> Confirmo pessoalmente a data {dateBR(scheduledFor)} para esta ordem.</label>
-        {financePreview.pendingHandoff?.status === "order_created" || financePreview.pendingHandoff?.status === "order_created_source_changed" || financePreview.pendingHandoff?.status === "stale_after_expense"
-          ? <p role="alert">Esta operação já criou ordem ou exige tratamento financeiro. Consulte a situação; não crie outra ordem.</p>
-          : handoffConfirm ? <InlineConfirm message={`Criar ordem de ${moneyCents(financePreview.netCents)} para ${displayName(financePreview.uid)} em ${dateBR(scheduledFor)}?`} confirmLabel="Enviar ao Financeiro" loading={busy}
-            onConfirm={handoff} onCancel={() => setHandoffConfirm(false)} />
-            : <Button type="button" disabled={busy || !dateConfirmed || !civilFutureDate(scheduledFor)} onClick={() => setHandoffConfirm(true)}>{financePreview.pendingHandoff ? "Retomar encaminhamento" : "Revisar encaminhamento"}</Button>}</div> : null}</SidePanel>
   </section>;
 }
