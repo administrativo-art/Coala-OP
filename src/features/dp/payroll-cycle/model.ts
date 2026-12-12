@@ -135,9 +135,20 @@ export const ownPayrollPreviewQuerySchema = z.object({ competence: competence.op
   });
 export const payrollConversationReadSchema = z.object({ competence, previewId: previewId.optional(), conversationId: previewId.optional(),
   limit: z.coerce.number().int().min(1).max(30).default(30), cursor: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+/** Código da linha do recibo congelado na prévia; o servidor confere que ele existe no recibo. */
+const rubricCode = z.string().trim().min(1).max(40);
+const conversationId = z.string().regex(/^[a-f0-9]{64}$/);
 export const payrollConversationActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('open'), competence, expectedPreviewHash: z.string().regex(/^[a-f0-9]{64}$/),
-    message: z.string().trim().min(10).max(4000), operationId: z.string().uuid() }).strict(),
+    message: z.string().trim().min(10).max(4000), rubricCodes: z.array(rubricCode).max(20).default([]),
+    operationId: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('addRubric'), competence, conversationId, expectedRevision: z.number().int().positive(),
+    rubricCode, operationId: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('confirmSummary'), competence, conversationId, expectedRevision: z.number().int().positive(),
+    summaryId: z.string().regex(/^[a-f0-9]{64}$/), operationId: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('requestReview'), competence, conversationId, expectedRevision: z.number().int().positive(),
+    summaryId: z.string().regex(/^[a-f0-9]{64}$/), message: z.string().trim().min(1).max(4000),
+    operationId: z.string().uuid() }).strict(),
   z.object({ action: z.literal('message'), competence, conversationId: z.string().regex(/^[a-f0-9]{64}$/),
     expectedRevision: z.number().int().positive(), message: z.string().trim().min(1).max(4000),
     operationId: z.string().uuid() }).strict(),
@@ -148,6 +159,14 @@ export const payrollConversationActionSchema = z.discriminatedUnion('action', [
 export const payrollStaffConversationSchema = z.object({ conversationId: z.string().regex(/^[a-f0-9]{64}$/),
   expectedRevision: z.number().int().positive(), message: z.string().trim().min(1).max(4000),
   operationId: z.string().uuid() }).strict();
+/** Atendimento: resposta simples (sem `action`), decisão por rubrica e envio do resumo. */
+export const payrollStaffRubricActionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('decide'), conversationId, expectedRevision: z.number().int().positive(), rubricCode,
+    status: z.enum(['clarified', 'rectify']), conclusion: z.string().trim().min(5).max(1000), operationId: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('sendSummary'), conversationId, expectedRevision: z.number().int().positive(),
+    operationId: z.string().uuid() }).strict(),
+]);
+export const payrollStaffActionSchema = z.union([payrollStaffConversationSchema, payrollStaffRubricActionSchema]);
 export const payrollStaffQueueSchema = z.object({ limit: z.coerce.number().int().min(1).max(25).default(25),
   cycleId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   unitCursor: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),

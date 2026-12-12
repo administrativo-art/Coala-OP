@@ -212,6 +212,7 @@ async function refuseOwnPayroll(deps: Dependencies, actor: ServerUserContext,
     if (request.exists || current.get('signatureStatus') && current.get('signatureStatus') !== 'not_started')
       throw fail('DP_PAYSLIP_PROVIDER_REFUSAL_REQUIRED', 'Há envio ao provedor; recuse no link pessoal ou reconcilie o estado antes de concluir.');
     if (current.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes da decisão.');
+    if (current.get('rectificationPending')) throw fail('DP_PAYSLIP_RECTIFICATION_PENDING', 'Há uma correção em andamento neste recibo. Aguarde o recibo corrigido para decidir.');
   }
   const at = resuming ? String(current.get('refusedAt')) : deps.now().toISOString();
   const reason = resuming ? String(current.get('refusalReason')) : input.reason;
@@ -236,7 +237,7 @@ async function refuseOwnPayroll(deps: Dependencies, actor: ServerUserContext,
       return;
     }
     if (fresh.get('previewHash') !== input.expectedPreviewHash || ['signed', 'refused'].includes(String(fresh.get('signatureStatus')))
-      || freshRequest.exists || document.exists || fresh.get('activeConversationId')
+      || freshRequest.exists || document.exists || fresh.get('activeConversationId') || fresh.get('rectificationPending')
       || fresh.get('signatureStatus') && fresh.get('signatureStatus') !== 'not_started')
       throw fail('DP_PAYSLIP_SIGNATURE_RACE', 'Documento ou decisão mudou durante a preparação da recusa.');
     await assertActionablePayrollPreview(deps.hrDb, tx, fresh);
@@ -285,6 +286,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
   if (preview.get('signatureStatus') === 'refused' || preview.get('signatureStatus') === 'signed')
     throw fail('DP_PAYSLIP_SIGNATURE_FINAL', 'Este documento já teve decisão final.');
   if (preview.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes de assinar.');
+  if (preview.get('rectificationPending')) throw fail('DP_PAYSLIP_RECTIFICATION_PENDING', 'Há uma correção em andamento neste recibo. Aguarde o recibo corrigido para decidir.');
   if (existingRequest.exists) {
     if (existingRequest.get('workspaceId') !== actor.workspace_id || existingRequest.get('previewHash') !== input.expectedPreviewHash
       || existingRequest.get('previewId') !== ref.id
@@ -343,7 +345,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
     const [fresh, request, artifact] = await Promise.all([tx.get(ref), tx.get(requestRef), tx.get(artifactRef)]);
     await assertActionablePayrollPreview(deps.hrDb, tx, fresh);
     if (fresh.get('previewHash') !== input.expectedPreviewHash || fresh.get('signatureStatus') === 'refused'
-      || fresh.get('signatureStatus') === 'signed' || fresh.get('activeConversationId') || request.exists || artifact.exists)
+      || fresh.get('signatureStatus') === 'signed' || fresh.get('activeConversationId') || fresh.get('rectificationPending') || request.exists || artifact.exists)
       throw fail('DP_PAYSLIP_SIGNATURE_RACE', 'Documento ou decisão mudou durante a preparação.');
     const at = deps.now().toISOString();
     tx.create(artifactRef, { workspaceId: actor.workspace_id, employeeId: source.employeeId,
@@ -397,7 +399,8 @@ export async function readOwnPayrollSignature(actor: ServerUserContext, raw: unk
   const requestMatches = request.exists && request.get('previewId') === ref.id && request.get('workspaceId') === actor.workspace_id
     && request.get('signerUid') === actor.decoded.uid && request.get('previewHash') === preview.get('previewHash');
   if (input.view === 'status') return { status, previewId: ref.id, version: preview.get('version') ?? 1, previewHash: preview.get('previewHash'),
-    providerState: requestMatches ? request.get('status') : null, signedAvailable: requestMatches && Boolean(preview.get('signedDocumentId')) };
+    providerState: requestMatches ? request.get('status') : null, signedAvailable: requestMatches && Boolean(preview.get('signedDocumentId')),
+    rectificationPending: Boolean(preview.get('rectificationPending')) };
   if (input.view === 'refusal') {
     const refusalId = String(preview.get('refusalDocumentId') ?? '');
     const refusal = refusalId ? await deps.hrDb.collection('employeeDocuments').doc(refusalId).get() : null;
