@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, MessageCircle } from "lucide-react";
 
@@ -14,7 +15,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 import { cn } from "@/lib/utils";
 import { OwnPayrollChat } from "./own-payroll-chat";
-import { brl, conversationIsOpen, monthTitle, refusalReasonIssue, signatureIsReconciling, signatureLabel, signaturePill, stageOf, type OwnReceiptLine } from "./own-payroll-model";
+import { brl, canAsk, canDecide, conversationIsOpen, monthTitle, refusalReasonIssue, signatureIsReconciling, signatureLabel, signaturePill, stageOf, type OwnReceiptLine } from "./own-payroll-model";
 
 type ListItem = { competence: string; previewId: string; previewHash: string; signatureStatus: string; conversationStatus: string };
 type Detail = { status: string; previewId?: string; previewHash?: string; employerCnpj?: string | null; conversationStatus?: string; signatureStatus?: string;
@@ -113,7 +114,7 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
     try {
       return await request<{ status: string; link?: string }>("/api/collaborator/payroll/signature", { method: "POST",
         json: { ...body, competence, expectedPreviewHash: detail.previewHash, operationId: opId(key) }, fallbackError: "Não foi possível concluir. Tente de novo." });
-    } catch (cause) { setError(errorMessageOf(cause, "Não foi possível concluir.")); return undefined; }
+    } catch (cause) { setError(errorMessageOf(cause, "Não foi possível concluir.")); await load(); return undefined; }
     finally { setBusy(false); }
   };
   const sign = async () => {
@@ -157,6 +158,7 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
     <div className="min-w-0 flex-1 space-y-2"><p className="text-sm font-extrabold text-ds-ink">{title}</p>{body}</div>
     <ChevronRight aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-ds-ink-muted" /></li>;
   const finished = signatureStatus === "signed" || signatureStatus === "refused";
+  const asking = canAsk(signatureStatus, conversationOpen), deciding = canDecide(signatureStatus);
   return <div className="grid gap-5 border-t border-ds-divider p-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
     <article aria-label={`Recibo de ${monthTitle(competence)}`} className="overflow-hidden rounded-ds-card border border-ds-border bg-white">
       <header className="bg-ds-accent px-4 py-3 text-white"><p className="text-[10.5px] font-extrabold uppercase tracking-[0.16em] opacity-90">Recibo de pagamento de salário</p>
@@ -169,7 +171,7 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
             <span className={cn("shrink-0 font-bold tabular-nums", line.side === "deduction" ? "text-ds-danger" : "text-ds-ink")}>{line.side === "deduction" ? "− " : ""}{brl(line.amountCents)}</span></button>
           {isOpen ? <div className="space-y-2 bg-ds-warm px-4 py-3 text-sm">
             <p className="text-ds-ink">{line.publicExplanation ?? "O RH ainda não escreveu uma explicação para esta rubrica."}</p>
-            {line.code && !finished ? <Button type="button" size="xs" variant="ds-secondary" onClick={() => askAbout(line)}><MessageCircle aria-hidden="true" className="h-3.5 w-3.5" />Perguntar sobre esta rubrica</Button> : null}
+            {line.code && asking ? <Button type="button" size="xs" variant="ds-secondary" onClick={() => askAbout(line)}><MessageCircle aria-hidden="true" className="h-3.5 w-3.5" />Perguntar sobre esta rubrica</Button> : null}
           </div> : null}</li>;
       })}</ul>
       {detail?.printed?.totals.length ? <dl className="space-y-1 border-t border-ds-divider bg-ds-warm px-4 py-3 text-sm">{detail.printed.totals.map((total) => <div key={total.label} className="flex justify-between gap-3">
@@ -182,19 +184,20 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
         {card(1, "review", "Conferir o recibo", <p className="text-sm text-ds-ink-muted">Toque numa rubrica para ver a explicação. Se algo não bater, pergunte ao RH.</p>)}
         {card(2, "talk", "Tirar dúvidas", <>
           <p className="text-sm text-ds-ink-muted">{conversationOpen ? "Há uma conversa aberta. Encerre a conversa para poder assinar." : rectificationPending ? "Há uma correção em andamento. Você poderá assinar quando o recibo corrigido estiver pronto." : "Sem dúvidas? Pode seguir para a assinatura."}</p>
-          {!finished ? <Button type="button" size="xs" variant="ds-secondary" onClick={() => setChatOpen(true)}><MessageCircle aria-hidden="true" className="h-3.5 w-3.5" />{conversationOpen ? "Continuar conversa" : "Falar com o RH"}</Button> : null}</>)}
+          {asking ? <Button type="button" size="xs" variant="ds-secondary" onClick={() => setChatOpen(true)}><MessageCircle aria-hidden="true" className="h-3.5 w-3.5" />{conversationOpen ? "Continuar conversa" : "Falar com o RH"}</Button> : null}</>)}
         {card(3, "sign", "Assinar", <>
           {signatureStatus === "signed" ? <><p className="text-sm text-ds-ink-muted">Você assinou este recibo.</p>
             <Button type="button" size="xs" variant="ds-secondary" loading={busy} disabled={!signature?.signedAvailable} onClick={() => void download("signed", `recibo-${competence}-assinado.pdf`)}>Baixar documento assinado</Button></>
             : signatureStatus === "refused" ? <><p className="text-sm text-ds-ink-muted">Você recusou assinar este recibo.</p>
               <Button type="button" size="xs" variant="ds-secondary" loading={busy} onClick={() => void download("refusal", `recusa-${competence}.pdf`)}>Baixar documento da recusa</Button></>
-            : signatureIsReconciling(signatureStatus) ? <p role="status" className="text-sm text-ds-ink-muted">Estamos preparando o documento para assinatura. Volte em alguns minutos; nada precisa ser refeito.</p>
-            : signatureStatus === "sent" ? <><p className="text-sm text-ds-ink-muted">A assinatura já foi iniciada.</p>
+            : signatureIsReconciling(signatureStatus) ? <p role="status" className="text-sm text-ds-ink-muted">Estamos preparando o documento para assinatura. Se continuar assim por muito tempo, fale com o RH.</p>
+            : signatureStatus === "sent" ? <><p className="text-sm text-ds-ink-muted">A assinatura já foi iniciada. Para recusar agora, use a página de assinatura.</p>
               <Button type="button" size="xs" loading={busy} onClick={() => void continueSigning()}>Continuar a assinatura</Button></>
+            : !deciding ? <p role="status" className="text-sm text-ds-ink-muted">Este recibo não está disponível para decisão agora. Fale com o RH se precisar de ajuda.</p>
             : <>
-              <p className="text-sm text-ds-ink-muted">O documento para assinar fica disponível depois que o salário for pago. Ele reúne o contracheque, o espelho de ponto e o comprovante do pagamento.</p>
+              <p className="text-sm text-ds-ink-muted">O documento para assinar fica disponível depois que o salário for pago. Ele reúne o contracheque, o espelho de ponto e o comprovante do pagamento. <Link href="/dashboard/collaborator/time-recording" className="font-bold text-ds-accent-ink underline">Ver meu espelho de ponto</Link>.</p>
               {confirmSign
-                ? <InlineConfirm message="Tem certeza que quer assinar? Ao confirmar, você segue para a página de assinatura." confirmLabel="Sim, quero assinar" loadingLabel="Preparando…" loading={busy}
+                ? <InlineConfirm message="Tem certeza que quer assinar? Assinar confirma que você viu o documento (contracheque, espelho de ponto e comprovante do pagamento); você ainda pode contestar valores e horas. Ao confirmar, você segue para a página de assinatura." confirmLabel="Sim, quero assinar" loadingLabel="Preparando…" loading={busy}
                   onConfirm={() => void sign()} onCancel={() => setConfirmSign(false)} />
                 : <div className="flex flex-wrap gap-2"><Button type="button" size="xs" disabled={busy || conversationOpen || rectificationPending || refusing} onClick={() => setConfirmSign(true)}>Assinar o recibo</Button>
                   <Button type="button" size="xs" variant="ds-secondary" disabled={busy || conversationOpen || rectificationPending || refusing} onClick={() => setRefusing(true)}>Recusar assinatura</Button></div>}
@@ -202,7 +205,7 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
                 <label className="block text-xs font-bold text-ds-ink-muted">Por que você não quer assinar?
                   <textarea className="mt-1 min-h-24 w-full rounded-ds-sm border border-ds-border p-2 text-sm font-normal text-ds-ink" value={reason} aria-invalid={Boolean(reasonIssue)} aria-describedby="motivo-recusa-ajuda"
                     onChange={(event) => { setReason(event.target.value); setReasonTouched(true); setConfirmRefuse(false); }} /></label>
-                <p id="motivo-recusa-ajuda" className="text-xs text-ds-ink-muted">Este texto vai escrito no documento da recusa, com data e hora. Não escreva dados de saúde nem de outras pessoas.</p>
+                <p id="motivo-recusa-ajuda" className="text-xs text-ds-ink-muted">O RH e o financeiro autorizados leem este motivo. Ele vai no documento da recusa, assinado pela empresa, com data e hora, e não pode ser alterado depois. Não escreva dados de saúde (se for sobre atestado, cite só a data), religião, sindicato, opinião política nem de outras pessoas.</p>
                 {reasonIssue ? <p role="alert" className="text-sm text-ds-danger">{reasonIssue}</p> : null}
                 {confirmRefuse
                   ? <InlineConfirm message="Registrar a recusa? O documento da recusa é gerado e a recusa não pode ser desfeita." confirmLabel="Registrar recusa" loadingLabel="Registrando…" loading={busy}

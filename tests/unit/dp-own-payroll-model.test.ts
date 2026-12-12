@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { conversationIsOpen, monthTitle, refusalReasonIssue, signatureIsReconciling, signatureLabel, stageOf } from '../../src/features/dp/payroll-cycle/own-payroll-model';
+import { canAsk, canDecide, conversationIsOpen, monthTitle, refusalReasonIssue, signatureIsReconciling, signatureLabel, stageOf } from '../../src/features/dp/payroll-cycle/own-payroll-model';
 
 test('somente uma etapa fica ativa e conversa ou correção seguram a assinatura', () => {
   const base = { signatureStatus: 'not_started', conversationOpen: false, rectificationPending: false, asked: false };
@@ -20,6 +20,14 @@ test('estados reais do servidor: conversa aberta é awaiting_*, e criação do d
   for (const status of ['preparing', 'creating', 'uncertain']) { assert.equal(signatureIsReconciling(status), true); assert.equal(signatureLabel(status), 'Preparando a assinatura'); }
   assert.equal(signatureIsReconciling('not_started'), false);
   assert.equal(stageOf({ signatureStatus: 'not_started', conversationOpen: conversationIsOpen('awaiting_employee'), rectificationPending: false, asked: false }), 'talk');
+});
+
+test('decidir só em not_started; status desconhecido falha fechado; conversa nova só antes da assinatura', () => {
+  assert.equal(canDecide('not_started'), true);
+  for (const status of ['sent', 'signed', 'refused', 'preparing', 'uncertain', 'qualquer-coisa']) assert.equal(canDecide(status), false);
+  assert.equal(canAsk('not_started', false), true);
+  assert.equal(canAsk('sent', false), false);
+  assert.equal(canAsk('signed', true), false);
 });
 
 test('motivo da recusa segue o mesmo schema do servidor', () => {
