@@ -453,7 +453,11 @@ test('clique pessoal compõe PDF sintético único, cria só um envio fake e arq
   const pdfCheck = join(process.cwd(), '.ai-work/development-technology/2026-12-08-conferencia-organizacao/signature-pdf-check');
   await mkdir(pdfCheck, { recursive: true });
   await writeFile(join(pdfCheck, 'receipt-source.pdf'), receiptBytes);
+  const proofDoc = await PDFDocument.create();
+  proofDoc.addPage([595, 842]).drawText('Comprovante de pagamento Pix R$ 100,00', { x: 60, y: 700, size: 12 });
+  const proofBytes = Buffer.from(await proofDoc.save());
   const fake = { mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date('2026-12-09T12:00:00Z'),
+    loadProof: async () => proofBytes,
     loadSource: async () => ({ employeeId, receipt: { get: (key) => ({ receiptHash })[key] },
       page: { get: (key) => ({ visualHash: pageVisualHash })[key] },
       statement: { get: (key) => ({ statementHash, rubricManifest: [] })[key] },
@@ -466,8 +470,8 @@ test('clique pessoal compõe PDF sintético único, cria só um envio fake e arq
     signCompany: async () => ({ certificateCnpj: cnpj, bytes: Buffer.from('CAdES-demo') }),
     createDocument: async (input) => { creates++; await writeFile(join(pdfCheck, 'bundle.pdf'), input.buffer);
       const parsed = await PDFDocument.load(input.buffer);
-      assert.equal(parsed.getPageCount(), 4); assert.equal(input.signers.length, 1);
-      const extracted = (await readPayrollPdfPages(input.buffer, { startPage: 1, limit: 4 })).pages;
+      assert.equal(parsed.getPageCount(), 5); assert.equal(input.signers.length, 1);
+      const extracted = (await readPayrollPdfPages(input.buffer, { startPage: 1, limit: 5 })).pages;
       assert.match(extracted[0].text, /novembro de 2026/i);
       assert.match(extracted[0].text, /05\/11\/2026/);
       assert.doesNotMatch(extracted[0].text, /05\/01\/2026/);
@@ -475,11 +479,13 @@ test('clique pessoal compõe PDF sintético único, cria só um envio fake e arq
       assert.match(extracted[2].text, /Matricula: M-1/);
       assert.match(extracted[2].text, /R001 Salario/);
       assert.match(extracted[2].text, /Liquido: R\$ 100,00/);
-      assert.match(extracted[3].text, /Termo de recebimento e ciência/);
+      assert.match(extracted[3].text, /Comprovante de pagamento Pix/);
+      assert.match(extracted[4].text, /Termo de recebimento e ciência/);
+      assert.match(extracted[4].text, /comprovante\s+de\s+pagamento\s+do\s+sal[aá]rio/);
       assert.equal(input.signers[0].deliveryMethod, 'DELIVERY_METHOD_LINK');
       assert.deepEqual(input.signers[0].positions[0], {
         x: String(PAYROLL_SIGNATURE_GEOMETRY.position.x),
-        y: String(PAYROLL_SIGNATURE_GEOMETRY.position.y), z: 4, element: 'SIGNATURE' });
+        y: String(PAYROLL_SIGNATURE_GEOMETRY.position.y), z: 5, element: 'SIGNATURE' });
       return { document: { id: `${workspaceId}-provider`, signatures: [{ email: 'pessoa@example.test', public_id: `${workspaceId}-signer` }] }, sandbox: true }; },
     link: async () => { links++; return 'https://assina.ae/demo-personal-link'; },
     inspectDocument: async () => ({ id: `${workspaceId}-provider`, signatures_count: 1, signed_count: 1,
@@ -494,7 +500,8 @@ test('clique pessoal compõe PDF sintético único, cria só um envio fake e arq
     expectedPreviewHash: previewHash, operationId: randomUUID(), message: 'Mensagem concorrente.' }, fake),
   { code: 'DP_PAYSLIP_CONVERSATION_FINAL' });
   const sent = await actOnOwnPayrollSignature(owner, action, fake);
-  assert.equal(sent.status, 'sent'); assert.equal(creates, 1); assert.equal(sent.link, 'https://assina.ae/demo-personal-link');
+  assert.equal(sent.status, 'sent'); assert.equal(creates, 1);
+  assert.equal((await requestRef.get()).get('proofIncluded'), true); assert.equal((await requestRef.get()).get('proofSha256'), sha(proofBytes)); assert.equal(sent.link, 'https://assina.ae/demo-personal-link');
   assert.deepEqual((await readOwnPayrollPreview(owner, { view: 'notices', limit: 20 }, fake)).items.map((item) => item.competence), [competence]);
   assert.equal((await actOnOwnPayrollSignature(owner, action, fake)).replayed, true); assert.equal(creates, 1);
   await assert.rejects(actOnOwnPayrollSignature(owner, { action: 'refuse', competence,
@@ -553,11 +560,12 @@ test('clique pessoal compõe PDF sintético único, cria só um envio fake e arq
   signedBytes = Buffer.from(await changed.save());
   await assert.rejects(projectPayrollSignatureEvent(event, fake), { code: 'DP_PAYSLIP_SIGNED_VISIBLE_CONTENT_CHANGED' });
   for (const [pageIndex, text, x, y] of [
-    [3, 'RODAPE ALTERADO', 70, 85],
-    [3, 'NOME ALTERADO', PAYROLL_SIGNATURE_GEOMETRY.field.x + 14, PAYROLL_SIGNATURE_GEOMETRY.anchor - 40],
-    [3, 'CLAUSULA ALTERADA', 80, PAYROLL_SIGNATURE_GEOMETRY.anchor - 70],
-    [3, 'LINHA ALTERADA', PAYROLL_SIGNATURE_GEOMETRY.field.x + 90, PAYROLL_SIGNATURE_GEOMETRY.anchor - 20],
+    [4, 'RODAPE ALTERADO', 70, 85],
+    [4, 'NOME ALTERADO', PAYROLL_SIGNATURE_GEOMETRY.field.x + 14, PAYROLL_SIGNATURE_GEOMETRY.anchor - 40],
+    [4, 'CLAUSULA ALTERADA', 80, PAYROLL_SIGNATURE_GEOMETRY.anchor - 70],
+    [4, 'LINHA ALTERADA', PAYROLL_SIGNATURE_GEOMETRY.field.x + 90, PAYROLL_SIGNATURE_GEOMETRY.anchor - 20],
     [0, 'PONTO ALTERADO', 90, 480],
+    [3, 'COMPROVANTE ALTERADO', 90, 480],
   ]) {
     const altered = await PDFDocument.load(providerOriginal);
     altered.getPage(pageIndex).drawText(text, { x, y, size: 11 });

@@ -34,6 +34,12 @@ test('pacote termina no termo, com o espelho antes do contracheque, e o texto co
   const bundle = await composeClosingPackage({ mirror, payslip: await payslip.save(), title: 'Fechamento', name: 'Pessoa 🙂 Exemplo', month: 'janeiro de 2026' });
   assert.equal((await PDFDocument.load(bundle.bytes)).getPageCount(), bundle.pageCount);
   assert.equal(bundle.pageCount, bundle.pages.mirror + 2);
+  assert.equal(bundle.pages.proof, undefined);
+  const proof = await PDFDocument.create(); proof.addPage(); proof.addPage();
+  const withProof = await composeClosingPackage({ mirror, payslip: await payslip.save(), proof: await proof.save(), title: 'Fechamento', name: 'Pessoa Exemplo', month: 'janeiro de 2026' });
+  assert.equal(withProof.pages.proof, 2);
+  assert.equal(withProof.pageCount, bundle.pages.mirror + 1 + 2 + 1);
+  assert.equal((await PDFDocument.load(withProof.bytes)).getPageCount(), withProof.pageCount);
 });
 
 test('lista do contador mascara o CPF e separa quem precisa conferir', async () => {

@@ -519,14 +519,14 @@ const timeRecordingTemplates: SystemDocumentTemplate[] = [{
 }, {
   id: "system-dp-person-payroll-bundle", name: "Espelho e contracheque individual",
   category: "Financeiro e recibos",
-  description: "Documento único imutável do titular, composto do espelho completo e recibo visual conferido, para assinatura pessoal.",
+  description: "Documento único imutável do titular, composto do espelho completo, recibo visual conferido e, quando o salário já foi pago pelo sistema, o comprovante do Pix, para assinatura pessoal.",
   status: "published", version: 1, templateKind: "system_pdf", renderer: "payroll_person_bundle", generationMode: "contextual",
   sourceModule: "dp", sourceModulePath: "src/features/dp/payroll-cycle/payroll-signature.server.ts",
   variables: ["payrollPreview.id", "payrollPreview.hash", "receipt.derivedHash", "mirror.snapshotHash", "employerCnpj"],
   letterheadVersion: "none", signatureScope: "bundle", retentionPolicyId: "employment_plus_5y",
   sourceFormat: "pdf", isSystem: true,
   previewUrl: "/api/documents/templates/system-dp-person-payroll-bundle/preview",
-  updatedAt: "2026-12-09T00:00:00.000Z",
+  updatedAt: "2026-12-12T00:00:00.000Z",
 }];
 
 const assetTemplates: SystemDocumentTemplate[] = [{
