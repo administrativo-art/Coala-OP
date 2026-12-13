@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-safety.mjs";
+assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository", databaseId: "coala-financeiro" });
+const { financialDbAdmin: db } = await import("../../src/lib/firebase-financial-admin.ts");
+const { dbAdmin: main, authAdmin } = await import("../../src/lib/firebase-admin.ts");
+const sessions = await import("../../src/features/financial/cash-counting-sessions/repository.server.ts");
+const { countKey } = await import("../../src/features/financial/cash-counting-sessions/deposit-source.server.ts");
+const actor = { userId: "deposit-availability-owner", userName: "Demo" }, context = { workspace_id: "coala", decoded: { uid: actor.userId }, userDoc: {}, permissions: {}, isDefaultAdmin: true };
+const date = "2026-11-10", owned = [], units = [], users = [], originalFetch = globalThis.fetch;
+const env = { PDVLEGAL_COD_EMPRESA: "demo", PDVLEGAL_TOKEN: "demo", PDVLEGAL_USERNAME: "demo", PDVLEGAL_PASSWORD: "demo", COUNT_FOR_DEPOSIT_WRITES_ENABLED: "true" };
+const beforeEnv = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+Object.assign(process.env, env);
+globalThis.fetch = async (input, init) => {
+  const url = String(input);
+  if (url.startsWith("https://api.tabletcloud.com.br")) {
+    if (url.endsWith("/token")) return Response.json({ access_token: "demo" });
+    if (url.endsWith("/usuariopdv/get")) return Response.json([41,42,43].map(codigo => ({ codigo, nome: "Demo", codFilial: 101, ativo: true })));
+    throw Error("Unexpected mocked provider endpoint");
+  }
+  return originalFetch(input, init);
+};
+async function fixture(name) {
+  const unit = `deposit-precomposition-${name}`; units.push(unit);
+  await main.collection("kiosks").doc(unit).set({ name: "Demo", pdvFilialId: "101" });
+  const session = await sessions.createCashCountingSession({ workspaceId: "coala", units: [{ id: unit, name: "Demo" }], actor });
+  const sessionRef = db.collection("cashCountingSessions").doc(session.id), closureId = `${unit}_${date}`, closure = db.collection("cashClosures").doc(closureId); owned.push(sessionRef, closure);
+  const deposit = { status: "not_allocated", eligibleCents: 14800, allocatedCents: 0, issuedCents: 0, paidCents: 0, batchId: null, batchItemId: null, adjustmentId: null, manualSplitRequired: false, manualSplitBatchIds: [], allocationReason: "awaiting_counting_session" };
+  await closure.set({ workspaceId: "coala", kioskId: unit, date, status: "approved", operatorCount: 2, cashDeposit: deposit, source: { provider: "pdvlegal" } });
+  const writer = db.batch();
+  for (const [operatorId, amount] of [["41",3300],["42",11500]]) {
+    writer.set(closure.collection("cashClosureOperators").doc(operatorId), { workspaceId: "coala", kioskId: unit, date, closureId, operatorId, status: "approved", countedCashCents: amount, countingSessionId: session.id,
+      cashDeposit: { eligibleCents: amount, batchId: null, batchItemId: null, status: "not_allocated", manualSplitRequired: false, allocationReason: "awaiting_counting_session" } });
+    writer.set(closure.collection("lines").doc(`${operatorId}_cash`), { workspaceId: "coala", kioskId: unit, date, operatorId, channel: "cash", expectedCents: amount + 4000, reportedCents: 0, countedCents: amount });
+    writer.set(sessionRef.collection("operators").doc(`${closureId}_${operatorId}`), { workspaceId: "coala", kioskId: unit, sessionId: session.id, closureId, closureDate: date, operatorId, countedCashCents: amount, depositEligibleCents: amount, depositPolicy: "standard" });
+  }
+  // Other dates account for the rest of the real-shaped 53-row/674410 session; the day proof must not scan them.
+  const remainder = 674410 - 14800, base = Math.floor(remainder / 51);
+  for (let index = 0; index < 51; index++) {
+    const operatorId = String(3000 + index), otherDate = "2026-11-09", amount = base + (index === 0 ? remainder - base * 51 : 0);
+    writer.set(sessionRef.collection("operators").doc(`${unit}_${otherDate}_${operatorId}`), { workspaceId: "coala", kioskId: unit, sessionId: session.id, closureId: `${unit}_${otherDate}`, closureDate: otherDate, operatorId, countedCashCents: amount, depositEligibleCents: amount, depositPolicy: "standard" });
+  }
+  writer.update(sessionRef, { finalizedOperatorCount: 53, countedCashCents: 674410, depositEligibleCents: 674410, scopes: [{ key: `${unit}:2026-11`, kioskId: unit, kioskName: "Demo", year: 2026, month: 11 }], scopeKeys: [`${unit}:2026-11`], periodKeys: ["2026-11"], finalizedOperatorCountsByScope: { [`${unit}:2026-11`]: 53 }, finalizedOperatorCountsByDate: { [date]: 2, "2026-11-09": 51 } });
+  await writer.commit();
+  return { unit, session, sessionRef, closure, closureId, scope: { workspaceId: "coala", kioskId: unit, refDate: date, operatorId: "43" }, body: { kioskId: unit, refDate: date, operatorId: "43", countedCashCents: 8100 } };
+}
+const raw = async fixture => ({ closure: (await fixture.closure.get()).data(), canonical: (await fixture.closure.collection("cashClosureOperators").orderBy("operatorId").get()).docs.map(row => row.data()), lines: (await fixture.closure.collection("lines").get()).docs.map(row => row.data()) });
+test.after(async () => {
+  globalThis.fetch = originalFetch;
+  for (const [key, value] of Object.entries(beforeEnv)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  for (const ref of owned) await db.recursiveDelete(ref);
+  for (const unit of units) {
+    await main.collection("kiosks").doc(unit).delete();
+    for (const collection of ["cashCountingOperatorKeys", "cashCountingSessionLocks"]) for (const row of (await db.collection(collection).where("kioskId", "==", unit).get()).docs) await row.ref.delete();
+  }
+  for (const uid of users) { await main.collection("users").doc(uid).delete(); await main.collection("profiles").doc(uid).delete(); await authAdmin.deleteUser(uid); }
+});
+
+test("RAW-shaped closed day with two counted operators and no composition permits an absent target without changing legacy money", async () => {
+  const value = await fixture("available"), before = await raw(value);
+  assert.deepEqual(await sessions.lookupDepositCount(value.scope, context), { state: "available" });
+  const registered = await sessions.registerManualDepositCount(value.session.id, value.body, context);
+  assert.equal(registered.outcome, "registered"); assert.equal(registered.record.countedCashCents, 8100); assert.equal(registered.record.depositEligibleCents, 8100);
+  assert.equal(registered.session.countedCashCents, 674410 + 8100); assert.equal(registered.session.finalizedOperatorCount, 54);
+  assert.deepEqual(await raw(value), before);
+  const legacy = (await value.sessionRef.collection("operators").doc(`${value.closureId}_41`).get()).data();
+  assert.equal(legacy.source, undefined); assert.equal(legacy.countedBy, undefined);
+  assert.equal((await sessions.registerManualDepositCount(value.session.id, value.body, context)).outcome, "existing");
+  assert.equal((await value.sessionRef.get()).get("countedCashCents"), 682510);
+});
+
+test("a known legacy target stays bound and cannot create another entitlement", async () => {
+  const value = await fixture("bound"), before = (await value.sessionRef.get()).data();
+  const scope = { ...value.scope, operatorId: "41" };
+  assert.equal((await sessions.lookupDepositCount(scope, context)).state, "legacy_approval");
+  assert.equal((await sessions.registerManualDepositCount(value.session.id, { ...value.body, operatorId: "41", countedCashCents: 3300 }, context)).outcome, "existing_legacy");
+  await assert.rejects(sessions.registerManualDepositCount(value.session.id, { ...value.body, operatorId: "41" }, context), error => error.code === "DEPOSIT_COUNT_LEGACY_BOUND");
+  assert.deepEqual((await value.sessionRef.get()).data(), before);
+  assert.equal((await db.collection("cashCountingOperatorKeys").doc(countKey(scope)).get()).exists, false);
+});
+
+test("unexplained cache, missing or changed records, composition history and partial canonical sets fail closed", async () => {
+  for (const kind of ["cache", "missing", "changed", "history", "canonical", "session-stage", "scope", "header-paid", "header-missing"]) {
+    const value = await fixture(kind);
+    if (kind === "cache") await value.closure.update({ "cashDeposit.eligibleCents": 14900 });
+    if (kind === "header-paid") await value.closure.update({ "cashDeposit.paidCents": 14800 });
+    if (kind === "header-missing") { const data = (await value.closure.get()).data(); delete data.cashDeposit.paidCents; await value.closure.set(data); }
+    if (kind === "missing") await value.sessionRef.collection("operators").doc(`${value.closureId}_41`).delete();
+    if (kind === "changed") await value.sessionRef.collection("operators").doc(`${value.closureId}_41`).update({ depositEligibleCents: 3301, countedCashCents: 3301 });
+    if (kind === "history") { const batch = db.collection("cashDepositBatches").doc(`deposit-availability-history-${value.unit}`); owned.push(batch); await batch.set({ workspaceId: "coala", countingSessionId: value.session.id, status: "cancelled" }); }
+    if (kind === "canonical") await value.closure.update({ operatorCount: 3 });
+    if (kind === "session-stage") await value.sessionRef.update({ denominationsConfirmedAt: "2026-12-12T12:00:00Z" });
+    if (kind === "scope") await value.sessionRef.collection("operators").doc(`${value.closureId}_41`).update({ operatorId: "99" });
+    const before = (await value.sessionRef.get()).data();
+    await assert.rejects(sessions.lookupDepositCount(value.scope, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+    await assert.rejects(sessions.registerManualDepositCount(value.session.id, value.body, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+    assert.deepEqual((await value.sessionRef.get()).data(), before);
+    assert.equal((await db.collection("cashCountingOperatorKeys").doc(countKey(value.scope)).get()).exists, false);
+  }
+});
+
+test("source changes after lookup and concurrent registration revalidate instead of duplicating credit", async () => {
+  const stale = await fixture("stale"); assert.equal((await sessions.lookupDepositCount(stale.scope, context)).state, "available");
+  await stale.sessionRef.collection("operators").doc(`${stale.closureId}_42`).update({ countedCashCents: 10000 });
+  await assert.rejects(sessions.registerManualDepositCount(stale.session.id, stale.body, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+  const value = await fixture("race"), results = await Promise.all([sessions.registerManualDepositCount(value.session.id, value.body, context), sessions.registerManualDepositCount(value.session.id, value.body, context)]);
+  assert.deepEqual(results.map(row => row.outcome).sort(), ["existing", "registered"]); assert.equal((await value.sessionRef.get()).get("countedCashCents"), 682510);
+});
+
+test("all original session units are authorized before linked legacy count records", async () => {
+  const value = await fixture("acl"); await value.sessionRef.update({ kioskIds: [value.unit, "foreign-unit"] });
+  const limited = { ...context, isDefaultAdmin: false, userDoc: { unitAccessScope: "selected", unitAccessUnitIds: [value.unit] }, permissions: { financial: { view: true, cashClosures: { view: true, approve: true } } } };
+  const prototype = Object.getPrototypeOf(value.sessionRef), original = prototype.collection; let records = 0;
+  prototype.collection = function(name) { if (this.path === value.sessionRef.path && name === "operators") records++; return original.call(this, name); };
+  try { await assert.rejects(sessions.lookupDepositCount(value.scope, limited), error => error.code === "DEPOSIT_COUNT_SESSION_FORBIDDEN"); assert.equal(records, 0); }
+  finally { prototype.collection = original; }
+});
+
+test("the authenticated catalog GET returns available for the proven precomposition case without financial writes", async () => {
+  const value = await fixture("http"), before = await raw(value), beforeSession = (await value.sessionRef.get()).data();
+  const uid = "deposit-availability-http", email = `${uid}@example.test`, password = "demo-only-password"; users.push(uid);
+  await authAdmin.createUser({ uid, email, password }); await authAdmin.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
+  await main.collection("profiles").doc(uid).set({ isDefaultAdmin: true, permissions: { financial: { view: true, cashClosures: { view: true, approve: true } } } });
+  await main.collection("users").doc(uid).set({ email, username: "Demo", profileId: uid, isActive: true, sessionVersion: 0, unitAccessScope: "all", profileCompliance: { status: "complete", policyVersion: 1 } });
+  const signed = await originalFetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
+  assert.equal(signed.status, 200); const token = (await signed.json()).idToken;
+  const { NextRequest } = await import("next/server"), { GET } = await import("../../src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts");
+  const response = await GET(new NextRequest(`http://localhost/api/financial/cash-counting-sessions/${value.session.id}/operators?kioskId=${value.unit}&refDate=${date}&operatorId=43`, { headers: { Authorization: `Bearer ${token}` } }), { params: Promise.resolve({ sessionId: value.session.id }) });
+  assert.equal(response.status, 200); const result = await response.json(); assert.equal(result.availability.state, "available");
+  assert.deepEqual(await raw(value), before); assert.deepEqual((await value.sessionRef.get()).data(), beforeSession);
+});
