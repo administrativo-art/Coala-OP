@@ -79,6 +79,48 @@ test("a known legacy target stays bound and cannot create another entitlement", 
   assert.equal((await db.collection("cashCountingOperatorKeys").doc(countKey(scope)).get()).exists, false);
 });
 
+test("precomposition accepts every canonical header status independently of audit approval and preserves legacy records", async () => {
+  for (const status of ["not_synced", "draft", "pending_review", "approved", "reopened", "sync_error"]) {
+    const value = await fixture(`header-status-${status}`); await value.closure.update({ status });
+    const legacy = value.sessionRef.collection("operators").doc(`${value.closureId}_41`);
+    // Current records may carry refDate; older records legitimately omit it.
+    if (status === "pending_review") await legacy.update({ refDate: date });
+    const before = await raw(value), beforeLegacy = (await legacy.get()).data();
+    assert.deepEqual(await sessions.lookupDepositCount(value.scope, context), { state: "available" });
+    assert.equal((await sessions.registerManualDepositCount(value.session.id, value.body, context)).outcome, "registered");
+    assert.equal((await sessions.registerManualDepositCount(value.session.id, value.body, context)).outcome, "existing");
+    assert.equal((await value.sessionRef.get()).get("countedCashCents"), 682510);
+    assert.equal((await value.sessionRef.get()).get("finalizedOperatorCount"), 54);
+    assert.deepEqual(await raw(value), before); assert.deepEqual((await legacy.get()).data(), beforeLegacy);
+  }
+});
+
+test("precomposition rejects missing, malformed and unknown header statuses in lookup and registration without writes", async () => {
+  for (const [index, status] of [undefined, null, 0, {}, "unknown"].entries()) {
+    const value = await fixture(`invalid-header-status-${index}`), header = (await value.closure.get()).data();
+    if (status === undefined) delete header.status; else header.status = status;
+    await value.closure.set(header);
+    const before = await raw(value), beforeSession = (await value.sessionRef.get()).data();
+    await assert.rejects(sessions.lookupDepositCount(value.scope, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+    await assert.rejects(sessions.registerManualDepositCount(value.session.id, value.body, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+    assert.deepEqual(await raw(value), before); assert.deepEqual((await value.sessionRef.get()).data(), beforeSession);
+    assert.equal((await db.collection("cashCountingOperatorKeys").doc(countKey(value.scope)).get()).exists, false);
+  }
+});
+
+test("precomposition rejects contradictory or malformed refDate in lookup and registration without writes", async () => {
+  for (const [index, refDate] of ["2026-11-11", null, 0, {}, ""].entries()) {
+    const value = await fixture(`invalid-refdate-${index}`), legacy = value.sessionRef.collection("operators").doc(`${value.closureId}_41`);
+    await legacy.update({ refDate });
+    const before = await raw(value), beforeSession = (await value.sessionRef.get()).data(), beforeLegacy = (await legacy.get()).data();
+    await assert.rejects(sessions.lookupDepositCount(value.scope, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+    await assert.rejects(sessions.registerManualDepositCount(value.session.id, value.body, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+    assert.deepEqual(await raw(value), before); assert.deepEqual((await value.sessionRef.get()).data(), beforeSession);
+    assert.deepEqual((await legacy.get()).data(), beforeLegacy);
+    assert.equal((await db.collection("cashCountingOperatorKeys").doc(countKey(value.scope)).get()).exists, false);
+  }
+});
+
 test("unexplained cache, missing or changed records, composition history and partial canonical sets fail closed", async () => {
   for (const kind of ["cache", "missing", "changed", "history", "canonical", "session-stage", "scope", "header-paid", "header-missing"]) {
     const value = await fixture(kind);

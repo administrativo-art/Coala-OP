@@ -4,10 +4,12 @@ import { financialDbAdmin as db } from "@/lib/firebase-financial-admin";
 import { AppError } from "@/lib/observability/app-error";
 import type { CashCountingSessionOperator, CashCountingSession } from "./types";
 import type { ServerUserContext } from "@/lib/auth-server";
+import type { CashClosureStatus } from "../cash-closures/types";
 import { assertCashCountingSessionClosureAccess, canManageCashCountingSessionsOfOthers } from "./access.server";
 
 export const COUNT_KEYS = "cashCountingOperatorKeys";
 export const PDV_OPERATOR_NAMESPACE = "pdvlegal.usuariopdv" as const;
+const LEGACY_CLOSURE_STATUSES: readonly CashClosureStatus[] = ["not_synced", "draft", "pending_review", "approved", "reopened", "sync_error"];
 export type CountingScope = { workspaceId: string; kioskId: string; refDate: string; operatorId: string };
 export type CountingClaim = CountingScope & { operatorNamespace: typeof PDV_OPERATOR_NAMESPACE; source: "manual_deposit" | "legacy_approval";
   sessionId: string | null; sessionOperatorId: string | null; version: number; state: "active" | "legacy_bound" };
@@ -68,7 +70,8 @@ export async function prepareLegacyCountingClaim(tx: FirebaseFirestore.Transacti
 async function reconcileUncomposedLegacyDay(tx: FirebaseFirestore.Transaction, scope: CountingScope,
   header: FirebaseFirestore.DocumentData, context: ServerUserContext | undefined, permission: "view" | "approve") {
   const closureId = `${scope.kioskId}_${scope.refDate}`, closure = db.collection("cashClosures").doc(closureId);
-  if (header.source?.provider !== "pdvlegal" || !Number.isSafeInteger(header.operatorCount) || header.operatorCount < 1 || header.operatorCount > 50)
+  if (typeof header.status !== "string" || !LEGACY_CLOSURE_STATUSES.some(status => status === header.status) || header.source?.provider !== "pdvlegal"
+    || !Number.isSafeInteger(header.operatorCount) || header.operatorCount < 1 || header.operatorCount > 50)
     countingFailure("LEGACY_AMBIGUOUS", "Conjunto canônico do dia não comprovado.");
   const pending = header.cashDeposit;
   if (!pending || pending.status !== "not_allocated" || pending.allocationReason !== "awaiting_counting_session"
@@ -111,6 +114,7 @@ async function reconcileUncomposedLegacyDay(tx: FirebaseFirestore.Transaction, s
     const snapshot = await tx.get(recordRef), record = snapshot.data();
     if (!record || record.workspaceId !== scope.workspaceId || record.kioskId !== scope.kioskId || record.sessionId !== sid
       || record.operatorId !== opId || record.closureId !== closureId || record.closureDate !== scope.refDate
+      || Object.hasOwn(record, "refDate") && record.refDate !== scope.refDate
       || record.source !== undefined && record.source !== "legacy_approval"
       || record.operatorNamespace !== undefined && record.operatorNamespace !== PDV_OPERATOR_NAMESPACE
       || !Number.isSafeInteger(record.countedCashCents) || record.countedCashCents < 0 || record.countedCashCents !== operator.countedCashCents
