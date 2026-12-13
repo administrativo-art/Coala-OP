@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { financialSourceHash, financialSourceTransition } from "./financial-source";
 import { revalidateStoneCount, STONE_COUNT_ACTOR } from "./stone-count-proof";
 
 import { isPdvAutoCountedChannel, type CashClosureChannel } from "./channel-normalization";
@@ -145,38 +145,6 @@ function normalizeExistingLine(line: CashClosureLine, closureStatus: CashClosure
   };
 }
 
-function normalizedSourceHash(built: BuiltCashClosure) {
-  const input = {
-    date: built.date,
-    expectedTotalCents: built.expectedTotalCents,
-    lines: built.lines
-      .map((line) => ({
-        id: cashClosureLineId(line.operatorId, line.channel),
-        operatorName: line.operatorName,
-        calculatedExpectedCents: line.calculatedExpectedAmountCents ?? line.expectedAmountCents,
-        rawPaymentNames: [...line.rawPaymentNames].sort(),
-        metadata: {
-          grossCashCents: line.metadata.grossCashCents,
-          changeCents: line.metadata.changeCents,
-          paymentRowCount: line.metadata.paymentRowCount,
-          supplyCents: line.metadata.supplyCents,
-          withdrawalCents: line.metadata.withdrawalCents,
-          // A justificativa é evidência descritiva do PDV. Uma correção textual não muda
-          // a identidade financeira da origem nem invalida contagens já aprovadas.
-          cashMovements: line.metadata.cashMovements?.map(movement => Object.fromEntries(
-            Object.entries(movement).filter(([key]) => !["pdvReason", "pdvDescription"].includes(key)),
-          )),
-        },
-      }))
-      .sort((left, right) => left.id.localeCompare(right.id)),
-    source: {
-      ...built.source,
-      rawPaymentNames: [...built.source.rawPaymentNames].sort(),
-      unknownPaymentNames: [...built.source.unknownPaymentNames].sort(),
-    },
-  };
-  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
-}
 
 function builtLineToPersistent(
   built: BuiltCashClosure,
@@ -446,8 +414,6 @@ export function mergeBuiltClosureForPersistence(input: {
       left.operatorName.localeCompare(right.operatorName, "pt-BR") || left.channel.localeCompare(right.channel),
   );
 
-  const sourceHash = normalizedSourceHash(built);
-  const sourceChanged = existingClosure ? existingClosure.sourceHash !== sourceHash : true;
   const aggregates = aggregateLines(nextLines);
   const status = existingClosure?.status === "sync_error" || !existingClosure ? "draft" : existingClosure.status;
   const closureId = cashClosureId(built.kioskId, built.date);
@@ -476,7 +442,7 @@ export function mergeBuiltClosureForPersistence(input: {
     operatorCount: new Set(nextLines.map((line) => line.operatorId)).size,
     finalizedOperatorCount: existingClosure?.finalizedOperatorCount ?? (status === "approved" ? new Set(nextLines.map((line) => line.operatorId)).size : 0),
     source: built.source,
-    sourceHash,
+    sourceHash: "",
     cashDepositPolicy: existingClosure?.cashDepositPolicy ?? "standard",
     cashDepositPolicyReason: existingClosure?.cashDepositPolicyReason ?? null,
     cashDeposit: existingClosure?.cashDeposit ?? {
@@ -489,9 +455,7 @@ export function mergeBuiltClosureForPersistence(input: {
       pendingSince: null,
     },
     approvedWithDivergence: existingClosure?.approvedWithDivergence ?? false,
-    pdvChangedAfterApproval:
-      existingClosure?.pdvChangedAfterApproval === true ||
-      ((existingClosure?.status === "approved" || (existingClosure?.finalizedOperatorCount ?? 0) > 0) && sourceChanged),
+    pdvChangedAfterApproval: existingClosure?.pdvChangedAfterApproval === true,
     syncedAt: now,
     syncError: null,
     submittedAt: existingClosure?.submittedAt ?? null,
@@ -506,7 +470,11 @@ export function mergeBuiltClosureForPersistence(input: {
     updatedAt: now,
   };
 
-  return { closure, lines: nextLines, deletedLineIds, sourceChanged };
+  if (built.importSnapshot) closure.importSnapshot = { ...built.importSnapshot, kind: "collection-manifest", windows: [], committedAt: now };
+  const transition = existingClosure ? financialSourceTransition(existingClosure, existingLines, closure, nextLines) : { hash: financialSourceHash(closure, nextLines), changed: true };
+  closure.sourceHash = transition.hash;
+  closure.pdvChangedAfterApproval ||= (existingClosure?.status === "approved" || (existingClosure?.finalizedOperatorCount ?? 0) > 0) && transition.changed;
+  return { closure, lines: nextLines, deletedLineIds, sourceChanged: transition.changed };
 }
 
 export function recomputeCashClosureFromLines(closure: CashClosure, lines: CashClosureLine[], now: string): CashClosure {

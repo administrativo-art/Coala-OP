@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
+import { pdvFinancialProjectionHash } from "./financial-source";
 import { normalizeChannel } from "./channel-normalization";
 import { closureDateFromIso, shiftClosureDate } from "./date";
 import { compareNativeTimestamps, parseNativeConferences } from "./native-conference";
 import { toCents } from "./money";
 import { cashSupplyMovementFingerprint } from "./supply-classification";
-import type { ParsedCoupon } from "./pdv-coupon-parser";
+import { hasCompleteCouponPayments, type ParsedCoupon } from "./pdv-coupon-parser";
 import type { BuiltCashClosure, CashClosureBuildContext, CashClosureCashMovement } from "./types";
 import type { CashImportLine, CashImportSnapshot, ConferenceWindow, ImportWindowEvidence, SourceAmounts } from "./conference-types";
 
@@ -67,13 +68,14 @@ export function captureCashImport(coupons: ParsedCoupon[], built: BuiltCashClosu
   const coverage: ImportWindowEvidence[] = [];
   for (const { window, source } of windows) {
     const problems = [...limitations];
-    if (!coupons.some(coupon => activeCoupon(coupon) && coupon.operatorId === window.operatorId)) problems.push("OPERATOR_COUPONS_ABSENT");
     const dayStart = closureDateFromIso(window.startedAt), dayEnd = closureDateFromIso(window.endedAt);
     if (!collectedDates.includes(dayStart) || !collectedDates.includes(dayEnd)) problems.push("DATE_COVERAGE_INCOMPLETE");
     if (built.source.integrityWarnings.length) problems.push("IMPORT_INTEGRITY_WARNINGS");
     const relevant = coupons.filter(coupon => activeCoupon(coupon) && withinWindow(coupon.timestamp, window));
     if (relevant.some(coupon => !coupon.operatorId || coupon.operatorId === window.operatorId && (!coupon.terminalId || coupon.identitySource !== "provider"))) problems.push("COUPON_IDENTITY_INCOMPLETE");
     const selected = relevant.filter(coupon => coupon.operatorId === window.operatorId && coupon.terminalId === window.terminalId);
+    if (!selected.length) problems.push("OPERATOR_WINDOW_COUPONS_ABSENT");
+    if (selected.some(coupon => !hasCompleteCouponPayments(coupon))) problems.push("WINDOW_COUPON_PAYMENTS_INCOMPLETE");
     const relevantMovements = movements.filter(movement => activeMovement(movement) && withinWindow(movement.occurredAt, window));
     if (relevantMovements.some(movement => !movement.operatorId || movement.operatorId === window.operatorId && (!movement.terminalId || movement.identitySource !== "provider"))) problems.push("MOVEMENT_IDENTITY_INCOMPLETE");
     const selectedMovements = relevantMovements.filter(movement => movement.operatorId === window.operatorId && movement.terminalId === window.terminalId);
@@ -109,6 +111,7 @@ export function captureCashImport(coupons: ParsedCoupon[], built: BuiltCashClosu
   if (Buffer.byteLength(JSON.stringify(coverage)) > CONFERENCE_LIMITS.snapshotBytes) { storedCoverage = []; limitations.push("WINDOW_EVIDENCE_SIZE_LIMIT"); }
   const snapshot: CashImportSnapshot = { version: 1, kind: "imported-projection", ruleVersion: "pdv-cash-v1", importId: fingerprint, fingerprint,
     filialId: context.pdvFilialId, date: context.date, collectedDates, movementDates, ...hashes, coverageHash: evidenceHash({ windows: storedCoverage, limitations }),
+    dailyProjectionHash: pdvFinancialProjectionHash(built),
     counts: { coupons: coupons.length, buildCoupons: built.source.couponCount, movements: movements.length, unknownTerminalCoupons: coupons.filter(coupon => !coupon.terminalId).length, syntheticCouponIds: coupons.filter(coupon => coupon.identitySource !== "provider").length },
     windows: storedCoverage, limitations, committedAt: null };
   const lines = new Map<string, CashImportLine>(built.lines.map(line => {

@@ -61,7 +61,7 @@ export async function syncCashClosure(input: {
   try {
     const deadlineAt = Date.now() + 150_000, signal = AbortSignal.timeout(150_000);
     const collector = createCashConferenceCollector();
-    const source = await collector.collect(kiosk.pdvFilialId, input.date, signal, deadlineAt);
+    const source = await collector.collect(kiosk.pdvFilialId, input.date, signal, deadlineAt, { requireNative: false });
     const operatorNameById = await collector.names(signal, deadlineAt);
     const built = buildCashClosureFromPdv(source.coupons, {
       workspaceId: input.workspaceId,
@@ -75,7 +75,7 @@ export async function syncCashClosure(input: {
     const result = await upsertClosureFromPdv(built, input.actor, { nativeConferences: source.officialRaw });
     // Best effort: a sangria that cannot be reconciled automatically stays open for the finance panel.
     if (input.context) await autoLinkAppPreLinks(result.closure.id, input.context).catch(() => undefined);
-    return result;
+    return { ...result, nativeSourceStatus: source.nativeStatus };
   } catch (error) {
     await recordCashClosureSyncError({
       workspaceId: input.workspaceId,

@@ -1,14 +1,14 @@
-import { appliedImportEvidence, importedSourceReference, legacyImportedAmounts, officialSourceReference, originalImportTime } from "./daily-conference";
+import { approvalSourceReference, appliedImportEvidence, importedSourceReference, legacyImportedAmounts, officialSourceReference, originalImportTime } from "./daily-conference";
 import { cashCountOrigin } from "./stone-count-origin";
 import { evidenceHash, windowKey, withinWindow } from "./import-snapshot";
 import { cashFundCentsForLine, cashSupplyClassificationForMovement, cashSupplyMovementFingerprint } from "./supply-classification";
-import type { CashClosure, CashClosureLine } from "./types";
+import type { CashClosure, CashClosureLine, CashClosureOperator } from "./types";
 import type { ConferenceWindow, CashConferenceDiagnostic } from "./conference-types";
 
 /** Informational response only. Consumers must never replace their financial draft with this DTO. */
-export function cashConferenceDto(closure: CashClosure, lines: CashClosureLine[], diagnostic: CashConferenceDiagnostic | null = null) {
+export function cashConferenceDto(closure: CashClosure, lines: CashClosureLine[], diagnostic: CashConferenceDiagnostic | null = null, operators: CashClosureOperator[] = []) {
   const reference = importedSourceReference(closure, lines);
-  const superseded = !!diagnostic && (diagnostic.binding !== reference.binding || diagnostic.basisOfficialBinding !== officialSourceReference(lines));
+  const superseded = !!diagnostic && (diagnostic.comparatorVersion !== "pdv-conference-v3" || diagnostic.basisApprovalBinding !== approvalSourceReference(closure, operators) || diagnostic.binding !== reference.binding || diagnostic.basisOfficialBinding !== officialSourceReference(lines));
   const official = diagnostic?.official ?? lines.flatMap(line => line.nativeConference?.entries.map(entry => ({
     window: { conferenceId: entry.conferenceId, operatorId: entry.operatorId, operatorNamespace: entry.operatorNamespace, terminalId: entry.terminalId, startedAt: entry.startedAt, endedAt: entry.endedAt },
     channel: line.channel, expectedCents: entry.expectedCents, reportedCents: entry.reportedCents,
@@ -39,10 +39,13 @@ export function cashConferenceDto(closure: CashClosure, lines: CashClosureLine[]
   }
   return { version: 1 as const, closureId: closure.id, kioskId: closure.kioskId, filialId: closure.pdvFilialId, date: closure.date,
     informationalOnly: true, sourceVersion: { binding: reference.binding, importId: reference.importId, fingerprint: reference.fingerprint,
-      fingerprintKind: reference.kind === "legacy-aggregates" ? "reconstructed-aggregates" : reference.kind, originalSyncedAt: originalImportTime(closure, lines),
+      fingerprintKind: reference.kind === "legacy-aggregates" ? "reconstructed-aggregates" : reference.kind, originalSyncedAt: originalImportTime(closure, lines), legacySnapshotSyncedAt: !closure.importSnapshot && reference.kind === "legacy-aggregates" ? closure.syncedAt : null,
       officialObservation: diagnostic?.observationFingerprint ?? null, diagnostic: diagnostic?.fingerprint ?? null },
     diagnostic: diagnostic ? { ...diagnostic, status: superseded ? "superseded" as const : "current" as const } : null,
     operators: operatorIds.map(operatorId => ({ operatorId, operatorNamespace: "pdvlegal.usuariopdv" as const,
+      importVersion: { committedAt: originalImportTime(closure, lines.filter(line => line.operatorId === operatorId)),
+        committedTimes: [...new Set(lines.filter(line => line.operatorId === operatorId).map(line => appliedImportEvidence(closure, line)?.committedAt).filter((at): at is string => !!at))].sort(),
+        unprovenLineCount: lines.filter(line => line.operatorId === operatorId && !appliedImportEvidence(closure, line)?.committedAt).length },
       dailyChannels: lines.filter(line => line.operatorId === operatorId).map(line => ({ channel: line.channel,
         imported: { provenance: appliedImportEvidence(closure, line) ? "imported-coupons" : "legacy-aggregates",
           importId: appliedImportEvidence(closure, line)?.importId ?? null, committedAt: appliedImportEvidence(closure, line)?.committedAt ?? null,

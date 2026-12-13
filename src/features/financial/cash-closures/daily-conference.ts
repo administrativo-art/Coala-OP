@@ -2,7 +2,7 @@ import { normalizeChannel } from "./channel-normalization";
 import { closureDateFromIso } from "./date";
 import { conferenceWindows, evidenceHash, importLineFingerprint, importLineKey, windowKey } from "./import-snapshot";
 import { toCents } from "./money";
-import type { CashClosure, CashClosureLine, BuiltCashClosure } from "./types";
+import type { CashClosure, CashClosureLine, CashClosureOperator, BuiltCashClosure } from "./types";
 import type { CashConferenceDiagnostic, ConferenceComparison, ConferenceState, SourceAmounts } from "./conference-types";
 
 function cents(value: unknown): number | null { return typeof value === "number" && Number.isSafeInteger(value) ? value : null; }
@@ -29,7 +29,15 @@ export function importedSourceReference(closure: CashClosure, lines: CashClosure
 }
 /** A later mixed import cannot prove the legacy line's original import time. */
 export function originalImportTime(closure: CashClosure, lines: CashClosureLine[]) {
-  return closure.importSnapshot && lines.some(line => !appliedImportEvidence(closure, line)) ? null : closure.syncedAt;
+  const times = lines.map(line => appliedImportEvidence(closure, line)?.committedAt ?? null);
+  return times.length && times.every(at => at !== null && Number.isFinite(Date.parse(at)) && at === times[0]) ? times[0] : null;
+}
+/** Only lifecycle evidence participates: human counts and updatedAt do not. */
+export function approvalSourceReference(closure: CashClosure, operators: CashClosureOperator[]) {
+  return evidenceHash({ parent: { status: closure.status, approvedAt: closure.approvedAt, reopenedAt: closure.reopenedAt },
+    operators: operators.map(operator => ({ id: operator.id, operatorId: operator.operatorId, status: operator.status,
+      approvedAt: operator.approvedAt, reopenedAt: operator.reopenedAt, approvedSourceHash: operator.approvedSourceHash ?? null,
+      countingSessionFinalizedAt: operator.countingSessionFinalizedAt ?? null })).sort((a, b) => a.id.localeCompare(b.id)) });
 }
 export function officialSourceReference(lines: CashClosureLine[]) {
   return evidenceHash(lines.map(line => ({ id: line.id, missing: !!line.nativeConferenceMissing,
@@ -102,24 +110,34 @@ function compareLegacy(closure: CashClosure, lines: CashClosureLine[], official:
       limitations: ["LEGACY_AGGREGATES_NOT_ORIGINAL_COUPON_IDS", ...(crossDay ? ["CONFERENCE_WINDOW_DIFFERS_FROM_DAILY_BUCKET"] : [])] };
   });
 }
-export function buildCashConferenceDiagnostic(input: { closure: CashClosure; lines: CashClosureLine[]; officialRaw: unknown; candidate?: BuiltCashClosure; observedAt: string }): CashConferenceDiagnostic {
+function missingCapturedLine(line: Pick<CashClosureLine, "operatorId" | "channel">, amounts: SourceAmounts | null): ConferenceComparison {
+  return { scope: "operator-aggregate", operatorId: line.operatorId, operatorNamespace: "pdvlegal.usuariopdv", channel: line.channel,
+    window: null, state: "fonte_ausente", imported: amounts, movements: null, officialExpectedCents: null, officialReportedCents: null,
+    differenceCents: null, coverageComplete: false, limitations: ["IMPORTED_LINE_WITHOUT_WINDOW_OR_OFFICIAL_SOURCE"] };
+}
+export function buildCashConferenceDiagnostic(input: { closure: CashClosure; lines: CashClosureLine[]; operators?: CashClosureOperator[]; officialRaw: unknown; candidate?: BuiltCashClosure; observedAt: string }): CashConferenceDiagnostic {
   const reference = importedSourceReference(input.closure, input.lines);
   let official: ReturnType<typeof officialConferenceRows> = [], limitations: string[] = [];
   try { official = officialConferenceRows(input.officialRaw, input.closure); } catch { limitations = ["OFFICIAL_SOURCE_INVALID_OR_LIMITED"]; }
   const imported = input.lines.flatMap(line => {
     const ownOfficial = official.filter(row => row.window.operatorId === line.operatorId && row.channel === line.channel);
     const source = appliedImportEvidence(input.closure, line);
-    return source ? compareSnapshot({ windows: source.windows.map(window => ({ ...window, operatorId: line.operatorId, operatorNamespace: "pdvlegal.usuariopdv" })), limitations: source.limitations }, ownOfficial)
-      : compareLegacy(input.closure, [line], ownOfficial);
+    if (!source) return compareLegacy(input.closure, [line], ownOfficial);
+    const rows = compareSnapshot({ windows: source.windows.map(window => ({ ...window, operatorId: line.operatorId, operatorNamespace: "pdvlegal.usuariopdv" })), limitations: source.limitations }, ownOfficial);
+    return rows.length ? rows : [missingCapturedLine(line, source.amounts)];
   });
   const absentOfficial = official.filter(row => !input.lines.some(line => line.operatorId === row.window.operatorId && line.channel === row.channel));
   imported.push(...compareLegacy(input.closure, [], absentOfficial));
   const candidate = input.candidate?.importSnapshot ? { fingerprint: evidenceHash([input.candidate.importSnapshot.fingerprint, input.candidate.importSnapshot.coverageHash]), collectedDates: input.candidate.importSnapshot.collectedDates,
     comparisons: compareSnapshot(input.candidate.importSnapshot, official) } : null;
+  if (candidate) for (const line of input.candidate!.lines) {
+    if (!candidate.comparisons.some(row => row.operatorId === line.operatorId && row.channel === line.channel)) candidate.comparisons.push(missingCapturedLine(line, line.importEvidence?.amounts ?? null));
+  }
   const observationFingerprint = evidenceHash(official);
   const basisOfficialBinding = officialSourceReference(input.lines);
-  return { version: 1, comparatorVersion: "pdv-conference-v2", binding: reference.binding, basisOfficialBinding, importedKind: reference.kind, importId: reference.importId, importFingerprint: reference.fingerprint,
+  const basisApprovalBinding = approvalSourceReference(input.closure, input.operators ?? []);
+  return { version: 1, comparatorVersion: "pdv-conference-v3", binding: reference.binding, basisOfficialBinding, basisApprovalBinding, importedKind: reference.kind, importId: reference.importId, importFingerprint: reference.fingerprint,
     originalSyncedAt: originalImportTime(input.closure, input.lines), official, observationFingerprint,
-    fingerprint: evidenceHash({ comparatorVersion: "pdv-conference-v2", binding: reference.binding, basisOfficialBinding, observationFingerprint, candidate: candidate?.fingerprint ?? null, limitations }),
+    fingerprint: evidenceHash({ comparatorVersion: "pdv-conference-v3", binding: reference.binding, basisOfficialBinding, basisApprovalBinding, observationFingerprint, candidate: candidate?.fingerprint ?? null, limitations }),
     state: limitations.length ? "evidencia_insuficiente" : overall(imported), imported, candidate, observedAt: input.observedAt, limitations };
 }

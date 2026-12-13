@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NextRequest } from "next/server";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+import ts from "typescript";
 import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-safety.mjs";
 assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository" });
 const { financialDbAdmin: db } = await import("../../src/lib/firebase-financial-admin.ts");
@@ -8,7 +11,8 @@ const { dbAdmin: main, authAdmin } = await import("../../src/lib/firebase-admin.
 const { buildCashClosureFromPdv } = await import("../../src/features/financial/cash-closures/build-cash-closure.ts");
 const { readCashConferenceBase, persistCashConferenceDiagnostic, upsertClosureFromPdv } = await import("../../src/features/financial/cash-closures/repository.server.ts");
 const { createCashConferenceCollector, observeCashConference, DAILY_CONFERENCE_LIMITS } = await import("../../src/features/financial/cash-closures/daily-conference.server.ts");
-const { buildCashConferenceDiagnostic, importedSourceReference, officialSourceReference } = await import("../../src/features/financial/cash-closures/daily-conference.ts");
+const { buildCashConferenceDiagnostic, importedSourceReference, officialSourceReference, approvalSourceReference } = await import("../../src/features/financial/cash-closures/daily-conference.ts");
+const { POST: SYNC } = await import("../../src/app/api/financial/cash-closures/sync/route.ts");
 const { GET, POST } = await import("../../src/app/api/financial/cash-closures/[closureId]/daily-conference/route.ts");
 const { POST: JOB } = await import("../../src/app/api/jobs/cash-closures/daily-sync/route.ts");
 const date = "2026-11-28", kioskId = "daily-conference-demo", id = `${kioskId}_${date}`, workspaceId = "coala";
@@ -41,7 +45,7 @@ async function cleanAudit() {
 }
 async function persist(base, diagnostic, previousDiagnostic = base.diagnostic?.fingerprint ?? null) {
   return persistCashConferenceDiagnostic({ id, scope: { workspaceId, kioskId, filialId: "101", date }, actor,
-    expectedBinding: importedSourceReference(base.closure, base.lines).binding, expectedOfficialBinding: officialSourceReference(base.lines), previousDiagnostic, diagnostic });
+    expectedBinding: importedSourceReference(base.closure, base.lines).binding, expectedOfficialBinding: officialSourceReference(base.lines), expectedApprovalBinding: approvalSourceReference(base.closure, base.operators), previousDiagnostic, diagnostic });
 }
 const observe = extra => observeCashConference({ workspaceId, unit, date, actor, ...extra });
 
@@ -259,4 +263,124 @@ test("bounded coupon transport rejects absent or incomplete envelopes instead of
     }
     for (payload of [[], { data: [] }]) assert.deepEqual(await fetchAllCouponsForDay("demo", date, "101", limits), []);
   } finally { globalThis.fetch = currentFetch; }
+});
+
+
+test("review: approval and reopening during HTTP collection supersede the diagnostic with zero diagnostic writes", async () => {
+  for (const transition of ["approved", "reopened"]) {
+    if (transition === "reopened") {
+      await parent.collection("cashClosureOperators").doc("42").update({ status: "approved", approvedAt: "2026-12-13T01:00:00Z" });
+      await parent.update({ status: "approved", approvedAt: "2026-12-13T01:00:00Z" });
+    }
+    const currentFetch = globalThis.fetch;
+    let raced;
+    const auditBefore = (await db.collection("cashClosureAuditLogs").where("closureId", "==", id).get()).size;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes("https://api.tabletcloud.com.br/conferenciacaixa/get/")) {
+        const field = transition === "approved" ? "approvedAt" : "reopenedAt";
+        await parent.collection("cashClosureOperators").doc("42").update({ status: transition, [field]: "2026-12-13T02:00:00Z" });
+        await parent.update({ status: transition, [field]: "2026-12-13T02:00:00Z" });
+        raced = await raw();
+      }
+      return currentFetch(input, init);
+    };
+    try {
+      const response = await POST(request("POST", tokens[0]), routeContext);
+      assert.equal(response.status, 200); assert.equal((await response.json()).status, "superseded");
+      assert.deepEqual(await raw(), raced);
+      assert.equal((await db.collection("cashClosureAuditLogs").where("closureId", "==", id).get()).size, auditBefore);
+      assert.equal((await readCashConferenceBase(id)).diagnostic, null);
+    } finally { globalThis.fetch = currentFetch; }
+  }
+});
+
+test("review: manual HTTP coupon sync survives native outage and keeps official totals and human authorship", async () => {
+  await upsertClosureFromPdv(makeBuild(80), actor, { nativeConferences: [conference()] });
+  const before = (await raw()).lines[0], currentFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => String(input).includes("https://api.tabletcloud.com.br/conferenciacaixa/get/")
+    ? Response.json({}, { status: 503 }) : currentFetch(input, init);
+  try {
+    const response = await SYNC(new NextRequest("http://localhost/api/financial/cash-closures/sync", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokens[0]}` }, body: JSON.stringify({ kioskId, date }),
+    }), { params: Promise.resolve({}) });
+    assert.equal(response.status, 200);
+    const body = await response.json(), line = body.lines[0];
+    assert.equal(body.nativeSourceStatus, "unavailable"); assert.equal(body.closure.syncError, null); assert.equal(body.closure.status, "draft");
+    assert.equal(line.pdvSales.amountCents, 9200); assert.equal(line.expectedCents, 13200); assert.equal(line.reportedCents, 12000);
+    for (const field of ["countedCents", "countedBy", "countedAt", "nativeConference", "reportedBy", "reportedAt"]) assert.deepEqual(line[field], before[field]);
+    assert.ok(line.importEvidence.limitations.includes("NATIVE_WINDOWS_UNAVAILABLE_AT_IMPORT"));
+    assert.equal(line.importEvidence.windows.length, 0);
+  } finally { globalThis.fetch = currentFetch; }
+});
+
+test("review: identical financial syncs with a finalized operator keep one source hash; real PDV changes remain protected", async () => {
+  const rawCoupons = [coupon(1, 80), coupon(2, 10, { usuariorecebimento_id: 99 })];
+  const official = [conference(), conference({ codigo: 902, codusuario: 99, itens: [{ codformapgto: 1, descricaoformapgto: "DINHEIRO", valorpdv: 10, valorinformado: 10, diferenca: 0 }] })];
+  const built = () => buildCashClosureFromPdv(rawCoupons, { ...context, nativeConferences: official });
+  await db.recursiveDelete(parent);
+  await upsertClosureFromPdv(built(), actor, { nativeConferences: official });
+  const initial = await raw();
+  await parent.collection("cashClosureOperators").doc("42").update({ status: "approved", approvedAt: "2026-12-13T01:00:00Z", approvedSourceHash: initial.head.sourceHash });
+  await parent.update({ status: "pending_review", finalizedOperatorCount: 1, pdvChangedAfterApproval: false });
+  const frozen = (await raw()).operators.find(op => op.operatorId === "42");
+  for (let iteration = 0; iteration < 2; iteration++) {
+    const result = await upsertClosureFromPdv(built(), actor, { nativeConferences: official });
+    assert.equal(result.sourceChanged, false); assert.equal(result.closure.sourceHash, initial.head.sourceHash);
+    assert.equal(result.closure.pdvChangedAfterApproval, false);
+    assert.deepEqual((await raw()).operators.find(op => op.operatorId === "42"), frozen);
+  }
+  // A hash from an older deployed algorithm is retained when the actual projection is equivalent.
+  await parent.update({ sourceHash: "legacy-financial-hash" });
+  const equivalent = await upsertClosureFromPdv(built(), actor, { nativeConferences: official });
+  assert.equal(equivalent.sourceChanged, false); assert.equal(equivalent.closure.sourceHash, "legacy-financial-hash");
+  rawCoupons[1] = coupon(2, 11, { usuariorecebimento_id: 99 });
+  official[1].itens[0].valorpdv = 11;
+  const changed = await upsertClosureFromPdv(built(), actor, { nativeConferences: official });
+  assert.equal(changed.sourceChanged, true); assert.equal(changed.closure.pdvChangedAfterApproval, true);
+  assert.notEqual(changed.closure.sourceHash, initial.head.sourceHash);
+  assert.deepEqual((await raw()).operators.find(op => op.operatorId === "42"), frozen);
+});
+
+test("review: existing scheduled Function sends the exact accepted service header and empty body for D-1", async t => {
+  const source = await readFile(new URL("../../functions/src/cash-closure-jobs.ts", import.meta.url), "utf8");
+  assert.match(source, /schedule: '0 6 \* \* \*'/); assert.match(source, /timeZone: 'America\/Belem'/);
+  const previousUrl = process.env.CASH_CLOSURE_JOB_URL, currentFetch = globalThis.fetch;
+  process.env.CASH_CLOSURE_JOB_URL = "http://localhost/api/jobs/cash-closures/daily-sync";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-29T09:00:00Z") });
+  let sent;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === process.env.CASH_CLOSURE_JOB_URL) {
+      sent = init;
+      return JOB(new NextRequest(String(input), init), {});
+    }
+    return currentFetch(input, init);
+  };
+  try {
+    // Execute the actual callback, injecting only the unavailable SDK boundary.
+    // This proves the emitted request contract, not Cloud Scheduler deployment.
+    const exports = {};
+    vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+      exports, fetch: (...args) => globalThis.fetch(...args), console: { log() {} },
+      require(name) {
+        if (name === "firebase-functions/params") return {
+          defineSecret: key => { assert.equal(key, "CASH_CLOSURE_JOB_SECRET"); return { value: () => environment.CASH_CLOSURE_JOB_SECRET }; },
+          defineString: key => { assert.equal(key, "CASH_CLOSURE_JOB_URL"); return { value: () => process.env.CASH_CLOSURE_JOB_URL }; },
+        };
+        assert.equal(name, "firebase-functions/v2/scheduler");
+        return { onSchedule: (options, callback) => ({ options, run: callback }) };
+      },
+    }, { timeout: 1000 });
+    const { cashClosureDailySync } = exports;
+    assert.equal(cashClosureDailySync.options.schedule, "0 6 * * *");
+    assert.equal(cashClosureDailySync.options.timeZone, "America/Belem");
+    assert.equal(cashClosureDailySync.options.retryCount, 2);
+    const before = await raw();
+    await cashClosureDailySync.run({ jobName: "demo-daily", scheduleTime: "2026-11-29T09:00:00Z" });
+    assert.equal(sent.body, "{}"); assert.equal(sent.headers.Authorization, `Bearer ${environment.CASH_CLOSURE_JOB_SECRET}`);
+    assert.deepEqual(await raw(), before);
+    assert.equal((await readCashConferenceBase(id)).diagnostic.state, "diverge");
+  } finally {
+    t.mock.timers.reset(); globalThis.fetch = currentFetch;
+    if (previousUrl === undefined) delete process.env.CASH_CLOSURE_JOB_URL; else process.env.CASH_CLOSURE_JOB_URL = previousUrl;
+  }
 });

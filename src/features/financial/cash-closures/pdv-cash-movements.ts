@@ -16,7 +16,13 @@ function rows(value: unknown, strict = false): unknown[] {
   for (const key of ["data", "items", "results", "sangrias", "suprimentos", "formasPagamento"]) {
     if (Array.isArray(source[key])) {
       const values = source[key] as unknown[];
-      if (strict && [source.totalCount, source.totalRecords].some(count => typeof count === "number" && count > values.length)) throw new Error("Fonte de movimentos incompleta.");
+      if (strict && ["totalCount", "totalRecords"].some(key => {
+        if (!(key in source)) return false;
+        const count = source[key];
+        if (!(typeof count === "number" || typeof count === "string" && /^\d+$/.test(count.trim()))) return true;
+        const total = Number(count);
+        return !Number.isSafeInteger(total) || total < 0 || total !== values.length;
+      })) throw new Error("Fonte de movimentos incompleta.");
       return values;
     }
   }

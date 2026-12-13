@@ -42,7 +42,7 @@ function enforcer(action: "view" | "resync") {
   });
 }
 export const GET = secureRoute({ contract: getContract, enforcer: enforcer("view") }, async ({ security }) =>
-  NextResponse.json(cashConferenceDto(security.resource.base.closure, security.resource.base.lines, security.resource.base.diagnostic), { headers: { "Cache-Control": "private, no-store" } }));
+  NextResponse.json(cashConferenceDto(security.resource.base.closure, security.resource.base.lines, security.resource.base.diagnostic, security.resource.base.operators), { headers: { "Cache-Control": "private, no-store" } }));
 export const POST = secureRoute({ contract: postContract, enforcer: enforcer("resync") }, async ({ security, request }) => {
   const { closure } = security.resource.base;
   try {

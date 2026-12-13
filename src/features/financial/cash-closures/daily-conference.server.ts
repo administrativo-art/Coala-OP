@@ -5,7 +5,7 @@ import { buildCashClosureFromPdv } from "./build-cash-closure";
 import { conferenceWindows } from "./import-snapshot";
 import { closureDateFromIso, shiftClosureDate } from "./date";
 import { parsePdvCashMovements } from "./pdv-cash-movements";
-import { buildCashConferenceDiagnostic, importedSourceReference, officialSourceReference } from "./daily-conference";
+import { buildCashConferenceDiagnostic, importedSourceReference, officialSourceReference, approvalSourceReference } from "./daily-conference";
 import { cashConferenceDto } from "./conference-dto";
 import { persistCashConferenceDiagnostic, readCashConferenceBase, upsertClosureFromPdv } from "./repository.server";
 import type { CashClosureActor } from "./types";
@@ -38,11 +38,20 @@ export function createCashConferenceCollector(provider: CashConferenceProvider =
       onBytes: count => { bytes += count; if (bytes > DAILY_CONFERENCE_LIMITS.totalBytes) { budget.abort(); throw new Error("Limite de bytes excedido."); } } };
   }
   function access(limits: PdvReadLimits) { if (!token) { apiCalls++; token = provider.token(limits); } return token; }
-  async function collect(filialId: string, date: string, limits: PdvReadLimits) {
+  async function collect(filialId: string, date: string, limits: PdvReadLimits, requireNative: boolean) {
     const auth = await access(limits);
     limits.signal?.throwIfAborted(); apiCalls++;
-    const officialRaw = await provider.conferences(auth, date, filialId, limits);
-    const windows = conferenceWindows(officialRaw, filialId, date);
+    let officialRaw: unknown = undefined, nativeStatus: "available" | "unavailable" = "available";
+    let windows: ReturnType<typeof conferenceWindows> = [];
+    try {
+      officialRaw = await provider.conferences(auth, date, filialId, limits);
+      windows = conferenceWindows(officialRaw, filialId, date);
+    } catch (error) {
+      if (requireNative) throw error;
+      limits.signal?.throwIfAborted();
+      if (limits.deadlineAt !== undefined && Date.now() >= limits.deadlineAt) throw error;
+      nativeStatus = "unavailable"; officialRaw = undefined;
+    }
     const collectedDates = [date];
     if (windows.some(entry => closureDateFromIso(entry.window.startedAt) < date)) collectedDates.unshift(shiftClosureDate(date, -1));
     const records = await Promise.all(collectedDates.map(async day => {
@@ -54,13 +63,13 @@ export function createCashConferenceCollector(provider: CashConferenceProvider =
       return { coupons, movements: parsePdvCashMovements({ ...source, date: day, filialId, strict: true }) };
     }));
     limits.signal?.throwIfAborted();
-    return { officialRaw, collectedDates, movementDates: collectedDates, coupons: records.flatMap(record => record.coupons), cashMovements: records.flatMap(record => record.movements) };
+    return { officialRaw, nativeStatus, collectedDates, movementDates: collectedDates, coupons: records.flatMap(record => record.coupons), cashMovements: records.flatMap(record => record.movements) };
   }
   return {
-    collect(filialId: string, date: string, signal: AbortSignal, deadlineAt: number) {
+    collect(filialId: string, date: string, signal: AbortSignal, deadlineAt: number, options: { requireNative?: boolean } = {}) {
       const limits = readLimits(signal, deadlineAt);
-      const key = `${filialId}:${date}`;
-      if (!collections.has(key)) collections.set(key, collect(filialId, date, limits));
+      const key = `${filialId}:${date}:${options.requireNative !== false}`;
+      if (!collections.has(key)) collections.set(key, collect(filialId, date, limits, options.requireNative !== false));
       return collections.get(key)!;
     },
     names(signal: AbortSignal, deadlineAt: number) {
@@ -68,7 +77,7 @@ export function createCashConferenceCollector(provider: CashConferenceProvider =
       return users ??= access(limits).then(auth => { apiCalls++; return provider.users(auth, limits); }).then(rows => Object.fromEntries(rows.map(row => [row.id, row.name])));
     },
     stats: () => ({ bytes, apiCalls }),
-    release(filialId: string, date: string) { collections.delete(`${filialId}:${date}`); },
+    release(filialId: string, date: string) { collections.delete(`${filialId}:${date}:true`); collections.delete(`${filialId}:${date}:false`); },
   };
 }
 
@@ -95,7 +104,7 @@ export async function observeCashConference(input: {
   try { collection = await collector.collect(input.unit.pdvFilialId, input.date, signal, deadlineAt); }
   catch (error) {
     if (!base) throw error;
-    return { status: "source_unavailable" as const, dto: cashConferenceDto(base.closure, base.lines, base.diagnostic),
+    return { status: "source_unavailable" as const, dto: cashConferenceDto(base.closure, base.lines, base.diagnostic, base.operators),
       attempt: { state: "failed" as const, attemptedAt: new Date().toISOString(), code: "SOURCE_UNAVAILABLE" } };
   }
   // Names are not fetched for read-only diagnostics. Provider IDs are explicit,
@@ -114,11 +123,11 @@ export async function observeCashConference(input: {
   const diagnostic = buildCashConferenceDiagnostic({ ...base, officialRaw: collection.officialRaw, candidate, observedAt: new Date().toISOString() });
   const result = await persistCashConferenceDiagnostic({ id, scope: { workspaceId: input.workspaceId, kioskId: input.unit.id, filialId: input.unit.pdvFilialId, date: input.date },
     context: input.context, actor: input.actor ?? { userId: input.context!.decoded.uid, userName: input.context!.decoded.email ?? input.context!.decoded.uid },
-    expectedBinding: importedSourceReference(base.closure, base.lines).binding, expectedOfficialBinding: officialSourceReference(base.lines),
+    expectedBinding: importedSourceReference(base.closure, base.lines).binding, expectedOfficialBinding: officialSourceReference(base.lines), expectedApprovalBinding: approvalSourceReference(base.closure, base.operators),
     previousDiagnostic: base.diagnostic?.fingerprint ?? null, diagnostic });
   const latest = await readCashConferenceBase(id);
   if (!latest) throw new Error("Fechamento removido durante diagnóstico.");
-  return { status: result.status, dto: cashConferenceDto(latest.closure, latest.lines, latest.diagnostic),
+  return { status: result.status, dto: cashConferenceDto(latest.closure, latest.lines, latest.diagnostic, latest.operators),
     attempt: { state: result.status === "superseded" ? "superseded" as const : "completed" as const, attemptedAt: new Date().toISOString() } };
 }
 

@@ -1,3 +1,4 @@
+import { financialSourceTransition } from "./financial-source";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -39,7 +40,7 @@ import {
 } from "./operators";
 import { refreshCashClosureSummaries } from "./summaries.server";
 import { applyNativeConference, missingNativeConference, newNativeConferenceLine, nativeConferenceHash, nativeConferenceLines } from "./native-conference";
-import { importedSourceReference, officialSourceReference } from "./daily-conference";
+import { importedSourceReference, officialSourceReference, approvalSourceReference } from "./daily-conference";
 import { CONFERENCE_LIMITS, evidenceHash } from "./import-snapshot";
 import { applyNativeProjection, seedNativeOperatorTemplates } from "./native-projection";
 import type { CashConferenceDiagnostic } from "./conference-types";
@@ -185,9 +186,9 @@ export async function getCashClosureByDate(kioskId: string, date: string) {
 /** Raw evidence reader: never infers historical coupon sales from native expectedCents. */
 export async function readCashConferenceBase(id: string) {
   const ref = closureRef(id);
-  const [closure, rows] = await Promise.all([ref.get(), ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1).get()]);
+  const [closure, rows, operatorRows] = await Promise.all([ref.get(), ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1).get(), ref.collection(OPERATORS).limit(MAX_CASH_CLOSURE_OPERATORS + 1).get()]);
   if (!closure.exists) return null;
-  if (rows.size > MAX_CASH_CLOSURE_LINES) throw new Error("Limite de linhas para diagnóstico excedido.");
+  assertCashClosureCollectionLimits(rows, operatorRows);
   const current = snapshotValue<CashClosure>(closure);
   const head = await financialDbAdmin.collection(AUDIT_LOGS).doc(cashDiagnosticHeadId(current.workspaceId, id)).get();
   const value = head.data()?.newValue as { fingerprint?: string; versionId?: string } | undefined;
@@ -198,30 +199,31 @@ export async function readCashConferenceBase(id: string) {
     const saved = version.data()?.newValue?.diagnostic as CashConferenceDiagnostic | undefined;
     if (version.get("workspaceId") === current.workspaceId && version.get("closureId") === id && saved?.fingerprint === value.fingerprint) diagnostic = saved;
   }
-  return { closure: current, lines: rows.docs.map(row => snapshotValue<CashClosureLine>(row)), diagnostic };
+  return { closure: current, lines: rows.docs.map(row => snapshotValue<CashClosureLine>(row)), operators: operatorRows.docs.map(row => snapshotValue<CashClosureOperator>(row)), diagnostic };
 }
 function cashDiagnosticHeadId(workspaceId: string, id: string) { return `conference-state-${evidenceHash([workspaceId, id])}`; }
 
 /** Diagnostic-only CAS: no financial fields, rows, summaries, audit states or timestamps are rewritten. */
 export async function persistCashConferenceDiagnostic(input: {
   id: string; scope: { workspaceId: string; kioskId: string; filialId: string; date: string };
-  expectedBinding: string; expectedOfficialBinding: string; previousDiagnostic: string | null;
+  expectedBinding: string; expectedOfficialBinding: string; expectedApprovalBinding: string; previousDiagnostic: string | null;
   diagnostic: CashConferenceDiagnostic; context?: ServerUserContext; actor: CashClosureActor;
 }) {
   const ref = closureRef(input.id);
   return financialDbAdmin.runTransaction(async transaction => {
     const headRef = financialDbAdmin.collection(AUDIT_LOGS).doc(cashDiagnosticHeadId(input.scope.workspaceId, input.id));
-    const [document, rows, head] = await Promise.all([transaction.get(ref), transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)), transaction.get(headRef)]);
+    const [document, rows, operatorRows, head] = await Promise.all([transaction.get(ref), transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)), transaction.get(ref.collection(OPERATORS).limit(MAX_CASH_CLOSURE_OPERATORS + 1)), transaction.get(headRef)]);
     if (!document.exists) throw new Error("Fechamento não encontrado.");
-    if (rows.size > MAX_CASH_CLOSURE_LINES) throw new Error("Limite de linhas para diagnóstico excedido.");
+    assertCashClosureCollectionLimits(rows, operatorRows);
     const closure = snapshotValue<CashClosure>(document), lines = rows.docs.map(row => snapshotValue<CashClosureLine>(row));
     if (closure.workspaceId !== input.scope.workspaceId || closure.kioskId !== input.scope.kioskId || closure.pdvFilialId !== input.scope.filialId || closure.date !== input.scope.date) throw new Error("Escopo do diagnóstico mudou.");
     if (input.context) {
       if (input.context.workspace_id !== closure.workspaceId) throw new Error("Diagnóstico fora do workspace.");
       assertCashClosureAccess(input.context, "resync", closure.kioskId);
     }
-    if (input.diagnostic.binding !== input.expectedBinding || input.diagnostic.basisOfficialBinding !== input.expectedOfficialBinding) throw new Error("Vínculo de diagnóstico inválido.");
-    if (importedSourceReference(closure, lines).binding !== input.expectedBinding || officialSourceReference(lines) !== input.expectedOfficialBinding) return { status: "superseded" as const };
+    if (input.diagnostic.binding !== input.expectedBinding || input.diagnostic.basisOfficialBinding !== input.expectedOfficialBinding || input.diagnostic.basisApprovalBinding !== input.expectedApprovalBinding) throw new Error("Vínculo de diagnóstico inválido.");
+    if (importedSourceReference(closure, lines).binding !== input.expectedBinding || officialSourceReference(lines) !== input.expectedOfficialBinding
+      || approvalSourceReference(closure, operatorRows.docs.map(row => snapshotValue<CashClosureOperator>(row))) !== input.expectedApprovalBinding) return { status: "superseded" as const };
     const previous = head.data()?.newValue?.fingerprint ?? null;
     if (previous === input.diagnostic.fingerprint) return { status: "unchanged" as const };
     if (previous !== input.previousDiagnostic) return { status: "superseded" as const };
@@ -298,7 +300,7 @@ export async function applyStoneCashDay(collected: StoneCashCollection, expected
     }
     for (const line of changedInvalidations) byId.set(line.id, line);
     const nextLines = [...byId.values()];
-    const sourceHash = nativeConferenceHash(current.closure, nextLines);
+    const sourceHash = financialSourceTransition(current.closure, current.lines, current.closure, nextLines).hash;
     const nextBase = { ...recomputeCashClosureFromLines({ ...current.closure, sourceHash, nativeConferenceUpdatedAt: now }, nextLines, now),
       pdvChangedAfterApproval: current.closure.pdvChangedAfterApproval };
     const operators = buildBoundedCashClosureOperators({ closure: nextBase, lines: nextLines, existingOperators, now }).operators;
@@ -366,8 +368,9 @@ export async function importNativeCashConference(input: {
       if (!nextLines.some(line => line.operatorId === input.operatorId && line.channel === channel)) nextLines.push(newNativeConferenceLine(template, channel, source, now));
     }
     if (nextLines.length > MAX_CASH_CLOSURE_LINES) throw new Error("Limite de linhas do fechamento excedido.");
-    const sourceHash = nativeConferenceHash(closure, nextLines);
-    if (sourceHash === closure.sourceHash) return { closure, lines, operators: existingOperators, available: true, changed: false };
+    const transition = financialSourceTransition(closure, lines, closure, nextLines);
+    const sourceHash = transition.hash;
+    if (!transition.changed) return { closure, lines, operators: existingOperators, available: true, changed: false };
     const nextBase = recomputeCashClosureFromLines({ ...closure, sourceHash, nativeConferenceUpdatedAt: now }, nextLines, now);
     const operatorResult = buildBoundedCashClosureOperators({ closure: nextBase, lines: nextLines, existingOperators, now });
     const target = operatorResult.operators.find(operator => operator.operatorId === input.operatorId)!;
@@ -466,10 +469,15 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
     if (options.nativeConferences !== undefined) {
       const protectedOperators = new Set(operatorSnapshot.docs.filter(document => document.get("status") === "approved").map(document => String(document.get("operatorId"))));
       merged.lines = applyNativeProjection(merged.closure, merged.lines, options.nativeConferences, protectedOperators, now);
-      const sourceHash = nativeConferenceHash(merged.closure, merged.lines);
-      merged.closure = recomputeCashClosureFromLines({ ...merged.closure, sourceHash, nativeConferenceUpdatedAt: now }, merged.lines, now);
+      merged.closure = recomputeCashClosureFromLines({ ...merged.closure, nativeConferenceUpdatedAt: now }, merged.lines, now);
     }
 
+    const transition = existingClosure ? financialSourceTransition(existingClosure, existingLines, merged.closure, merged.lines) : null;
+    if (transition) {
+      merged.sourceChanged = transition.changed;
+      merged.closure.sourceHash = transition.hash;
+      merged.closure.pdvChangedAfterApproval = existingClosure!.pdvChangedAfterApproval || ((existingClosure!.status === "approved" || approvedOperatorIds.size > 0) && transition.changed);
+    } else merged.closure.sourceHash = nativeConferenceHash(merged.closure, merged.lines);
     const operatorResult = buildBoundedCashClosureOperators({
       closure: merged.closure,
       lines: merged.lines,

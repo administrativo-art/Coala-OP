@@ -37,7 +37,8 @@ test("legacy 94 import stays divergent while the separate 95-coupon candidate ma
   assert.equal(diagnostic.state, "diverge"); assert.equal(diagnostic.importedKind, "legacy-aggregates");
   assert.equal(diagnostic.imported[0].imported!.expectedCents, 12000); assert.equal(diagnostic.imported[0].differenceCents, -1200);
   assert.equal(diagnostic.candidate!.comparisons[0].state, "confere"); assert.equal(diagnostic.candidate!.comparisons[0].imported!.expectedCents, 13200);
-  assert.equal(diagnostic.originalSyncedAt, data.closure.syncedAt); assert.equal(diagnostic.importId, null);
+  assert.equal(diagnostic.originalSyncedAt, null);
+  assert.equal(cashConferenceDto(data.closure, data.lines, diagnostic).sourceVersion.legacySnapshotSyncedAt, data.closure.syncedAt); assert.equal(diagnostic.importId, null);
   const binding = importedSourceReference(data.closure, data.lines).binding;
   data.lines[0].countedCents = 9900; data.lines[0].nativeConference!.expectedCents = 77700;
   assert.equal(importedSourceReference(data.closure, data.lines).binding, binding);
@@ -127,7 +128,7 @@ test("line fingerprint excludes other operators, human classification and offici
   first.lines[0].countedCents = 8100; first.lines[0].countedBy = "human";
   first.lines[0].metadata.supplyClassifications = [{ movementId: fund.id, movementFingerprint: cashSupplyMovementFingerprint(fund), kind: "cash_fund", classifiedBy: "human", classifiedByName: "Demo", classifiedAt: now }];
   const b = buildCashConferenceDiagnostic({ ...first, officialRaw: [native()], observedAt: "2026-12-13T10:00:00Z" });
-  assert.equal(a.comparatorVersion, "pdv-conference-v2"); assert.equal(a.fingerprint, b.fingerprint);
+  assert.equal(a.comparatorVersion, "pdv-conference-v3"); assert.equal(a.fingerprint, b.fingerprint);
   assert.equal(a.binding, b.binding);
 });
 
@@ -147,4 +148,43 @@ test("decomposition only deducts classified funds with complete window coverage 
   const observed = buildCashConferenceDiagnostic({ ...noCoverage, officialRaw: [native()], observedAt: now });
   const unavailable = cashConferenceDto(noCoverage.closure, noCoverage.lines, observed).operators[0].conferences[0].channels[0];
   assert.equal(unavailable.fund!.amountCents, null); assert.equal(unavailable.withoutFund, null);
+});
+
+test("review: a captured line without any window or official source cannot disappear behind a matching operator", () => {
+  const data = persisted([coupon(1, 92), coupon(2, 10, { usuariorecebimento_id: 99 })]);
+  const result = buildCashConferenceDiagnostic({ ...data, officialRaw: [native()], candidate: data.built, observedAt: now });
+  assert.equal(result.imported.find(row => row.operatorId === "42")!.state, "confere");
+  assert.equal(result.imported.find(row => row.operatorId === "99")?.state, "fonte_ausente");
+  assert.equal(result.candidate!.comparisons.find(row => row.operatorId === "99")?.state, "fonte_ausente");
+  assert.equal(result.state, "fonte_ausente");
+});
+
+test("review: zero closing needs its own terminal/window coupons, not another shift of the same operator", () => {
+  const zero = native({ codigo: 902, terminal_id: "TERM-B", itens: [{ codformapgto: 1, descricaoformapgto: "DINHEIRO", valorpdv: 0, valorinformado: 0, diferenca: 0 }] });
+  const data = persisted([coupon(1, 92)], { ...context, nativeConferences: [native(), zero] });
+  const result = buildCashConferenceDiagnostic({ ...data, officialRaw: [native(), zero], observedAt: now });
+  assert.equal(result.imported.find(row => row.window?.terminalId === "TERM-B")!.state, "evidencia_insuficiente");
+  assert.ok(result.imported.find(row => row.window?.terminalId === "TERM-B")!.limitations.includes("OPERATOR_WINDOW_COUPONS_ABSENT"));
+});
+
+test("review: preceding-day payment mismatch makes only the conference evidence insufficient without adding daily sales", () => {
+  const prior = "2026-11-27";
+  const official = native({ dt_inicial: `${prior}T23:00:00`, dt_final: `${date}T01:00:00`, itens: [{ codformapgto: 1, descricaoformapgto: "DINHEIRO", valorpdv: 12, valorinformado: 12, diferenca: 0 }] });
+  const data = persisted([coupon(1, 5, { dtrecebimento: `${prior}T23:30:00`, valortotal: 6 }), coupon(2, 7, { dtrecebimento: `${date}T00:30:00` })],
+    { ...context, nativeConferences: [official], cashMovements: [], collectedDates: [prior, date], movementDates: [prior, date] });
+  assert.equal(data.built.pdvSales!.amountCents, 700);
+  const result = buildCashConferenceDiagnostic({ ...data, officialRaw: [official], observedAt: now });
+  assert.equal(result.imported[0].state, "evidencia_insuficiente");
+  assert.ok(result.imported[0].limitations.includes("WINDOW_COUPON_PAYMENTS_INCOMPLETE"));
+});
+
+test("review: original import time is per applied version, not the latest header sync", () => {
+  const first = persisted([coupon(1, 92), coupon(2, 10, { usuariorecebimento_id: 99 })]);
+  const later = "2026-12-13T03:00:00Z";
+  const merged = mergeBuiltClosureForPersistence({ built: buildCashClosureFromPdv([coupon(1, 92), coupon(2, 20, { usuariorecebimento_id: 99 })], context),
+    existingClosure: first.closure, existingLines: first.lines, approvedOperatorIds: new Set(["42"]), now: later });
+  const dto = cashConferenceDto(merged.closure, merged.lines);
+  assert.equal(dto.sourceVersion.originalSyncedAt, null);
+  assert.equal(dto.operators.find(op => op.operatorId === "42")!.importVersion.committedAt, now);
+  assert.equal(dto.operators.find(op => op.operatorId === "99")!.importVersion.committedAt, later);
 });

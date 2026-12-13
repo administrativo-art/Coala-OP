@@ -6,7 +6,7 @@ import {
 import { closureDateFromIso, compareClosureTimestamps } from "./date";
 import { sumCents, toCents } from "./money";
 import { sumPdvSales } from "./dre-contract";
-import { type ParsedCoupon, parsePdvCoupons } from "./pdv-coupon-parser";
+import { type ParsedCoupon, parsePdvCoupons, couponPaymentNetCents } from "./pdv-coupon-parser";
 import { captureCashImport, importLineKey } from "./import-snapshot";
 import { dedupeCashMovements } from "./pdv-cash-movements";
 import { parseNativeConferences } from "./native-conference";
@@ -140,7 +140,7 @@ export function buildCashClosureFromPdv(rawCoupons: unknown, ctx: CashClosureBui
       });
     }
 
-    let couponNetCents = 0;
+    const couponNetCents = couponPaymentNetCents(coupon);
 
     for (const row of coupon.paymentRows) {
       source.paymentRowCount++;
@@ -150,7 +150,6 @@ export function buildCashClosureFromPdv(rawCoupons: unknown, ctx: CashClosureBui
       if (normalized.channel === "other") unknownPaymentNames.add(row.rawName);
 
       const signedCents = toCents(row.amount) * normalized.sign;
-      couponNetCents += signedCents;
 
       const key = accumulatorKey(operatorId, normalized.channel);
       let acc = accumulators.get(key);

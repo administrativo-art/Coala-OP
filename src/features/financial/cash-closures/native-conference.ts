@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { financialSourceHash } from "./financial-source";
 import { revalidateStoneCount, stoneProofIsCurrent } from "./stone-count-proof";
 import { z } from "zod";
 import { normalizeChannel } from "./channel-normalization";
@@ -125,7 +125,5 @@ export function newNativeConferenceLine(template: CashClosureLine, channel: Cash
 }
 
 export function nativeConferenceHash(closure: CashClosure, lines: CashClosureLine[]) {
-  return createHash("sha256").update(JSON.stringify({ source: closure.source, pdvSales: closure.pdvSales,
-    lines: [...lines].sort((a, b) => a.id.localeCompare(b.id)).map(line => ({ id: line.id, expectedCents: line.expectedCents, pdvSales: line.pdvSales, nativeMissing: !!line.nativeConferenceMissing,
-      native: line.nativeConference && { expectedCents: line.nativeConference.expectedCents, reportedCents: line.nativeConference.reportedCents, entries: line.nativeConference.entries } })) })).digest("hex");
+  return financialSourceHash(closure, lines);
 }

@@ -20,6 +20,8 @@ export type CashImportSnapshot = {
   importId: string; fingerprint: string; coverageHash: string;
   filialId: string; date: string; collectedDates: string[]; movementDates: string[];
   couponIdentityHash: string; couponMonetaryHash: string; movementIdentityHash: string; movementMonetaryHash: string;
+  /** Aggregate daily financial hash, not original coupon identity. */
+  dailyProjectionHash?: string;
   counts: { coupons: number; buildCoupons: number; movements: number; unknownTerminalCoupons: number; syntheticCouponIds: number };
   windows: ImportWindowEvidence[];
   limitations: string[]; committedAt: string | null;
@@ -41,7 +43,7 @@ export type ConferenceComparison = {
   differenceCents: number | null; coverageComplete: boolean; limitations: string[];
 };
 export type CashConferenceDiagnostic = {
-  version: 1; comparatorVersion: "pdv-conference-v2"; binding: string; basisOfficialBinding: string; observationFingerprint: string; fingerprint: string;
+  version: 1; comparatorVersion: "pdv-conference-v2" | "pdv-conference-v3"; basisApprovalBinding?: string; binding: string; basisOfficialBinding: string; observationFingerprint: string; fingerprint: string;
   importedKind: "imported-projection" | "legacy-aggregates" | "mixed";
   importId: string | null; importFingerprint: string; originalSyncedAt: string | null;
   state: ConferenceState; imported: ConferenceComparison[];
