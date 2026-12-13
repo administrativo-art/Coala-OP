@@ -736,3 +736,4 @@ api,src/app/api/auth/cli-read/route.ts,,docs/engineering/access-and-privacy.md,P
 api,src/app/api/financial/cli-provisions/route.ts,,docs/engineering/flows/payment-requests.md,Leitura autenticada de despesas e ordens vinculadas pelo Coala
 api,src/app/api/dp/schedules/[scheduleId]/day-offs/local/route.ts,,docs/engineering/flows/dp-schedules.md,Remoção explícita de DSR somente no Coala com alvo estrito ACL trava de competência overlay fence e auditoria sem cliente Bizneo.
 api,src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts,,docs/engineering/flows/cash-closures.md,Importa valores originais do encerramento do operador PDV com resync workspace unidade e transacao sem conciliacao financeira.
+api,src/app/api/financial/cash-closures/stone-counts/route.ts,,docs/engineering/flows/cash-closures.md,Preview somente leitura e apply por dia de bruto capturado Stone comprovado por operador canal com CAS e preservacao de humanos aprovados e dinheiro.

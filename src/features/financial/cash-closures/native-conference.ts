@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { revalidateStoneCount, stoneProofIsCurrent } from "./stone-count-proof";
 import { z } from "zod";
 import { normalizeChannel } from "./channel-normalization";
 import { closureDateFromIso, compareClosureTimestamps } from "./date";
@@ -26,7 +27,7 @@ export class NativeConferenceError extends Error {
 
 // The shared helper normalizes offsets to the closure's civil second. Native
 // intervals also need the decimal fraction, including precision beyond millis.
-function compareNativeTimestamps(left: string, right: string) {
+export function compareNativeTimestamps(left: string, right: string) {
   const seconds = compareClosureTimestamps(left, right);
   if (seconds) return seconds;
   const leftFraction = left.match(/\.(\d+)/)?.[1] ?? "";
@@ -92,13 +93,15 @@ export function applyNativeConference(line: CashClosureLine, source: CashClosure
     && !line.countedBy?.startsWith("system:") && (line.channel === "cash" || !!line.countedBy);
   const base = { ...line, nativeConference: source, nativeConferenceMissing: false, calculatedExpectedCents: source.expectedCents, expectedCents: source.expectedCents,
     expectedAdjustmentCents: 0, expectedAdjustmentReason: null, expectedAdjustedBy: null, expectedAdjustedAt: null, expectedAdjustmentNeedsReview: false };
-  const reported = recalculateReportedLine(base, source.reportedCents, line.reportedNote, "system:pdv-conference", now);
-  const counted = recalculateCountedLine(reported, humanCount ? line.countedCents : null, line.note, line.countedBy ?? "", now);
-  return { ...counted, countedBy: humanCount ? line.countedBy : null, countedAt: humanCount ? line.countedAt : null };
+  const validated = revalidateStoneCount(base, now);
+  const keepCount = humanCount || stoneProofIsCurrent(validated);
+  const reported = recalculateReportedLine(validated, source.reportedCents, line.reportedNote, "system:pdv-conference", now);
+  const counted = recalculateCountedLine(reported, keepCount ? line.countedCents : null, line.note, keepCount ? line.countedBy ?? "" : "", now);
+  return { ...counted, countedBy: keepCount ? line.countedBy : null, countedAt: keepCount ? line.countedAt : null };
 }
 
 export function missingNativeConference(line: CashClosureLine, now: string): CashClosureLine {
-  const reported = recalculateReportedLine({ ...line, nativeConferenceMissing: true }, null, line.reportedNote, "", now);
+  const reported = recalculateReportedLine(revalidateStoneCount({ ...line, nativeConferenceMissing: true }, now), null, line.reportedNote, "", now);
   const human = line.countedCents !== null && !line.countedBy?.startsWith("system:") && (line.channel === "cash" || !!line.countedBy);
   const next = recalculateCountedLine(reported, human ? line.countedCents : null, line.note, line.countedBy ?? "", now);
   return { ...next, countedBy: human ? line.countedBy : null, countedAt: human ? line.countedAt : null };
@@ -110,6 +113,7 @@ export function newNativeConferenceLine(template: CashClosureLine, channel: Cash
     pdvSales: { version: 1, amountCents: null }, pdvSourceMissing: true, countedCents: null, countedBy: null, countedAt: null,
     reportedCents: null, reportedBy: null, reportedAt: null, note: null, reportedNote: null, metadata: {},
     rawPaymentNames: [...new Set(source.entries.map(entry => entry.paymentName))], updatedAt: now };
+  delete base.stoneCountProof;
   return applyNativeConference(base, source, now);
 }
 
