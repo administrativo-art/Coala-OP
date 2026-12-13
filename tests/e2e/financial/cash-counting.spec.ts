@@ -5,7 +5,8 @@ import { assertFirestoreEmulatorSafety } from "../../helpers/firestore-emulator-
 import { todayInClosureTimezone, shiftClosureDate } from "../../../src/features/financial/cash-closures/date";
 import { applyNativeConference, missingNativeConference } from "../../../src/features/financial/cash-closures/native-conference";
 import { cashSupplyMovementFingerprint } from "../../../src/features/financial/cash-closures/supply-classification";
-import type { CashClosureLine } from "../../../src/features/financial/cash-closures/types";
+import { buildCashClosureOperators } from "../../../src/features/financial/cash-closures/operators";
+import type { CashClosure, CashClosureLine } from "../../../src/features/financial/cash-closures/types";
 
 import { E2E_CASH_COUNTING, E2E_USER, resetFinancialE2EFixtures } from "../support/global-setup";
 
@@ -56,6 +57,12 @@ async function nativeHydrationFixture(page: Page, manualSync: boolean) {
   const db = getFirestore(app, "coala-financeiro");
   const date = shiftClosureDate(todayInClosureTimezone(), -1);
   const closureId = `${E2E_CASH_COUNTING.kioskId}_${date}`;
+  const closureRef = db.collection("cashClosures").doc(closureId);
+  // These subcollections belong only to this guarded demo fixture.
+  for (const collection of ["cashClosureOperators", "operators"]) {
+    const previous = await closureRef.collection(collection).get();
+    for (const row of previous.docs) await row.ref.delete();
+  }
   const ref = db.collection("cashClosures").doc(closureId).collection("lines").doc(`${E2E_CASH_COUNTING.operatorId}_cash`);
   const movement = { id: "e2e-fund", kind: "supply" as const, amountCents: 4000, occurredAt: `${date}T15:00:00`, date, operatorId: E2E_CASH_COUNTING.operatorId, terminalId: "TERM-A", paymentMethodId: "0", paymentMethodName: null, isCash: true, cancelled: false };
   const now = new Date().toISOString();
@@ -73,19 +80,36 @@ async function nativeHydrationFixture(page: Page, manualSync: boolean) {
       reportedCents: 4000, countedCents: 4000, pdvSales: { version: 1, amountCents: 4000 }, metadata: {} });
   }
   await ref.parent.parent!.update({ lineCount: manualSync ? 3 : 2, operatorCount: manualSync ? 2 : 1 });
+  const fixtureOperators = buildCashClosureOperators({ closure: (await closureRef.get()).data() as CashClosure,
+    lines: (await ref.parent.get()).docs.map(row => row.data() as CashClosureLine), now }).operators;
+  for (const operator of fixtureOperators) await closureRef.collection("cashClosureOperators").doc(operator.id).set(operator);
   let calls = 0;
+  const pageAttempts: Array<{ operatorId: string; phase: string }> = [];
   let manualStarted = false;
   let releaseHydration!: () => void;
   const hydrationGate = new Promise<void>(resolve => { releaseHydration = resolve; });
+  async function readPageFixture(requestUrl: string, authorization: string, timeout = 20_000) {
+    const endpoint = new URL(`/api/financial/cash-closures/${closureId}`, requestUrl);
+    expect(["127.0.0.1", "localhost"]).toContain(endpoint.hostname);
+    const response = await fetch(endpoint, { headers: { Authorization: authorization }, signal: AbortSignal.timeout(timeout) });
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    process.stdout.write(`[cash-page-fixture] ${JSON.stringify({ status: response.status, kioskId: payload.closure?.kioskId, closureStatus: payload.closure?.status,
+      operators: payload.operators?.map((item: { operatorId: string; status: string }) => ({ operatorId: item.operatorId, status: item.status })), attempts: pageAttempts })}\n`);
+    expect(payload.closure.kioskId).toBe(E2E_CASH_COUNTING.kioskId);
+    return payload;
+  }
   await page.route(`**/api/financial/cash-closures/${closureId}/native-conference`, async route => {
     expect(route.request().method()).toBe("POST");
     const operatorId = route.request().postDataJSON().operatorId;
     expect([E2E_CASH_COUNTING.operatorId, secondOperatorId]).toContain(operatorId);
     calls++;
+    if (manualSync) pageAttempts.push({ operatorId, phase: manualStarted ? "manual" : "auto" });
     if (manualSync && !manualStarted) {
-      const response = await page.request.get(new URL(`/api/financial/cash-closures/${closureId}`, route.request().url()).toString(), { headers: { Authorization: route.request().headers().authorization } });
-      expect(response.ok()).toBe(true);
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...await response.json(), available: false, changed: false }) });
+      const payload = await readPageFixture(route.request().url(), route.request().headers().authorization);
+      expect(payload.operators.map((item: { operatorId: string }) => item.operatorId).sort()).toEqual([E2E_CASH_COUNTING.operatorId, secondOperatorId].sort());
+      expect(payload.operators.every((item: { status: string }) => item.status === "draft")).toBe(true);
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...payload, available: false, changed: false }) });
     }
     if (manualSync && operatorId === secondOperatorId) return route.fulfill({ status: 503, json: { error: "Falha de teste na segunda origem" } });
     await hydrationGate;
@@ -94,18 +118,36 @@ async function nativeHydrationFixture(page: Page, manualSync: boolean) {
       entries: [{ conferenceId: "e2e-native-1", operatorNamespace: "pdvlegal.usuariopdv", filialId: "e2e-filial", operatorId: E2E_CASH_COUNTING.operatorId,
         terminalId: "TERM-A", startedAt: `${date}T15:00:00`, endedAt: `${date}T22:00:00`, paymentMethodId: "1", paymentName: "DINHEIRO", expectedCents: 13200, reportedCents: 12000, differenceCents: -1200 }] }, now));
     await absentRef.set(missingNativeConference((await absentRef.get()).data() as CashClosureLine, now));
+    if (manualSync) {
+      const payload = await readPageFixture(route.request().url(), route.request().headers().authorization);
+      return route.fulfill({ status: 200, json: payload });
+    }
     const response = await page.request.get(new URL(`/api/financial/cash-closures/${closureId}`, route.request().url()).toString(), { headers: { Authorization: route.request().headers().authorization } });
     expect(response.ok()).toBe(true);
     await route.fulfill({ response });
   });
   return { date, closureId, calls: () => calls, releaseHydration, beginManualSync: () => { manualStarted = true; },
+    preparePage: async () => {
+      const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+      expect(authHost).toBeTruthy();
+      const authUrl = new URL(`http://${authHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`);
+      expect(["127.0.0.1", "localhost"]).toContain(authUrl.hostname);
+      const login = await fetch(authUrl, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: E2E_USER.email, password: E2E_USER.password, returnSecureToken: true }), signal: AbortSignal.timeout(10_000) });
+      expect(login.status).toBe(200);
+      const auth = await login.json();
+      const initial = await readPageFixture(page.url(), `Bearer ${auth.idToken}`, 60_000);
+      expect(initial.operators.map((item: { operatorId: string }) => item.operatorId).sort()).toEqual([E2E_CASH_COUNTING.operatorId, secondOperatorId].sort());
+      expect(initial.operators.every((item: { status: string }) => item.status === "draft")).toBe(true);
+    },
     originalCountedAt: now, readLine: async () => (await ref.get()).data() as CashClosureLine,
     makeLegacyReadonly: async () => {
       const legacy = (await ref.get()).data() as CashClosureLine;
       delete legacy.nativeConference; delete legacy.nativeConferenceMissing;
       await ref.set(legacy);
       const parent = ref.parent.parent!;
-      const operators = await parent.collection("operators").get();
+      const operators = await parent.collection("cashClosureOperators").get();
+      expect(operators.empty).toBe(false);
       for (const operator of operators.docs) await operator.ref.update({ status: "approved", approvedAt: now, approvedBy: E2E_USER.uid });
       await parent.update({ status: "approved", approvedAt: now, approvedBy: E2E_USER.uid });
     } };
@@ -125,7 +167,17 @@ for (const surface of ["modal", "página"] as const) {
       await area.getByRole("button", { name: "Escolher operador" }).click();
       await area.getByRole("button", { name: "Começar contagem" }).click();
     } else {
+      await source.preparePage();
+      const initialGet = page.waitForResponse(response => response.request().method() === "GET"
+        && new URL(response.url()).pathname === `/api/financial/cash-closures/${source.closureId}`, { timeout: 60_000 });
       await page.goto(`/dashboard/financial/cash-closures/${E2E_CASH_COUNTING.kioskId}/${source.date.replaceAll("-", "/")}?sessionId=${E2E_CASH_COUNTING.sessionId}`, { waitUntil: "domcontentloaded" });
+      const response = await initialGet;
+      expect(response.status()).toBe(200);
+      const initial = await response.json();
+      expect(initial.closure.kioskId).toBe(E2E_CASH_COUNTING.kioskId);
+      expect(initial.operators.map((item: { operatorId: string }) => item.operatorId).sort()).toEqual([E2E_CASH_COUNTING.operatorId, "operator-second-e2e"].sort());
+      expect(initial.operators.every((item: { status: string }) => item.status === "draft")).toBe(true);
+      process.stdout.write(`[cash-page-ready] ${JSON.stringify({ status: response.status(), kioskId: initial.closure.kioskId, operators: initial.operators.map((item: { operatorId: string; status: string }) => ({ operatorId: item.operatorId, status: item.status })) })}\n`);
     }
     const channel = surface === "modal" ? "Dinheiro" : "Dinheiro líquido";
     const reported = area.getByLabel(`Valor informado pelo Caixa em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
@@ -204,13 +256,19 @@ for (const surface of ["modal", "página"] as const) {
     expect(raw.countedBy).toBe(E2E_USER.uid);
     // The same gross legacy origin is also displayed net when approval makes it read-only.
     await source.makeLegacyReadonly();
+    const approvedResponse = await page.request.get(savedResponse.url(), { headers: { Authorization: savedResponse.request().headers().authorization }, timeout: 20_000 });
+    expect(approvedResponse.ok()).toBe(true);
+    const approved = await approvedResponse.json();
+    expect(approved.operators.find((item: { operatorId: string }) => item.operatorId === E2E_CASH_COUNTING.operatorId).status).toBe("approved");
     await page.reload({ waitUntil: "domcontentloaded" });
     if (surface === "modal") {
       await page.getByRole("button", { name: new RegExp(E2E_CASH_COUNTING.kioskName) }).last().click();
       area = page.getByRole("dialog");
       await area.getByRole("button", { name: /Ontem/ }).click();
       await area.getByRole("button", { name: "Escolher operador" }).click();
-      await area.getByRole("button", { name: "Revisar operador" }).click();
+      const review = area.getByRole("button", { name: "Revisar operador" });
+      await expect(review).toBeEnabled({ timeout: 15_000 });
+      await review.click();
     }
     const legacyReported = area.getByLabel(`Valor informado pelo Caixa em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
     const legacyPhysical = area.getByLabel(`${surface === "modal" ? "Valor contado agora" : "Valor conferido pelo Financeiro"} em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);

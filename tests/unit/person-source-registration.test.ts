@@ -24,6 +24,16 @@ test('registered person source succeeds and dynamic source outside collector fai
   assert.equal(check('+++ b/src/features/new-person.server.ts\n+await db.collection(\n+  "newPersonalRecords"\n+).get();\n').status, 1);
   assert.equal(check('+++ b/src/features/new-person.server.ts\n+await db.collection(`newPersonalRecords`).get();\n').status, 1);
 });
+
+test('canonical cash operator constant is statically proven, scoped and cannot be shadowed', () => {
+  const file = '+++ b/src/features/financial/cash-closures/repository.server.ts\n';
+  const approved = '+const OPERATORS = "cashClosureOperators";\n+await ref.collection(OPERATORS).doc(id).set(data);\n';
+  assert.equal(check(file + approved).status, 0);
+  assert.equal(check('+++ b/src/other.ts\n' + approved).status, 1);
+  assert.equal(check(file + approved.replace('cashClosureOperators', 'unregisteredRecords')).status, 1);
+  assert.equal(check(file + approved.replace('const OPERATORS', 'let OPERATORS')).status, 1);
+  assert.equal(check(file + '+const OPERATORS = "cashClosureOperators";\n+function writer(OPERATORS) { return ref.collection(OPERATORS).doc(id).set(data); }\n').status, 1);
+});
 test('descriptor without policy is rejected before diff classification', () => {
   const dir = mkdtempSync(join(tmpdir(), 'person-registry-'));
   try {
