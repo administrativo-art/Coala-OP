@@ -4,7 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
-| [Conferência diária da base e encerramento PDV](plano-fechamento-conferencia-pdv.md) | Financeiro, importação, diagnóstico e ficha de caixa |
+| [Conferência diária da base e encerramento PDV](plano-fechamento-conferencia-pdv.md) | Financeiro, importação e diagnóstico; ficha implementada e validada localmente; revisão/CI/publicação pendentes |
 | [Conferência Stone dos canais do caixa](plano-conferencia-stone-caixa.md) | Financeiro, caixa e conciliação de capturas |
 | [Redução de consultas e custo do Firebase](plano-reducao-custo-firebase.md) | Plataforma, estoque, dados por demanda e agendamentos |
 | [Reconhecimento de cobranças tratadas na Caixa Financeira](plano-caixa-tratamento-existente.md) | Financeiro, despesas e Caixa Financeira |

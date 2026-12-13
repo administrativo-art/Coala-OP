@@ -1,6 +1,6 @@
 # Conferência diária da base de cupons e encerramento PDV
 
-Situação em13/12/2026: backend B em conclusão e testes dirigidos, interface posterior com Edna. Retomada sobre main93899b3 (Stone publicado por Nemo), a partir do WIP localdcb543b. Merge ainda sem commit. Cash visual e referências canônicas foram resolvidos na etapa anterior; não são pendências deste plano. O especialista não executa APIs reais nem publicação.
+Situação em13/12/2026: backend B congelado no commit local a44430a79, com testes dirigidos e HTTP aprovados. Edna concluiu a ficha nas duas superfícies: seis testes de apresentação e dois E2Es locais passaram, com inspeção das capturas desktop/móvel. Revisão independente, quality CI e publicação continuam sob responsabilidade de Nemo. Retomada sobre main93899b3 (Stone publicado por Nemo), a partir do WIP localdcb543b resolvido e commitado por Nemo. Cash visual e referências canônicas foram resolvidos na etapa anterior; não são pendências deste plano. O especialista não executa APIs reais nem publicação.
 
 ## Contrato da importação efetivamente aplicada
 
@@ -32,7 +32,7 @@ GET `/api/financial/cash-closures/{closureId}/daily-conference`: view, usuário 
 
 DTO v1 separa `sourceVersion`, `diagnostic`, `operators[].dailyChannels` e `operators[].conferences`. Comparação importada/candidata/oficial, cobertura e limitações são explícitas. Origem Financeiro usa `cashCountOrigin`: human, stone, stone_stale, pending ou legacy_pdv; manual_count null permanece pendente manual. Dinheiro físico é o valor humano diário/canal, sem distribuição inventada por turno. Fundo só é conhecido com cobertura completa da janela e classificação canônica/fingerprint válidos. Oficial132/120 e fundo40 permitem dedução Coala92/80; contado81 é preservado. O PDV fornece declaradoTOTAL, sem breakdown. Falta de contexto deixa `withoutFund`/fundo nulos.
 
-Tudo é informativo: nenhum bloqueio novo de finalização/aprovação/depósito, nenhuma alteração de provas Stone/humanos/aprovados. Ficha lateral/empilhamento mobile fica para Edna após contrato estável. Nenhum redesign nesta etapa.
+Tudo é informativo: nenhum bloqueio novo de finalização/aprovação/depósito, nenhuma alteração de provas Stone/humanos/aprovados. A ficha lateral por operador e o empilhamento móvel foram implementados por Edna sobre o DTO estável. Um GET atende o fechamento exibido inteiro; não há polling nem POST automático. Recarregar é GET explícito, e conferir fontes é POST explícito com resync existente. Nenhuma resposta da ficha substitui o draft financeiro; origem alterada/falha mantém o resultado anterior datado. Sem nova página ou documento gerado. Validação local concluída por Edna; revisão, CI e publicação pertencem a Nemo.
 
 ## Validação e entrega
 

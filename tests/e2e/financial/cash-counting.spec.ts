@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { assertFirestoreEmulatorSafety } from "../../helpers/firestore-emulator-safety.mjs";
@@ -9,6 +10,8 @@ import { buildCashClosureOperators } from "../../../src/features/financial/cash-
 import { recalculateCountedLine } from "../../../src/features/financial/cash-closures/persistence";
 import { STONE_COUNT_ACTOR, stoneCashHash, stoneNativeFingerprint } from "../../../src/features/financial/cash-closures/stone-count-proof";
 import type { CashClosure, CashClosureLine } from "../../../src/features/financial/cash-closures/types";
+import { conferenceUiFixture } from "../../helpers/cash-conference-ui-fixture";
+import { conferenceTime } from "../../../src/features/financial/cash-closures/conference-presentation";
 
 import { E2E_CASH_COUNTING, E2E_USER, resetFinancialE2EFixtures } from "../support/global-setup";
 
@@ -332,9 +335,24 @@ async function stoneCountFixture(page: Page) {
 }
 
 for (const surface of ["modal", "página"] as const) {
-  test(`identifica origem Stone e assume contagem manual explícita no ${surface}`, async ({ page }) => {
+  test(`identifica origem Stone e assume contagem manual explícita no ${surface}`, async ({ page }, testInfo) => {
     test.setTimeout(420_000);
     const fixture = await stoneCountFixture(page);
+    const evidence = process.env.CASH_CONFERENCE_EVIDENCE_DIR ?? testInfo.outputDir;
+    await mkdir(evidence, { recursive: true });
+    const imagePath = (name: string) => `${evidence}/conference-${surface === "modal" ? "modal" : "page"}-${name}.png`;
+    const dto = conferenceUiFixture({ date: fixture.date, closureId: fixture.closureId, kioskId: E2E_CASH_COUNTING.kioskId, operatorId: E2E_CASH_COUNTING.operatorId });
+    let conferenceGets = 0, conferencePosts = 0;
+    let releaseConference!: () => void;
+    const conferenceGate = new Promise<void>(resolve => { releaseConference = resolve; });
+    await page.route(`**/api/financial/cash-closures/${fixture.closureId}/daily-conference`, async route => {
+      if (route.request().method() === "GET") { conferenceGets++; await conferenceGate; return route.fulfill({ status: 200, json: dto }); }
+      expect(route.request().method()).toBe("POST"); expect(route.request().postDataJSON()).toEqual({});
+      conferencePosts++;
+      if (conferencePosts > 1) return route.fulfill({ status: 503, json: { error: "Fonte indisponível no teste" } });
+      return route.fulfill({ status: 200, json: { status: "source_unavailable", dto,
+        attempt: { state: "failed", attemptedAt: `${fixture.date}T23:45:00-03:00`, code: "SOURCE_UNAVAILABLE" } } });
+    });
     const cashBefore = await fixture.read("cash");
     await login(page);
     async function openSurface(approved = false) {
@@ -360,6 +378,8 @@ for (const surface of ["modal", "página"] as const) {
     await expect(area.getByText("Conferido pela Stone · bruto capturado", { exact: true })).toHaveCount(2);
     await expect(area.getByText("Prova Stone desatualizada · conferir novamente", { exact: true })).toBeVisible();
     await expect(field(cashChannel)).toHaveValue("81,00");
+    await expect(area.getByText("Carregando ficha…", { exact: true })).toBeVisible();
+    expect(conferencePosts).toBe(0);
 
     const endpoint = `/api/financial/cash-closures/${fixture.closureId}`;
     const regularSave = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint, { timeout: 60_000 });
@@ -385,6 +405,58 @@ for (const surface of ["modal", "página"] as const) {
     expect(credit.stoneCountProof?.status).toBe("stale"); expect(credit.stoneCountProof?.staleReason).toBe("manual_count");
     expect((await fixture.read("pix")).countedBy).toBe(STONE_COUNT_ACTOR);
 
+    const laterDraft = page.waitForResponse(item => item.request().method() === "PATCH" && new URL(item.url()).pathname === endpoint
+      && item.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_credit_card") && line.countedCents === 5800), { timeout: 60_000 });
+    await field("Cartão crédito").fill("58");
+    releaseConference();
+    const paper = area.getByTestId("cash-conference-sheet");
+    await expect(paper.getByText("Agregados legados · sem identificação por cupom", { exact: true })).toBeVisible();
+    await expect(field("Cartão crédito")).toHaveValue("58,00");
+    expect((await laterDraft).status()).toBe(200);
+    await expect(paper.getByText("Coleta atual consultada · não aplicada", { exact: true })).toBeVisible();
+    await expect(paper.getByText(/Total do fundo não comprovado/)).toBeVisible();
+    await expect(paper.getByText(/classificado como fundo de caixa/)).toBeVisible();
+    await expect(paper.getByText("PDV sem fundo", { exact: true })).toHaveCount(0);
+    await expect(paper.getByText("Declarado sem fundo", { exact: true })).toHaveCount(0);
+    const expectedCash = area.getByLabel(`Valor informado pelo Caixa em ${cashChannel} para ${E2E_CASH_COUNTING.operatorName}`);
+    await expect(expectedCash).toHaveValue("80,00");
+    await expect(area.getByText("R$ 92,00", { exact: true }).first()).toBeVisible();
+    const loadedGets = conferenceGets;
+    expect(loadedGets).toBeGreaterThan(0); expect(conferencePosts).toBe(0);
+    const restoreCredit = page.waitForResponse(item => item.request().method() === "PATCH" && new URL(item.url()).pathname === endpoint
+      && item.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_credit_card") && line.countedCents === 5700), { timeout: 60_000 });
+    await field("Cartão crédito").fill("57"); expect((await restoreCredit).status()).toBe(200);
+    expect(conferenceGets).toBe(loadedGets);
+    const split = area.getByTestId("cash-conference-split");
+    const panel = area.getByTestId("cash-financial-panel");
+    const paperBox = await paper.boundingBox(), panelBox = await panel.boundingBox();
+    expect(paperBox).not.toBeNull(); expect(panelBox).not.toBeNull();
+    expect(panelBox!.x).toBeGreaterThan(paperBox!.x + paperBox!.width - 1);
+    await paper.getByRole("heading", { name: E2E_CASH_COUNTING.operatorName, exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: imagePath("desktop") });
+
+    for (let index = 1; index <= 2; index++) {
+      const observation = page.waitForResponse(item => item.request().method() === "POST" && new URL(item.url()).pathname === `${endpoint}/daily-conference`);
+      await area.getByRole("button", { name: "Conferir fontes", exact: true }).click();
+      expect((await observation).status()).toBe(index === 1 ? 200 : 503);
+      await expect(area.getByRole("status").filter({ hasText: "Resultado anterior" })).toBeVisible();
+      await expect(area.getByText(`Comparação de ${conferenceTime(dto.diagnostic!.observedAt)}`, { exact: false }).first()).toBeVisible();
+      await expect(field(cashChannel)).toHaveValue("81,00");
+    }
+    expect(conferencePosts).toBe(2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await paper.getByRole("heading", { name: E2E_CASH_COUNTING.operatorName, exact: true }).scrollIntoViewIfNeeded();
+    const stackedPaper = await paper.boundingBox(), stackedPanel = await panel.boundingBox();
+    expect(stackedPanel!.y).toBeGreaterThanOrEqual(stackedPaper!.y + stackedPaper!.height - 1);
+    expect(await split.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await page.screenshot({ path: imagePath("mobile-source") });
+    await field(cashChannel).scrollIntoViewIfNeeded();
+    await expect(field(cashChannel)).toHaveValue("81,00"); await expect(field(cashChannel)).toBeEnabled();
+    await page.screenshot({ path: imagePath("mobile-count") });
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     const debitSave = page.waitForResponse(item => item.request().method() === "PATCH" && new URL(item.url()).pathname === endpoint
       && item.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_debit_card") && line.countedCents === 20100), { timeout: 60_000 });
     await area.getByRole("button", { name: `Usar contagem manual em Cartão débito para ${E2E_CASH_COUNTING.operatorName}`, exact: true }).click();
@@ -406,6 +478,7 @@ for (const surface of ["modal", "página"] as const) {
     await expect(area.getByRole("button", { name: /Usar contagem manual em/ })).toHaveCount(0);
     await expect(area.getByText("Conferido pela Stone · bruto capturado", { exact: true })).toBeVisible();
     expect((await fixture.read("pix")).stoneCountProof?.status).toBe("valid");
+    expect(conferencePosts).toBe(2);
   });
 }
 
