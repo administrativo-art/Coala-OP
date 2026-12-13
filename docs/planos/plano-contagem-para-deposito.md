@@ -34,3 +34,8 @@ Edna implementará sessão por unidades/cards e modal progressivo Data→Operado
 ## Checkpoint backend
 
 43/43 integrações DEMO e30/30 unitários passaram; catálogo/provider mockados, nenhuma API real. Contrato HTTP/DTO, CAS da auditoria, gate defaultfalse, limites/custo e lacunas documentados no [guia](../engineering/flows/count-for-deposit.md). Os11 índices estão no arquivo financeiro e preflight somente leitura de Nemo confirmou todos ausentes; implantação só após main validado. Índices, tráfego100% protegido e habilitação fase2/UI são pendências de publicação, não aprovação financeira. Guardas/leitores permanecem ligados com entrada fechada. Sem alterações de Functions.
+
+
+## Revisão independente e correções73275106c
+
+Primeiro candidato reprovado em9pontos: snapshots aprovados ao aprovar outro operador, stale após correção, vínculo implícito HR, ACL original antes de dados pessoais, tipo do finalize, atribuição agregada legada, recorte temporal, PATCH/reautoria e inventários. Corrigidos no mesmo backend, sem UI/relatórios secundários. Projeção financeira histórica aprovada fica congelada; nova evidência é atual e separada, com depositCountAuditState current/stale/unknown e reconferência CAS. Nova entrada limitada a outubro2026+, sem alterar histórico/dre_only de agosto. Matriz de superfícies e document-person-traceability atualizados. Rodada dirigida e compilação backend com limites/resultados no record; ainda sem alegar CI integral ou publicação.

@@ -304,6 +304,8 @@ export type CashClosureOperator = {
   countingSessionId?: string | null;
   countingSessionFinalizedAt?: string | null;
   approvedSourceHash?: string | null;
+  /** Approval remains historical at its referenced version; current source can require a new audit. */
+  depositCountAuditState?: "current" | "stale" | "unknown";
   approvedDepositCountReference?: { key: string; sessionId: string; recordId: string; version: number };
   approvedWithDivergence: boolean;
   approvedAt: string | null;

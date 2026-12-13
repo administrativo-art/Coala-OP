@@ -2,12 +2,13 @@ import "server-only";
 import { dbAdmin as db } from "@/lib/firebase-admin";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { getAccessToken, fetchPdvLegalUsers, type PdvLegalUser } from "@/lib/integrations/pdv-legal-admin";
-import { listPdvAccesses, operationalUnitIds, pdvAccessEnabled } from "@/features/hr/lib/pdv-operational-unit-sync";
+import { operationalUnitIds } from "@/features/hr/lib/pdv-operational-unit-sync";
+import { MANUAL_DEPOSIT_MIN_REF_DATE } from "./schemas";
 import { AppError } from "@/lib/observability/app-error";
 import { countingFailure } from "./deposit-source.server";
 
 export const depositCountCapabilities = () => ({ registrationEnabled: process.env.COUNT_FOR_DEPOSIT_WRITES_ENABLED === "true",
-  source: "manual_deposit" as const, countsAreAuditApprovals: false, centsArePhysicalBag: true });
+  source: "manual_deposit" as const, earliestRefDate: MANUAL_DEPOSIT_MIN_REF_DATE, countsAreAuditApprovals: false, centsArePhysicalBag: true });
 
 export async function resolveCountingKiosk(workspaceId: string, kioskId: string) {
   const row = await db.collection("kiosks").doc(kioskId).get(), data = row.data();
@@ -26,6 +27,24 @@ export function eligibleCountingOperators(users: PdvLegalUser[], filialId: strin
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.operatorId.localeCompare(b.operatorId));
 }
 
+/** No HR registration/first-unit fallback: only stored exact-unit access or the exact kiosk map key. */
+export function explicitCountingOperatorIds(data: Record<string, unknown>, kioskId: string, operationalId: string, filialId: string) {
+  if (data.isActive === false || data.pdvAccessEnabled === false || !operationalUnitIds(data).includes(operationalId)) return [];
+  const ids = new Set<string>();
+  if (Array.isArray(data.pdvAccesses)) for (const value of data.pdvAccesses) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const row = value as Record<string, unknown>;
+    if (row.unitId === operationalId && row.status === "active" && (!row.filialId || row.filialId === filialId)
+      && typeof row.externalUserId === "string" && /^\d+$/.test(row.externalUserId)) ids.add(row.externalUserId);
+  }
+  if (data.pdvOperatorIds && typeof data.pdvOperatorIds === "object" && !Array.isArray(data.pdvOperatorIds)) {
+    const value = (data.pdvOperatorIds as Record<string, unknown>)[kioskId];
+    const id = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : value;
+    if (typeof id === "string" && /^\d+$/.test(id)) ids.add(id);
+  }
+  return [...ids];
+}
+
 export async function loadCountingOperatorCatalog(workspaceId: string, kioskId: string, signal?: AbortSignal) {
   const unit = await resolveCountingKiosk(workspaceId, kioskId);
   const limits = { timeoutMs: 30_000, maxBytes: 4_000_000, maxRows: 5000, deadlineAt: Date.now() + 30_000, signal };
@@ -36,6 +55,8 @@ export async function loadCountingOperatorCatalog(workspaceId: string, kioskId: 
   if (users.some(user => user.filialId === null)) {
     const units = await db.collection("dp_units").where("pdvFilialId", "==", unit.filialId).limit(2).get();
     if (units.size > 1) countingFailure("OPERATOR_SCOPE", "Filial associada a mais de uma unidade operacional.");
+    const unitData = units.docs[0]?.data();
+    if (unitData && ((unitData.workspaceId ?? WORKSPACE_ID) !== workspaceId || unitData.isArchived === true)) countingFailure("OPERATOR_SCOPE", "Unidade operacional fora do workspace ativo.");
     const operationalId = units.docs[0]?.id ?? kioskId;
     const snapshots = await Promise.all([
       db.collection("users").where("unitIds", "array-contains", operationalId).limit(201).get(),
@@ -45,13 +66,9 @@ export async function loadCountingOperatorCatalog(workspaceId: string, kioskId: 
     const links = new Map<string, Set<string>>();
     for (const document of new Map(snapshots.flatMap(snapshot => snapshot.docs.map(doc => [doc.id, doc] as const))).values()) {
       const data = document.data();
-      if ((data.workspaceId ?? WORKSPACE_ID) !== workspaceId || data.isActive === false || !pdvAccessEnabled(data)) continue;
-      const inOperationalUnit = operationalUnitIds(data).includes(operationalId);
-      if (!inOperationalUnit) continue;
-      const accesses = listPdvAccesses(data, value => value === kioskId ? operationalId : null);
-      for (const access of accesses) if (access.status === "active" && access.unitId === operationalId
-        && (!access.filialId || access.filialId === unit.filialId)) {
-        const owners = links.get(access.externalUserId) ?? new Set<string>(); owners.add(document.id); links.set(access.externalUserId, owners);
+      if ((data.workspaceId ?? WORKSPACE_ID) !== workspaceId) continue;
+      for (const externalUserId of explicitCountingOperatorIds(data, kioskId, operationalId, unit.filialId)) {
+        const owners = links.get(externalUserId) ?? new Set<string>(); owners.add(document.id); links.set(externalUserId, owners);
       }
     }
     for (const [id, owners] of links) if (owners.size === 1) linkedIds.add(id);

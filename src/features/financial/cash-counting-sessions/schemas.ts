@@ -35,9 +35,10 @@ export const cancelCashCountingSessionSchema = z.object({
 }).strict();
 
 
+export const MANUAL_DEPOSIT_MIN_REF_DATE = "2026-10-01";
 export const registerDepositCountSchema = z.object({
   kioskId: z.string().trim().min(1).max(160),
-  refDate: closureDateSchema,
+  refDate: closureDateSchema.refine(date => date >= MANUAL_DEPOSIT_MIN_REF_DATE, "Novas contagens disponíveis desde outubro de2026."),
   operatorId: z.string().regex(/^\d+$/).min(1).max(100),
   countedCashCents: z.number().int().safe().min(0),
   adoptDraft: z.object({ closureId: z.string().min(1).max(300), lineId: z.string().min(1).max(300), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),

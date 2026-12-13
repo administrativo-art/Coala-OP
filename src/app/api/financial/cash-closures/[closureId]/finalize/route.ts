@@ -15,7 +15,7 @@ import { defineSecurityContract } from "@/lib/security/route-contract";
 import { secureRoute } from "@/lib/security/secure-route.server";
 
 type RouteContext = { params: Promise<{ closureId: string }> };
-type FinalizeInput = { operatorId: string; countingSessionId: string };
+type FinalizeInput = ReturnType<typeof finalizeCashClosureOperatorSchema.parse>;
 type ClosureResource = NonNullable<Awaited<ReturnType<typeof getCashClosure>>>;
 const ROUTE = "/api/financial/cash-closures/[closureId]/finalize";
 
@@ -102,7 +102,7 @@ const enforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unkno
     if (!header || header.workspaceId !== actor.workspace_id) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
     try { assertCashClosureAccess(actor, "approve", header.kioskId); }
     catch { throw new AppError({ code: "CASH_CLOSURE_FINALIZE_FORBIDDEN", kind: "AUTHORIZATION" }); }
-    const current = await getCashClosure(closureId, { includeIndependent: true });
+    const current = await getCashClosure(closureId, { includeIndependent: true, authorizationContext: actor });
     if (!current) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
     return current;
   },

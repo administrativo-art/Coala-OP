@@ -46,3 +46,26 @@ test("inventory separates external subjects from main.users actors and requires 
   }
   for (const id of ["cash-count-preflight-policy-creators", "cash-count-preflight-closure-approvers", "cash-count-preflight-item-subjects", "cash-count-preflight-adjustment-actors", "cash-count-preflight-batch-issuers"]) assert.equal(canViewPersonSource({ ...actor, isDefaultAdmin: true }, sourceById(id)!), false);
 });
+
+test("null-filial identity accepts only an explicit exact-unit access or exact kiosk map key", async () => {
+  const { explicitCountingOperatorIds } = await import("../../src/features/financial/cash-counting-sessions/operator-catalog.server");
+  const user = { unitIds: ["unit-a", "unit-b"], assignedKioskIds: ["kiosk-a"] };
+  assert.deepEqual(explicitCountingOperatorIds({ ...user, registrationIdPdv: "42" }, "kiosk-a", "unit-a", "101"), []);
+  assert.deepEqual(explicitCountingOperatorIds({ ...user, pdvOperatorIds: { other: "42" } }, "kiosk-a", "unit-a", "101"), []);
+  assert.deepEqual(explicitCountingOperatorIds({ ...user, pdvOperatorIds: { "kiosk-a": "42" } }, "kiosk-a", "unit-a", "101"), ["42"]);
+  assert.deepEqual(explicitCountingOperatorIds({ ...user, pdvAccesses: [{ externalUserId: "43", unitId: "unit-a", filialId: "101", status: "active" }] }, "kiosk-a", "unit-a", "101"), ["43"]);
+  for (const access of [{ unitId: null, status: "active" }, { unitId: "unit-b", status: "active" }, { unitId: "unit-a", status: "inactive" }, { unitId: "unit-a", status: "active", filialId: "102" }]) assert.deepEqual(explicitCountingOperatorIds({ ...user, pdvAccesses: [{ externalUserId: "43", ...access }] }, "kiosk-a", "unit-a", "101"), []);
+});
+
+test("replay authorizes every original session unit before reading the personal count record", async () => {
+  const { readIndependentCount } = await import("../../src/features/financial/cash-counting-sessions/deposit-source.server");
+  const scope = { workspaceId: "coala", kioskId: "demo-a", refDate: "2026-12-12", operatorId: "42" }, key = countKey(scope), reads: string[] = [];
+  const tx = { async get(ref: { path: string }) { reads.push(ref.path);
+    if (ref.path === `cashCountingOperatorKeys/${key}`) return { exists: true, data: () => ({ ...scope, source: "manual_deposit", operatorNamespace: PDV_OPERATOR_NAMESPACE, sessionId: "original", sessionOperatorId: key, version: 1 }) };
+    if (ref.path === "cashCountingSessions/original") return { exists: true, data: () => ({ workspaceId: "coala", kioskIds: ["demo-a", "demo-b"], openedBy: "human" }) };
+    throw Error("Personal record must not be read before scope check");
+  } } as unknown as FirebaseFirestore.Transaction;
+  const context = { workspace_id: "coala", decoded: { uid: "human" }, isDefaultAdmin: false, userDoc: { unitAccessScope: "selected", unitAccessUnitIds: ["demo-a"] }, permissions: { financial: { view: true, cashClosures: { view: true, approve: true } } } } as Parameters<typeof readIndependentCount>[2];
+  await assert.rejects(readIndependentCount(tx, scope, context, "approve", true));
+  assert.deepEqual(reads, [`cashCountingOperatorKeys/${key}`, "cashCountingSessions/original"]);
+});

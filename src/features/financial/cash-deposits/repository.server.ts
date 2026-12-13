@@ -1,5 +1,5 @@
 import "server-only";
-import { readIndependentCount, prepareLegacyCountingClaim, prepareLegacyClosureClaims } from "../cash-counting-sessions/deposit-source.server";
+import { readCountingClaim, prepareLegacyCountingClaim, prepareLegacyClosureClaims } from "../cash-counting-sessions/deposit-source.server";
 
 import { randomUUID } from "node:crypto";
 
@@ -802,8 +802,8 @@ export async function reopenCashClosureWithDepositHandling(input: {
     if (targetOperators.length === 0) throw new Error("Operador finalizado não encontrado.");
     const manualIds = new Set<string>();
     for (const operator of targetOperators) {
-      const source = await readIndependentCount(transaction, { workspaceId: input.workspaceId, kioskId: closure.kioskId, refDate: closure.date, operatorId: operator.operatorId });
-      if (source.record) manualIds.add(operator.operatorId);
+      const source = await readCountingClaim(transaction, { workspaceId: input.workspaceId, kioskId: closure.kioskId, refDate: closure.date, operatorId: operator.operatorId });
+      if (source.claim?.source === "manual_deposit") manualIds.add(operator.operatorId);
     }
     const sessionBoundTargetCount = targetOperators.filter((operator) => !manualIds.has(operator.operatorId) && !!operator.countingSessionId).length;
     if (sessionBoundTargetCount > 1) {

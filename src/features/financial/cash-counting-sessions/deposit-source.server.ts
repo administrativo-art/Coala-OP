@@ -2,7 +2,9 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { financialDbAdmin as db } from "@/lib/firebase-financial-admin";
 import { AppError } from "@/lib/observability/app-error";
-import type { CashCountingSessionOperator } from "./types";
+import type { CashCountingSessionOperator, CashCountingSession } from "./types";
+import type { ServerUserContext } from "@/lib/auth-server";
+import { assertCashCountingSessionClosureAccess, canManageCashCountingSessionsOfOthers } from "./access.server";
 
 export const COUNT_KEYS = "cashCountingOperatorKeys";
 export const PDV_OPERATOR_NAMESPACE = "pdvlegal.usuariopdv" as const;
@@ -12,9 +14,9 @@ export type CountingClaim = CountingScope & { operatorNamespace: typeof PDV_OPER
 export const countKey = (scope: CountingScope) => createHash("sha256").update(JSON.stringify([
   scope.workspaceId, scope.kioskId, scope.refDate, PDV_OPERATOR_NAMESPACE, scope.operatorId,
 ])).digest("hex");
-export const countingFailure = (code: string, safeMessage: string, kind: "CONFLICT" | "VALIDATION" | "AUTHORIZATION" | "NOT_FOUND" = "CONFLICT"): never => {
+export function countingFailure(code: string, safeMessage: string, kind: "CONFLICT" | "VALIDATION" | "AUTHORIZATION" | "NOT_FOUND" = "CONFLICT"): never {
   throw new AppError({ code: `DEPOSIT_COUNT_${code}`, kind, safeMessage });
-};
+}
 export function assertClaimScope(claim: CountingClaim, scope: CountingScope) {
   if (claim.workspaceId !== scope.workspaceId || claim.kioskId !== scope.kioskId || claim.refDate !== scope.refDate
     || claim.operatorId !== scope.operatorId || claim.operatorNamespace !== PDV_OPERATOR_NAMESPACE) countingFailure("CLAIM_INVALID", "Vínculo financeiro inconsistente; confira esta contagem.");
@@ -25,12 +27,25 @@ export async function readCountingClaim(tx: FirebaseFirestore.Transaction, scope
   if (claim) assertClaimScope(claim, scope);
   return { ref, claim };
 }
-export async function readIndependentCount(tx: FirebaseFirestore.Transaction, scope: CountingScope) {
+export function authorizeCountingSourceSession(session: Pick<CashCountingSession, "workspaceId" | "kioskIds" | "openedBy"> | undefined,
+  context: ServerUserContext | undefined, permission: "view" | "approve" = "view", manage = false) {
+  if (!context || !session || session.workspaceId !== context.workspace_id || !Array.isArray(session.kioskIds) || !session.kioskIds.length)
+    countingFailure("SESSION_FORBIDDEN", "Sessão de origem fora do escopo autorizado.", "AUTHORIZATION");
+  try { assertCashCountingSessionClosureAccess(context, permission, session); }
+  catch { countingFailure("SESSION_FORBIDDEN", "Sem acesso a todas as unidades da sessão de origem.", "AUTHORIZATION"); }
+  if (manage && session.openedBy !== context.decoded.uid && !canManageCashCountingSessionsOfOthers(context))
+    countingFailure("SESSION_FORBIDDEN", "Sem gestão da sessão de origem.", "AUTHORIZATION");
+}
+export async function readIndependentCount(tx: FirebaseFirestore.Transaction, scope: CountingScope,
+  context?: ServerUserContext, permission: "view" | "approve" = "view", manage = false) {
   const key = await readCountingClaim(tx, scope);
   if (!key.claim || key.claim.source !== "manual_deposit") return { ...key, record: null };
   const claim = key.claim;
   if (!claim.sessionId || !claim.sessionOperatorId) countingFailure("CLAIM_INVALID", "Contagem vinculada sem sessão identificada.");
-  const ref = db.collection("cashCountingSessions").doc(claim.sessionId!).collection("operators").doc(claim.sessionOperatorId!);
+  const sessionRef = db.collection("cashCountingSessions").doc(claim.sessionId!);
+  const session = await tx.get(sessionRef);
+  authorizeCountingSourceSession(session.data() as CashCountingSession | undefined, context, permission, manage);
+  const ref = sessionRef.collection("operators").doc(claim.sessionOperatorId!);
   const snapshot = await tx.get(ref), record = snapshot.data() as CashCountingSessionOperator | undefined;
   if (!record || record.source !== "manual_deposit" || record.sessionId !== claim.sessionId || record.id !== claim.sessionOperatorId || record.countKey !== key.ref.id || record.version !== claim.version
     || record.workspaceId !== scope.workspaceId || record.kioskId !== scope.kioskId || record.refDate !== scope.refDate
@@ -51,14 +66,14 @@ export async function prepareLegacyCountingClaim(tx: FirebaseFirestore.Transacti
 }
 
 /** Exact bounded preflight. No truncated page, missing reference or unattributed item means free money. */
-export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transaction, scope: CountingScope) {
+export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transaction, scope: CountingScope, context?: ServerUserContext, permission: "view" | "approve" = "approve") {
   const closureId = `${scope.kioskId}_${scope.refDate}`, closureRef = db.collection("cashClosures").doc(closureId);
   const operatorIdPart = scope.operatorId.trim().replaceAll("/", "%2F");
   const [closure, operator, cash, previous, items, adjustments] = await Promise.all([
     tx.get(closureRef), tx.get(closureRef.collection("cashClosureOperators").doc(operatorIdPart)),
     tx.get(closureRef.collection("lines").doc(`${operatorIdPart}_cash`)),
     tx.get(db.collectionGroup("operators").where("workspaceId", "==", scope.workspaceId).where("kioskId", "==", scope.kioskId)
-      .where("closureDate", "==", scope.refDate).where("operatorId", "==", scope.operatorId).limit(2)),
+      .where("closureDate", "==", scope.refDate).where("operatorId", "==", scope.operatorId).limit(2).select("sessionId")),
     tx.get(db.collectionGroup("items").where("workspaceId", "==", scope.workspaceId).where("closureId", "==", closureId).limit(101)),
     tx.get(db.collection("cashDepositAdjustments").where("workspaceId", "==", scope.workspaceId).where("closureId", "==", closureId).limit(101)),
   ]);
@@ -77,11 +92,15 @@ export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transacti
     add(billIds, data.interCobrancaId); for (const value of data.interCobrancaIds ?? []) add(billIds, value);
     add(ledgerIds, data.ledgerTransactionId);
   };
-  for (const snapshot of [closure, operator]) {
-    const data = snapshot.data(); if (!data) continue;
-    visit(data); if (data.cashDeposit) visit(data.cashDeposit);
-    if (data.status === "approved" || data.countingSessionId || data.cashDeposit?.allocationReason || data.cashDeposit?.status && data.cashDeposit.status !== "not_eligible") financial = true;
+  const header = closure.data(), target = operator.data();
+  if (header) { visit(header); if (header.cashDeposit) visit(header.cashDeposit); }
+  if (target) {
+    visit(target); if (target.cashDeposit) visit(target.cashDeposit);
+    if (target.status === "approved" || target.countingSessionId || target.cashDeposit?.allocationReason
+      || target.cashDeposit?.status && target.cashDeposit.status !== "not_eligible") financial = true;
   }
+  const headerBound = !!header && (header.status === "approved" || header.countingSessionId || header.cashDeposit?.batchId
+    || header.cashDeposit?.allocationReason || header.cashDeposit?.status && header.cashDeposit.status !== "not_eligible");
   for (const row of previous.docs) {
     const parent = row.ref.parent.parent;
     if (!parent || parent.parent.id !== "cashCountingSessions" || row.ref.path.split("/").length !== 4) countingFailure("LEGACY_PARENT", "Registro de contagem com parent desconhecido.");
@@ -115,10 +134,17 @@ export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transacti
     for (const value of billIds) { const data = await read("interCobrancas", value); if (data) visit(data); }
     for (const value of ledgerIds) await read("transactions", value);
   }
-  const financiallyBound = financial || sessionIds.size > 0 || batchIds.size > 0 || billIds.size > 0 || ledgerIds.size > 0;
+  // Header links are aggregate evidence. Complete, attributed items can prove that they belong only to siblings.
+  const financiallyBound = financial || header?.status === "approved" || Boolean(headerBound && items.empty);
   const previousRow = previous.docs[0];
-  const legacyRecord = previousRow ? { ...previousRow.data(), id: previousRow.id, source: "legacy_approval" as const,
-    sessionId: previousRow.ref.parent.parent!.id } as CashCountingSessionOperator : null;
+  let legacyRecord: CashCountingSessionOperator | null = null;
+  if (previousRow) {
+    const parent = previousRow.ref.parent.parent!, session = await tx.get(parent);
+    authorizeCountingSourceSession(session.data() as CashCountingSession | undefined, context, permission, permission === "approve");
+    const full = await tx.get(previousRow.ref);
+    if (full.get("source") === "manual_deposit") countingFailure("CLAIM_INVALID", "Contagem independente sem reserva durável correspondente.");
+    legacyRecord = { ...full.data(), id: full.id, source: "legacy_approval", sessionId: parent.id } as CashCountingSessionOperator;
+  }
   const line = cash.data();
   if (line && (line.workspaceId !== scope.workspaceId || line.kioskId !== scope.kioskId || line.date !== scope.refDate || line.operatorId !== scope.operatorId)) countingFailure("LEGACY_SCOPE", "Linha física fora da identidade da contagem.");
   const draft = line && line.countedCents !== null && Number.isSafeInteger(line.countedCents) && line.countedBy && !String(line.countedBy).startsWith("system:")

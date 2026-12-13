@@ -36,7 +36,7 @@ async function loadAuthorized(request: NextRequest, routeContext: RouteContext, 
   if (!header || header.workspaceId !== context.workspace_id) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
   try { assertCashClosureAccess(context, permission, header.kioskId); }
   catch { throw new AppError({ code: "CASH_CLOSURE_VIEW_FORBIDDEN", kind: "AUTHORIZATION" }); }
-  const result = await getCashClosure(closureId, { includeIndependent: true });
+  const result = await getCashClosure(closureId, { includeIndependent: true, authorizationContext: context });
   if (!result) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
   try {
     assertCashClosureAccess(context, permission, result.closure.kioskId);
@@ -125,6 +125,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
       parsed.data.lines,
       cashClosureActor(context),
       {
+        authorizationContext: context,
         editReported,
         editCounted,
         requireCountingSessionForCountedChanges: true,
@@ -133,5 +134,5 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
           context.isDefaultAdmin || context.permissions.financial?.cashClosures?.reopen === true,
       },
     ).catch(mapDraftError);
-    return NextResponse.json(result.depositCountEvidence?.length ? await getCashClosure(closureId, { includeIndependent: true }) : saved);
+    return NextResponse.json(result.depositCountEvidence?.length ? await getCashClosure(closureId, { includeIndependent: true, authorizationContext: context }) : saved);
 });

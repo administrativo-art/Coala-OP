@@ -1168,7 +1168,7 @@ export async function registerManualDepositCount(sessionId: string, body: unknow
     if (!snapshot.exists) countingFailure("SESSION_NOT_FOUND", "Sessão não encontrada.", "NOT_FOUND");
     const session = normalizeSession(snapshotValue<CashCountingSession>(snapshot));
     assertDepositCountSessionAccess(context, session);
-    const existing = await readIndependentCount(transaction, scope);
+    const existing = await readIndependentCount(transaction, scope, context, "approve", true);
     if (existing.record) {
       const original = await transaction.get(financialDbAdmin.collection(SESSIONS).doc(existing.record.sessionId));
       if (!original.exists) countingFailure("CLAIM_INVALID", "Sessão original ausente.");
@@ -1178,7 +1178,7 @@ export async function registerManualDepositCount(sessionId: string, body: unknow
     }
     if (existing.claim) countingFailure("LEGACY_BOUND", "Esta chave já está reservada por um vínculo financeiro legado.");
     if (!identity || !catalog) countingFailure("SOURCE_CHANGED", "A origem mudou durante o registro. Atualize a consulta.");
-    const legacy = await inspectLegacyDepositSource(transaction, scope);
+    const legacy = await inspectLegacyDepositSource(transaction, scope, context);
     if (legacy.financiallyBound) {
       if (!legacy.legacyRecord || legacy.legacyRecord.countedCashCents !== input.countedCashCents) countingFailure("LEGACY_BOUND", "Há vínculo financeiro legado nesta chave. Recupere e confira a contagem anterior.");
       const original = await transaction.get(financialDbAdmin.collection(SESSIONS).doc(legacy.legacyRecord!.sessionId));
@@ -1229,7 +1229,7 @@ export async function correctManualDepositCount(sessionId: string, id: string, b
     for (const kioskId of session.kioskIds) assertCashClosureAccess(context, "reopen", kioskId);
     const ref = sessionRef.collection(SESSION_OPERATORS).doc(id), snapshot = await transaction.get(ref), row = snapshot.data() as CashCountingSessionOperator | undefined;
     if (!row || row.source !== "manual_deposit" || !row.refDate || !row.countKey) countingFailure("SOURCE_INVALID", "A correção exige uma contagem independente identificada.");
-    const source = await readIndependentCount(transaction, { workspaceId: context.workspace_id, kioskId: row!.kioskId, refDate: row!.refDate!, operatorId: row!.operatorId });
+    const source = await readIndependentCount(transaction, { workspaceId: context.workspace_id, kioskId: row!.kioskId, refDate: row!.refDate!, operatorId: row!.operatorId }, context, "approve", true);
     if (!source.record || source.record.id !== id || source.record.sessionId !== sessionId || source.claim!.version !== input.expectedVersion) countingFailure("VERSION_CONFLICT", "A versão da contagem mudou. Atualize antes de corrigir.");
     const historical = await transaction.get(financialDbAdmin.collection(DEPOSIT_BATCHES).where("workspaceId", "==", context.workspace_id).where("countingSessionId", "==", sessionId).limit(101));
     if (historical.size > 100 || historical.docs.some(doc => !session.batchIds.includes(doc.id))) countingFailure("FINANCIAL_HISTORY", "Histórico de composição incompleto ou fora do limite; confira antes de corrigir.");
@@ -1268,10 +1268,10 @@ export async function lookupDepositCount(scope: { workspaceId: string; kioskId: 
       const session = await transaction.get(financialDbAdmin.collection(SESSIONS).doc(key.claim.sessionId!));
       if (!session.exists) countingFailure("CLAIM_INVALID", "Sessão original ausente.");
       assertDepositCountSessionAccess(context, normalizeSession(snapshotValue<CashCountingSession>(session)), "view");
-      const value = await readIndependentCount(transaction, scope);
+      const value = await readIndependentCount(transaction, scope, context);
       return { state: "counted" as const, record: value.record, key: key.ref.id };
     }
-    const legacy = await inspectLegacyDepositSource(transaction, scope);
+    const legacy = await inspectLegacyDepositSource(transaction, scope, context, "view");
     if (legacy.legacyRecord) {
       const session = await transaction.get(financialDbAdmin.collection(SESSIONS).doc(legacy.legacyRecord.sessionId));
       if (!session.exists) countingFailure("LEGACY_REFERENCE", "Sessão original ausente.");

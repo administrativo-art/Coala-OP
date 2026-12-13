@@ -2,25 +2,24 @@ import "server-only";
 import { financialDbAdmin as db } from "@/lib/firebase-financial-admin";
 import type { CashClosure, CashClosureLine } from "../cash-closures/types";
 import type { CashCountingSessionOperator } from "./types";
-import { countingFailure } from "./deposit-source.server";
+import type { ServerUserContext } from "@/lib/auth-server";
+import { readIndependentCount, countingFailure } from "./deposit-source.server";
 import { financeExpectedCentsForLine, financeReportedCentsForLine } from "../cash-closures/supply-classification";
 
-export async function loadIndependentCashCounts(closure: CashClosure) {
+export async function readIndependentCashCountsForOperators(tx: FirebaseFirestore.Transaction, closure: CashClosure,
+  operatorIds: string[], context?: ServerUserContext) {
+  const ids = [...new Set(operatorIds)];
+  if (ids.length > 50) countingFailure("EVIDENCE_LIMIT", "Mais de50 operadores na auditoria desta unidade/data.");
+  const sources = await Promise.all(ids.map(operatorId => readIndependentCount(tx, { workspaceId: closure.workspaceId,
+    kioskId: closure.kioskId, refDate: closure.date, operatorId }, context)));
+  return sources.flatMap(source => source.record ? [source.record] : []);
+}
+export async function loadIndependentCashCounts(closure: CashClosure, context?: ServerUserContext) {
   const claims = await db.collection("cashCountingOperatorKeys").where("workspaceId", "==", closure.workspaceId).where("kioskId", "==", closure.kioskId)
     .where("refDate", "==", closure.date).limit(51).get();
   if (claims.size > 50) countingFailure("EVIDENCE_LIMIT", "Mais de50 vínculos na auditoria desta unidade/data.");
-  const manual = claims.docs.filter(doc => doc.get("source") === "manual_deposit");
-  if (!manual.length) return [];
-  for (const claim of manual) if (![claim.get("sessionId"), claim.get("sessionOperatorId")].every(value => typeof value === "string" && value.length > 0 && value.length <= 500 && !value.includes("/"))) countingFailure("CLAIM_INVALID", "Endereço de contagem inválido.");
-  const rows = await db.getAll(...manual.map(doc => db.collection("cashCountingSessions").doc(doc.get("sessionId")).collection("operators").doc(doc.get("sessionOperatorId"))));
-  return rows.map((row, index) => {
-    const record = row.data() as CashCountingSessionOperator | undefined, claim = manual[index];
-    if (!record || record.source !== "manual_deposit" || record.version !== claim.get("version") || record.countKey !== claim.id
-      || record.workspaceId !== closure.workspaceId || record.kioskId !== closure.kioskId || record.refDate !== closure.date
-      || record.operatorId !== claim.get("operatorId") || record.operatorNamespace !== "pdvlegal.usuariopdv"
-      || !record.countedBy || record.countedBy.startsWith("system:") || !record.countedAt || !Number.isSafeInteger(record.countedCashCents) || record.countedCashCents < 0) countingFailure("CLAIM_INVALID", "Referência de contagem inconsistente.");
-    return record!;
-  });
+  const ids = claims.docs.filter(doc => doc.get("source") === "manual_deposit").map(doc => String(doc.get("operatorId")));
+  return db.runTransaction(tx => readIndependentCashCountsForOperators(tx, closure, ids, context));
 }
 /** Presentation and transaction-local audit projection; never persists into the PDV source line. */
 export function projectIndependentCashCount(line: CashClosureLine, record?: CashCountingSessionOperator | null): CashClosureLine {
