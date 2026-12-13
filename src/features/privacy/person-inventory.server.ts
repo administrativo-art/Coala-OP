@@ -167,6 +167,19 @@ function coherentPurchasePixIndication(request: FirebaseFirestore.DocumentData, 
 }
 
 export async function canViewPersonSourceRow(actor: ServerUserContext, source: Source, doc: FirebaseFirestore.QueryDocumentSnapshot) {
+  if (source.id === "cash-closure-audit-actors") {
+    const data = doc.data();
+    if (doc.ref.path.split("/").length !== 2 || doc.ref.parent.id !== "cashClosureAuditLogs"
+      || !canViewPersonSource(actor, source) || data.workspaceId !== actor.workspace_id
+      || typeof data.userId !== "string" || data.userId.startsWith("system:")
+      || typeof data.closureId !== "string" || !data.closureId || data.closureId.includes("/") || data.closureId.length > 300) return false;
+    const parentCollection = sourceById("cash-closure-line-counters")?.parentCollection;
+    if (parentCollection !== "cashClosures") return false;
+    const closure = await financialDbAdmin.collection(parentCollection).doc(data.closureId).get();
+    const parent = closure.data();
+    if (!closure.exists || parent?.workspaceId !== data.workspaceId) return false;
+    return canViewPersonRecord(actor, source, { ...data, kioskId: parent.kioskId });
+  }
   if (["payroll-regional-original-actors", "payroll-regional-original-participants"].includes(source.id))
     return doc.get("archiveContext") === "regionalPayroll" && doc.get("accessPolicyId") === "ADMIN_ONLY"
       && canViewPersonRecord(actor, source, doc.data());
@@ -343,7 +356,7 @@ export async function collectPersonSource(params: {
       : group ? db.collectionGroup(source.collection) : db.collection(source.collection);
     let query: FirebaseFirestore.Query = collection;
     if (source.field !== "__parent__") query = source.namespace === "subjectKeys" ? query.where(source.field, "array-contains-any", prepared.resolution.refs.map(subjectKey)) : query.where(source.field, source.queryMode === "array-contains" ? "array-contains" : "==", value);
-    if (source.id === "day-off-operation-subjects" || ["responsibility-admin", "payroll-admin", "payroll-reference", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
+    if (source.id === "day-off-operation-subjects" || source.id === "cash-closure-audit-actors" || ["responsibility-admin", "payroll-admin", "payroll-reference", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
     else if (DP_ADMIN_POLICIES.has(source.permissionPolicy)) query = query.where(Filter.or(
       Filter.where("workspaceId", "==", actor.workspace_id), Filter.where("workspace_id", "==", actor.workspace_id),
     ));
@@ -368,6 +381,7 @@ export async function collectPersonSource(params: {
     const items: ReturnType<typeof referenceItem>[] = [];
     while (reads < PERSON_SOURCE_READ_BUDGET && queries < PERSON_SOURCE_QUERY_BUDGET && items.length < limit) {
       const costPerRow = source.id === "financial-purchase-pix-event-confirmers" ? 3
+        : source.id === "cash-closure-audit-actors" ? 2
         : source.scopePolicy === "classification-receipt" || group || ["financial-entity-person-pix-requests", "financial-purchase-pix-request-confirmers"].includes(source.id) ? 2 : 1;
       const batchSize = Math.min(Math.floor((PERSON_SOURCE_READ_BUDGET - reads) / costPerRow), Math.max(20, limit));
       if (!batchSize) break;

@@ -45,3 +45,18 @@ test("deleting the structural comma preserves currency units, including a select
   assert.deepEqual(editCentsInput("825", 1, "81,25", "deleteContentBackward"), { accepted: true, cents: 825, text: "8,25", caret: 1 });
   assert.deepEqual(editCentsInput("", 0, "81,25", "deleteContentBackward"), { accepted: true, cents: null, text: "", caret: 0 });
 });
+
+test("partial replacement crossing the comma retains cents, while complete replacement enters whole reais", () => {
+  for (const inputType of ["insertText", "insertReplacementText", "insertFromPaste"]) {
+    assert.deepEqual(editCentsInput("8325", 2, "81,25", inputType, { start: 1, end: 3, data: "3" }),
+      { accepted: true, cents: 8325, text: "83,25", caret: 2 });
+    assert.deepEqual(editCentsInput("3", 1, "81,25", inputType, { start: 0, end: 5, data: "3" }),
+      { accepted: true, cents: 300, text: "3,00", caret: 1 });
+  }
+  assert.deepEqual(editCentsInput("8325", 2, "81,25", "insertReplacementText", { start: 1, end: 3, data: null }),
+    { accepted: true, cents: 8325, text: "83,25", caret: 2 });
+  assert.deepEqual(editCentsInput("81.00025", 6, "81,25", "insertFromPaste", { start: 1, end: 3, data: "1.000" }),
+    { accepted: true, cents: 8100025, text: "81.000,25", caret: 6 });
+  assert.equal(editCentsInput("83,5025", 5, "81,25", "insertFromPaste", { start: 1, end: 3, data: "3,50" }).accepted, false);
+  assert.equal(editCentsInput("8325", 2, "81,25", "insertText", { start: 1, end: 3, data: "4" }).accepted, false);
+});

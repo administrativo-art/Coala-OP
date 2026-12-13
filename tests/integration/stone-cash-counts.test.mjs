@@ -13,6 +13,7 @@ const { dailySalesReviewIdentityId } = await import("../../src/features/financia
 const { POST } = await import("../../src/app/api/financial/cash-closures/stone-counts/route.ts");
 const { PATCH } = await import("../../src/app/api/financial/cash-closures/[closureId]/route.ts");
 const { createCashCountingSession, cancelCashCountingSession } = await import("../../src/features/financial/cash-counting-sessions/repository.server.ts");
+const { acknowledgeStoneManualDraft, stoneManualDraftKey } = await import("../../src/features/financial/cash-closures/stone-count-draft.ts");
 const date = "2026-11-28", kioskId = "stone-cash-demo", id = `${kioskId}_${date}`, workspace = "coala";
 const actor = { userId: "stone-cash-admin", userName: "Demo" };
 const context = { decoded: { uid: actor.userId }, userDoc: {}, workspace_id: workspace, isDefaultAdmin: true, permissions: {} };
@@ -42,6 +43,9 @@ const collect = () => collectStoneCashDay(requestBody, context, AbortSignal.time
 const http = (token, body) => POST(new NextRequest("http://localhost/api/financial/cash-closures/stone-counts", {
   method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body),
 }), {});
+const patch = body => PATCH(new NextRequest(`http://localhost/api/financial/cash-closures/${id}`, {
+  method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokens[0]}` }, body: JSON.stringify(body),
+}), { params: Promise.resolve({ closureId: id }) });
 test.before(async () => {
   Object.assign(process.env, env);
   globalThis.fetch = async (input, init) => {
@@ -214,4 +218,104 @@ test("generic resync never invalidates an approved Stone count or rewrites its c
   const read = await getCashClosure(id), line = read.lines.find(row => row.id === "42_debit_card");
   assert.equal(line.countedCents, 1000); assert.equal(line.countedBy, "system:stone-cash-proof");
   assert.equal(line.stoneCountProof.status, "valid"); assert.equal(read.closure.status, "approved");
+});
+
+test("real PATCH rejects stale page values and notes for unassumed valid/stale Stone; unchanged values keep the automatic actor", async () => {
+  const source = await collect(); await applyStoneCashDay(source, source.prepared.preview.previewHash, context);
+  const session = await createCashCountingSession({ workspaceId: workspace, units: [{ id: kioskId, name: "Demo" }], actor });
+  try {
+    for (const stale of [false, true]) {
+      if (stale) await parent.collection("lines").doc("42_debit_card").update({ "stoneCountProof.status": "stale", "stoneCountProof.staleReason": "stone_evidence_changed" });
+      for (const edit of [{ countedCents: 100 }, { note: "Stale browser note" }]) {
+        const before = await rawState();
+        assert.equal((await patch({ countingSessionId: session.id, lines: [{ id: "42_cash", countedCents: 8200 }, { id: "42_debit_card", ...edit }] })).status, 409);
+        assert.deepEqual(await rawState(), before);
+      }
+      const before = (await parent.collection("lines").doc("42_debit_card").get()).data();
+      assert.equal((await patch({ countingSessionId: session.id, lines: [{ id: "42_debit_card", countedCents: before.countedCents }] })).status, 200);
+      assert.deepEqual((await parent.collection("lines").doc("42_debit_card").get()).data(), before);
+    }
+  } finally {
+    await cancelCashCountingSession({ workspaceId: workspace, sessionId: session.id, reason: "Limpar sessão demo do teste", actor });
+    await db.recursiveDelete(db.collection("cashCountingSessions").doc(session.id));
+  }
+});
+
+test("explicit stale proof assumption acknowledges edited, same and null counts and later apply never refills manual mode", async () => {
+  const first = await collect(); await applyStoneCashDay(first, first.prepared.preview.previewHash, context);
+  native[0].itens[1].valorpdv = 11;
+  const changed = await collect(); await applyStoneCashDay(changed, changed.prepared.preview.previewHash, context);
+  const ref = parent.collection("lines").doc("42_debit_card"), stale = (await ref.get()).data();
+  const session = await createCashCountingSession({ workspaceId: workspace, units: [{ id: kioskId, name: "Demo" }], actor });
+  try {
+    for (const [iteration, value] of [777, 888, null].entries()) {
+      await ref.set({ ...stale, countedCents: iteration === 1 ? 888 : null, countedBy: iteration === 1 ? "system:stone-cash-proof" : null });
+      const oldReason = stale.stoneCountProof.staleReason;
+      const response = await patch({ countingSessionId: session.id, lines: [{ id: ref.id, countedCents: value, manualOverride: true }] });
+      assert.equal(response.status, 200);
+      const payload = await response.json();
+      const key = stoneManualDraftKey(id, ref.id), pending = new Map([[key, iteration + 1]]);
+      acknowledgeStoneManualDraft(pending, new Map(pending), id, payload.lines);
+      assert.equal(pending.size, 0);
+      const saved = (await ref.get()).data();
+      assert.equal(saved.countedCents, value); assert.equal(saved.stoneCountProof.staleReason, "manual_count");
+      assert.equal(saved.countedBy, value === null ? null : actor.userId);
+      const history = await db.collection("cashClosureAuditLogs").where("closureId", "==", id).where("action", "==", "stone_count_overridden").limit(20).get();
+      assert.ok(history.docs.some(row => row.get("previousValue.proof.staleReason") === oldReason && row.get("newValue.countedCents") === value));
+      native[0].itens[1].valorpdv = 10;
+      const retry = await collect();
+      assert.equal(retry.prepared.targets.length, 0);
+      assert.equal((await applyStoneCashDay(retry, retry.prepared.preview.previewHash, context)).changed, false);
+      assert.deepEqual((await ref.get()).data(), saved);
+    }
+  } finally {
+    await cancelCashCountingSession({ workspaceId: workspace, sessionId: session.id, reason: "Limpar sessão demo do teste", actor });
+    await db.recursiveDelete(db.collection("cashCountingSessions").doc(session.id));
+  }
+});
+
+test("opposite operator name/document order applies and replays with one canonical preview hash", async () => {
+  for (const [operatorId, name] of [["42", "Zeta"], ["99", "Alfa"]]) {
+    const rows = await parent.collection("lines").where("operatorId", "==", operatorId).limit(10).get();
+    for (const row of rows.docs) await row.ref.update({ operatorName: name });
+    await parent.collection("cashClosureOperators").doc(operatorId).update({ operatorName: name });
+  }
+  const source = await collect();
+  assert.equal((await applyStoneCashDay(source, source.prepared.preview.previewHash, context)).changed, true);
+  const again = await collect();
+  assert.equal(again.prepared.preview.previewHash, source.prepared.preview.previewHash);
+  assert.equal((await applyStoneCashDay(again, source.prepared.preview.previewHash, context)).changed, false);
+  native[0].itens[1].valorpdv = 11;
+  const stale = await collect();
+  assert.equal((await applyStoneCashDay(stale, stale.prepared.preview.previewHash, context)).changed, true);
+  const after = await rawState(), staleAgain = await collect();
+  assert.equal(staleAgain.prepared.preview.previewHash, stale.prepared.preview.previewHash);
+  assert.equal((await applyStoneCashDay(staleAgain, stale.prepared.preview.previewHash, context)).changed, false);
+  assert.deepEqual(await rawState(), after);
+});
+
+test("cash audit actor discovery validates canonical parent, tenant, unit, permission and separates system/external subjects", async () => {
+  const { sourceById } = await import("../../src/features/privacy/person-inventory.ts");
+  const { canViewPersonSourceRow } = await import("../../src/features/privacy/person-inventory.server.ts");
+  const source = sourceById("cash-closure-audit-actors");
+  const scoped = { ...context, isDefaultAdmin: false, userDoc: { unitAccessScope: "selected", unitAccessUnitIds: [kioskId] },
+    permissions: { financial: { view: true, cashClosures: { view: true } } } };
+  const ref = db.collection("cashClosureAuditLogs").doc("stone-audit-scope-test");
+  const spoof = db.collection("stone-audit-spoof").doc("same-id");
+  const row = { workspaceId: workspace, closureId: id, userId: actor.userId, operatorId: "42" };
+  try {
+    await ref.set(row);
+    assert.equal(await canViewPersonSourceRow(scoped, source, await ref.get()), true);
+    assert.equal(await canViewPersonSourceRow({ ...scoped, permissions: {} }, source, await ref.get()), false);
+    assert.equal(await canViewPersonSourceRow({ ...scoped, userDoc: { unitAccessScope: "selected", unitAccessUnitIds: ["other"] } }, source, await ref.get()), false);
+    for (const change of [{ workspaceId: "other" }, { closureId: "missing" }, { userId: "system:job" }]) {
+      await ref.set({ ...row, ...change });
+      assert.equal(await canViewPersonSourceRow(scoped, source, await ref.get()), false);
+    }
+    await ref.set(row); await parent.update({ workspaceId: "other" });
+    assert.equal(await canViewPersonSourceRow(context, source, await ref.get()), false);
+    await parent.update({ workspaceId: workspace });
+    await spoof.set(row);
+    assert.equal(await canViewPersonSourceRow(context, source, await spoof.get()), false);
+  } finally { await ref.delete(); await spoof.delete(); }
 });

@@ -557,13 +557,14 @@ export function recalculateCountedLine(
   note: string | null,
   actorId: string,
   now: string,
+  manualStoneOverride = false,
 ): CashClosureLine {
   const financeExpectedCents = financeExpectedCentsForLine(line);
   const financeReportedCents = financeReportedCentsForLine(line);
   const differenceCents = line.nativeConferenceMissing || countedCents === null ? null : countedCents - financeExpectedCents;
   return {
     ...line,
-    ...(line.stoneCountProof?.status === "valid" && actorId !== STONE_COUNT_ACTOR
+    ...(line.stoneCountProof && (line.stoneCountProof.status === "valid" || manualStoneOverride) && actorId !== STONE_COUNT_ACTOR
       ? { stoneCountProof: { ...line.stoneCountProof, status: "stale" as const, staleAt: now, staleReason: "manual_count" as const } } : {}),
     countedCents,
     conferenceDifferenceCents:

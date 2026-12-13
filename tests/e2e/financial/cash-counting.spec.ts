@@ -449,6 +449,47 @@ test("entrada natural em reais mantém cursor, colagem e limpeza no caixa", asyn
   await cash.fill("");
   await cash.pressSequentially("81,25");
   await expect(cash).toHaveValue("81,25");
+  const endpoint = `/api/financial/cash-closures/${fixture.closureId}`;
+  const typedReplacement = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+    && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_cash") && line.countedCents === 8325), { timeout: 60_000 });
+  await cash.evaluate(element => (element as HTMLInputElement).setSelectionRange(1, 3));
+  await cash.pressSequentially("3");
+  await expect(cash).toHaveValue("83,25");
+  expect((await typedReplacement).status()).toBe(200);
+  expect((await fixture.read("cash")).countedCents).toBe(8325);
+  await cash.fill("81,25");
+  const wholeReplacement = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+    && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_cash") && line.countedCents === 300), { timeout: 60_000 });
+  await cash.evaluate(element => { const input = element as HTMLInputElement; input.setSelectionRange(0, input.value.length); });
+  await cash.pressSequentially("3");
+  await expect(cash).toHaveValue("3,00");
+  expect((await wholeReplacement).status()).toBe(200);
+  expect((await fixture.read("cash")).countedCents).toBe(300);
+  await cash.fill("81,25");
+  const pastedReplacement = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+    && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_cash") && line.countedCents === 8325), { timeout: 60_000 });
+  await cash.evaluate(element => {
+    const input = element as HTMLInputElement;
+    input.setSelectionRange(1, 3);
+    const clipboardData = new DataTransfer(); clipboardData.setData("text", "3");
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(cash).toHaveValue("83,25");
+  expect((await pastedReplacement).status()).toBe(200);
+  expect((await fixture.read("cash")).countedCents).toBe(8325);
+  await cash.fill("81,25");
+  await cash.evaluate(element => {
+    const input = element as HTMLInputElement;
+    input.setSelectionRange(1, 3);
+    input.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertReplacementText", data: "3" }));
+    const start = input.selectionStart!, end = input.selectionEnd!;
+    const next = input.value.slice(0, start) + "3" + input.value.slice(end);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, next);
+    input.setSelectionRange(start + 1, start + 1);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: "3" }));
+  });
+  await expect(cash).toHaveValue("83,25");
+  await cash.fill("81,25");
   await cash.evaluate(element => (element as HTMLInputElement).setSelectionRange(3, 3));
   await cash.press("Backspace");
   await expect(cash).toHaveValue("81,25");
@@ -457,7 +498,6 @@ test("entrada natural em reais mantém cursor, colagem e limpeza no caixa", asyn
   await expect(cash).toHaveValue("8,25");
   await cash.fill("0");
   await expect(cash).toHaveValue("0,00");
-  const endpoint = `/api/financial/cash-closures/${fixture.closureId}`;
   const clearedSave = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
     && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number | null }) => line.id.endsWith("_cash") && line.countedCents === null), { timeout: 60_000 });
   await cash.fill("");

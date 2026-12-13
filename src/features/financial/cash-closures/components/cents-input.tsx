@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import { displayCentsInput, editCentsInput } from "../cents-input-edit";
+import { displayCentsInput, editCentsInput, type CentsInputSelection } from "../cents-input-edit";
 
 type CentsInputProps = {
   value: number | null;
@@ -16,11 +16,24 @@ type CentsInputProps = {
 export function CentsInput({ value, onChange, disabled, className, ariaLabel }: CentsInputProps) {
   const [text, setText] = useState(() => displayCentsInput(value));
   const justFocused = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const pendingEdit = useRef<{ previous: string; inputType: string; selection: CentsInputSelection } | null>(null);
 
   useEffect(() => setText(displayCentsInput(value)), [value]);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    const capture = (event: InputEvent) => {
+      pendingEdit.current = { previous: input.value, inputType: event.inputType ?? "",
+        selection: { start: input.selectionStart ?? 0, end: input.selectionEnd ?? input.value.length, data: event.data ?? null } };
+    };
+    input.addEventListener("beforeinput", capture);
+    return () => input.removeEventListener("beforeinput", capture);
+  }, []);
 
-  function commitEdit(input: HTMLInputElement, raw: string, caret: number, inputType = "") {
-    const edit = editCentsInput(raw, caret, text, inputType);
+  function commitEdit(input: HTMLInputElement, raw: string, caret: number, inputType = "", context = pendingEdit.current) {
+    pendingEdit.current = null;
+    const edit = editCentsInput(raw, caret, context?.previous ?? text, inputType || context?.inputType, context?.selection);
     if (!edit.accepted) { input.value = text; return; }
     setText(edit.text);
     input.value = edit.text;
@@ -50,25 +63,34 @@ export function CentsInput({ value, onChange, disabled, className, ariaLabel }: 
         R$
       </span>
       <input
+        ref={inputRef}
         type="text"
         inputMode="decimal"
         aria-label={ariaLabel}
         disabled={disabled}
         value={text}
         placeholder="0,00"
-        onFocus={(event) => { justFocused.current = true; event.currentTarget.select(); }}
+        onFocus={(event) => { pendingEdit.current = null; justFocused.current = true; event.currentTarget.select(); }}
         onPointerUp={(event) => {
           if (justFocused.current) event.currentTarget.select();
           justFocused.current = false;
         }}
-        onBlur={() => { justFocused.current = false; }}
+        onBlur={() => { pendingEdit.current = null; justFocused.current = false; }}
         onKeyDown={(event) => {
           justFocused.current = false;
-          if (!event.ctrlKey && !event.metaKey && !event.altKey && prepareCharacter(event.currentTarget, event.key)) event.preventDefault();
+          pendingEdit.current = null;
+          if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+            if (prepareCharacter(event.currentTarget, event.key)) event.preventDefault();
+            else if (event.key.length === 1) {
+              const input = event.currentTarget;
+              pendingEdit.current = { previous: input.value, inputType: "insertText",
+                selection: { start: input.selectionStart ?? 0, end: input.selectionEnd ?? input.value.length, data: event.key } };
+            }
+          }
         }}
         onBeforeInput={(event) => {
           const character = (event.nativeEvent as InputEvent).data ?? (event as unknown as { data?: string }).data ?? null;
-          if (prepareCharacter(event.currentTarget, character)) event.preventDefault();
+          if (prepareCharacter(event.currentTarget, character)) { pendingEdit.current = null; event.preventDefault(); }
         }}
         onPaste={(event) => {
           event.preventDefault();
@@ -76,7 +98,8 @@ export function CentsInput({ value, onChange, disabled, className, ariaLabel }: 
           const input = event.currentTarget;
           const inserted = event.clipboardData.getData("text");
           const start = input.selectionStart ?? 0, end = input.selectionEnd ?? input.value.length;
-          commitEdit(input, input.value.slice(0, start) + inserted + input.value.slice(end), start + inserted.length);
+          commitEdit(input, input.value.slice(0, start) + inserted + input.value.slice(end), start + inserted.length, "insertFromPaste",
+            { previous: input.value, inputType: "insertFromPaste", selection: { start, end, data: inserted } });
         }}
         onChange={(event) => {
           const input = event.currentTarget;

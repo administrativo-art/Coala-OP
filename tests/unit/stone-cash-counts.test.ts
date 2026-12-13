@@ -225,3 +225,52 @@ test("approved Stone history remains intact on GET normalization and generic sou
   const absent = mergeBuiltClosureForPersistence({ built: { ...f.built, lines: [] }, existingClosure: f.input.current.closure, existingLines: [line], now });
   assert.equal(absent.lines[0].countedCents, null); assert.equal(absent.lines[0].stoneCountProof?.status, "stale");
 });
+
+test("Stone review: preview hash canonicalizes protected humans and rows despite inverse operator/name/document order", () => {
+  const f = fixture(), base = f.input.current.lines[0];
+  f.input.current.lines.push(
+    { ...base, id: "42_cash", channel: "cash", operatorName: "Zeta", countedCents: 8100, countedBy: "human-a", countedAt: now },
+    { ...base, id: "99_cash", channel: "cash", operatorId: "99", operatorName: "Alfa", countedCents: 1000, countedBy: "human-b", countedAt: now },
+    { ...base, id: "99_debit_card", operatorId: "99", operatorName: "Alfa", countedCents: 1000, countedBy: "human-b", countedAt: now },
+  );
+  f.input.current.operators = buildCashClosureOperators({ ...f.input.current, now }).operators;
+  const first = f.prepare();
+  f.input.current.lines.reverse(); f.input.current.operators.reverse();
+  const reordered = f.prepare();
+  assert.equal(reordered.preview.previewHash, first.preview.previewHash);
+  assert.deepEqual(reordered.preview.rows, first.preview.rows);
+  const target = reordered.targets[0];
+  f.input.current.lines = f.input.current.lines.map(line => line.id === target.line.id
+    ? { ...recalculateCountedLine(target.line, 1000, null, STONE_COUNT_ACTOR, now), stoneCountProof: target.proof } : line);
+  assert.equal(f.prepare().preview.previewHash, first.preview.previewHash);
+});
+
+test("Stone review: validated explicit assumption converts stale proofs to manual_count for changed, identical and null values", () => {
+  const target = fixture().prepare().targets[0];
+  const line = { ...target.line, countedCents: 1000, countedBy: STONE_COUNT_ACTOR,
+    stoneCountProof: { ...target.proof, status: "stale" as const, staleReason: "stone_evidence_changed" as const } };
+  for (const value of [999, 1000, null]) {
+    const manual = recalculateCountedLine(line, value, null, "human", now, true);
+    assert.equal(manual.stoneCountProof?.status, "stale");
+    assert.equal(manual.stoneCountProof?.staleReason, "manual_count");
+    assert.equal(manual.stoneCountProof?.evidenceHash, target.proof.evidenceHash);
+    assert.equal(manual.countedBy, value === null ? null : "human");
+  }
+  assert.equal(line.stoneCountProof.staleReason, "stone_evidence_changed");
+});
+
+test("Stone review: own changed source with stale review remains unproven and explicit manual mode survives refresh", () => {
+  const f = fixture(), target = f.prepare().targets[0];
+  f.input.current.lines[0] = { ...recalculateCountedLine(target.line, 1000, null, STONE_COUNT_ACTOR, now), stoneCountProof: target.proof };
+  f.input.result.cases[0].kind = "status_mismatch";
+  f.input.result.cases[0].reviewStatus = "attention_required";
+  const oldReview = f.prepare();
+  assert.equal(oldReview.targets.length, 0); assert.equal(oldReview.invalidations.length, 0);
+  assert.equal(oldReview.preview.rows[0].reason, "requires_review_collection");
+  f.input.review = buildDailySalesReviewTransition({ result: f.input.result, actorId: "demo", now }).next!;
+  assert.equal(f.prepare().invalidations.length, 1);
+  f.input.current.lines[0] = recalculateCountedLine(f.input.current.lines[0], null, null, "human", now, true);
+  const manual = f.prepare();
+  assert.equal(manual.targets.length, 0); assert.equal(manual.invalidations.length, 0);
+  assert.equal(f.input.current.lines[0].stoneCountProof?.staleReason, "manual_count");
+});

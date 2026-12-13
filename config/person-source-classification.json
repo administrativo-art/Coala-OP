@@ -78,19 +78,25 @@
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",
-      "functionSha256": "72f3364ea871b73cf856d2df872a47d2ba21048248ccd8dfe950293eafc008b4"
+      "functionSha256": "8889eb0ecc5563ad98a42a7565517ad8a58360a1d9248a261e52dbb43f9157de"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(\"employees\").doc(value).collection(source.collection)",
-      "functionSha256": "72f3364ea871b73cf856d2df872a47d2ba21048248ccd8dfe950293eafc008b4"
+      "functionSha256": "8889eb0ecc5563ad98a42a7565517ad8a58360a1d9248a261e52dbb43f9157de"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collectionGroup(source.collection)",
-      "functionSha256": "72f3364ea871b73cf856d2df872a47d2ba21048248ccd8dfe950293eafc008b4"
+      "functionSha256": "8889eb0ecc5563ad98a42a7565517ad8a58360a1d9248a261e52dbb43f9157de"
+    },
+    {
+      "file": "src/features/privacy/person-inventory.server.ts",
+      "function": "canViewPersonSourceRow",
+      "call": "financialDbAdmin.collection(parentCollection)",
+      "functionSha256": "a3596ca5ca7bff29c02ca7a5b94e0b705c0f6d9bd809f9c54276e174927aeecb"
     },
     {
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",

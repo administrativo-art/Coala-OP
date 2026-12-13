@@ -621,6 +621,16 @@ export async function saveCashClosureDraft(
       }
       manualStoneOverrideIds.add(line.id);
     }
+    for (const update of updates) {
+      const current = normalizedById.get(update.id);
+      const unassumedStone = current?.stoneCountProof && current.stoneCountProof.staleReason !== "manual_count";
+      const changed = current && ((update.countedCents !== undefined && update.countedCents !== current.countedCents)
+        || (update.note !== undefined && (update.note?.trim() || null) !== current.note));
+      if (unassumedStone && changed && !manualStoneOverrideIds.has(update.id)) {
+        throw new AppError({ code: "CASH_STONE_MANUAL_INTENT_REQUIRED", kind: "CONFLICT",
+          safeMessage: "A conferência Stone mudou. Recarregue ou escolha usar contagem manual antes de editar." });
+      }
+    }
     const legacyNativeCountIds = new Set(normalized.lines.filter((current) => {
       const update = updateById.get(current.id);
       return permissions.editCounted && !finalizedOperatorIds.has(current.operatorId)
@@ -717,6 +727,7 @@ export async function saveCashClosureDraft(
             countedNote,
             automatic ? "system:pdv" : actor.userId,
             now,
+            manualStoneOverrideIds.has(current.id),
           );
         }
       }

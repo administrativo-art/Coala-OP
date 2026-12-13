@@ -1,13 +1,31 @@
 const WHOLE_FORMAT = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
 
+export type CentsInputSelection = { start: number; end: number; data: string | null };
+
 export function displayCentsInput(cents: number | null) {
   if (cents === null) return "";
   return `${WHOLE_FORMAT.format(Math.floor(cents / 100))},${String(cents % 100).padStart(2, "0")}`;
 }
 
 /** BRL text uses whole reais until an explicit comma; the model remains integer cents. */
-export function editCentsInput(raw: string, caret = raw.length, previous = "", inputType = "") {
+export function editCentsInput(raw: string, caret = raw.length, previous = "", inputType = "", selection?: CentsInputSelection) {
   const oldComma = previous.indexOf(",");
+  if (inputType.startsWith("insert") && selection && oldComma >= 0
+    && selection.start <= oldComma && selection.end > oldComma
+    && !(selection.start === 0 && selection.end === previous.length)) {
+    const { start, end } = selection;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > previous.length || start >= end) return { accepted: false as const };
+    const before = previous.slice(0, start), after = previous.slice(end);
+    if (!raw.startsWith(before) || !raw.endsWith(after) || raw.length < before.length + after.length) return { accepted: false as const };
+    const inserted = raw.slice(before.length, raw.length - after.length);
+    if (selection.data !== null && inserted !== selection.data) return { accepted: false as const };
+    if (!inserted.includes(",")) {
+      // A partial replacement keeps the unselected fractional text in its currency unit.
+      const whole = before + inserted;
+      raw = `${whole},${previous.slice(Math.max(end, oldComma + 1))}`;
+      caret = whole.length;
+    }
+  }
   if (raw && inputType.startsWith("delete") && oldComma >= 0 && !raw.includes(",")) {
     const end = caret + previous.length - raw.length;
     if (caret <= oldComma && end > oldComma && previous.slice(0, caret) + previous.slice(end) === raw) {

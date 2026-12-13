@@ -85,9 +85,13 @@ export function prepareStoneCashDay(input: { current: CashClosureWithLines; resu
         nativeCents: sources?.get(line.channel)?.expectedCents ?? null, grossCents: evidence.grossAmountCents, evidenceHash: proof?.evidenceHash ?? null });
     }
   }
+  rows.sort((a, b) => a.lineId.localeCompare(b.lineId));
+  targets.sort((a, b) => a.line.id.localeCompare(b.line.id));
+  invalidations.sort((a, b) => a.id.localeCompare(b.id));
   const previewHash = stoneCashHash({ scope: result.scope, reviewId, reviewRevision: input.review?.revision ?? null, sourceFingerprint,
     mapping: input.mappingFingerprint, rows: rows.map(row => ({ ...row, status: row.status === "already_applied" ? "eligible" : row.status })),
-    protected: current.lines.filter(hasProtectedCount).map(line => [line.id, line.countedCents, line.countedBy, line.countedAt, line.note]) });
+    protected: current.lines.filter(hasProtectedCount).sort((a, b) => a.id.localeCompare(b.id))
+      .map(line => [line.id, line.countedCents, line.countedBy, line.countedAt, line.note]) });
   return { targets, invalidations, nativeByOperator, stateHash: stoneCashStateHash(current), sourceFingerprint,
     preview: { version: 1 as const, scope: result.scope, reviewId, reviewRevision: input.review?.revision ?? null,
       reviewCurrent, previewHash, rows, bankReceiptConfirmed: false as const,
