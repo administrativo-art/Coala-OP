@@ -341,7 +341,7 @@ for (const surface of ["modal", "página"] as const) {
     const evidence = process.env.CASH_CONFERENCE_EVIDENCE_DIR ?? testInfo.outputDir;
     await mkdir(evidence, { recursive: true });
     const imagePath = (name: string) => `${evidence}/conference-${surface === "modal" ? "modal" : "page"}-${name}.png`;
-    const dto = conferenceUiFixture({ date: fixture.date, closureId: fixture.closureId, kioskId: E2E_CASH_COUNTING.kioskId, operatorId: E2E_CASH_COUNTING.operatorId });
+    const dto = conferenceUiFixture({ date: fixture.date, closureId: fixture.closureId, kioskId: E2E_CASH_COUNTING.kioskId, operatorId: E2E_CASH_COUNTING.operatorId, windowedCredit: true });
     let conferenceGets = 0, conferencePosts = 0;
     let releaseConference!: () => void;
     const conferenceGate = new Promise<void>(resolve => { releaseConference = resolve; });
@@ -410,10 +410,20 @@ for (const surface of ["modal", "página"] as const) {
     await field("Cartão crédito").fill("58");
     releaseConference();
     const paper = area.getByTestId("cash-conference-sheet");
-    await expect(paper.getByText("Agregados legados · sem identificação por cupom", { exact: true })).toBeVisible();
+    await expect(paper.getByText("Base mista · inclui agregados legados", { exact: true })).toBeVisible();
     await expect(field("Cartão crédito")).toHaveValue("58,00");
     expect((await laterDraft).status()).toBe(200);
-    await expect(paper.getByText("Coleta atual consultada · não aplicada", { exact: true })).toBeVisible();
+    await expect(paper.getByText("Coleta atual consultada · não aplicada", { exact: true }).first()).toBeVisible();
+    await expect(paper.getByText("Horário de importação indisponível em 1 canal.", { exact: true })).toBeVisible();
+    await expect(paper.getByText("Horário de importação deste canal não comprovado.", { exact: true })).toBeVisible();
+    await expect(paper.getByText(`Importação comprovada deste canal: ${conferenceTime(dto.operators[0].dailyChannels[1].imported.committedAt)}.`, { exact: true })).toBeVisible();
+    await expect(paper.getByText("Consolidado diário · sem recorte de janela comprovado.", { exact: true })).toBeVisible();
+    const creditWindows = dto.operators[0].importedComparison.filter(row => row.channel === "credit_card");
+    for (const comparison of creditWindows) {
+      const window = comparison.window!;
+      const card = paper.getByTestId("conference-comparison").filter({ hasText: `Terminal ${window.terminalId}` });
+      await expect(card).toContainText(`${conferenceTime(window.startedAt)} → ${conferenceTime(window.endedAt)} · horário de Belém`);
+    }
     await expect(paper.getByText(/Total do fundo não comprovado/)).toBeVisible();
     await expect(paper.getByText(/classificado como fundo de caixa/)).toBeVisible();
     await expect(paper.getByText("PDV sem fundo", { exact: true })).toHaveCount(0);
@@ -434,6 +444,9 @@ for (const surface of ["modal", "página"] as const) {
     expect(panelBox!.x).toBeGreaterThan(paperBox!.x + paperBox!.width - 1);
     await paper.getByRole("heading", { name: E2E_CASH_COUNTING.operatorName, exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: imagePath("desktop") });
+    const firstCreditWindow = paper.getByTestId("conference-comparison").filter({ hasText: "Terminal TERM-B" });
+    await firstCreditWindow.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: imagePath("desktop-windows") });
 
     for (let index = 1; index <= 2; index++) {
       const observation = page.waitForResponse(item => item.request().method() === "POST" && new URL(item.url()).pathname === `${endpoint}/daily-conference`);
@@ -452,6 +465,8 @@ for (const surface of ["modal", "página"] as const) {
     expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await page.screenshot({ path: imagePath("mobile-source") });
+    await firstCreditWindow.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: imagePath("mobile-windows") });
     await field(cashChannel).scrollIntoViewIfNeeded();
     await expect(field(cashChannel)).toHaveValue("81,00"); await expect(field(cashChannel)).toBeEnabled();
     await page.screenshot({ path: imagePath("mobile-count") });

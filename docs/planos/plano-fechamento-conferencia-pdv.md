@@ -1,6 +1,6 @@
 # Conferência diária da base de cupons e encerramento PDV
 
-Situação em13/12/2026: backend B congelado no commit local a44430a79, com testes dirigidos e HTTP aprovados. Edna concluiu a ficha nas duas superfícies: seis testes de apresentação e dois E2Es locais passaram, com inspeção das capturas desktop/móvel. Revisão independente, quality CI e publicação continuam sob responsabilidade de Nemo. Retomada sobre main93899b3 (Stone publicado por Nemo), a partir do WIP localdcb543b resolvido e commitado por Nemo. Cash visual e referências canônicas foram resolvidos na etapa anterior; não são pendências deste plano. O especialista não executa APIs reais nem publicação.
+Situação em13/12/2026: backend B corrigido após revisão no commit local f9686345, com testes dirigidos e HTTP aprovados. Edna ajustou a ficha nas duas superfícies para horários comprovados por operador/canal e identificação de terminal/intervalo; oito testes de apresentação passaram. Os dois E2Es focais passaram novamente, com dez capturas sintéticas desktop/móvel inspecionadas, incluindo dois turnos do mesmo canal e a virada de data. Revisão independente, quality CI e publicação continuam sob responsabilidade de Nemo. Retomada sobre main93899b3 (Stone publicado por Nemo), a partir do WIP localdcb543b resolvido e commitado por Nemo. Cash visual e referências canônicas foram resolvidos na etapa anterior; não são pendências deste plano. O especialista não executa APIs reais nem publicação.
 
 ## Contrato da importação efetivamente aplicada
 
