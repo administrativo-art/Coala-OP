@@ -410,4 +410,7 @@ test('cash sources classify actors under their parent and enforce cash permissio
     assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'other', kioskId: 'unit-a' }), false);
     assert.equal(canViewPersonSource({ ...actor, permissions: { financial: { view: true } } } as typeof actor, source), false);
   }
+  const approvers = PERSON_SOURCES.find(item => item.id === 'cash-closure-operator-approvers')!;
+  assert.equal(approvers.collection, 'cashClosureOperators'); assert.equal(approvers.field, 'approvedBy');
+  assert.equal(approvers.coverage, 'live');
 });

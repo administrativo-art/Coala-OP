@@ -180,7 +180,7 @@ export async function importNativeCashConference(input: {
   const result = await financialDbAdmin.runTransaction(async transaction => {
     const [closureSnapshot, lineSnapshot, operatorSnapshot] = await Promise.all([
       transaction.get(ref), transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)),
-      transaction.get(ref.collection("operators").limit(MAX_CASH_CLOSURE_OPERATORS + 1)),
+      transaction.get(ref.collection(OPERATORS).limit(MAX_CASH_CLOSURE_OPERATORS + 1)),
     ]);
     if (!closureSnapshot.exists) throw new Error("Fechamento não encontrado.");
     assertCashClosureCollectionLimits(lineSnapshot, operatorSnapshot);
@@ -221,7 +221,7 @@ export async function importNativeCashConference(input: {
     const nextClosure = withCashClosureOperatorAggregate(nextBase, operators, now);
     transaction.set(ref, nextClosure);
     for (const line of nextLines.filter(line => line.operatorId === input.operatorId)) transaction.set(ref.collection("lines").doc(line.id), line);
-    transaction.set(ref.collection("operators").doc(target.id), target);
+    transaction.set(ref.collection(OPERATORS).doc(target.id), target);
     writeAudit(transaction, { workspaceId: closure.workspaceId, closureId: input.id, operatorId: input.operatorId,
       action: "native_conference_imported", actor: { userId: input.context.decoded.uid, userName: input.context.decoded.email ?? input.context.decoded.uid }, createdAt: now,
       previousValue: { sourceHash: closure.sourceHash }, newValue: { sourceHash, conferenceIds: [...new Set(nextLines.filter(line => line.operatorId === input.operatorId).flatMap(line => line.nativeConference?.entries.map(entry => entry.conferenceId) ?? []))] } });
