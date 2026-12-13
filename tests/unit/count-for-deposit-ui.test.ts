@@ -107,9 +107,47 @@ test("late refresh and pagination cannot overwrite accepted registration, correc
   }
   const source = readFileSync("src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx", "utf8");
   assert.equal((source.match(/readGuard\.commit\(request, current,/g) ?? []).length, 2);
-  assert.equal((source.match(/const request = readGuard\.begin\(\)/g) ?? []).length, 2);
+  assert.match(source, /const request = readGuard\.beginFull\(\)/);
+  assert.match(source, /const request = readGuard\.beginPage\(\)/);
   assert.match(source, /async function acceptRegistration[\s\S]*?readGuard\.invalidate\(\)/);
   assert.match(source, /onCorrected=\{\(\) => load\(true\)\}/);
+});
+
+test("refresh blocks an old-cursor page synchronously and retains the new first page of151", async () => {
+  const guard = createDepositSessionReadGuard();
+  let current = { total: 150, operators: ["old-first-page"], cursor: "old-cursor" };
+  const refresh = guard.beginFull();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; }).then(() => {
+    current = guard.commit(refresh, current, () => ({ total: 151, operators: ["new-count", "new-first-page"], cursor: "new-cursor" }));
+    assert.equal(guard.endFull(refresh), true);
+  });
+  assert.equal(guard.beginPage(), null);
+  assert.equal(guard.isCurrent(refresh), true);
+  release(); await pending;
+  assert.equal(current.total, 151); assert.equal(current.operators[0], "new-count"); assert.equal(current.cursor, "new-cursor");
+  assert.notEqual(guard.beginPage(), null);
+  const source = readFileSync("src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx", "utf8");
+  assert.match(source, /const request = readGuard\.beginPage\(\);\s*if \(request === null\) return;/);
+  assert.match(source, /disabled=\{loadingMore \|\| refreshing\}/);
+  assert.match(source, /finally \{\s*if \(readGuard\.endFull\(request\)\) setRefreshing\(false\);/);
+});
+
+test("failed refresh releases pagination and a retry cannot be unlocked by an older completion", async () => {
+  const guard = createDepositSessionReadGuard();
+  const failed = guard.beginFull();
+  assert.equal(guard.beginPage(), null);
+  await assert.rejects(Promise.reject(new Error("refresh failed")).finally(() => { guard.endFull(failed); }), /refresh failed/);
+  assert.notEqual(guard.beginPage(), null);
+  const retry = guard.beginFull();
+  assert.equal(guard.endFull(failed), false);
+  assert.equal(guard.beginPage(), null);
+  assert.equal(guard.endFull(retry), true);
+  assert.notEqual(guard.beginPage(), null);
+  const mutated = guard.beginFull(); guard.invalidate();
+  assert.equal(guard.isCurrent(mutated), false);
+  assert.equal(guard.endFull(mutated), false);
+  assert.notEqual(guard.beginPage(), null);
 });
 
 test("paginated header uses the complete session count and labels only loaded dates", () => {

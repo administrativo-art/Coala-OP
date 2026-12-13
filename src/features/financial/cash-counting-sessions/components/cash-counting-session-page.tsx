@@ -49,6 +49,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   const [data, setData] = useState<Payload | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [working, setWorking] = useState(false);
   const [correction, setCorrection] = useState<CashCountingSessionOperator | null>(null);
   const [dialogUnit, setDialogUnit] = useState<Unit | null>(null);
@@ -58,7 +59,8 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   const readGuard = useMemo(() => createDepositSessionReadGuard(), []);
 
   const load = useCallback(async (background = false) => {
-    const request = readGuard.begin();
+    const request = readGuard.beginFull();
+    setRefreshing(true);
     setLoadingMore(false);
     if (!background) setLoading(true);
     try {
@@ -67,6 +69,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
     } catch (error) {
       if (readGuard.isCurrent(request)) toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar a sessão." });
     } finally {
+      if (readGuard.endFull(request)) setRefreshing(false);
       if (readGuard.isCurrent(request)) setLoading(false);
     }
   }, [api, sessionId, toast, readGuard]);
@@ -74,7 +77,8 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
 
   async function loadMoreOperators() {
     if (!data?.nextOperatorCursor) return;
-    const request = readGuard.begin();
+    const request = readGuard.beginPage();
+    if (request === null) return;
     setLoadingMore(true);
     try {
       const params = new URLSearchParams({
@@ -98,7 +102,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
 
   async function acceptRegistration(result: DepositCountRegistration) {
     readGuard.invalidate();
-    setLoadingMore(false); setLoading(false);
+    setLoadingMore(false); setLoading(false); setRefreshing(false);
     if (result.session.id !== sessionId || result.record.sessionId !== sessionId) { await load(true); return; }
     setData(current => current ? applyDepositRegistration(current, result, sessionId) : current);
   }
@@ -205,7 +209,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
             const expanded = openFinalizedDates.has(closureDate);
             return <div key={closureDate} className="overflow-hidden rounded-xl border border-ds-border"><button type="button" className="flex w-full items-center gap-3 bg-ds-warm px-3.5 py-3 text-left transition-colors hover:bg-ds-muted" onClick={() => setOpenFinalizedDates((current) => { const next = new Set(current); if (next.has(closureDate)) next.delete(closureDate); else next.add(closureDate); return next; })}><ChevronDown className={cn("h-4 w-4 shrink-0 text-ds-ink-faint transition-transform", !expanded && "-rotate-90")} /><span className="min-w-0 flex-1"><strong className="block text-sm font-black">Malote de {closureDate.split("-").reverse().join("/")}</strong><span className="mt-0.5 block text-xs font-semibold text-ds-ink-faint">{dateOperators.length} contagens nesta lista{data.nextOperatorCursor ? " · parcial" : ""}</span></span><strong className="font-mono text-sm">{formatBRL(dateOperators.reduce((total, operator) => total + operator.countedCashCents, 0))}</strong></button>{expanded && <div className="divide-y divide-ds-border px-3.5">{dateOperators.map((operator) => <div key={operator.id} className="flex flex-wrap items-center gap-3 py-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ds-ok-bg text-[11px] font-black text-ds-ok">{operator.operatorName.split(" ").slice(0, 2).map((part) => part[0]).join("")}</span><span className="min-w-0 flex-1"><strong className="block truncate text-sm">{operator.operatorName}</strong><span className="mt-0.5 block text-xs font-semibold text-ds-ink-faint">{operator.kioskName} · {countRecordTime(operator)} · {countRecordActor(operator, firebaseUser?.uid)}</span></span><span className="rounded-full bg-ds-ok-bg px-2.5 py-1 text-[10.5px] font-black text-ds-ok">{operator.countedBy && operator.countedAt ? "Contado" : "Registro legado"}</span><strong className="font-mono text-sm">{formatBRL(operator.countedCashCents)}</strong>{operator.source === "manual_deposit" && operator.version && canCount && (isDefaultAdmin || permissions.financial.cashClosures.reopen) && data.capabilities.registrationEnabled && <Button size="sm" variant="outline" onClick={() => setCorrection(operator)}>Corrigir</Button>}</div>)}</div>}</div>;
           })}</div>}
-          {data.nextOperatorCursor && <div className="flex justify-center border-t border-ds-border pt-3"><Button variant="outline" disabled={loadingMore} onClick={() => void loadMoreOperators()}>{loadingMore && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Carregar mais operadores</Button></div>}
+          {data.nextOperatorCursor && <div className="flex justify-center border-t border-ds-border pt-3"><Button variant="outline" disabled={loadingMore || refreshing} onClick={() => void loadMoreOperators()}>{loadingMore && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Carregar mais operadores</Button></div>}
         </CardContent>
       </Card>
     </div>

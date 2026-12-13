@@ -61,9 +61,13 @@ export function depositAuditFinalizeInput(data: import("../cash-closures/types")
 
 export function createDepositSessionReadGuard() {
   let generation = 0;
+  let fullRead: number | null = null;
   return {
     begin: () => ++generation,
-    invalidate: () => { generation++; },
+    beginFull: () => { fullRead = ++generation; return fullRead; },
+    beginPage: () => fullRead === null ? ++generation : null,
+    endFull: (request: number) => { if (fullRead !== request) return false; fullRead = null; return true; },
+    invalidate: () => { generation++; fullRead = null; },
     isCurrent: (request: number) => request === generation,
     commit: <T>(request: number, current: T, update: () => T): T => request === generation ? update() : current,
   };
