@@ -252,6 +252,10 @@ env:
     secret: CASH_CLOSURE_JOB_SECRET
   - variable: CASH_CLOSURE_SENIOR_DIVERGENCE_CENTS
     value: "1000"
+  - variable: COUNT_FOR_DEPOSIT_WRITES_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
   - variable: CASH_DEPOSIT_RECONCILIATION_SECRET
     secret: CASH_DEPOSIT_RECONCILIATION_SECRET
   - variable: FINANCIAL_BUDGET_SCHEDULER_SECRET

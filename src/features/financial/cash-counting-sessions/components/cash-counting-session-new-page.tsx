@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, LockKeyhole, Store } from "lucide-react";
@@ -105,7 +104,7 @@ export function CashCountingSessionNewPage() {
         )}>
           <Checkbox checked={checked} disabled={disabled} onCheckedChange={(next) => setSelectedUnits((current) => next ? [...current, unit.id] : current.filter((id) => id !== unit.id))} />
           <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl", disabled ? "bg-ds-muted text-ds-ink-muted" : "bg-ds-accent-soft text-ds-accent-ink")}>{disabled ? <LockKeyhole className="h-4 w-4" /> : <Store className="h-4 w-4" />}</span>
-          <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{unit.name}</strong><span className="mt-0.5 block text-xs text-ds-ink-faint">{disabled ? `Em contagem por ${lockedBy.openedByName}` : `Filial PDV ${unit.pdvFilialId ?? "não configurada"}`}</span></span>
+          <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{unit.name}</strong><span className="mt-0.5 block text-xs text-ds-ink-faint">{disabled ? `Em contagem por ${lockedBy.openedByName}` : "Disponível para contagem"}</span></span>
         </label>;
       })}</div>}</CardContent>
     </Card>
