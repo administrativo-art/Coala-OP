@@ -426,5 +426,6 @@ test('cash audit actor uses the exact existing UID field and requires verified p
     permissions: { financial: { view: true, cashClosures: { view: true } } } } as Parameters<typeof canViewPersonRecord>[0];
   assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', closureId: 'unit-a_2026-11-28', userId: 'human' }), false);
   assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', kioskId: 'other', userId: 'human' }), false);
-  assert.equal(canViewPersonSource(actor, { ...source, permissionPolicy: 'unknown' } as typeof source), false);
+  // Deliberately malformed external input must fail closed at the runtime boundary.
+  assert.equal(canViewPersonSource(actor, { ...source, permissionPolicy: 'unknown' } as unknown as typeof source), false);
 });

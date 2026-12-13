@@ -96,7 +96,7 @@
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "canViewPersonSourceRow",
       "call": "financialDbAdmin.collection(parentCollection)",
-      "functionSha256": "a3596ca5ca7bff29c02ca7a5b94e0b705c0f6d9bd809f9c54276e174927aeecb"
+      "functionSha256": "d9f9e28feecc4c3fc042225d75887dd648d74d50cbf5f9644e4933f3f101362e"
     },
     {
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",

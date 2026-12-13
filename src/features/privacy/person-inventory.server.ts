@@ -177,7 +177,7 @@ export async function canViewPersonSourceRow(actor: ServerUserContext, source: S
     if (parentCollection !== "cashClosures") return false;
     const closure = await financialDbAdmin.collection(parentCollection).doc(data.closureId).get();
     const parent = closure.data();
-    if (!closure.exists || parent?.workspaceId !== data.workspaceId) return false;
+    if (!closure.exists || !parent || parent.workspaceId !== data.workspaceId) return false;
     return canViewPersonRecord(actor, source, { ...data, kioskId: parent.kioskId });
   }
   if (["payroll-regional-original-actors", "payroll-regional-original-participants"].includes(source.id))
