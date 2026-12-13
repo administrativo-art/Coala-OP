@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { assertCashClosureAccess, cashClosureActor } from "@/features/financial/cash-closures/access.server";
-import { getCashClosure } from "@/features/financial/cash-closures/repository.server";
+import { getCashClosure, getCashClosureHeader } from "@/features/financial/cash-closures/repository.server";
 import { cashClosureReasonSchema } from "@/features/financial/cash-closures/schemas";
 import { reopenCashClosureWithDepositHandling } from "@/features/financial/cash-deposits/repository.server";
 import { AppError } from "@/lib/observability";
@@ -11,7 +11,7 @@ import { defineSecurityContract } from "@/lib/security/route-contract";
 import { secureRoute } from "@/lib/security/secure-route.server";
 
 type RouteContext = { params: Promise<{ closureId: string }> };
-type ReopenInput = { reason: string; operatorId?: string };
+type ReopenInput = ReturnType<typeof cashClosureReasonSchema.parse>;
 type ClosureResource = NonNullable<Awaited<ReturnType<typeof getCashClosure>>>;
 const ROUTE = "/api/financial/cash-closures/[closureId]/reopen";
 
@@ -45,8 +45,12 @@ const enforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unkno
     }
     return parsed.data;
   },
-  loadResource: async ({ routeContext }) => {
+  loadResource: async ({ routeContext, actor }) => {
     const { closureId } = await routeContext.params;
+    const header = await getCashClosureHeader(closureId);
+    if (!header || header.workspaceId !== actor.workspace_id) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
+    try { assertCashClosureAccess(actor, "reopen", header.kioskId); }
+    catch { throw new AppError({ code: "CASH_CLOSURE_REOPEN_FORBIDDEN", kind: "AUTHORIZATION" }); }
     const current = await getCashClosure(closureId);
     if (!current) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
     return current;
@@ -78,7 +82,9 @@ export const POST = secureRoute({
       operatorId,
       reason,
       actor: cashClosureActor(security.actor),
+      authorizationContext: security.actor,
     }).catch((cause) => {
+      if (cause instanceof AppError) throw cause;
       const message = cause instanceof Error ? cause.message : "";
       if (message.includes("não encontrado")) {
         throw new AppError({ code: "CASH_CLOSURE_OPERATOR_NOT_FOUND", kind: "NOT_FOUND", cause });

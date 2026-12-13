@@ -137,7 +137,7 @@ test('every registered source declares an exact namespace, field, role and hones
     assert.ok(source.permissionPolicy && source.scopePolicy);
     assert.ok(['source-policy', 'document-policy', 'rep-p-statutory', 'financial-policy', 'privacy-ttl', 'audit-ttl', 'cursor-ttl'].includes(source.retention));
     assert.ok(['subject', 'owner', 'actor', 'signer', 'participant'].includes(source.role));
-    assert.ok(['main.users', 'main.entities', 'main.providerMembers', 'hr.employees', 'hr.candidates', 'hr.onboardingPersons', 'subjectKeys'].includes(source.namespace));
+    assert.ok(['main.users', 'main.entities', 'main.providerMembers', 'hr.employees', 'hr.candidates', 'hr.onboardingPersons', 'pdvlegal.usuariopdv', 'subjectKeys'].includes(source.namespace));
     assert.ok(source.coverage === 'live' || source.coverage === 'legacy_gap' && source.reason);
     assert.equal(sourceById(source.id), source);
   }

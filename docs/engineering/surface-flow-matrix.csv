@@ -245,6 +245,8 @@ api,src/app/api/financial/cash-counting-sessions/[sessionId]/coins/exchange/rout
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/denominations/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/draft-position/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts,,docs/engineering/flows/count-for-deposit.md,GET catálogo autorizado e POST contagem humana com claim durável; todas unidades e gestão da sessão antes de dados pessoais.
+api,src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts,,docs/engineering/flows/count-for-deposit.md,Correção CAS explícita com motivo e reopen; bloqueia histórico de emissão sem alterar auditoria ou recebimento.
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-counting-sessions/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.

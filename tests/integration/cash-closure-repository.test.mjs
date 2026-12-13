@@ -42,6 +42,7 @@ const { cashClosureId, recalculateCountedLine } = await import("../../src/featur
 const { financialDbAdmin } = await import("../../src/lib/firebase-financial-admin.ts");
 
 const actor = { userId: "integration-user", userName: "Teste de integração" };
+const authorizedContext = workspaceId => ({ workspace_id: workspaceId, decoded: { uid: actor.userId }, userDoc: {}, permissions: {}, isDefaultAdmin: true });
 const collections = [
   "cashClosures",
   "cashClosureAuditLogs",
@@ -161,7 +162,7 @@ async function finalizeSingleOperatorInSession({
       countingSessionId: session.id,
     },
   );
-  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id });
+  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id, authorizationContext: authorizedContext(workspaceId) });
   return { session, closureId };
 }
 
@@ -229,6 +230,7 @@ test("repository persiste fechamento, linhas, totais, transições e auditoria a
   assert.ok(afterFinalization.closure.cashDeposit.batchId);
 
   const reopened = await reopenCashClosureWithDepositHandling({
+    authorizationContext: authorizedContext(workspaceId),
     workspaceId,
     closureId,
     reason: "Ajuste solicitado",
@@ -480,6 +482,7 @@ test("finaliza e aloca cada operador sem aguardar o restante do dia", async () =
   assert.equal(partial.operators.find((operator) => operator.operatorId === "operator-2")?.status, "draft");
   assert.equal(partial.closure.cashDeposit.allocatedCents, 10_000);
   const reopenedOperator = await reopenCashClosureWithDepositHandling({
+    authorizationContext: authorizedContext(workspaceId),
     workspaceId,
     closureId,
     operatorId: "operator-1",
@@ -657,7 +660,7 @@ test("sessão bloqueia a unidade, recebe operador sem depósito precoce e cria m
       countingSessionId: session.id,
     },
   );
-  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id });
+  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id, authorizationContext: authorizedContext(workspaceId) });
   assert.deepEqual(await listCashDepositBatches({ workspaceId, limit: 10 }), []);
   const firstAttachment = await getCashCountingSession(session.id);
   assert.equal(firstAttachment?.operators.length, 1);
@@ -667,6 +670,7 @@ test("sessão bloqueia a unidade, recebe operador sem depósito precoce e cria m
   assert.deepEqual(firstAttachment?.session.periodKeys, ["2035-09"]);
 
   await reopenCashClosureWithDepositHandling({
+    authorizationContext: authorizedContext(workspaceId),
     workspaceId,
     closureId,
     operatorId: "operator-1",
@@ -682,12 +686,13 @@ test("sessão bloqueia a unidade, recebe operador sem depósito precoce e cria m
   assert.deepEqual(detached?.session.periodKeys, []);
   assert.deepEqual(detached?.session.finalizedOperatorCountsByScope, {});
   assert.deepEqual(detached?.session.finalizedOperatorCountsByDate, {});
-  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id });
+  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id, authorizationContext: authorizedContext(workspaceId) });
 
   const firstCounted = await finishCashCountingSession({ workspaceId, sessionId: session.id, actor });
   assert.equal(firstCounted.status, "counted");
   assert.equal((await financialDbAdmin.collection("cashCountingSessionLocks").doc(`${workspaceId}:unit:${kioskId}`).get()).exists, false);
   await reopenCashClosureWithDepositHandling({
+    authorizationContext: authorizedContext(workspaceId),
     workspaceId,
     closureId,
     operatorId: "operator-1",
@@ -695,7 +700,7 @@ test("sessão bloqueia a unidade, recebe operador sem depósito precoce e cria m
     actor,
   });
   assert.equal((await getCashCountingSession(session.id))?.session.status, "open");
-  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id });
+  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id, authorizationContext: authorizedContext(workspaceId) });
   const counted = await finishCashCountingSession({ workspaceId, sessionId: session.id, actor });
   assert.equal(counted.status, "counted");
   assert.equal(counted.depositEligibleCents, 10_000);
@@ -740,6 +745,7 @@ test("sessão bloqueia a unidade, recebe operador sem depósito precoce e cria m
   );
 
   await reopenCashClosureWithDepositHandling({
+    authorizationContext: authorizedContext(workspaceId),
     workspaceId,
     closureId,
     operatorId: "operator-1",
@@ -761,7 +767,7 @@ test("sessão bloqueia a unidade, recebe operador sem depósito precoce e cria m
   assert.deepEqual(reopenedAfterComposition?.session.batchIds, []);
   assert.equal((await financialDbAdmin.collection("cashDepositBatches").doc(prepared.batches[0].id).get()).exists, false);
 
-  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id });
+  await finalizeCashClosureOperator(closureId, "operator-1", actor, { countingSessionId: session.id, authorizationContext: authorizedContext(workspaceId) });
   const recomposed = await finishCashCountingSession({ workspaceId, sessionId: session.id, actor });
   assert.equal(recomposed.status, "deposit_ready");
   assert.equal(recomposed.denominationsConfirmedAt !== null, true);
@@ -803,6 +809,7 @@ test("sessão de contagem não reabre depois que o boleto foi emitido", async ()
 
   await assert.rejects(
     () => reopenCashClosureWithDepositHandling({
+    authorizationContext: authorizedContext(workspaceId),
       workspaceId,
       closureId,
       operatorId: "operator-1",
@@ -937,6 +944,7 @@ test("reabertura falha atomicamente quando outra sessão assumiu a unidade", asy
   });
   await assert.rejects(
     () => reopenCashClosureWithDepositHandling({
+    authorizationContext: authorizedContext(workspaceId),
       workspaceId,
       closureId,
       operatorId: "operator-1",

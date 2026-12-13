@@ -1,5 +1,7 @@
 import { financialSourceTransition } from "./financial-source";
 import "server-only";
+import { readIndependentCount, prepareLegacyCountingClaim, countingFailure } from "../cash-counting-sessions/deposit-source.server";
+import { projectIndependentCashCount, loadIndependentCashCounts, readIndependentCashCountsForOperators } from "../cash-counting-sessions/audit-evidence.server";
 
 import { randomUUID } from "node:crypto";
 import type { Transaction } from "firebase-admin/firestore";
@@ -36,6 +38,7 @@ import {
 import { assertCashClosureTransition, canEditCashClosure } from "./state-machine";
 import {
   buildCashClosureOperators as buildUnboundedCashClosureOperators,
+  emptyCashClosureDepositState,
   withCashClosureOperatorAggregate,
 } from "./operators";
 import { refreshCashClosureSummaries } from "./summaries.server";
@@ -148,7 +151,12 @@ function writeAudit(
   transaction.set(ref, auditPayload({ ...input, id: ref.id }));
 }
 
-export async function getCashClosure(id: string): Promise<CashClosureWithLines | null> {
+export async function getCashClosureHeader(id: string) {
+  const snapshot = await closureRef(id).get();
+  return snapshot.exists ? snapshotValue<CashClosure>(snapshot) : null;
+}
+
+export async function getCashClosure(id: string, options: { includeIndependent?: boolean; authorizationContext?: ServerUserContext } = {}): Promise<CashClosureWithLines | null> {
   const ref = closureRef(id);
   const [closureSnapshot, lineSnapshot, operatorSnapshot] = await Promise.all([
     ref.get(),
@@ -166,16 +174,19 @@ export async function getCashClosure(id: string): Promise<CashClosureWithLines |
           left.operatorName.localeCompare(right.operatorName, "pt-BR") || left.channel.localeCompare(right.channel),
       ),
   );
+  const depositCountEvidence = options.includeIndependent ? await loadIndependentCashCounts(normalized.closure, options.authorizationContext) : [];
+  const displayLines = normalized.lines.map(line => projectIndependentCashCount(line, depositCountEvidence.find(record => record.operatorId === line.operatorId)));
   const operators = buildBoundedCashClosureOperators({
     closure: normalized.closure,
-    lines: normalized.lines,
+    lines: displayLines,
     existingOperators: operatorSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document)),
     now: normalized.closure.updatedAt,
   }).operators;
   return {
-    closure: withCashClosureOperatorAggregate(normalized.closure, operators),
-    lines: normalized.lines,
+    closure: withCashClosureOperatorAggregate(recomputeCashClosureFromLines(normalized.closure, displayLines, normalized.closure.updatedAt), operators),
+    lines: displayLines,
     operators,
+    depositCountEvidence,
   };
 }
 
@@ -653,6 +664,7 @@ export async function saveCashClosureDraft(
   updates: CashClosureDraftLineInput[],
   actor: CashClosureActor,
   permissions: {
+    authorizationContext?: ServerUserContext;
     editReported: boolean;
     editCounted: boolean;
     requireCountingSessionForCountedChanges?: boolean;
@@ -712,14 +724,20 @@ export async function saveCashClosureDraft(
           safeMessage: "A conferência Stone mudou. Recarregue ou escolha usar contagem manual antes de editar." });
       }
     }
+    const independentByOperator = new Map<string, Awaited<ReturnType<typeof readIndependentCount>>["record"]>();
+    for (const operatorId of new Set(normalized.lines.filter(line => line.channel === "cash" && updateById.has(line.id)).map(line => line.operatorId))) {
+      const source = await readIndependentCount(transaction, { workspaceId: closure.workspaceId, kioskId: closure.kioskId, refDate: closure.date, operatorId }, permissions.authorizationContext);
+      independentByOperator.set(operatorId, source.record);
+    }
     const legacyNativeCountIds = new Set(normalized.lines.filter((current) => {
       const update = updateById.get(current.id);
-      return permissions.editCounted && !finalizedOperatorIds.has(current.operatorId)
+      return !independentByOperator.get(current.operatorId) && permissions.editCounted && !finalizedOperatorIds.has(current.operatorId)
         && (current.nativeConference || current.nativeConferenceMissing)
         && update?.countedCents !== undefined && update.reportedCents !== undefined
         && update.reportedCents !== current.reportedCents;
     }).map(line => line.id));
     const hasCountedChanges = permissions.editCounted && normalized.lines.some((current) => {
+      if (current.channel === "cash" && independentByOperator.get(current.operatorId)) return false;
       if (isPdvAutoCountedChannel(current.channel) && !current.nativeConference && !current.nativeConferenceMissing) return false;
       const update = updateById.get(current.id);
       if (!update) return false;
@@ -760,7 +778,7 @@ export async function saveCashClosureDraft(
           || (update.reportedNote !== undefined && (update.reportedNote?.trim() || null) !== current.reportedNote)
         );
         const countedChanged = permissions.editCounted && (
-          (update.countedCents !== undefined && update.countedCents !== current.countedCents)
+          (!independentByOperator.get(current.operatorId) && update.countedCents !== undefined && update.countedCents !== current.countedCents)
           || (update.note !== undefined && (update.note?.trim() || null) !== current.note)
         );
         if (reportedChanged || countedChanged) {
@@ -768,6 +786,8 @@ export async function saveCashClosureDraft(
         }
         return current;
       }
+      const independent = current.channel === "cash" ? independentByOperator.get(current.operatorId) : null;
+      if (independent && update.countedCents !== undefined && update.countedCents !== independent.countedCashCents) countingFailure("FROZEN_COUNT", "A contagem para depósito é fixa; use sua correção versionada.");
       let next = current;
       if (!current.nativeConference && !current.nativeConferenceMissing && (automatic || permissions.editReported)) {
         const reportedCents = automatic
@@ -790,7 +810,7 @@ export async function saveCashClosureDraft(
           );
         }
       }
-      if (automatic || permissions.editCounted) {
+      if (!independent && (automatic || permissions.editCounted)) {
         const countedCents = automatic
           ? current.expectedCents
           : update.countedCents !== undefined ? update.countedCents : next.countedCents;
@@ -812,6 +832,7 @@ export async function saveCashClosureDraft(
           );
         }
       }
+      if (independent && permissions.editCounted && update.note !== undefined) next = { ...next, note: update.note?.trim() || null, updatedAt: now };
       if (JSON.stringify(current) === JSON.stringify(next)) return current;
       transaction.set(document.ref, next);
       if (manualStoneOverrideIds.has(current.id)) writeAudit(transaction, {
@@ -1281,7 +1302,8 @@ export async function finalizeCashClosureOperator(
   allocation: (
     | { countingSessionId: string; canManageSessionOfOthers?: boolean }
     | { legacyImmediateAllocation: true }
-  ) & { authorizationContext?: ServerUserContext },
+    | { independentCount: true }
+  ) & { authorizationContext?: ServerUserContext; canManageSessionOfOthers?: boolean; depositCountReference?: { key: string; version: number } },
 ) {
   const ref = closureRef(id);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
@@ -1308,19 +1330,27 @@ export async function finalizeCashClosureOperator(
       closure.cashDepositPolicy,
     );
     const now = new Date().toISOString();
-    assertCashClosureTransition(closure.status, "approved");
-    const currentOperators = buildBoundedCashClosureOperators({
-      closure,
-      lines: normalized.lines,
-      existingOperators: operatorSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document)),
-      now: closure.updatedAt,
-    }).operators;
-    const currentOperator = currentOperators.find((operator) => operator.operatorId === operatorId);
-    if (!currentOperator) throw new Error("Operador do fechamento não encontrado.");
-    if (currentOperator.status === "approved") {
-      throw new Error(`A contagem de ${currentOperator.operatorName} já foi finalizada.`);
+    if (allocation.authorizationContext) {
+      if (closure.workspaceId !== allocation.authorizationContext.workspace_id) withdrawalFailure("WORKSPACE", "Fechamento fora do workspace.", "AUTHORIZATION");
+      assertCashClosureAccess(allocation.authorizationContext, "approve", closure.kioskId);
     }
-    const operatorLines = normalized.lines.filter((line) => line.operatorId === operatorId);
+    const records = await readIndependentCashCountsForOperators(transaction, closure,
+      [...new Set(normalized.lines.map(line => line.operatorId))], allocation.authorizationContext);
+    const auditLines = normalized.lines.map(line => projectIndependentCashCount(line, records.find(record => record.operatorId === line.operatorId)));
+    const currentOperators = buildBoundedCashClosureOperators({ closure, lines: auditLines,
+      existingOperators: operatorSnapshot.docs.map(document => snapshotValue<CashClosureOperator>(document)), now: closure.updatedAt }).operators;
+    const currentOperator = currentOperators.find(operator => operator.operatorId === operatorId);
+    if (!currentOperator) throw new Error("Operador do fechamento não encontrado.");
+    if (currentOperator.status === "approved" && currentOperator.depositCountAuditState !== "stale") throw new Error(`A contagem de ${currentOperator.operatorName} já foi finalizada.`);
+    const transitionFrom = currentOperator.depositCountAuditState === "stale" ? "pending_review" : closure.status;
+    assertCashClosureTransition(transitionFrom, "approved");
+    const independentRecord = records.find(record => record.operatorId === operatorId);
+    const independent = { record: independentRecord, ref: { id: independentRecord?.countKey ?? "" } };
+    if (independent.record && (allocation.depositCountReference?.key !== independent.ref.id || allocation.depositCountReference.version !== independent.record.version)) {
+      countingFailure("VERSION_CONFLICT", "A auditoria precisa conferir a versão atual da contagem congelada.");
+    }
+    if (!independent.record && "independentCount" in allocation) countingFailure("SOURCE_REQUIRED", "Registre uma contagem independente antes desta aprovação.");
+    const operatorLines = auditLines.filter((line) => line.operatorId === operatorId);
     if (allocation.authorizationContext) {
       const context = allocation.authorizationContext;
       if (closure.workspaceId !== context.workspace_id) withdrawalFailure("WORKSPACE", "Fechamento fora do workspace.", "AUTHORIZATION");
@@ -1332,35 +1362,44 @@ export async function finalizeCashClosureOperator(
     if (supplySummary.required && supplySummary.pending > 0) {
       throw new Error(`Classifique todos os suprimentos de ${currentOperator.operatorName} antes de finalizar.`);
     }
-    if (operatorLines.some((line) => (!line.nativeConferenceMissing && line.reportedCents === null) || line.countedCents === null)) {
+    if ((independent.record ? operatorLines.filter(line => line.channel === "cash") : operatorLines)
+      .some((line) => (!line.nativeConferenceMissing && line.reportedCents === null) || line.countedCents === null)
+      || independent.record && !operatorLines.some(line => line.channel === "cash" && !line.nativeConferenceMissing && (!line.pdvSourceMissing || line.nativeConference))) {
       throw new Error(`Preencha as contagens do Caixa e do Financeiro de ${currentOperator.operatorName} antes de finalizar.`);
     }
-    const eligibleCents = currentOperator.countedCashCents;
-    const sessionAttachment = "countingSessionId" in allocation
+    const evaluatedOperator = independent.record ? buildBoundedCashClosureOperators({ closure, lines: auditLines, existingOperators: currentOperators.map(operator => operator.operatorId === operatorId
+      ? { ...operator, status: "reopened", approvedDepositCountReference: undefined } : operator), now }).operators.find(operator => operator.operatorId === operatorId)! : currentOperator;
+    const eligibleCents = evaluatedOperator.countedCashCents;
+    const legacyClaim = !independent.record && "legacyImmediateAllocation" in allocation
+      ? await prepareLegacyCountingClaim(transaction, { workspaceId: closure.workspaceId, kioskId: closure.kioskId, refDate: closure.date, operatorId }) : null;
+    const sessionAttachment = !independent.record && "countingSessionId" in allocation
       ? await prepareCashCountingSessionOperatorAttachment(transaction, {
         sessionId: allocation.countingSessionId,
         closure: { ...closure, cashDepositPolicy },
         operator: currentOperator,
         actor,
+        authorizationContext: allocation.authorizationContext,
         canManageOthers: allocation.canManageSessionOfOthers,
         now,
       })
       : null;
     const finalizedOperator: CashClosureOperator = {
-      ...currentOperator,
+      ...evaluatedOperator,
       approvedSourceHash: closure.sourceHash,
+      ...(independent.record ? { depositCountAuditState: "current" as const, approvedDepositCountReference: { key: independent.ref.id, sessionId: independent.record.sessionId, recordId: independent.record.id, version: independent.record.version! } } : {}),
       status: "approved",
-      cashDeposit: cashDepositAfterFinalization(
+      cashDeposit: independent.record ? { ...emptyCashClosureDepositState() } : cashDepositAfterFinalization(
         currentOperator.cashDeposit,
         eligibleCents,
         now,
         cashDepositPolicy,
         sessionAttachment ? "counting_session" : "legacy_immediate",
       ),
-      countingSessionId: sessionAttachment?.session.id ?? currentOperator.countingSessionId ?? null,
+      countingSessionId: independent.record?.sessionId ?? sessionAttachment?.session.id ?? currentOperator.countingSessionId ?? null,
       countingSessionFinalizedAt: sessionAttachment ? now : currentOperator.countingSessionFinalizedAt ?? null,
-      approvedWithDivergence:
-        currentOperator.divergentLineCount > 0 || currentOperator.reportedDivergentLineCount > 0,
+      approvedWithDivergence: independent.record
+        ? operatorLines.filter(line => line.channel === "cash").some(line => [line.differenceCents, line.reportedDifferenceCents, line.conferenceDifferenceCents].some(value => value !== null && value !== 0))
+        : currentOperator.divergentLineCount > 0 || currentOperator.reportedDivergentLineCount > 0,
       approvedAt: now,
       approvedBy: actor.userId,
       reopenedAt: null,
@@ -1371,7 +1410,7 @@ export async function finalizeCashClosureOperator(
     const operators = currentOperators.map((operator) => operator.operatorId === operatorId ? finalizedOperator : operator);
     const next = withCashClosureOperatorAggregate(
       {
-        ...recomputeCashClosureFromLines(closure, normalized.lines, now),
+        ...recomputeCashClosureFromLines(closure, auditLines, now),
         pdvChangedAfterApproval: closure.pdvChangedAfterApproval && !operators.every(operator =>
           operator.status === "approved" && operator.approvedSourceHash === closure.sourceHash),
         cashDepositPolicy,
@@ -1386,7 +1425,9 @@ export async function finalizeCashClosureOperator(
     );
     transaction.set(ref, next);
     transaction.set(ref.collection(OPERATORS).doc(finalizedOperator.id), finalizedOperator);
+    if (legacyClaim?.value) transaction.set(legacyClaim.ref, legacyClaim.value);
     if (sessionAttachment) {
+      if (sessionAttachment.legacyClaim.value) transaction.set(sessionAttachment.legacyClaim.ref, sessionAttachment.legacyClaim.value);
       transaction.set(sessionAttachment.sessionRef, sessionAttachment.sessionUpdate, { merge: true });
       transaction.set(sessionAttachment.operatorRef, sessionAttachment.sessionOperator);
       transaction.set(financialDbAdmin.collection("cashCountingSessionAuditLogs").doc(sessionAttachment.audit.id), sessionAttachment.audit);

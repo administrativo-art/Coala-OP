@@ -1,37 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
-
-import { requireUser } from "@/lib/auth-server";
 import { cashClosureActor } from "@/features/financial/cash-closures/access.server";
-import {
-  assertCashCountingSessionClosureAccess,
-  canManageCashCountingSessionsOfOthers,
-} from "@/features/financial/cash-counting-sessions/access.server";
-import { finishCashCountingSession, getCashCountingSession } from "@/features/financial/cash-counting-sessions/repository.server";
+import { canManageCashCountingSessionsOfOthers } from "@/features/financial/cash-counting-sessions/access.server";
+import { finishCashCountingSession } from "@/features/financial/cash-counting-sessions/repository.server";
 import { finishCashCountingSessionSchema } from "@/features/financial/cash-counting-sessions/schemas";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { countingSessionMutationEnforcer } from "@/features/financial/cash-counting-sessions/session-route-security.server";
+import { AppError } from "@/lib/observability/app-error";
+import { defineSecurityContract } from "@/lib/security/route-contract";
+import { secureRoute } from "@/lib/security/secure-route.server";
 
-type RouteContext = { params: Promise<{ sessionId: string }> };
-
-export const POST = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "finish-cash-counting-session",
-  routeOrJob: "/api/financial/cash-counting-sessions/[sessionId]/finish",
-}, async (request: NextRequest, routeContext) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
-  const parsed = finishCashCountingSessionSchema.safeParse(await request.json().catch(() => ({})));
-  if (!parsed.success) throw new AppError({ code: "CASH_COUNTING_SESSION_FINISH_INVALID", kind: "VALIDATION", cause: parsed.error });
-  const { sessionId } = await routeContext.params;
-  const current = await getCashCountingSession(sessionId);
-  if (!current || current.session.workspaceId !== context.workspace_id) {
-    throw new AppError({ code: "CASH_COUNTING_SESSION_NOT_FOUND", kind: "NOT_FOUND" });
-  }
-  try {
-    assertCashCountingSessionClosureAccess(context, "approve", current.session);
-  } catch (cause) {
-    throw new AppError({ code: "CASH_COUNTING_SESSION_FINISH_FORBIDDEN", kind: "AUTHORIZATION", cause });
-  }
+const contract = defineSecurityContract({ schemaVersion: 1, id: "financial.cash-counting-session.finish", version: 1,
+  surface: { method: "POST", path: "/api/financial/cash-counting-sessions/[sessionId]/finish" }, exposure: "authenticated", identity: { kind: "active-user" },
+  authorization: { kind: "permission", action: "financial.cash-closures.approve" }, resourceScope: { kind: "unit" },
+  input: { kind: "schema", schema: "financial.cash-counting-session.finish", unknownFields: "reject" },
+  effects: { mode: "write", audit: "server-authoritative" }, errorExposure: "sanitized" });
+const enforcer = countingSessionMutationEnforcer("financial-cash-counting-session-finish-v1", async (request: NextRequest) => {
+  const parsed = finishCashCountingSessionSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) throw new AppError({ code: "CASH_COUNTING_SESSION_FINISH_INVALID", kind: "VALIDATION" });
+  return parsed.data;
+}, "count");
+export const POST = secureRoute({ contract, enforcer }, async ({ security }) => {
+  const context = security.actor, sessionId = security.resource.id;
   const session = await finishCashCountingSession({
     workspaceId: context.workspace_id,
     sessionId,

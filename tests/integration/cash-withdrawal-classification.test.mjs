@@ -102,7 +102,7 @@ test("resync/reabertura não duplica; origem alterada exige correção e recerti
   await finalizeCashClosure(id, actor);
   await upsertClosureFromPdv(built("2035-08-03", 2000), actor);
   assert.equal((await getCashClosure(id)).closure.pdvChangedAfterApproval, true);
-  await reopenCashClosureWithDepositHandling({ closureId: id, workspaceId: WORKSPACE_ID, reason: "Conferir origem alterada", actor, operatorId: "op" });
+  await reopenCashClosureWithDepositHandling({ authorizationContext: context, closureId: id, workspaceId: WORKSPACE_ID, reason: "Conferir origem alterada", actor, operatorId: "op" });
   await assert.rejects(finalizeCashClosure(id, actor), rejectedCode("CLASSIFICATION_REQUIRED"));
   await classify(id, { action: "unlink", sourceId: source.sourceId, reason: "Valor corrigido pelo PDV" });
   assert.equal((await db.collection("expenses").doc(first.classification.expenseId).get()).data().status, "cancelled");
@@ -135,7 +135,7 @@ test("dois operadores recertificam fonte nova antes de liberar as diferenças da
   await upsertClosureFromPdv(twoOperators(11000), actor);
   assert.equal((await getCashClosure(id)).closure.pdvChangedAfterApproval, true);
   for (const operatorId of ["op", "op2"]) {
-    await reopenCashClosureWithDepositHandling({ closureId: id, workspaceId: WORKSPACE_ID, reason: "Revisão da fonte", actor, operatorId });
+    await reopenCashClosureWithDepositHandling({ authorizationContext: context, closureId: id, workspaceId: WORKSPACE_ID, reason: "Revisão da fonte", actor, operatorId });
     const current = await getCashClosure(id), line = current.lines.find(row => row.operatorId === operatorId);
     await saveCashClosureDraft(id, [{ id: line.id, reportedCents: 11000, countedCents: 11000 }], actor, { editReported: true, editCounted: true });
     await finalizeCashClosureOperator(id, operatorId, actor, { legacyImmediateAllocation: true });
