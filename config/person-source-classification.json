@@ -45,6 +45,17 @@
     "stone-pix-file-owner-identity-gap",
     "stone-portfolio-raw-xml-identity-gap",
     "financial-cash-counting-session-openers",
+    "cash-count-operator-subjects",
+    "cash-count-counters",
+    "cash-count-key-subjects",
+    "cash-count-audit-actors",
+    "cash-count-audit-previous-counters",
+    "cash-count-audit-legacy-subjects",
+    "cash-count-preflight-closure-approvers",
+    "cash-count-preflight-item-subjects",
+    "cash-count-preflight-adjustment-actors",
+    "cash-count-preflight-batch-issuers",
+    "cash-count-preflight-policy-creators",
     "financial-inter-charge-creators",
     "financial-card-statement-creators",
     "financial-card-obligation-creators",
@@ -58,6 +69,11 @@
     "stock-return-idempotency-actors-gap"
   ],
   "staticCollectionConstants": [
+    {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSIONS", "value": "cashCountingSessions"},
+    {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_OPERATORS", "value": "operators"},
+    {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_AUDIT", "value": "cashCountingSessionAuditLogs"},
+    {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "DEPOSIT_BATCHES", "value": "cashDepositBatches"},
+    { "file": "src/features/financial/cash-counting-sessions/deposit-source.server.ts", "name": "COUNT_KEYS", "value": "cashCountingOperatorKeys" },
     { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "AUDIT_LOGS", "value": "cashClosureAuditLogs" },
     { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "OPERATORS", "value": "cashClosureOperators" },
     { "file": "src/features/financial/sales-reconciliation/review-state.server.ts", "name": "SALES_REVIEW_COLLECTION", "value": "dailySalesReviews" }
@@ -79,25 +95,25 @@
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",
-      "functionSha256": "8889eb0ecc5563ad98a42a7565517ad8a58360a1d9248a261e52dbb43f9157de"
+      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(\"employees\").doc(value).collection(source.collection)",
-      "functionSha256": "8889eb0ecc5563ad98a42a7565517ad8a58360a1d9248a261e52dbb43f9157de"
+      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collectionGroup(source.collection)",
-      "functionSha256": "8889eb0ecc5563ad98a42a7565517ad8a58360a1d9248a261e52dbb43f9157de"
+      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "canViewPersonSourceRow",
       "call": "financialDbAdmin.collection(parentCollection)",
-      "functionSha256": "d9f9e28feecc4c3fc042225d75887dd648d74d50cbf5f9644e4933f3f101362e"
+      "functionSha256": "883e634e6e9353e2d7084c6dcf31cb37e59e7a7117b568eef34f632d31efca2f"
     },
     {
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",

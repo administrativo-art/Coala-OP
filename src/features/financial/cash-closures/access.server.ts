@@ -49,7 +49,7 @@ export function assertCashClosureDivergenceApproval(
   lines: CashClosureLine[],
 ) {
   const thresholdCents = cashClosureSeniorDivergenceCents();
-  const maximumDifferenceCents = lines.reduce(
+  const maximumDifferenceCents = lines.filter(line => line.channel === "cash").reduce(
     (maximum, line) => Math.max(
       maximum,
       Math.abs(line.differenceCents ?? 0),

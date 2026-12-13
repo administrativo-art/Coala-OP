@@ -1,0 +1,51 @@
+# Contar para depósito — contrato independente da auditoria
+
+Data:13/12/2026. Estado: contrato escolhido por Gandalf/TARS/Leia e autorizado pelo usuário; backend implementado e testes dirigidos verdes; gate de entrada fechado. Não publicado, sem operações financeiras reais.
+
+## Situação atual e decisão
+
+A sessão existente recebe operadores pela aprovação do fechamento. A nova entrada registra a contagem humana na sessão como origem financeira independente. A auditoria consome evidência congelada/versão posteriormente. Sem cupom/PDV/Stone/sangria/suprimento/justificativa/aprovação como pré-condição de disponibilidade. Não criar fechamento sintético, receita, DRE, cobrança ou recebimento.81 contados disponibilizam81, sem deduzir fundo novamente; vazio é inválido, zero explícito é válido.
+
+Contrato canônico: `cashCountingSessions/{sessionId}/operators/{id}` com source manual_deposit|legacy_approval, version, refDate, operador externo pdvlegal.usuariopdv separado do contador main.users, valor/instante/ator servidor e closureId opcional. `finalizedAt` é chave estável, sem falsificar autoria legada. Reserva durável única `cashCountingOperatorKeys/{SHA-256(workspace,unit,date,namespace,operator)}`; transação reserva+contagem+agregados+audit. Reenvio idêntico recupera vínculo; diferente exige correção versionada com motivo/permissão e sem histórico de emissão.
+
+## Ordem da implementação
+
+1. Conferir sessão/composição/alocação/emissão e resolvedor de legado limitado e exato; implementar readguard da reserva manual em TODOS os produtores concorrentes; fatos legados canônicos serializam com o pré-voo, sem criar novo estado de reserva legada.
+2. Identidade autorizada independente de importação, catálogo PDV por filial/vínculos explícitos e ACL antes de detalhes.
+3. SecureRoute GET/POST operators e correction; validação transacional, repetição, zero e agregados.
+4. Auditoria consome referência/versão com CAS; aprovar/reabrir não aloca/detacha fonte manual mesmo com boleto emitido/pago. Import/Stone/PATCH preservam evidência.
+5. Fase1 autorizada: sessão/DTO e disponibilidade para composição normais. Relatórios secundários e cash-flow-study ANTES da composição/lote ficam explicitamente fora desta entrega; ausência nessas visões não prova zero. Preservar Functions DRE e regras bancárias/denominações/moedas/teto5000.
+6. Inventário/ACL/índices/custos/documentação, regressões unitárias/HTTP em DEMO e handoff DTO para Edna. Revisão/CI/publicação por Nemo.
+
+## Legado e segurança financeira
+
+Pré-voo exato e limitado percorre closure+canonicaloperator+cashline, operadores de sessão (limite2), itens/ajustes (101), união de sessões/lotes/splits/ajustes/interCobrancas/Ledger (até100refs). Referência quebrada/ambígua/limite impede somente aquela chave; nunca concluir ausência por primeira página ou closureIds vazio. Rascunho humano só por adoção explícita, preservando autor/hora; automático/Stone nunca humano. Aprovado/pendingallocator/split/emitido/incerto/pago não pode gerar segunda inclusão. Diretório de policies real conferido por Nemo: somente agosto2026 dre_only; preservar sem exceção. Outubro+ sem policy explícita=standard.
+
+Todas unidades/workspace e gestão de sessão validados no servidor. Aprovar permite contar, reopen permite corrigir, bankissue permanece próprio. Identidade por ID/namespace e filial exata; filialnull somente com vínculo inequívoco pdvAccesses/pdvOperatorIds compatível. Kiosks legados sem workspaceId herdam apenas WORKSPACE_ID padrão coala, com filial válida. Sem backfill real.
+
+## Validação e limites
+
+Testar ausência de fechamento,81semfundo,zero/null,retry/races crosssession,legado/splits/emissãoincerta,correção pré/pósemissão,ACL multiunidade,identidade sujeito/ator,importtardia/CAS e auditoria após emissão sem efeitos no depósito. Somente testes dirigidos; fulltypecheck/verify/build no CI final. Novas fontes pessoais ficam com consulta live positiva pendente até contagem humana legítima, sem fixture como evidência. Publicar índices/guardas/leitores antes da entrada nova. Reversão preserva leitores/claims e desabilita novas entradas; não voltar a versão que desconheça dinheiro já registrado.
+
+## Interface posterior
+
+Edna implementará sessão por unidades/cards e modal progressivo Data→Operador→Valor; sucesso atualiza card, limpa campos e mantém modal aberto, erro preserva. CentsInput BRL e zero distinto de vazio. Auditoria existente somente consome contado congelado e mantém nativos132/120, comparáveis92/80 com fundo40 e humano81. Cartão/Pix só consulta/link à conciliação própria. Não implementar UI neste backend.
+
+## Checkpoint backend
+
+43/43 integrações DEMO e30/30 unitários passaram; catálogo/provider mockados, nenhuma API real. Contrato HTTP/DTO, CAS da auditoria, gate defaultfalse, limites/custo e lacunas documentados no [guia](../engineering/flows/count-for-deposit.md). Os11 índices estão no arquivo financeiro e preflight somente leitura de Nemo confirmou todos ausentes; implantação só após main validado. Índices, tráfego100% protegido e habilitação fase2/UI são pendências de publicação, não aprovação financeira. Guardas/leitores permanecem ligados com entrada fechada. Sem alterações de Functions.
+
+
+## Revisão independente e correções73275106c
+
+Primeiro candidato reprovado em9pontos: snapshots aprovados ao aprovar outro operador, stale após correção, vínculo implícito HR, ACL original antes de dados pessoais, tipo do finalize, atribuição agregada legada, recorte temporal, PATCH/reautoria e inventários. Corrigidos no mesmo backend, sem UI/relatórios secundários. Projeção financeira histórica aprovada fica congelada; nova evidência é atual e separada, com depositCountAuditState current/stale/unknown e reconferência CAS. Nova entrada limitada a outubro2026+, sem alterar histórico/dre_only de agosto. Matriz de superfícies e document-person-traceability atualizados. Rodada dirigida e compilação backend com limites/resultados no record; ainda sem alegar CI integral ou publicação.
+
+
+## Revisão focal3b0729513
+
+Três bloqueios tratados: cadeia de TODOS lotes referenciados comprovada antes de certificar chave livre (100refs/100itensglobais/parentACL), cinco consumidores da sessão migrados a secureRoute/resumo autorizado antes de detalhes, e remoção da criação de novas reservas legadas que prendiam o ciclo de reabertura. Decisão técnica de simplificação: guardas legadas consultam chave manual na transação e escrevem fatos canônicos já lidos pelo pré-voo; prova de corrida valida único direito/total, não exige um único HTTPsucesso. Reserva manual durável preservada; sem apagar/reassociar reserva defensiva desconhecida. Teste novo com server-only movido à etapa tests/server-unit/react-server já existente, corrigindo a falha CI sem hook/global waiver. Resultado final/manifesto v2 no record, sem inventar SHA futuro. Fase1 mantém flagfalse/11índices/UI/infra/prova live pendentes.
+
+
+## Revisão focal3ea0422a5 — dois caminhos finais
+
+Propagar contexto autorizado até helpers de associação/desligamento, não somente controllers. Validar approve/reopen+gestão+workspace+TODAS unidades antes de registros/composição; localizar todos callers, sem modo trusted por omissão e sem framework de autoridade. Rejeitar contradição explícita de closureId exato contra unidade/data, inclusive tipo inválido/null; ausência real permanece distinta. .reopen permanece secureRoute para todos métodos. Nenhuma alteração de negócio, UI, Functions ou índices além dos11. Resultados dirigidos, baseline de testes legados e manifesto v3 registrados no chamado antes de revisão/CI.

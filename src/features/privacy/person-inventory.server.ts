@@ -19,6 +19,8 @@ import { resolveStrictPersonRefs, subjectKey, type SubjectRef } from "./person-s
 const LIMIT_MAX = 50;
 const DP_ADMIN_POLICIES = new Set<Source["permissionPolicy"]>(["time-config-admin", "unit-structure-admin", "responsibility-admin", "payroll-admin", "shift-swap-inventory"]);
 export function canViewPersonSource(actor: ServerUserContext, source: Source): boolean {
+  // Existing personal legacy fields discovered by exact financial preflight are not generic inventory grants.
+  if (["cash-count-preflight-policy-creators", "cash-count-preflight-closure-approvers", "cash-count-preflight-item-subjects", "cash-count-preflight-adjustment-actors", "cash-count-preflight-batch-issuers"].includes(source.id)) return false;
   // Validate typed dispatch before the administrator shortcut.
   if (!SOURCE_VALUES.permissionPolicy.includes(source.permissionPolicy) || !SOURCE_VALUES.scopePolicy.includes(source.scopePolicy)) return false;
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;
@@ -67,6 +69,7 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
     case "financial-counterparty": return actor.permissions.financial?.view === true
       && actor.permissions.financial?.expenses?.view === true
       && actor.permissions.financial?.paymentRequests?.view === true;
+    case "cash-counting-session": return actor.permissions.financial?.view === true && actor.permissions.financial?.cashClosures?.view === true;
     case "cash-closures": return actor.permissions.financial?.view === true && actor.permissions.financial?.cashClosures?.view === true;
     case "financial": return actor.permissions.financial?.view === true && actor.permissions.financial?.personnelCosts?.view === true && (source.collection !== "bankPaymentRequests" || actor.permissions.financial?.paymentRequests?.view === true);
     case "audit-global": return actor.permissions.dashboard?.audit === true && resolveUnitAccess(actor.userDoc).allUnits;
@@ -108,6 +111,8 @@ export function canViewPersonRecord(actor: ServerUserContext, source: Source, da
   const unit = (value: unknown) => typeof value === "string" && value.length > 0 && canAccessUnit(actor.userDoc, value, { isDefaultAdmin: actor.isDefaultAdmin });
   switch (source.scopePolicy) {
     case "finance-workspace": case "admin-global": case "parent-employee": case "person-workspace-unit": case "record-workspace": return true;
+    case "cash-counting-session": return Array.isArray(data?.kioskIds) && data.kioskIds.length > 0
+      ? data.kioskIds.every(value => typeof value === "string" && unit(value)) : unit(data?.kioskId);
     case "cash-closure-unit": return unit(data?.kioskId);
     case "receipt-execution-unit": return unit((data?.snapshot as Record<string, unknown> | undefined)?.executionUnitId);
     case "execution-unit": return unit(data?.executionUnitId);
@@ -167,6 +172,24 @@ function coherentPurchasePixIndication(request: FirebaseFirestore.DocumentData, 
 }
 
 export async function canViewPersonSourceRow(actor: ServerUserContext, source: Source, doc: FirebaseFirestore.QueryDocumentSnapshot) {
+  if (source.permissionPolicy === "cash-counting-session") {
+    if (!canViewPersonSource(actor, source) || doc.get("workspaceId") !== actor.workspace_id) return false;
+    if (doc.ref.parent.id === "cashCountingSessions" && doc.ref.path.split("/").length === 2) return canViewPersonRecord(actor, source, doc.data());
+    const grouped = isPersonSourceGroup(source), parent = grouped ? ownedGroupParent(source, doc.ref) : null;
+    if (grouped && (!parent || parent.parent.id !== "cashCountingSessions")) return false;
+    if (!grouped && (doc.ref.path.split("/").length !== 2 || !["cashCountingOperatorKeys", "cashCountingSessionAuditLogs"].includes(doc.ref.parent.id))) return false;
+    const sessionId = parent?.id ?? doc.get("sessionId");
+    if (!sessionId) return doc.ref.parent.id === "cashCountingOperatorKeys" && doc.get("source") === "legacy_approval"
+      && canViewPersonRecord(actor, source, doc.data());
+    if (typeof sessionId !== "string" || sessionId.includes("/") || sessionId.length > 180) return false;
+    const session = await financialDbAdmin.collection("cashCountingSessions").doc(sessionId).get();
+    const data = session.data();
+    if (!data || data.workspaceId !== actor.workspace_id || !Array.isArray(data.kioskIds) || !data.kioskIds.length) return false;
+    if (doc.get("kioskId") && !data.kioskIds.includes(doc.get("kioskId"))) return false;
+    if (grouped && doc.get("sessionId") !== sessionId) return false;
+    if (source.namespace === "main.users" && String(doc.get(source.field) ?? "").startsWith("system:")) return false;
+    return canViewPersonRecord(actor, source, { ...doc.data(), kioskIds: data.kioskIds });
+  }
   if (source.id === "cash-closure-audit-actors") {
     const data = doc.data();
     if (doc.ref.path.split("/").length !== 2 || doc.ref.parent.id !== "cashClosureAuditLogs"
@@ -356,10 +379,11 @@ export async function collectPersonSource(params: {
       : group ? db.collectionGroup(source.collection) : db.collection(source.collection);
     let query: FirebaseFirestore.Query = collection;
     if (source.field !== "__parent__") query = source.namespace === "subjectKeys" ? query.where(source.field, "array-contains-any", prepared.resolution.refs.map(subjectKey)) : query.where(source.field, source.queryMode === "array-contains" ? "array-contains" : "==", value);
-    if (source.id === "day-off-operation-subjects" || source.id === "cash-closure-audit-actors" || ["responsibility-admin", "payroll-admin", "payroll-reference", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
+    if (source.id === "day-off-operation-subjects" || source.id === "cash-closure-audit-actors" || source.permissionPolicy === "cash-counting-session" || ["responsibility-admin", "payroll-admin", "payroll-reference", "shift-swap-inventory"].includes(source.permissionPolicy)) query = query.where("workspaceId", "==", actor.workspace_id);
     else if (DP_ADMIN_POLICIES.has(source.permissionPolicy)) query = query.where(Filter.or(
       Filter.where("workspaceId", "==", actor.workspace_id), Filter.where("workspace_id", "==", actor.workspace_id),
     ));
+    if (source.permissionPolicy === "cash-counting-session" && source.namespace === "pdvlegal.usuariopdv" && source.collection !== "cashCountingSessionAuditLogs") query = query.where("operatorNamespace", "==", "pdvlegal.usuariopdv");
     if (source.scopePolicy === "finance-workspace") query = query.where(source.id === "financial-source-settlement-updaters" ? "source.workspaceId" : "workspaceId", "==", actor.workspace_id);
     if (source.id.startsWith("financial-") && source.id.endsWith("-payments")) query = query.where("beneficiaryReference.sourceType", "==", "employee").where("sourceType", "==", source.id.split("-")[1]);
     // The entity reference is exact; source type and expense linkage are checked per row.

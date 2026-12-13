@@ -106,7 +106,16 @@ export function buildCashClosureOperators(input: {
 
   const operators = [...grouped.entries()].map(([operatorId, lines]): CashClosureOperator => {
     const existing = existingByOperator.get(operatorId);
-    const aggregates = aggregateOperatorLines(lines);
+    const currentAggregates = aggregateOperatorLines(lines);
+    // An approved independent source is a financial snapshot, not a recalculation from imported lines.
+    const frozen = existing?.status === "approved" && existing.approvedDepositCountReference;
+    const aggregates = frozen ? Object.fromEntries(Object.entries(currentAggregates).map(([key, value]) =>
+      [key, existing[key as keyof CashClosureOperator] ?? value])) as typeof currentAggregates : currentAggregates;
+    const currentReference = lines.find(line => line.channel === "cash")?.independentCountReference;
+    const depositCountAuditState = existing?.approvedDepositCountReference
+      ? !currentReference ? "unknown" as const
+        : currentReference.key === existing.approvedDepositCountReference.key && currentReference.version === existing.approvedDepositCountReference.version ? "current" as const : "stale" as const
+      : undefined;
     const approved = existing?.status === "approved" || (!existing && legacyApproved);
     const status = existing?.status ?? (approved ? "approved" : input.closure.status === "reopened" ? "reopened" : "draft");
     const cashDeposit = existing?.cashDeposit ?? (approved
@@ -130,6 +139,8 @@ export function buildCashClosureOperators(input: {
       countingSessionId: existing?.countingSessionId ?? null,
       countingSessionFinalizedAt: existing?.countingSessionFinalizedAt ?? null,
       approvedSourceHash: existing?.approvedSourceHash ?? null,
+      ...(depositCountAuditState ? { depositCountAuditState } : {}),
+      ...(existing?.approvedDepositCountReference ? { approvedDepositCountReference: existing.approvedDepositCountReference } : {}),
       approvedWithDivergence: approved
         ? aggregates.divergentLineCount > 0 || aggregates.reportedDivergentLineCount > 0
         : existing?.approvedWithDivergence ?? false,
@@ -235,7 +246,8 @@ export function withCashClosureOperatorAggregate(
   }
   const approved = operators.filter((operator) => operator.status === "approved");
   const cashDeposit = aggregateDeposit(operators);
-  const status = closureStatusFromOperators(closure.status, operators);
+  const hasStaleCountAudit = operators.some(operator => operator.depositCountAuditState === "stale");
+  const status = hasStaleCountAudit ? "pending_review" : closureStatusFromOperators(closure.status, operators);
   return {
     ...closure,
     finalizedCashDifferences: sumCashDifferences(approved.map(operator => operator.cashDifferences)),

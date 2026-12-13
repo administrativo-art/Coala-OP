@@ -578,7 +578,18 @@
     },
     {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "provisionSeriesKey", "order": "ASCENDING"}, {"fieldPath": "provisionCompetence", "order": "ASCENDING"}]},
     {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "payrollEarningType", "order": "ASCENDING"}, {"fieldPath": "provisionType", "order": "ASCENDING"}, {"fieldPath": "employeeId", "order": "ASCENDING"}]},
-    {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "payrollEarningType", "order": "ASCENDING"}, {"fieldPath": "provisionType", "order": "ASCENDING"}, {"fieldPath": "employeeUserId", "order": "ASCENDING"}]}
+    {"collectionGroup": "expenses", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "payrollEarningType", "order": "ASCENDING"}, {"fieldPath": "provisionType", "order": "ASCENDING"}, {"fieldPath": "employeeUserId", "order": "ASCENDING"}]},
+    {"collectionGroup":"operators","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"kioskId","order":"ASCENDING"},{"fieldPath":"closureDate","order":"ASCENDING"},{"fieldPath":"operatorId","order":"ASCENDING"}]},
+    {"collectionGroup":"operators","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"countedBy","order":"ASCENDING"}]},
+    {"collectionGroup":"operators","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"operatorNamespace","order":"ASCENDING"},{"fieldPath":"operatorId","order":"ASCENDING"}]},
+    {"collectionGroup":"cashCountingOperatorKeys","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"kioskId","order":"ASCENDING"},{"fieldPath":"refDate","order":"ASCENDING"}]},
+    {"collectionGroup":"cashCountingOperatorKeys","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"operatorNamespace","order":"ASCENDING"},{"fieldPath":"operatorId","order":"ASCENDING"}]},
+    {"collectionGroup":"cashCountingSessionAuditLogs","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"actorId","order":"ASCENDING"}]},
+    {"collectionGroup":"cashCountingSessionAuditLogs","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"metadata.previous.countedBy","order":"ASCENDING"}]},
+    {"collectionGroup":"cashCountingSessionAuditLogs","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"metadata.operatorId","order":"ASCENDING"}]},
+    {"collectionGroup":"cashDepositAdjustments","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"closureId","order":"ASCENDING"}]},
+    {"collectionGroup":"cashDepositBatches","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"countingSessionId","order":"ASCENDING"}]},
+    {"collectionGroup":"interCobrancas","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"batchId","order":"ASCENDING"}]}
   ],
   "fieldOverrides": [
     { "collectionGroup": "lines", "fieldPath": "countedBy", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }, { "order": "DESCENDING", "queryScope": "COLLECTION" }, { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" }, { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
