@@ -1,5 +1,7 @@
 # Stone: vendas, recebimentos, taxas e antecipações
 
+A [conferência dos canais do caixa](cash-closures.md#conferência-dos-canais-pela-captura-stone) reutiliza os fatos/matcher desta revisão com atribuição efêmera por operador do mesmo raw. Preview não grava revisão; apply exige fingerprint exato e prova individual HIGH, sem distribuir totais diários. Captura bruta não é crédito bancário, e dinheiro/aprovados/humanos não são substituídos.
+
 **Compatibilidade:** guia trazido do levantamento `3f64b3cc` e adaptado à main `70aaab65`. Resultados históricos citados não são homologação desta versão; ver [integração documental](../main-map-integration.md).
 
 **Estado:** rastreamento estático concluído na base `3f64b3c`, atualizado em 2026-09-26. Entradas, sequência, dados, controles e efeitos estão descritos abaixo e nos subfluxos vinculados. Verificação integrada pendente; comportamento implementado não equivale a regra aprovada.

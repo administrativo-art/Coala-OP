@@ -23,6 +23,13 @@ import type { DailySalesCalendarRecord } from "./review-calendar";
 
 export const SALES_REVIEW_COLLECTION = "dailySalesReviews";
 export const SALES_REVIEW_SNAPSHOT_COLLECTION = "dailySalesReviewSnapshots";
+export async function readDailySalesReviewRecord(identity: DailySalesReviewIdentity) {
+  const snapshot = await financialDbAdmin.collection(SALES_REVIEW_COLLECTION).doc(dailySalesReviewIdentityId(identity)).get();
+  if (!snapshot.exists) return null;
+  const parsed = recordSchema.safeParse(snapshot.data());
+  if (!parsed.success) invalidStoredReview();
+  return parsed.data;
+}
 const REFUND_WATCH_DELAY_MS = 24 * 60 * 60 * 1000;
 
 export function salesRefundWatchDates(identity: Omit<DailySalesReviewIdentity, "referenceDate">) {

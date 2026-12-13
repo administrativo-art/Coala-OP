@@ -6,6 +6,8 @@ import { todayInClosureTimezone, shiftClosureDate } from "../../../src/features/
 import { applyNativeConference, missingNativeConference } from "../../../src/features/financial/cash-closures/native-conference";
 import { cashSupplyMovementFingerprint } from "../../../src/features/financial/cash-closures/supply-classification";
 import { buildCashClosureOperators } from "../../../src/features/financial/cash-closures/operators";
+import { recalculateCountedLine } from "../../../src/features/financial/cash-closures/persistence";
+import { STONE_COUNT_ACTOR, stoneCashHash, stoneNativeFingerprint } from "../../../src/features/financial/cash-closures/stone-count-proof";
 import type { CashClosure, CashClosureLine } from "../../../src/features/financial/cash-closures/types";
 
 import { E2E_CASH_COUNTING, E2E_USER, resetFinancialE2EFixtures } from "../support/global-setup";
@@ -284,3 +286,228 @@ for (const surface of ["modal", "página"] as const) {
     expect(readonlyRaw.countedBy).toBe(raw.countedBy); expect(readonlyRaw.countedAt).toBe(raw.countedAt);
   });
 }
+
+async function stoneCountFixture(page: Page) {
+  const source = await nativeHydrationFixture(page, false);
+  assertFirestoreEmulatorSafety({ projectId: "demo-coala-e2e" });
+  const app = getApps().find(item => item.name === "native-cash-e2e")!;
+  const db = getFirestore(app, "coala-financeiro");
+  const parent = db.collection("cashClosures").doc(source.closureId);
+  const now = new Date().toISOString();
+  const original = await source.readLine();
+  const native = (channel: CashClosureLine["channel"], cents: number, reported: number) => ({ version: 1 as const, fetchedAt: now, expectedCents: cents, reportedCents: reported,
+    entries: [{ conferenceId: `e2e-stone-${channel}`, operatorNamespace: "pdvlegal.usuariopdv" as const, filialId: "e2e-filial", operatorId: E2E_CASH_COUNTING.operatorId,
+      terminalId: "TERM-A", startedAt: `${source.date}T15:00:00`, endedAt: `${source.date}T22:00:00`, paymentMethodId: channel,
+      paymentName: channel, expectedCents: cents, reportedCents: reported, differenceCents: reported - cents }] });
+  const cash = recalculateCountedLine(applyNativeConference(original, native("cash", 13200, 12000), now), 8100, null, E2E_USER.uid, now);
+  await parent.collection("lines").doc(cash.id).set(cash);
+  for (const [channel, label, cents] of [["credit_card", "Cartão crédito", 5700], ["debit_card", "Cartão débito", 20100], ["pix", "Pix", 21300]] as const) {
+    const template = { ...cash, id: `${cash.operatorId}_${channel}`, channel, channelLabel: label, metadata: {}, pdvSales: { version: 1 as const, amountCents: cents },
+      countedCents: null, countedBy: null, countedAt: null, nativeConference: undefined, nativeConferenceMissing: undefined };
+    const line = recalculateCountedLine(applyNativeConference(template, native(channel, cents, 0), now), cents, null, STONE_COUNT_ACTOR, now);
+    const fingerprint = stoneCashHash(["demo-stone-source", channel]);
+    line.stoneCountProof = { version: 1, provider: "stone", status: "valid", operatorNamespace: "pdvlegal.usuariopdv", operatorField: "operatorId", channel,
+      reviewId: "demo-stone-review", reviewRevision: 1, reviewFingerprint: fingerprint, pdvFactsFingerprint: fingerprint, pdvAttributionFingerprint: fingerprint,
+      pdvProjectionFingerprint: stoneCashHash(line.pdvSales), mappingFingerprint: fingerprint, nativeFingerprint: stoneNativeFingerprint(line),
+      pdvFactIds: [`demo-pdv-${channel}`], stoneSaleIds: [`demo-stone-${channel}`], grossAmountCents: cents, evidenceHash: fingerprint, checkedAt: now, actor: STONE_COUNT_ACTOR };
+    if (channel === "debit_card") {
+      line.countedCents = null; line.countedBy = null; line.countedAt = null; line.status = "pending";
+      line.differenceCents = null; line.conferenceDifferenceCents = null;
+      line.stoneCountProof = { ...line.stoneCountProof, status: "stale", staleAt: now, staleReason: "stone_evidence_changed" };
+    }
+    await parent.collection("lines").doc(line.id).set(line);
+  }
+  const lines = (await parent.collection("lines").get()).docs.map(row => row.data() as CashClosureLine);
+  expect(lines).toHaveLength(4);
+  await parent.update({ lineCount: 4, operatorCount: 1 });
+  for (const operator of buildCashClosureOperators({ closure: (await parent.get()).data() as CashClosure, lines, now }).operators) {
+    await parent.collection("cashClosureOperators").doc(operator.id).set(operator);
+  }
+  return { ...source, read: async (channel: string) => (await parent.collection("lines").doc(`${cash.operatorId}_${channel}`).get()).data() as CashClosureLine,
+    makeApproved: async () => {
+      const operators = await parent.collection("cashClosureOperators").get();
+      for (const operator of operators.docs) await operator.ref.update({ status: "approved", approvedAt: now, approvedBy: E2E_USER.uid });
+      await parent.update({ status: "approved", approvedAt: now, approvedBy: E2E_USER.uid });
+    } };
+}
+
+for (const surface of ["modal", "página"] as const) {
+  test(`identifica origem Stone e assume contagem manual explícita no ${surface}`, async ({ page }) => {
+    test.setTimeout(420_000);
+    const fixture = await stoneCountFixture(page);
+    const cashBefore = await fixture.read("cash");
+    await login(page);
+    async function openSurface(approved = false) {
+      if (surface === "página") {
+        await page.goto(`/dashboard/financial/cash-closures/${E2E_CASH_COUNTING.kioskId}/${fixture.date.replaceAll("-", "/")}?sessionId=${E2E_CASH_COUNTING.sessionId}`, { waitUntil: "domcontentloaded" });
+        return page.locator("body");
+      }
+      await page.goto(`/dashboard/financial/cash-closures/sessions/${E2E_CASH_COUNTING.sessionId}`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: new RegExp(E2E_CASH_COUNTING.kioskName) }).last().click();
+      const area = page.getByRole("dialog");
+      await area.getByRole("button", { name: /Ontem/ }).click();
+      await area.getByRole("button", { name: "Escolher operador" }).click();
+      await area.getByRole("button", { name: approved ? "Revisar operador" : "Começar contagem" }).click();
+      return area;
+    }
+    let area = await openSurface();
+    const countLabel = surface === "modal" ? "Valor contado agora" : "Valor conferido pelo Financeiro";
+    const field = (channel: string) => area.getByLabel(`${countLabel} em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
+    const cashChannel = surface === "modal" ? "Dinheiro" : "Dinheiro líquido";
+    await expect(field("Cartão crédito")).toHaveValue("57,00", { timeout: 60_000 });
+    await expect(field("Cartão crédito")).toBeDisabled();
+    await expect(field("Cartão débito")).toBeDisabled();
+    await expect(area.getByText("Conferido pela Stone · bruto capturado", { exact: true })).toHaveCount(2);
+    await expect(area.getByText("Prova Stone desatualizada · conferir novamente", { exact: true })).toBeVisible();
+    await expect(field(cashChannel)).toHaveValue("81,00");
+
+    const endpoint = `/api/financial/cash-closures/${fixture.closureId}`;
+    const regularSave = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint, { timeout: 60_000 });
+    await field(cashChannel).fill("81");
+    await field(cashChannel).blur();
+    const regular = await regularSave;
+    expect(regular.status()).toBe(200);
+    expect(regular.request().postDataJSON().lines.every((line: { manualOverride?: boolean }) => line.manualOverride === undefined)).toBe(true);
+    expect((await fixture.read("credit_card")).countedBy).toBe(STONE_COUNT_ACTOR);
+
+    const manualSave = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+      && response.request().postDataJSON().lines.some((line: { id: string; manualOverride?: boolean }) => line.id.endsWith("_credit_card") && line.manualOverride), { timeout: 60_000 });
+    await area.getByRole("button", { name: `Usar contagem manual em Cartão crédito para ${E2E_CASH_COUNTING.operatorName}`, exact: true }).click();
+    const response = await manualSave;
+    expect(response.status()).toBe(200);
+    const updates = response.request().postDataJSON().lines;
+    expect(updates.filter((line: { manualOverride?: boolean }) => line.manualOverride)).toEqual([{ id: `${E2E_CASH_COUNTING.operatorId}_credit_card`, countedCents: 5700, manualOverride: true }]);
+    for (const update of updates) { expect(update.stoneCountProof).toBeUndefined(); expect(update.countedBy).toBeUndefined(); expect(update.reportedCents).toBeUndefined(); }
+    await expect(area.getByText("Conferência humana", { exact: true })).toBeVisible();
+    await expect(field("Cartão crédito")).toBeEnabled();
+    const credit = await fixture.read("credit_card");
+    expect(credit.countedCents).toBe(5700); expect(credit.reportedCents).toBe(0); expect(credit.countedBy).toBe(E2E_USER.uid);
+    expect(credit.stoneCountProof?.status).toBe("stale"); expect(credit.stoneCountProof?.staleReason).toBe("manual_count");
+    expect((await fixture.read("pix")).countedBy).toBe(STONE_COUNT_ACTOR);
+
+    const debitSave = page.waitForResponse(item => item.request().method() === "PATCH" && new URL(item.url()).pathname === endpoint
+      && item.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_debit_card") && line.countedCents === 20100), { timeout: 60_000 });
+    await area.getByRole("button", { name: `Usar contagem manual em Cartão débito para ${E2E_CASH_COUNTING.operatorName}`, exact: true }).click();
+    await field("Cartão débito").fill("201");
+    await field("Cartão débito").blur();
+    expect((await debitSave).status()).toBe(200);
+    await expect(field("Cartão débito")).toHaveValue("201,00");
+    const cashAfter = await fixture.read("cash");
+    expect([cashAfter.expectedCents, cashAfter.reportedCents, cashAfter.countedCents]).toEqual([13200, 12000, 8100]);
+    expect([cashAfter.countedBy, cashAfter.countedAt]).toEqual([cashBefore.countedBy, cashBefore.countedAt]);
+
+    await fixture.makeApproved();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    area = await openSurface(true);
+    await expect(field("Pix")).toHaveValue("213,00", { timeout: 60_000 });
+    await expect(field("Pix")).toBeDisabled();
+    await expect(field(cashChannel)).toHaveValue("81,00");
+    await expect(field(cashChannel)).toBeDisabled();
+    await expect(area.getByRole("button", { name: /Usar contagem manual em/ })).toHaveCount(0);
+    await expect(area.getByText("Conferido pela Stone · bruto capturado", { exact: true })).toBeVisible();
+    expect((await fixture.read("pix")).stoneCountProof?.status).toBe("valid");
+  });
+}
+
+test("entrada natural em reais mantém cursor, colagem e limpeza no caixa", async ({ page }) => {
+  test.setTimeout(420_000);
+  const fixture = await stoneCountFixture(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await page.goto(`/dashboard/financial/cash-closures/${E2E_CASH_COUNTING.kioskId}/${fixture.date.replaceAll("-", "/")}?sessionId=${E2E_CASH_COUNTING.sessionId}`, { waitUntil: "domcontentloaded" });
+  const cash = page.getByLabel(`Valor conferido pelo Financeiro em Dinheiro líquido para ${E2E_CASH_COUNTING.operatorName}`);
+  await expect(cash).toHaveValue("81,00", { timeout: 60_000 });
+  await expect(cash).toHaveAttribute("inputmode", "decimal");
+  await cash.fill("");
+  await cash.pressSequentially("100");
+  await expect(cash).toHaveValue("100,00");
+  await cash.pressSequentially("0");
+  await expect(cash).toHaveValue("1.000,00");
+  expect(await cash.evaluate(element => { const input = element as HTMLInputElement; return input.selectionStart === input.value.indexOf(","); })).toBe(true);
+  // Native mobile input arrives without keydown; retain its semantic insertion point.
+  await cash.evaluate(element => {
+    const input = element as HTMLInputElement, at = input.selectionStart!;
+    const next = input.value.slice(0, at) + "0" + input.value.slice(input.selectionEnd!);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, next);
+    input.setSelectionRange(at + 1, at + 1);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "0" }));
+  });
+  await expect(cash).toHaveValue("10.000,00");
+  expect(await cash.evaluate(element => { const input = element as HTMLInputElement; return input.selectionStart === input.value.indexOf(","); })).toBe(true);
+  await cash.evaluate(element => (element as HTMLInputElement).setSelectionRange(1, 1));
+  await cash.pressSequentially("2");
+  await expect(cash).toHaveValue("120.000,00");
+  for (const [pasted, expected] of [["1.000", "1.000,00"], ["1.234,56", "1.234,56"]]) {
+    await cash.evaluate((element, text) => {
+      const input = element as HTMLInputElement;
+      input.focus(); input.select();
+      const clipboardData = new DataTransfer(); clipboardData.setData("text", text);
+      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, pasted);
+    await expect(cash).toHaveValue(expected);
+  }
+  await cash.fill("");
+  await cash.pressSequentially("81,25");
+  await expect(cash).toHaveValue("81,25");
+  const endpoint = `/api/financial/cash-closures/${fixture.closureId}`;
+  const typedReplacement = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+    && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_cash") && line.countedCents === 8325), { timeout: 60_000 });
+  await cash.evaluate(element => (element as HTMLInputElement).setSelectionRange(1, 3));
+  await cash.pressSequentially("3");
+  await expect(cash).toHaveValue("83,25");
+  expect((await typedReplacement).status()).toBe(200);
+  expect((await fixture.read("cash")).countedCents).toBe(8325);
+  await cash.fill("81,25");
+  const wholeReplacement = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+    && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_cash") && line.countedCents === 300), { timeout: 60_000 });
+  await cash.evaluate(element => { const input = element as HTMLInputElement; input.setSelectionRange(0, input.value.length); });
+  await cash.pressSequentially("3");
+  await expect(cash).toHaveValue("3,00");
+  expect((await wholeReplacement).status()).toBe(200);
+  expect((await fixture.read("cash")).countedCents).toBe(300);
+  await cash.fill("81,25");
+  const pastedReplacement = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+    && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_cash") && line.countedCents === 8325), { timeout: 60_000 });
+  await cash.evaluate(element => {
+    const input = element as HTMLInputElement;
+    input.setSelectionRange(1, 3);
+    const clipboardData = new DataTransfer(); clipboardData.setData("text", "3");
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(cash).toHaveValue("83,25");
+  expect((await pastedReplacement).status()).toBe(200);
+  expect((await fixture.read("cash")).countedCents).toBe(8325);
+  await cash.fill("81,25");
+  await cash.evaluate(element => {
+    const input = element as HTMLInputElement;
+    input.setSelectionRange(1, 3);
+    input.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertReplacementText", data: "3" }));
+    const start = input.selectionStart!, end = input.selectionEnd!;
+    const next = input.value.slice(0, start) + "3" + input.value.slice(end);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, next);
+    input.setSelectionRange(start + 1, start + 1);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: "3" }));
+  });
+  await expect(cash).toHaveValue("83,25");
+  await cash.fill("81,25");
+  await cash.evaluate(element => (element as HTMLInputElement).setSelectionRange(3, 3));
+  await cash.press("Backspace");
+  await expect(cash).toHaveValue("81,25");
+  await cash.evaluate(element => (element as HTMLInputElement).setSelectionRange(1, 3));
+  await cash.press("Backspace");
+  await expect(cash).toHaveValue("8,25");
+  await cash.fill("0");
+  await expect(cash).toHaveValue("0,00");
+  const clearedSave = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+    && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number | null }) => line.id.endsWith("_cash") && line.countedCents === null), { timeout: 60_000 });
+  await cash.fill("");
+  await expect(cash).toHaveValue("");
+  expect((await clearedSave).status()).toBe(200);
+  expect((await fixture.read("cash")).countedCents).toBeNull();
+  const restoredSave = page.waitForResponse(response => response.request().method() === "PATCH" && new URL(response.url()).pathname === endpoint
+    && response.request().postDataJSON().lines.some((line: { id: string; countedCents: number }) => line.id.endsWith("_cash") && line.countedCents === 8100), { timeout: 60_000 });
+  await cash.fill("81");
+  await expect(cash).toHaveValue("81,00");
+  expect((await restoredSave).status()).toBe(200);
+  expect((await fixture.read("cash")).countedCents).toBe(8100);
+});
