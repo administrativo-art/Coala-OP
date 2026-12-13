@@ -50,8 +50,23 @@ if (!descriptors.length || new Set(descriptors.map((entry) => entry.id)).size !=
 const registered = new Set(descriptors.map((entry) => entry.collection));
 const nonPersonal = new Set(classification.nonPersonalCollections);
 const dynamicReaders = classification.dynamicCollectionReaders;
+const staticConstants = classification.staticCollectionConstants ?? [];
+if (!Array.isArray(staticConstants) || staticConstants.some(entry => typeof entry.file !== 'string' || typeof entry.name !== 'string' || typeof entry.value !== 'string')) throw new Error('Constantes de coleção inválidas.');
 function calls(file, code) {
   const root = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const constants = new Map();
+  for (const rule of staticConstants.filter(entry => entry.file === file)) {
+    let declarations = 0;
+    const count = node => {
+      if (node.name && ts.isIdentifier(node.name) && node.name.text === rule.name) declarations++;
+      ts.forEachChild(node, count);
+    };
+    count(root);
+    for (const statement of root.statements) if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const) {
+      for (const declaration of statement.declarationList.declarations) if (declarations === 1 && ts.isIdentifier(declaration.name) && declaration.name.text === rule.name
+        && declaration.initializer && ts.isStringLiteral(declaration.initializer) && declaration.initializer.text === rule.value) constants.set(rule.name, rule.value);
+    }
+  }
   const modular = new Map(); const namespaces = new Set(); const modularWriters = new Set();
   for (const statement of root.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || !/^firebase\/firestore(?:\/lite)?$/.test(statement.moduleSpecifier.text)) continue;
@@ -73,6 +88,7 @@ function calls(file, code) {
         const isModular = imported || property && ts.isIdentifier(expr.expression) && namespaces.has(expr.expression.text);
         const arg = node.arguments[isModular ? 1 : 0];
         if (arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))) found.push({ name: arg.text });
+        else if (arg && ts.isIdentifier(arg) && constants.has(arg.text)) found.push({ name: constants.get(arg.text) });
         else {
           let owner = node.parent;
           while (owner && !ts.isFunctionDeclaration(owner) && !ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner)) owner = owner.parent;

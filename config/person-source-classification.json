@@ -24,8 +24,6 @@
     "holidays"
   ],
   "approvedLegacyGaps": [
-    "cash-closure-line-counters",
-    "cash-closure-operator-approvers",
     "goal-period-bonus-participants",
     "goal-period-closure-actors",
     "employee-goal-participants",
@@ -58,6 +56,9 @@
     "task-watchers-gap",
     "task-user-assignees-gap",
     "stock-return-idempotency-actors-gap"
+  ],
+  "staticCollectionConstants": [
+    { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "OPERATORS", "value": "cashClosureOperators" }
   ],
   "dynamicCollectionReaders": [
     {

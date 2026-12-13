@@ -70,7 +70,7 @@ test("modal mostra todos os canais, diferenças calculadas e permite conferir ap
     assert.doesNotMatch(source, /<Textarea value=\{line\.note|Falta justificativa/);
   }
   assert.match(countingDialogSource, /PDV esperado/);
-  assert.match(countingDialogSource, /Caixa informado/);
+  assert.match(countingDialogSource, /Caixa declarado/);
   assert.match(countingDialogSource, /Financeiro contado/);
   assert.match(countingDialogSource, /Resultado final/);
   assert.match(countingDialogSource, /Financeiro × malote esperado/);
