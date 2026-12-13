@@ -17,11 +17,12 @@ export const saveCashClosureDraftSchema = z.object({
   countingSessionId: z.string().uuid().optional(),
   lines: z.array(z.object({
     id: z.string().trim().min(1).max(300),
+    manualOverride: z.literal(true).optional(),
     reportedCents: z.number().int().safe().min(0).nullable().optional(),
     countedCents: z.number().int().safe().min(0).nullable().optional(),
     reportedNote: z.string().trim().max(1000).nullable().optional(),
     note: z.string().trim().max(1000).nullable().optional(),
-  })).max(500),
+  }).strict()).max(500),
 });
 
 export const cashClosureReasonSchema = z.object({
