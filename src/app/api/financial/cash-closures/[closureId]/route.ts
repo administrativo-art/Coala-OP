@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
+import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import {
   assertCashClosureAccess,
   canUseCashClosure,
@@ -10,11 +10,16 @@ import {
 import { loadCashClosureOperatorAvatarUrls } from "@/features/financial/cash-closures/operator-avatars.server";
 import {
   getCashClosure,
+  getCashClosureHeader,
   saveCashClosureDraft,
 } from "@/features/financial/cash-closures/repository.server";
 import { saveCashClosureDraftSchema } from "@/features/financial/cash-closures/schemas";
 import { getOpenCashCountingSessionForScope } from "@/features/financial/cash-counting-sessions/repository.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
+
+import { defineSecurityContract } from "@/lib/security/route-contract";
+import { defineSecurityEnforcer } from "@/lib/security/enforcer";
+import { secureRoute } from "@/lib/security/secure-route.server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +31,12 @@ async function loadAuthorized(request: NextRequest, routeContext: RouteContext, 
     throw new AppError({ code: "CASH_CLOSURE_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
   });
   const { closureId } = await routeContext.params;
-  const result = await getCashClosure(closureId);
+  if (!closureId || closureId.includes("/") || closureId.length > 300) throw new AppError({ code: "CASH_CLOSURE_INPUT_INVALID", kind: "VALIDATION" });
+  const header = await getCashClosureHeader(closureId);
+  if (!header || header.workspaceId !== context.workspace_id) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
+  try { assertCashClosureAccess(context, permission, header.kioskId); }
+  catch { throw new AppError({ code: "CASH_CLOSURE_VIEW_FORBIDDEN", kind: "AUTHORIZATION" }); }
+  const result = await getCashClosure(closureId, { includeIndependent: true });
   if (!result) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
   try {
     assertCashClosureAccess(context, permission, result.closure.kioskId);
@@ -36,12 +46,30 @@ async function loadAuthorized(request: NextRequest, routeContext: RouteContext, 
   return { context, closureId, result };
 }
 
-export const GET = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "get-cash-closure",
-  routeOrJob: "/api/financial/cash-closures/[closureId]",
-}, async (request: NextRequest, routeContext) => {
-    const { result } = await loadAuthorized(request, routeContext, "view");
+type Resource = Awaited<ReturnType<typeof loadAuthorized>>;
+type DraftInput = ReturnType<typeof saveCashClosureDraftSchema.parse>;
+const getContract = defineSecurityContract({ schemaVersion: 1, id: "financial.cash-closure.read", version: 1,
+  surface: { method: "GET", path: "/api/financial/cash-closures/[closureId]" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "permission", action: "financial.cash-closures.view" },
+  resourceScope: { kind: "unit" }, input: { kind: "none" }, effects: { mode: "read", audit: "none" }, errorExposure: "sanitized" });
+const patchContract = defineSecurityContract({ schemaVersion: 1, id: "financial.cash-closure.draft", version: 1,
+  surface: { method: "PATCH", path: "/api/financial/cash-closures/[closureId]" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "permission", action: "financial.cash-closures.edit-or-approve" },
+  resourceScope: { kind: "unit" }, input: { kind: "schema", schema: "financial.cash-closure.draft", unknownFields: "reject" }, effects: { mode: "write", audit: "server-authoritative" }, errorExposure: "sanitized" });
+const getEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, ServerUserContext, undefined, Resource>({
+  id: "financial-cash-closure-read-v1", guarantees: ["authenticated-user", "active-user", "permission-checked", "workspace-scoped", "unit-scoped", "input-validated", "fields-allowlisted"],
+  async enforce({ request, routeContext }) { const resource = await loadAuthorized(request, routeContext, "view"); return { actor: resource.context, input: undefined, resource }; },
+});
+const patchEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, ServerUserContext, DraftInput, Resource>({
+  id: "financial-cash-closure-draft-v1", guarantees: ["authenticated-user", "active-user", "permission-checked", "workspace-scoped", "unit-scoped", "input-validated", "fields-allowlisted", "server-authoritative-audit"],
+  async enforce({ request, routeContext }) {
+    const resource = await loadAuthorized(request, routeContext, "view");
+    const parsed = saveCashClosureDraftSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) throw new AppError({ code: "CASH_CLOSURE_DRAFT_INVALID", kind: "VALIDATION" });
+    if (!canUseCashClosure(resource.context, "edit", resource.result.closure.kioskId) && !canUseCashClosure(resource.context, "approve", resource.result.closure.kioskId)) throw new AppError({ code: "CASH_CLOSURE_DRAFT_FORBIDDEN", kind: "AUTHORIZATION" });
+    return { actor: resource.context, input: parsed.data, resource };
+  },
+});
+export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer }, async ({ security }) => {
+    const { result } = security.resource;
     const [operatorAvatars, activeCountingSession] = await Promise.all([
       loadCashClosureOperatorAvatarUrls({
         kioskId: result.closure.kioskId,
@@ -65,6 +93,7 @@ export const GET = withApiErrorHandling<RouteContext>({
 });
 
 function mapDraftError(cause: unknown): never {
+  if (cause instanceof AppError) throw cause;
   const message = cause instanceof Error ? cause.message : "";
   if (message.includes("sessão") || message.includes("Sessão")) {
     throw new AppError({
@@ -86,27 +115,12 @@ function mapDraftError(cause: unknown): never {
   throw cause;
 }
 
-export const PATCH = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "save-cash-closure-draft",
-  routeOrJob: "/api/financial/cash-closures/[closureId]",
-}, async (request: NextRequest, routeContext) => {
-    const { context, closureId, result } = await loadAuthorized(request, routeContext, "view");
-    const parsed = saveCashClosureDraftSchema.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) {
-      throw new AppError({
-        code: "CASH_CLOSURE_DRAFT_INVALID",
-        kind: "VALIDATION",
-        safeMessage: "Os valores informados para o fechamento são inválidos.",
-        cause: parsed.error,
-      });
-    }
+export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnforcer }, async ({ security }) => {
+    const { context, closureId, result } = security.resource;
+    const parsed = { data: security.input };
     const editReported = canUseCashClosure(context, "edit", result.closure.kioskId);
     const editCounted = canUseCashClosure(context, "approve", result.closure.kioskId);
-    if (!editReported && !editCounted) {
-      throw new AppError({ code: "CASH_CLOSURE_DRAFT_FORBIDDEN", kind: "AUTHORIZATION" });
-    }
-    return NextResponse.json(await saveCashClosureDraft(
+    const saved = await saveCashClosureDraft(
       closureId,
       parsed.data.lines,
       cashClosureActor(context),
@@ -118,5 +132,6 @@ export const PATCH = withApiErrorHandling<RouteContext>({
         canManageCountingSessionOfOthers:
           context.isDefaultAdmin || context.permissions.financial?.cashClosures?.reopen === true,
       },
-    ).catch(mapDraftError));
+    ).catch(mapDraftError);
+    return NextResponse.json(result.depositCountEvidence?.length ? await getCashClosure(closureId, { includeIndependent: true }) : saved);
 });

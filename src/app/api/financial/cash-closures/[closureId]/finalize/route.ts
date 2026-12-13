@@ -1,3 +1,4 @@
+import { getCashClosureHeader } from "@/features/financial/cash-closures/repository.server";
 import { NextRequest, NextResponse } from "next/server";
 
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
@@ -95,9 +96,13 @@ const enforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unkno
     }
     return parsed.data;
   },
-  loadResource: async ({ routeContext }) => {
+  loadResource: async ({ routeContext, actor }) => {
     const { closureId } = await routeContext.params;
-    const current = await getCashClosure(closureId);
+    const header = await getCashClosureHeader(closureId);
+    if (!header || header.workspaceId !== actor.workspace_id) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
+    try { assertCashClosureAccess(actor, "approve", header.kioskId); }
+    catch { throw new AppError({ code: "CASH_CLOSURE_FINALIZE_FORBIDDEN", kind: "AUTHORIZATION" }); }
+    const current = await getCashClosure(closureId, { includeIndependent: true });
     if (!current) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
     return current;
   },
@@ -140,7 +145,8 @@ export const POST = secureRoute({
     security.input.operatorId,
     cashClosureActor(security.actor),
     {
-      countingSessionId: security.input.countingSessionId,
+      ...(security.input.countingSessionId ? { countingSessionId: security.input.countingSessionId } : { independentCount: true as const }),
+      depositCountReference: security.input.depositCountReference,
       authorizationContext: security.actor,
       canManageSessionOfOthers: security.actor.isDefaultAdmin || security.actor.permissions.financial?.cashClosures?.reopen === true,
     },

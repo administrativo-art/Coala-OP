@@ -130,6 +130,7 @@ export function buildCashClosureOperators(input: {
       countingSessionId: existing?.countingSessionId ?? null,
       countingSessionFinalizedAt: existing?.countingSessionFinalizedAt ?? null,
       approvedSourceHash: existing?.approvedSourceHash ?? null,
+      ...(existing?.approvedDepositCountReference ? { approvedDepositCountReference: existing.approvedDepositCountReference } : {}),
       approvedWithDivergence: approved
         ? aggregates.divergentLineCount > 0 || aggregates.reportedDivergentLineCount > 0
         : existing?.approvedWithDivergence ?? false,

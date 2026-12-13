@@ -23,7 +23,7 @@ export const saveCashClosureDraftSchema = z.object({
     reportedNote: z.string().trim().max(1000).nullable().optional(),
     note: z.string().trim().max(1000).nullable().optional(),
   }).strict()).max(500),
-});
+}).strict();
 
 export const cashClosureReasonSchema = z.object({
   reason: z.string().trim().min(3, "Informe um motivo com pelo menos 3 caracteres.").max(1000),
@@ -32,7 +32,8 @@ export const cashClosureReasonSchema = z.object({
 
 export const finalizeCashClosureOperatorSchema = z.object({
   operatorId: z.string().trim().min(1).max(300),
-  countingSessionId: z.string().uuid(),
+  countingSessionId: z.string().uuid().optional(),
+  depositCountReference: z.object({ key: z.string().regex(/^[a-f0-9]{64}$/), version: z.number().int().positive().safe() }).strict().optional(),
 }).strict();
 
 export const classifyCashSupplySchema = z.object({

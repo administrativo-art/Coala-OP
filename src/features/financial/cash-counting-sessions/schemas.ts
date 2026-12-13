@@ -33,3 +33,17 @@ export const finishCashCountingSessionSchema = z.object({}).strict();
 export const cancelCashCountingSessionSchema = z.object({
   reason: z.string().trim().min(3).max(1000),
 }).strict();
+
+
+export const registerDepositCountSchema = z.object({
+  kioskId: z.string().trim().min(1).max(160),
+  refDate: closureDateSchema,
+  operatorId: z.string().regex(/^\d+$/).min(1).max(100),
+  countedCashCents: z.number().int().safe().min(0),
+  adoptDraft: z.object({ closureId: z.string().min(1).max(300), lineId: z.string().min(1).max(300), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
+}).strict();
+export const correctDepositCountSchema = z.object({
+  expectedVersion: z.number().int().positive().safe(),
+  countedCashCents: z.number().int().safe().min(0),
+  reason: z.string().trim().min(3).max(1000),
+}).strict();

@@ -304,6 +304,7 @@ export type CashClosureOperator = {
   countingSessionId?: string | null;
   countingSessionFinalizedAt?: string | null;
   approvedSourceHash?: string | null;
+  approvedDepositCountReference?: { key: string; sessionId: string; recordId: string; version: number };
   approvedWithDivergence: boolean;
   approvedAt: string | null;
   approvedBy: string | null;
@@ -315,6 +316,7 @@ export type CashClosureOperator = {
 };
 
 export type CashClosureLine = {
+  independentCountReference?: { key: string; sessionId: string; recordId: string; version: number };
   importEvidence?: CashImportLine;
   stoneCountProof?: import("./stone-count-proof").StoneCountProof;
   nativeConference?: CashClosureNativeConference;
@@ -420,6 +422,7 @@ export type CashClosureExpectedAdjustmentInput = {
 };
 
 export type CashClosureWithLines = {
+  depositCountEvidence?: import("../cash-counting-sessions/types").CashCountingSessionOperator[];
   closure: CashClosure;
   lines: CashClosureLine[];
   operators: CashClosureOperator[];
