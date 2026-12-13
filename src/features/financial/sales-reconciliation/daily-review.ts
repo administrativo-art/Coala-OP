@@ -146,7 +146,7 @@ function itemCancellationAdjustment(row: Record<string, unknown>, finalAmountCen
 }
 
 /** Reuses cash-closure parsing only after rejecting its tolerant zero/ID fallbacks. */
-function pdvFacts(raw: unknown, scope: DailySalesScope, issues: SalesSourceIssue[]) {
+export function parsePdvSalesReviewFacts(raw: unknown, scope: DailySalesScope, issues: SalesSourceIssue[]) {
   const validated = couponsSchema.safeParse(raw);
   if (!validated.success) invalidSalesReview();
   const rows = validated.data;
@@ -216,7 +216,7 @@ export function reviewDailySales(input: { scope: DailySalesScope; pdvCoupons: un
   const file = parseStoneAgendaXml(input.stoneXml, scope);
   if (file.transactions.length > MAX_SALES_REVIEW_FACTS) invalidSalesReview();
   const issues: SalesSourceIssue[] = [];
-  const pdv = pdvFacts(input.pdvCoupons, scope, issues);
+  const pdv = parsePdvSalesReviewFacts(input.pdvCoupons, scope, issues);
   const stone: SalesMatchFact[] = [];
   const adverseReasonsById = new Map<string, Set<StoneAdverseIssueReason>>();
   for (const row of file.transactions) {

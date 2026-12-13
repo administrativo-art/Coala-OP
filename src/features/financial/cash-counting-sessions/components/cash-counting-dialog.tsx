@@ -23,6 +23,9 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { isCurrentDraftLoad, isCurrentDraftRevision, persistLatestDraft } from "@/features/financial/cash-closures/latest-draft-save";
 import { cashClosureLineDisplay, summarizeCashClosureLines } from "@/features/financial/cash-closures/line-summary";
+import { cashCountOrigin } from "@/features/financial/cash-closures/stone-count-origin";
+import { acknowledgeStoneManualDraft, captureStoneManualDraft, cashCountDraftInput, stoneCountEditState, stoneManualDraftKey } from "@/features/financial/cash-closures/stone-count-draft";
+import { StoneCountSource } from "@/features/financial/cash-closures/components/stone-count-source";
 import { formatBRL } from "@/features/financial/cash-closures/money";
 import { todayInClosureTimezone } from "@/features/financial/cash-closures/date";
 import { CentsInput } from "@/features/financial/cash-closures/components/cents-input";
@@ -181,6 +184,9 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
   const activeDate = useRef("");
   const initializedKey = useRef<string | null>(null);
   const nativeHydrationAttempted = useRef(new Set<string>());
+  const manualCountIntents = useRef(new Map<string, number>());
+  const manualIntentSequence = useRef(0);
+  const [manualCountKeys, setManualCountKeys] = useState<Set<string>>(() => new Set());
 
   useEffect(() => { latestData.current = data; }, [data]);
 
@@ -204,6 +210,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
       }
       const next = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
       dirtyLineIds.current.clear();
+      manualCountIntents.current.clear();
+      setManualCountKeys(new Set());
       latestData.current = next;
       setData(next);
       setSaveState("idle");
@@ -214,6 +222,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
       )) return;
       if (error instanceof Error && error.message.toLocaleLowerCase("pt-BR").includes("não encontrad")) {
         dirtyLineIds.current.clear();
+        manualCountIntents.current.clear();
+        setManualCountKeys(new Set());
         latestData.current = null;
         setData(null);
         setMissing(true);
@@ -249,6 +259,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
     setTypedDateError("");
     setVisibleMonth(calendarDateFromKey(resumeDate || todayInClosureTimezone()) ?? new Date());
     dirtyLineIds.current.clear();
+    manualCountIntents.current.clear();
+    setManualCountKeys(new Set());
     latestData.current = null;
     setData(null);
     setMissing(false);
@@ -275,25 +287,26 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
             const draft = latestData.current;
             const lineIds = [...dirtyLineIds.current];
             if (!draft || activeDate.current !== targetDate || lineIds.length === 0) return null;
-            return { revision: draftRevision.current, value: { draft, lineIds } };
+            return { revision: draftRevision.current, value: { draft, lineIds,
+              manual: captureStoneManualDraft(manualCountIntents.current, draft.closure.id, draft.lines.filter(line => lineIds.includes(line.id))) } };
           },
-          persist: ({ draft, lineIds }) => {
+          persist: async ({ draft, lineIds, manual }) => {
             const dirtyIds = new Set(lineIds);
-            return api<ClosurePayload>(`/api/financial/cash-closures/${encodeURIComponent(targetClosureId)}`, {
+            const payload = await api<ClosurePayload>(`/api/financial/cash-closures/${encodeURIComponent(targetClosureId)}`, {
             method: "PATCH",
             json: {
               countingSessionId: session.id,
-              lines: draft.lines.filter((line) => dirtyIds.has(line.id)).map((line) => ({
-                id: line.id,
-                ...(line.nativeConference || line.nativeConferenceMissing ? {} : { reportedCents: line.reportedCents }),
-                countedCents: line.countedCents,
-              })),
+              lines: draft.lines.filter((line) => dirtyIds.has(line.id)).map((line) => cashCountDraftInput(line, manual.has(stoneManualDraftKey(draft.closure.id, line.id)))),
             },
             });
+            acknowledgeStoneManualDraft(manualCountIntents.current, manual, draft.closure.id, payload.lines);
+            return payload;
           },
           commit: (payload) => {
             const next = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
             dirtyLineIds.current.clear();
+            manualCountIntents.current.clear();
+            setManualCountKeys(new Set());
             latestData.current = next;
             setData(next);
             setSaveState("saved");
@@ -353,6 +366,19 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
     setSaveState("dirty");
   }
 
+  function beginManualCount(lineId: string) {
+    const current = latestData.current;
+    const line = current?.lines.find(item => item.id === lineId);
+    if (!current || !line || !editable || !permissions.financial?.cashClosures?.approve || changingDate || working
+      || !["draft", "reopened", "pending_review"].includes(current.closure.status)
+      || current.operators.some(operator => operator.operatorId === line.operatorId && operator.status === "approved")) return;
+    if (!["stone", "stone_stale"].includes(cashCountOrigin(line).kind)) return;
+    const key = stoneManualDraftKey(current.closure.id, lineId);
+    manualCountIntents.current.set(key, ++manualIntentSequence.current);
+    setManualCountKeys(keys => new Set(keys).add(key));
+    updateClosureLine(lineId, { countedCents: line.countedCents });
+  }
+
   async function changeDate(nextDate: string) {
     if (!editable || !nextDate || nextDate === activeDate.current || dateChangeInFlight.current) return;
     const request = (async () => {
@@ -369,6 +395,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
         setActiveStep(1);
         setActiveOperatorIndex(0);
         dirtyLineIds.current.clear();
+        manualCountIntents.current.clear();
+        setManualCountKeys(new Set());
         latestData.current = null;
         setData(null);
         setMissing(false);
@@ -404,6 +432,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
       if (activeDate.current !== date) return;
       loadRequestId.current += 1;
       dirtyLineIds.current.clear();
+      manualCountIntents.current.clear();
+      setManualCountKeys(new Set());
       latestData.current = next;
       setData(next);
       setMissing(false);
@@ -430,6 +460,8 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
     if (activeDate.current !== targetDate) return;
     const next = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
     dirtyLineIds.current.clear();
+    manualCountIntents.current.clear();
+    setManualCountKeys(new Set());
     latestData.current = next;
     setData(next);
     setSaveState("saved");
@@ -554,12 +586,15 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
       const display = cashClosureLineDisplay(line, { rawEditable: canEditReported });
       const cashFundCents = display.fundCents;
       const financeExpectedCents = financeExpectedCentsForLine(line);
+      const manualPending = manualCountKeys.has(stoneManualDraftKey(data!.closure.id, line.id));
+      const countedState = stoneCountEditState(line, canEditCounted, manualPending);
+      const countedLocked = countedState.locked;
       return <div key={line.id} className={cn("space-y-3 border-b border-ds-border p-4 last:border-b-0", (reportedShortage || financeShortage) && "bg-ds-danger-bg")}>
         <div className="grid min-w-0 grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(140px,1.1fr)_repeat(3,minmax(0,1fr))]">
           <strong className="text-sm">{line.channelLabel}</strong>
           <div className="min-w-0"><span className="block text-[11px] font-semibold text-ds-ink-muted sm:hidden">PDV · esperado</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{line.nativeConferenceMissing ? "—" : formatBRL(financeExpectedCentsForLine(line))}</strong></div>
           <div className="min-w-0"><span className="block text-[11px] font-semibold text-ds-ink-muted sm:hidden">Caixa · informado</span><CentsInput value={display.reported} onChange={(value) => updateClosureLine(line.id, { reportedCents: value })} disabled={!display.reportedEditable} ariaLabel={`Valor informado pelo Caixa em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", (!canEditReported || !!line.nativeConference || !!line.nativeConferenceMissing) && "border-transparent bg-transparent px-0 shadow-none")} />{cashFundCents > 0 && !line.nativeConferenceMissing && <span className="mt-1 block text-[10px] text-ds-ink-muted">{!display.reportedEditable ? "Declarado sem fundo · cálculo Coala" : `Valor editável inclui fundo; sem fundo: ${display.financeReported === null ? "—" : formatBRL(display.financeReported)} (cálculo Coala)`}</span>}</div>
-          <div className="min-w-0 rounded-lg bg-ds-accent-soft p-1"><span className="block px-2 pt-1 text-[11px] font-semibold text-ds-accent-ink sm:hidden">Financeiro · contado agora</span><CentsInput value={line.countedCents} onChange={(value) => updateClosureLine(line.id, { countedCents: value })} disabled={!canEditCounted} ariaLabel={`Valor contado agora em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", !canEditCounted && "border-transparent bg-transparent px-0 shadow-none")} /></div>
+          <div className="min-w-0 rounded-lg bg-ds-accent-soft p-1"><span className="block px-2 pt-1 text-[11px] font-semibold text-ds-accent-ink sm:hidden">Financeiro · contado agora</span><CentsInput value={line.countedCents} onChange={(value) => updateClosureLine(line.id, { countedCents: value })} disabled={countedLocked} ariaLabel={`Valor contado agora em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", countedLocked && "border-transparent bg-transparent px-0 shadow-none")} /><StoneCountSource line={line} manualPending={manualPending} canOverride={countedState.canAssume && !working && !changingDate && !!data && ["draft", "reopened", "pending_review"].includes(data.closure.status)} onManualOverride={() => beginManualCount(line.id)} /></div>
         </div>
         {line.channel === "cash" && cashFundCents > 0 && !line.nativeConferenceMissing && <p className="text-[11px] text-ds-ink-muted">Fundo {formatBRL(cashFundCents)} permanece no caixa. Origem PDV {formatBRL(line.expectedCents)}; declarado {line.reportedCents === null ? "—" : formatBRL(line.reportedCents)}.</p>}
         {(line.reportedCents !== null || line.countedCents !== null) && <div className="grid items-stretch gap-2 text-xs lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.1fr)]">

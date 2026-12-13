@@ -39,6 +39,13 @@ import {
 } from "./operators";
 import { refreshCashClosureSummaries } from "./summaries.server";
 import { applyNativeConference, missingNativeConference, newNativeConferenceLine, nativeConferenceHash, nativeConferenceLines } from "./native-conference";
+import type { StoneCashCollection } from "./stone-cash-service.server";
+import { prepareStoneCashDay, stoneCashMappingFingerprint, stoneCashStateHash, stoneRefundFingerprint } from "./stone-cash-day";
+import { STONE_COUNT_ACTOR, stoneNativeFingerprint } from "./stone-count-proof";
+import { readPixRefundChecks } from "../sales-reconciliation/pix-refunds.server";
+import { readPixSalesSource } from "../sales-reconciliation/pix-source.server";
+import { resolveFinancialAgentMapping, MAX_AGENT_MAPPINGS } from "../agent/mapping";
+import { AppError } from "@/lib/observability/app-error";
 import {
   assertOpenCashCountingSessionScope,
   prepareCashCountingSessionOperatorAttachment,
@@ -171,6 +178,94 @@ export async function getCashClosureByDate(kioskId: string, date: string) {
   return getCashClosure(cashClosureId(kioskId, date));
 }
 
+/** No generic sync, transitions, session finalization or expense auto-linking. */
+export async function applyStoneCashDay(collected: StoneCashCollection, expectedPreviewHash: string, context: ServerUserContext) {
+  const conflict = () => { throw new AppError({ code: "CASH_STONE_SOURCE_CHANGED", kind: "CONFLICT",
+    safeMessage: "A prévia ou a fonte mudou. Consulte novamente antes de aplicar." }); };
+  if (collected.prepared.preview.previewHash !== expectedPreviewHash) conflict();
+  const ref = closureRef(`${collected.request.kioskId}_${collected.request.referenceDate}`);
+  const output = await financialDbAdmin.runTransaction(async transaction => {
+    const [parent, lineSnapshot, operatorSnapshot, review, mappings] = await Promise.all([
+      transaction.get(ref), transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)),
+      transaction.get(ref.collection(OPERATORS).limit(MAX_CASH_CLOSURE_OPERATORS + 1)),
+      transaction.get(financialDbAdmin.collection("dailySalesReviews").doc(collected.prepared.preview.reviewId)),
+      transaction.get(financialDbAdmin.collection("stoneMerchantMappings").where("workspaceId", "==", context.workspace_id)
+        .where("stoneCodes", "array-contains", collected.request.stoneCode).limit(MAX_AGENT_MAPPINGS + 1)),
+    ]);
+    if (!parent.exists) conflict();
+    assertCashClosureCollectionLimits(lineSnapshot, operatorSnapshot);
+    const normalized = normalizeCashClosureWithLines(snapshotValue<CashClosure>(parent), lineSnapshot.docs.map(row => snapshotValue<CashClosureLine>(row)));
+    const now = new Date().toISOString();
+    const existingOperators = operatorSnapshot.docs.map(row => snapshotValue<CashClosureOperator>(row));
+    const current = { ...normalized, operators: buildBoundedCashClosureOperators({ ...normalized, existingOperators, now: normalized.closure.updatedAt }).operators };
+    if (!context.isDefaultAdmin || current.closure.workspaceId !== context.workspace_id) conflict();
+    assertCashClosureAccess(context, "approve", current.closure.kioskId);
+    assertCashClosureAccess(context, "resync", current.closure.kioskId);
+    if (stoneCashStateHash(current) !== collected.prepared.stateHash) conflict();
+    const binding = resolveFinancialAgentMapping(mappings.docs.map(row => ({ ...row.data(), id: row.id })),
+      { ...collected.request, intent: "review_anticipations", prioritizeWithAi: false }, context.workspace_id);
+    const rawMapping = mappings.docs.find(row => row.id === binding.id);
+    if (!rawMapping || stoneCashMappingFingerprint(rawMapping.id, rawMapping.data()) !== collected.mappingFingerprint
+      || review.data()?.sourceFingerprint !== collected.prepared.sourceFingerprint || review.data()?.revision !== collected.review?.revision) conflict();
+    const e2eIds = [...collected.refundChecks.keys()];
+    if (collected.prepared.targets.some(target => target.line.channel === "pix")) {
+      const pix = await readPixSalesSource(collected.result.scope, transaction);
+      if (pix.status !== "available" || pix.coverage !== "complete" || pix.sourceHash !== collected.pixSaleSourceHash) conflict();
+    }
+    const checks = await readPixRefundChecks({ scope: collected.result.scope, through: collected.refundThrough,
+      e2eIds, saleSourceHash: collected.pixSaleSourceHash }, transaction);
+    if (stoneRefundFingerprint(checks) !== stoneRefundFingerprint(collected.refundChecks)) conflict();
+    const prepared = prepareStoneCashDay({ current, result: collected.result, attribution: collected.attribution, rawNative: collected.rawNative,
+      review: collected.review, mappingFingerprint: collected.mappingFingerprint, refundChecks: checks, now });
+    if (prepared.preview.previewHash !== expectedPreviewHash) conflict();
+    const changedTargets = prepared.targets.filter(target => {
+      const saved = current.lines.find(line => line.id === target.line.id);
+      return saved?.stoneCountProof?.evidenceHash !== target.proof.evidenceHash || saved.stoneCountProof.status !== "valid"
+        || saved.countedBy !== STONE_COUNT_ACTOR || saved.countedCents !== target.proof.grossAmountCents;
+    });
+    const changedInvalidations = prepared.invalidations.filter(line => {
+      const raw = lineSnapshot.docs.find(row => row.id === line.id)?.data() as CashClosureLine | undefined;
+      return !raw || raw.countedCents !== null || raw.countedBy !== null || raw.stoneCountProof?.status !== "stale"
+        || raw.stoneCountProof.evidenceHash !== line.stoneCountProof?.evidenceHash || stoneNativeFingerprint(raw) !== stoneNativeFingerprint(line);
+    });
+    if (!changedTargets.length && !changedInvalidations.length) return { closure: current.closure, preview: prepared.preview, changed: false,
+      appliedLineIds: [] as string[], invalidatedLineIds: [] as string[] };
+    const changedOps = new Set([...changedTargets.map(target => target.line.operatorId), ...changedInvalidations.map(line => line.operatorId)]);
+    const byId = new Map(current.lines.map(line => [line.id, line]));
+    for (const operatorId of changedOps) for (const line of prepared.nativeByOperator.get(operatorId) ?? []) byId.set(line.id, line);
+    for (const target of changedTargets) {
+      const next = recalculateCountedLine(target.line, target.proof.grossAmountCents, target.line.note, STONE_COUNT_ACTOR, now);
+      byId.set(next.id, { ...next, stoneCountProof: target.proof });
+    }
+    for (const line of changedInvalidations) byId.set(line.id, line);
+    const nextLines = [...byId.values()];
+    const sourceHash = nativeConferenceHash(current.closure, nextLines);
+    const nextBase = { ...recomputeCashClosureFromLines({ ...current.closure, sourceHash, nativeConferenceUpdatedAt: now }, nextLines, now),
+      pdvChangedAfterApproval: current.closure.pdvChangedAfterApproval };
+    const operators = buildBoundedCashClosureOperators({ closure: nextBase, lines: nextLines, existingOperators, now }).operators;
+    const nextClosure = withCashClosureOperatorAggregate(nextBase, operators, now);
+    // Every changed row is bounded; no embedded raw provider payloads.
+    for (const line of nextLines.filter(line => changedOps.has(line.operatorId))) {
+      if (Buffer.byteLength(JSON.stringify(line)) > 600_000) conflict();
+      transaction.set(ref.collection("lines").doc(line.id), line);
+    }
+    for (const operator of operators.filter(operator => changedOps.has(operator.operatorId))) transaction.set(ref.collection(OPERATORS).doc(operator.id), operator);
+    transaction.set(ref, nextClosure);
+    const previousValue = { lines: [...changedTargets.map(target => target.line.id), ...changedInvalidations.map(line => line.id)]
+      .map(id => ({ id, proof: current.lines.find(line => line.id === id)?.stoneCountProof ?? null })) };
+    if (Buffer.byteLength(JSON.stringify(previousValue)) > 600_000) conflict();
+    writeAudit(transaction, { workspaceId: current.closure.workspaceId, closureId: ref.id, action: "stone_count_applied",
+      actor: { userId: context.decoded.uid, userName: context.decoded.email ?? context.decoded.uid }, createdAt: now, previousValue,
+      newValue: { previewHash: expectedPreviewHash, automaticActor: STONE_COUNT_ACTOR,
+        invalidatedLineIds: changedInvalidations.map(line => line.id),
+        lines: changedTargets.map(target => ({ id: target.line.id, evidenceHash: target.proof.evidenceHash, amountCents: target.proof.grossAmountCents })) } });
+    return { closure: nextClosure, preview: prepared.preview, changed: true, appliedLineIds: changedTargets.map(target => target.line.id),
+      invalidatedLineIds: changedInvalidations.map(line => line.id) };
+  });
+  if (output.changed) await refreshCashClosureSummaries(output.closure);
+  return { preview: output.preview, changed: output.changed, appliedLineIds: output.appliedLineIds, invalidatedLineIds: output.invalidatedLineIds };
+}
+
 /** Imports only original PDV/Caixa totals; never reconciles withdrawals or changes physical counts. */
 export async function importNativeCashConference(input: {
   id: string; operatorId: string; raw: unknown; context: ServerUserContext;
@@ -284,11 +379,16 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
       ? snapshotValue<CashClosure>(closureSnapshot)
       : null;
     const existingLines = lineSnapshot.docs.map((document) => snapshotValue<CashClosureLine>(document));
+    const existingOperators = operatorSnapshot.docs.map(document => snapshotValue<CashClosureOperator>(document));
+    const approvedOperatorIds = new Set(existingOperators.filter(operator => operator.status === "approved").map(operator => operator.operatorId));
+    const frozenStoneOperators = new Set(existingLines.filter(line => line.stoneCountProof
+      && (existingClosure?.status === "approved" || approvedOperatorIds.has(line.operatorId))).map(line => line.operatorId));
     const now = new Date().toISOString();
     const merged = mergeBuiltClosureForPersistence({
       built,
       existingClosure,
       existingLines,
+      approvedOperatorIds,
       now,
     });
     merged.closure = {
@@ -305,9 +405,11 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
     const operatorResult = buildBoundedCashClosureOperators({
       closure: merged.closure,
       lines: merged.lines,
-      existingOperators: operatorSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document)),
+      existingOperators,
       now,
     });
+    operatorResult.operators = operatorResult.operators.map(operator => frozenStoneOperators.has(operator.operatorId)
+      ? existingOperators.find(existing => existing.operatorId === operator.operatorId) ?? operator : operator);
     merged.closure = withCashClosureOperatorAggregate(merged.closure, operatorResult.operators, now);
     transaction.set(ref, merged.closure);
     for (const line of merged.lines) {
@@ -317,6 +419,7 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
       transaction.delete(ref.collection("lines").doc(deletedLineId));
     }
     for (const operator of operatorResult.operators) {
+      if (frozenStoneOperators.has(operator.operatorId)) continue;
       transaction.set(ref.collection(OPERATORS).doc(operator.id), operator);
     }
     for (const deletedOperatorId of operatorResult.deletedOperatorIds) {
@@ -508,6 +611,16 @@ export async function saveCashClosureDraft(
     const finalizedOperatorIds = new Set(
       currentOperators.filter((operator) => operator.status === "approved").map((operator) => operator.operatorId),
     );
+    const manualStoneOverrideIds = new Set<string>();
+    for (const update of updates.filter(update => update.manualOverride)) {
+      const line = normalizedById.get(update.id);
+      if (!permissions.editCounted) throw new AppError({ code: "CASH_STONE_MANUAL_FORBIDDEN", kind: "AUTHORIZATION" });
+      if (!line?.stoneCountProof || update.countedCents === undefined || finalizedOperatorIds.has(line.operatorId)) {
+        throw new AppError({ code: "CASH_STONE_MANUAL_CONFLICT", kind: "CONFLICT",
+          safeMessage: "A substituição manual exige prova Stone existente, valor explícito e operador aberto." });
+      }
+      manualStoneOverrideIds.add(line.id);
+    }
     const legacyNativeCountIds = new Set(normalized.lines.filter((current) => {
       const update = updateById.get(current.id);
       return permissions.editCounted && !finalizedOperatorIds.has(current.operatorId)
@@ -522,7 +635,7 @@ export async function saveCashClosureDraft(
       return (update.countedCents !== undefined && update.countedCents !== current.countedCents)
         || (update.note !== undefined && (update.note?.trim() || null) !== current.note);
     });
-    if (legacyNativeCountIds.size > 0 || (hasCountedChanges && permissions.requireCountingSessionForCountedChanges)) {
+    if (manualStoneOverrideIds.size > 0 || legacyNativeCountIds.size > 0 || (hasCountedChanges && permissions.requireCountingSessionForCountedChanges)) {
       if (!permissions.countingSessionId) {
         throw new Error("A conferência do Financeiro exige uma sessão de contagem aberta.");
       }
@@ -597,7 +710,7 @@ export async function saveCashClosureDraft(
           ? null
           : update.note !== undefined ? update.note : next.note;
         const normalizedCountedNote = countedNote?.trim() || null;
-        if (next.countedCents !== countedCents || next.note !== normalizedCountedNote) {
+        if (next.countedCents !== countedCents || next.note !== normalizedCountedNote || manualStoneOverrideIds.has(current.id)) {
           next = recalculateCountedLine(
             next,
             countedCents,
@@ -609,6 +722,11 @@ export async function saveCashClosureDraft(
       }
       if (JSON.stringify(current) === JSON.stringify(next)) return current;
       transaction.set(document.ref, next);
+      if (manualStoneOverrideIds.has(current.id)) writeAudit(transaction, {
+        workspaceId: closure.workspaceId, closureId: id, lineId: current.id, action: "stone_count_overridden", actor, createdAt: now,
+        previousValue: { countedCents: current.countedCents, proof: current.stoneCountProof ?? null },
+        newValue: { countedCents: next.countedCents, origin: "human", proofStatus: next.stoneCountProof?.status ?? null },
+      });
       if (current.reportedCents !== next.reportedCents) {
         writeAudit(transaction, {
           workspaceId: closure.workspaceId,

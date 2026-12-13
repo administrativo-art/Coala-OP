@@ -307,6 +307,7 @@ export type CashClosureOperator = {
 };
 
 export type CashClosureLine = {
+  stoneCountProof?: import("./stone-count-proof").StoneCountProof;
   nativeConference?: CashClosureNativeConference;
   nativeConferenceMissing?: boolean;
   pdvSales?: PdvSalesSource;
@@ -351,6 +352,8 @@ export type CashClosureAuditAction =
   | "created_from_pdv"
   | "pdv_resynced"
   | "native_conference_imported"
+  | "stone_count_applied"
+  | "stone_count_overridden"
   | "reported_amount_updated"
   | "reported_note_updated"
   | "expected_amount_adjusted"
@@ -392,6 +395,7 @@ export type CashClosureActor = {
 
 export type CashClosureDraftLineInput = {
   id: string;
+  manualOverride?: true;
   reportedCents?: number | null;
   countedCents?: number | null;
   reportedNote?: string | null;
