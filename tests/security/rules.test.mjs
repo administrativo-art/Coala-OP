@@ -1177,6 +1177,9 @@ test("Fechamento restringe unidade, esperado, aprovação e depósitos ao backen
           kioskId: "tirirical",
           countedCashCents: 10000,
         }),
+        setDoc(doc(db, "cashCountingOperatorKeys/demo-claim"), {
+          workspaceId: "coala", kioskId: "tirirical", source: "manual_deposit", sessionId: "session-1",
+        }),
         setDoc(doc(db, "cashCountingSessionLocks/tirirical_2026-07"), {
           sessionId: "session-1",
         }),
@@ -1222,6 +1225,8 @@ test("Fechamento restringe unidade, esperado, aprovação e depósitos ao backen
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashDepositBatches/session-batch")));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingSessions/session-1")));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingSessions/session-1/operators/operator-1")));
+    await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingOperatorKeys/demo-claim")));
+    await assertFails(setDoc(doc(allSessionUnits.firestore(), "cashCountingOperatorKeys/forged"), { source: "manual_deposit" }));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingSessionLocks/tirirical_2026-07")));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingSessionAuditLogs/audit-1")));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashDepositPeriodPolicies/coala_2026-07")));

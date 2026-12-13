@@ -552,6 +552,10 @@ service cloud.firestore {
       }
     }
 
+    match /cashCountingOperatorKeys/{key} {
+      allow read, write: if false;
+    }
+
     match /cashCountingSessionLocks/{lockId} {
       allow read, write: if false;
     }
