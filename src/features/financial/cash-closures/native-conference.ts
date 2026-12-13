@@ -26,7 +26,7 @@ export class NativeConferenceError extends Error {
 
 // The shared helper normalizes offsets to the closure's civil second. Native
 // intervals also need the decimal fraction, including precision beyond millis.
-function compareNativeTimestamps(left: string, right: string) {
+export function compareNativeTimestamps(left: string, right: string) {
   const seconds = compareClosureTimestamps(left, right);
   if (seconds) return seconds;
   const leftFraction = left.match(/\.(\d+)/)?.[1] ?? "";
@@ -36,13 +36,14 @@ function compareNativeTimestamps(left: string, right: string) {
 }
 
 /** Deduplication never substitutes another operator, terminal or shift by amount/name. */
-export function nativeConferenceLines(raw: unknown, closure: CashClosure, lines: CashClosureLine[], operatorId: string, now: string) {
+export function parseNativeConferences(raw: unknown, filialId: string, date: string, operatorId?: string) {
   const parsed = z.array(conferenceSchema).max(500).safeParse(raw);
   if (!parsed.success) throw new NativeConferenceError("INVALID", "Resposta de conferência do PDV inválida.");
   const unique = new Map<string, z.infer<typeof conferenceSchema>>();
   for (const item of parsed.data) {
-    if (String(item.codloja) !== closure.pdvFilialId || String(item.codusuario) !== operatorId) continue;
-    if (closureDateFromIso(item.dt_final) !== closure.date) continue;
+    if (String(item.codloja) !== filialId || (operatorId !== undefined && String(item.codusuario) !== operatorId)) continue;
+    if (closureDateFromIso(item.dt_final) !== date) continue;
+    if (new Set(item.itens.map(payment => payment.codformapgto)).size !== item.itens.length) throw new NativeConferenceError("AMBIGUOUS", "Forma de pagamento repetida na conferência.");
     if (compareNativeTimestamps(item.dt_inicial, item.dt_final) > 0) throw new NativeConferenceError("INVALID", "Intervalo de conferência inválido.");
     const id = String(item.codigo);
     const prior = unique.get(id);
@@ -54,13 +55,18 @@ export function nativeConferenceLines(raw: unknown, closure: CashClosure, lines:
     || compareNativeTimestamps(a.dt_final, b.dt_final)
     || a.terminal_id.localeCompare(b.terminal_id, "en")
     || a.codigo - b.codigo);
-  if (!conferences.length) return null;
   for (let i = 0; i < conferences.length; i++) {
     const current = conferences[i];
-    if (conferences.slice(0, i).some(prior => prior.terminal_id === current.terminal_id && compareNativeTimestamps(prior.dt_final, current.dt_inicial) > 0)) {
+    if (conferences.slice(0, i).some(prior => prior.codusuario === current.codusuario && prior.terminal_id === current.terminal_id && compareNativeTimestamps(prior.dt_final, current.dt_inicial) > 0)) {
       throw new NativeConferenceError("AMBIGUOUS", "Conferências sobrepostas no mesmo terminal.");
     }
   }
+  return conferences;
+}
+
+export function nativeConferenceLines(raw: unknown, closure: CashClosure, lines: CashClosureLine[], operatorId: string, now: string) {
+  const conferences = parseNativeConferences(raw, closure.pdvFilialId, closure.date, operatorId);
+  if (!conferences.length) return null;
   const operatorLines = lines.filter(line => line.operatorId === operatorId);
   if (!operatorLines.length) throw new NativeConferenceError("IDENTITY", "Operador não pertence ao fechamento.");
   // Native closings are authoritative: aggregate every valid closing of this

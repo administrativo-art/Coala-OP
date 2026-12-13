@@ -212,6 +212,8 @@ function builtLineToPersistent(
     existing?.countedCents === countedCents &&
     existing.countedBy === "system:pdv";
   const comparable = {
+    ...(line.pdvSourceMissing ? { pdvSourceMissing: true } : {}),
+    ...(line.importEvidence ? { importEvidence: line.importEvidence } : {}),
     ...(existing?.nativeConference ? { nativeConference: existing.nativeConference } : {}),
     ...(existing?.nativeConferenceMissing ? { nativeConferenceMissing: true } : {}),
     pdvSales: line.pdvSales ?? { version: 1 as const, amountCents: null },

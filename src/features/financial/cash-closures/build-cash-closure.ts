@@ -7,6 +7,9 @@ import { closureDateFromIso, compareClosureTimestamps } from "./date";
 import { sumCents, toCents } from "./money";
 import { sumPdvSales } from "./dre-contract";
 import { type ParsedCoupon, parsePdvCoupons } from "./pdv-coupon-parser";
+import { captureCashImport, importLineKey } from "./import-snapshot";
+import { dedupeCashMovements } from "./pdv-cash-movements";
+import { parseNativeConferences } from "./native-conference";
 import type {
   BuiltCashClosure,
   BuiltCashClosureLine,
@@ -66,6 +69,7 @@ function pushCapped(list: string[], message: string) {
  */
 export function buildCashClosureFromPdv(rawCoupons: unknown, ctx: CashClosureBuildContext): BuiltCashClosure {
   const { coupons, parseWarnings } = parsePdvCoupons(rawCoupons);
+  const cashMovements = dedupeCashMovements(ctx.cashMovements ?? []);
 
   const integrityWarnings = [...parseWarnings];
   const rawPaymentNames = new Set<string>();
@@ -199,7 +203,7 @@ export function buildCashClosureFromPdv(rawCoupons: unknown, ctx: CashClosureBui
     ...Object.keys(ctx.operatorNameById ?? {}),
     ...Array.from(accumulators.values(), (accumulator) => accumulator.operatorId),
   ]);
-  for (const movement of ctx.cashMovements ?? []) {
+  for (const movement of cashMovements) {
     if (movement.date !== ctx.date) continue;
     if (movement.cancelled) {
       source.ignoredCancelledMovementCount = (source.ignoredCancelledMovementCount ?? 0) + 1;
@@ -303,9 +307,18 @@ export function buildCashClosureFromPdv(rawCoupons: unknown, ctx: CashClosureBui
     });
 
   const [year, month, day] = ctx.date.split("-").map(Number);
+  if (ctx.nativeConferences !== undefined) {
+    try {
+      const nativeOperators = new Set(parseNativeConferences(ctx.nativeConferences, ctx.pdvFilialId, ctx.date).map(entry => String(entry.codusuario)));
+      for (const line of lines) if (nativeOperators.has(line.operatorId) && !coupons.some(coupon => coupon.operatorId === line.operatorId
+        && !(coupon.isCancelled && !coupon.hasExplicitItemCancellation) && safeClosureDate(coupon, []) === ctx.date)) {
+        line.pdvSales = { version: 1, amountCents: null }; revenueComplete = false;
+      }
+    } catch { revenueComplete = false; }
+  }
   const operatorCount = new Set(lines.map((line) => line.operatorId)).size;
 
-  return {
+  const built: BuiltCashClosure = {
     workspaceId: ctx.workspaceId,
     kioskId: ctx.kioskId,
     kioskName: ctx.kioskName,
@@ -322,4 +335,7 @@ export function buildCashClosureFromPdv(rawCoupons: unknown, ctx: CashClosureBui
     lines,
     source,
   };
+  const captured = captureCashImport(coupons, built, { ...ctx, cashMovements });
+  return { ...built, importSnapshot: captured.snapshot,
+    lines: built.lines.map(line => ({ ...line, importEvidence: captured.lines.get(importLineKey(line.operatorId, line.channel))! })) };
 }

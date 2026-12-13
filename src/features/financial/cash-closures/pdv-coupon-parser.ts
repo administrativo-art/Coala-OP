@@ -29,6 +29,8 @@ export type ParsedFormaPagamento = {
 export type ParsedCoupon = {
   couponId: string;
   operatorId: string | null;
+  terminalId: string | null;
+  identitySource: "provider" | "synthetic";
   /** Timestamp bruto do PDV, usado para bucket de dia (ver date.ts). */
   timestamp: string;
   isCancelled: boolean;
@@ -147,6 +149,8 @@ export function parsePdvCoupons(raw: unknown): ParsePdvCouponsResult {
     coupons.push({
       couponId,
       operatorId,
+      terminalId: pickString(row, "terminal_id", "Terminal_Id", "terminalId"),
+      identitySource: pickString(row, "codcupom", "CodCupom", "codCupom") ? "provider" : "synthetic",
       timestamp,
       isCancelled,
       isStorned,
@@ -157,5 +161,11 @@ export function parsePdvCoupons(raw: unknown): ParsePdvCouponsResult {
     });
   });
 
-  return { coupons, parseWarnings };
+  const unique = new Map<string, ParsedCoupon>();
+  for (const coupon of coupons) {
+    const previous = unique.get(coupon.couponId);
+    if (previous && JSON.stringify(previous) !== JSON.stringify(coupon)) throw new Error("Cupons repetidos com fatos divergentes.");
+    unique.set(coupon.couponId, coupon);
+  }
+  return { coupons: [...unique.values()], parseWarnings };
 }

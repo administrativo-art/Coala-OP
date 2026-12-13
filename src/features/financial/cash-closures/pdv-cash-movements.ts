@@ -207,5 +207,18 @@ export function parsePdvCashMovements(input: {
       if (movement?.date === input.date) parsed.push(movement);
     });
   }
-  return parsed.sort((left, right) => left.occurredAt.localeCompare(right.occurredAt) || left.id.localeCompare(right.id));
+  return dedupeCashMovements(parsed);
+}
+
+export function dedupeCashMovements(movements: CashClosureCashMovement[]) {
+  const unique = new Map<string, CashClosureCashMovement>();
+  const financialFacts = (value: CashClosureCashMovement) => JSON.stringify(Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !["pdvReason", "pdvDescription"].includes(key))));
+  for (const movement of movements) {
+    const key = `${movement.kind}:${movement.id}`;
+    const previous = unique.get(key);
+    if (previous && financialFacts(previous) !== financialFacts(movement)) throw new Error("Movimentos repetidos com fatos divergentes.");
+    if (!previous) unique.set(key, movement);
+  }
+  return [...unique.values()].sort((left, right) => left.occurredAt.localeCompare(right.occurredAt) || left.id.localeCompare(right.id));
 }
