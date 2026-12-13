@@ -60,7 +60,7 @@ async function nativeHydrationFixture(page: Page, manualSync: boolean) {
   const movement = { id: "e2e-fund", kind: "supply" as const, amountCents: 4000, occurredAt: `${date}T15:00:00`, date, operatorId: E2E_CASH_COUNTING.operatorId, terminalId: "TERM-A", paymentMethodId: "0", paymentMethodName: null, isCash: true, cancelled: false };
   const now = new Date().toISOString();
   await ref.update({ expectedCents: 12000, calculatedExpectedCents: 12000, pdvSales: { version: 1, amountCents: 8000 },
-    countedCents: 8000, countedBy: E2E_USER.uid, countedAt: now,
+    reportedCents: 12000, countedCents: 8000, countedBy: E2E_USER.uid, countedAt: now,
     metadata: { grossCashCents: 10000, changeCents: 2000, supplyCents: 4000, cashMovements: [movement], supplyClassifications: [{ movementId: movement.id, movementFingerprint: cashSupplyMovementFingerprint(movement), kind: "cash_fund", classifiedAt: now, classifiedBy: E2E_USER.uid, classifiedByName: "Teste" }] } });
   const cash = (await ref.get()).data() as CashClosureLine;
   const absentRef = ref.parent.doc(`${E2E_CASH_COUNTING.operatorId}_debit_card`);
@@ -98,7 +98,8 @@ async function nativeHydrationFixture(page: Page, manualSync: boolean) {
     expect(response.ok()).toBe(true);
     await route.fulfill({ response });
   });
-  return { date, closureId, calls: () => calls, releaseHydration, beginManualSync: () => { manualStarted = true; } };
+  return { date, closureId, calls: () => calls, releaseHydration, beginManualSync: () => { manualStarted = true; },
+    originalCountedAt: now, readLine: async () => (await ref.get()).data() as CashClosureLine };
 }
 
 for (const surface of ["modal", "página"] as const) {
@@ -123,6 +124,15 @@ for (const surface of ["modal", "página"] as const) {
     await expect.poll(source.calls, { timeout: 30_000 }).toBe(surface === "página" ? 2 : 1);
     if (surface === "página") {
       await expect(physical).toBeEnabled();
+      await expect(reported).toBeEnabled();
+      await expect(reported).toHaveValue("120,00"); // legacy editable input is still gross
+      await expect(area.getByText(/Valor editável inclui fundo; sem fundo: R\$\s*80,00/).first()).toBeVisible();
+      const legacyRequest = page.waitForRequest(request => request.method() === "PATCH" && request.url().endsWith(`/cash-closures/${source.closureId}`), { timeout: 30_000 });
+      const legacySaved = page.waitForResponse(response => response.request().method() === "PATCH" && response.url().endsWith(`/cash-closures/${source.closureId}`), { timeout: 30_000 });
+      await reported.fill("121,00");
+      const legacyPayload = (await legacyRequest).postDataJSON();
+      expect(legacyPayload.lines.find((line: { id: string }) => line.id === `${E2E_CASH_COUNTING.operatorId}_cash`).reportedCents).toBe(12100);
+      expect((await legacySaved).ok()).toBe(true);
       source.beginManualSync();
       await area.getByRole("button", { name: "Ressincronizar", exact: true }).click();
       await expect.poll(source.calls, { timeout: 30_000 }).toBe(3);
@@ -130,7 +140,7 @@ for (const surface of ["modal", "página"] as const) {
     await expect(physical).toHaveValue("80,00");
     await expect(physical).toBeDisabled();
     source.releaseHydration();
-    await expect(reported).toHaveValue("120,00", { timeout: 180_000 });
+    await expect(reported).toHaveValue("80,00", { timeout: 180_000 });
     await expect(reported).toBeDisabled();
     await expect(physical).toHaveValue("80,00");
     await expect(physical).toBeEnabled();
@@ -141,11 +151,17 @@ for (const surface of ["modal", "página"] as const) {
     } else {
       await area.getByRole("button", { name: "Voltar", exact: true }).click();
       const expected = area.getByText("Esperado no PDV parcial", { exact: true }).locator("..");
-      await expect(expected.getByText("R$ 132,00", { exact: true })).toBeVisible();
+      await expect(expected.getByText("R$ 92,00", { exact: true })).toBeVisible();
       await expect(expected.getByText("R$ 332,00", { exact: true })).toHaveCount(0);
       await area.getByRole("button", { name: "Começar contagem", exact: true }).click();
     }
-    await expect(area.getByText("R$ 132,00", { exact: true }).first()).toBeVisible();
+    await expect(area.getByText("R$ 92,00", { exact: true }).first()).toBeVisible();
+    await expect(area.getByText("Declarado sem fundo · cálculo Coala", { exact: true }).first()).toBeVisible();
+    await expect(area.getByText(/Fundo R\$\s*40,00 permanece no caixa\. Origem PDV R\$\s*132,00; declarado R\$\s*120,00/).first()).toBeVisible();
+    const rawAfterHydration = await source.readLine();
+    expect(rawAfterHydration.expectedCents).toBe(13200); expect(rawAfterHydration.reportedCents).toBe(12000);
+    expect(rawAfterHydration.countedCents).toBe(8000); expect(rawAfterHydration.countedAt).toBe(source.originalCountedAt);
+    expect(rawAfterHydration.countedBy).toBe(E2E_USER.uid);
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const patches: Array<{ lines: Array<Record<string, unknown>> }> = [];
@@ -163,12 +179,19 @@ for (const surface of ["modal", "página"] as const) {
     await expect(area.getByText(/(?:Sobra|\+)\s*(?:R\$\s*)?1,00|R\$\s*1,00/).first()).toBeVisible();
     const saved = page.waitForResponse(response => response.request().method() === "PATCH" && response.url().endsWith(`/cash-closures/${source.closureId}`));
     release();
-    expect((await saved).ok()).toBe(true);
+    const savedResponse = await saved;
+    expect(savedResponse.ok()).toBe(true);
     for (const patch of patches) for (const line of patch.lines) {
       if (String(line.id).startsWith(`${E2E_CASH_COUNTING.operatorId}_`)) expect(Object.hasOwn(line, "reportedCents")).toBe(false);
+      expect(Object.hasOwn(line, "expectedCents")).toBe(false);
       expect(line.countedCents).toBeDefined();
     }
     await expect.poll(source.calls).toBe(surface === "página" ? 4 : 1);
     await expect(physical).toHaveValue("81,00");
+    const rawGet = await page.request.get(savedResponse.url(), { headers: { Authorization: savedResponse.request().headers().authorization } });
+    expect(rawGet.ok()).toBe(true);
+    const raw = (await rawGet.json()).lines.find((line: { id: string }) => line.id === `${E2E_CASH_COUNTING.operatorId}_cash`);
+    expect(raw.expectedCents).toBe(13200); expect(raw.reportedCents).toBe(12000); expect(raw.countedCents).toBe(8100);
+    expect(raw.countedBy).toBe(E2E_USER.uid);
   });
 }
