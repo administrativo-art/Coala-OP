@@ -139,7 +139,7 @@ test("modal de contagem respeita a viewport e o fluxo interno usa o retorno can�
   assert.ok(classes.includes("min-w-0") && classes.includes("overflow-hidden"), "O conteúdo não pode expandir a superfície além da viewport.");
   assert.match(countingDialogSource, /md:grid-cols-\[minmax\(240px,300px\)_minmax\(0,1fr\)\]/);
   assert.match(countingDialogSource, /bg-ds-dark[\s\S]*Contar malote/);
-  assert.match(countingDialogSource, /conferenceLayout\.comparison/);
+  assert.match(countingDialogSource, /conferenceLayout\.comparison\b/);
   assert.match(conferenceLayoutSource, /\.comparison\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   assert.match(conferenceLayoutSource, /@container cash-finance \(min-width: \d+px\) \{[\s\S]*?\.comparison \{ grid-template-columns: minmax\(0, 1fr\) auto minmax\(0, 1fr\) auto minmax\(0, 1fr\) auto minmax\(0, 1\.1fr\);/);
   assert.match(countingDialogSource, /overflow-x-auto/);
