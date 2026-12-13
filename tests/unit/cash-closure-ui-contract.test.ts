@@ -204,15 +204,16 @@ test("sessão e composição física exigem permissões e responsabilidade expl�
 
 test("sessão de contagem mantém o cabeçalho, etapas horizontais e colunas anteriores", () => {
   assert.match(sessionPageSource, /<PageHero/);
-  assert.match(sessionPageSource, /<CashFlowStepper scope="counting"/);
+  assert.match(sessionPageSource, /<DepositCountEntryDialog/);
+  assert.doesNotMatch(sessionPageSource, /<CashCountingDialog|<CashFlowStepper scope="counting"|\bisResume\b|\bresumeUnit\b/);
   assert.match(sessionPageSource, /Sessão de contagem finalizada/);
   assert.match(sessionPageSource, /Ir para depósitos/);
   assert.match(sessionPageSource, /xl:grid-cols-\[minmax\(320px,.9fr\)_minmax\(0,1.35fr\)\]/);
   assert.match(sessionPageSource, /Unidades da sessão/);
-  assert.match(sessionPageSource, /Contagens por turno/);
+  assert.match(sessionPageSource, /Contagens registradas/);
   assert.match(sessionPageSource, /finalizedByDate\.map/);
   assert.match(sessionPageSource, /Malote de \{closureDate\.split/);
-  assert.match(sessionPageSource, /Só aparecem as contagens finalizadas nesta sessão/);
+  assert.match(sessionPageSource, /Só aparecem as contagens registradas nesta sessão/);
   assert.doesNotMatch(sessionPageSource, /xl:grid-cols-\[240px_minmax\(0,1fr\)\]/);
 });
 
