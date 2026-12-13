@@ -1,6 +1,6 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **641 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **643 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
 Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
@@ -298,6 +298,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/cash-closures` | GET | [src/app/api/financial/cash-closures/route.ts](../../src/app/api/financial/cash-closures/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]` | GET, PATCH | [src/app/api/financial/cash-closures/[closureId]/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/audit` | GET | [src/app/api/financial/cash-closures/[closureId]/audit/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/audit/route.ts) | [cash-closures](flows/cash-closures.md) |
+| `/api/financial/cash-closures/[closureId]/daily-conference` | GET, POST | [src/app/api/financial/cash-closures/[closureId]/daily-conference/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/daily-conference/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/expected-adjustment` | POST, DELETE | [src/app/api/financial/cash-closures/[closureId]/expected-adjustment/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/expected-adjustment/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/finalize` | POST | [src/app/api/financial/cash-closures/[closureId]/finalize/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/finalize/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/native-conference` | POST | [src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/native-conference/route.ts) | [cash-closures](flows/cash-closures.md) |
@@ -307,6 +308,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/cash-closures/[closureId]/withdrawals` | GET, PATCH | [src/app/api/financial/cash-closures/[closureId]/withdrawals/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/withdrawals/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/months` | GET | [src/app/api/financial/cash-closures/months/route.ts](../../src/app/api/financial/cash-closures/months/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/overview` | GET | [src/app/api/financial/cash-closures/overview/route.ts](../../src/app/api/financial/cash-closures/overview/route.ts) | [cash-closures](flows/cash-closures.md) |
+| `/api/financial/cash-closures/stone-counts` | POST | [src/app/api/financial/cash-closures/stone-counts/route.ts](../../src/app/api/financial/cash-closures/stone-counts/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/sync` | POST | [src/app/api/financial/cash-closures/sync/route.ts](../../src/app/api/financial/cash-closures/sync/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-counting-sessions` | GET, POST | [src/app/api/financial/cash-counting-sessions/route.ts](../../src/app/api/financial/cash-counting-sessions/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-counting-sessions/[sessionId]` | GET | [src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/route.ts) | [cash-closures](flows/cash-closures.md) |
@@ -535,7 +537,7 @@ Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/integrations/pdvlegal/sync` | GET | [src/app/api/integrations/pdvlegal/sync/route.ts](../../src/app/api/integrations/pdvlegal/sync/route.ts) | [pdv-sync](flows/pdv-sync.md) |
 | `/api/jobs/acquirer-fees/auto` | POST | [src/app/api/jobs/acquirer-fees/auto/route.ts](../../src/app/api/jobs/acquirer-fees/auto/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `/api/jobs/assets/maintenance-materialize` | POST | [src/app/api/jobs/assets/maintenance-materialize/route.ts](../../src/app/api/jobs/assets/maintenance-materialize/route.ts) | [assets](flows/assets.md) |
-| `/api/jobs/cash-closures/daily-sync` | POST | [src/app/api/jobs/cash-closures/daily-sync/route.ts](../../src/app/api/jobs/cash-closures/daily-sync/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/jobs/cash-closures/daily-sync` | POST | [src/app/api/jobs/cash-closures/daily-sync/route.ts](../../src/app/api/jobs/cash-closures/daily-sync/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/jobs/cash-deposits/reconcile` | POST | [src/app/api/jobs/cash-deposits/reconcile/route.ts](../../src/app/api/jobs/cash-deposits/reconcile/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/jobs/documents/retention-reconcile` | POST | [src/app/api/jobs/documents/retention-reconcile/route.ts](../../src/app/api/jobs/documents/retention-reconcile/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/jobs/dp-payroll/conversations` | POST | [src/app/api/jobs/dp-payroll/conversations/route.ts](../../src/app/api/jobs/dp-payroll/conversations/route.ts) | [dp-payroll](flows/dp-payroll.md) |

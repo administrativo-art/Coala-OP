@@ -1,5 +1,19 @@
 import type { CashClosureLine } from "./types";
-import { financeExpectedCentsForLine } from "./supply-classification";
+import { cashFundCentsForLine, financeExpectedCentsForLine, financeReportedCentsForLine } from "./supply-classification";
+
+/** Presentation only: legacy editable inputs keep the raw declared amount. */
+export function cashClosureLineDisplay(line: CashClosureLine, options: { rawEditable?: boolean } = {}) {
+  const native = !!line.nativeConference || !!line.nativeConferenceMissing;
+  const reportedEditable = !!options.rawEditable && !native;
+  return {
+    fundCents: cashFundCentsForLine(line),
+    expected: line.nativeConferenceMissing ? null : financeExpectedCentsForLine(line),
+    reported: reportedEditable ? line.reportedCents : financeReportedCentsForLine(line),
+    financeReported: financeReportedCentsForLine(line),
+    native,
+    reportedEditable,
+  };
+}
 
 /** Visible source totals exclude retained evidence from absent native channels. */
 export function summarizeCashClosureLines(lines: CashClosureLine[]) {
@@ -14,6 +28,8 @@ export function summarizeCashClosureLines(lines: CashClosureLine[]) {
     expected: known.reduce((sum, line) => sum + line.expectedCents, 0),
     financeExpected: known.reduce((sum, line) => sum + financeExpectedCentsForLine(line), 0),
     reported: known.reduce((sum, line) => sum + (line.reportedCents ?? 0), 0),
+    financeReported: known.reduce((sum, line) => sum + (financeReportedCentsForLine(line) ?? 0), 0),
+    fundCents: known.reduce((sum, line) => sum + cashFundCentsForLine(line), 0),
     counted: lines.reduce((sum, line) => sum + (line.countedCents ?? 0), 0),
     withdrawals: lines.reduce((sum, line) => sum + (line.metadata.withdrawalCents ?? 0), 0),
     difference: sourceMissing || pending || lines.some(line => line.differenceCents === null)

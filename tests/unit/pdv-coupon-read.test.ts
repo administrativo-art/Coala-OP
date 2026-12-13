@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fetchPdvCouponsReadOnly, PDV_COUPON_READ_MAX_BYTES } from "../../src/lib/integrations/pdv-coupon-read";
+import { fetchPdvCashDayReadOnly, fetchPdvCouponsReadOnly, PDV_COUPON_READ_MAX_BYTES } from "../../src/lib/integrations/pdv-coupon-read";
 import { AppError } from "../../src/lib/observability/app-error";
 import { reviewCoupons } from "../fixtures/pdv-stone-review";
 
@@ -30,6 +30,20 @@ test("PDV reader accepts explicit arrays/data arrays but rejects unknown/paginat
     { data: [], total: 500 }, [null], Array.from({ length: 501 }, () => ({}))]) {
     await assert.rejects(fetchPdvCouponsReadOnly(input, { credentials, fetcher: reader(payload) }), { code: "PDV_REVIEW_INVALID_RESPONSE" });
   }
+});
+
+test("cash source observation reuses one token for exactly two bounded official day endpoints", async () => {
+  const calls: string[] = [];
+  const result = await fetchPdvCashDayReadOnly(input, { credentials, fetcher: async (url, init) => {
+    calls.push(String(url));
+    assert.equal(init?.redirect, "manual"); assert.ok(init?.signal);
+    if (String(url).endsWith("/token")) return json({ access_token: "demo-only" });
+    return json([]);
+  } });
+  assert.deepEqual(result, { coupons: [], conferences: [] });
+  assert.deepEqual(calls, ["https://api.tabletcloud.com.br/token", "https://api.tabletcloud.com.br/cupom/get/2026-09-20/2026-09-20/456", "https://api.tabletcloud.com.br/conferenciacaixa/get/2026-09-20/2026-09-20/456"]);
+  await assert.rejects(fetchPdvCashDayReadOnly(input, { credentials, fetcher: async url => String(url).endsWith("/token")
+    ? json({ access_token: "demo" }) : String(url).includes("conferenciacaixa") ? json({ data: [] }) : json([]) }), { code: "PDV_REVIEW_INVALID_RESPONSE" });
 });
 
 test("PDV input, configuration and cancellation are rejected before a network call", async () => {

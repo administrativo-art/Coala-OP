@@ -45,12 +45,16 @@ function movementIdentity(movement: CashClosureCashMovement) {
 }
 function movementMoney(movement: CashClosureCashMovement) { return { ...movementIdentity(movement), cents: movement.amountCents, cancelled: movement.cancelled, cash: movement.isCash }; }
 function factsHash<T>(rows: T[], project: (row: T) => unknown) { return evidenceHash(rows.map(project).sort((a, b) => evidenceHash(a).localeCompare(evidenceHash(b)))); }
+export function importLineFingerprint(line: Omit<CashImportLine, "importId" | "fingerprint" | "manifestId" | "committedAt" | "version">, operatorId: string, channel: string) {
+  return evidenceHash({ ...line, operatorId, channel });
+}
 
 /** Called by the builder with the very same parsed coupons and deduplicated movements. */
 export function captureCashImport(coupons: ParsedCoupon[], built: BuiltCashClosure, context: CashClosureBuildContext) {
   const movements = context.cashMovements ?? [];
   if (coupons.length > CONFERENCE_LIMITS.coupons || movements.length > CONFERENCE_LIMITS.movements) throw new Error("Limite de fatos do fechamento excedido.");
   const collectedDates = [...new Set(context.collectedDates ?? [context.date])].sort();
+  const movementDates = [...new Set(context.movementDates ?? [])].sort();
   if (collectedDates.length > 2 || collectedDates.some(day => ![context.date, shiftClosureDate(context.date, -1)].includes(day))) throw new Error("Cobertura de coleta fora do limite D−1/D−2.");
   const hashes = { couponIdentityHash: factsHash(coupons, couponIdentity), couponMonetaryHash: factsHash(coupons, couponMoney),
     movementIdentityHash: factsHash(movements, movementIdentity), movementMonetaryHash: factsHash(movements, movementMoney) };
@@ -80,6 +84,7 @@ export function captureCashImport(coupons: ParsedCoupon[], built: BuiltCashClosu
     const channels = new Set([...source.itens.map(item => normalizeChannel(item.descricaoformapgto).channel),
       ...uniqueCoupons.flatMap(coupon => coupon.paymentRows.map(payment => normalizeChannel(payment.rawName).channel)), ...(uniqueMovements.length ? ["cash" as const] : [])]);
     for (const channel of [...channels].sort()) {
+      const channelProblems = [...problems, ...(channel === "cash" && (!movementDates.includes(dayStart) || !movementDates.includes(dayEnd)) ? ["MOVEMENT_DATE_COVERAGE_INCOMPLETE"] : [])];
       const amounts = emptyAmounts();
       const contributing = uniqueCoupons.filter(coupon => coupon.paymentRows.some(payment => normalizeChannel(payment.rawName).channel === channel));
       for (const coupon of contributing) for (const payment of coupon.paymentRows) {
@@ -96,19 +101,35 @@ export function captureCashImport(coupons: ParsedCoupon[], built: BuiltCashClosu
       }
       amounts.expectedCents = amounts.salesCents! + amounts.supplyCents! - amounts.withdrawalCents!;
       coverage.push({ ...window, channel, amounts, couponCount: contributing.length, couponIdentityHash: factsHash(contributing, couponIdentity), couponMonetaryHash: factsHash(contributing, couponMoney),
-        movementIdentityHash: factsHash(cashMovements, movementIdentity), movementMonetaryHash: factsHash(cashMovements, movementMoney), complete: problems.length === 0, limitations: [...new Set(problems)],
-        movements: cashMovements.map(movement => ({ id: movement.id, kind: movement.kind, amountCents: movement.amountCents, occurredAt: movement.occurredAt, terminalId: movement.terminalId, fingerprint: cashSupplyMovementFingerprint(movement) })) });
+        movementIdentityHash: factsHash(cashMovements, movementIdentity), movementMonetaryHash: factsHash(cashMovements, movementMoney), complete: channelProblems.length === 0, limitations: [...new Set(channelProblems)],
+        movements: cashMovements.map(movement => ({ id: movement.id, kind: movement.kind, amountCents: movement.amountCents, occurredAt: movement.occurredAt, terminalId: movement.terminalId, fingerprint: evidenceHash(cashSupplyMovementFingerprint(movement)) })) });
     }
   }
   let storedCoverage = coverage;
   if (Buffer.byteLength(JSON.stringify(coverage)) > CONFERENCE_LIMITS.snapshotBytes) { storedCoverage = []; limitations.push("WINDOW_EVIDENCE_SIZE_LIMIT"); }
   const snapshot: CashImportSnapshot = { version: 1, kind: "imported-projection", ruleVersion: "pdv-cash-v1", importId: fingerprint, fingerprint,
-    filialId: context.pdvFilialId, date: context.date, collectedDates, ...hashes, coverageHash: evidenceHash({ windows: storedCoverage, limitations }),
+    filialId: context.pdvFilialId, date: context.date, collectedDates, movementDates, ...hashes, coverageHash: evidenceHash({ windows: storedCoverage, limitations }),
     counts: { coupons: coupons.length, buildCoupons: built.source.couponCount, movements: movements.length, unknownTerminalCoupons: coupons.filter(coupon => !coupon.terminalId).length, syntheticCouponIds: coupons.filter(coupon => coupon.identitySource !== "provider").length },
     windows: storedCoverage, limitations, committedAt: null };
-  const lines = new Map<string, CashImportLine>(built.lines.map(line => [importLineKey(line.operatorId, line.channel), { importId: fingerprint, operatorNamespace: "pdvlegal.usuariopdv", amounts: {
-    receivedCents: line.metadata.grossCashCents ?? 0, changeCents: line.metadata.changeCents ?? 0, salesCents: line.pdvSales?.amountCents ?? null,
-    supplyCents: line.metadata.supplyCents ?? 0, withdrawalCents: line.metadata.withdrawalCents ?? 0, expectedCents: line.calculatedExpectedAmountCents,
-  } }]));
+  const lines = new Map<string, CashImportLine>(built.lines.map(line => {
+    const ownCoverage = storedCoverage.filter(window => window.operatorId === line.operatorId && window.channel === line.channel);
+    const contributes = (at: string) => closureDateFromIso(at) === context.date || ownCoverage.some(window => withinWindow(at, window));
+    const ownCoupons = coupons.filter(coupon => coupon.operatorId === line.operatorId && contributes(coupon.timestamp) && coupon.paymentRows.some(payment => normalizeChannel(payment.rawName).channel === line.channel));
+    const ownMovements = line.channel === "cash" ? movements.filter(movement => movement.operatorId === line.operatorId && contributes(movement.occurredAt)) : [];
+    const ownWindows = ownCoverage.map(window => { const { operatorId: _operator, operatorNamespace: _namespace, ...owned } = window; return owned; });
+    const relevantDates = new Set([context.date, ...ownCoverage.flatMap(window => [closureDateFromIso(window.startedAt), closureDateFromIso(window.endedAt)])]);
+    const ownCollectedDates = collectedDates.filter(day => relevantDates.has(day));
+    const ownMovementDates = movementDates.filter(day => relevantDates.has(day));
+    const ownHashes = { couponIdentityHash: factsHash(ownCoupons, couponIdentity), couponMonetaryHash: factsHash(ownCoupons, couponMoney),
+      movementIdentityHash: factsHash(ownMovements, movementIdentity), movementMonetaryHash: factsHash(ownMovements, movementMoney) };
+    const amounts: SourceAmounts = { receivedCents: line.metadata.grossCashCents ?? (line.channel === "cash" ? null : 0),
+      changeCents: line.metadata.changeCents ?? (line.channel === "cash" ? null : 0), salesCents: line.pdvSales?.amountCents ?? null,
+      supplyCents: line.metadata.supplyCents ?? 0, withdrawalCents: line.metadata.withdrawalCents ?? 0, expectedCents: line.calculatedExpectedAmountCents };
+    const ownFingerprint = importLineFingerprint({ ruleVersion: "pdv-cash-v2", filialId: context.pdvFilialId, date: context.date,
+      collectedDates: ownCollectedDates, movementDates: ownMovementDates, amounts, ...ownHashes, windows: ownWindows, limitations }, line.operatorId, line.channel);
+    return [importLineKey(line.operatorId, line.channel), { version: 1, ruleVersion: "pdv-cash-v2", importId: ownFingerprint,
+      fingerprint: ownFingerprint, manifestId: fingerprint, filialId: context.pdvFilialId, date: context.date, collectedDates: ownCollectedDates, movementDates: ownMovementDates,
+      committedAt: null, amounts, ...ownHashes, windows: ownWindows, limitations }];
+  }));
   return { snapshot, lines };
 }

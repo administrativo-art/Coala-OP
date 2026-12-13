@@ -8,13 +8,19 @@ function record(value: unknown): UnknownRecord | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as UnknownRecord : null;
 }
 
-function rows(value: unknown): unknown[] {
+function rows(value: unknown, strict = false): unknown[] {
   if (Array.isArray(value)) return value;
   const source = record(value);
-  if (!source) return [];
+  if (!source) { if (strict) throw new Error("Fonte de movimentos inválida."); return []; }
+  if (strict && (source.hasMore === true || source.hasNextPage === true || source.nextPage != null)) throw new Error("Fonte de movimentos incompleta.");
   for (const key of ["data", "items", "results", "sangrias", "suprimentos", "formasPagamento"]) {
-    if (Array.isArray(source[key])) return source[key] as unknown[];
+    if (Array.isArray(source[key])) {
+      const values = source[key] as unknown[];
+      if (strict && [source.totalCount, source.totalRecords].some(count => typeof count === "number" && count > values.length)) throw new Error("Fonte de movimentos incompleta.");
+      return values;
+    }
   }
+  if (strict) throw new Error("Formato de movimentos desconhecido.");
   return [];
 }
 
@@ -182,21 +188,25 @@ function filialId(value: unknown) {
 }
 
 export function parsePdvCashMovements(input: {
+  strict?: boolean;
   withdrawals: unknown;
   supplies: unknown;
   paymentMethods: unknown;
   date: string;
   filialId: string;
 }): CashClosureCashMovement[] {
-  const paymentMethodById = paymentMethods(input.paymentMethods);
+  const methodRows = rows(input.paymentMethods, input.strict);
+  const paymentMethodById = paymentMethods(methodRows);
+  if (input.strict && paymentMethodById.size !== methodRows.length) throw new Error("Catálogo de pagamentos incompleto.");
   const parsed: CashClosureCashMovement[] = [];
   const sources = [
-    { kind: "withdrawal" as const, values: rows(input.withdrawals) },
-    { kind: "supply" as const, values: rows(input.supplies) },
+    { kind: "withdrawal" as const, values: rows(input.withdrawals, input.strict) },
+    { kind: "supply" as const, values: rows(input.supplies, input.strict) },
   ];
   for (const source of sources) {
     source.values.forEach((value, index) => {
       const movementFilialId = filialId(value);
+      if (input.strict && !movementFilialId) throw new Error("Movimento sem filial comprovada.");
       if (movementFilialId && movementFilialId !== input.filialId) return;
       const movement = parseMovement({
         value,
@@ -204,6 +214,7 @@ export function parsePdvCashMovements(input: {
         index,
         paymentMethodById,
       });
+      if (input.strict && (!movement || movement.date !== input.date || movement.kind === "withdrawal" && !movement.paymentMethodName)) throw new Error("Movimento com cobertura insuficiente.");
       if (movement?.date === input.date) parsed.push(movement);
     });
   }

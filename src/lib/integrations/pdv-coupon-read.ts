@@ -47,8 +47,8 @@ async function boundedJson(response: Response, maxBytes: number) {
 
 /** One bounded day, no ledger writes. Credentials only from server runtime.
  * Unlike the legacy synchronization reader, unknown envelopes never mean zero. */
-export async function fetchPdvCouponsReadOnly(input: { filialId: string; referenceDate: string },
-  dependencies: { credentials: unknown; signal?: AbortSignal; fetcher?: typeof fetch }) {
+async function readPdvDay(input: { filialId: string; referenceDate: string },
+  dependencies: { credentials: unknown; signal?: AbortSignal; fetcher?: typeof fetch }, conferences: boolean) {
   const date = input.referenceDate;
   if (!/^\d{1,20}$/.test(input.filialId) || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       !Number.isFinite(Date.parse(`${date}T00:00:00Z`)) || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) {
@@ -71,20 +71,34 @@ export async function fetchPdvCouponsReadOnly(input: { filialId: string; referen
       .safeParse(await boundedJson(authResponse, 64 * 1024));
     if (!token.success) throw failure("PDV_REVIEW_INVALID_RESPONSE");
     signal.throwIfAborted();
-    const response = await fetcher(`${BASE_URL}/cupom/get/${date}/${date}/${input.filialId}`, {
-      cache: "no-store", redirect: "manual", signal,
-      headers: { Authorization: `Bearer ${token.data.access_token}`, CodEmpresa: credentials.company,
-        Token: credentials.token, Accept: "application/json" },
-    });
-    const raw = await boundedJson(response, PDV_COUPON_READ_MAX_BYTES);
+    const read = async (path: string, maxBytes: number) => boundedJson(await fetcher(`${BASE_URL}${path}`, {
+      cache: "no-store", redirect: "manual", signal, headers: { Authorization: `Bearer ${token.data.access_token}`,
+        CodEmpresa: credentials.company, Token: credentials.token, Accept: "application/json" },
+    }), maxBytes);
+    const [raw, rawConferences] = await Promise.all([
+      read(`/cupom/get/${date}/${date}/${input.filialId}`, PDV_COUPON_READ_MAX_BYTES),
+      conferences ? read(`/conferenciacaixa/get/${date}/${date}/${input.filialId}`, 2 * 1024 * 1024) : null,
+    ]);
     signal.throwIfAborted();
     const rows = z.array(z.record(z.unknown())).max(500);
     const parsed = z.union([rows, z.object({ data: rows }).strict()]).safeParse(raw);
     if (!parsed.success) throw failure("PDV_REVIEW_INVALID_RESPONSE");
-    return Array.isArray(parsed.data) ? parsed.data : parsed.data.data;
+    if (conferences && !rows.safeParse(rawConferences).success) throw failure("PDV_REVIEW_INVALID_RESPONSE");
+    return { coupons: Array.isArray(parsed.data) ? parsed.data : parsed.data.data, conferences: rawConferences };
   } catch (error) {
     // Never forward provider bodies, tokens, thrown client messages or foreign AppErrors.
     if (error instanceof PdvReadError) throw failure(error.code, error.retryable);
     throw failure("PDV_REVIEW_UNAVAILABLE", true);
   }
+}
+
+export async function fetchPdvCouponsReadOnly(input: { filialId: string; referenceDate: string },
+  dependencies: { credentials: unknown; signal?: AbortSignal; fetcher?: typeof fetch }) {
+  return (await readPdvDay(input, dependencies, false)).coupons;
+}
+
+/** Same authenticated observation, fixed official endpoints, one token and one day. */
+export async function fetchPdvCashDayReadOnly(input: { filialId: string; referenceDate: string },
+  dependencies: { credentials: unknown; signal?: AbortSignal; fetcher?: typeof fetch }) {
+  return readPdvDay(input, dependencies, true);
 }

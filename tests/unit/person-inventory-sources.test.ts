@@ -410,4 +410,22 @@ test('cash sources classify actors under their parent and enforce cash permissio
     assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'other', kioskId: 'unit-a' }), false);
     assert.equal(canViewPersonSource({ ...actor, permissions: { financial: { view: true } } } as typeof actor, source), false);
   }
+  const approvers = PERSON_SOURCES.find(item => item.id === 'cash-closure-operator-approvers')!;
+  assert.equal(approvers.collection, 'cashClosureOperators'); assert.equal(approvers.field, 'approvedBy');
+  assert.equal(approvers.coverage, 'live');
+});
+
+test('cash audit actor uses the exact existing UID field and requires verified parent unit scope', () => {
+  const source = sourceById('cash-closure-audit-actors')!;
+  assert.equal(source.collection, 'cashClosureAuditLogs'); assert.equal(source.field, 'userId');
+  assert.equal(source.namespace, 'main.users'); assert.equal(source.role, 'actor');
+  assert.equal(source.permissionPolicy, 'cash-closures'); assert.equal(source.scopePolicy, 'cash-closure-unit');
+  assert.equal(source.coverage, 'live');
+  const actor = { workspace_id: 'coala', isDefaultAdmin: false,
+    userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: ['unit-a'] },
+    permissions: { financial: { view: true, cashClosures: { view: true } } } } as Parameters<typeof canViewPersonRecord>[0];
+  assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', closureId: 'unit-a_2026-11-28', userId: 'human' }), false);
+  assert.equal(canViewPersonRecord(actor, source, { workspaceId: 'coala', kioskId: 'other', userId: 'human' }), false);
+  // Deliberately malformed external input must fail closed at the runtime boundary.
+  assert.equal(canViewPersonSource(actor, { ...source, permissionPolicy: 'unknown' } as unknown as typeof source), false);
 });

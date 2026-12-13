@@ -2,10 +2,9 @@ import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
-import { resolvePdvFilialId } from "@/lib/kiosk-identifiers";
 import { shiftClosureDate, todayInClosureTimezone } from "@/features/financial/cash-closures/date";
 import { listCashClosureKioskDocuments } from "@/features/financial/cash-closures/kiosks.server";
-import { runDailyCashConferences } from "@/features/financial/cash-closures/daily-conference.server";
+import { DAILY_CONFERENCE_LIMITS, runDailyCashConferences } from "@/features/financial/cash-closures/daily-conference.server";
 import { AppError, reportSystemError } from "@/lib/observability";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { defineSecurityContract } from "@/lib/security/route-contract";
@@ -37,15 +36,15 @@ const enforcer = defineSecurityEnforcer<NextRequest, JobContext, unknown, { serv
     return { actor: { service: "cash-closure-scheduler" }, input: { date: parsed.data.date ?? shiftClosureDate(todayInClosureTimezone(), -1) }, resource: { workspaceId: WORKSPACE_ID } };
   },
 });
-export const POST = secureRoute({ contract, enforcer }, async ({ security, observation }) => {
+export const POST = secureRoute({ contract, enforcer }, async ({ security, observation, request }) => {
   const startedAt = new Date().toISOString(), date = security.input.date;
-  const documents = await listCashClosureKioskDocuments();
+  const documents = await listCashClosureKioskDocuments({ workspaceId: security.resource.workspaceId, maxDocuments: DAILY_CONFERENCE_LIMITS.units });
   const units = documents.flatMap(document => {
     const data = document.data();
-    const pdvFilialId = resolvePdvFilialId({ id: document.id, pdvFilialId: typeof data.pdvFilialId === "string" ? data.pdvFilialId : null });
+    const pdvFilialId = typeof data.pdvFilialId === "string" && /^\d+$/.test(data.pdvFilialId) ? data.pdvFilialId : null;
     return pdvFilialId ? [{ id: document.id, name: typeof data.name === "string" ? data.name : document.id, pdvFilialId }] : [];
   });
-  const results = await runDailyCashConferences({ workspaceId: security.resource.workspaceId, date, units,
+  const results = await runDailyCashConferences({ workspaceId: security.resource.workspaceId, date, units, signal: request.signal,
     onError: (unit, error) => reportSystemError({ error, source: "job", operation: "daily-cash-conference-unit", routeOrJob: ROUTE,
       requestId: observation.requestId, correlationId: observation.correlationId, code: "CASH_CONFERENCE_UNIT_FAILED", kind: "TRANSIENT_EXTERNAL", metadata: { kioskId: unit.id, date } }).eventId });
   const failed = results.filter(result => result.status !== "success").length;
