@@ -1,0 +1,30 @@
+.split { display: grid; gap: 1.25rem; min-width: 0; align-items: start; }
+.finance { min-width: 0; container: cash-finance / inline-size; }
+.paper { min-width: 0; overflow-wrap: anywhere; }
+.header, .modalHeader, .marker { display: none; }
+.row, .modalRow { display: grid; grid-template-columns: minmax(0, 1fr); }
+.fieldLabel { display: block; margin-bottom: .375rem; color: var(--ds-ink-muted); font-size: 11px; font-weight: 600; }
+.channel, .result, .note { min-width: 0; }
+.comparison { display: grid; grid-template-columns: minmax(0, 1fr); }
+.comparisonArrow { display: none; }
+@container cash-finance (min-width: 400px) {
+  .comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1100px) {
+  .split { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
+}
+@container cash-finance (min-width: 520px) {
+  .row, .modalRow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .channel, .result, .note { grid-column: 1 / -1; }
+}
+@container cash-finance (min-width: 850px) {
+  .header, .row { grid-template-columns: 14px minmax(150px, 1.4fr) repeat(3, minmax(140px, 1fr)) minmax(140px, 1fr); }
+  .header, .modalHeader { display: grid; }
+  .modalHeader, .modalRow { grid-template-columns: minmax(140px, 1.1fr) repeat(3, minmax(0, 1fr)); }
+  .channel, .result { grid-column: auto; }
+  .note { grid-column: 1 / -1; }
+  .marker { display: block; }
+  .fieldLabel { display: none; }
+  .comparison { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1.1fr); }
+  .comparisonArrow { display: block; }
+}

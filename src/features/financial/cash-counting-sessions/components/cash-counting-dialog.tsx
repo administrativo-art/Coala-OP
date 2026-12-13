@@ -26,6 +26,10 @@ import { cashClosureLineDisplay, summarizeCashClosureLines } from "@/features/fi
 import { cashCountOrigin } from "@/features/financial/cash-closures/stone-count-origin";
 import { acknowledgeStoneManualDraft, captureStoneManualDraft, cashCountDraftInput, stoneCountEditState, stoneManualDraftKey } from "@/features/financial/cash-closures/stone-count-draft";
 import { StoneCountSource } from "@/features/financial/cash-closures/components/stone-count-source";
+import { CashConferenceSheet, CashConferenceToolbar } from "@/features/financial/cash-closures/components/cash-conference-sheet";
+import { useCashConference } from "@/features/financial/cash-closures/use-cash-conference";
+import { conferenceViewSourceKey } from "@/features/financial/cash-closures/conference-presentation";
+import conferenceLayout from "@/features/financial/cash-closures/components/cash-conference-layout.module.css";
 import { formatBRL } from "@/features/financial/cash-closures/money";
 import { todayInClosureTimezone } from "@/features/financial/cash-closures/date";
 import { CentsInput } from "@/features/financial/cash-closures/components/cents-input";
@@ -187,6 +191,7 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
   const manualCountIntents = useRef(new Map<string, number>());
   const manualIntentSequence = useRef(0);
   const [manualCountKeys, setManualCountKeys] = useState<Set<string>>(() => new Set());
+  const conference = useCashConference(open && data && activeStep >= 3 ? data.closure.id : null, conferenceViewSourceKey(data));
 
   useEffect(() => { latestData.current = data; }, [data]);
 
@@ -576,7 +581,7 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
     const automaticLines = activeGroup.lines.filter((line) => isPdvAutoCountedChannel(line.channel) && !line.nativeConference && !line.nativeConferenceMissing);
     return <div className="space-y-4">
       <div className="overflow-hidden rounded-2xl border border-ds-border bg-white shadow-xs">
-        <div className="hidden grid-cols-[minmax(140px,1.1fr)_repeat(3,minmax(0,1fr))] gap-3 border-b border-ds-border bg-ds-muted px-4 py-3 text-[11px] font-extrabold uppercase tracking-wide text-ds-ink-muted sm:grid">
+        <div className={cn(conferenceLayout.modalHeader, "gap-3 border-b border-ds-border bg-ds-muted px-4 py-3 text-[11px] font-extrabold uppercase tracking-wide text-ds-ink-muted")}>
           <span>Canal manual</span><span>PDV · esperado</span><span>Caixa · informado</span><span>Financeiro · contado</span>
         </div>
         {manualLines.length === 0 && <p className="px-4 py-5 text-sm text-ds-ink-muted">Nenhum canal manual para preencher neste turno.</p>}
@@ -590,20 +595,20 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
       const countedState = stoneCountEditState(line, canEditCounted, manualPending);
       const countedLocked = countedState.locked;
       return <div key={line.id} className={cn("space-y-3 border-b border-ds-border p-4 last:border-b-0", (reportedShortage || financeShortage) && "bg-ds-danger-bg")}>
-        <div className="grid min-w-0 grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(140px,1.1fr)_repeat(3,minmax(0,1fr))]">
-          <strong className="text-sm">{line.channelLabel}</strong>
-          <div className="min-w-0"><span className="block text-[11px] font-semibold text-ds-ink-muted sm:hidden">PDV · esperado</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{line.nativeConferenceMissing ? "—" : formatBRL(financeExpectedCentsForLine(line))}</strong></div>
-          <div className="min-w-0"><span className="block text-[11px] font-semibold text-ds-ink-muted sm:hidden">Caixa · informado</span><CentsInput value={display.reported} onChange={(value) => updateClosureLine(line.id, { reportedCents: value })} disabled={!display.reportedEditable} ariaLabel={`Valor informado pelo Caixa em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", (!canEditReported || !!line.nativeConference || !!line.nativeConferenceMissing) && "border-transparent bg-transparent px-0 shadow-none")} />{cashFundCents > 0 && !line.nativeConferenceMissing && <span className="mt-1 block text-[10px] text-ds-ink-muted">{!display.reportedEditable ? "Declarado sem fundo · cálculo Coala" : `Valor editável inclui fundo; sem fundo: ${display.financeReported === null ? "—" : formatBRL(display.financeReported)} (cálculo Coala)`}</span>}</div>
-          <div className="min-w-0 rounded-lg bg-ds-accent-soft p-1"><span className="block px-2 pt-1 text-[11px] font-semibold text-ds-accent-ink sm:hidden">Financeiro · contado agora</span><CentsInput value={line.countedCents} onChange={(value) => updateClosureLine(line.id, { countedCents: value })} disabled={countedLocked} ariaLabel={`Valor contado agora em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", countedLocked && "border-transparent bg-transparent px-0 shadow-none")} /><StoneCountSource line={line} manualPending={manualPending} canOverride={countedState.canAssume && !working && !changingDate && !!data && ["draft", "reopened", "pending_review"].includes(data.closure.status)} onManualOverride={() => beginManualCount(line.id)} /></div>
+        <div className={cn(conferenceLayout.modalRow, "min-w-0 items-center gap-3")}>
+          <strong className={cn(conferenceLayout.channel, "text-sm")}>{line.channelLabel}</strong>
+          <div className="min-w-0"><span className={conferenceLayout.fieldLabel}>PDV · esperado</span><strong className="mt-1 block font-ds-mono text-base tabular-nums">{line.nativeConferenceMissing ? "—" : formatBRL(financeExpectedCentsForLine(line))}</strong></div>
+          <div className="min-w-0"><span className={conferenceLayout.fieldLabel}>Caixa · informado</span><CentsInput value={display.reported} onChange={(value) => updateClosureLine(line.id, { reportedCents: value })} disabled={!display.reportedEditable} ariaLabel={`Valor informado pelo Caixa em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", (!canEditReported || !!line.nativeConference || !!line.nativeConferenceMissing) && "border-transparent bg-transparent px-0 shadow-none")} />{cashFundCents > 0 && !line.nativeConferenceMissing && <span className="mt-1 block text-[10px] text-ds-ink-muted">{!display.reportedEditable ? "Declarado sem fundo · cálculo Coala" : `Valor editável inclui fundo; sem fundo: ${display.financeReported === null ? "—" : formatBRL(display.financeReported)} (cálculo Coala)`}</span>}</div>
+          <div className="min-w-0 rounded-lg bg-ds-accent-soft p-1"><span className={cn(conferenceLayout.fieldLabel, "px-2 pt-1 text-ds-accent-ink")}>Financeiro · contado agora</span><CentsInput value={line.countedCents} onChange={(value) => updateClosureLine(line.id, { countedCents: value })} disabled={countedLocked} ariaLabel={`Valor contado agora em ${line.channelLabel} para ${activeGroup.name}`} className={cn("h-10 bg-white font-ds-mono", countedLocked && "border-transparent bg-transparent px-0 shadow-none")} /><StoneCountSource line={line} manualPending={manualPending} canOverride={countedState.canAssume && !working && !changingDate && !!data && ["draft", "reopened", "pending_review"].includes(data.closure.status)} onManualOverride={() => beginManualCount(line.id)} /></div>
         </div>
         {line.channel === "cash" && cashFundCents > 0 && !line.nativeConferenceMissing && <p className="text-[11px] text-ds-ink-muted">Fundo {formatBRL(cashFundCents)} permanece no caixa. Origem PDV {formatBRL(line.expectedCents)}; declarado {line.reportedCents === null ? "—" : formatBRL(line.reportedCents)}.</p>}
-        {(line.reportedCents !== null || line.countedCents !== null) && <div className="grid items-stretch gap-2 text-xs lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1.1fr)]">
+        {(line.reportedCents !== null || line.countedCents !== null) && <div className={cn(conferenceLayout.comparison, "items-stretch gap-2 text-xs")}>
           <div className="rounded-xl border border-ds-border bg-ds-muted px-3 py-2.5"><span className="block text-[10px] font-extrabold uppercase tracking-wide text-ds-ink-muted">PDV esperado no malote</span><strong className="mt-1 block font-ds-mono text-sm tabular-nums">{line.nativeConferenceMissing ? "—" : formatBRL(financeExpectedCentsForLine(line))}</strong>{!line.nativeConferenceMissing && cashFundCents > 0 && <span className="mt-1 block text-[10px] font-bold text-ds-ok">Malote: {formatBRL(financeExpectedCents)} · fundo: {formatBRL(cashFundCents)}</span>}</div>
-          <ArrowRight className="mx-auto h-4 w-4 self-center rotate-90 text-ds-ink-faint lg:rotate-0" aria-hidden="true" />
+          <ArrowRight className={cn(conferenceLayout.comparisonArrow, "mx-auto h-4 w-4 self-center text-ds-ink-faint")} aria-hidden="true" />
           <div className={cn("rounded-xl px-3 py-2.5", differenceClass(line.reportedDifferenceCents))}><span className="block text-[10px] font-extrabold uppercase tracking-wide opacity-75">Caixa declarado{cashFundCents > 0 ? " sem fundo" : ""}</span><strong className="mt-1 block font-ds-mono text-sm tabular-nums">{display.financeReported === null ? "—" : formatBRL(display.financeReported)}</strong><span className="mt-1 block font-semibold">{differenceLabel(line.reportedDifferenceCents)} vs. PDV</span></div>
-          <ArrowRight className="mx-auto h-4 w-4 self-center rotate-90 text-ds-ink-faint lg:rotate-0" aria-hidden="true" />
+          <ArrowRight className={cn(conferenceLayout.comparisonArrow, "mx-auto h-4 w-4 self-center text-ds-ink-faint")} aria-hidden="true" />
           <div className={cn("rounded-xl px-3 py-2.5", differenceClass(line.conferenceDifferenceCents))}><span className="block text-[10px] font-extrabold uppercase tracking-wide opacity-75">Financeiro contado</span><strong className="mt-1 block font-ds-mono text-sm tabular-nums">{line.countedCents === null ? "—" : formatBRL(line.countedCents)}</strong><span className="mt-1 block font-semibold">{differenceLabel(line.conferenceDifferenceCents)} vs. Caixa</span></div>
-          <ArrowRight className="mx-auto h-4 w-4 self-center rotate-90 text-ds-ink-faint lg:rotate-0" aria-hidden="true" />
+          <ArrowRight className={cn(conferenceLayout.comparisonArrow, "mx-auto h-4 w-4 self-center text-ds-ink-faint")} aria-hidden="true" />
           <div className={cn("rounded-xl px-3 py-2.5", differenceClass(line.differenceCents))}><span className="block text-[10px] font-extrabold uppercase tracking-wide opacity-75">Resultado final</span><strong className="mt-1 block text-sm">{differenceLabel(line.differenceCents)}</strong><span className="mt-1 block font-semibold">Financeiro × malote esperado</span></div>
         </div>}
       </div>;
@@ -709,16 +714,22 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
     if (!data) return null;
     if (!activeGroup) return renderOperatorStep();
     if (activeStep === 2) return renderOperatorStep();
-    if (activeStep === 3) return <div className="mx-auto w-full max-w-4xl space-y-5">
+    if (activeStep === 3) return <div className="w-full space-y-5">
       <div>
         <h2 className="text-2xl font-extrabold tracking-tight text-ds-ink">Confira o malote</h2>
         <p className="mt-2 text-sm leading-6 text-ds-ink-muted">Conte os valores de <strong>{activeGroup.name}</strong>, revise as diferenças e classifique os suprimentos e as sangrias nesta mesma etapa.</p>
       </div>
+      <CashConferenceToolbar resource={conference} canObserve={isDefaultAdmin || !!permissions.financial?.cashClosures?.resync} />
+      <div className={conferenceLayout.split} data-testid="cash-conference-split">
+        <div className={conferenceLayout.paper}><CashConferenceSheet resource={conference} operatorId={activeGroup.operatorId} operatorName={activeGroup.name} lines={activeGroup.lines} draftPending={["dirty", "saving", "error"].includes(saveState)} /></div>
+        <div className={cn(conferenceLayout.finance, "space-y-5")} data-testid="cash-financial-panel">
       {renderOperatorChannels()}
       {!operatorFinalized && incomplete && <p className="rounded-xl border border-ds-alert-border bg-ds-alert-bg px-4 py-3 text-xs font-semibold text-ds-alert-ink">Preencha todos os canais manuais do Caixa e do Financeiro. R$ 0,00 pode ser finalizado normalmente.</p>}
       {nativeSourceMissing && <p className="text-xs text-ds-ink-muted">Há canais ausentes do encerramento do PDV. Valores de origem e diferenças desses canais ficam indisponíveis; confira o Financeiro para finalizar.</p>}
       <CashSuppliesPanel data={data} editable={editable && !working} operatorId={activeGroup.operatorId} onClassify={classifySupply} />
       <CashWithdrawalsPanel key={`${data.closure.id}:${activeGroup.operatorId}`} data={data} editable={editable && !working} operatorId={activeGroup.operatorId} />
+        </div>
+      </div>
     </div>;
 
     return <div className="mx-auto w-full max-w-4xl space-y-5 py-1">
@@ -770,7 +781,7 @@ export function CashCountingDialog({ open, session, unit, editable, onClose, onS
   const stepEyebrows = ["", "ETAPA 1 DE 4 · IDENTIFICAÇÃO", "ETAPA 2 DE 4 · OPERADOR", "ETAPA 3 DE 4 · CONFERÊNCIA", "ETAPA 4 DE 4 · FINALIZAÇÃO"];
 
   return <><Dialog open={open} onOpenChange={(next) => { if (!next) void requestClose(); }}>
-    <DialogContent hideClose overlayClassName="bg-ds-dark/45" className="h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] min-w-0 max-w-[1180px] grid-cols-1 grid-rows-1 gap-0 overflow-hidden rounded-ds-modal border-0 bg-ds-input p-0 font-ds shadow-ds-modal sm:h-[min(860px,calc(100dvh-3rem))] sm:max-w-[min(1180px,calc(100vw-2rem))] sm:p-0 md:grid-cols-[minmax(240px,300px)_minmax(0,1fr)]">
+    <DialogContent hideClose overlayClassName="bg-ds-dark/45" className="h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] min-w-0 max-w-[1480px] grid-cols-1 grid-rows-1 gap-0 overflow-hidden rounded-ds-modal border-0 bg-ds-input p-0 font-ds shadow-ds-modal sm:h-[min(860px,calc(100dvh-3rem))] sm:max-w-[min(1480px,calc(100vw-2rem))] sm:p-0 md:grid-cols-[minmax(240px,300px)_minmax(0,1fr)]">
       <DialogTitle className="sr-only">Contar malote</DialogTitle><DialogDescription className="sr-only">Contagem do malote da unidade {unit.name}.</DialogDescription>
       <aside className="hidden min-h-0 flex-col gap-[22px] overflow-y-auto bg-ds-dark px-[22px] py-[26px] text-ds-on-dark md:flex">
         <div className="space-y-1.5"><p className="text-[11px] font-extrabold uppercase tracking-[.14em] text-ds-accent-kicker">Fechamento de caixa</p><p className="text-2xl font-extrabold tracking-tight">Contar malote</p><p className="text-[13px] text-ds-on-dark-sub">{unit.name}</p></div>

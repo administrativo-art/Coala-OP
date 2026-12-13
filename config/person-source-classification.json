@@ -58,6 +58,7 @@
     "stock-return-idempotency-actors-gap"
   ],
   "staticCollectionConstants": [
+    { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "AUDIT_LOGS", "value": "cashClosureAuditLogs" },
     { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "OPERATORS", "value": "cashClosureOperators" },
     { "file": "src/features/financial/sales-reconciliation/review-state.server.ts", "name": "SALES_REVIEW_COLLECTION", "value": "dailySalesReviews" }
   ],
