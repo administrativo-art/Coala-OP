@@ -197,7 +197,7 @@ export async function readCashConferenceBase(id: string) {
     && typeof value?.versionId === "string" && /^conference-version-[a-f0-9]{64}$/.test(value.versionId)) {
     const version = await financialDbAdmin.collection(AUDIT_LOGS).doc(value.versionId).get();
     const saved = version.data()?.newValue?.diagnostic as CashConferenceDiagnostic | undefined;
-    if (version.get("workspaceId") === current.workspaceId && version.get("closureId") === id && saved?.fingerprint === value.fingerprint) diagnostic = saved;
+    if (version.get("workspaceId") === current.workspaceId && version.get("closureId") === id && saved?.fingerprint === value.fingerprint) diagnostic = saved ?? null;
   }
   return { closure: current, lines: rows.docs.map(row => snapshotValue<CashClosureLine>(row)), operators: operatorRows.docs.map(row => snapshotValue<CashClosureOperator>(row)), diagnostic };
 }
@@ -447,7 +447,7 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
       || approvedOperatorIds.has(line.operatorId)).map(line => line.operatorId));
     const now = new Date().toISOString();
     if (options.createOnly && existingClosure) return { closure: existingClosure, lines: existingLines,
-      operators: operatorSnapshot.docs.map(document => snapshotValue<CashClosureOperator>(document)), created: false, didImport: false };
+      operators: operatorSnapshot.docs.map(document => snapshotValue<CashClosureOperator>(document)), created: false, didImport: false, sourceChanged: false };
     const projection = options.nativeConferences !== undefined ? seedNativeOperatorTemplates(built, options.nativeConferences) : built;
     const merged = mergeBuiltClosureForPersistence({
       built: projection,

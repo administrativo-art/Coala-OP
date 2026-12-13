@@ -172,7 +172,8 @@ test("create-only import uses one collected projection and native-only operator 
   assert.equal(state.lines[0].countedCents, null); assert.equal(state.lines[0].pdvSales.amountCents, null);
   assert.equal(result.dto.diagnostic.state, "evidencia_insuficiente");
   const protectedState = await raw();
-  await upsertClosureFromPdv(makeBuild(92), actor, { createOnly: true });
+  const skipped = await upsertClosureFromPdv(makeBuild(92), actor, { createOnly: true });
+  assert.equal(skipped.sourceChanged, false); assert.equal(skipped.didImport, false);
   assert.deepEqual(await raw(), protectedState);
 });
 
@@ -383,4 +384,18 @@ test("review: existing scheduled Function sends the exact accepted service heade
     t.mock.timers.reset(); globalThis.fetch = currentFetch;
     if (previousUrl === undefined) delete process.env.CASH_CLOSURE_JOB_URL; else process.env.CASH_CLOSURE_JOB_URL = previousUrl;
   }
+});
+
+
+test("CI contract: incomplete diagnostic artifacts stay null and never change financial data", async () => {
+  await observe();
+  const heads = await db.collection("cashClosureAuditLogs").where("closureId", "==", id).where("action", "==", "cash_conference_state").limit(2).get();
+  assert.equal(heads.size, 1);
+  const head = heads.docs[0], versionId = head.get("newValue.versionId");
+  const version = await db.collection("cashClosureAuditLogs").doc(versionId).get();
+  await head.ref.set({ ...head.data(), newValue: { versionId } });
+  await version.ref.set({ ...version.data(), newValue: {} });
+  const before = await raw();
+  assert.equal((await readCashConferenceBase(id)).diagnostic, null);
+  assert.deepEqual(await raw(), before);
 });
