@@ -1,6 +1,16 @@
-# Contar para depósito — backend independente
+# Contar para depósito
 
-Contrato local de13/12/2026; [plano](../../planos/plano-contagem-para-deposito.md). Fase1: backend, guardas e leitores; entrada nova desabilitada. Interface será implementada por Edna. Nenhum registro financeiro real foi executado nesta entrega.
+Contrato de13/12/2026; [plano](../../planos/plano-contagem-para-deposito.md). Nemo verificou a fase1 em produção8b40261: rollout004 READY,100%tráfego,11índicesREADY, regras financeiras e consultas oficiais readonly com entrada desabilitada. A interface progressiva foi implementada e validada localmente por Edna. Este candidato inclui a habilitação fase2 em apphosting.yaml, somente RUNTIME; revisão, CI e promoção ainda são conduzidos por Nemo. Nenhum registro financeiro real foi executado para validar esta interface.
+
+## Interface de registro
+
+A abertura da sessão conserva a seleção de unidades. Cada unidade tem um card que abre um único formulário progressivo: data do malote em DD/MM/AAAA, operador do catálogo autorizado e valor físico contado. A data civil de referência é distinta do instante de registro. O formulário usa CentsInput BRL: digitação natural de centenas/milhares, colagem formatada, vazio distinto de zero e payload inteiro em centavos. Não copia PDV, Stone, fundo ou aprovação para a contagem humana. Sucesso atualiza os agregados retornados pelo servidor, limpa os três campos, mantém o modal e devolve foco à data. Falha conserva os dados; requisição pendente impede reenvio. A oferta de registro e correção depende de capability positiva do servidor.
+
+Uma contagem existente mostra valor, data, autoria/horário comprovados e vínculo da sessão original, sem novo crédito. Se a resposta pertence a outra sessão, a página atual recarrega o próprio detalhe e não recebe os agregados ou status da origem. Usar rascunho humano é ação explícita que preserva autoria e horário; legado sem prova não herda finalizedBy como contador. Correção é separada, com motivo e versão, sujeita às permissões e restrições de emissão do servidor. Cards usam agregado por escopo quando completo; páginas incompletas são rotuladas como contagens carregadas. A lista continua paginada em100.
+
+Concluir a sessão segue para composição existente de cédulas/moedas, malotes e emissão, com permissões próprias; registrar não emite nem aprova auditoria. No fechamento do dia, fonte independente é readonly e não participa do autosave, inclusive linhas eletrônicas do mesmo operador. Auditoria distingue fonte atual, snapshot aprovado anterior e estados current/stale/unknown. Reconferir envia CAS da evidência atual; referência antiga ou sem prova não certifica atualidade. A ficha existente e os nativos92/80 permanecem, separados dos81 físicos.
+
+Consumidores: `cash-counting-session-page.tsx`, `deposit-count-entry-dialog.tsx`, `deposit-count-correction-dialog.tsx` e `deposit-count-presentation.ts`; auditoria em `cash-closure-day-page.tsx` e `deposit-count-audit-source.tsx`. Imports de DTO de módulos servidor são somente type, sem carregar runtime servidor no navegador. Não há provider/listener global nem polling.
 
 ## Entrada e efeitos
 
@@ -35,6 +45,8 @@ Composição/cédulas/moedas/malotes e bankissue seguem as rotas/regras existent
 Seis descritores exatos de subject/counter/key/audit estão em legacy_gap até primeira contagem legítima e consulta readonly escopada positiva por Nemo. Ator `main.users` nunca equivale ao sujeito `pdvlegal.usuariopdv`; namespace externo não possui âncora/equivalência no inventário pessoal global nesta fase. Descoberta de ator exige parent canônico, workspace, view e todas kioskIds. Cinco campos pessoais preexistentes descobertos no pré-voo (closure.approvedBy, item.operatorId, adjustment.createdBy, batch.issuedBy e policy.createdBy) são lacunas explícitas com descoberta pessoal genérica negada; não foram classificados como não pessoais. Nada aqui declara live por fixture. Retenção financial-policy; nomes não participam do hash; auditoria não copia payload PDV/Stone.
 
 ## Custo e limites
+
+Na interface, abrir a sessão lê seu detalhe uma vez; páginas adicionais são explícitas. O modal consulta catálogo na primeira data válida, reaproveita apenas esse catálogo dentro da instância aberta e consulta disponibilidade exata por operador/data. Cada página adicional e atualização de disponibilidade é explícita. Registro normal aplica a sessão autoritativa retornada, sem GET adicional; resposta de outra sessão exige um GET do detalhe atual. Correção recarrega o detalhe atual. Normalmente há uma consulta inicial de catálogo e uma de disponibilidade por seleção, além do POST e eventuais páginas; sem polling ou busca global. Medição real de consumo/latência não está disponível; limites de servidor abaixo são estimativas arquiteturais.
 
 Sem polling. Por consulta/registro novo: no máximo1token+1cadastro oficial (30s,4MB,5000rows). Filialnull só aceita pdvAccesses ativo com unitId explícito ou pdvOperatorIds na chave exata do quiosque, sem registrationIdPdv/primeira unidade. Exige mapa operacional≤2 e dois conjuntos de vínculos≤201 cada; excesso rejeita. Sem filialnull são dispensados. Resposta de catálogo≤100 com cursor; cada página consulta a fonte novamente, sem cache compartilhado pessoal. POST não depende de nova consulta no replay já reservado. Rota120s; não há retry de provider. Transações usam retry limitado do SDK, sem loop de lote do cliente.
 
