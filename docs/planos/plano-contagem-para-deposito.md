@@ -1,6 +1,6 @@
 # Contar para depósito — contrato independente da auditoria
 
-Data:13/12/2026. Estado: contrato escolhido por Gandalf/TARS/Leia e autorizado pelo usuário; backend implementado e testes dirigidos verdes; gate de entrada fechado. Não publicado, sem operações financeiras reais.
+Data:13/12/2026. Estado: contrato escolhido por Gandalf/TARS/Leia e autorizado pelo usuário; fase1 backend publicada e verificada por Nemo em8b40261/rollout004/100%tráfego com11índicesREADY e entrada fechada. UI e habilitação fase2 versionada implementadas e validadas localmente; revisão/CI/promoção pendentes. Nenhuma operação financeira real na validação da interface.
 
 ## Situação atual e decisão
 
@@ -27,9 +27,9 @@ Todas unidades/workspace e gestão de sessão validados no servidor. Aprovar per
 
 Testar ausência de fechamento,81semfundo,zero/null,retry/races crosssession,legado/splits/emissãoincerta,correção pré/pósemissão,ACL multiunidade,identidade sujeito/ator,importtardia/CAS e auditoria após emissão sem efeitos no depósito. Somente testes dirigidos; fulltypecheck/verify/build no CI final. Novas fontes pessoais ficam com consulta live positiva pendente até contagem humana legítima, sem fixture como evidência. Publicar índices/guardas/leitores antes da entrada nova. Reversão preserva leitores/claims e desabilita novas entradas; não voltar a versão que desconheça dinheiro já registrado.
 
-## Interface posterior
+## Interface progressiva
 
-Edna implementará sessão por unidades/cards e modal progressivo Data→Operador→Valor; sucesso atualiza card, limpa campos e mantém modal aberto, erro preserva. CentsInput BRL e zero distinto de vazio. Auditoria existente somente consome contado congelado e mantém nativos132/120, comparáveis92/80 com fundo40 e humano81. Cartão/Pix só consulta/link à conciliação própria. Não implementar UI neste backend.
+Implementada localmente por Edna: sessão por unidades/cards e modal progressivo Data→Operador→Valor; sucesso atualiza card, limpa campos e mantém modal aberto, erro preserva. CentsInput BRL e zero distinto de vazio. Duplicidade mantém sessão original sem transferir agregados para a atual; adoção humana é explícita, correção é separada e versionada. Auditoria consome contado independente readonly e mantém nativos132/120, comparáveis92/80 com fundo40 e humano81, snapshot anterior separado e reconferência CAS. Cartão/Pix não bloqueiam o registro. Contratos backend e índices não mudam nesta etapa. Após verificar a fase1, Nemo autorizou incluir habilitação fase2 versionada apphosting/RUNTIME no candidato. Revisão independente, CI integral e promoção permanecem com Nemo.
 
 ## Checkpoint backend
 
