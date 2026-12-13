@@ -1424,9 +1424,9 @@ export async function finalizeCashClosureOperator(
     );
     transaction.set(ref, next);
     transaction.set(ref.collection(OPERATORS).doc(finalizedOperator.id), finalizedOperator);
-    if (legacyClaim) transaction.set(legacyClaim.ref, legacyClaim.value);
+    if (legacyClaim?.value) transaction.set(legacyClaim.ref, legacyClaim.value);
     if (sessionAttachment) {
-      transaction.set(sessionAttachment.legacyClaim.ref, sessionAttachment.legacyClaim.value);
+      if (sessionAttachment.legacyClaim.value) transaction.set(sessionAttachment.legacyClaim.ref, sessionAttachment.legacyClaim.value);
       transaction.set(sessionAttachment.sessionRef, sessionAttachment.sessionUpdate, { merge: true });
       transaction.set(sessionAttachment.operatorRef, sessionAttachment.sessionOperator);
       transaction.set(financialDbAdmin.collection("cashCountingSessionAuditLogs").doc(sessionAttachment.audit.id), sessionAttachment.audit);

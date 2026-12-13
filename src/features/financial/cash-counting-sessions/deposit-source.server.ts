@@ -55,14 +55,13 @@ export async function readIndependentCount(tx: FirebaseFirestore.Transaction, sc
   return { ...key, record: record!, recordRef: ref };
 }
 
-/** Every legacy writer reads/writes the same durable key, even while the new entry is disabled. */
+/** Legacy producers READ this key in their financial transaction; their existing canonical writes serialize with manual preflight. */
 export async function prepareLegacyCountingClaim(tx: FirebaseFirestore.Transaction, scope: CountingScope, link: { sessionId?: string; sessionOperatorId?: string } = {}) {
   const key = await readCountingClaim(tx, scope);
   if (key.claim?.source === "manual_deposit") countingFailure("INDEPENDENT_SOURCE", "O numerário já tem contagem independente; a auditoria não pode alocá-lo novamente.");
+  // Defensive compatibility only: no new legacy reservation is created by this version.
   if (key.claim?.sessionId && link.sessionId && key.claim.sessionId !== link.sessionId) countingFailure("LEGACY_BOUND", "A contagem já está vinculada a outra sessão.");
-  const value: CountingClaim = key.claim ?? { ...scope, operatorNamespace: PDV_OPERATOR_NAMESPACE, source: "legacy_approval", version: 1,
-    sessionId: link.sessionId ?? null, sessionOperatorId: link.sessionOperatorId ?? null, state: "legacy_bound" };
-  return { ref: key.ref, value: { ...value, ...(link.sessionId ? { sessionId: link.sessionId, sessionOperatorId: link.sessionOperatorId ?? null } : {}) } };
+  return { ref: key.ref, value: key.claim };
 }
 
 /** Exact bounded preflight. No truncated page, missing reference or unattributed item means free money. */
@@ -74,21 +73,22 @@ export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transacti
     tx.get(closureRef.collection("lines").doc(`${operatorIdPart}_cash`)),
     tx.get(db.collectionGroup("operators").where("workspaceId", "==", scope.workspaceId).where("kioskId", "==", scope.kioskId)
       .where("closureDate", "==", scope.refDate).where("operatorId", "==", scope.operatorId).limit(2).select("sessionId")),
-    tx.get(db.collectionGroup("items").where("workspaceId", "==", scope.workspaceId).where("closureId", "==", closureId).limit(101)),
+    tx.get(db.collectionGroup("items").where("workspaceId", "==", scope.workspaceId).where("closureId", "==", closureId).limit(101).select("batchId")),
     tx.get(db.collection("cashDepositAdjustments").where("workspaceId", "==", scope.workspaceId).where("closureId", "==", closureId).limit(101)),
   ]);
   if (previous.size > 1 || items.size > 100 || adjustments.size > 100) countingFailure("LEGACY_LIMIT", "Histórico excede o limite ou tem vínculos duplicados; confira esta chave.");
   if (closure.exists && (closure.get("workspaceId") !== scope.workspaceId || closure.get("kioskId") !== scope.kioskId || closure.get("date") !== scope.refDate)) countingFailure("LEGACY_SCOPE", "Fechamento fora do escopo da contagem.");
-  const sessionIds = new Set<string>(), batchIds = new Set<string>(), billIds = new Set<string>(), ledgerIds = new Set<string>();
+  const sessionIds = new Set<string>(), batchIds = new Set<string>(), billIds = new Set<string>(), ledgerIds = new Set<string>(), adjustmentIds = new Set<string>();
   let financial = previous.size > 0 || adjustments.size > 0;
   const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 500 && !value.includes("/");
   const add = (set: Set<string>, value: unknown) => { if (value == null || value === "") return; if (!id(value)) countingFailure("LEGACY_REFERENCE", "Referência financeira inválida."); set.add(value as string); };
   const visit = (data: FirebaseFirestore.DocumentData) => {
-    add(sessionIds, data.countingSessionId); add(batchIds, data.batchId);
+    add(sessionIds, data.countingSessionId); add(batchIds, data.batchId); add(adjustmentIds, data.adjustmentId);
     for (const field of ["manualSplitBatchIds", "targetBatchIds", "batchIds"]) {
       if (data[field] != null && !Array.isArray(data[field])) countingFailure("LEGACY_REFERENCE", "Lista de vínculos financeiros inválida.");
       for (const value of data[field] ?? []) add(batchIds, value);
     }
+    if (data.interCobrancaIds != null && !Array.isArray(data.interCobrancaIds)) countingFailure("LEGACY_REFERENCE", "Lista de cobranças inválida.");
     add(billIds, data.interCobrancaId); for (const value of data.interCobrancaIds ?? []) add(billIds, value);
     add(ledgerIds, data.ledgerTransactionId);
   };
@@ -109,33 +109,82 @@ export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transacti
   for (const row of items.docs) {
     const parent = row.ref.parent.parent;
     if (!parent || parent.parent.id !== "cashDepositBatches" || row.ref.path.split("/").length !== 4) countingFailure("LEGACY_PARENT", "Item financeiro com parent desconhecido.");
-    const data = row.data(), breakdown = Array.isArray(data.operatorBreakdown) ? data.operatorBreakdown : [];
-    if (!data.operatorId && !breakdown.length) countingFailure("LEGACY_AMBIGUOUS", "Item anterior sem atribuição inequívoca ao operador.");
-    if (data.operatorId === scope.operatorId || breakdown.some((item: { operatorId?: string }) => item.operatorId === scope.operatorId)) { financial = true; add(batchIds, parent.id); visit(data); }
+    add(batchIds, parent.id); // Authorization of this batch precedes loading its personal item body.
   }
-  for (const row of adjustments.docs) visit(row.data());
-  let refs = 0;
+  for (const row of adjustments.docs) { adjustmentIds.add(row.id); visit(row.data()); }
+  let refs = 0, batchItemReads = 0, closureAttributedCents = 0;
   const seen = new Set<string>();
-  const read = async (collection: "cashCountingSessions" | "cashDepositBatches" | "interCobrancas" | "transactions", value: string) => {
+  const read = async (collection: "cashCountingSessions" | "cashDepositBatches" | "interCobrancas" | "transactions" | "cashDepositAdjustments", value: string) => {
     const path = `${collection}/${value}`; if (seen.has(path)) return null; seen.add(path);
     if (++refs > 100) countingFailure("LEGACY_LIMIT", "Mais de100 referências financeiras para esta chave.");
     const collections = { cashCountingSessions: db.collection("cashCountingSessions"), cashDepositBatches: db.collection("cashDepositBatches"),
-      interCobrancas: db.collection("interCobrancas"), transactions: db.collection("transactions") };
+      interCobrancas: db.collection("interCobrancas"), transactions: db.collection("transactions"), cashDepositAdjustments: db.collection("cashDepositAdjustments") };
     const snapshot = await tx.get(collections[collection].doc(value));
     if (!snapshot.exists || snapshot.get("workspaceId") !== scope.workspaceId) countingFailure("LEGACY_REFERENCE", "Vínculo financeiro ausente ou fora do workspace.");
-    return snapshot.data()!;
+    return snapshot;
   };
-  // Following session batches is mandatory: their closureIds/dates may be empty.
+  // Every referenced batch must have a complete authorized item set, including session/split/adjustment chains.
   let previousRefs = -1;
   while (refs !== previousRefs) {
     previousRefs = refs;
-    for (const value of sessionIds) { const data = await read("cashCountingSessions", value); if (data) { if (!data.kioskIds?.includes(scope.kioskId)) countingFailure("LEGACY_SCOPE", "Sessão não contém esta unidade."); visit(data); } }
-    for (const value of batchIds) { const data = await read("cashDepositBatches", value); if (data) visit(data); }
-    for (const value of billIds) { const data = await read("interCobrancas", value); if (data) visit(data); }
-    for (const value of ledgerIds) await read("transactions", value);
+    for (const value of sessionIds) {
+      const snapshot = await read("cashCountingSessions", value); if (!snapshot) continue;
+      const data = snapshot.data()!;
+      authorizeCountingSourceSession(data as CashCountingSession, context, permission);
+      if (!data.kioskIds.includes(scope.kioskId) || !Array.isArray(data.batchIds) || data.batchIds.length === 0 && previous.empty) countingFailure("LEGACY_AMBIGUOUS", "Sessão vinculada sem composição completamente atribuída.");
+      visit(data);
+    }
+    for (const value of batchIds) {
+      const snapshot = await read("cashDepositBatches", value); if (!snapshot) continue;
+      const data = snapshot.data()!;
+      const kioskIds = Array.isArray(data.kioskIds) && data.kioskIds.length ? data.kioskIds : [data.kioskId];
+      authorizeCountingSourceSession({ workspaceId: data.workspaceId, kioskIds, openedBy: "" }, context, permission);
+      if (!Number.isSafeInteger(data.itemCount) || data.itemCount < 1) countingFailure("LEGACY_AMBIGUOUS", "Lote vinculado sem quantidade de itens comprovada.");
+      const remaining = 100 - batchItemReads;
+      if (data.itemCount > remaining) countingFailure("LEGACY_LIMIT", "Mais de100 itens na cadeia financeira desta chave.");
+      const children = await tx.get(snapshot.ref.collection("items").limit(remaining + 1));
+      batchItemReads += children.size;
+      if (children.size !== data.itemCount || batchItemReads > 100) countingFailure("LEGACY_AMBIGUOUS", "Itens do lote não conferem com sua composição completa.");
+      for (const item of children.docs) {
+        const fact = item.data(), breakdown = Array.isArray(fact.operatorBreakdown) ? fact.operatorBreakdown : [];
+        if (fact.workspaceId !== scope.workspaceId || fact.batchId && fact.batchId !== value
+          || fact.operatorId != null && (typeof fact.operatorId !== "string" || !fact.operatorId)
+          || !fact.operatorId && breakdown.length === 0
+          || breakdown.some((entry: { operatorId?: unknown } | null) => !entry || typeof entry.operatorId !== "string" || !entry.operatorId)) countingFailure("LEGACY_AMBIGUOUS", "Composição sem atribuição completa por operador.");
+        if (!Number.isSafeInteger(fact.amountCents)) countingFailure("LEGACY_AMBIGUOUS", "Valor de item financeiro não comprovado.");
+        const matchesOperator = fact.operatorId === scope.operatorId || breakdown.some((entry: { operatorId: string }) => entry.operatorId === scope.operatorId);
+        const knownOtherScope = typeof fact.kioskId === "string" && typeof fact.closureDate === "string"
+          && (fact.kioskId !== scope.kioskId || fact.closureDate !== scope.refDate) && !String(fact.closureId).startsWith("counting-session:");
+        if (matchesOperator && !knownOtherScope) financial = true;
+        if (fact.closureId === closureId) closureAttributedCents += fact.amountCents;
+        visit(fact);
+      }
+      if (data.status === "issuing") financial = true; // Uncertain issuance is never evidence of a free key.
+      visit(data);
+    }
+    for (const value of adjustmentIds) {
+      const snapshot = await read("cashDepositAdjustments", value); if (!snapshot) continue;
+      const data = snapshot.data()!;
+      if (data.closureId !== closureId) countingFailure("LEGACY_REFERENCE", "Ajuste vinculado fora do fechamento.");
+      financial = true; visit(data);
+    }
+    for (const value of billIds) {
+      const snapshot = await read("interCobrancas", value); if (!snapshot) continue;
+      const data = snapshot.data()!;
+      if (!id(data.batchId)) countingFailure("LEGACY_AMBIGUOUS", "Cobrança sem vínculo explícito com o lote.");
+      visit(data);
+    }
+    for (const value of ledgerIds) {
+      const snapshot = await read("transactions", value); if (!snapshot) continue;
+      const data = snapshot.data()!;
+      if (data.sourceType !== "cash_deposit_batch" || !id(data.cashDepositBatchId) || data.sourceId !== data.cashDepositBatchId) countingFailure("LEGACY_AMBIGUOUS", "Ledger sem vínculo explícito com o lote.");
+      add(batchIds, data.cashDepositBatchId); visit(data);
+    }
   }
-  // Header links are aggregate evidence. Complete, attributed items can prove that they belong only to siblings.
-  const financiallyBound = financial || header?.status === "approved" || Boolean(headerBound && items.empty);
+  const aggregateEligibleCents = header?.cashDeposit?.eligibleCents;
+  if (previous.empty && headerBound && (!Number.isSafeInteger(aggregateEligibleCents)
+    || aggregateEligibleCents !== closureAttributedCents)) countingFailure("LEGACY_AMBIGUOUS", "Agregado financeiro não reconciliado integralmente aos itens atribuídos.");
+  const financiallyBound = financial || header?.status === "approved" || Boolean(headerBound && batchIds.size === 0);
   const previousRow = previous.docs[0];
   let legacyRecord: CashCountingSessionOperator | null = null;
   if (previousRow) {
@@ -150,7 +199,7 @@ export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transacti
   const draft = line && line.countedCents !== null && Number.isSafeInteger(line.countedCents) && line.countedBy && !String(line.countedBy).startsWith("system:")
     ? { closureId, lineId: cash.id, countedCashCents: line.countedCents as number, countedBy: String(line.countedBy), countedAt: String(line.countedAt ?? ""),
       fingerprint: createHash("sha256").update(JSON.stringify([closureId, cash.id, line.countedCents, line.countedBy, line.countedAt])).digest("hex") } : null;
-  return { financiallyBound, legacyRecord, closureId: closure.exists ? closureId : null, draft, reads: 6 + previous.size + items.size + adjustments.size + refs };
+  return { financiallyBound, legacyRecord, closureId: closure.exists ? closureId : null, draft, reads: 6 + previous.size + items.size + adjustments.size + refs + batchItemReads };
 }
 
 /** Closure-wide legacy adjustments have no operator attribution: every canonical key must be reserved. */

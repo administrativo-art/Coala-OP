@@ -3,8 +3,8 @@
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
 - Arquivos de rota: **645**
-- Totalmente contratados: **352**
-- Legados congelados: **293**
+- Totalmente contratados: **357**
+- Legados congelados: **288**
 - Exceções temporárias: **0**
 - Violações: **0**
 
@@ -287,11 +287,11 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/cash-closures/sync` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/sync/route.ts](../../src/app/api/financial/cash-closures/sync/route.ts) |
 | `/api/financial/cash-counting-sessions` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/route.ts](../../src/app/api/financial/cash-counting-sessions/route.ts) |
 | `/api/financial/cash-counting-sessions/[sessionId]` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts) |
-| `/api/financial/cash-counting-sessions/[sessionId]/cancel` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-counting-sessions/[sessionId]/cancel/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/cancel/route.ts) |
-| `/api/financial/cash-counting-sessions/[sessionId]/coins/exchange` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-counting-sessions/[sessionId]/coins/exchange/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/coins/exchange/route.ts) |
-| `/api/financial/cash-counting-sessions/[sessionId]/denominations` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-counting-sessions/[sessionId]/denominations/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/denominations/route.ts) |
-| `/api/financial/cash-counting-sessions/[sessionId]/draft-position` | PATCH | `LEGACY_BASELINE` | [src/app/api/financial/cash-counting-sessions/[sessionId]/draft-position/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/draft-position/route.ts) |
-| `/api/financial/cash-counting-sessions/[sessionId]/finish` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts) |
+| `/api/financial/cash-counting-sessions/[sessionId]/cancel` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/cancel/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/cancel/route.ts) |
+| `/api/financial/cash-counting-sessions/[sessionId]/coins/exchange` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/coins/exchange/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/coins/exchange/route.ts) |
+| `/api/financial/cash-counting-sessions/[sessionId]/denominations` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/denominations/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/denominations/route.ts) |
+| `/api/financial/cash-counting-sessions/[sessionId]/draft-position` | PATCH ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/draft-position/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/draft-position/route.ts) |
+| `/api/financial/cash-counting-sessions/[sessionId]/finish` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts) |
 | `/api/financial/cash-counting-sessions/[sessionId]/operators` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts) |
 | `/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts) |
 | `/api/financial/cash-deposits` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/route.ts](../../src/app/api/financial/cash-deposits/route.ts) |

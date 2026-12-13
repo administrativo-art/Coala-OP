@@ -10,7 +10,7 @@ Contrato canônico: `cashCountingSessions/{sessionId}/operators/{id}` com source
 
 ## Ordem da implementação
 
-1. Conferir sessão/composição/alocação/emissão e resolvedor de legado limitado e exato; implementar claim em TODOS os produtores concorrentes.
+1. Conferir sessão/composição/alocação/emissão e resolvedor de legado limitado e exato; implementar readguard da reserva manual em TODOS os produtores concorrentes; fatos legados canônicos serializam com o pré-voo, sem criar novo estado de reserva legada.
 2. Identidade autorizada independente de importação, catálogo PDV por filial/vínculos explícitos e ACL antes de detalhes.
 3. SecureRoute GET/POST operators e correction; validação transacional, repetição, zero e agregados.
 4. Auditoria consome referência/versão com CAS; aprovar/reabrir não aloca/detacha fonte manual mesmo com boleto emitido/pago. Import/Stone/PATCH preservam evidência.
@@ -39,3 +39,8 @@ Edna implementará sessão por unidades/cards e modal progressivo Data→Operado
 ## Revisão independente e correções73275106c
 
 Primeiro candidato reprovado em9pontos: snapshots aprovados ao aprovar outro operador, stale após correção, vínculo implícito HR, ACL original antes de dados pessoais, tipo do finalize, atribuição agregada legada, recorte temporal, PATCH/reautoria e inventários. Corrigidos no mesmo backend, sem UI/relatórios secundários. Projeção financeira histórica aprovada fica congelada; nova evidência é atual e separada, com depositCountAuditState current/stale/unknown e reconferência CAS. Nova entrada limitada a outubro2026+, sem alterar histórico/dre_only de agosto. Matriz de superfícies e document-person-traceability atualizados. Rodada dirigida e compilação backend com limites/resultados no record; ainda sem alegar CI integral ou publicação.
+
+
+## Revisão focal3b0729513
+
+Três bloqueios tratados: cadeia de TODOS lotes referenciados comprovada antes de certificar chave livre (100refs/100itensglobais/parentACL), cinco consumidores da sessão migrados a secureRoute/resumo autorizado antes de detalhes, e remoção da criação de novas reservas legadas que prendiam o ciclo de reabertura. Decisão técnica de simplificação: guardas legadas consultam chave manual na transação e escrevem fatos canônicos já lidos pelo pré-voo; prova de corrida valida único direito/total, não exige um único HTTPsucesso. Reserva manual durável preservada; sem apagar/reassociar reserva defensiva desconhecida. Teste novo com server-only movido à etapa tests/server-unit/react-server já existente, corrigindo a falha CI sem hook/global waiver. Resultado final/manifesto v2 no record, sem inventar SHA futuro. Fase1 mantém flagfalse/11índices/UI/infra/prova live pendentes.

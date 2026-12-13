@@ -170,7 +170,7 @@ async function allocateNextPendingClosure(workspaceId: string, kioskId: string, 
       const nextOperator = { ...operator, cashDeposit, updatedAt: now };
       const operators = siblingOperators.map((item) => item.operatorId === operator.operatorId ? nextOperator : item);
       const nextClosure = withCashClosureOperatorAggregate(closure, operators, now);
-      transaction.set(claim.ref, claim.value);
+      if (claim.value) transaction.set(claim.ref, claim.value);
       transaction.set(operatorDocument.ref, nextOperator);
       transaction.set(closureRef, nextClosure);
       return { closure: nextClosure, allocated: true, repairedIdempotency: true };
@@ -204,7 +204,7 @@ async function allocateNextPendingClosure(workspaceId: string, kioskId: string, 
       };
       const operators = siblingOperators.map((item) => item.operatorId === operator.operatorId ? nextOperator : item);
       const nextClosure = withCashClosureOperatorAggregate(closure, operators, now);
-      transaction.set(claim.ref, claim.value);
+      if (claim.value) transaction.set(claim.ref, claim.value);
       transaction.set(operatorDocument.ref, nextOperator);
       transaction.set(closureRef, nextClosure);
       return { closure: nextClosure, allocated: false };
@@ -309,7 +309,7 @@ async function allocateNextPendingClosure(workspaceId: string, kioskId: string, 
       now,
     });
 
-    transaction.set(claim.ref, claim.value);
+    if (claim.value) transaction.set(claim.ref, claim.value);
     transaction.set(targetRef, updatedBatch);
     transaction.set(targetRef.collection("items").doc(itemId), item);
     transaction.set(operatorDocument.ref, nextOperator);
@@ -482,7 +482,7 @@ export async function splitOversizedCashClosure(input: {
       now,
     });
     transaction.set(closureRef, nextClosure);
-    transaction.set(claim.ref, claim.value);
+    if (claim.value) transaction.set(claim.ref, claim.value);
     transaction.set(closureRef.collection(CLOSURE_OPERATORS).doc(nextOperator.id), nextOperator);
     transaction.set(financialDbAdmin.collection("cashClosureAuditLogs").doc(log.id), {
       ...log,
@@ -1025,7 +1025,7 @@ export async function finalizeCashDepositAdjustmentForClosure(closureId: string)
       status: deltaCents === 0 ? "resolved" : "pending_allocation",
       updatedAt: now,
     };
-    for (const claim of claims) transaction.set(claim.ref, claim.value);
+    for (const claim of claims) if (claim.value) transaction.set(claim.ref, claim.value);
     transaction.set(adjustmentRef, next);
     transaction.set(closureRef, {
       cashDeposit: {
@@ -1058,7 +1058,7 @@ async function allocateNextPendingCashDepositAdjustment(
     const adjustment = snapshotValue<CashDepositAdjustment>(adjustmentDocument);
     const claims = await prepareLegacyClosureClaims(transaction, adjustment.closureId);
     if (adjustment.pendingAllocationCents === 0) {
-      for (const claim of claims) transaction.set(claim.ref, claim.value);
+      for (const claim of claims) if (claim.value) transaction.set(claim.ref, claim.value);
       transaction.set(adjustmentDocument.ref, {
         status: "resolved",
         updatedAt: new Date().toISOString(),
@@ -1178,7 +1178,7 @@ async function allocateNextPendingCashDepositAdjustment(
     };
     const auditId = randomUUID();
 
-    for (const claim of claims) transaction.set(claim.ref, claim.value);
+    for (const claim of claims) if (claim.value) transaction.set(claim.ref, claim.value);
     if (batchToLock) {
       transaction.set(financialDbAdmin.collection(BATCHES).doc(batchToLock.id), {
         status: "locked",
