@@ -70,5 +70,6 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
     operators: result.operators,
     created: result.created,
     sourceChanged: result.sourceChanged,
+    nativeSourceStatus: result.nativeSourceStatus,
   });
 });

@@ -1,5 +1,6 @@
 import type { CashClosureChannel } from "./channel-normalization";
 import type { CashClosureDreSummary, CashDifferences, PdvSalesSource } from "./dre-contract";
+import type { CashImportSnapshot, CashImportLine } from "./conference-types";
 
 export type { CashClosureChannel };
 
@@ -113,6 +114,8 @@ export type CashClosureNativeConference = {
 };
 
 export type BuiltCashClosureLine = {
+  pdvSourceMissing?: boolean;
+  importEvidence?: CashImportLine;
   pdvSales?: PdvSalesSource;
   operatorId: string;
   operatorName: string;
@@ -137,6 +140,7 @@ export type BuiltCashClosureLine = {
  * e independentes do Caixa e do Financeiro.
  */
 export type BuiltCashClosure = {
+  importSnapshot?: CashImportSnapshot;
   pdvSales?: PdvSalesSource;
   workspaceId: string;
   kioskId: string;
@@ -155,6 +159,9 @@ export type BuiltCashClosure = {
 };
 
 export type CashClosureBuildContext = {
+  nativeConferences?: unknown;
+  collectedDates?: string[];
+  movementDates?: string[];
   workspaceId: string;
   kioskId: string;
   kioskName: string;
@@ -206,6 +213,7 @@ export type CashDepositPeriodPolicy = {
 };
 
 export type CashClosure = {
+  importSnapshot?: CashImportSnapshot;
   nativeConferenceUpdatedAt?: string;
   pdvSales?: PdvSalesSource;
   finalizedCashDifferences?: CashDifferences;
@@ -307,6 +315,7 @@ export type CashClosureOperator = {
 };
 
 export type CashClosureLine = {
+  importEvidence?: CashImportLine;
   stoneCountProof?: import("./stone-count-proof").StoneCountProof;
   nativeConference?: CashClosureNativeConference;
   nativeConferenceMissing?: boolean;
@@ -354,6 +363,8 @@ export type CashClosureAuditAction =
   | "native_conference_imported"
   | "stone_count_applied"
   | "stone_count_overridden"
+  | "cash_conference_diagnosed"
+  | "cash_conference_state"
   | "reported_amount_updated"
   | "reported_note_updated"
   | "expected_amount_adjusted"
