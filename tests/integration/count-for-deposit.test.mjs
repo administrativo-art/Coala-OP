@@ -106,7 +106,7 @@ test("late import and audit approve/reopen do not allocate, detach or change the
   await cash.saveCashClosureDraft(id, [{ id: "42_cash", reportedCents: 8000 }], actor, { editReported: true, editCounted: false, authorizationContext: context });
   await assert.rejects(cash.finalizeCashClosureOperator(id, "42", actor, { independentCount: true, authorizationContext: context, depositCountReference: { key: result.record.id, version: 2 } }), error => error.code === "DEPOSIT_COUNT_VERSION_CONFLICT");
   await cash.finalizeCashClosureOperator(id, "42", actor, { independentCount: true, authorizationContext: context, depositCountReference: { key: result.record.id, version: 1 } });
-  await reopenCashClosureWithDepositHandling({ workspaceId: "coala", closureId: id, operatorId: "42", reason: "Auditoria posterior", actor });
+  await reopenCashClosureWithDepositHandling({ authorizationContext: context, workspaceId: "coala", closureId: id, operatorId: "42", reason: "Auditoria posterior", actor });
   assert.deepEqual((await db.collection("cashCountingSessions").doc(session.id).get()).data(), rawSession);
   assert.deepEqual((await db.collection("cashCountingSessions").doc(session.id).collection("operators").doc(result.record.id).get()).data(), rawCount);
   assert.deepEqual((await batch.get()).data(), paidBatch);
@@ -359,7 +359,7 @@ test("legacy reopen then cancel S1 permits S2 without a stranded claim or duplic
     const recovered = await sessions.registerManualDepositCount(first.id, body, context);
     assert.equal(recovered.outcome, "existing_legacy");
     assert.equal((await sessions.getCashCountingSession(first.id)).operators.length, 1);
-    await reopenCashClosureWithDepositHandling({ workspaceId: "coala", closureId, operatorId: "42", reason: "Recontagem pré-emissão", actor });
+    await reopenCashClosureWithDepositHandling({ authorizationContext: context, workspaceId: "coala", closureId, operatorId: "42", reason: "Recontagem pré-emissão", actor });
     assert.equal((await sessions.getCashCountingSession(first.id)).operators.length, 0);
     await sessions.cancelCashCountingSession({ workspaceId: "coala", sessionId: first.id, reason: "Sessão vazia", actor });
     const second = await sessions.createCashCountingSession({ workspaceId: "coala", units: [{ id: unit, name: "Demo" }], actor }); ids.add(second.id);
@@ -418,4 +418,72 @@ test("five session mutation HTTP routes deny partial unit scope before construct
     }
   } finally { prototype.collection = originalCollection; }
   assert.deepEqual((await root.get()).data(), before);
+});
+
+test("contradictory exact closure identity never frees B even when the aggregate reconciles", async () => {
+  for (const contradiction of ["date", "unit", "invalid-date", "invalid-unit"]) {
+    const { unit, session, body } = await setup(`identity-contradiction-${contradiction}`), closureId = `${unit}_${date}`;
+    const built = buildCashClosureFromPdv([42,43].map(id => ({ codcupom: id, usuariorecebimento_id: id, dtrecebimento: `${date}T12:00:00`, valortotal: 81, formaPgtos: [{ nome: "DINHEIRO", valortotal: 81 }] })), { workspaceId: "coala", kioskId: unit, kioskName: "Demo", pdvFilialId: "101", date });
+    await cash.upsertClosureFromPdv(built, actor);
+    const root = db.collection("cashClosures").doc(closureId), batch = db.collection("cashDepositBatches").doc(`count-deposit-contradict-${contradiction}`); extraRefs.push(batch);
+    await batch.set({ workspaceId: "coala", kioskId: unit, status: "locked", itemCount: 2 });
+    await batch.collection("items").doc("a").set({ workspaceId: "coala", batchId: batch.id, closureId, kioskId: unit, closureDate: date, operatorId: "43", operatorBreakdown: [], amountCents: 8100 });
+    await batch.collection("items").doc("b").set({ workspaceId: "coala", batchId: batch.id, closureId, kioskId: contradiction === "unit" ? "contradictory-unit" : contradiction === "invalid-unit" ? 17343 : unit, closureDate: contradiction === "date" ? "2026-12-11" : contradiction === "invalid-date" ? null : date, operatorId: "42", operatorBreakdown: [], amountCents: 8100 });
+    const deposit = { status: "allocated", eligibleCents: 16200, allocatedCents: 16200, batchId: batch.id };
+    await root.update({ status: "pending_review", cashDeposit: deposit });
+    await root.collection("cashClosureOperators").doc("43").update({ status: "approved", cashDeposit: { ...deposit, eligibleCents: 8100, allocatedCents: 8100 } });
+    const before = (await root.get()).data();
+    for (const operation of [() => sessions.registerManualDepositCount(session.id, body, context), () => sessions.lookupDepositCount({ workspaceId: "coala", kioskId: unit, refDate: date, operatorId: "42" }, context)]) await assert.rejects(operation(), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+    assert.deepEqual((await root.get()).data(), before); assert.equal((await sessions.getCashCountingSessionSummary(session.id)).countedCashCents, 0);
+    assert.equal((await db.collection("cashCountingOperatorKeys").doc(countKey({ workspaceId: "coala", kioskId: unit, refDate: date, operatorId: "42" })).get()).exists, false);
+  }
+});
+
+test("central legacy attachment and detachment authorize all session units before records or shared composition", async () => {
+  const { unit, session: initial, closureId } = await legacyDraft("central-all-unit-acl");
+  await sessions.cancelCashCountingSession({ workspaceId: "coala", sessionId: initial.id, reason: "Abrir seleção completa", actor });
+  const other = "count-deposit-central-other-unit"; units.add(other); await main.collection("kiosks").doc(other).set({ name: "Demo other", pdvFilialId: "101" });
+  const shared = await sessions.createCashCountingSession({ workspaceId: "coala", units: [{ id: unit, name: "Demo" }, { id: other, name: "Other" }], actor }); ids.add(shared.id);
+  const built = buildCashClosureFromPdv([{ codcupom: 51, usuariorecebimento_id: 42, dtrecebimento: `${date}T12:00:00`, valortotal: 81, formaPgtos: [{ nome: "DINHEIRO", valortotal: 81 }] }], { workspaceId: "coala", kioskId: other, kioskName: "Other", pdvFilialId: "101", date });
+  await cash.upsertClosureFromPdv(built, actor);
+  const otherId = `${other}_${date}`;
+  await cash.saveCashClosureDraft(otherId, [{ id: "42_cash", reportedCents: 8100, countedCents: 8100 }], actor, { editReported: true, editCounted: true, authorizationContext: context, countingSessionId: shared.id, requireCountingSessionForCountedChanges: true });
+  await cash.finalizeCashClosureOperator(otherId, "42", actor, { countingSessionId: shared.id, authorizationContext: context });
+  const uid = "count-deposit-central-session-acl", email = `${uid}@example.test`, password = "demo-count-password"; users.push(uid);
+  await authAdmin.createUser({ uid, email, password }); await authAdmin.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
+  await main.collection("profiles").doc(uid).set({ permissions: { financial: { view: true, cashClosures: { view: true, approve: true, reopen: true } } } });
+  await main.collection("users").doc(uid).set({ email, username: "Demo", profileId: uid, isActive: true, sessionVersion: 0, unitAccessScope: "selected", unitAccessUnitIds: [unit], profileCompliance: { status: "complete", policyVersion: 1 } });
+  const signed = await originalFetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
+  const token = (await signed.json()).idToken, { NextRequest } = await import("next/server");
+  const finalize = await import("../../src/app/api/financial/cash-closures/[closureId]/finalize/route.ts"), reopen = await import("../../src/app/api/financial/cash-closures/[closureId]/reopen/route.ts");
+  const sessionRef = db.collection("cashCountingSessions").doc(shared.id), root = db.collection("cashClosures").doc(closureId);
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, routeContext = { params: Promise.resolve({ closureId }) };
+  const countKeyRef = db.collection("cashCountingOperatorKeys").doc(countKey({ workspaceId: "coala", kioskId: unit, refDate: date, operatorId: "42" }));
+  const lockRefs = [...(await db.collection("cashCountingSessionLocks").where("sessionId", "==", shared.id).get()).docs.map(row => row.ref)];
+  const snapshot = async refs => Promise.all(refs.map(async ref => ({ path: ref.path, exists: (await ref.get()).exists, data: (await ref.get()).data() ?? null })));
+  let personalQueries = 0; const prototype = Object.getPrototypeOf(sessionRef), originalCollection = prototype.collection;
+  const watchedBatches = new Set();
+  prototype.collection = function(path) { if (this.path === sessionRef.path && path === "operators" || watchedBatches.has(this.path) && path === "items") personalQueries++; return originalCollection.call(this, path); };
+  try {
+    const refs = [sessionRef, root, root.collection("cashClosureOperators").doc("42"), countKeyRef, ...lockRefs], before = await snapshot(refs);
+    const denied = await finalize.POST(new NextRequest(`http://localhost/api/financial/cash-closures/${closureId}/finalize`, { method: "POST", headers, body: JSON.stringify({ operatorId: "42", countingSessionId: shared.id }) }), routeContext);
+    assert.equal(denied.status, 403); assert.equal(personalQueries, 0); assert.deepEqual(await snapshot(refs), before);
+    await assert.rejects(cash.finalizeCashClosureOperator(closureId, "42", actor, { countingSessionId: shared.id }), error => error.code === "DEPOSIT_COUNT_SESSION_FORBIDDEN");
+    assert.equal(personalQueries, 0);
+  } finally { prototype.collection = originalCollection; }
+  await cash.finalizeCashClosureOperator(closureId, "42", actor, { countingSessionId: shared.id, authorizationContext: context });
+  await sessions.finishCashCountingSession({ workspaceId: "coala", sessionId: shared.id, actor });
+  const composed = await sessions.confirmCashCountingSessionDenominations({ workspaceId: "coala", sessionId: shared.id, actor, entries: [{ valueCents: 10000, quantity: 1 }, { valueCents: 5000, quantity: 1 }, { valueCents: 1000, quantity: 1 }, { valueCents: 200, quantity: 1 }] });
+  const batchIds = composed.batchIds ?? composed.session.batchIds; assert.equal(batchIds.length, 1);
+  const batch = db.collection("cashDepositBatches").doc(batchIds[0]); extraRefs.push(batch); watchedBatches.add(batch.path);
+  const children = await batch.collection("items").get(), recordRefs = (await sessionRef.collection("operators").get()).docs.map(row => row.ref);
+  const protectedRefs = [sessionRef, root, root.collection("cashClosureOperators").doc("42"), countKeyRef, batch, ...children.docs.map(row => row.ref), ...recordRefs, ...lockRefs];
+  const beforeReopen = await snapshot(protectedRefs); personalQueries = 0;
+  prototype.collection = function(path) { if (this.path === sessionRef.path && path === "operators" || watchedBatches.has(this.path) && path === "items") personalQueries++; return originalCollection.call(this, path); };
+  try {
+    const denied = await reopen.POST(new NextRequest(`http://localhost/api/financial/cash-closures/${closureId}/reopen`, { method: "POST", headers, body: JSON.stringify({ operatorId: "42", reason: "Recontagem", authorizationContext: { isDefaultAdmin: true } }) }), routeContext);
+    assert.equal(denied.status, 403); assert.equal(personalQueries, 0); assert.deepEqual(await snapshot(protectedRefs), beforeReopen);
+  } finally { prototype.collection = originalCollection; }
+  await reopenCashClosureWithDepositHandling({ workspaceId: "coala", closureId, operatorId: "42", reason: "Recontagem autorizada completa", actor, authorizationContext: context });
+  assert.equal((await sessions.getCashCountingSessionSummary(shared.id)).countedCashCents, 8100); assert.equal((await batch.get()).exists, false);
 });

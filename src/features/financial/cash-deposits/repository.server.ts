@@ -1,5 +1,7 @@
 import "server-only";
-import { readCountingClaim, prepareLegacyCountingClaim, prepareLegacyClosureClaims } from "../cash-counting-sessions/deposit-source.server";
+import type { ServerUserContext } from "@/lib/auth-server";
+import { assertCashClosureAccess } from "../cash-closures/access.server";
+import { readCountingClaim, prepareLegacyCountingClaim, prepareLegacyClosureClaims, countingFailure } from "../cash-counting-sessions/deposit-source.server";
 
 import { randomUUID } from "node:crypto";
 
@@ -782,7 +784,9 @@ export async function reopenCashClosureWithDepositHandling(input: {
   operatorId?: string;
   reason: string;
   actor: CashClosureActor;
+  authorizationContext: ServerUserContext;
 }) {
+  if (!input.authorizationContext || input.authorizationContext.workspace_id !== input.workspaceId) countingFailure("SESSION_FORBIDDEN", "Contexto autorizado obrigatório para reabrir a auditoria.", "AUTHORIZATION");
   const reason = input.reason.trim();
   if (!reason) throw new Error("Informe o motivo da reabertura.");
   const closureRef = financialDbAdmin.collection("cashClosures").doc(input.closureId);
@@ -795,6 +799,8 @@ export async function reopenCashClosureWithDepositHandling(input: {
     const closure = snapshotValue<CashClosure>(closureSnapshot);
     const operators = operatorSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document));
     if (closure.workspaceId !== input.workspaceId) throw new Error("Fechamento não encontrado.");
+    try { assertCashClosureAccess(input.authorizationContext, "reopen", closure.kioskId); }
+    catch { countingFailure("SESSION_FORBIDDEN", "Sem autorização para reabrir esta unidade.", "AUTHORIZATION"); }
     assertCashClosureTransition(closure.status, "reopened");
     const targetOperators = operators.filter((operator) =>
       operator.status === "approved" && (!input.operatorId || operator.operatorId === input.operatorId)
@@ -819,6 +825,7 @@ export async function reopenCashClosureWithDepositHandling(input: {
         operatorId: operator.operatorId,
         workspaceId: input.workspaceId,
         actor: input.actor,
+        authorizationContext: input.authorizationContext,
         now,
       })));
 

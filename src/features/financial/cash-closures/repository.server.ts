@@ -1378,6 +1378,7 @@ export async function finalizeCashClosureOperator(
         closure: { ...closure, cashDepositPolicy },
         operator: currentOperator,
         actor,
+        authorizationContext: allocation.authorizationContext,
         canManageOthers: allocation.canManageSessionOfOthers,
         now,
       })

@@ -14,7 +14,7 @@ export function canViewCashCountingSession(context: ServerUserContext, session: 
 
 export function assertCashCountingSessionClosureAccess(
   context: ServerUserContext,
-  permission: "view" | "approve",
+  permission: "view" | "approve" | "reopen",
   session: Pick<CashCountingSession, "kioskIds">,
 ) {
   for (const kioskId of session.kioskIds) assertCashClosureAccess(context, permission, kioskId);

@@ -44,3 +44,8 @@ Primeiro candidato reprovado em9pontos: snapshots aprovados ao aprovar outro ope
 ## Revisão focal3b0729513
 
 Três bloqueios tratados: cadeia de TODOS lotes referenciados comprovada antes de certificar chave livre (100refs/100itensglobais/parentACL), cinco consumidores da sessão migrados a secureRoute/resumo autorizado antes de detalhes, e remoção da criação de novas reservas legadas que prendiam o ciclo de reabertura. Decisão técnica de simplificação: guardas legadas consultam chave manual na transação e escrevem fatos canônicos já lidos pelo pré-voo; prova de corrida valida único direito/total, não exige um único HTTPsucesso. Reserva manual durável preservada; sem apagar/reassociar reserva defensiva desconhecida. Teste novo com server-only movido à etapa tests/server-unit/react-server já existente, corrigindo a falha CI sem hook/global waiver. Resultado final/manifesto v2 no record, sem inventar SHA futuro. Fase1 mantém flagfalse/11índices/UI/infra/prova live pendentes.
+
+
+## Revisão focal3ea0422a5 — dois caminhos finais
+
+Propagar contexto autorizado até helpers de associação/desligamento, não somente controllers. Validar approve/reopen+gestão+workspace+TODAS unidades antes de registros/composição; localizar todos callers, sem modo trusted por omissão e sem framework de autoridade. Rejeitar contradição explícita de closureId exato contra unidade/data, inclusive tipo inválido/null; ausência real permanece distinta. .reopen permanece secureRoute para todos métodos. Nenhuma alteração de negócio, UI, Functions ou índices além dos11. Resultados dirigidos, baseline de testes legados e manifesto v3 registrados no chamado antes de revisão/CI.

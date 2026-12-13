@@ -5,7 +5,7 @@ import { assertCashClosureAccess, cashClosureActor } from "../cash-closures/acce
 import { todayInClosureTimezone } from "../cash-closures/date";
 import { cashDepositPeriodPolicyId, cashDepositPolicyFromDocument } from "../cash-closures/deposit-policy";
 import { assertCashCountingSessionClosureAccess, canManageCashCountingSessionsOfOthers } from "./access.server";
-import { countKey, countingFailure, inspectLegacyDepositSource, readIndependentCount, readCountingClaim, PDV_OPERATOR_NAMESPACE, prepareLegacyCountingClaim } from "./deposit-source.server";
+import { countKey, countingFailure, inspectLegacyDepositSource, readIndependentCount, readCountingClaim, PDV_OPERATOR_NAMESPACE, prepareLegacyCountingClaim, authorizeCountingSourceSession } from "./deposit-source.server";
 import type { CountingClaim } from "./deposit-source.server";
 import { loadCountingOperatorCatalog, depositCountCapabilities } from "./operator-catalog.server";
 import { addManualCountToSession } from "./manual-count-totals";
@@ -457,6 +457,7 @@ export async function prepareCashCountingSessionOperatorAttachment(
     closure: CashClosure;
     operator: CashClosureOperator;
     actor: CashClosureActor;
+    authorizationContext: ServerUserContext | undefined;
     canManageOthers?: boolean;
     now: string;
   },
@@ -471,6 +472,7 @@ export async function prepareCashCountingSessionOperatorAttachment(
     canManageOthers: input.canManageOthers,
   });
 
+  authorizeCountingSourceSession(session, input.authorizationContext, "approve", true);
   const id = `${input.closure.id}_${input.operator.operatorId}`;
   const legacyClaim = await prepareLegacyCountingClaim(transaction, { workspaceId: input.closure.workspaceId,
     kioskId: input.closure.kioskId, refDate: input.closure.date, operatorId: input.operator.operatorId }, { sessionId: session.id, sessionOperatorId: id });
@@ -568,6 +570,7 @@ export async function prepareCashCountingSessionOperatorDetachment(
     operatorId: string;
     workspaceId: string;
     actor: CashClosureActor;
+    authorizationContext: ServerUserContext | undefined;
     now: string;
   },
 ) {
@@ -576,6 +579,7 @@ export async function prepareCashCountingSessionOperatorDetachment(
   if (!sessionSnapshot.exists) throw new Error("Sessão de contagem não encontrada.");
   const session = normalizeSession(snapshotValue<CashCountingSession>(sessionSnapshot));
   if (session.workspaceId !== input.workspaceId) throw new Error("Sessão de contagem não encontrada.");
+  authorizeCountingSourceSession(session, input.authorizationContext, "reopen", true);
   const canReturnToCounting = ["counted", "deposit_ready", "completed"].includes(session.status);
   if (session.status !== "open" && !canReturnToCounting) {
     throw new Error("A sessão de contagem não pode ser reaberta neste estado.");
@@ -1239,7 +1243,7 @@ export async function correctManualDepositCount(sessionId: string, id: string, b
     }
     const now = new Date().toISOString();
     const detached = await prepareCashCountingSessionOperatorDetachment(transaction, { sessionId, sessionOperatorId: id, closureId: row!.closureId,
-      operatorId: row!.operatorId, workspaceId: context.workspace_id, actor, now });
+      operatorId: row!.operatorId, workspaceId: context.workspace_id, actor, authorizationContext: context, now });
     const policyDoc = await transaction.get(financialDbAdmin.collection("cashDepositPeriodPolicies").doc(cashDepositPeriodPolicyId(context.workspace_id, row!.year, row!.month)));
     const policy = cashDepositPolicyFromDocument(policyDoc.data(), row!.depositPolicy);
     const revised: CashCountingSessionOperator = { ...row!, version: input.expectedVersion + 1, countedCashCents: input.countedCashCents,

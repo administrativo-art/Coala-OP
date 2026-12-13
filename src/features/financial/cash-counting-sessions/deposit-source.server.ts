@@ -28,7 +28,7 @@ export async function readCountingClaim(tx: FirebaseFirestore.Transaction, scope
   return { ref, claim };
 }
 export function authorizeCountingSourceSession(session: Pick<CashCountingSession, "workspaceId" | "kioskIds" | "openedBy"> | undefined,
-  context: ServerUserContext | undefined, permission: "view" | "approve" = "view", manage = false) {
+  context: ServerUserContext | undefined, permission: "view" | "approve" | "reopen" = "view", manage = false) {
   if (!context || !session || session.workspaceId !== context.workspace_id || !Array.isArray(session.kioskIds) || !session.kioskIds.length)
     countingFailure("SESSION_FORBIDDEN", "Sessão de origem fora do escopo autorizado.", "AUTHORIZATION");
   try { assertCashCountingSessionClosureAccess(context, permission, session); }
@@ -37,7 +37,7 @@ export function authorizeCountingSourceSession(session: Pick<CashCountingSession
     countingFailure("SESSION_FORBIDDEN", "Sem gestão da sessão de origem.", "AUTHORIZATION");
 }
 export async function readIndependentCount(tx: FirebaseFirestore.Transaction, scope: CountingScope,
-  context?: ServerUserContext, permission: "view" | "approve" = "view", manage = false) {
+  context?: ServerUserContext, permission: "view" | "approve" | "reopen" = "view", manage = false) {
   const key = await readCountingClaim(tx, scope);
   if (!key.claim || key.claim.source !== "manual_deposit") return { ...key, record: null };
   const claim = key.claim;
@@ -152,6 +152,8 @@ export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transacti
           || !fact.operatorId && breakdown.length === 0
           || breakdown.some((entry: { operatorId?: unknown } | null) => !entry || typeof entry.operatorId !== "string" || !entry.operatorId)) countingFailure("LEGACY_AMBIGUOUS", "Composição sem atribuição completa por operador.");
         if (!Number.isSafeInteger(fact.amountCents)) countingFailure("LEGACY_AMBIGUOUS", "Valor de item financeiro não comprovado.");
+        if (fact.closureId === closureId && (Object.hasOwn(fact, "kioskId") && (typeof fact.kioskId !== "string" || fact.kioskId !== scope.kioskId)
+          || Object.hasOwn(fact, "closureDate") && (typeof fact.closureDate !== "string" || fact.closureDate !== scope.refDate))) countingFailure("LEGACY_AMBIGUOUS", "Unidade ou data do item contradiz o fechamento vinculado.");
         const matchesOperator = fact.operatorId === scope.operatorId || breakdown.some((entry: { operatorId: string }) => entry.operatorId === scope.operatorId);
         const knownOtherScope = typeof fact.kioskId === "string" && typeof fact.closureDate === "string"
           && (fact.kioskId !== scope.kioskId || fact.closureDate !== scope.refDate) && !String(fact.closureId).startsWith("counting-session:");

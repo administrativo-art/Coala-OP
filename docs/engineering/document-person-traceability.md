@@ -378,3 +378,6 @@ A evidência atual da contagem é retornada separadamente. Aprovação registra 
 
 
 Correção focal3b0729513: cinco mutações da sessão passam por secureRoute e resumo autorizado antes de materializar operators. Pré-voo lê apenas referência de batchId no collection-group items; autoriza parent do lote/sessão em TODAS unidades antes do corpo pessoal e comprova todos itens com teto global100. Nenhum descritor novo é necessário: são os mesmos campos registrados/gaps já declarados. Novas chaves duráveis pertencem só à origem manual; legado consulta a chave na transação e conserva registros canônicos/atores originais. Não falsifica contado humano a partir de finalizedBy legado e não remove fonte manual ao reabrir auditoria.
+
+
+Revisão3ea0422a5: a ACL integral também é aplicada DENTRO dos helpers centrais prepareCashCountingSessionOperatorAttachment e prepareCashCountingSessionOperatorDetachment. Todos callers transmitem contexto autenticado (finalização legada, reabertura e correção manual), sem confiança implícita por workspace/actor/canManageOthers. Approve/reopen e gestão são conferidos para TODAS unidades antes dos registros ou composição pessoal compartilhada. Não há novo ator/sujeito persistido nem callback de sistema nestes pontos. Identidade contraditória explícita de item financeiro é recusada, sem inferir pessoa ou corrigir dados reais.
