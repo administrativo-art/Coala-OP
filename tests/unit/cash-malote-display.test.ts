@@ -35,11 +35,23 @@ test("native cash displays 92/80/81, preserving gross origins, differences and h
 
 test("editable legacy keeps the raw input; its cash-fund equivalent is presentation only", () => {
   const line = lineFor(); delete line.nativeConference;
-  const display = cashClosureLineDisplay(line);
+  const display = cashClosureLineDisplay(line, { rawEditable: true });
   assert.equal(display.native, false); assert.equal(display.reported, 12000); assert.equal(display.financeReported, 8000);
   const edited = { ...line, reportedCents: 12100 };
-  assert.equal(cashClosureLineDisplay(edited).reported, 12100);
+  assert.equal(cashClosureLineDisplay(edited, { rawEditable: true }).reported, 12100);
   assert.equal(summarizeCashClosureLines([edited]).financeReported, 8100);
+});
+
+test("read-only legacy uses the same fund-free amount as native and keeps origins untouched", () => {
+  const line = lineFor(); delete line.nativeConference;
+  const before = structuredClone(line);
+  const display = cashClosureLineDisplay(line, { rawEditable: false });
+  assert.equal(display.reportedEditable, false); assert.equal(display.expected, 9200); assert.equal(display.reported, 8000);
+  assert.equal(cashClosureLineDisplay(line).reported, 8000); // safe default without an edit grant
+  assert.equal(summarizeCashClosureLines([line]).financeReported, display.reported);
+  assert.equal(line.countedCents, 8100); assert.deepEqual(line, before);
+  const native = lineFor();
+  assert.equal(cashClosureLineDisplay(native, { rawEditable: true }).reportedEditable, false);
 });
 
 test("no classified fund, missing source, null and zero retain distinct meanings", () => {

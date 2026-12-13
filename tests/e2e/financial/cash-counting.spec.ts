@@ -99,7 +99,16 @@ async function nativeHydrationFixture(page: Page, manualSync: boolean) {
     await route.fulfill({ response });
   });
   return { date, closureId, calls: () => calls, releaseHydration, beginManualSync: () => { manualStarted = true; },
-    originalCountedAt: now, readLine: async () => (await ref.get()).data() as CashClosureLine };
+    originalCountedAt: now, readLine: async () => (await ref.get()).data() as CashClosureLine,
+    makeLegacyReadonly: async () => {
+      const legacy = (await ref.get()).data() as CashClosureLine;
+      delete legacy.nativeConference; delete legacy.nativeConferenceMissing;
+      await ref.set(legacy);
+      const parent = ref.parent.parent!;
+      const operators = await parent.collection("operators").get();
+      for (const operator of operators.docs) await operator.ref.update({ status: "approved", approvedAt: now, approvedBy: E2E_USER.uid });
+      await parent.update({ status: "approved", approvedAt: now, approvedBy: E2E_USER.uid });
+    } };
 }
 
 for (const surface of ["modal", "página"] as const) {
@@ -193,5 +202,27 @@ for (const surface of ["modal", "página"] as const) {
     const raw = (await rawGet.json()).lines.find((line: { id: string }) => line.id === `${E2E_CASH_COUNTING.operatorId}_cash`);
     expect(raw.expectedCents).toBe(13200); expect(raw.reportedCents).toBe(12000); expect(raw.countedCents).toBe(8100);
     expect(raw.countedBy).toBe(E2E_USER.uid);
+    // The same gross legacy origin is also displayed net when approval makes it read-only.
+    await source.makeLegacyReadonly();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    if (surface === "modal") {
+      await page.getByRole("button", { name: new RegExp(E2E_CASH_COUNTING.kioskName) }).last().click();
+      area = page.getByRole("dialog");
+      await area.getByRole("button", { name: /Ontem/ }).click();
+      await area.getByRole("button", { name: "Escolher operador" }).click();
+      await area.getByRole("button", { name: "Revisar operador" }).click();
+    }
+    const legacyReported = area.getByLabel(`Valor informado pelo Caixa em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
+    const legacyPhysical = area.getByLabel(`${surface === "modal" ? "Valor contado agora" : "Valor conferido pelo Financeiro"} em ${channel} para ${E2E_CASH_COUNTING.operatorName}`);
+    await expect(legacyReported).toHaveValue("80,00", { timeout: 30_000 });
+    await expect(legacyReported).toBeDisabled();
+    await expect(legacyPhysical).toHaveValue("81,00"); await expect(legacyPhysical).toBeDisabled();
+    await expect(area.getByText("R$ 92,00", { exact: true }).first()).toBeVisible();
+    await expect(area.getByText("Declarado sem fundo · cálculo Coala", { exact: true }).first()).toBeVisible();
+    await expect(area.getByText(/Valor editável inclui fundo/)).toHaveCount(0);
+    const readonlyRaw = await source.readLine();
+    expect(readonlyRaw.nativeConference).toBeUndefined();
+    expect(readonlyRaw.expectedCents).toBe(13200); expect(readonlyRaw.reportedCents).toBe(12000); expect(readonlyRaw.countedCents).toBe(8100);
+    expect(readonlyRaw.countedBy).toBe(raw.countedBy); expect(readonlyRaw.countedAt).toBe(raw.countedAt);
   });
 }

@@ -2,14 +2,16 @@ import type { CashClosureLine } from "./types";
 import { cashFundCentsForLine, financeExpectedCentsForLine, financeReportedCentsForLine } from "./supply-classification";
 
 /** Presentation only: legacy editable inputs keep the raw declared amount. */
-export function cashClosureLineDisplay(line: CashClosureLine) {
+export function cashClosureLineDisplay(line: CashClosureLine, options: { rawEditable?: boolean } = {}) {
   const native = !!line.nativeConference || !!line.nativeConferenceMissing;
+  const reportedEditable = !!options.rawEditable && !native;
   return {
     fundCents: cashFundCentsForLine(line),
     expected: line.nativeConferenceMissing ? null : financeExpectedCentsForLine(line),
-    reported: native ? financeReportedCentsForLine(line) : line.reportedCents,
+    reported: reportedEditable ? line.reportedCents : financeReportedCentsForLine(line),
     financeReported: financeReportedCentsForLine(line),
     native,
+    reportedEditable,
   };
 }
 
