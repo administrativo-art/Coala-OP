@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import * as ReactNamespace from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { applyDepositRegistration, editableAuditDraftLines, countDateInput, parseCountDate, formatCountDate, countRecordActor, countRecordTime, currentDepositAuditReference, depositCountError, unitRegisteredCount } from "../../src/features/financial/cash-counting-sessions/deposit-count-presentation";
+import { applyDepositRegistration, editableAuditDraftLines, countDateInput, parseCountDate, formatCountDate, countRecordActor, countRecordTime, currentDepositAuditReference, depositAuditFinalizeInput, createDepositSessionReadGuard, registeredCountSummary, depositCountError, unitRegisteredCount } from "../../src/features/financial/cash-counting-sessions/deposit-count-presentation";
 import { DepositCountAuditSource } from "../../src/features/financial/cash-closures/components/deposit-count-audit-source";
 import { demoCountAudit, demoCountRecord, demoCountSession, countUnit, countCapabilities } from "../helpers/deposit-count-ui-fixture";
 Object.assign(globalThis, { React: ReactNamespace });
@@ -63,4 +64,57 @@ test("a frozen independent operator never enters autosave, including its electro
   assert.equal(editableAuditDraftLines(data).length, 0);
   const extra = { ...data.lines[0], id: "legacy-cash", operatorId: "other-operator", independentCountReference: undefined };
   assert.deepEqual(editableAuditDraftLines({ ...data, lines: [...data.lines, extra] }).map(row => row.id), ["legacy-cash"]);
+});
+
+test("audit CAS retains the displayed revision across a concurrent autosave response", async () => {
+  const displayed = demoCountAudit();
+  const input = depositAuditFinalizeInput(displayed, "101", null);
+  let release!: () => void;
+  const autosave = new Promise<void>(resolve => { release = resolve; });
+  const pending = autosave.then(() => input);
+  displayed.depositCountEvidence![0].version = 3;
+  displayed.depositCountEvidence![0].countedCashCents = 9900;
+  release();
+  assert.deepEqual(await pending, { operatorId: "101", depositCountReference: { key: "demo-count-101", version: 2 } });
+  assert.equal(currentDepositAuditReference(displayed, "101")!.version, 3);
+  const source = readFileSync("src/features/financial/cash-closures/components/cash-closure-day-page.tsx", "utf8");
+  const finalize = source.slice(source.indexOf("async function finalizeCount("), source.indexOf("function handleFinalizeOperator("));
+  assert.match(finalize, /const finalizeInput = depositAuditFinalizeInput\(data, operatorId, countingSessionId\);/);
+  assert.ok(finalize.indexOf("const finalizeInput = depositAuditFinalizeInput(data,") < finalize.indexOf("await save()"));
+  assert.match(finalize, /json: finalizeInput\b/);
+  assert.doesNotMatch(finalize, /latestData\.current/);
+});
+
+test("late refresh and pagination cannot overwrite accepted registration, correction or newer refresh", async () => {
+  for (const mutation of ["registration", "correction", "refresh"] as const) {
+    const guard = createDepositSessionReadGuard();
+    let current = { countedCashCents: 0, operators: ["old"] };
+    const request = guard.begin();
+    let release!: () => void;
+    const oldRead = new Promise<void>(resolve => { release = resolve; }).then(() => {
+      current = guard.commit(request, current, () => ({ countedCashCents: 0, operators: ["stale"] }));
+    });
+    if (mutation === "registration") {
+      guard.invalidate(); current = { countedCashCents: 8100, operators: ["new"] };
+    } else {
+      const newer = guard.begin();
+      current = guard.commit(newer, current, () => ({ countedCashCents: 8200, operators: ["revised"] }));
+    }
+    const accepted = current;
+    release(); await oldRead;
+    assert.equal(current, accepted, mutation);
+    assert.equal(guard.isCurrent(request), false, mutation);
+  }
+  const source = readFileSync("src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx", "utf8");
+  assert.equal((source.match(/readGuard\.commit\(request, current,/g) ?? []).length, 2);
+  assert.equal((source.match(/const request = readGuard\.begin\(\)/g) ?? []).length, 2);
+  assert.match(source, /async function acceptRegistration[\s\S]*?readGuard\.invalidate\(\)/);
+  assert.match(source, /onCorrected=\{\(\) => load\(true\)\}/);
+});
+
+test("paginated header uses the complete session count and labels only loaded dates", () => {
+  assert.equal(registeredCountSummary(150, 1, true), "150 contagem(ns) registrada(s) · 1 data(s) de malote carregada(s) · lista parcial");
+  assert.equal(registeredCountSummary(150, 4, false), "150 contagem(ns) registrada(s) · 4 data(s) de malote");
+  const source = readFileSync("src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx", "utf8");
+  assert.match(source, /registeredCountSummary\(session\.finalizedOperatorCount, finalizedByDate\.length, !!data\.nextOperatorCursor\)/);
 });

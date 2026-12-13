@@ -1,7 +1,7 @@
 "use client";
 
 import { DepositCountAuditSource } from "./deposit-count-audit-source";
-import { currentDepositAuditReference, editableAuditDraftLines, isIndependentAuditOperator } from "../../cash-counting-sessions/deposit-count-presentation";
+import { currentDepositAuditReference, depositAuditFinalizeInput, editableAuditDraftLines, isIndependentAuditOperator } from "../../cash-counting-sessions/deposit-count-presentation";
 import { CashWithdrawalsPanel } from "./cash-withdrawals-panel";
 
 import Link from "next/link";
@@ -401,16 +401,16 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
 
 
   async function finalizeCount(operatorId: string, operatorName: string) {
+    if (!data) return;
+    const finalizeInput = depositAuditFinalizeInput(data, operatorId, countingSessionId);
     setWorking(`finalize:${operatorId}`);
     try {
       if (["dirty", "saving", "error"].includes(saveState)) await save();
       const payload = await api<CashClosureApiPayload>(`/api/financial/cash-closures/${encodeURIComponent(closureId)}/finalize`, {
         method: "POST",
-        json: currentDepositAuditReference(latestData.current!, operatorId)
-          ? { operatorId, depositCountReference: currentDepositAuditReference(latestData.current!, operatorId) }
-          : { operatorId, countingSessionId },
+        json: finalizeInput,
       });
-      toast({ title: currentDepositAuditReference(latestData.current!, operatorId) ? `Auditoria de ${operatorName} conferida.` : `Contagem de ${operatorName} finalizada na sessão.` });
+      toast({ title: finalizeInput.depositCountReference ? `Auditoria de ${operatorName} conferida.` : `Contagem de ${operatorName} finalizada na sessão.` });
       if (payload.allocationError) {
         toast({ variant: "destructive", title: "Contagem finalizada, mas a alocação ficou pendente.", description: payload.allocationError });
       }

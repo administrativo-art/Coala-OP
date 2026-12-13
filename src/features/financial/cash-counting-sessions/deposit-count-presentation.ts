@@ -54,6 +54,26 @@ export function currentDepositAuditReference(data: import("../cash-closures/type
     ? { key: record.countKey, version: record.version! } : null;
 }
 
+export function depositAuditFinalizeInput(data: import("../cash-closures/types").CashClosureWithLines, operatorId: string, countingSessionId: string | null | undefined) {
+  const depositCountReference = currentDepositAuditReference(data, operatorId);
+  return depositCountReference ? { operatorId, depositCountReference } : { operatorId, countingSessionId };
+}
+
+export function createDepositSessionReadGuard() {
+  let generation = 0;
+  return {
+    begin: () => ++generation,
+    invalidate: () => { generation++; },
+    isCurrent: (request: number) => request === generation,
+    commit: <T>(request: number, current: T, update: () => T): T => request === generation ? update() : current,
+  };
+}
+
+export function registeredCountSummary(total: number, loadedDates: number, hasMore: boolean) {
+  return total === 0 ? "Nenhuma contagem registrada nesta sessão até agora."
+    : `${total} contagem(ns) registrada(s) · ${loadedDates} data(s) de malote${hasMore ? " carregada(s) · lista parcial" : ""}`;
+}
+
 export function applyDepositRegistration<T extends { session: CashCountingSession; operators: CashCountingSessionOperator[]; capabilities: DepositCountCapabilities }>(current: T, result: DepositCountRegistration, sessionId: string): T {
   if (result.session.id !== sessionId || result.record.sessionId !== sessionId) return current;
   return { ...current, session: { ...current.session, ...result.session }, capabilities: result.capabilities,

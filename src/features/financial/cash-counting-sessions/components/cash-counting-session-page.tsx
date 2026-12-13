@@ -22,7 +22,7 @@ import { CashControlNavigation } from "@/features/financial/cash-closures/compon
 import type { CashCountingSession, CashCountingSessionOperator } from "../types";
 import { DepositCountEntryDialog } from "./deposit-count-entry-dialog";
 import { DepositCountCorrectionDialog } from "./deposit-count-correction-dialog";
-import { applyDepositRegistration, countRecordActor, countRecordTime, unitRegisteredCount, type DepositCountCapabilities, type DepositCountRegistration } from "../deposit-count-presentation";
+import { applyDepositRegistration, countRecordActor, countRecordTime, createDepositSessionReadGuard, registeredCountSummary, unitRegisteredCount, type DepositCountCapabilities, type DepositCountRegistration } from "../deposit-count-presentation";
 
 type OperatorCursor = { finalizedAt: string; id: string };
 type Payload = {
@@ -55,21 +55,26 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [openFinalizedDates, setOpenFinalizedDates] = useState<Set<string>>(new Set());
+  const readGuard = useMemo(() => createDepositSessionReadGuard(), []);
 
   const load = useCallback(async (background = false) => {
+    const request = readGuard.begin();
+    setLoadingMore(false);
     if (!background) setLoading(true);
     try {
-      setData(await api<Payload>(`/api/financial/cash-counting-sessions/${sessionId}`));
+      const next = await api<Payload>(`/api/financial/cash-counting-sessions/${sessionId}`);
+      setData(current => readGuard.commit(request, current, () => next));
     } catch (error) {
-      toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar a sessão." });
+      if (readGuard.isCurrent(request)) toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar a sessão." });
     } finally {
-      if (!background) setLoading(false);
+      if (readGuard.isCurrent(request)) setLoading(false);
     }
-  }, [api, sessionId, toast]);
-  useEffect(() => { void load(); }, [load]);
+  }, [api, sessionId, toast, readGuard]);
+  useEffect(() => { void load(); return () => readGuard.invalidate(); }, [load, readGuard]);
 
   async function loadMoreOperators() {
     if (!data?.nextOperatorCursor) return;
+    const request = readGuard.begin();
     setLoadingMore(true);
     try {
       const params = new URLSearchParams({
@@ -78,20 +83,22 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
         afterId: data.nextOperatorCursor.id,
       });
       const next = await api<Payload>(`/api/financial/cash-counting-sessions/${sessionId}?${params}`);
-      setData((current) => current ? {
+      setData((current) => readGuard.commit(request, current, () => current ? {
         session: next.session,
         operators: Array.from(new Map([...current.operators, ...next.operators].map((operator) => [operator.id, operator])).values()),
         nextOperatorCursor: next.nextOperatorCursor,
         capabilities: next.capabilities,
-      } : next);
+      } : next));
     } catch (error) {
-      toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar mais operadores." });
+      if (readGuard.isCurrent(request)) toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar mais operadores." });
     } finally {
-      setLoadingMore(false);
+      if (readGuard.isCurrent(request)) setLoadingMore(false);
     }
   }
 
   async function acceptRegistration(result: DepositCountRegistration) {
+    readGuard.invalidate();
+    setLoadingMore(false); setLoading(false);
     if (result.session.id !== sessionId || result.record.sessionId !== sessionId) { await load(true); return; }
     setData(current => current ? applyDepositRegistration(current, result, sessionId) : current);
   }
@@ -192,7 +199,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
       </Card>
 
       <Card className="rounded-[18px] border-0 bg-ds-warm shadow-none">
-        <CardHeader className="border-b border-ds-border"><div className="flex flex-wrap items-end justify-between gap-3"><div><CardTitle className="text-base font-black">Contagens registradas</CardTitle><p className="text-sm text-ds-ink-muted">{operators.length === 0 ? "Nenhuma contagem finalizada nesta sessão até agora." : `${operators.length} contagem(ns) finalizada(s) · ${finalizedByDate.length} data(s) de malote`}</p></div><span className="text-right"><span className="block text-[11px] font-extrabold text-ds-ink-faint">Elegível para depósito</span><strong className="block font-mono text-base text-ds-ok">{formatBRL(session.depositEligibleCents)}</strong></span></div></CardHeader>
+        <CardHeader className="border-b border-ds-border"><div className="flex flex-wrap items-end justify-between gap-3"><div><CardTitle className="text-base font-black">Contagens registradas</CardTitle><p className="text-sm text-ds-ink-muted">{registeredCountSummary(session.finalizedOperatorCount, finalizedByDate.length, !!data.nextOperatorCursor)}</p></div><span className="text-right"><span className="block text-[11px] font-extrabold text-ds-ink-faint">Elegível para depósito</span><strong className="block font-mono text-base text-ds-ok">{formatBRL(session.depositEligibleCents)}</strong></span></div></CardHeader>
         <CardContent className="space-y-3 p-4"><div className="rounded-xl border border-ds-border bg-ds-ok-bg px-3.5 py-2.5 text-[11.5px] font-bold leading-relaxed text-ds-ok">Só aparecem as contagens registradas nesta sessão. Os valores elegíveis ficam disponíveis para a composição do depósito, sem depender dos outros turnos.</div>
           {operators.length === 0 ? <p className="py-6 text-center text-sm text-ds-ink-muted">As contagens aparecerão aqui após o registro.</p> : <div className="space-y-2">{finalizedByDate.map(([closureDate, dateOperators]) => {
             const expanded = openFinalizedDates.has(closureDate);
