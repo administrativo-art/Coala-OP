@@ -2,9 +2,9 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **642**
-- Totalmente contratados: **345**
-- Legados congelados: **297**
+- Arquivos de rota: **643**
+- Totalmente contratados: **347**
+- Legados congelados: **296**
 - Exceções temporárias: **0**
 - Violações: **0**
 
@@ -273,6 +273,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/cash-closures` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-closures/route.ts](../../src/app/api/financial/cash-closures/route.ts) |
 | `/api/financial/cash-closures/[closureId]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/financial/cash-closures/[closureId]/route.ts](../../src/app/api/financial/cash-closures/[closureId]/route.ts) |
 | `/api/financial/cash-closures/[closureId]/audit` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-closures/[closureId]/audit/route.ts](../../src/app/api/financial/cash-closures/[closureId]/audit/route.ts) |
+| `/api/financial/cash-closures/[closureId]/daily-conference` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/daily-conference/route.ts](../../src/app/api/financial/cash-closures/[closureId]/daily-conference/route.ts) |
 | `/api/financial/cash-closures/[closureId]/expected-adjustment` | DELETE, POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-closures/[closureId]/expected-adjustment/route.ts](../../src/app/api/financial/cash-closures/[closureId]/expected-adjustment/route.ts) |
 | `/api/financial/cash-closures/[closureId]/finalize` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/finalize/route.ts](../../src/app/api/financial/cash-closures/[closureId]/finalize/route.ts) |
 | `/api/financial/cash-closures/[closureId]/native-conference` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts](../../src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts) |
@@ -511,7 +512,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/integrations/pdvlegal/sync` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/pdvlegal/sync/route.ts](../../src/app/api/integrations/pdvlegal/sync/route.ts) |
 | `/api/jobs/acquirer-fees/auto` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/acquirer-fees/auto/route.ts](../../src/app/api/jobs/acquirer-fees/auto/route.ts) |
 | `/api/jobs/assets/maintenance-materialize` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/assets/maintenance-materialize/route.ts](../../src/app/api/jobs/assets/maintenance-materialize/route.ts) |
-| `/api/jobs/cash-closures/daily-sync` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/cash-closures/daily-sync/route.ts](../../src/app/api/jobs/cash-closures/daily-sync/route.ts) |
+| `/api/jobs/cash-closures/daily-sync` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/cash-closures/daily-sync/route.ts](../../src/app/api/jobs/cash-closures/daily-sync/route.ts) |
 | `/api/jobs/cash-deposits/reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/cash-deposits/reconcile/route.ts](../../src/app/api/jobs/cash-deposits/reconcile/route.ts) |
 | `/api/jobs/documents/retention-reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/documents/retention-reconcile/route.ts](../../src/app/api/jobs/documents/retention-reconcile/route.ts) |
 | `/api/jobs/dp-payroll/conversations` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp-payroll/conversations/route.ts](../../src/app/api/jobs/dp-payroll/conversations/route.ts) |

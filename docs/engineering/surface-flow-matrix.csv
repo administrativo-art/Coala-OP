@@ -451,7 +451,7 @@ api,src/app/api/integrations/marketing/products/route.ts,,docs/engineering/flows
 api,src/app/api/integrations/pdvlegal/filiais/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/integrations/pdvlegal/inspect/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/integrations/pdvlegal/sync/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/jobs/cash-closures/daily-sync/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/jobs/cash-closures/daily-sync/route.ts,,docs/engineering/flows/cash-closures.md,Conferência informativa D−1 com segredo deadline cache e criação atômica somente se inexistente.
 api,src/app/api/jobs/cash-deposits/reconcile/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/jobs/documents/retention-reconcile/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/jobs/financial-budgets/generate/route.ts,,docs/engineering/flows/financial-budgets.md,Orcamentos na main; conferir escopo por acao e gatilho.
@@ -737,3 +737,4 @@ api,src/app/api/financial/cli-provisions/route.ts,,docs/engineering/flows/paymen
 api,src/app/api/dp/schedules/[scheduleId]/day-offs/local/route.ts,,docs/engineering/flows/dp-schedules.md,Remoção explícita de DSR somente no Coala com alvo estrito ACL trava de competência overlay fence e auditoria sem cliente Bizneo.
 api,src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts,,docs/engineering/flows/cash-closures.md,Importa valores originais do encerramento do operador PDV com resync workspace unidade e transacao sem conciliacao financeira.
 api,src/app/api/financial/cash-closures/stone-counts/route.ts,,docs/engineering/flows/cash-closures.md,Preview somente leitura e apply por dia de bruto capturado Stone comprovado por operador canal com CAS e preservacao de humanos aprovados e dinheiro.
+api,src/app/api/financial/cash-closures/[closureId]/daily-conference/route.ts,,docs/engineering/flows/cash-closures.md,Leitura ou observação informativa autenticada por workspace e unidade sem alterar financeiro; CAS e versões no audit.

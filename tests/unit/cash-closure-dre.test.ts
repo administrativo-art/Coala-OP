@@ -169,23 +169,34 @@ test("unfinalized or missing cash count is not a shortage or silently known fina
   assert.equal(summarizeCashClosureDre([invalidApproved.closure]).dreCashShortageTotalCents, null);
 });
 
-test("resync replaces only source sales, preserves manual expected and counts; vanished lines do not retain revenue", () => {
+test("resync preserves approved source sales and counts; fresh candidate cannot rewrite finalized history", () => {
   const first = mergeBuiltClosureForPersistence({ built: build(), now });
   const line = recalculateCountedLine(recalculateExpectedLine(first.lines[0], 9_000, "Base", "finance", now), 8_000, "Falta", "finance", now);
   const finalized = aggregate(first.closure, [line]);
   const second = mergeBuiltClosureForPersistence({ built: build([coupon("a", 110)]), existingClosure: finalized.closure, existingLines: [line], now });
   assert.equal(second.lines[0].expectedCents, 9_000);
   assert.equal(second.lines[0].countedCents, 8_000);
-  assert.equal(second.lines[0].pdvSales?.amountCents, 11_000);
+  assert.equal(second.lines[0].pdvSales?.amountCents, 10_000);
+  assert.deepEqual(second.lines, [line]);
   assert.equal(second.closure.pdvChangedAfterApproval, true);
   assert.equal(aggregate(second.closure, second.lines).closure.finalizedCashDifferences?.shortageCents, 1_000);
   const staleSummary = summarizeCashClosureDre([aggregate(second.closure, second.lines).closure]);
-  assert.equal(staleSummary.dreRevenueTotalCents, 11_000);
+  assert.equal(staleSummary.dreRevenueTotalCents, 10_000);
   assert.equal(staleSummary.dreCashShortageTotalCents, null);
   assert.equal(staleSummary.dreCoverage.staleCashDifferenceClosureCount, 1);
   const removed = mergeBuiltClosureForPersistence({ built: build([]), existingClosure: second.closure, existingLines: second.lines, now });
-  assert.equal(removed.lines[0].pdvSales?.amountCents, 0);
-  assert.equal(aggregate(removed.closure, removed.lines).closure.pdvSales?.amountCents, 0);
+  assert.deepEqual(removed.lines, [line]);
+  assert.equal(aggregate(removed.closure, removed.lines).closure.pdvSales?.amountCents, 10_000);
+});
+
+test("open resync still replaces source sales, preserves manual values and removes vanished revenue", () => {
+  const first = mergeBuiltClosureForPersistence({ built: build(), now });
+  const line = recalculateCountedLine(recalculateExpectedLine(first.lines[0], 9_000, "Base", "finance", now), 8_000, "Falta", "finance", now);
+  const second = mergeBuiltClosureForPersistence({ built: build([coupon("a", 110)]), existingClosure: first.closure, existingLines: [line], now });
+  assert.equal(second.lines[0].expectedCents, 9_000); assert.equal(second.lines[0].countedCents, 8_000);
+  assert.equal(second.lines[0].pdvSales?.amountCents, 11_000); assert.equal(second.closure.pdvSales?.amountCents, 11_000);
+  const removed = mergeBuiltClosureForPersistence({ built: build([]), existingClosure: second.closure, existingLines: second.lines, now });
+  assert.equal(removed.lines[0].pdvSales?.amountCents, 0); assert.equal(removed.closure.pdvSales?.amountCents, 0);
 });
 
 test("legacy only recovers explicit metadata/calculated sources, never adjusted expected or a net difference", () => {
