@@ -62,7 +62,7 @@ import { cashClosureLineDisplay, summarizeCashClosureLines } from "../line-summa
 import { cashCountOrigin } from "../stone-count-origin";
 import { acknowledgeStoneManualDraft, captureStoneManualDraft, cashCountDraftInput, stoneCountEditState, stoneManualDraftKey } from "../stone-count-draft";
 import { StoneCountSource } from "./stone-count-source";
-import { isElectronicAuditChannel } from "../import-repair-presentation";
+import { isElectronicAuditChannel, legacyMissingCounts } from "../import-repair-presentation";
 import { CashImportRepair } from "./cash-import-repair";
 import { ElectronicAuditRow } from "./electronic-audit-row";
 import { CashConferenceSheet, CashConferenceToolbar } from "./cash-conference-sheet";
@@ -418,6 +418,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     setWorking(`finalize:${operatorId}`);
     try {
       if (["dirty", "saving", "error"].includes(saveState)) await save();
+      if (!finalizeInput.depositCountReference && legacyMissingCounts(latestData.current?.lines.filter(line => line.operatorId === operatorId) ?? []).length) throw new Error("A auditoria legada ainda possui registros pendentes; a contagem para depósito permanece independente.");
       const payload = await api<CashClosureApiPayload>(`/api/financial/cash-closures/${encodeURIComponent(closureId)}/finalize`, {
         method: "POST",
         json: finalizeInput,
@@ -660,7 +661,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
         if (repairLock.current || working || saveInFlight.current || ["dirty", "saving", "error"].includes(saveState) || latestData.current?.closure.id !== closureId) return null;
         const token = Symbol("repair"); repairLock.current = token; setWorking("repair");
         return () => { if (repairLock.current === token) { repairLock.current = null; setWorking(current => current === "repair" ? null : current); } };
-      }} onRepaired={async () => { const view = readSequence.current + 1; const refreshed = await load(true); if (refreshed && view === readSequence.current) conference.reload(); }} onRecheck={() => conference.reload()} rechecking={conference.loading} recheckError={!!conference.error} />}
+      }} onRepaired={async () => { const view = readSequence.current + 1; const refreshed = await load(true); const accepted = !!refreshed && view === readSequence.current; if (accepted) conference.reload(); return accepted; }} />}
     </CashConferenceToolbar>
 
     {groups.length === 0 ? <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Dia sem movimento. O fechamento zerado pode ser finalizado diretamente.</CardContent></Card> : groups.map((group) => {
@@ -668,6 +669,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
       const independentRecord = data.depositCountEvidence?.find(record => record.operatorId === operatorId);
       const independentReference = currentDepositAuditReference(data, operatorId);
       const independent = !!independentRecord || group.lines.some(line => !!line.independentCountReference) || !!group.operator?.approvedDepositCountReference;
+      const legacyPending = independent ? [] : legacyMissingCounts(group.lines);
       const manualLines = group.lines.filter(line => line.channel === "cash");
       const summary = summarizeCashClosureLines(manualLines);
       const missingNativeSource = summary.partial;
@@ -688,7 +690,8 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
               <span className="inline-flex h-7 items-center rounded-full bg-ds-muted px-3 font-mono text-[11.5px] font-bold text-ds-ink-muted"><span className="mr-1.5 font-sans font-semibold text-ds-ink-faint">Dinheiro · PDV{missingNativeSource ? " parcial" : ""}</span>{summary.knownSourceCount ? formatBRL(expected) : "—"}</span>
               <span className={cn("inline-flex h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", operatorFinalized ? "bg-ds-ok-bg text-ds-ok" : groupResult?.className ?? "text-ds-ink-muted", !operatorFinalized && (!groupResult || missingNativeSource ? "bg-ds-muted" : difference === 0 ? "bg-ds-ok-bg" : (difference ?? 0) > 0 ? "bg-ds-info-bg" : "bg-ds-danger-bg"))}>{group.operator?.depositCountAuditState === "stale" ? "Auditoria desatualizada" : independent && !operatorFinalized ? "Auditoria pendente" : operatorFinalized ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Contagem finalizada</> : manualLines.length === 0 ? "Conciliação eletrônica em consulta" : !groupResult ? "Aguardando Financeiro" : missingNativeSource ? "Origem incompleta" : difference === 0 ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Tudo confere</> : groupResult.label}</span>
               {independent && independentReference && (group.operator?.status !== "approved" || group.operator?.depositCountAuditState === "stale") && !operatorFinalized && permissions.financial?.cashClosures?.approve && <Button size="sm" data-operator-id={operatorId} data-operator-name={group.name} onClick={handleFinalizeOperator} disabled={!!working}>{group.operator?.depositCountAuditState === "stale" ? "Reconferir auditoria" : "Conferir auditoria"}</Button>}
-              {!independent && groupFinanceEditable && countingSessionId && <Button size="sm" className="h-8 rounded-lg bg-ds-ok font-bold hover:bg-ds-ok" data-operator-id={operatorId} data-operator-name={group.name} onClick={handleFinalizeOperator} disabled={!!working}>{working === `finalize:${operatorId}` ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />}Finalizar operador</Button>}
+              {!independent && groupFinanceEditable && countingSessionId && <Button size="sm" className="h-8 rounded-lg bg-ds-ok font-bold hover:bg-ds-ok" data-operator-id={operatorId} data-operator-name={group.name} onClick={handleFinalizeOperator} disabled={!!working || legacyPending.length > 0}>{working === `finalize:${operatorId}` ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />}Finalizar operador</Button>}
+              {!independent && groupFinanceEditable && countingSessionId && legacyPending.length > 0 && <p role="status" className="max-w-sm text-xs text-ds-alert-ink">Auditoria legada pendente em {legacyPending.map(line => channelName(line)).join(", ")}. Os registros exigidos devem estar completos no fluxo próprio. A contagem para depósito continua independente.</p>}
               {operatorFinalized && !legacySharedBatchItemIds.has(group.operator?.cashDeposit.batchItemId ?? "") && permissions.financial.cashClosures.reopen && <Button size="sm" variant="outline" className="h-8 rounded-lg font-bold" onClick={() => setReasonAction({ operatorId, operatorName: group.name })} disabled={!!working}><RotateCcw className="mr-1.5 h-3.5 w-3.5" />Reabrir operador</Button>}
               {group.operator?.cashDeposit.manualSplitRequired && permissions.financial?.cashDeposits?.adjust && <Button size="sm" variant="outline" className="h-8 rounded-lg border-ds-alert-border bg-ds-warn-bg font-bold text-ds-alert-ink" onClick={() => void splitOversizedDeposit(group.operator!.operatorId, group.operator!.cashDeposit.eligibleCents)} disabled={!!working}>{working === "split-deposit" && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}Dividir depósito</Button>}
             </div>

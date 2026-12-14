@@ -11,7 +11,8 @@ import { secureRoute } from "@/lib/security/secure-route.server";
 export const runtime = "nodejs";
 export const maxDuration = 180;
 const body = z.discriminatedUnion("action", [z.object({ action: z.literal("preview") }).strict(),
-  z.object({ action: z.literal("apply"), previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()]);
+  z.object({ action: z.literal("apply"), previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+  z.object({ action: z.literal("receipt"), previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()]);
 const contract = defineSecurityContract({ schemaVersion: 1, id: "financial.cash-closure.import-repair", version: 1,
   surface: { method: "POST", path: "/api/financial/cash-closures/[closureId]/repair-import" }, exposure: "authenticated",
   identity: { kind: "active-user" }, authorization: { kind: "permission", action: "financial.cash-closures.resync" }, resourceScope: { kind: "unit" },

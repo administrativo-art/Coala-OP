@@ -121,9 +121,8 @@ export function changeReturnIsProven(lines: CashClosureLine[], closureDate: stri
 }
 
 /** Stronger service proof: same operator/day, provider identity, after the withdrawal, unused and not a manual fund. */
-export function selectChangeSupplyEvidence(lines: CashClosureLine[], source: WithdrawalSource, changeCents: number, classifications: WithdrawalClassification[]) {
+export function selectChangeSupplyEvidence(lines: CashClosureLine[], source: WithdrawalSource, changeCents: number, classifications: WithdrawalClassification[], reservations = cashSupplyReservations(classifications.filter(row => row.source.sourceId !== source.sourceId))) {
   if (changeCents === 0) return [];
-  const reservations = cashSupplyReservations(classifications.filter(row => row.source.sourceId !== source.sourceId));
   if (reservations.blockedOperators.has(source.operatorId) || reservations.blockedOperators.has("*")) return null;
   const candidates = lines.filter(line => line.channel === "cash" && line.operatorId === source.operatorId).flatMap(line =>
     (line.metadata.cashMovements ?? []).filter(movement => {

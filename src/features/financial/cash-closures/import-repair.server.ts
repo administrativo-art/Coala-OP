@@ -46,9 +46,18 @@ async function repairState(id: string, context: ServerUserContext, tx?: Transact
   for (const session of sessions) if (!session.exists || session.data.workspaceId !== closure.workspaceId || !Array.isArray(session.data.kioskIds)
     || !session.data.kioskIds.includes(closure.kioskId)
     || !session.data.kioskIds.every((unit: unknown) => typeof unit === "string" && canAccessUnit(context.userDoc, unit, { isDefaultAdmin: context.isDefaultAdmin }))) fail("SCOPE");
-  const batches = await masked(refsFor([closure.cashDeposit?.batchId, ...(closure.cashDeposit?.manualSplitBatchIds ?? []), ...sessions.flatMap(row => row.data.batchIds ?? [])]).map(batchId => db.collection("cashDepositBatches").doc(batchId)), ["workspaceId", "countingSessionId", "kioskIds"]);
-  for (const batch of batches) if (!batch.exists || batch.data.workspaceId !== closure.workspaceId || !(sessions.some(session => session.id === batch.data.countingSessionId)
-    || Array.isArray(batch.data.kioskIds) && batch.data.kioskIds.includes(closure.kioskId) && batch.data.kioskIds.every((unit: string) => canAccessUnit(context.userDoc, unit, { isDefaultAdmin: context.isDefaultAdmin })))) fail("SCOPE");
+  const batches = await masked(refsFor([closure.cashDeposit?.batchId, ...(closure.cashDeposit?.manualSplitBatchIds ?? []), ...sessions.flatMap(row => row.data.batchIds ?? [])]).map(batchId => db.collection("cashDepositBatches").doc(batchId)), ["workspaceId", "countingSessionId", "kioskIds", "kioskId"]);
+  for (const batch of batches) {
+    if (!batch.exists || batch.data.workspaceId !== closure.workspaceId) fail("SCOPE");
+    const data = batch.data, hasUnits = Object.hasOwn(data, "kioskIds"), hasLegacyUnit = Object.hasOwn(data, "kioskId");
+    if (hasUnits && (!Array.isArray(data.kioskIds) || !data.kioskIds.length || !data.kioskIds.includes(closure.kioskId)
+      || !data.kioskIds.every((unit: unknown) => typeof unit === "string" && canAccessUnit(context.userDoc, unit, { isDefaultAdmin: context.isDefaultAdmin })))) fail("SCOPE");
+    if (hasLegacyUnit && (typeof data.kioskId !== "string" || data.kioskId !== closure.kioskId
+      || !canAccessUnit(context.userDoc, data.kioskId, { isDefaultAdmin: context.isDefaultAdmin })
+      || hasUnits && !data.kioskIds.includes(data.kioskId))) fail("SCOPE");
+    if (Object.hasOwn(data, "countingSessionId") && (typeof data.countingSessionId !== "string" || !sessions.some(session => session.id === data.countingSessionId))) fail("SCOPE");
+    if (!hasUnits && !hasLegacyUnit && !sessions.some(session => session.id === data.countingSessionId)) fail("SCOPE");
+  }
   const classifications = withdrawalSnapshot.docs.map(doc => doc.data());
   const expenses = await masked(refsFor(classifications.map(row => row.expenseId)).map(expenseId => db.collection("expenses").doc(expenseId)), ["workspaceId", "kioskId"]);
   if (expenses.some(row => !row.exists || row.data.workspaceId !== closure.workspaceId || row.data.kioskId && row.data.kioskId !== closure.kioskId)) fail("SCOPE");
@@ -93,7 +102,7 @@ function previewFor(state: RepairState, candidate: BuiltCashClosure, official: u
       || ["grossCashCents","changeCents","paymentRowCount"].some(key => line.metadata[key as keyof typeof line.metadata] !== next.metadata[key as keyof typeof next.metadata])
       || line.importEvidence?.fingerprint !== next.importEvidence?.fingerprint);
     return { lineId: line.id, operatorId: line.operatorId, operatorNamespace: "pdvlegal.usuariopdv" as const, channel: line.channel,
-      appliedSalesCents, candidateSalesCents, officialPdvCents: persisted?.expectedCents ?? null,
+      appliedSalesCents, candidateSalesCents, officialPdvCents: source?.expectedCents ?? null,
       importedCashPositionCents: line.channel === "cash" ? money(line) : null,
       candidateCashPositionCents: line.channel === "cash" && next ? money(next) : null,
       salesDeltaCents: appliedSalesCents !== null && candidateSalesCents !== null ? candidateSalesCents - appliedSalesCents : null,
@@ -107,8 +116,25 @@ function previewFor(state: RepairState, candidate: BuiltCashClosure, official: u
   return { version: 1, closureId: closure.id, previewHash, eligible, reasons, rows,
     effects: { couponProjectionOnly: true, movementsUnchanged: rows.every(row => !row.reasons.includes("movement_changed")), preservesNativeDeclaredHumanStone: true, autoLinkApp: false } };
 }
-export async function repairCashImport(input: { id: string; context: ServerUserContext; action: "preview" | "apply"; previewHash?: string;
+/** Exact authorized receipt lookup; absence cannot establish that an in-flight commit stopped. */
+async function importRepairReceipt(id: string, context: ServerUserContext, previewHash: string | undefined) {
+  if (!previewHash || !/^[a-f0-9]{64}$/.test(previewHash)) fail("CONFLICT");
+  const [header] = await db.getAll(db.collection("cashClosures").doc(id), { fieldMask: ["workspaceId", "kioskId"] });
+  if (!header.exists) fail("CONFLICT");
+  if (header.get("workspaceId") !== context.workspace_id) fail("SCOPE");
+  try { assertCashClosureAccess(context, "resync", header.get("kioskId")); } catch { fail("SCOPE"); }
+  const receiptId = `import-repair-${previewHash}`;
+  const [receipt] = await db.getAll(db.collection("cashClosureAuditLogs").doc(receiptId), {
+    fieldMask: ["workspaceId", "closureId", "action", "createdAt", "newValue.previewHash"] });
+  const applied = receipt.exists && receipt.get("workspaceId") === context.workspace_id && receipt.get("closureId") === id
+    && receipt.get("action") === "coupon_import_repaired" && receipt.get("newValue.previewHash") === previewHash;
+  return applied
+    ? { outcome: "receipt" as const, status: "applied" as const, receiptId, previewHash, appliedAt: receipt.get("createdAt") as string }
+    : { outcome: "receipt" as const, status: "not_found" as const, previewHash, uncertain: true as const };
+}
+export async function repairCashImport(input: { id: string; context: ServerUserContext; action: "preview" | "apply" | "receipt"; previewHash?: string;
   signal?: AbortSignal; collector?: ReturnType<typeof createCashConferenceCollector> }) {
+  if (input.action === "receipt") return importRepairReceipt(input.id, input.context, input.previewHash);
   const base = await repairState(input.id, input.context);
   if (cashClosureAuditDisposition(base.closure.workspaceId, base.closure.date).state === "historical_cutoff") {
     if (input.action === "apply") fail("INELIGIBLE");
@@ -123,7 +149,7 @@ export async function repairCashImport(input: { id: string; context: ServerUserC
   }
   const auditId = input.previewHash ? `import-repair-${input.previewHash}` : null;
   if (input.action === "apply" && auditId) {
-    const previous = await db.collection("cashClosureAuditLogs").doc(auditId).get();
+    const [previous] = await db.getAll(db.collection("cashClosureAuditLogs").doc(auditId), { fieldMask: ["workspaceId", "closureId", "action", "createdAt", "newValue.previewHash"] });
     if (previous.exists && previous.get("workspaceId") === base.closure.workspaceId && previous.get("closureId") === input.id && previous.get("action") === "coupon_import_repaired")
       return { outcome: "already_applied" as const, repairId: auditId, previewHash: input.previewHash };
   }
@@ -139,7 +165,11 @@ export async function repairCashImport(input: { id: string; context: ServerUserC
   if (input.previewHash !== preview.previewHash) fail("CONFLICT"); if (!preview.eligible) fail("INELIGIBLE");
   return db.runTransaction(async tx => {
     const current = await repairState(input.id, input.context, tx), audit = db.collection("cashClosureAuditLogs").doc(auditId!);
-    const done = await tx.get(audit); if (done.exists) return { outcome: "already_applied" as const, repairId: audit.id, previewHash: input.previewHash };
+    const [done] = await tx.getAll(audit, { fieldMask: ["workspaceId", "closureId", "action", "createdAt", "newValue.previewHash"] });
+    if (done.exists) {
+      if (done.get("workspaceId") !== input.context.workspace_id || done.get("closureId") !== input.id || done.get("action") !== "coupon_import_repaired" || done.get("newValue.previewHash") !== input.previewHash) fail("CONFLICT");
+      return { outcome: "already_applied" as const, repairId: audit.id, previewHash: input.previewHash };
+    }
     if (current.binding !== base.binding || previewFor(current, candidate, collected.officialRaw).previewHash !== input.previewHash) fail("CONFLICT");
     signal.throwIfAborted(); const now = new Date().toISOString();
     const nextLines = current.lines.map(line => {

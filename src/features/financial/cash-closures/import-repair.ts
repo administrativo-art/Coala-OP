@@ -8,3 +8,8 @@ export type ImportRepairPreview = {
     changed: boolean; legacyApplied: boolean; eligible: boolean; reasons: ImportRepairReason[] }[];
   effects: { couponProjectionOnly: true; movementsUnchanged: boolean | null; preservesNativeDeclaredHumanStone: true; autoLinkApp: false };
 };
+
+/** A missing receipt leaves transport outcome uncertain; it does not authorize an automatic write retry. */
+export type ImportRepairReceipt =
+  | { outcome: "receipt"; status: "applied"; receiptId: string; previewHash: string; appliedAt: string }
+  | { outcome: "receipt"; status: "not_found"; previewHash: string; uncertain: true };

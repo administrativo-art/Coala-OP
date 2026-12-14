@@ -178,3 +178,8 @@ Toolbar global do diário lista a prévia do fechamento inteiro antes de aplicar
 Crédito/débito/Pix são readonly pelo DTO eletrônico; confirmação somente com prova atual persistida, sem inferência por preview/esperado ou recebimento bancário. Canais saem do autosave manual; resumos físicos visuais usam sócash. Contagem para depósito, nativos/declarados/fundo, vouchers/outros, análise mensal e regras internas de aprovação permanecem no escopo anterior.
 
 13unitários UI e1E2E crítico DEMO passaram, com grafo TypeScript dirigido. O E2E simula todas as APIs financeiras: comprova fluxo, conservação e corridas de interface, não persistência/banco real nem timeout pós-commit. Capturas desktop/móvel inspecionadas. Revisão independente, quality integral, promoção, consultas reais e recuperação12/13 continuam pendentes com Nemo.
+
+
+### Revisão focal do candidato local —14/12/2026
+
+A revisão independente reprovou o candidato `1f1b2953`; correções backend locais cobrem serialização estrita do job, origem obrigatória da compra no executor, precedência manual/automático com aprovados preservados, cobertura única por fato/canal/janela, oficial fresco da prévia, ACL completa do lote, DTO eletrônico recalculado após salvamento e digest específico server-only da prova de troco. Consulta exata de recibo foi adicionada ao contrato existente; ausência mantém resultado incerto. Testes focais backend passaram; ajustes UI e nova revisão/CI/publicação ainda pendentes. Autorização de publicação foi reafirmada, mas nenhum push/merge/rollout foi feito nesta etapa pelo implementador. Não há mudança de regra de aprovação/depósito nem nova conciliação financeira automática.

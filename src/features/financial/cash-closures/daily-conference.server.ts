@@ -169,7 +169,7 @@ export async function runDailyCashConferences(input: {
           if (result.status === "source_unavailable") {
             results.push({ kioskId: unit.id, status: "failed", eventId: result.attempt.eventId, stage: result.attempt.stage, reasonCode: result.attempt.reasonCode });
           } else {
-            results.push({ kioskId: unit.id, status: result.status === "superseded" ? "superseded" : "success", state: result.dto.diagnostic?.state });
+            results.push({ kioskId: unit.id, status: result.status === "superseded" ? "superseded" : "success", ...(result.dto.diagnostic?.state ? { state: result.dto.diagnostic.state } : {}) });
             // Same invocation cache: no extra PDV request and no financial refresh.
             try {
               const collected = await collector.collect(unit.pdvFilialId, input.date, signal, deadlineAt);

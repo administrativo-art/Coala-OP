@@ -1,3 +1,4 @@
+import { electronicChannelAudits } from "@/features/financial/cash-closures/electronic-audit.server";
 import { NextRequest, NextResponse } from "next/server";
 
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
@@ -68,6 +69,7 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
     closure: result.closure,
     lines: result.lines,
     operators: result.operators,
+    electronicChannels: electronicChannelAudits(result.lines),
     created: result.created,
     sourceChanged: result.sourceChanged,
     nativeSourceStatus: result.nativeSourceStatus,

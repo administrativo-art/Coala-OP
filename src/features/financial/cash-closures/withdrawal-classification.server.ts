@@ -20,7 +20,8 @@ import {
   withdrawalFailure, withdrawalSources,
   type WithdrawalClassification, type WithdrawalSource,
 } from "./withdrawal-classification";
-import { classifyAutomaticCashFund, cashSupplyReservations } from "./supply-classification";
+import { classifyAutomaticCashFund } from "./supply-classification";
+import { changeSupplyDigest, cashChangeReservations } from "./change-supply-proof.server";
 import { normalizeCashClosureWithLines } from "./persistence";
 import { buildCashClosureOperators, withCashClosureOperatorAggregate } from "./operators";
 
@@ -329,10 +330,12 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     const expenseSnapshot = await transaction.get(expenseRef);
     const oldExpense = expenseSnapshot.data() ?? {};
     const changeReturnedCents = input.action === "link" ? preLinkedChangeCents(oldExpense, source) : 0;
-    const changeSupplyEvidence = selectChangeSupplyEvidence(current.lines, source, changeReturnedCents, current.classifications);
+    const changeSupplyEvidence = selectChangeSupplyEvidence(current.lines, source, changeReturnedCents, current.classifications,
+      cashChangeReservations(current.classifications.filter(row => row.source.sourceId !== source.sourceId), current.lines.flatMap(line => line.metadata.cashMovements ?? [])))
+      ?.map(row => ({ ...row, movementFingerprint: changeSupplyDigest(row.movementFingerprint) }));
     if (input.action === "link") {
       if (!expenseSnapshot.exists) withdrawalFailure("EXPENSE_NOT_FOUND", "Despesa não encontrada.", "NOT_FOUND");
-      if (authorization === "app-pre-link" && oldExpense.localPurchaseWithdrawalSourceId !== source.sourceId) {
+      if (authorization === "app-pre-link" && (oldExpense.originModule !== "local_purchase" || oldExpense.localPurchaseWithdrawalSourceId !== source.sourceId)) {
         withdrawalFailure("FORBIDDEN", "A conciliação automática só confirma o vínculo feito no aplicativo.", "AUTHORIZATION");
       }
       if (changeReturnedCents > 0 && !changeSupplyEvidence) {
@@ -393,7 +396,7 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     }
     transaction.set(reference, classification);
     transaction.set(claimRef(source.sourceId), classification);
-    const reservations = cashSupplyReservations([...current.classifications.filter(row => row.source.sourceId !== source.sourceId), classification]);
+    const reservations = cashChangeReservations([...current.classifications.filter(row => row.source.sourceId !== source.sourceId), classification], current.lines.flatMap(line => line.metadata.cashMovements ?? []));
     const targetLine = current.lines.find(line => line.id === source.lineId)!;
     const supplyClassifications = classifyAutomaticCashFund({ workspaceId: closure.workspaceId, date: closure.date,
       operatorId: source.operatorId, now, existing: targetLine.metadata.supplyClassifications,
@@ -503,11 +506,11 @@ export async function runConfirmedAppBridge(input: {
       continuation.uncertainByUnit[unitId] = uncertain; results.push({ kioskId: unitId, state: "uncertain", reason: "verify_commit", linked: 0, pending: context.rows.length }); continue;
     }
     const next = context.rows.find(row => !after || row.source.sourceId > after);
-    if (!next) { results.push({ kioskId: unitId, state: context.rows.length ? "pending" : "complete", reason: context.rows.length ? "proof_pending" : undefined, linked: 0, pending: context.rows.length }); continue; }
+    if (!next) { results.push({ kioskId: unitId, state: context.rows.length ? "pending" : "complete", ...(context.rows.length ? { reason: "proof_pending" as const } : {}), linked: 0, pending: context.rows.length }); continue; }
     try {
       await executeWithdrawalClassification(`${unitId}_${input.date}`, { action: "link", sourceId: next.source.sourceId, fingerprint: next.source.fingerprint, existingExpenseId: next.expenseId }, undefined, "app-pre-link", context.scope);
       continuation.afterByUnit[unitId] = next.source.sourceId;
-      results.push({ kioskId: unitId, state: context.rows.length > 1 ? "deferred" : "complete", reason: context.rows.length > 1 ? "link_budget" : undefined, linked: 1, pending: context.rows.length - 1 });
+      results.push({ kioskId: unitId, state: context.rows.length > 1 ? "deferred" : "complete", ...(context.rows.length > 1 ? { reason: "link_budget" as const } : {}), linked: 1, pending: context.rows.length - 1 });
     } catch (error) {
       if (error instanceof AppBridgeDeferred) results.push({ kioskId: unitId, state: "deferred", reason: error.reason, linked: 0, pending: context.rows.length });
       else {

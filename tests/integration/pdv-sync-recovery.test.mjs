@@ -157,3 +157,57 @@ test("changed return supply alone blocks settlement, and ordered continuation ad
   const sourceHash=state.continuation.orderedSetFingerprint; value.raw.supplies.push({...value.raw.supplies[1],codigo:17,data:`${date}T17:00:00`});
   await run(value,{bridgeContinuation:state.continuation,onBridgeState:result=>{state=result;}}); assert.notEqual(state.continuation.orderedSetFingerprint,sourceHash);
 });
+
+
+test("P0 confirmed service rejects manual or absent expense origin before settlement", async () => {
+  for (const origin of ["manual", null]) {
+    const value = fixture(`origin-${origin}`), purchase = await confirmed(value);
+    await purchase.expense.update({originModule: origin});
+    await upsertClosureFromPdv(value.built, actor, {nativeConferences:value.native});
+    const before=(await purchase.expense.get()).data(), result=await bridge(value);
+    assert.equal(result.state,"pending"); assert.equal(result.linked,0);
+    assert.deepEqual((await purchase.expense.get()).data(),before); assert.equal((await purchase.claim.get()).exists,false);
+  }
+});
+
+test("P0 manual fund replaces only automatic precedence and preserves legitimate multiple manual funds and approved operator", async () => {
+  const value=fixture("manual-fund"); await upsertClosureFromPdv(value.built,actor,{nativeConferences:value.native});
+  const lineRef=value.parent.collection("lines").doc("42_cash"), opRef=value.parent.collection("cashClosureOperators").doc("99"), otherRef=value.parent.collection("lines").doc("99_cash");
+  const original=(await lineRef.get()).data(), operator=(await value.parent.collection("cashClosureOperators").doc("42").get()).data();
+  await opRef.set({...operator,id:"99",operatorId:"99",status:"approved",approvedBy:"original",approvedAt:"2026-12-01T12:00:00Z"});
+  await otherRef.set({...original,id:"99_cash",operatorId:"99",metadata:{...original.metadata,cashMovements:[],supplyClassifications:[]}});
+  const approvedBefore=[(await opRef.get()).data(),(await otherRef.get()).data()];
+  const [first,second]=original.metadata.cashMovements.filter(row=>row.kind==="supply");
+  await classifyCashSupply(value.id,{workspaceId:"coala",lineId:"42_cash",movementId:second.id,classification:"cash_fund"},actor);
+  let rows=(await lineRef.get()).get("metadata.supplyClassifications");
+  assert.deepEqual(rows.map(row=>row.movementId),[second.id]); assert.equal(rows[0].classifiedBy,actor.userId);
+  await classifyCashSupply(value.id,{workspaceId:"coala",lineId:"42_cash",movementId:first.id,classification:"cash_fund"},actor);
+  rows=(await lineRef.get()).get("metadata.supplyClassifications"); assert.equal(rows.length,2); assert.ok(rows.every(row=>row.source!=="automatic_fund"));
+  assert.deepEqual([(await opRef.get()).data(),(await otherRef.get()).data()],approvedBefore);
+});
+
+test("P0 real job persists successful empty and completed bridge results with strict Firestore serialization", async () => {
+  for(const id of ["tirirical","joao-paulo","EzISBSwIv3mIH4mRXPGT","recovery-scoped","recovery-unknown-legacy"]) await main.collection("kiosks").doc(id).delete();
+  const value=fixture("serialization"), kiosk=own(main.collection("kiosks").doc(value.kioskId));
+  await kiosk.set({workspaceId:"coala",pdvFilialId:"101"});
+  const env={CASH_CLOSURE_JOB_SECRET:"demo-recovery-secret",PDVLEGAL_COD_EMPRESA:"demo",PDVLEGAL_TOKEN:"demo",PDVLEGAL_USERNAME:"demo",PDVLEGAL_PASSWORD:"demo"};
+  const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]])), originalFetch=globalThis.fetch;
+  Object.assign(process.env,env);
+  globalThis.fetch=async(input,init)=>{
+    const url=String(input); if(!url.startsWith("https://api.tabletcloud.com.br"))return originalFetch(input,init);
+    if(url.endsWith("/token"))return Response.json({access_token:"demo"});
+    if(url.includes("/conferenciacaixa/"))return Response.json(value.native);
+    if(url.includes("/cupom/"))return Response.json([value.coupon]);
+    if(url.includes("getSuprimento"))return Response.json(value.raw.supplies);
+    if(url.includes("getSangria"))return Response.json(value.raw.withdrawals);
+    if(url.includes("forma"))return Response.json(value.raw.paymentMethods);
+    return Response.json([]);
+  };
+  try{
+    const invoke=async()=>{const response=await JOB(new NextRequest("http://localhost/api/jobs/cash-closures/daily-sync",{method:"POST",headers:{Authorization:"Bearer demo-recovery-secret","Content-Type":"application/json"},body:JSON.stringify({date})}),{params:Promise.resolve({})});assert.equal(response.status,200);const body=await response.json();const ref=own(db.collection("cashClosureJobRuns").doc(body.runId));return(await ref.get()).data();};
+    const empty=await invoke();assert.equal(empty.status,"success");assert.equal(empty.results[0].appPreLinks.linked,0);assert.equal(Object.hasOwn(empty.results[0].appPreLinks,"reason"),false);
+    const purchase=await confirmed(value);const linked=await invoke();assert.equal(linked.status,"success");assert.equal(linked.results[0].appPreLinks.linked,1);assert.equal(Object.hasOwn(linked.results[0].appPreLinks,"reason"),false);
+    const proof=(await purchase.claim.get()).get("changeSupplyEvidence")[0];assert.match(proof.movementFingerprint,/^[a-f0-9]{64}$/);assert.equal(proof.movementFingerprint.includes('"42"'),false);
+    const replay=await invoke();assert.equal(replay.results[0].appPreLinks.linked,0);assert.equal((await purchase.expense.get()).get("status"),"paid");
+  }finally{globalThis.fetch=originalFetch;for(const[key,value]of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value;}
+});

@@ -12,6 +12,9 @@ const { upsertClosureFromPdv } = await import("../../src/features/financial/cash
 const { createCashConferenceCollector } = await import("../../src/features/financial/cash-closures/daily-conference.server.ts");
 const { repairCashImport } = await import("../../src/features/financial/cash-closures/import-repair.server.ts");
 const { countKey } = await import("../../src/features/financial/cash-counting-sessions/deposit-source.server.ts");
+const { PATCH } = await import("../../src/app/api/financial/cash-closures/[closureId]/route.ts");
+const { stoneCashProof } = await import("../../src/features/financial/cash-closures/stone-cash-evidence.ts");
+const { createCashCountingSession } = await import("../../src/features/financial/cash-counting-sessions/repository.server.ts");
 const { POST } = await import("../../src/app/api/financial/cash-closures/[closureId]/repair-import/route.ts");
 const date = "2026-11-28", uid = "repair-demo", context = { decoded: { uid }, userDoc: {}, permissions: {}, isDefaultAdmin: true, workspace_id: "coala" }, owned = [], closures = [];
 const originalFetch = globalThis.fetch, env = { PDVLEGAL_COD_EMPRESA: "demo", PDVLEGAL_TOKEN: "demo", PDVLEGAL_USERNAME: "demo", PDVLEGAL_PASSWORD: "demo" }, previousEnv = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
@@ -37,7 +40,7 @@ test.before(async () => {
   Object.assign(process.env, env);
   await authAdmin.createUser({ uid, email: "repair-demo@example.test", password: "demo-only-password" });
   await authAdmin.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
-  await main.collection("profiles").doc(uid).set({ isDefaultAdmin: true, permissions: { financial: { view: true, cashClosures: { view: true, resync: true } } } });
+  await main.collection("profiles").doc(uid).set({ isDefaultAdmin: true, permissions: { financial: { view: true, cashClosures: { view: true, resync: true, edit: true, approve: true } } } });
   await main.collection("users").doc(uid).set({ email: "repair-demo@example.test", username: "Demo", profileId: uid, isActive: true, sessionVersion: 0, unitAccessScope: "all", profileCompliance: { status: "complete", policyVersion: 1 } });
   const signed = await originalFetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "repair-demo@example.test", password: "demo-only-password", returnSecureToken: true }) });
   assert.equal(signed.status,200); token = (await signed.json()).idToken;
@@ -152,4 +155,70 @@ test("repair HTTP denies missing resync, inaccessible unit and unknown fields be
   assert.equal((await request(value,{action:"apply",previewHash:"a".repeat(64),reportedCents:0})).status,400);
   await assert.rejects(repairCashImport({id:value.id,context:{...context,workspace_id:"foreign"},action:"preview",collector:collect(value)}),error=>error.code==="CASH_IMPORT_REPAIR_SCOPE");
   assert.equal(providerCalls,calls); assert.deepEqual(await financial(value),before);
+});
+
+
+test("P1 repair rejects unassigned terminal/window facts and reports fresh changed or absent official without writes",async()=>{
+  for(const kind of ["outside","terminal","movement-window","official-changed","official-absent"]){
+    const value=await fixture(`p1-${kind}`);let before=await financial(value);
+    if(kind==="outside")value.coupons[1].dtrecebimento=`${date}T23:00:00`;
+    if(kind==="terminal")value.coupons[1].terminal_id="B";
+    if(kind==="movement-window"){value.raw.supplies[0].data=`${date}T23:00:00`;const movements=before.line.metadata.cashMovements.map(row=>({...row,occurredAt:`${date}T23:00:00`}));await value.line.update({"metadata.cashMovements":movements});before=await financial(value);}
+    if(kind==="official-changed")value.native[0].itens[0].valorpdv=133;
+    if(kind==="official-absent")value.native=[];
+    const {preview:result}=await preview(value);assert.equal(result.eligible,false,kind);
+    assert.equal(result.rows[0].officialPdvCents,kind==="official-changed"?13300:kind==="official-absent"?null:13200);
+    assert.ok(result.rows[0].reasons.includes(kind.startsWith("official")?"native_changed":"coverage_unknown"));
+    active=value;const response=await request(value,{action:"apply",previewHash:result.previewHash});assert.equal(response.status,409);
+    assert.deepEqual(await financial(value),before);
+  }
+});
+
+test("P1 split payment facts bind once per channel to the same closing window",async()=>{
+  const value=await fixture("p1-split");value.native[0].itens.push({codformapgto:2,descricaoformapgto:"CARTAO DEBITO",valorpdv:12,valorinformado:0,diferenca:-12});
+  const card={...coupon(3,8),formaPgtos:[{nome:"CARTAO DEBITO",valortotal:8}]};
+  await upsertClosureFromPdv(buildCashClosureFromPdv([coupon(1,80),card],{...value.scope,nativeConferences:value.native,collectedDates:[date],movementDates:[date],cashMovements:parsePdvCashMovements({...value.raw,date,filialId:"101",strict:true})}),{userId:uid,userName:"Demo"},{nativeConferences:value.native});
+  value.coupons[1].valortotal=24;value.coupons[1].formaPgtos=[{nome:"DINHEIRO",valortotal:12},{nome:"CARTAO DEBITO",valortotal:12}];
+  const {preview:result}=await preview(value);assert.equal(result.eligible,true);assert.equal(result.rows.length,2);assert.ok(result.rows.every(row=>!row.reasons.includes("coverage_unknown")));
+});
+
+test("P1 batch metadata validates every declared unit independently of a known session before provider access",async()=>{
+  const value=await fixture("p1-batch"),sid="repair-p1-scope-session",bid="repair-p1-scope-batch";
+  const session=db.collection("cashCountingSessions").doc(sid),batch=db.collection("cashDepositBatches").doc(bid);owned.push(session,batch);
+  await session.set({workspaceId:"coala",kioskIds:[value.unit],batchIds:[bid]});
+  await value.parent.collection("cashClosureOperators").doc("42").update({countingSessionId:sid});
+  await main.collection("users").doc(limitedUsers[1]).update({unitAccessUnitIds:[value.unit]});
+  active=value;
+  for(const extra of [{kioskIds:[value.unit,"foreign"]},{kioskId:"foreign"},{kioskIds:null},{kioskIds:[]},{kioskIds:[value.unit],kioskId:17},{kioskId:value.unit,countingSessionId:"foreign-session"}]){
+    await batch.set({workspaceId:"coala",countingSessionId:sid,...extra,privateActor:"not-needed"});
+    const before=await financial(value),calls=providerCalls,response=await request(value,{action:"preview"},limitedTokens[1]);
+    assert.equal(response.status,403);assert.equal(providerCalls,calls);assert.deepEqual(await financial(value),before);
+  }
+  await batch.set({workspaceId:"coala",countingSessionId:sid,kioskId:value.unit});
+  assert.equal((await request(value,{action:"preview"},limitedTokens[1])).status,200);
+});
+
+test("P1 exact receipt lookup preserves uncertainty until the authorized original repair receipt exists",async()=>{
+  const value=active=await fixture("p1-receipt",true),first=(await preview(value)).preview,before=await financial(value),calls=providerCalls;
+  let response=await request(value,{action:"receipt",previewHash:first.previewHash});assert.equal(response.status,200);assert.deepEqual(await response.json(),{outcome:"receipt",status:"not_found",previewHash:first.previewHash,uncertain:true});
+  assert.equal(providerCalls,calls);assert.deepEqual(await financial(value),before);
+  assert.equal((await request(value,{action:"receipt",previewHash:first.previewHash},limitedTokens[1])).status,403);
+  await apply(value,first.previewHash);const after=await financial(value),afterCalls=providerCalls;
+  response=await request(value,{action:"receipt",previewHash:first.previewHash});const receipt=await response.json();assert.equal(receipt.status,"applied");assert.equal(receipt.receiptId,`import-repair-${first.previewHash}`);assert.equal(receipt.previewHash,first.previewHash);assert.ok(receipt.appliedAt);
+  assert.deepEqual(Object.keys(receipt).sort(),["outcome","status","receiptId","previewHash","appliedAt"].sort());assert.equal(providerCalls,afterCalls);assert.deepEqual(await financial(value),after);
+  const other=active=await fixture("p1-receipt-other");response=await request(other,{action:"receipt",previewHash:first.previewHash});assert.equal((await response.json()).status,"not_found");
+});
+
+test("P1 real PATCH returns recalculated strong Stone projection while saving physical input and preserving native provenance",async()=>{
+  const value=await fixture("p1-patch"),cardCoupon={...coupon(3,50),formaPgtos:[{nome:"CARTAO DEBITO",valortotal:50}]};
+  value.native[0].itens.push({codformapgto:2,descricaoformapgto:"CARTAO DEBITO",valorpdv:50,valorinformado:0,diferenca:-50});
+  await upsertClosureFromPdv(buildCashClosureFromPdv([coupon(1,80),cardCoupon],{...value.scope,nativeConferences:value.native}),{userId:uid,userName:"Demo"},{nativeConferences:value.native});
+  const cardRef=value.parent.collection("lines").doc("42_debit_card"),line=(await cardRef.get()).data();
+  const proof=stoneCashProof({line,evidence:{eligible:true,reason:"complete_individual_gross",pdvFactIds:["demo-fact"],stoneSaleIds:["demo-sale"],grossAmountCents:5000},reviewId:"demo-review",reviewRevision:1,reviewFingerprint:"review",pdvFactsFingerprint:"facts",pdvAttributionFingerprint:"attr",mappingFingerprint:"map",now:"2026-12-14T12:00:00Z"});
+  await cardRef.update({stoneCountProof:proof,countedCents:5000,countedBy:"system:stone-cash-proof",countedAt:proof.checkedAt});
+  const session=await createCashCountingSession({workspaceId:"coala",units:[{id:value.unit,name:"Demo"}],actor:{userId:uid,userName:"Demo"}});owned.push(db.collection("cashCountingSessions").doc(session.id));
+  const invoke=()=>PATCH(new NextRequest(`http://localhost/api/financial/cash-closures/${value.id}`,{method:"PATCH",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({countingSessionId:session.id,lines:[{id:"42_cash",countedCents:8200}]})}),{params:Promise.resolve({closureId:value.id})});
+  const before=(await cardRef.get()).data(),response=await invoke();assert.equal(response.status,200);const result=await response.json();assert.equal(result.electronicChannels[0].state,"confirmed");
+  const cash=result.lines.find(row=>row.channel==="cash");assert.equal(cash.countedCents,8200);assert.equal(cash.countedBy,uid);assert.equal(cash.reportedCents,12000);assert.equal(cash.expectedCents,13200);assert.deepEqual((await cardRef.get()).data().stoneCountProof,before.stoneCountProof);
+  await cardRef.update({"nativeConference.expectedCents":5100});const changed=await invoke();assert.equal(changed.status,200);assert.notEqual((await changed.json()).electronicChannels[0].state,"confirmed");
 });
