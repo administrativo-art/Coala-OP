@@ -5,7 +5,7 @@
 O comando `rep-p-signer-status` da CLI oficial consulta **somente metadados** da
 rota existente. Parser, resultado fiscal e cliente com transporte injetado CCG
 estão preparados e testados offline. Há adapter NodeHTTPS/mTLS para descoberta WSDL futura, sem execução autenticada
-nesta etapa. Endpoint e CLI de descoberta foram preparados localmente, ainda sem publicação. Não há serializer ou consulta SOAP/GTIN operacional.
+nesta etapa. Endpoint e CLI de descoberta estão na entrega cuja publicação/ativação o usuário autorizou; a consolidação está em andamento, sem rollout desta entrega comprovado. Não há serializer ou consulta SOAP/GTIN operacional.
 
 ```sh
 node --import tsx scripts/financial/coala-authenticated-payment.mts rep-p-signer-status --email administrativo@coalashakes.com
@@ -20,7 +20,7 @@ fingerprint, tokens e objetos brutos. Erros de transporte/resposta/autenticaçã
 são sanitizados. 403/404 não autorizam ampliar permissões nem publicar.
 
 O status é do e-CNPJ gerido para **assinatura de ponto**. Validade desse material
-não prova elegibilidade no CCC. Em decisão posterior, o usuário autorizou usar esse mesmo e-CNPJ também no CCG; essa finalidade agora tem vínculo explícito, sem autorizar publicação ou teste real.
+não prova elegibilidade no CCC. Em decisão posterior, o usuário autorizou usar esse mesmo e-CNPJ também no CCG; essa finalidade tem vínculo explícito. Em decisão posterior, autorizou finalizar/publicar e consultar CCG; Nemo coordena a implantação e a descoberta após confirmar o rollout.
 Nenhum segredo é lido, copiado ou exportado pela CLI. O serviço/assinador/ponto e
 seus contratos normativos não foram alterados. Credenciais e resultados reais
 permanecem nos mecanismos/registros privados autorizados.
@@ -87,8 +87,7 @@ validação local não prova CCC ou revogação ICP-Brasil. Não há argumento d
 PFX, secretref ou certificado enviado pelo caller.
 
 Há import **puro** de `icpCertificateCnpj` do módulo DP; nenhuma assinatura ou
-fonte DP mudou. Esse reuso exige revisão Doc Brown antes do commit, já encaminhada
-a Nemo; não equivale a aprovação normativa.
+fonte DP mudou. A revisão Doc Brown do import puro foi concluída nesta entrega; não equivale a homologação de assinatura fiscal, CCC ou consulta real.
 
 A descoberta preserva HTTPstatus/hash/data/tamanho. HTTP200 só disponibiliza
 artefato XML com raiz WSDL correta; em403/outros erros o corpo não é devolvido.
@@ -114,16 +113,17 @@ usa secureRoute, conta ativa, administração padrão e escopo global/workspace 
 servidor. Não aceita query ou corpo: caller não escolhe CNPJ, emitente, host ou
 segredo. O emitente é `existing-managed-ecnpj`, com CNPJ esperado apenas na
 configuração gerida de servidor. O [binding runtime](../../src/lib/barcode/ccg/backend-discovery.server.ts)
-permanece fechado por padrão:
+falha fechado sem a configuração esperada. A entrega configura estas flags somente em RUNTIME em `apphosting.yaml`:
 
-| Configuração de servidor | Proposta de ativação futura |
+| Configuração de servidor | Ativação autorizada desta entrega |
 | --- | --- |
-| `CCG_WSDL_DISCOVERY_ENABLED` | `true`, somente após publicação autorizada e conferência |
+| `CCG_WSDL_DISCOVERY_ENABLED` | `true`, disponível após rollout confirmado |
 | `CCG_MANAGED_IDENTITY_SOURCE` | `rep_p_existing_ecnpj`, finalidade expressamente autorizada pelo usuário |
-| `CCG_EXPECTED_SIGNER_CNPJ` | CNPJ do emitente já conferido, em configuração do servidor; nenhum valor real é fixado neste código/fixtures |
+| `CCG_EXPECTED_SIGNER_CNPJ` | Metadado do emitente já aprovado, configurado em RUNTIME no App Hosting; sem hardcode no handler ou fixtures |
 | `REP_P_ICP_SIGNER_PEM` | Mesma referência gerida já existente no App Hosting; sem novo cadastro/segredo ou exportação |
 
-Nada foi ativado/publicado nesta etapa. O getter de material só é chamado depois
+Configuração preparada para a publicação autorizada; ativação/rollout ainda não
+comprovados nesta consolidação. O getter de material só é chamado depois
 de auth/tenant/admin/flags/vínculo conferidos. API projeta apenas status,hash,data,
 tamanho e artefato WSDL público limitado; recusa403 do serviço não devolve detalhe
 IIS. Não há consulta GTIN, assinatura de documento ou escrita de cadastro.
@@ -132,7 +132,7 @@ IIS. Não há consulta GTIN, assinatura de documento ou escrita de cadastro.
 node --import tsx scripts/financial/coala-authenticated-payment.mts ccg-wsdl-discovery --email administrativo@coalashakes.com --output-dir DIRETORIO_PRIVADO
 ```
 
-O comando novo também é **local e ainda indisponível na API publicada**. Chama
+O comando depende da nova API e só deve ser executado após confirmar a publicação desta entrega. Chama
 somente essa rota Coala, reutilizando autenticação oficial; nunca recebe PFX,
 senha,secretref ou URL. Valida JSON limitado128KiB, WSDL64KiB,hash/tamanho e grava
 arquivo0600 em diretório próprio0700 sem symlink, com nome porhash e reutilização
@@ -142,9 +142,10 @@ base64 bruto.403 remoto retorna sómetadados, sem arquivo. Não segue imports ou
 schemaURLs do WSDL. A CLI está em
 [`payment-cli-ccg-discovery.ts`](../../scripts/financial/payment-cli-ccg-discovery.ts).
 
-Próximas condições: revisão Doc Brown e QA; publicação e ativação explicitamente
-autorizadas (ainda proibidas); primeiro teste autenticado controlado de descoberta
-com a identidade já autorizada. Depois, confirmar elegibilidade do emitente/CCC e
+Publicação e ativação foram autorizadas pelo usuário e estão em preparação, após
+as revisões locais. Nemo deve confirmar o rollout antes do primeiro teste
+autenticado controlado de descoberta com a identidade já autorizada. Depois,
+confirmar elegibilidade do emitente/CCC e
 obter/conferir binding oficial antes de implementar serializer/consulta GTIN.
 Nenhuma chamada autenticada real foi feita por esta implementação.
 

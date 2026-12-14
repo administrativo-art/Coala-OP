@@ -92,3 +92,13 @@ test('variáveis de otimização ficam restritas à fase BUILD do App Hosting', 
     assert.doesNotMatch(block, /- RUNTIME/);
   }
 });
+
+test('vínculo da descoberta CCG fica somente em RUNTIME e não cria segredo novo', () => {
+  const source = readFileSync(resolve(repositoryRoot, 'apphosting.yaml'), 'utf8');
+  for (const variable of ['CCG_WSDL_DISCOVERY_ENABLED', 'CCG_MANAGED_IDENTITY_SOURCE', 'CCG_EXPECTED_SIGNER_CNPJ']) {
+    const block = appHostingEnvBlock(source, variable);
+    assert.match(block, /availability:\n\s+- RUNTIME/);
+    assert.doesNotMatch(block, /- BUILD|secret:/);
+  }
+  assert.match(appHostingEnvBlock(source, 'REP_P_ICP_SIGNER_PEM'), /secret: REP_P_ICP_SIGNER_PEM/);
+});

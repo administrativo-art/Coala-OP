@@ -4,9 +4,9 @@
 
 Usuário pediu automatizar a consulta CCG e informou certificado já gerido pelo
 sistema. Implementação local autorizada; Nemo executa a leitura real de metadados.
-Shuri não faz autenticação/consulta CCG real, não lê material secreto real nas ferramentas nem altera produção. Decisão posterior do usuário: usar o mesmo e-CNPJ gerido também no CCG, sem autorizar publicação.
+Shuri não faz autenticação/consulta CCG real, não lê material secreto real nas ferramentas nem altera produção. Decisões posteriores do usuário: usar o mesmo e-CNPJ gerido também no CCG e finalizar/publicar/consultar. Nemo coordena a publicação e a primeira descoberta autenticada após confirmar o rollout.
 Base: `c7748a472a6de817d0a9d13534d38807a45c1881`, branch
-`feat/consulta-gtin-ccg`. Sem commit/publicação nesta etapa.
+`feat/consulta-gtin-ccg`. A fonte revisada foi consolidada em `release/operacional-ccg-20261214`; publicação autorizada, ainda sem rollout desta entrega comprovado.
 
 ## Situação verificada e entrega local
 
@@ -31,7 +31,7 @@ Base: `c7748a472a6de817d0a9d13534d38807a45c1881`, branch
    publicados: conta ativa/admin/workspace/global, input vazio e loader gerido
    sem secretref/host/emitente pelo caller. API sóstatus/metadados/artefato público;
    CLI salva arquivo privado com hash/idempotência e proteção de symlinks.
-   Import puro de validação CNPJ do DP requer Doc Brown antes do commit; nenhum
+   Import puro de validação CNPJ do DP revisado por Doc Brown; nenhum
    arquivo/comportamento de ponto ou assinatura foi alterado.
 
 O [guia técnico](../engineering/ccg-gtin.md) contém contrato, fontes, limites e
@@ -47,8 +47,7 @@ relatórios externos com identidade real.
 - Obter/comprovar binding oficial, mantendo trust restrito; definir identidade/CCC e mecanismo
   gerido autorizado no backend, sem exportar certificado nem reutilizar ponto
   automaticamente. Se exigir mudança DP normativa, gate Doc Brown antes de commit.
-- Após Doc Brown/QA e futura autorização de publicação/ativação, testar descoberta autenticada controlada com o resolver preparado; depois integrar SOAP com binding comprovado, revisar permissões/segurança e homologar por etapa
-  somente com autorização apropriada. Publicação e operação real não estão cobertas.
+- Concluir publicação/ativação autorizadas após revisões e confirmar o rollout; Nemo então testa descoberta autenticada controlada. Depois integrar SOAP apenas com binding comprovado, revisar permissões/segurança e homologar por etapa. Descoberta, CCC e consulta SOAP real permanecem sem comprovação até a execução. Nenhuma classificação será gravada automaticamente.
 - Revisão independente/commits ficam com Nemo. Worktree retido por código local
   não integrado; retirar apenas regeneráveis exclusivos após checks e preservar
   fontes públicas/evidências privadas.

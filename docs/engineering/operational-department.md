@@ -30,9 +30,15 @@ tela ou comportamento legado em decisão aprovada.
 | Categoria operacional | Leitura pontual de ID na API existente; não é levantamento completo de categorias. A categoria obrigatória deve estar identificada/ativa e pertinente ao destino. |
 | Ponte para Compras | Histórico filtrado por produto/base, somente IDs/data; pedido por ID com identidade fiscal e descritores de documentos. |
 | Documento já existente | `purchase-document-download` relê a referência exata, exige hash, confere vínculo ao recebimento, projeto e PDF e salva arquivo privado. Nota ligada à despesa usa preferencialmente os comandos oficiais de anexos da despesa. |
-| Escrita de derivado delimitada | `catalog-product-create` local foi validado em fakes e no cadastro de dois derivados Daus executado/conferido por Nemo. Exige manifesto aprovado, preflight,imagens,journal e readback; não é validação de escrita geral de insumos/bases. O perfil continua read-only e encaminha operação autorizada a Nemo. [Contrato](catalog-product-create-cli.md). |
+| Escrita de derivado delimitada | `catalog-product-create` e `catalog-product-rename` foram validados em testes e nas duas criações/renomeações executadas e conferidas por Nemo. Criação exige manifesto aprovado,preflight,imagens,journal/readback; rename envia somente nome e confere identidade/demais campos. Não é CRUD geral de insumos/bases. C-3PO prepara a ficha/manifesto; o perfil continua read-only e Nemo executa a operação especificamente autorizada. [Contrato](catalog-product-create-cli.md). |
 
 Comandos, projeções, autenticação e limites estão no [guia da CLI](coala-keychain-payment-cli.md).
+
+Se um checkout antigo não contiver essas fontes/comandos, consultar por leitura
+`git show <SHA-validado-de-origin/main>:caminho`. Para executar, usar checkout ou
+worktree isolado dessa versão no chamado e encerrá-lo ao concluir, preservando
+evidências necessárias. Não atualizar/resetar `Coala-OP-cli-leitura` com alterações
+locais, manter worktree temporário por conveniência ou criar cópia permanente.
 São ferramentas locais: existência de código, teste sintético e operação de Nemo
 não provam que toda sessão de C-3PO pode executá-las. Se o perfil não dispuser da
 capacidade, ele entrega a consulta delimitada e Nemo executa dentro da autorização.
@@ -46,8 +52,8 @@ específica da tarefa, conforme AGENTS; abrir o fluxo oficial de login não a co
 
 As APIs atuais têm lacunas de validação, deduplicação e preservação de campos após
 lookup. Lacuna técnica vai a TARS por Nemo, sem improvisar escrita. A correção de
-conversão da contagem foi autorizada como etapa seguinte, separada deste setor;
-validação local não implica publicação. Até confirmar validação e disponibilidade no ambiente consultado, permanece lacuna. O modo Bag do exemplo é compatível com a unidade
+conversão da contagem foi integrada à entrega autorizada para publicação;
+validação local não implica disponibilidade em produção. Até confirmar validação e disponibilidade no ambiente consultado, permanece lacuna. O modo Bag do exemplo é compatível com a unidade
 do lote. Não compensar problema de código alterando saldos reais.
 
 ## Roteiro do atendimento

@@ -124,7 +124,7 @@ export function ProductFichaModal({ open, onOpenChange, product, baseProduct, on
 
               <div className="flex flex-col gap-2.5">
                 <span className="text-[10.5px] font-extrabold uppercase tracking-[.16em] text-[#8e8d99]">Ficha cadastral · insumo derivado</span>
-                <h2 className="wrap-break-word text-[30px] font-extrabold leading-[1.05] tracking-[-.03em]">{product.baseName.toLocaleUpperCase('pt-BR')}</h2>
+                <h2 className="wrap-break-word text-[30px] font-extrabold leading-[1.05] tracking-[-.03em]">{product.baseName}</h2>
                 <div className="flex flex-wrap gap-1.5">
                   <span className="rounded-full bg-[rgba(185,185,255,.14)] px-2.5 py-[3px] text-[11.5px] font-bold text-[#d4d4ff]">{product.operationalCategoryName || 'Sem categoria'}</span>
                   <span className="rounded-full border border-white/15 px-2.5 py-0.5 text-[11.5px] font-semibold text-[#c8c7d0]">{product.brand || 'Sem marca'}</span>

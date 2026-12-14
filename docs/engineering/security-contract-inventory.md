@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **650**
-- Totalmente contratados: **362**
+- Arquivos de rota: **651**
+- Totalmente contratados: **363**
 - Legados congelados: **287**
 - Exceções temporárias: **1**
 - Violações: **0**

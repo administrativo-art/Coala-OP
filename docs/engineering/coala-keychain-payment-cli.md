@@ -202,4 +202,4 @@ Para substituir um Pix de fornecedor, informe `--replacement-of ID_DA_ORDEM_ANTE
 
 ## Descoberta CCG preparada localmente
 
-`ccg-wsdl-discovery --email EMAIL --output-dir DIRETORIO_PRIVADO` chama somente GET fixo da API Coala nova, sem GTIN/secretref/host/certificado pelo caller. Rota e flags ainda não publicadas/ativadas; não executar contra produção nesta etapa. Writer salva apenas WSDL público limitado com hash,modo0600/diretório0700 e idempotência. Nenhuma credencial é retornada. Ver [backend, finalidade autorizada e gates](ccg-gtin.md).
+`ccg-wsdl-discovery --email EMAIL --output-dir DIRETORIO_PRIVADO` chama somente GET fixo da API Coala nova, sem GTIN/secretref/host/certificado pelo caller. Publicação/ativação autorizadas e em preparação; Nemo só executa após confirmar o rollout da nova API. Writer salva apenas WSDL público limitado com hash,modo0600/diretório0700 e idempotência. Nenhuma credencial é retornada. Ver [backend, finalidade autorizada e gates](ccg-gtin.md).

@@ -26,7 +26,10 @@ operador, prepara a ficha completa e resolve NCM/CEST documentalmente com ele.
 Não há encaminhamento automático da classificação de insumos ao Financeiro nem
 aprovação externa obrigatória. Lacuna de produto/ferramenta vai a TARS por Nemo;
 uma leitura fora da capacidade do perfil é executada por Nemo no escopo autorizado.
-O perfil inicial é de leitura; não existe CLI de escrita de insumos validada.
+O perfil inicial é de leitura. Existem helpers restritos de criação e renomeação
+de derivados validados; C-3PO prepara ficha/manifesto e Nemo executa a operação
+especificamente autorizada, com preflight,journal/readback. Isso não libera CRUD
+geral de insumos ou bases no perfil.
 
 Para popular compras recorrentes, Nemo encaminha a Leia e consulta primeiro o [registro canônico versionado](../../instrucoes/compras-recorrentes/README.md). Hermione revisa obrigação/classificação quando necessário; Pepper recebe os boletos qualificados com a autorização correspondente. A sessão principal executa a população por CLI/API quando não houver perfil operacional habilitado para essa etapa. Novos padrões aprovados atualizam o mesmo diretório, com origem, data e escopo; não ficam apenas na conversa ou em cópias locais. Este fluxo não instala um agente de compras no produto nem amplia os limites dos perfis.
 
