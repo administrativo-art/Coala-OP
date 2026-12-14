@@ -35,17 +35,33 @@ class MemoryQueue : UploadQueue {
     override suspend fun draft(uid: String, id: String) = purchaseDrafts[uid to id]
     override fun observe(uid: String) = rows.map { entries -> entries.filter { it.owner == uid } }
     override suspend fun enqueue(uid: String, upload: PendingUpload) {
+        if (payloads[uid to upload.submissionId]?.ocr != null) return
         payloads[uid to upload.submissionId] = upload
         if (rows.value.none { it.id == upload.submissionId && it.owner == uid }) rows.value += QueueRow(uid, upload.submissionId, 0)
     }
     override suspend fun payload(uid: String, id: String) = payloads.getValue(uid to id)
+    override suspend fun checkpointOcr(uid: String, id: String, reading: UploadOcr): PendingUpload {
+        val current = payloads.getValue(uid to id)
+        val prepared = current.takeIf { it.ocr != null } ?: current.copy(ocr = reading)
+        payloads[uid to id] = prepared
+        return prepared
+    }
     override suspend fun acknowledged(uid: String, id: String) = acks[uid to id]
     override suspend fun list(uid: String) = rows.value.filter { it.owner == uid }
-    override suspend fun markUploaded(uid: String, id: String, response: UploadResponse) { acks[uid to id] = response; rows.value = rows.value.map { if (it.owner == uid && it.id == id) it.copy(state = "UPLOADED") else it } }
-    override suspend fun markFailed(uid: String, id: String, failure: AppFailure) { rows.value = rows.value.map { if (it.owner == uid && it.id == id) it.copy(error = failure.message, retryCount = it.retryCount + 1, state = if (failure.retryable) "READY" else "BLOCKED") else it } }
+    override suspend fun markUploaded(uid: String, id: String, response: UploadResponse) {
+        val evidence = response.submission.kind == "cash_withdrawal_evidence"
+        if (evidence) {
+            com.coalaone.go.domain.Rules.validateEvidenceAcknowledgement(payloads.getValue(uid to id), response)
+            payloads[uid to id] = payloads.getValue(uid to id).copy(receipts = emptyList(), paymentProofs = emptyList())
+        }
+        if (rows.value.any { it.owner == uid && it.id == id && it.state == "RECEIVED" }) return
+        acks[uid to id] = response
+        rows.value = rows.value.map { if (it.owner == uid && it.id == id) it.copy(state = if (evidence) "RECEIVED" else "UPLOADED") else it }
+    }
+    override suspend fun markFailed(uid: String, id: String, failure: AppFailure) { rows.value = rows.value.map { if (it.owner == uid && it.id == id && it.state != "RECEIVED") it.copy(error = failure.message, retryCount = it.retryCount + 1, state = if (failure.retryable) "READY" else "BLOCKED") else it } }
     override suspend fun retry(uid: String, id: String) { rows.value = rows.value.map { if (it.owner == uid && it.id == id && it.state == "BLOCKED") it.copy(state = "READY") else it } }
     override suspend fun confirmed(uid: String, id: String, response: PurchaseResponse) { rows.value = rows.value.filterNot { it.owner == uid && it.id == id && it.state == "UPLOADED" }; payloads.remove(uid to id); purchaseDrafts.remove(uid to id) }
-    override suspend fun discard(uid: String, id: String) { rows.value = rows.value.filterNot { it.owner == uid && it.id == id }; payloads.remove(uid to id); acks.remove(uid to id); purchaseDrafts.remove(uid to id) }
+    override suspend fun discard(uid: String, id: String) { if (rows.value.any { it.owner == uid && it.id == id && it.state == "RECEIVED" }) return; rows.value = rows.value.filterNot { it.owner == uid && it.id == id }; payloads.remove(uid to id); acks.remove(uid to id); purchaseDrafts.remove(uid to id) }
 }
 class MemoryDrafts : CountDraftStore {
     val values = mutableMapOf<Pair<String, String>, StoredCountDraft>()
@@ -80,7 +96,7 @@ class MemoryTimeOfflineQueue : TimeOfflineQueue {
     }
     override suspend fun failed(uid: String, id: String, failure: AppFailure) { failures += id to failure }
 }
-fun pending() = PendingUpload("11111111-1111-4111-8111-111111111111", "2026-10-01T12:00:00Z", "Compra", "cash_withdrawal", listOf(Document("nota.jpg", "image/jpeg", byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1))), emptyList())
+fun pending() = PendingUpload("11111111-1111-4111-8111-111111111111", "2026-10-01T12:00:00Z", "Compra", "cash_withdrawal", listOf(Document("nota.jpg", "image/jpeg", byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1))), emptyList(), Withdrawal("a".repeat(64), "unit", "Unidade", "2026-10-01", amountCents = 5000))
 fun purchase() = ConfirmPurchase(pending().submissionId, "unit", "Fornecedor", null, "2026-10-01", 5000, "cash_withdrawal", null, "account", "center", items = listOf(PurchaseItem("Leite", 10.0, "un", 500, 5000)))
 fun countSession() = CountSession("count", "unit", "Unidade", "pending_review", "2026-10-01T12:00:00Z", "2026-10-01T13:00:00Z", listOf(CountItem("lot", "Leite", "L1", null, 12.0, "caixa")))
 fun repository(auth: TestAuth = TestAuth(), api: ApiService = DemoApi()) = ApiRepository(api, DemoApi(), RuntimeMode(auth), object : ReceiptOcr() {

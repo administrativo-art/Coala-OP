@@ -34,6 +34,15 @@ function regionalPayrollFilePath(id: string, relative: string, record: Data, cyc
 /** These paths come from the existing producers. A source record cannot redirect a reader to another artifact. */
 export function contextFileReference(source: ContextArchiveSource, id: string, record: Data, scope: { workspaceId: string; parentId?: string; fiscalBucket?: string }): ContextFileReference | null {
   if (!segment(id)) return null;
+  if (source === "cashWithdrawalEvidence") {
+    const digest = hash(record.sha256), path = text(record.storagePath), mimeType = text(record.contentType);
+    if (record.workspaceId !== scope.workspaceId || record.status !== "stored" || !segment(scope.workspaceId) || !segment(record.sourceId)
+      || !digest || !mimeType || !["image/png", "image/jpeg", "image/webp"].includes(mimeType)
+      || !Number.isSafeInteger(record.size) || Number(record.size) <= 0 || Number(record.size) > 15 * 1024 * 1024) return null;
+    const extension = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : "webp";
+    const expected = `financial/cash-withdrawal-evidence/${scope.workspaceId}/${record.sourceId}/${id}/${digest}.${extension}`;
+    return path === expected ? { path, hash: digest, size: Number(record.size), filename: text(record.filename) ?? `sangria.${extension}`, mimeType } : null;
+  }
   if (source === "aso" || source === "accountant") {
     if (!segment(scope.parentId)) return null;
     const validKind = source === "aso" ? ["aso_admission_referral", "aso_dismissal_referral"].includes(String(record.kind)) : record.kind === "accountant_admission_form";

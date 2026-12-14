@@ -111,6 +111,7 @@ export async function confirmLocalPurchase(raw: unknown, actor: ServerUserContex
   if (!sourceMessage.exists || sourceMessage.get("workspaceId") !== actor.workspace_id || sourceMessage.get("provider") !== "mobile") {
     failure("DOCUMENT_NOT_FOUND", "Envio da nota não encontrado.", "NOT_FOUND");
   }
+  if (sourceMessage.get("mobilePurchaseWorkflow") === "deferred_cash_audit_v1") failure("EVIDENCE_ONLY", "A foto foi vinculada à sangria. Este envio documental não confirma compra pelo aplicativo.", "CONFLICT");
   if (!actor.isDefaultAdmin && sourceMessage.get("submittedBy.userId") !== actor.userDoc.id) {
     failure("DOCUMENT_FORBIDDEN", "O envio pertence a outro usuário.", "AUTHORIZATION");
   }

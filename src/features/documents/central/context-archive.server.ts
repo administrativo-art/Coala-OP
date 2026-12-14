@@ -9,7 +9,7 @@ import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { repPDbAdmin } from "@/lib/firebase-rep-p-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import type { ServerUserContext } from "@/lib/auth-server";
-import { canAccessUnit } from "@/lib/unit-access";
+import { canAccessUnit, resolveUnitAccess } from "@/lib/unit-access";
 import { assertEmployeeUnitAccess } from "@/features/hr/lib/employee-document-access-server";
 import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { getOwnRepPReceipt } from "@/features/dp/rep-p/service.server";
@@ -133,7 +133,16 @@ export async function contextArchivePage(source: ContextArchiveSource, actor: Se
   const position = decode(source, cursor);
   if (source === "aso" || source === "accountant") return admissionPage(source, actor, limit, position);
   let query: Query;
-  if (source === "paymentProof") {
+  if (source === "cashWithdrawalEvidence") {
+    const units = resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin });
+    if (!units.allUnits && !units.unitIds.length) return { items: [], nextCursor: null };
+    query = financialDbAdmin.collection("cashWithdrawalDocuments").where("workspaceId", "==", actor.workspace_id);
+    // Query must reduce unit scope before metadata is loaded. Narrow profiles above the query limit use explicit per-unit folders.
+    if (!units.allUnits) {
+      if (units.unitIds.length > 30) throw fail();
+      query = query.where("unitId", "in", units.unitIds);
+    }
+  } else if (source === "paymentProof") {
     query = financialDbAdmin.collection("bankPaymentRequests");
     if (!actor.isDefaultAdmin) query = query.where("workspaceId", "==", actor.workspace_id);
     query = query.select("workspaceId", "description", "paidAt", "createdAt", "proofStoragePath");
@@ -155,6 +164,7 @@ export async function contextArchivePage(source: ContextArchiveSource, actor: Se
   const uniformAccess: Record<string, Promise<boolean>> = {};
   for (const doc of page.docs.slice(0, limit)) {
     const record = data(doc);
+    if (source === "cashWithdrawalEvidence" && (record.workspaceId !== actor.workspace_id || !canAccessUnit(actor.userDoc, text(record.unitId), { isDefaultAdmin: actor.isDefaultAdmin }))) continue;
     if (source === "paymentProof" && (!contextWorkspaceAllowed(record, actor.workspace_id, actor.isDefaultAdmin) || !text(record.proofStoragePath))) continue;
     if (source === "uniforms") {
       const person = text(record.collaboratorUserId) ?? "";
@@ -168,7 +178,7 @@ export async function contextArchivePage(source: ContextArchiveSource, actor: Se
     const title = source === "paymentProof" ? text(record.description) ?? "Comprovante de pagamento" : source === "uniforms" ? text(object(record.term).fileName) ?? "Termo de uniforme" : text(record.filename) ?? CONTEXT_ARCHIVE_FOLDERS[source].label;
     const reference = (source === "receipts" || source === "pilotReceipts") ? null : contextFileReference(source, doc.id, record, { workspaceId: actor.workspace_id, fiscalBucket: process.env.REP_P_FISCAL_STORAGE_BUCKET?.trim() });
     const available = source === "receipts" || source === "pilotReceipts" || Boolean(reference);
-    items.push({ id: doc.id, available, title: zip ? `${title}.zip` : title, updatedAt: text(record.paidAt) ?? text(record.generatedAt) ?? text(record.issuedAt) ?? text(record.occurredAt) ?? text(record.createdAt), pdfAvailable: !zip && available, mimeType: zip ? "application/zip" : "application/pdf", fileUrl: fileUrl(source, doc.id), description: available ? CONTEXT_ARCHIVE_FOLDERS[source].label : "Arquivamento requer conferência na origem" });
+    items.push({ id: doc.id, available, title: zip ? `${title}.zip` : title, updatedAt: text(record.paidAt) ?? text(record.generatedAt) ?? text(record.issuedAt) ?? text(record.occurredAt) ?? text(record.createdAt), pdfAvailable: !zip && available, mimeType: reference?.mimeType ?? (zip ? "application/zip" : "application/pdf"), fileUrl: fileUrl(source, doc.id), description: available ? CONTEXT_ARCHIVE_FOLDERS[source].label : "Arquivamento requer conferência na origem" });
   }
   return { items, nextCursor: page.size > limit ? encode({ source, id: page.docs[limit - 1].id }) : null };
 }
@@ -203,7 +213,11 @@ export async function readContextArchiveFile(source: ContextArchiveSource, actor
     return { bytes: receipt.bytes, filename: receipt.filename, mimeType: "application/pdf" };
   }
   let record: Record<string, unknown>;
-  if (source === "regionalPayroll") {
+  if (source === "cashWithdrawalEvidence") {
+    const doc = await financialDbAdmin.collection("cashWithdrawalDocuments").doc(id).get();
+    record = doc.data() ?? {};
+    if (!doc.exists || record.workspaceId !== actor.workspace_id || !canAccessUnit(actor.userDoc, text(record.unitId), { isDefaultAdmin: actor.isDefaultAdmin })) throw fail();
+  } else if (source === "regionalPayroll") {
     assertPayrollArchiveActor(actor);
     if (!parentId) throw fail();
     const cycle = await allowedPayrollCycle(actor, parentId);

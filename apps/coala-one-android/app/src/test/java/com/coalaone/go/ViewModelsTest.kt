@@ -628,6 +628,40 @@ class ViewModelsTest {
         val key = vm.state.value.drafts.keys.first(); vm.edit(key, "0", ""); vm.confirm(); advanceUntilIdle()
         assertEquals(0, sends); assertNotNull(vm.feedback.value.error)
     }
+    @Test fun cashEvidenceKeepsItsDayAndReceiptWithoutReviewOrFinancialCalls() = runTest {
+        var confirms = 0; var lookups = 0
+        var fieldsSent = emptyMap<String, String>()
+        val api = object : ApiService by DemoApi() {
+            override suspend fun upload(fields: Map<String, okhttp3.RequestBody>, documents: List<okhttp3.MultipartBody.Part>, expectedOwner: String?): UploadResponse {
+                fieldsSent = fields.mapValues { (_, body) -> okio.Buffer().also(body::writeTo).readUtf8() }
+                return DemoApi().upload(fields, documents, expectedOwner)
+            }
+            override suspend fun confirm(request: ConfirmPurchase): PurchaseResponse { confirms++; error("Must not confirm evidence") }
+            override suspend fun supplierByCnpj(cnpj: String): SupplierLookup { lookups++; error("Must not review evidence") }
+        }
+        val repo = ApiRepository(api, DemoApi(), mode, object : ReceiptOcr() {
+            override suspend fun read(documents: List<Document>): OcrReading = throw IOException("OCR unavailable")
+        })
+        val vm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
+        runCurrent()
+        val withdrawal = vm.state.value.withdrawals!!.withdrawals.first()
+        vm.select("cash_withdrawal", withdrawal); vm.attach(pending().receipts.single(), false)
+        val id = vm.state.value.selected!!.submissionId
+        vm.upload(); advanceUntilIdle()
+        assertEquals(id, fieldsSent["submissionId"])
+        assertEquals(withdrawal.sourceId, fieldsSent["withdrawalSourceId"])
+        assertEquals(withdrawal.date, fieldsSent["withdrawalDate"])
+        assertEquals(withdrawal.unitId, fieldsSent["unitId"])
+        assertEquals("RECEIVED", queue.rows.value.single().state)
+        assertTrue(queue.payload(auth.current!!.uid, id).receipts.isEmpty())
+        assertNotNull(vm.state.value.evidence); assertNull(vm.state.value.review)
+        assertEquals("unavailable", vm.state.value.evidence!!.ocrStatus)
+        vm.confirm(); advanceUntilIdle(); assertEquals(0, confirms); assertEquals(0, lookups)
+        vm.leaveReview(); vm.resume(queue.rows.value.single()); advanceUntilIdle()
+        assertEquals(withdrawal.sourceId, vm.state.value.evidence!!.sourceId)
+        assertNull(vm.state.value.review)
+        vm.discard(id); advanceUntilIdle(); assertEquals("RECEIVED", queue.rows.value.single().state)
+    }
     @Test fun purchaseUploadKeepsUuidAndQueueUntilConfirmationThenRetriesPendingStock() = runTest {
         var sentId = ""; var confirms = 0
         val api = object : ApiService by DemoApi() {
@@ -638,12 +672,12 @@ class ViewModelsTest {
             override suspend fun confirm(request: ConfirmPurchase): PurchaseResponse { confirms++; assertEquals(sentId, request.submissionId); return PurchaseResponse(PurchaseResult("p", "confirmed", stockEntry = if (confirms == 1) "pending" else "done")) }
         }
         val repo = repository(auth, api); val vm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
-        runCurrent(); vm.select("cash_withdrawal"); val id = vm.state.value.selected!!.submissionId; vm.attach(pending().receipts.single(), false); vm.upload(); advanceUntilIdle()
+        runCurrent(); vm.select("company_payment"); val id = vm.state.value.selected!!.submissionId; vm.attach(pending().receipts.single(), false); vm.upload(); advanceUntilIdle()
         assertEquals(id, sentId); assertEquals("UPLOADED", queue.rows.value.single().state); assertNotNull(vm.state.value.review)
         assertEquals("item_not_found", vm.state.value.review!!.items.single().aiTreatment)
         assertEquals("Não há produto compatível.", vm.state.value.review!!.items.single().aiReason)
         // The simulation has several units, so a purchase without a withdrawal needs the unit chosen in the review.
-        vm.review(vm.state.value.review!!.copy(unitId = "simulation-unit", accountPlanId = "account", resultCenterId = "center")); vm.confirm(); advanceUntilIdle()
+        vm.review(vm.state.value.review!!.copy(unitId = "simulation-unit", accountPlanId = "account", resultCenterId = "center", companyPaymentMethod = "pix")); vm.confirm(); advanceUntilIdle()
         assertEquals(2, confirms); assertTrue(queue.rows.value.isEmpty()); assertNull(vm.state.value.review)
     }
     @Test fun purchaseDraftSurvivesRecreationAndNewReadingOnlyFillsGaps() = runTest {
@@ -655,7 +689,7 @@ class ViewModelsTest {
         }
         val repo = repository(auth, api)
         val firstVm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
-        runCurrent(); firstVm.select("cash_withdrawal"); firstVm.attach(pending().receipts.single(), false)
+        runCurrent(); firstVm.select("company_payment"); firstVm.attach(pending().receipts.single(), false)
         firstVm.upload(); advanceUntilIdle()
         val original = firstVm.state.value.review!!
         firstVm.review(original.copy(supplierName = "Corrigido", purchaseDate = "2026-10-03", totalCents = 6000))
@@ -691,7 +725,7 @@ class ViewModelsTest {
         }
         val repo = ApiRepository(api, DemoApi(), mode, reader)
         val vm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
-        runCurrent(); vm.select("cash_withdrawal"); vm.attach(pending().receipts.single(), false)
+        runCurrent(); vm.select("company_payment"); vm.attach(pending().receipts.single(), false)
         val id = vm.state.value.selected!!.submissionId
         vm.upload(); runCurrent(); assertTrue(vm.state.value.reading)
         auth.signOut(); runCurrent(); gate.complete(Unit); advanceUntilIdle()
@@ -704,14 +738,17 @@ class ViewModelsTest {
     @Test fun noteKeptForWithdrawalShowsOnItsCardAndCancelsOnServerThenPhone() = runTest {
         val cancelled = mutableListOf<String>(); var failCancel = true
         val api = object : ApiService by DemoApi() {
-            override suspend fun cancelUpload(request: CancelUpload): CancelUploadResponse { if (failCancel) throw IOException(); cancelled += request.submissionId; return CancelUploadResponse(CancelledUpload("cancelled")) }
+            override suspend fun cancelUpload(request: CancelUpload): CancelUploadResponse { if (failCancel) throw IOException(); cancelled += request.submissionId; return CancelUploadResponse(Submission(status = "cancelled")) }
         }
         val repo = repository(auth, api); val vm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
         runCurrent()
         val withdrawal = vm.state.value.withdrawals!!.withdrawals.first()
         vm.openUnit(withdrawal.unitId); assertEquals(withdrawal.unitId, vm.state.value.unitView)
         vm.select("cash_withdrawal", withdrawal); vm.attach(pending().receipts.single(), false); val id = vm.state.value.selected!!.submissionId
-        vm.upload(); advanceUntilIdle()
+        // A draft already analysed by the old app remains in its original review workflow.
+        queue.enqueue(auth.current!!.uid, vm.state.value.selected!!)
+        queue.markUploaded(auth.current!!.uid, id, UploadResponse(Submission("old-server", status = "pending_review", analysis = ReceiptAnalysis("Fornecedor antigo"))))
+        vm.resume(queue.rows.value.single()); advanceUntilIdle()
         assertEquals(withdrawal.sourceId, vm.state.value.queueWithdrawals[id]); assertNotNull(vm.state.value.review)
         // Offline: nothing is dropped, so the server copy is never orphaned.
         vm.discard(id); advanceUntilIdle()
@@ -724,7 +761,7 @@ class ViewModelsTest {
     @Test fun failedUploadIsRetainedAndResumesWithSameId() = runTest {
         val api = object : ApiService by DemoApi() { override suspend fun upload(fields: Map<String, okhttp3.RequestBody>, documents: List<okhttp3.MultipartBody.Part>, expectedOwner: String?): UploadResponse = throw IOException() }
         val repo = repository(auth, api); val vm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
-        runCurrent(); vm.select("cash_withdrawal"); vm.attach(pending().receipts.single(), false); val id = vm.state.value.selected!!.submissionId
+        runCurrent(); vm.select("cash_withdrawal", vm.state.value.withdrawals!!.withdrawals.first()); vm.attach(pending().receipts.single(), false); val id = vm.state.value.selected!!.submissionId
         vm.upload(); advanceUntilIdle(); assertEquals(id, queue.rows.value.single().id); assertEquals("READY", queue.rows.value.single().state)
         vm.resume(queue.rows.value.single()); advanceUntilIdle(); assertEquals(id, vm.state.value.selected!!.submissionId)
     }

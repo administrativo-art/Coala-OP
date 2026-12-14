@@ -222,6 +222,7 @@ export async function analyzeFinancialInboxMessage(
     throw new Error("Cobrança recebida não encontrada.");
   }
   if (message.status === "ignored" || message.status === "archived"
+    || message.mobilePurchaseWorkflow === "deferred_cash_audit_v1"
     || message.paymentRequestSourceType === "expense_boleto") return message;
   const messageRef = financialDbAdmin.collection("financialInboxMessages").doc(id);
   const analysisId = randomUUID();
@@ -651,6 +652,7 @@ export async function linkSuggestedInboxCharge(
 ) {
   const analyzedMessage = await getFinancialInboxMessage(id);
   if (analyzedMessage.workspaceId !== expectedWorkspaceId) throw new Error("Cobrança recebida não encontrada.");
+  if (analyzedMessage.mobilePurchaseWorkflow === "deferred_cash_audit_v1") throw new Error("A foto é evidência documental da sangria e aguarda tratamento financeiro na origem.");
   if (Boolean(provisionExpenseId) !== Boolean(documentConfirmation)) {
     throw new Error("A previsão e a confirmação documental devem ser informadas juntas.");
   }
@@ -679,6 +681,7 @@ export async function linkSuggestedInboxCharge(
     if (!messageSnapshot.exists) throw new Error("Cobrança recebida não encontrada.");
     const message = { id: messageSnapshot.id, ...messageSnapshot.data() } as FinancialInboxMessage;
     if (message.workspaceId !== expectedWorkspaceId) throw new Error("Cobrança recebida não encontrada.");
+    if (message.mobilePurchaseWorkflow === "deferred_cash_audit_v1") throw new Error("A foto é evidência documental da sangria e aguarda tratamento financeiro na origem.");
     if (message.linkedExpenseId) {
       if (validatedAccountAllocations) {
         throw new Error("A cobrança já foi conciliada; confira a despesa antes de alterar sua apropriação.");
@@ -1049,6 +1052,7 @@ export async function linkInboxChargeToExistingExpense(
     if (!expenseSnapshot.exists) throw new Error("Despesa não encontrada.");
     const message = { id: messageSnapshot.id, ...messageSnapshot.data() } as FinancialInboxMessage;
     if (message.workspaceId !== expectedWorkspaceId) throw new Error("Cobrança recebida não encontrada.");
+    if (message.mobilePurchaseWorkflow === "deferred_cash_audit_v1") throw new Error("A foto é evidência documental da sangria e aguarda tratamento financeiro na origem.");
     const expense = expenseSnapshot.data() || {};
     if (expense.workspaceId !== expectedWorkspaceId) throw new Error("Despesa não encontrada.");
     if (await isDirectExpenseBoletoTarget(transaction, expenseId, expense, installmentNumber)) {

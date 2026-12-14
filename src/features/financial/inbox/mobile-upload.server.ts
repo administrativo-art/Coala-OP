@@ -14,6 +14,7 @@ import { classifyMobileOcrAccount, extractMobilePurchaseDocuments } from "./mobi
 import { chooseMobileOcrFallback, parseMobilePurchaseOcr } from "./mobile-ocr";
 import { verifyMobileFiscalDocuments } from "./mobile-fiscal-verification.server";
 import { mobileOpenAiModel } from "./mobile-openai-models.server";
+import { CASH_WITHDRAWAL_WORKFLOW, assertCashEvidenceReadAccess, cashEvidencePendingResponse, cashEvidenceResponse, ingestCashWithdrawalEvidence } from "./cash-withdrawal-evidence.server";
 import {
   buildFinancialInboxSearchTerms,
   FINANCIAL_INBOX_SEARCH_INDEX_VERSION,
@@ -112,14 +113,25 @@ export async function getFinancialMobileUploadStatus(params: { actor: ServerUser
     if (message.get("workspaceId") !== params.actor.workspace_id || message.get("provider") !== "mobile" || message.get("providerEmailId") !== params.submissionId || message.get("submittedBy.userId") !== params.actor.userDoc.id) {
       throw new AppError({ code: "FINANCIAL_INBOX_MOBILE_STATUS_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Envio indisponível." });
     }
+    if (message.get("mobilePurchaseWorkflow") === CASH_WITHDRAWAL_WORKFLOW) {
+      assertCashEvidenceReadAccess(message.data()!, params.actor);
+      return cashEvidenceResponse(id, message.data()!);
+    }
     return { id, status: String(message.get("status") || "pending_review"), analysis: mobileAnalysis(message), analysisResult: message.get("mobilePurchaseAnalysisResult") ?? null };
   }
   if (reservation.exists) {
     if (reservation.get("workspaceId") !== params.actor.workspace_id || reservation.get("submissionId") !== params.submissionId || reservation.get("ownerId") !== params.actor.userDoc.id) {
       throw new AppError({ code: "FINANCIAL_INBOX_MOBILE_STATUS_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Envio indisponível." });
     }
+    if (reservation.get("workflow") === CASH_WITHDRAWAL_WORKFLOW) {
+      const archive = await financialDbAdmin.collection("cashWithdrawalDocuments").doc(id).get();
+      if (!archive.exists) throw new AppError({ code: "CASH_EVIDENCE_ARCHIVE_MISSING", kind: "CONFLICT", safeMessage: "A referência da foto precisa de conferência. Preserve o envio no aparelho." });
+      return cashEvidencePendingResponse(id, params.submissionId, archive.data()!, params.actor, reservation.get("expiresAt"));
+    }
     return { id, status: reservation.get("status") === "cancelled" ? "cancelled" : Date.parse(String(reservation.get("expiresAt") ?? "")) > Date.now() ? "processing" : "expired", analysis: null, analysisResult: null };
   }
+  const archive = await financialDbAdmin.collection("cashWithdrawalDocuments").doc(id).get();
+  if (archive.exists) return cashEvidencePendingResponse(id, params.submissionId, archive.data()!, params.actor);
   return { id, status: "not_found", analysis: null, analysisResult: null };
 }
 
@@ -136,6 +148,7 @@ export async function ingestFinancialMobileUpload(params: {
   paymentProofs: MobileUploadDocument[];
 }) {
   const { actor, metadata } = params;
+  if (metadata.fundingSource === "cash_withdrawal") return ingestCashWithdrawalEvidence(params);
   const documentId = mobileInboxDocumentId(actor.workspace_id, metadata.submissionId);
   const reference = financialDbAdmin.collection("financialInboxMessages").doc(documentId);
   function assertMatchingReplay(snapshot: FirebaseFirestore.DocumentSnapshot) {
@@ -454,14 +467,20 @@ export async function cancelFinancialMobileUpload(params: { actor: ServerUserCon
     const snapshot = await transaction.get(reference);
     // Never uploaded (or another workspace): the phone only has to drop its copy.
     if (!snapshot.exists || snapshot.get("workspaceId") !== actor.workspace_id || snapshot.get("provider") !== "mobile") {
-      const reservation = await transaction.get(reservationRef);
+      const [reservation, archive] = await Promise.all([transaction.get(reservationRef), transaction.get(financialDbAdmin.collection("cashWithdrawalDocuments").doc(reference.id))]);
+      if (archive.exists) return { ...cashEvidencePendingResponse(reference.id, params.submissionId, archive.data()!, actor, reservation.get("expiresAt")), cancellation: "preserved" as const };
       if (!reservation.exists || reservation.get("workspaceId") !== actor.workspace_id || reservation.get("submissionId") !== params.submissionId) return { status: "not_found" as const };
       if (!actor.isDefaultAdmin && reservation.get("ownerId") !== actor.userDoc.id) throw new AppError({ code: "FINANCIAL_INBOX_MOBILE_CANCEL_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "O envio pertence a outro usuário." });
+      if (reservation.get("workflow") === CASH_WITHDRAWAL_WORKFLOW) throw new AppError({ code: "CASH_EVIDENCE_ARCHIVE_MISSING", kind: "CONFLICT", safeMessage: "A referência da foto precisa de conferência. Preserve o envio no aparelho." });
       if (reservation.get("status") !== "cancelled") transaction.update(reservationRef, { status: "cancelled", cancelledAt: now });
       return { status: "cancelled" as const };
     }
     if (!actor.isDefaultAdmin && snapshot.get("submittedBy.userId") !== actor.userDoc.id) {
       throw new AppError({ code: "FINANCIAL_INBOX_MOBILE_CANCEL_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "O envio pertence a outro usuário." });
+    }
+    if (snapshot.get("mobilePurchaseWorkflow") === CASH_WITHDRAWAL_WORKFLOW) {
+      assertCashEvidenceReadAccess(snapshot.data()!, actor);
+      return { ...cashEvidenceResponse(reference.id, snapshot.data()!), cancellation: "already_received" as const };
     }
     if (snapshot.get("localPurchaseId")) {
       throw new AppError({ code: "FINANCIAL_INBOX_MOBILE_CANCEL_CONFIRMED", kind: "CONFLICT", safeMessage: "A compra já foi confirmada; peça o estorno em Compras." });
@@ -533,6 +552,7 @@ export async function reanalyzeFinancialMobileUpload(params: { actor: ServerUser
     if (eligibility === "forbidden") {
       throw new AppError({ code: "MOBILE_REANALYZE_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "O envio pertence a outro usuário." });
     }
+    if (snapshot.get("mobilePurchaseWorkflow") === CASH_WITHDRAWAL_WORKFLOW) throw new AppError({ code: "CASH_EVIDENCE_REVIEW_UNAVAILABLE", kind: "VALIDATION", safeMessage: "A foto foi recebida como evidência da sangria; não há leitura de compra para refazer neste fluxo." });
     if (eligibility === "state") {
       throw new AppError({ code: "MOBILE_REANALYZE_STATE", kind: "CONFLICT", safeMessage: "Este envio não está disponível para nova leitura." });
     }
