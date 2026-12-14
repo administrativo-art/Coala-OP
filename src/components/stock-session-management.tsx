@@ -40,6 +40,9 @@ import { useBaseProducts } from '@/hooks/use-base-products';
 import { useItemAddition } from '@/hooks/use-item-addition';
 import { formatStockExpiryDate, getStockExpiryAlert, getStockExpirySummary, type StockExpiryAlertLevel } from '@/lib/stock-expiry-alert';
 import { canAccessUnit } from '@/lib/unit-access';
+import { isStockCountV2, stockCountItemForDisplay, STOCK_COUNT_LEGACY_MESSAGE } from '@/features/stock-count/quantity-contract';
+import { measuredInputFromDisplay, type StockCountMeasuredItemInput } from '@/features/stock-count/input-contract';
+import { LegacyCountRecords } from '@/features/stock-count/legacy-count-records';
 import {
   filterVisibleOpenStockCountSessions,
   isStockCountSessionOwnedByUser,
@@ -169,11 +172,15 @@ function AuditForm({
   onSave,
   onFinalize,
   onCancel,
+  onClose,
+  onRestart,
 }: {
   session: StockAuditSession,
-  onSave: (items: StockAuditItem[]) => Promise<void>,
-  onFinalize: (items: StockAuditItem[]) => Promise<void>,
+  onSave: (items: StockCountMeasuredItemInput[]) => Promise<void>,
+  onFinalize: (items: StockCountMeasuredItemInput[]) => Promise<void>,
   onCancel: () => Promise<void>,
+  onClose: () => void,
+  onRestart: () => Promise<void>,
 }) {
   const { products, getProductFullName } = useProducts();
   const { user } = useAuth();
@@ -182,12 +189,14 @@ function AuditForm({
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
   const [isConfirmFinalizeOpen, setIsConfirmFinalizeOpen] = useState(false);
   const [isConfirmCancelOpen, setIsConfirmCancelOpen] = useState(false);
+  const [isConfirmRestartOpen, setIsConfirmRestartOpen] = useState(false);
+  const displayItems = useMemo(() => session.items.map(item => stockCountItemForDisplay(isStockCountV2(session) ? item : { ...item, measurement: undefined })), [session]);
   const { toast } = useToast();
   
   const form = useForm<AuditFormValues>({
     resolver: zodResolver(auditFormSchema),
     defaultValues: {
-      items: session.items.map(i => ({
+      items: displayItems.map(i => ({
         productId: i.productId, lotId: i.lotId, systemQuantity: i.systemQuantity,
         divergences: i.divergences || [],
         adjustments: i.adjustments || [], // Initialize new field
@@ -199,26 +208,23 @@ function AuditForm({
   const watchedItems = useWatch({ control: form.control, name: 'items' });
   const expirySummary = useMemo(() => getStockExpirySummary(session.items), [session.items]);
 
-  const getUpdatedItems = (values: AuditFormValues): StockAuditItem[] => {
+  const getUpdatedItems = (values: AuditFormValues): StockCountMeasuredItemInput[] => {
     return session.items.map((originalItem, index) => {
       const formItem = values.items[index];
       const totalDivergence = (formItem?.divergences || []).reduce((sum, d) => sum + (Number(d.quantity) || 0), 0);
       const totalAdjustment = (formItem?.adjustments || []).reduce((sum, d) => sum + (Number(d.quantity) || 0), 0);
-      const finalQuantity = originalItem.systemQuantity - totalDivergence + totalAdjustment;
+      const finalQuantity = displayItems[index].systemQuantity - totalDivergence + totalAdjustment;
       
-      return {
-        ...originalItem,
-        finalQuantity: finalQuantity,
-        divergences: formItem?.divergences || [],
-        adjustments: formItem?.adjustments || [],
-      };
+      return measuredInputFromDisplay({ lotId: originalItem.lotId, finalQuantity,
+        divergences: formItem?.divergences || [], adjustments: formItem?.adjustments || [] });
     });
   };
 
   const handleSaveAndExit = async () => {
     setIsSaving(true);
-    await onSave(getUpdatedItems(form.getValues()));
-    setIsSaving(false);
+    try { await onSave(getUpdatedItems(form.getValues())); }
+    catch (error) { toast({ variant: 'destructive', title: 'Não foi possível salvar', description: error instanceof Error ? error.message : 'Revise a contagem.' }); }
+    finally { setIsSaving(false); }
   };
   
   const handleFinalizeClick = async () => {
@@ -252,6 +258,13 @@ function AuditForm({
       }
   };
 
+  if (!isStockCountV2(session)) return <Card><CardHeader><CardTitle>Contagem anterior preservada</CardTitle><CardDescription>{STOCK_COUNT_LEGACY_MESSAGE}</CardDescription></CardHeader>
+    <CardContent className="space-y-3"><LegacyCountRecords items={session.items} /></CardContent>
+    <CardFooter className="gap-2"><Button variant="outline" onClick={onClose}>Voltar</Button><Button onClick={() => setIsConfirmRestartOpen(true)}>Revisar e reiniciar</Button></CardFooter>
+    <DeleteConfirmationDialog open={isConfirmRestartOpen} onOpenChange={setIsConfirmRestartOpen} title="Reiniciar a contagem com medidas conferidas?"
+      description="A sessão anterior será preservada como substituída. Uma nova contagem partirá dos lotes atuais, sem copiar quantidades ou justificativas antigas."
+      confirmButtonText="Preservar anterior e iniciar nova" confirmButtonVariant="default" onConfirm={() => { void onRestart(); }} /></Card>;
+
   return (
     <>
       <Card>
@@ -280,7 +293,7 @@ function AuditForm({
                   <ScrollArea className="h-[calc(80vh-280px)] pr-2">
                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                           {fields.map((field, index) => {
-                              const item = session.items[index];
+                              const item = displayItems[index];
                               const product = products.find(p => p.id === item.productId);
                               const expiryAlert = getStockExpiryAlert(
                                 item.expiryDate,
@@ -306,7 +319,7 @@ function AuditForm({
                                               )}
                                           </div>
                                           <div className="space-y-1">
-                                              <p className="font-semibold leading-tight">{product ? getProductFullName(product) : item.productName}</p>
+                                              <p className="font-semibold leading-tight">{item.productName}</p>
                                               <p className="text-sm text-muted-foreground">Lote: {item.lotNumber}</p>
                                               <div className="flex flex-wrap items-center gap-2">
                                                 <p className="text-sm text-muted-foreground">Val: {formatStockExpiryDate(item.expiryDate)}</p>
@@ -557,7 +570,7 @@ export function StockSessionManagement({ showExportButton = false }: StockSessio
     [isDefaultAdmin, itemAdditionRequests, user],
   );
   
-  const handleStartSession = async (kioskId: string) => {
+  const handleStartSession = async (kioskId: string, restartSessionId?: string) => {
     if (!user) return;
     if (stockDataLoading) {
         toast({
@@ -570,82 +583,17 @@ export function StockSessionManagement({ showExportButton = false }: StockSessio
     const kiosk = kiosks.find(k => k.id === kioskId);
     if (!kiosk) return;
 
-    const productMap = new Map(products.map(p => [p.id, p]));
-    const baseProductMap = new Map(baseProducts.map(bp => [bp.id, bp]));
-    const activeLots = lots.filter(lot => lot.kioskId === kioskId && lot.quantity > 0);
-    
-    const groupedLots: { [key: string]: LotEntry } = {};
-
-    activeLots.forEach(lot => {
-        const product = productMap.get(lot.productId);
-        if (!product || product.isArchived || product.operationalDestination === 'uniform' || product.category === 'Vestimenta') return;
-
-        const uniqueKey = `${lot.productId}-${lot.lotNumber}-${lot.expiryDate || 'no-expiry'}`;
-        
-        const existingLot = groupedLots[uniqueKey];
-        if (existingLot) {
-            existingLot.quantity += lot.quantity;
-        } else {
-            groupedLots[uniqueKey] = { ...lot };
-        }
-    });
-
-    const auditItems: StockAuditItem[] = Object.values(groupedLots).map(lot => {
-        const product = productMap.get(lot.productId)!;
-        
-        const countingUnitOption = product.defaultCountingUnit || 'package';
-        let displayUnit = 'un';
-        if (countingUnitOption === 'package') {
-            displayUnit = product.packageType || product.unit || 'un';
-        } else if (countingUnitOption === 'base') {
-            const baseProduct = product.baseProductId ? baseProductMap.get(product.baseProductId) : null;
-            displayUnit = baseProduct?.unit || 'un';
-        } else if (countingUnitOption === 'content') {
-            displayUnit = product.unit || 'un';
-        }
-        
-        let systemQuantity = lot.quantity;
-        
-        return {
-            productId: lot.productId,
-            productName: getProductFullName(product),
-            lotId: lot.id, 
-            lotNumber: lot.lotNumber,
-            expiryDate: lot.expiryDate || '',
-            systemQuantity: systemQuantity,
-            displayUnit: displayUnit,
-            finalQuantity: systemQuantity,
-            divergences: [],
-            adjustments: [],
-        };
-    });
-    
-    if (auditItems.length === 0) {
-        toast({
-            variant: "destructive",
-            title: "Quiosque Vazio",
-            description: "Não há lotes em estoque para contar neste quiosque.",
-        });
-        return;
-    }
-
-    const newSessionData: Omit<StockAuditSession, 'id'> = {
-      kioskId: kiosk.id, kioskName: kiosk.name, status: 'pending_review',
-      auditedBy: { userId: user.id, username: user.username },
-      startedAt: new Date().toISOString(), items: auditItems,
-    };
-
-    const newId = await addAuditSession(newSessionData);
-    if (newId) {
-        setActiveSession({ id: newId, ...newSessionData });
-    }
+    try {
+      const session = await addAuditSession({ kioskId: kiosk.id, quantityContractVersion: 2, ...(restartSessionId ? { restartSessionId } : {}) });
+      if (session) setActiveSession(session);
+    } catch (error) { toast({ variant: 'destructive', title: 'Não foi possível iniciar', description: error instanceof Error ? error.message : 'Revise os cadastros da contagem.' }); }
   };
   
-  const handleFinalize = async (items: StockAuditItem[]) => {
+  const handleFinalize = async (items: StockCountMeasuredItemInput[]) => {
     if (!activeSession || !user) return;
     try {
         await updateAuditSession(activeSession.id, {
-            items, status: 'completed', completedAt: new Date().toISOString(),
+            measuredItems: items, status: 'completed',
         });
         setActiveSession(null);
         await loadOpenSessions();
@@ -662,9 +610,9 @@ export function StockSessionManagement({ showExportButton = false }: StockSessio
     await loadOpenSessions();
   };
   
-   const handleSaveAndExit = async (items: StockAuditItem[]) => {
+   const handleSaveAndExit = async (items: StockCountMeasuredItemInput[]) => {
     if (!activeSession) return;
-    await updateAuditSession(activeSession.id, { items });
+    await updateAuditSession(activeSession.id, { measuredItems: items });
     toast({ title: 'Progresso salvo!', description: 'Sua contagem foi salva para continuar depois.' });
     setActiveSession(null);
     await loadOpenSessions();
@@ -675,7 +623,7 @@ export function StockSessionManagement({ showExportButton = false }: StockSessio
   };
 
   if (activeSession) {
-    return <AuditForm session={activeSession} onSave={handleSaveAndExit} onFinalize={handleFinalize} onCancel={handleCancelAudit} />;
+    return <AuditForm session={activeSession} onSave={handleSaveAndExit} onFinalize={handleFinalize} onCancel={handleCancelAudit} onClose={() => setActiveSession(null)} onRestart={() => handleStartSession(activeSession.kioskId, activeSession.id)} />;
   }
 
   const canPerform = permissions.stock.stockCount.perform;

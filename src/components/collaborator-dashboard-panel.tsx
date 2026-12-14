@@ -51,6 +51,9 @@ import { useAllTasks } from "@/hooks/use-all-tasks";
 import { useReposition } from "@/hooks/use-reposition";
 import { useToast } from "@/hooks/use-toast";
 import { useStockAudit } from "@/hooks/use-stock-audit";
+import { isStockCountV2, stockCountItemForDisplay, STOCK_COUNT_LEGACY_MESSAGE } from "@/features/stock-count/quantity-contract";
+import { measuredInputFromDisplay } from "@/features/stock-count/input-contract";
+import { LegacyCountRecords } from "@/features/stock-count/legacy-count-records";
 import { useKiosks } from "@/hooks/use-kiosks";
 import { useDPStore } from "@/store/use-dp-store";
 import type { DPShift, EmployeeGoal, GoalPeriodDoc, RepositionActivity, StockAuditItem, StockAuditSession } from "@/types";
@@ -781,18 +784,20 @@ function CountSummary({ session }: { session: StockAuditSession }) {
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const displayItems = useMemo(() => session.items.map(item => stockCountItemForDisplay(isStockCountV2(session) ? item : { ...item, measurement: undefined })), [session]);
+
   const itemKey = (item: StockAuditItem) => `${item.productId}-${item.lotId}`;
 
   useEffect(() => {
     const seed: Record<string, number> = {};
-    session.items.forEach((item) => {
+    displayItems.forEach((item) => {
       seed[itemKey(item)] = item.finalQuantity ?? 0;
     });
     setQuantities(seed);
     setTouched(new Set());
     setSaved(false);
     setSaveError(null);
-  }, [session]);
+  }, [session, displayItems]);
 
   const total = session.items.length;
   const counted = touched.size;
@@ -810,15 +815,13 @@ function CountSummary({ session }: { session: StockAuditSession }) {
     try {
       setSaving(true);
       setSaveError(null);
-      const updatedItems = session.items.map((item) => ({
-        ...item,
-        finalQuantity: quantities[itemKey(item)] ?? item.finalQuantity ?? 0,
-      }));
-      await updateAuditSession(session.id, {
-        items: updatedItems,
-        status: "completed",
-        completedAt: new Date().toISOString(),
+      const measuredItems = displayItems.map((item) => {
+        const finalQuantity = quantities[itemKey(item)] ?? item.finalQuantity;
+        return measuredInputFromDisplay({ ...item, finalQuantity,
+          divergences: finalQuantity === item.finalQuantity ? item.divergences : [],
+          adjustments: finalQuantity === item.finalQuantity ? item.adjustments : [] });
       });
+      await updateAuditSession(session.id, { measuredItems, status: "completed" });
       setSaved(true);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Falha ao concluir a contagem.");
@@ -826,6 +829,11 @@ function CountSummary({ session }: { session: StockAuditSession }) {
       setSaving(false);
     }
   };
+
+  if (!isStockCountV2(session)) return <div className="space-y-3">
+    <p>{STOCK_COUNT_LEGACY_MESSAGE}</p><LegacyCountRecords items={session.items} />
+    <a href="/dashboard/stock/count" className="underline">Abrir revisão da contagem</a>
+  </div>;
 
   return (
     <div className="space-y-4">
@@ -853,7 +861,7 @@ function CountSummary({ session }: { session: StockAuditSession }) {
       ) : null}
 
       <div className="space-y-2">
-        {session.items.map((item) => {
+        {displayItems.map((item) => {
           const key = itemKey(item);
           const isTouched = touched.has(key);
           const expiryAlert = getStockExpiryAlert(item.expiryDate);

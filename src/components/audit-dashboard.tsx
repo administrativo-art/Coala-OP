@@ -101,7 +101,7 @@ export function AuditDashboard() {
     let itemsWithDivergence = 0;
     let expiringLots = 0;
 
-    const allItems = filteredData.flatMap(s => s.items);
+    const allItems = filteredData.filter(s => s.status !== 'superseded').flatMap(s => s.items);
 
     allItems.forEach(item => {
       totalSystemQty += item.systemQuantity;
@@ -127,7 +127,7 @@ export function AuditDashboard() {
 
   const divergenceByProduct = useMemo(() => {
       const divergenceMap = new Map<string, { name: string; divergence: number }>();
-      filteredData.flatMap(s => s.items).forEach(item => {
+      filteredData.filter(s => s.status !== 'superseded').flatMap(s => s.items).forEach(item => {
           const diff = item.finalQuantity - item.systemQuantity;
           if(diff !== 0) {
               const current = divergenceMap.get(item.productId) || { name: item.productName, divergence: 0 };
@@ -139,14 +139,16 @@ export function AuditDashboard() {
   }, [filteredData]);
 
   const statusDistribution = useMemo(() => {
-      const counts = { completed: 0, pending_review: 0 };
+      const counts = { completed: 0, pending_review: 0, superseded: 0 };
       filteredData.forEach(s => {
           if (s.status === 'completed') counts.completed++;
           if (s.status === 'pending_review') counts.pending_review++;
+          if (s.status === 'superseded') counts.superseded++;
       });
       return [
           { name: 'Concluídas', value: counts.completed, fill: 'hsl(var(--chart-2))' },
           { name: 'Pendentes', value: counts.pending_review, fill: 'hsl(var(--chart-4))' },
+          { name: 'Substituídas', value: counts.superseded, fill: 'hsl(var(--muted-foreground))' },
       ];
   }, [filteredData]);
 
@@ -221,7 +223,7 @@ export function AuditDashboard() {
                         <XAxis type="number" />
                         <YAxis type="category" dataKey="name" width={80} interval={0} tick={{ fontSize: 12 }} />
                         <Tooltip />
-                        <Bar dataKey="divergence" name="Divergência (un.)" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} />
+                        <Bar dataKey="divergence" name="Divergência (embalagens)" fill="hsl(var(--primary))" radius={[0, 4, 4, 0]} />
                     </BarChart>
                 </ResponsiveContainer>
                 ) : <div className="h-[300px] flex items-center justify-center text-muted-foreground"><Inbox/> Sem divergências no período.</div> }
@@ -261,7 +263,7 @@ export function AuditDashboard() {
                         <TableRow key={session.id}>
                             <TableCell>{session.kioskName}</TableCell>
                             <TableCell>{session.auditedBy.username}</TableCell>
-                            <TableCell><Badge variant={session.status === 'completed' ? 'default' : 'secondary'}>{session.status === 'completed' ? 'Concluída' : 'Pendente'}</Badge></TableCell>
+                            <TableCell><Badge variant={session.status === 'completed' ? 'default' : 'secondary'}>{session.status === 'completed' ? 'Concluída' : session.status === 'superseded' ? 'Substituída' : 'Pendente'}</Badge></TableCell>
                             <TableCell>{format(parseISO(session.startedAt), 'dd/MM/yyyy HH:mm')}</TableCell>
                         </TableRow>
                      )) : (

@@ -19,6 +19,13 @@ export async function paymentCliFetch(url: string, init: RequestInit, fetcher: t
   if (!origins.has(target.origin) || target.username || target.password) {
     throw new PaymentCliError("Destino não permitido pela CLI.");
   }
+  if (target.origin === 'https://op.coalashakes.com' && target.pathname.startsWith('/api/dp/')) {
+    if (target.href !== 'https://op.coalashakes.com/api/dp/time-recording/signer-status'
+      || init.method !== 'GET' || init.body !== undefined) throw new PaymentCliError('A CLI permite somente GET exato de metadados do assinador REP-P.');
+  }
+  if (target.origin === 'https://op.coalashakes.com' && target.pathname.startsWith('/api/integrations/ccg/')) {
+    if (target.href !== 'https://op.coalashakes.com/api/integrations/ccg/wsdl-discovery' || init.method !== 'GET' || init.body !== undefined) throw new PaymentCliError('A CLI permite somente GET exato de descoberta WSDL CCG.');
+  }
   try {
     // No retry: a failed or timed-out submission can already have reached the server.
     const response = await fetcher(url, {

@@ -12,7 +12,7 @@ import { transportVoucherRequestCreateSchema } from "../src/features/hr/requests
 import { ownPayrollSignatureActionSchema, payrollConversationActionSchema } from "../src/features/dp/payroll-cycle/model";
 
 const fixtures = JSON.parse(readFileSync("apps/coala-one-android/app/build/contract-fixtures.json", "utf8")) as Record<string, unknown>;
-const schemas = { purchase: confirmLocalPurchaseSchema, link: linkLocalPurchaseWithdrawalSchema, receive: receiveMobileRepositionSchema, count: saveMobileCountSchema, cancel: cancelMobileCountSchema, start: startMobileCountSchema, pair: signageMobileScreenSchema,
+const schemas = { purchase: confirmLocalPurchaseSchema, link: linkLocalPurchaseWithdrawalSchema, receive: receiveMobileRepositionSchema, count: saveMobileCountSchema, cancel: cancelMobileCountSchema, start: startMobileCountSchema, startRestart: startMobileCountSchema, pair: signageMobileScreenSchema,
   marking: repPMarkingSchema, offlinePermit: repPOfflinePermitSchema,
   adjustmentInclude: createAdjustmentSchema, adjustmentDiscard: createAdjustmentSchema, adjustmentCorrect: createAdjustmentSchema,
   absencePreview: absenceRequestPreviewRouteSchema, absenceDraft: createAbsenceDraftSchema, absenceDraftWithFiles: createAbsenceDraftSchema, absenceSubmit: absenceActionSchema,

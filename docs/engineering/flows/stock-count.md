@@ -38,10 +38,95 @@ O [teste de fluxo de contagem](../../../tests/unit/stock-count-flow.test.ts) é 
 
 ## Criação e cancelamento rastreados
 
-Na [API registry](../../../src/app/api/registry/[...path]/route.ts), POST `stock-audit` normaliza payload, exige unidade/nome/itens e `canAccessUnit`, persiste sessão e chama sincronização de tarefa. PATCH valida dono antes de salvar itens ou delegar conclusão à transação de finalização. DELETE também exige dono, remove documento da sessão e depois chama `cancelStockCountTaskSafely`. Cancelamento nesse handler não executa movimento inverso nos lotes: não deve ser interpretado como estorno de contagem já aplicada. Criação/cancelamento e espelho da tarefa são etapas separadas; testes devem cobrir estado concluído, proprietário, falha de tarefa e repetição. A semântica de estorno desejada não é estabelecida pela existência do DELETE.
+Na [API registry](../../../src/app/api/registry/[...path]/route.ts), POST `stock-audit` exige unidade, adesão `quantityContractVersion: 2` e `canAccessUnit`; deriva itens e medida no servidor, devolve a sessão efetivamente criada/retomada e sincroniza a tarefa. PATCH valida dono antes de salvar itens ou delegar conclusão à transação de finalização. DELETE chama `cancelStockCountSession`: verifica dono/workspace/unidade e status aberto na mesma transação que remove a sessão; concluídas/substituídas são preservadas. A sincronização da tarefa ocorre depois. Cancelamento nesse handler não executa movimento inverso nos lotes: não deve ser interpretado como estorno de contagem já aplicada. Criação/cancelamento e espelho da tarefa são etapas separadas; testes devem cobrir estado concluído, proprietário, falha de tarefa e repetição. A semântica de estorno desejada não é estabelecida pela existência do DELETE.
 
 ## Evidências da etapa 2
 
 **Coala Go (2026-10-11, local).** O [cliente Kotlin](../../../apps/coala-one-android/README.md) usa os mesmos contratos móveis de contexto/início/save/cancelamento/foto, com rascunho cifrado por UID, preferência pelo rascunho mais recente e descarte de lotes desconhecidos. `save` parcial mantém o estado até confirmação do servidor; concluir/cancelar exige confirmação inline. Fotos passam pelo cliente autenticado. [Matriz mobile](../coala-go-parity.md) separa testes de regras/ViewModels/Compose e a homologação integrada/real pendente. O legado não foi alterado, e rascunhos Expo precisam ser salvos no servidor antes da instalação.
 
 A [verificação por grupo](../flow-verification.md) aponta testes disponíveis e lacunas na main. Execuções do worktree de correções não certificam esta base; funções ou regras isoladas não certificam o percurso completo.
+
+
+## Conversão de unidades — correção local de 14/12/2026
+
+Implementada na branch `fix/contagem-conversao-unidades`, sem publicação. A
+validação local abaixo não comprova disponibilidade no ambiente operacional nem
+homologação em aparelho. Os trechos históricos anteriores sobre o contrato são
+substituídos por esta seção para sessões novas.
+
+`lots.quantity`, os saldos/justificativas persistidos em `StockAuditItem` v2 e
+`movementHistory.quantityChange` continuam em **embalagens**. Cada item guarda
+`measurement` imutável (versão, modo, unidade, fator e referências mínimas do
+produto/base) calculado pelo servidor e `physicalLots` com todos os documentos e
+seus saldos iniciais. `countingEvidence` preserva a medida informada. `displayUnit`
+é a unidade da medição: qualquer consumidor que mostrar um saldo canônico junto
+desse rótulo deve passar por `stockCountItemForDisplay`. O resumo da tarefa e os
+DTOs móveis fazem essa adaptação; o painel de divergências soma embalagens.
+
+Exibição = embalagens × fator; normalização = medida ÷ fator. Bag de 5 L/base mL:
+8 bags = 40 L = 40.000 mL; saída de 5 L resulta em 1 bag e saldo de 7 bags; 2,5 L
+resultam em 0,5 bag. Bag de 2 L usa fator 2. Caixa permanece agrupamento logístico.
+Fator inválido, grandeza incompatível e entrada não finita falham explicitamente;
+não há conversão implícita de litros para kg. Precisão canônica de nove casas,
+com rejeição de quantidade positiva que seria arredondada para zero.
+
+A web envia `quantityContractVersion: 2` na criação e no PATCH. O início recebe
+somente a unidade e o reinício opcional, e usa a sessão devolvida pelo servidor.
+O PATCH usa schema estrito distinto do DTO canônico: `{quantityContractVersion: 2,
+measuredItems: [{lotId, counted: {finalValueInCountUnit, exits, entries}}], status?}`.
+Cada justificativa medida contém `{id, reason, valueInCountUnit, notes?}`. `items`,
+`finalQuantity` e demais campos canônicos do GET não são inputs válidos; copiar a
+resposta de leitura ou seu array, mesmo com a versão2, é recusado sem escrita.
+Editor principal e resumo do painel do colaborador constroem explicitamente esse
+input na medida exibida. Fator/baseline/produto/unidade/conjunto físico permanecem
+autoritativos na sessão, fora do input. O wire Kotlin já representa a **medida
+exibida**, conforme DTO e cálculo anteriores; é preservado por adaptação no
+servidor, sem exigir nova versão do cliente para uma conversão matemática extra.
+DTO e rascunho Kotlin novos explicitam versão/editabilidade e conservam nove
+casas. Rascunho sem versão pode ser reconciliado porque já usava essa medida;
+versão explicitamente incompatível não substitui o servidor.
+
+Sessão sem snapshot v2 permanece legível sem reinterpretar valores e não pode
+ser editada/concluída. Reinício exige confirmação explícita, verifica dono/unidade
+e cria uma sessão nova com estoque atual. A antiga mantém itens e evidência,
+status `superseded` e referência bidirecional; sua tarefa é cancelada. Tela de revisão, DTO móvel e resumo de tarefa mantêm números legados com “unidade não comprovada”, sem repetir um rótulo L/Bag não demonstrado. A transação
+impede dois reinícios ativos do mesmo registro. Nenhum reinício/cancelamento ou
+ajuste de dados foi executado em ambiente real nesta etapa.
+
+Escolha técnica **nova desta correção**: documentos indistinguíveis do mesmo
+produto/lote/validade recebem cada ajuste proporcionalmente. A ordem dos IDs é
+estável e o resíduo arredondado é distribuído nessa ordem. Acréscimo pondera o
+saldo atual; redução pondera somente saldo livre e não pode consumir reservas.
+Exemplo sem reservas: documentos de 3 e 5 bags, saída de 1 → 2,625 e 4,375;
+entrada de 1 → 3,375 e 5,625. Custos por documento não são alterados nem
+reinterpretados. Entradas justificadas precedem saídas, como no fluxo anterior;
+o delta é aplicado ao saldo atual para preservar movimentos concorrentes.
+Conclusão e movimentos são atômicos e idempotentes, e verificam a identidade de
+cada lote. Cancelamento web e app compartilham transação que só remove sessão
+aberta do dono e do seu escopo; concorre atomicamente com conclusão. Repetir
+cancelamento já confirmado não gera movimento; concluídas/substituídas não são
+apagadas. Custo do cancelamento: uma leitura de sessão e até uma exclusão por
+tentativa, mais sincronização de tarefa após o commit. Não é uma nova política de custeio ou conciliação.
+
+Orçamento de leitura por tentativa de início web: até 1.501 lotes filtrados por
+unidade (sentinela; acima de 1.500 recusa), 1.500 produtos distintos, 1.500 bases
+somente quando necessárias, 1 unidade e duas consultas do dono com limite 26:
+até 4.554 documentos. App mantém sua consulta prévia de até 25 sessões e a leitura
+existente de mídia dos produtos (até 1.500): teto 6.079, além dos metadados de
+sincronização de tarefa. IDs de catálogo são deduplicados por chamada; não há
+scan global, polling ou listener novo. Finalização lê sessão + até 1.500 IDs
+físicos por tentativa e limita lote/movimento/sessão a 450 gravações atômicas;
+excesso recusa sem escrita parcial. Retries transacionais repetem essas leituras.
+
+Testes locais dirigidos cobrem contrato e FakeFirestore transacional (saldos,
+movimentos por documento, reservas, concorrência, reinício e adulteração), além
+das regras/ViewModels JVM offline. Homologação web↔aparelho e publicação seguem
+pendentes. Evidência privada por comando em
+`.ai-work/development-technology/stock-count-unit-conversion-20261214`.
+
+As respostas web de iniciar/cancelar usam mensagens públicas constantes por
+operação e pelo código400/403/404/409 de `StockCountContractError`; preservam esses
+status e orientam revisão da unidade/sessão. Erro não reconhecido recebe500 e
+orientação para conferir o estado antes de repetir, sem message/cause/stack do
+erro lançado. Envelope legado dessas duas respostas é preservado. O mapper não
+altera autorização, quantidades, mutações ou as demais respostas legadas da API.

@@ -44,6 +44,7 @@ import com.coalaone.go.domain.Rules
 @Composable fun CountScreen(vm: CountViewModel, onBack: () -> Unit) {
     val state by vm.state.collectAsState(); val feedback by vm.feedback.collectAsState()
     var confirm by rememberSaveable { mutableStateOf(false) }; var cancel by rememberSaveable { mutableStateOf(false) }
+    var restart by rememberSaveable { mutableStateOf(false) }
     var enlarged by rememberSaveable { mutableStateOf("") }
     val session = state.session
     val back = { if (session != null) vm.leave(onBack) else onBack(); Unit }
@@ -54,7 +55,7 @@ import com.coalaone.go.domain.Rules
     val groups = session?.items.orEmpty().filter { item -> (!state.onlyChanged || state.drafts[item.lotId]?.let(Rules::changed) == true) && words.all { "${item.productName} ${item.lotNumber}".lowercase().contains(it) } }.groupBy { it.productName }.entries.toList()
     val steps = maxOf(1, (groups.size + 2) / 3); val step = state.step.coerceAtMost(steps - 1)
     val last = step == steps - 1; val filtered = state.search.isNotBlank() || state.onlyChanged
-    Page("Contagem de estoque", feedback, back, footer = if (session == null) null else ({
+    Page("Contagem de estoque", feedback, back, footer = if (session == null || !session.editable) null else ({
         if (confirm) Column(Modifier.fillMaxWidth().background(Tokens.amberBg, RoundedCornerShape(14.dp)).border(1.dp, Tokens.amberBorder, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Concluir a contagem de ${session.kioskName}? ${if (changedCount == 0) "Nenhum lote será ajustado." else if (changedCount == 1) "1 lote terá o estoque ajustado." else "$changedCount lotes terão o estoque ajustado."} Depois de concluída, não é possível alterar pelo aplicativo.", color = Tokens.amberInk, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp))
             FooterPair("Voltar", !feedback.busy, { confirm = false }, "Concluir", !feedback.busy) { vm.save(true); confirm = false }
@@ -64,7 +65,7 @@ import com.coalaone.go.domain.Rules
             if (last && filtered) Text("Limpe a busca e volte para \"Todos\" para concluir a contagem.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             TextButton({ cancel = true }, enabled = !feedback.busy, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancelar contagem", color = Tokens.danger) }
         }
-    }), header = if (session != null) ({ StepHeader(session.kioskName, "", step, steps, feedback.busy, back, backLabel = "Salvar e sair", kicker = "Contagem de estoque", aside = if (changedCount == 1) "1 lote com lançamento" else "$changedCount lotes com lançamento") }) else null, onRefresh = { vm.refresh() }) {
+    }), header = if (session != null) ({ StepHeader(session.kioskName, "", step, steps, feedback.busy, back, backLabel = if (session.editable) "Salvar e sair" else "Voltar", kicker = "Contagem de estoque", aside = if (changedCount == 1) "1 lote com lançamento" else "$changedCount lotes com lançamento") }) else null, onRefresh = { vm.refresh() }) {
         if (session == null) {
             if (state.completed) DoneCard("Contagem concluída", "Os ajustes foram lançados no estoque da unidade.")
             Text("Escolha a unidade. A contagem parte da quantidade que o sistema tem agora em cada lote.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp))
@@ -75,6 +76,10 @@ import com.coalaone.go.domain.Rules
                 context.openSessions.forEach { row -> UnitRow(row.kioskName, listOfNotNull("Contagem em andamento", shortDate(row.startedAt)?.let { "iniciada em $it" }, "${row.itemCount} lotes").joinToString(" · "), "Continuar", true, !feedback.busy) { vm.open(row.kioskId) } }
                 context.units.filter { it.id !in open }.forEach { unit -> UnitRow(unit.name, "Nenhuma contagem em andamento", "Iniciar", false, !feedback.busy) { vm.open(unit.id) } }
             }
+        } else if (!session.editable) {
+            Text(session.reviewMessage ?: "Contagem antiga: revise e reinicie para usar medidas conferidas. Os dados serão preservados.")
+            Button(onClick = { restart = true }, enabled = !feedback.busy) { Text("Revisar e reiniciar") }
+            if (restart) AlertDialog(onDismissRequest = { restart = false }, title = { Text("Reiniciar preservando a anterior?") }, text = { Text("A nova sessão partirá dos lotes atuais, sem copiar números ou justificativas da anterior.") }, confirmButton = { TextButton(onClick = { restart = false; vm.restart() }) { Text("Preservar e iniciar nova") } }, dismissButton = { TextButton(onClick = { restart = false }) { Text("Voltar") } })
         } else if (confirm) {
             // Everything that will change in stock, in one list, before the count is concluded.
             val changed = session.items.mapNotNull { item -> state.drafts[item.lotId]?.takeIf(Rules::changed)?.let { item to it } }
@@ -87,11 +92,11 @@ import com.coalaone.go.domain.Rules
                     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(item.productName, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp), modifier = Modifier.weight(1f))
-                            Text("${Rules.quantityText(item.systemQuantity)} → ${Rules.quantityText(item.systemQuantity - exit + entry)} ${item.displayUnit}", color = Tokens.wine, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp))
+                            Text("${Rules.countQuantityText(item.systemQuantity)} → ${Rules.countQuantityText(item.systemQuantity - exit + entry)} ${item.displayUnit}", color = Tokens.wine, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp))
                         }
                         Text("Lote ${item.lotNumber}", color = Tokens.faint, style = MaterialTheme.typography.bodySmall.copy(fontFamily = CodeFont, fontSize = 11.sp))
-                        if (exit > 0) Text("Saída de ${Rules.quantityText(exit)} ${item.displayUnit} · ${state.context?.exitReasons?.firstOrNull { it.value == draft.reason }?.label ?: "motivo não informado"}${draft.exitNotes.takeIf(String::isNotBlank)?.let { " · $it" } ?: ""}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
-                        if (entry > 0) Text("Sobra de ${Rules.quantityText(entry)} ${item.displayUnit}${draft.entryNotes.takeIf(String::isNotBlank)?.let { " · $it" } ?: ""}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
+                        if (exit > 0) Text("Saída de ${Rules.countQuantityText(exit)} ${item.displayUnit} · ${state.context?.exitReasons?.firstOrNull { it.value == draft.reason }?.label ?: "motivo não informado"}${draft.exitNotes.takeIf(String::isNotBlank)?.let { " · $it" } ?: ""}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
+                        if (entry > 0) Text("Sobra de ${Rules.countQuantityText(entry)} ${item.displayUnit}${draft.entryNotes.takeIf(String::isNotBlank)?.let { " · $it" } ?: ""}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
                     }
                 }
             }
@@ -124,8 +129,8 @@ import com.coalaone.go.domain.Rules
                             Text("Lote ${item.lotNumber}${item.expiryDate?.let { " · val. ${fullDate(it)}" } ?: ""}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontFamily = CodeFont, fontSize = 11.5.sp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Sistema: ", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp))
-                                Text("${Rules.quantityText(item.systemQuantity)} ${item.displayUnit}", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
-                                Text(if (changed) "Final: ${Rules.quantityText(final)} ${item.displayUnit}" else "Sem alteração", color = when { problem.isNotBlank() -> Tokens.danger; changed -> Tokens.wine; else -> Tokens.faint }, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = if (changed) FontWeight.ExtraBold else FontWeight.SemiBold))
+                                Text("${Rules.countQuantityText(item.systemQuantity)} ${item.displayUnit}", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
+                                Text(if (changed) "Final: ${Rules.countQuantityText(final)} ${item.displayUnit}" else "Sem alteração", color = when { problem.isNotBlank() -> Tokens.danger; changed -> Tokens.wine; else -> Tokens.faint }, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = if (changed) FontWeight.ExtraBold else FontWeight.SemiBold))
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LabeledInput("Saída do turno", draft.exit, !feedback.busy, decimal = true, placeholder = "0", modifier = Modifier.weight(1f)) { vm.edit(item.lotId, draft.copy(exit = it)) }

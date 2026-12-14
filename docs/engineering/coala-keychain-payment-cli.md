@@ -19,6 +19,85 @@ node --import tsx scripts/financial/coala-authenticated-payment.mts prepare --em
 node --import tsx scripts/financial/coala-authenticated-payment.mts cancel-replace --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --current-scheduled-for AAAA-MM-DD --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --confirm-financial-actions
 ```
 
+### Consulta limitada de produtos, bases e categoria por ID
+
+`main-lookup --kind catalog-*` reutiliza a sessão oficial, sem Admin SDK, cache de
+barcode ou escrita de catálogo. Produtos e bases usam filtros e projeção no
+`documents:runQuery`, com padrão de 10 resultados mais uma sentinela. `--limit`
+aceita de 1 a 25; não há varredura automática. Quando `truncated` for verdadeiro,
+`nextCursor` permite continuar a mesma busca com `--cursor`.
+
+```sh
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-product-barcode --value 7898932481065
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-product-brands --value '["DAUS","Daus","daus"]' --limit 10
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-base-name-prefix --value BEBIDA --limit 10
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-base-id --value BASE_ID
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-category-id --value CATEGORY_ID
+```
+
+Também aceita `catalog-product-brand` (marca exata),
+`catalog-product-name-prefix` (`baseName`), `catalog-product-legacy-name-prefix`
+(`name` legado), `catalog-product-base` (`baseProductId`) e `catalog-product-id`.
+Prefixos e marcas são sensíveis a maiúsculas e acentos; não fazem substring.
+Vazio não comprova ausência por outra grafia/campo. Código busca somente `barcode`,
+não o array `barcodes`. A projeção inclui NCM/CEST, vínculos, embalagem e imagem
+quando existentes; fiscal de similar é candidato, não validação nem cópia automática.
+`imageUrl` mantém URLs públicas HTTP(S) sem query, fragmento ou credenciais; endereço com esses componentes é omitido integralmente e substituído por metadados seguros (host e indicadores), sem fabricar link removendo token; quando contém imagem `data:`, a saída traz somente
+metadados (`kind: inline`, MIME, codificação, tamanho codificado e `payloadOmitted`),
+sem imprimir bytes/base64 da imagem.
+
+Regras atuais permitem produtos/bases com sessão ativa e conformidade de perfil
+(`firestore.rules`, `isAuth`). Categorias não têm leitura REST direta:
+`catalog-category-id` faz GET pontual na API existente, que revalida permissão de
+compras. Use ID obtido de produto/outra evidência; o ID de fallback da UI `insumo`
+não comprova categoria persistida. A consulta não lista categorias personalizadas.
+404 retorna vazio com cobertura pontual. Nenhuma regra ou permissão é alterada.
+
+Custo máximo de catálogo por chamada: `limit + 1` documentos para busca ou um
+documento de categoria por ID, além das leituras internas de autenticação/regras.
+Sem polling. Renovação da sessão fica sob gestão do helper oficial.
+
+Para localizar a nota de um produto sem varrer compras, use
+`main-lookup --kind catalog-purchase-history-product --value PRODUCT_ID`
+(campo exato `stockProductId` em `effective_cost_history`) ou
+`catalog-purchase-history-base --value BASE_ID` (campo `baseItemId`). Ambos
+mantêm limite/cursor e projetam somente IDs de produto/base/fornecedor/pedido/
+recebimento e data, sem custos ou valores. A cobertura é apenas o histórico
+encontrado; uma compra sem esse lançamento não fica comprovadamente ausente.
+
+Com o ID obtido, `catalog-purchase-order-id --value ORDER_ID` lê somente esse
+pedido, projetando identidade fiscal, `linkedExpenseId` e descritores de anexos.
+URLs, caminhos e tokens são omitidos, inclusive documentos inline. O índice do
+descritor identifica sua posição no pedido; não substitui conferência da referência
+no download. NCM/CEST por item não são modelados nesse cabeçalho. Não baixa arquivo.
+Se houver `linkedExpenseId`, prefira `expense-invoices` e
+`expense-invoice-download`, que já validam referências e PDF com hash em diretório
+privado. Regras existentes exigem `isAuth` e administração ou visão de compras
+para histórico/pedidos; nenhuma permissão é ampliada.
+Bases projetam também somente `lastEffectivePrice.entityId`, sem custo/valor do
+mapa, como referência de fornecedor para investigar compras antigas sem histórico.
+
+Se a DANFE estiver somente no pedido, o comando abaixo baixa a referência exata
+do índice observado, com o SHA-256 do descritor. Não aceita URL arbitrária:
+
+```sh
+node --import tsx scripts/financial/coala-authenticated-payment.mts purchase-document-download --email EMAIL --id ORDER_ID --document-index 0 --expected-sha256 HASH --output-dir DIRETORIO_PRIVADO
+```
+
+O comando relê o pedido autenticado e confirma workspace, role `danfe`, índice
+(0 a 19) e hash; verifica HTTPS, host FirebaseStorage, bucket público configurado
+do projeto e caminho de `operations/purchase-receipts`. Relê o recebimento por ID
+para conferir vínculo com o pedido e `workspaceId` explícito igual ao autorizado. Ausência/escopo divergente do recebimento impede download: produtor e regras atuais exigem o campo e não há política legada comprovada para inferi-lo pelo vínculo. A requisição do arquivo usa transporte
+dedicado, sem ampliar a allowlist financeira global nem enviar o bearer do Coala
+ao Storage. Redirecionamentos são recusados. PDF exige MIME, assinatura `%PDF-`,
+limite de 20 MiB declarado/stream e SHA-256 igual ao esperado.
+
+O diretório deve ser próprio, 0700 e sem symlink; o arquivo é 0600, com nome estável
+derivado de pedido/índice/hash. Reexecução relê a referência e reutiliza arquivo
+somente se o hash for igual; divergência não sobrescreve. Falha na criação remove
+a cópia parcial. Saída contém apenas IDs, caminho local, hash, tamanho e estado de
+reuso; nunca URL com token, caminho do Storage ou conteúdo. Não escreve no Coala.
+
 Acrescente `--memory-session NOME` a cada comando executado enquanto o processo
 `session` estiver aberto. O fluxo de compra assistida oferece `purchase-create`,
 `purchase-fiscal-link`, `purchase-confirm`, `purchase-sync-expense` e
@@ -109,3 +188,18 @@ Se a compra tem NF emitida por uma empresa e o Pix será recebido por outra enti
 No preparo, `--previous-paid-request-id` fornece evidência de um pagamento por boleto já conciliado do mesmo fornecedor. Antes dele, confirme o CNPJ na entidade e configure/valide seu perfil Pix pelas ações próprias de cadastro; a confirmação da previsão não altera entidade nem perfil. O serviço pode então confirmar a previsão como despesa efetiva e associar o CNPJ fiscal à despesa. Use `--preserve-boleto` somente quando o operador confirmar que o boleto anexado será mantido como documento e que a cobrança será paga via Pix. O servidor consulta a linha no Inter e bloqueia quando houver ordem válida ou resultado inconclusivo. A CLI retorna o ID da despesa efetiva para as etapas de autorização e envio.
 
 Para substituir um Pix de fornecedor, informe `--replacement-of ID_DA_ORDEM_ANTERIOR` nas três etapas. O backend reconsulta o Inter e exige estado terminal sem pagamento. A nova ordem aguarda aprovação no aplicativo conforme o retorno do banco.
+
+
+## Criação limitada de derivados
+
+`catalog-product-create --email EMAIL --manifest ARQUIVO_PRIVADO --journal-dir DIRETORIO_PRIVADO --dry-run|--apply` usa POST existente de registry/products. Manifesto/imagens/preflight dos dois precedem o primeiro envio. Campos automáticos e custos não são aceitos; não cria base/lote/saldo/compra. Journal privado e readback preservam incerteza sem retry/rollback. Veja [contrato,limites e comandos](catalog-product-create-cli.md). A execução depende da autorização específica de cadastro; nenhuma confirmação financeira é necessária para a ação já autorizada.
+
+`catalog-product-rename --email EMAIL --manifest ARQUIVO_PRIVADO --journal-dir DIRETORIO_PRIVADO --dry-run|--apply` envia somente `baseName` pelo PATCH publicado. Confere ambos os alvos antes de escrever e preserva os demais campos por hash/readback. Use diretório de journal próprio; não reenvie um resultado incerto. O mesmo [guia](catalog-product-create-cli.md#renomeação-pontual) descreve identidade, limites e concorrência.
+## Metadados do assinador REP-P
+
+`rep-p-signer-status --email EMAIL` usa sessão oficial e GET exato da rota existente, com as permissões atuais de admin/gestão do tempo global. Projeta somente estado, CNPJ, validade e origem gerida; omite chave/certificado/tokens/objeto bruto. Não assina documento nem consulta CCG. Validade de e-CNPJ de ponto não comprova CCC ou autoriza seu reuso fiscal. Ver [contrato e gates CCG](ccg-gtin.md).
+
+
+## Descoberta CCG preparada localmente
+
+`ccg-wsdl-discovery --email EMAIL --output-dir DIRETORIO_PRIVADO` chama somente GET fixo da API Coala nova, sem GTIN/secretref/host/certificado pelo caller. Publicação/ativação autorizadas e em preparação; Nemo só executa após confirmar o rollout da nova API. Writer salva apenas WSDL público limitado com hash,modo0600/diretório0700 e idempotência. Nenhuma credencial é retornada. Ver [backend, finalidade autorizada e gates](ccg-gtin.md).

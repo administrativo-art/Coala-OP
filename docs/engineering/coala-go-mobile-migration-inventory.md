@@ -133,7 +133,7 @@ Todos os endpoints autenticados usam token Firebase no cabeçalho `Authorization
 | `POST /api/purchasing/local-purchases/confirm` | Firebase + atestação; `app.localPurchase.register` | Compra, itens, origem, pagamento, centro e possível `withdrawal` | `{purchase:{id,status,duplicate,stockEntry,stockItemCount?}}` |
 | `POST /api/purchasing/local-purchases/link-withdrawal` | Firebase + atestação; `app.localPurchase.register` | `{purchaseId, withdrawal:{sourceId,date}}` | Compra e `changeCents` |
 | `GET /api/stock/mobile-count` | Firebase + atestação; `app.stockCount.perform` | — | Unidades, sessões abertas e motivos de saída |
-| `POST /api/stock/mobile-count/start` | Firebase + atestação; `app.stockCount.perform` | `{kioskId}` | Sessão completa e `resumed` |
+| `POST /api/stock/mobile-count/start` | Firebase + atestação; `app.stockCount.perform` | `{kioskId, restartSessionId?}` | Sessão completa, `resumed`, `quantityContractVersion`, `editable`, `reviewMessage` |
 | `POST /api/stock/mobile-count/save` | Firebase + atestação; `app.stockCount.perform` | `{sessionId, entries, complete}` | `status`, `alreadyCompleted`, `adjustedLots` |
 | `POST /api/stock/mobile-count/cancel` | Firebase + atestação; `app.stockCount.perform` | `{sessionId}` | `cancelled`, `alreadyCancelled`; só sessão própria aberta |
 | `GET /api/stock/mobile-count/photo?productId=...` | Firebase + atestação; `app.stockCount.perform` | `productId` sem `/` | Bytes da foto embutida; rota privada, cache privado |
@@ -256,3 +256,6 @@ Decisão posterior (2026-10-11): package novo `coalaone.go`, com instalação la
 - Nenhuma alteração de backend proposta ou executada.
 - Alteração local de `apps/coala-notas/src/ui.tsx` preservada no checkout original e descartada da linha de migração.
 - Próximo passo depende da revisão deste documento e das respostas sobre `minSdk`, branding e fila pendente.
+
+
+Contagem — atualização local de 14/12/2026: o wire existente envia quantidades na medida exibida; o servidor normaliza uma única vez para embalagens com snapshot v2 imutável. Sessões antigas ficam somente leitura e podem ser substituídas com confirmação, preservando dados anteriores. Kotlin guarda versão no rascunho e nove casas decimais. Ver [contrato de contagem](flows/stock-count.md). Correção ainda não publicada; teste JVM local não comprova integração em aparelho.

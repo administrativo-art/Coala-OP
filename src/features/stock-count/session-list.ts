@@ -10,7 +10,7 @@ const civilDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const stockCountSessionListQuerySchema = z.object({
   view: z.enum(["open", "history"]).default("open"),
   kioskId: z.string().trim().min(1).max(160).optional(),
-  status: z.enum(["all", "pending_review", "completed"]).default("all"),
+  status: z.enum(["all", "pending_review", "completed", "superseded"]).default("all"),
   from: civilDateSchema.optional(),
   to: civilDateSchema.optional(),
   cursorStartedAt: z.string().datetime().optional(),
