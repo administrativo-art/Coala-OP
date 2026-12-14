@@ -171,3 +171,39 @@ test("the authenticated catalog GET returns available for the proven precomposit
   assert.equal(response.status, 200); const result = await response.json(); assert.equal(result.availability.state, "available");
   assert.deepEqual(await raw(value), before); assert.deepEqual((await value.sessionRef.get()).data(), beforeSession);
 });
+
+test("historical audit cutoff is projected by the existing list and summary APIs without changing records or creating entitlements", async () => {
+  const unit = "deposit-audit-cutoff"; units.push(unit);
+  const monthly = [], originals = [];
+  for (const [refDate, month] of [["2026-09-30", 9], ["2026-10-01", 10]]) {
+    const ref = db.collection("cashClosures").doc(`${unit}_${refDate}`); owned.push(ref);
+    await ref.set({ workspaceId: "coala", kioskId: unit, date: refDate, year: 2026, month, status: "pending_review",
+      nativeConferenceUpdatedAt: "2026-12-13T00:00:00Z", expectedTotalCents: 13200, reportedTotalCents: 12000,
+      countedTotalCents: 8100, approvedSnapshot: { amountCents: 8100, version: 2 }, cashDeposit: { eligibleCents: 8100, paidCents: 0 } });
+    const summary = db.collection("cashClosureMonthlySummaries").doc(`coala_${unit}_2026_${month}`); owned.push(summary); monthly.push(summary);
+    await summary.set({ workspaceId: "coala", kioskId: unit, year: 2026, month, closureCount: 1,
+      pendingCount: 1, partialCount: 1, approvedCount: 0, syncErrorCount: 0, expectedTotalCents: 13200, countedCashCents: 8100, paidCashCents: 0 });
+    originals.push({ ref, data: (await ref.get()).data() }, { ref: summary, data: (await summary.get()).data() });
+  }
+  const uid = "deposit-audit-cutoff-http", email = `${uid}@example.test`, password = "demo-only-password"; users.push(uid);
+  await authAdmin.createUser({ uid, email, password }); await authAdmin.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
+  await main.collection("profiles").doc(uid).set({ isDefaultAdmin: true, permissions: { financial: { view: true, cashClosures: { view: true } } } });
+  await main.collection("users").doc(uid).set({ email, username: "Demo", profileId: uid, isActive: true, sessionVersion: 0, unitAccessScope: "all", profileCompliance: { status: "complete", policyVersion: 1 } });
+  const signed = await originalFetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
+  assert.equal(signed.status, 200); const token = (await signed.json()).idToken, { NextRequest } = await import("next/server");
+  const { GET: list } = await import("../../src/app/api/financial/cash-closures/route.ts"), { GET: months } = await import("../../src/app/api/financial/cash-closures/months/route.ts");
+  const request = path => new NextRequest(`http://localhost${path}?kioskId=${unit}`, { headers: { Authorization: `Bearer ${token}` } });
+  const listed = await list(request("/api/financial/cash-closures")); assert.equal(listed.status, 200);
+  const days = (await listed.json()).closures; assert.equal(days.length, 2);
+  assert.equal(days.find(row => row.date === "2026-09-30").auditDisposition.state, "historical_cutoff");
+  assert.equal(days.find(row => row.date === "2026-10-01").auditDisposition.state, "normal");
+  assert.equal(days.every(row => row.status === "pending_review" && row.countedTotalCents === 8100 && row.reportedTotalCents === 12000 && !row.approvedBy && !row.countedBy), true);
+  const summariesResponse = await months(request("/api/financial/cash-closures/months")); assert.equal(summariesResponse.status, 200);
+  const summaries = (await summariesResponse.json()).summaries, old = summaries.find(row => row.month === 9), current = summaries.find(row => row.month === 10);
+  assert.equal(old.auditSummary.pendingCount, 0); assert.equal(old.auditSummary.partialCount, 0); assert.equal(old.auditSummary.historicalClosureCount, 1);
+  assert.equal(old.pendingCount, 1); assert.equal(old.partialCount, 1); assert.equal(old.approvedCount, 0);
+  assert.equal(current.auditSummary.pendingCount, 1); assert.equal(current.auditSummary.historicalClosureCount, 0);
+  for (const { ref, data } of originals) assert.deepEqual((await ref.get()).data(), data);
+  assert.equal((await db.collection("cashClosures").where("kioskId", "==", unit).get()).size, 2);
+  assert.equal((await db.collection("cashCountingOperatorKeys").where("kioskId", "==", unit).limit(1).get()).empty, true);
+});
