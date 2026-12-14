@@ -22,6 +22,8 @@ const inputSchema = z.object({
   supplierEntityId: idSchema,
   amountCents: z.number().int().positive().max(100_000_000),
   installmentNumber: z.number().int().positive().max(1000).optional(),
+  scheduledFor: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  operatorDeclaredPerson: z.literal(true).optional(),
   replacementOf: idSchema.optional(),
   purchaseBeneficiaryIndication: z.object({
     confirmed: z.literal(true),
@@ -96,6 +98,7 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
   const { actor, input, resource } = security;
   const result = await prepareExpenseSupplierPix(resource.expenseId, input.supplierEntityId, input.amountCents, WORKSPACE_ID,
     { uid: actor.decoded.uid, email: actor.decoded.email, name: actor.userDoc.username }, input.confirmation, input.replacementOf,
-    undefined, undefined, input.purchaseBeneficiaryIndication, input.installmentNumber);
+    undefined, undefined, input.purchaseBeneficiaryIndication, input.installmentNumber,
+    input.scheduledFor, input.operatorDeclaredPerson);
   return NextResponse.json({ request: result }, { headers: { "Cache-Control": "private, no-store" } });
 });

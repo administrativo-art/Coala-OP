@@ -11,6 +11,8 @@ java ||= ["/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home", "/op
 if (!java || !existsSync(`${java}/bin/java`)) throw new Error("Java 11+ é necessário.");
 const tests = process.argv.includes("--inbox-treatment")
   ? "tests/e2e-api/expense-boleto.test.mts"
+  : process.argv.includes("--declared-pix")
+  ? "tests/e2e-api/expense-declared-pix.test.mts"
   : process.argv.includes("--invoice-file-link")
   ? "tests/e2e-api/expense-invoice-file-link.test.mts"
   : process.argv.includes("--cli-rateio")

@@ -208,7 +208,7 @@ export default function BeneficiariesManagement() {
               <div key={`${item.reference.sourceType}:${item.reference.sourceId}`} className="grid gap-3 border-b p-4 last:border-b-0 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] md:items-center">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-muted">{item.reference.sourceType === "employee" ? <UserRound className="h-5 w-5" /> : <Building2 className="h-5 w-5" />}</span>
-                  <div className="min-w-0"><p className="truncate font-semibold">{item.name}</p><p className="text-xs text-muted-foreground">{item.reference.sourceType === "employee" ? "Colaborador" : "Pessoa/empresa"} · {item.documentMasked}</p></div>
+                  <div className="min-w-0"><p className="truncate font-semibold">{item.name}</p><p className="text-xs text-muted-foreground">{item.reference.sourceType === "employee" ? "Colaborador" : "Pessoa/empresa"} · {item.identityKind === "operator_declared_person" ? "CPF não informado; chave declarada pelo operador" : item.documentMasked}</p></div>
                 </div>
                 <div className="text-sm">
                   <p className={item.configured ? "font-medium text-emerald-700" : "font-medium text-amber-700"}>{item.configured ? "Dados cadastrados" : "Dados pendentes"}</p>

@@ -25,6 +25,10 @@ const cliExpenseCreateBaseSchema = z.object({
   overrideDuplicate: z.object({ expenseId: id, reason: z.string().trim().min(10).max(300) }).strict().optional(),
   description: z.string().trim().min(3).max(140),
   supplierEntityId: id,
+  operatorDeclaredPerson: z.object({
+    declarationFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    destinationHash: z.string().regex(/^[a-f0-9]{64}$/),
+  }).strict().optional(),
   unitId: id,
   accountPlanId: id,
   referenceResultCenterId: id,
@@ -47,6 +51,9 @@ const validateInstallments = (input: z.infer<typeof cliExpenseCreateBaseSchema>,
   }
   if (input.forecast && (input.overrideDuplicate || input.installments.length !== 1)) {
     context.addIssue({ code: "custom", message: "A previsão mensal exige parcela única e não admite duplicata." });
+  }
+  if (input.operatorDeclaredPerson && (input.forecast || input.installments.length !== 1)) {
+    context.addIssue({ code: "custom", message: "Pessoa declarada exige despesa efetiva e pagamento único." });
   }
 };
 export const cliExpenseCreateSchema = cliExpenseCreateBaseSchema.superRefine(validateInstallments);

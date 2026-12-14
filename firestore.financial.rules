@@ -473,6 +473,12 @@ service cloud.firestore {
       }
     }
 
+    // Reserva transacional de destino Pix, com referência de entidade e ator.
+    // Consulta e escrita somente nas APIs do servidor.
+    match /supplierPaymentDestinationClaims/{destinationHash} {
+      allow read, write: if false;
+    }
+
     // Solicitações bancárias, eventos e comprovantes são acessados somente por
     // APIs de servidor para impedir criação, autorização ou baixa pelo cliente.
     match /bankPaymentRequests/{requestId} {

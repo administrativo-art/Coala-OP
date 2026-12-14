@@ -8,7 +8,7 @@ import { canAccessUnit } from "@/lib/unit-access";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import { normalizeBrazilianDocument } from "../beneficiaries/normalization";
-import { createBeneficiarySnapshot, resolvePaymentBeneficiary, resolveValidatedEntityPixBeneficiary } from "../beneficiaries/resolver.server";
+import { createBeneficiarySnapshot, resolveDeclaredEntityPixBeneficiary, resolvePaymentBeneficiary, resolveValidatedEntityPixBeneficiary } from "../beneficiaries/resolver.server";
 import type { PaymentBeneficiaryReference } from "../beneficiaries/types";
 import { createAndStoreConfirmedPaymentProof } from "@/lib/integrations/inter/proof.server";
 import { safeInterPaymentError } from "@/lib/integrations/inter/payment-error";
@@ -1157,13 +1157,39 @@ function assertSupplierPixActorScope(request: BankPaymentRequest, expense: Fireb
   }
 }
 
+function resolveSupplierPixBeneficiary(request: PixBankPaymentRequest) {
+  return request.beneficiarySnapshot?.identityKind === "operator_declared_person"
+    ? resolveDeclaredEntityPixBeneficiary(request.beneficiaryReference.sourceId)
+    : resolveValidatedEntityPixBeneficiary(request.beneficiaryReference.sourceId);
+}
+
+function assertDeclaredSupplierPixSource(request: PixBankPaymentRequest, expense: FirebaseFirestore.DocumentData | undefined,
+  requireUpcomingDate = true) {
+  if (request.beneficiarySnapshot?.identityKind !== "operator_declared_person") return;
+  const snapshot = request.beneficiarySnapshot;
+  if (!expense || expense.supplierIdentity?.identityKind !== "operator_declared_person"
+    || expense.supplierIdentity.personRef?.namespace !== "main.entities"
+    || expense.supplierIdentity.personRef.id !== request.beneficiaryReference.sourceId
+    || snapshot.personRef?.namespace !== "main.entities"
+    || snapshot.personRef.id !== request.beneficiaryReference.sourceId
+    || !snapshot.declarationFingerprint
+    || expense.supplierIdentity.declarationFingerprint !== snapshot.declarationFingerprint
+    || expense.supplierIdentity.destinationHash !== snapshot.destinationHash
+    || !request.supplierPixSourceFingerprint
+    || request.supplierPixSourceFingerprint !== supplierPixSourceFingerprint(expense)
+    || !request.scheduledFor || !isValidIsoDate(request.scheduledFor)
+    || (requireUpcomingDate && request.scheduledFor < todayInBelem())) {
+    throw new Error("A identidade, a classificação ou a data do Pix declarado mudou.");
+  }
+}
+
 export async function authorizePaymentRequest(id: string, actor: PaymentActor,
   sendPix: typeof submitInterPix = submitInterPix) {
   const pending = await getPaymentRequest(id);
   const purchaseSource = pending.sourceType === "expense_supplier_pix" && pending.purchasePixSource
     ? await loadPurchasePixSource(pending.purchasePixSource.purchaseOrderId) : null;
   const supplierPixBeneficiary = pending.sourceType === "expense_supplier_pix"
-    ? await resolveValidatedEntityPixBeneficiary(pending.beneficiaryReference.sourceId) : null;
+    ? await resolveSupplierPixBeneficiary(pending) : null;
   if (pending.sourceType === "expense_supplier_pix" && supplierPixBeneficiary
     && !supplierPixDestinationUnchanged(pending.beneficiarySnapshot, supplierPixBeneficiary)) {
     throw new Error("O favorecido Pix mudou após o preparo.");
@@ -1194,6 +1220,7 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor,
       if (!supplierPixScope) throw new Error("Escopo do Pix de fornecedor indisponível.");
       const expense = await transaction.get(financialDbAdmin.collection("expenses").doc(current.sourceId));
       assertSupplierPixActorScope(current, expense.data(), supplierPixScope);
+      assertDeclaredSupplierPixSource(current, expense.data());
       assertExpenseAllowsNewPayment(expense.data()!, current.installmentNumber != null ? "supplier_installment_pix" : undefined);
       if (current.purchasePixSource) {
         if (!purchaseSource) throw new Error("A compra mudou após o preparo.");
@@ -1453,7 +1480,7 @@ export async function submitPaymentRequest(
     await assertSupplierPixBankClosed(previous);
   }
   if (preflightRequest.sourceType === "expense_supplier_pix") {
-    const beneficiary = await resolveValidatedEntityPixBeneficiary(preflightRequest.beneficiaryReference.sourceId);
+    const beneficiary = await resolveSupplierPixBeneficiary(preflightRequest);
     supplierPixDocument = assertSupplierPixBeneficiary(beneficiary);
     if (!supplierPixDestinationUnchanged(preflightRequest.beneficiarySnapshot, beneficiary)) {
       throw new Error("A chave Pix ou a identidade fiscal mudou após o preparo. Confirme novamente o favorecido.");
@@ -1494,6 +1521,7 @@ export async function submitPaymentRequest(
         transaction.get(financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", expenseId).limit(current.installmentNumber != null ? 101 : SUPPLIER_PIX_HISTORY_LIMIT)),
       ]);
       assertSupplierPixActorScope(current, expense.data(), supplierPixScope);
+      assertDeclaredSupplierPixSource(current, expense.data());
       if (current.purchasePixSource) {
         if (!purchaseSource) throw new Error("A compra mudou após o preparo.");
         assertPurchasePixSource(expenseId, expense.data(), current.purchasePixSource, purchaseSource);
@@ -1929,7 +1957,7 @@ export async function submitPaymentRequest(
       throw new Error("Os dados do favorecido não estão disponíveis.");
     }
     const beneficiary = pending.sourceType === "expense_supplier_pix"
-      ? await resolveValidatedEntityPixBeneficiary(pending.beneficiaryReference.sourceId)
+      ? await resolveSupplierPixBeneficiary(pending)
       : await resolvePaymentBeneficiary(pending.beneficiaryReference);
     if (beneficiary.sourceUpdatedAt !== pending.beneficiarySnapshot.sourceUpdatedAt) {
       throw new Error("Os dados do favorecido mudaram após a criação. Crie uma nova solicitação para revalidar o pagamento.");
@@ -1942,6 +1970,7 @@ export async function submitPaymentRequest(
       }
       const expense = await financialDbAdmin.collection("expenses").doc(pending.sourceId).get();
       assertSupplierPixActorScope(pending, expense.data(), scope);
+      assertDeclaredSupplierPixSource(pending, expense.data());
       if (pending.purchasePixSource) {
         const latestPurchase = await loadPurchasePixSource(pending.purchasePixSource.purchaseOrderId);
         assertPurchasePixSource(pending.sourceId, expense.data(), pending.purchasePixSource, latestPurchase);
@@ -1977,7 +2006,8 @@ export async function submitPaymentRequest(
       if (pending.workspaceId !== WORKSPACE_ID) throw new Error("A solicitação do recibo pertence a outro ambiente financeiro.");
       assertGeneratedReceiptPaymentTarget(pending, expense?.data(), pending.id);
     }
-    if (!pending.beneficiarySnapshot.documentHash) {
+    if (!pending.beneficiarySnapshot.documentHash
+      && pending.beneficiarySnapshot.identityKind !== "operator_declared_person") {
       const refreshedSnapshot = createBeneficiarySnapshot(beneficiary, pending.beneficiarySnapshot.resolvedAt);
       if (refreshedSnapshot.documentHash) {
         pending.beneficiarySnapshot = {
@@ -1986,6 +2016,10 @@ export async function submitPaymentRequest(
         };
         await paymentRequestRef(id).set({ beneficiarySnapshot: pending.beneficiarySnapshot }, { merge: true });
       }
+    }
+    if (pending.sourceType === "expense_supplier_pix" && pending.scheduledFor
+      && (!isValidIsoDate(pending.scheduledFor) || pending.scheduledFor < todayInBelem())) {
+      throw new Error("A data programada do Pix passou; prepare nova solicitação.");
     }
     if (pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") bankCallStarted = true;
     const result = await (["generated_receipt", "expense_supplier_pix", "salary"].includes(pending.sourceType) ? sendPix : submitInterPix)({
@@ -1997,6 +2031,10 @@ export async function submitPaymentRequest(
     });
     const interRequestId = String(result.codigoSolicitacao ?? "");
     if (!interRequestId) throw new Error("O Banco Inter não retornou o código da solicitação.");
+    if (pending.sourceType === "expense_supplier_pix" && pending.scheduledFor
+      && result.dataPagamento?.slice(0, 10) !== pending.scheduledFor) {
+      throw new Error("O banco retornou data diferente do agendamento; conferir a ordem antes de qualquer nova tentativa.");
+    }
     const approval = String(result.tipoRetorno ?? "").toUpperCase() === "APROVACAO";
     const next = approval
       ? "awaiting_bank_approval"
@@ -2230,6 +2268,9 @@ export async function completeSource(request: BankPaymentRequest) {
           throw paymentRequestError("Despesa salarial mudou antes da projeção da baixa.");
       }
       const multiPix = request.sourceType === "expense_supplier_pix" && request.installmentNumber != null;
+      if (request.sourceType === "expense_supplier_pix") {
+        assertDeclaredSupplierPixSource(request, expenseData, false);
+      }
       if (multiPix) {
         const numbers = installments.map((item: Record<string, unknown>) => item.number);
         const target = installments.find((item: Record<string, unknown>) => item.number === request.installmentNumber);
@@ -2977,7 +3018,8 @@ async function blockBankReconciliationDivergence(params: {
   if (request) await projectExpenseBoletoInboxAfterCommit(request);
 }
 
-export async function refreshPaymentRequest(id: string, actor: PaymentActor | "system") {
+export async function refreshPaymentRequest(id: string, actor: PaymentActor | "system",
+  readPixBank: typeof getInterPixStatus = getInterPixStatus) {
   let current = await getPaymentRequest(id);
   if (current.paymentRail === "pix_copy_paste") {
     if (current.status === "paid") return finishPaidPaymentRequest(current);
@@ -3067,7 +3109,7 @@ export async function refreshPaymentRequest(id: string, actor: PaymentActor | "s
   if (!current.interRequestId) throw new Error("A solicitação ainda não foi enviada ao Banco Inter.");
   const interRequestId = current.interRequestId;
   if (!current.beneficiaryReference || !current.beneficiarySnapshot) throw new Error("Os dados do favorecido não estão disponíveis.");
-  const bank = await getInterPixStatus(interRequestId);
+  const bank = await readPixBank(interRequestId);
   const transaction = bank.transacaoPix ?? {};
   const rawStatus = String(transaction.status ?? "");
   const next = mapInterPixStatus(rawStatus, current.scheduledFor);
@@ -3076,7 +3118,23 @@ export async function refreshPaymentRequest(id: string, actor: PaymentActor | "s
     await blockBankReconciliationDivergence({ id, actor, field: "amount", rawBankStatus: rawStatus, safeMessage });
     throw new Error(safeMessage);
   }
-  if (!current.beneficiarySnapshot.documentHash) {
+  const declared = current.sourceType === "expense_supplier_pix"
+    && current.beneficiarySnapshot.identityKind === "operator_declared_person";
+  if (declared) {
+    const exactBankIds = transaction.codigoSolicitacao === interRequestId
+      && (!current.endToEndId || current.endToEndId === transaction.endToEnd)
+      && (next !== "paid" || Boolean(transaction.endToEnd));
+    const frozen = current.beneficiarySnapshot;
+    if (!exactBankIds || frozen.documentHash || !frozen.destinationHash
+      || frozen.personRef?.namespace !== "main.entities"
+      || frozen.personRef.id !== current.beneficiaryReference.sourceId
+      || !frozen.declarationFingerprint || !current.supplierPixSourceFingerprint) {
+      const safeMessage = "Os IDs bancários ou a identidade declarada divergem da solicitação; baixa bloqueada.";
+      await blockBankReconciliationDivergence({ id, actor, field: "beneficiary_source", rawBankStatus: rawStatus, safeMessage });
+      throw new Error(safeMessage);
+    }
+  }
+  if (!declared && !current.beneficiarySnapshot.documentHash) {
     const beneficiary = await resolvePaymentBeneficiary(current.beneficiaryReference);
     if (beneficiary.sourceUpdatedAt !== current.beneficiarySnapshot.sourceUpdatedAt) {
       const safeMessage = "Os dados do favorecido mudaram após o envio. O pagamento exige conferência manual antes da baixa.";
@@ -3111,12 +3169,12 @@ export async function refreshPaymentRequest(id: string, actor: PaymentActor | "s
     await paymentRequestRef(id).set({ beneficiarySnapshot: current.beneficiarySnapshot }, { merge: true });
     await addPaymentEvent(id, "BENEFICIARY_DOCUMENT_HASH_BACKFILLED", "system", { sourceType: current.beneficiaryReference.sourceType });
   }
-  let receiverComparison = comparePaymentReceiverToSnapshot({
+  let receiverComparison = declared ? "unavailable" as const : comparePaymentReceiverToSnapshot({
     receiverDocument: transaction.recebedor?.cpfCnpj,
     snapshotDocument: current.beneficiarySnapshot.document,
     snapshotDocumentHash: current.beneficiarySnapshot.documentHash,
   });
-  if (receiverComparison === "unavailable" && next === "paid") {
+  if (!declared && receiverComparison === "unavailable" && next === "paid") {
     try {
       const movementDate = String(transaction.dataHoraMovimento ?? "").slice(0, 10);
       const baseDate = /^\d{4}-\d{2}-\d{2}$/.test(movementDate)
@@ -3168,7 +3226,9 @@ export async function refreshPaymentRequest(id: string, actor: PaymentActor | "s
     actor,
     observedAt,
     beneficiaryVerificationStatus: receiverComparison === "matched" ? "verified" : "unavailable",
-    beneficiaryVerificationWarning: receiverComparison === "matched"
+    beneficiaryVerificationWarning: declared
+      ? "CPF não informado; chave declarada pelo operador. O banco não verificou a titularidade nesta solicitação."
+      : receiverComparison === "matched"
       ? null
       : "O Inter confirmou o pagamento, mas mascarou o CPF/CNPJ neste retorno. A identidade será confirmada pelo extrato completo; isso não indica divergência.",
   });

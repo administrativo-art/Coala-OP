@@ -4,6 +4,7 @@ import { dbAdmin } from "@/lib/firebase-admin";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { matchesPersonWorkspace } from "@/features/privacy/person-workspace";
 import { normalizeBrazilianDocument, validBrazilianTaxId } from "../beneficiaries/normalization";
+import { createBeneficiarySnapshot, resolveDeclaredEntityPixBeneficiary } from "../beneficiaries/resolver.server";
 import { financialExpenseAccountingFields, financialExpenseCompetenceMonth } from "../lib/expense-accounting-contract";
 import type { CliExpenseCreateInput, CliExpenseRateioInput } from "./cli-create-contract";
 
@@ -19,7 +20,24 @@ function businessKey(input: CliExpenseCreateInput, workspaceId: string) {
     return hash({ workspaceId, seriesKey: input.forecast.seriesKey, competenceMonth: input.competenceMonth });
   }
   return hash({ workspaceId, supplierId: input.supplierEntityId, unitId: input.unitId,
-    competenceMonth: input.competenceMonth, totalCents: input.totalCents });
+    competenceMonth: input.competenceMonth, totalCents: input.totalCents,
+    ...(input.operatorDeclaredPerson ? { dueDate: input.installments[0].dueDate,
+      referenceResultCenterId: input.referenceResultCenterId, accountPlanId: input.accountPlanId,
+      apportionments: input.apportionments ?? null, identity: input.operatorDeclaredPerson } : {}) });
+}
+
+async function declaredIdentity(input: CliExpenseCreateInput) {
+  if (!input.operatorDeclaredPerson) return null;
+  const resolved = await resolveDeclaredEntityPixBeneficiary(input.supplierEntityId);
+  if (resolved.identityKind !== "operator_declared_person" || !resolved.personRef
+    || resolved.declarationFingerprint !== input.operatorDeclaredPerson.declarationFingerprint) {
+    throw new CliExpenseConflict("A identidade declarada mudou após a confirmação do manifesto.");
+  }
+  const snapshot = createBeneficiarySnapshot(resolved);
+  if (snapshot.destinationHash !== input.operatorDeclaredPerson.destinationHash) {
+    throw new CliExpenseConflict("O destino Pix declarado mudou após a confirmação do manifesto.");
+  }
+  return snapshot;
 }
 
 function sameBusinessExpense(data: FirebaseFirestore.DocumentData, input: CliExpenseCreateInput, workspaceId: string) {
@@ -94,6 +112,7 @@ function rateioFields(rows: ReturnType<typeof rateioRows>, competenceMonth: stri
 }
 
 export async function preflightCliExpense(input: CliExpenseCreateInput, workspaceId: string) {
+  const declared = await declaredIdentity(input);
   const expenseId = `expense_cli_${createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 40)}`;
   const refs = rateioReferences(input.apportionments);
   const [rows, entity, unit, account, children, center, allocationCenters] = await Promise.all([
@@ -109,10 +128,11 @@ export async function preflightCliExpense(input: CliExpenseCreateInput, workspac
   const person = document.length === 11;
   if (!unit.exists || unit.get("active") === false || unit.get("status") === "inactive"
     || (unit.get("workspaceId") && unit.get("workspaceId") !== workspaceId)
-    || !entity.exists || entity.get("status") === "inactive" || !validBrazilianTaxId(document)
+    || !entity.exists || entity.get("status") === "inactive" || (!declared && !validBrazilianTaxId(document))
+    || (declared && (document || entity.get("type") !== "pessoa_fisica"))
     || (person && entity.get("type") !== "pessoa_fisica")
-    || (!person && entity.get("type") != null && entity.get("type") !== "pessoa_juridica")
-    || !matchesPersonWorkspace(entity.data(), workspaceId, !person)
+    || (!person && !declared && entity.get("type") != null && entity.get("type") !== "pessoa_juridica")
+    || !matchesPersonWorkspace(entity.data(), workspaceId, !person && !declared)
     || !account.exists || account.get("active") !== true || account.get("isGroup") === true
     || String(account.get("dre_position") ?? "").startsWith("receita")
     || !children.empty || (account.get("workspaceId") ?? workspaceId) !== workspaceId
@@ -136,6 +156,7 @@ export async function preflightCliExpense(input: CliExpenseCreateInput, workspac
 }
 
 export async function createCliExpense(input: CliExpenseCreateInput, workspaceId: string, actor: { uid: string }) {
+  const declared = await declaredIdentity(input);
   const expenseId = `expense_cli_${createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 40)}`;
   const fingerprint = hash(input);
   const key = businessKey(input, workspaceId);
@@ -149,10 +170,11 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
   const person = document.length === 11;
   if (!unit.exists || unit.get("active") === false || unit.get("status") === "inactive"
     || (unit.get("workspaceId") && unit.get("workspaceId") !== workspaceId)
-    || !entity.exists || entity.get("status") === "inactive" || !validBrazilianTaxId(document)
+    || !entity.exists || entity.get("status") === "inactive" || (!declared && !validBrazilianTaxId(document))
+    || (declared && (document || entity.get("type") !== "pessoa_fisica"))
     || (person && entity.get("type") !== "pessoa_fisica")
-    || (!person && entity.get("type") != null && entity.get("type") !== "pessoa_juridica")
-    || !matchesPersonWorkspace(entity.data(), workspaceId, !person)) {
+    || (!person && !declared && entity.get("type") != null && entity.get("type") !== "pessoa_juridica")
+    || !matchesPersonWorkspace(entity.data(), workspaceId, !person && !declared)) {
     throw new CliExpenseConflict("Fornecedor cadastrado inválido ou fora do workspace.");
   }
   const supplier = String(entity.get("name") ?? entity.get("razao_social") ?? "").trim();
@@ -162,7 +184,7 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
   const centerRef = financialDbAdmin.collection("resultCenters").doc(input.referenceResultCenterId);
   const refs = rateioReferences(input.apportionments);
   return financialDbAdmin.runTransaction(async transaction => {
-    const [existing, claim, rows, account, accountChildren, center, allocationCenters] = await Promise.all([
+    const [existing, claim, rows, account, accountChildren, center, allocationCenters, declaredProfile] = await Promise.all([
       transaction.get(expenseRef),
       transaction.get(claimRef),
       Promise.all(expenseCandidates(input, workspaceId).map(query => transaction.get(query))),
@@ -170,7 +192,14 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
       transaction.get(financialDbAdmin.collection("accounts").where("parentId", "==", input.accountPlanId).limit(1)),
       transaction.get(centerRef),
       refs.length ? transaction.getAll(...refs) : [],
+      declared ? transaction.get(financialDbAdmin.collection("supplierPaymentProfiles").doc(input.supplierEntityId)) : Promise.resolve(null),
     ]);
+    if (declared && (!declaredProfile?.exists || declaredProfile.get("active") !== true
+      || declaredProfile.get("identityKind") !== "operator_declared_person"
+      || declaredProfile.get("declarationFingerprint") !== declared.declarationFingerprint
+      || declaredProfile.get("destinationHash") !== declared.destinationHash)) {
+      throw new CliExpenseConflict("O perfil da pessoa declarada mudou durante a criação da despesa.");
+    }
     if (existing.exists) {
       if (existing.get("workspaceId") !== workspaceId || existing.get("cliCreationFingerprint") !== fingerprint
         || existing.get("supplierId") !== input.supplierEntityId) throw new CliExpenseConflict("Chave de idempotência usada com outros dados.");
@@ -202,7 +231,10 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
     transaction.create(expenseRef, {
       ...financialExpenseAccountingFields({ competenceDate, provisionCompetence: input.competenceMonth }),
       workspaceId, description: input.description, supplier, supplierId: input.supplierEntityId,
-      billingIdentity: { supplierTaxId: document }, unitId: input.unitId,
+      billingIdentity: declared ? { supplierTaxId: "" } : { supplierTaxId: document }, unitId: input.unitId,
+      ...(declared ? { supplierIdentity: { identityKind: "operator_declared_person",
+        personRef: declared.personRef, declarationFingerprint: declared.declarationFingerprint,
+        destinationHash: declared.destinationHash } } : {}),
       totalValue: input.totalCents / 100, competenceDate, provisionCompetence: input.competenceMonth,
       dueDate: installments[0].dueDate, paymentMethod: installments.length > 1 ? "installments" : "single",
       installmentType: installments.length > 1 ? "varied" : null,

@@ -73,6 +73,8 @@
     "stock-return-idempotency-actors-gap"
   ],
   "staticCollectionConstants": [
+    { "file": "src/features/financial/beneficiaries/repository.server.ts", "name": "PROFILE_COLLECTION", "value": "supplierPaymentProfiles" },
+    { "file": "src/features/financial/beneficiaries/repository.server.ts", "name": "DESTINATION_CLAIMS", "value": "supplierPaymentDestinationClaims" },
     { "file": "src/features/financial/cash-closures/withdrawal-classification.server.ts", "name": "LOCAL_PURCHASE_WITHDRAWAL_LINKS", "value": "localPurchaseWithdrawalLinks" },
     {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSIONS", "value": "cashCountingSessions"},
     {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_OPERATORS", "value": "operators"},

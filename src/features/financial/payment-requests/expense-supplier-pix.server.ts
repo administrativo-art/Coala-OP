@@ -8,8 +8,8 @@ import { paymentBarcodeHash } from "../inbox/document-identity";
 import { financialExpenseCompetenceMonth } from "../lib/expense-accounting-contract";
 import { confirmSupplierPixSource, supplierPixConflict as conflict, type SupplierPixConfirmation } from "./supplier-pix-confirmation.server";
 import type { BeneficiarySnapshot, ResolvedPaymentBeneficiary } from "../beneficiaries/types";
-import { normalizeBrazilianDocument, normalizeValidatedPixKey, validBrazilianTaxId } from "../beneficiaries/normalization";
-import { createBeneficiarySnapshot, resolveValidatedEntityPixBeneficiary } from "../beneficiaries/resolver.server";
+import { normalizeBrazilianDocument, normalizeDeclaredPixKey, normalizeValidatedPixKey, validBrazilianTaxId } from "../beneficiaries/normalization";
+import { createBeneficiarySnapshot, resolveDeclaredEntityPixBeneficiary, resolveValidatedEntityPixBeneficiary } from "../beneficiaries/resolver.server";
 import { assertExpenseAllowsNewPayment } from "../lib/source-settlement";
 import { paymentRequestRef } from "./repository.server";
 import type { PaymentActor, PixBankPaymentRequest } from "./types";
@@ -41,6 +41,17 @@ export async function assertArchivedBoletoUnused(data: FirebaseFirestore.Documen
 
 export function assertSupplierPixBeneficiary(beneficiary: ResolvedPaymentBeneficiary) {
   const document = normalizeBrazilianDocument(beneficiary.document);
+  if (beneficiary.identityKind === "operator_declared_person") {
+    if (!beneficiary.validated || beneficiary.sourceType !== "entity" || document
+      || beneficiary.paymentMethod !== "pix_key" || !beneficiary.pixKeyType
+      || !["phone", "email", "random"].includes(beneficiary.pixKeyType)
+      || !beneficiary.pixKey || !normalizeDeclaredPixKey(beneficiary.pixKey, beneficiary.pixKeyType)
+      || beneficiary.personRef?.namespace !== "main.entities"
+      || beneficiary.personRef.id !== beneficiary.sourceId || !beneficiary.declarationFingerprint) {
+      conflict("O perfil Pix declarado está incompleto.");
+    }
+    return "";
+  }
   if (!beneficiary.validated || beneficiary.paymentMethod !== "pix_key" || !beneficiary.pixKeyType
     || !beneficiary.pixKey || !validBrazilianTaxId(document)
     || !normalizeValidatedPixKey(beneficiary.pixKey, beneficiary.pixKeyType, document)) {
@@ -51,6 +62,13 @@ export function assertSupplierPixBeneficiary(beneficiary: ResolvedPaymentBenefic
 
 export function supplierPixDestinationUnchanged(snapshot: BeneficiarySnapshot, beneficiary: ResolvedPaymentBeneficiary) {
   const current = createBeneficiarySnapshot(beneficiary);
+  if (snapshot.identityKind === "operator_declared_person" || beneficiary.identityKind === "operator_declared_person") {
+    return snapshot.identityKind === "operator_declared_person" && current.identityKind === "operator_declared_person"
+      && !snapshot.documentHash && !current.documentHash && snapshot.name === current.name
+      && snapshot.personRef?.namespace === "main.entities" && snapshot.personRef.id === beneficiary.sourceId
+      && snapshot.declarationFingerprint === current.declarationFingerprint
+      && snapshot.destinationHash === current.destinationHash && snapshot.sourceUpdatedAt === current.sourceUpdatedAt;
+  }
   if (snapshot.documentHash !== current.documentHash || snapshot.sourceUpdatedAt !== current.sourceUpdatedAt) return false;
   if (snapshot.destinationHash) return snapshot.destinationHash === current.destinationHash;
   // Solicitações criadas antes do hash só podiam usar a chave CNPJ idêntica ao documento.
@@ -67,6 +85,14 @@ export function supplierPixSourceFingerprint(data: FirebaseFirestore.DocumentDat
     unitId: data.unitId ?? null,
     competenceMonth: financialExpenseCompetenceMonth(data),
     totalCents: Math.round(Number(data.totalValue) * 100),
+    ...(data.supplierIdentity?.identityKind === "operator_declared_person" ? {
+      dueDate: data.dueDate?.toDate?.()?.toISOString?.().slice(0, 10) ?? String(data.dueDate ?? "").slice(0, 10),
+      accountPlan: data.accountPlan ?? data.accountId ?? null,
+      referenceResultCenterId: data.referenceResultCenterId ?? null,
+      apportionments: data.apportionments ?? null,
+      rateioVersionId: data.rateioVersionId ?? null,
+      supplierIdentity: data.supplierIdentity,
+    } : {}),
   })).digest("hex");
 }
 
@@ -84,6 +110,18 @@ export function assertExpenseSupplierPixTarget(
   if (!data || data.workspaceId !== workspaceId) conflict("Despesa indisponível no ambiente financeiro.");
   const installments = data.installments ?? [];
   const multiple = data.paymentMethod === "installments" && Array.isArray(installments) && installments.length > 1;
+  const declared = data.supplierIdentity?.identityKind === "operator_declared_person";
+  if (declared && (document || !data.cliCreationFingerprint || data.originModule === "purchasing"
+    || data.purchaseOrderId || data.sourceType === "recurring_expense_forecast" || confirmation || indication
+    || multiple || installmentNumber != null || data.paymentMethod !== "single"
+    || data.supplierIdentity.personRef?.namespace !== "main.entities"
+    || data.supplierIdentity.personRef.id !== supplierEntityId
+    || !data.supplierIdentity.declarationFingerprint || !data.supplierIdentity.destinationHash
+    || !data.unitId || !data.dueDate || !financialExpenseCompetenceMonth(data)
+    || !(data.accountPlan || data.accountId)
+    || !(data.referenceResultCenterId || data.resultCenterId))) {
+    conflict("A pessoa declarada exige despesa manual efetiva, pagamento único e vínculo confirmado.");
+  }
   assertExpenseAllowsNewPayment(data, multiple ? "supplier_installment_pix" : undefined);
   if (document.length === 11 && (data.provisionType === "forecast" || !data.supplierId
     || !data.unitId || !data.dueDate || !financialExpenseCompetenceMonth(data)
@@ -155,6 +193,7 @@ export function assertExpenseSupplierPixTarget(
   }
   if (!description || (multiple ? cents(target.value) : cents(data.totalValue)) !== amountCents
     || normalizeBrazilianDocument(data.billingIdentity?.supplierTaxId) !== (indication?.supplierTaxId ?? document)
+    || (declared && data.supplierId !== supplierEntityId)
     || (indication
       ? data.supplierId !== indication.supplierEntityId || indication.beneficiaryEntityId !== supplierEntityId
       : document.length === 11 ? data.supplierId !== supplierEntityId : Boolean(data.supplierId && data.supplierId !== supplierEntityId))) {
@@ -253,7 +292,19 @@ export async function prepareExpenseSupplierPix(
   onBeforeTransaction?: () => Promise<void>,
   indicationInput?: PurchasePixIndicationInput,
   installmentNumber?: number,
+  scheduledFor?: string,
+  operatorDeclaredPerson?: true,
 ) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Belem", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const dateParts = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const today = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+  const parsedDate = scheduledFor ? new Date(`${scheduledFor}T12:00:00Z`) : null;
+  if (scheduledFor && (!/^\d{4}-\d{2}-\d{2}$/.test(scheduledFor)
+    || !parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== scheduledFor
+    || scheduledFor < today)) conflict("A data programada do Pix é inválida ou passou.");
+  if (operatorDeclaredPerson && (!scheduledFor || confirmation || indicationInput || installmentNumber != null)) {
+    conflict("A pessoa declarada exige Pix único de despesa manual.");
+  }
   const sourceExpenseId = expenseId;
   const user = await dbAdmin.collection("users").doc(actor.uid).get();
   if (!user.exists || user.get("isActive") === false) conflict("Operador do Pix indisponível.");
@@ -271,7 +322,12 @@ export async function prepareExpenseSupplierPix(
     expenseId = await confirmSupplierPixSource(expenseId, supplierEntityId, amountCents, workspaceId, actor, confirmation, assertUnitAccess);
   }
   const beneficiaryReference = { sourceType: "entity", sourceId: supplierEntityId } as const;
-  const beneficiary = await resolveValidatedEntityPixBeneficiary(supplierEntityId);
+  const beneficiary = operatorDeclaredPerson
+    ? await resolveDeclaredEntityPixBeneficiary(supplierEntityId)
+    : await resolveValidatedEntityPixBeneficiary(supplierEntityId);
+  if (Boolean(operatorDeclaredPerson) !== (beneficiary.identityKind === "operator_declared_person")) {
+    conflict("Confirme explicitamente o modo de identidade do favorecido.");
+  }
   const document = assertSupplierPixBeneficiary(beneficiary);
 
   const expenseRef = financialDbAdmin.collection("expenses").doc(expenseId);
@@ -317,7 +373,8 @@ export async function prepareExpenseSupplierPix(
     || previous.sourceId !== expenseId || previous.beneficiaryReference?.sourceType !== "entity"
     || previous.beneficiaryReference.sourceId !== supplierEntityId
     || !previous.beneficiarySnapshot
-    || previous.beneficiarySnapshot.documentHash !== createBeneficiarySnapshot(beneficiary).documentHash
+    || !supplierPixDestinationUnchanged(previous.beneficiarySnapshot, beneficiary)
+    || (previous.scheduledFor && !scheduledFor)
     || Math.round(previous.amount * 100) !== amountCents
     || (previous.installmentNumber ?? undefined) !== installmentNumber
     || (previous.supersededByPaymentRequestId && previous.supersededByPaymentRequestId !== requestRef.id))) {
@@ -343,6 +400,13 @@ export async function prepareExpenseSupplierPix(
   return financialDbAdmin.runTransaction(async (transaction) => {
     const [expense, existing] = await Promise.all([transaction.get(expenseRef), transaction.get(requestRef)]);
     const data = expense.data();
+    if (operatorDeclaredPerson && (data?.supplierIdentity?.identityKind !== "operator_declared_person"
+      || data.supplierIdentity.personRef?.namespace !== "main.entities"
+      || data.supplierIdentity.personRef.id !== supplierEntityId
+      || data.supplierIdentity.declarationFingerprint !== beneficiary.declarationFingerprint
+      || data.supplierIdentity.destinationHash !== createBeneficiarySnapshot(beneficiary).destinationHash)) {
+      conflict("A identidade ou o destino declarado diverge da despesa.");
+    }
     assertUnitAccess(data && purchaseSource && !data.unitId
       ? { ...data, unitId: purchaseSource.order.destinationKioskId } : data);
     const expenseDocument = normalizeBrazilianDocument(data?.billingIdentity?.supplierTaxId);
@@ -401,6 +465,7 @@ export async function prepareExpenseSupplierPix(
         || prior.sourceType !== "expense_supplier_pix" || prior.expenseId !== expenseId
         || (prior.supersedesPaymentRequestId ?? undefined) !== replacementOf
         || prior.beneficiaryReference.sourceId !== supplierEntityId
+        || (prior.scheduledFor ?? null) !== (scheduledFor ?? null)
         || !supplierPixDestinationUnchanged(prior.beneficiarySnapshot, beneficiary)
         || Math.round(prior.amount * 100) !== amountCents || prior.description !== description
         || (prior.installmentNumber ?? undefined) !== installmentNumber
@@ -433,6 +498,7 @@ export async function prepareExpenseSupplierPix(
       workspaceId, sourceType: "expense_supplier_pix", sourceId: expenseId, expenseId,
       ...(installmentNumber == null ? {} : { installmentNumber }),
       beneficiaryReference, beneficiarySnapshot: createBeneficiarySnapshot(beneficiary, now),
+      ...(scheduledFor ? { scheduledFor } : {}),
       amount: amountCents / 100, description, status: "awaiting_financial_authorization",
       supplierPixSourceFingerprint: sourceFingerprint,
       idempotencyKey, createdAt: now, updatedAt: now, createdBy: actor.uid,
@@ -459,6 +525,7 @@ export async function prepareExpenseSupplierPix(
     transaction.create(requestRef.collection("events").doc(), {
       type: "PAYMENT_REQUEST_CREATED", at: now, actorId: actor.uid,
       status: request.status, sourceType: request.sourceType, sourceId: expenseId, amount: request.amount,
+      ...(scheduledFor ? { scheduledFor } : {}),
       ...(supplierPixConfirmation ? { supplierPixConfirmation, sourceExpenseId } : {}),
       ...(purchasePixIndication ? { purchasePixIndication: {
         confirmedBy: purchasePixIndication.confirmedBy,

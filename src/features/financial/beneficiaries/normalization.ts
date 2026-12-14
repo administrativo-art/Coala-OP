@@ -65,6 +65,22 @@ export function normalizeValidatedPixKey(value: string, type: PixKeyType, holder
   return null;
 }
 
+/** The declared mode has no document to validate and permits only a Brazilian phone key. */
+export function normalizeDeclaredPhonePixKey(value: string): string | null {
+  const compact = value.trim().replace(/[\s()-]/g, "");
+  if (!/^\+55[1-9][0-9]9[0-9]{8}$/.test(compact)) return null;
+  return compact;
+}
+
+export function normalizeDeclaredPixKey(value: string, type: PixKeyType): string | null {
+  if (type === "phone") return normalizeDeclaredPhonePixKey(value);
+  const key = value.trim();
+  if (type === "email") return /^[\x21-\x7e]+@[\x21-\x7e]+\.[\x21-\x7e]+$/.test(key)
+    && key.split("@").length === 2 ? key.toLowerCase() : null;
+  if (type === "random") return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key) ? key.toLowerCase() : null;
+  return null;
+}
+
 export function maskBrazilianDocument(value: unknown) {
   const digits = normalizeBrazilianDocument(value);
   if (digits.length === 11) return `***.***.***-${digits.slice(-2)}`;
