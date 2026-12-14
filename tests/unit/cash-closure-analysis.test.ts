@@ -42,7 +42,7 @@ test("dias decorridos e estatística do mês contam só os dias já passados", (
   const days = monthDayStatuses(2026, 11, [closure("2026-11-01", "approved"), closure("2026-11-02", "approved", 100), closure("2026-11-03", "pending_review")], today);
   assert.equal(days.length, 30);
   const stats = unitMonthStats(days);
-  assert.deepEqual(stats, { elapsed: 15, closed: 2, pending: 13, future: 15, differenceDays: 1 });
+  assert.deepEqual(stats, { elapsed: 15, closed: 2, pending: 13, future: 15, differenceDays: 1, historical: 0 });
 });
 
 test("agregação mensal soma unidades e conta pendências como dias passados não aprovados", () => {

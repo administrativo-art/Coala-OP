@@ -108,7 +108,7 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | --- | --- | --- |
 | `dashboard/expiry` | [page.tsx](../../src/app/dashboard/expiry/page.tsx) | [expiry-control.tsx](../../src/components/expiry-control.tsx) |
 
-## financial (34)
+## financial (37)
 
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
@@ -119,9 +119,12 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/financial/cash-closures/[kioskId]/[year]/[month]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx) | [cash-closure-calendar-page.tsx](../../src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx) |
 | `dashboard/financial/cash-closures/[kioskId]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx) | [cash-closure-months-page.tsx](../../src/features/financial/cash-closures/components/cash-closure-months-page.tsx) |
 | `dashboard/financial/cash-closures` | [page.tsx](../../src/app/dashboard/financial/cash-closures/page.tsx) | [cash-closures-overview-page.tsx](../../src/features/financial/cash-closures/components/cash-closures-overview-page.tsx) |
-| `dashboard/financial/cash-closures/sessions/[sessionId]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx) | [cash-counting-session-page.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx) |
-| `dashboard/financial/cash-closures/sessions/new` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/new/page.tsx) | [cash-counting-session-new-page.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx) |
-| `dashboard/financial/cash-deposits` | [page.tsx](../../src/app/dashboard/financial/cash-deposits/page.tsx) | [cash-deposits-page.tsx](../../src/features/financial/cash-deposits/cash-deposits-page.tsx) |
+| `dashboard/financial/cash-closures/sessions/[sessionId]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx) | [legacy-cash-route.tsx](../../src/features/financial/cash-counting-sessions/components/legacy-cash-route.tsx) |
+| `dashboard/financial/cash-closures/sessions/new` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/new/page.tsx) | [legacy-cash-route.tsx](../../src/features/financial/cash-counting-sessions/components/legacy-cash-route.tsx) |
+| `dashboard/financial/cash-counting-sessions/[sessionId]` | [page.tsx](../../src/app/dashboard/financial/cash-counting-sessions/[sessionId]/page.tsx) | [cash-counting-session-page.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx) |
+| `dashboard/financial/cash-counting-sessions/new` | [page.tsx](../../src/app/dashboard/financial/cash-counting-sessions/new/page.tsx) | [cash-counting-session-new-page.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx) |
+| `dashboard/financial/cash-counting-sessions` | [page.tsx](../../src/app/dashboard/financial/cash-counting-sessions/page.tsx) | [cash-counting-hub.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx) |
+| `dashboard/financial/cash-deposits` | [page.tsx](../../src/app/dashboard/financial/cash-deposits/page.tsx) | [legacy-cash-route.tsx](../../src/features/financial/cash-counting-sessions/components/legacy-cash-route.tsx) |
 | `dashboard/financial/cash-flow/agent` | [page.tsx](../../src/app/dashboard/financial/cash-flow/agent/page.tsx) | Redireciona para `/dashboard/financial/cash-flow` |
 | `dashboard/financial/cash-flow` | [page.tsx](../../src/app/dashboard/financial/cash-flow/page.tsx) | [cash-flow-page.tsx](../../src/features/financial/pages/cash-flow-page.tsx) |
 | `dashboard/financial/cash-flow/receivables` | [page.tsx](../../src/app/dashboard/financial/cash-flow/receivables/page.tsx) | [receivables-page.tsx](../../src/features/financial/receivables/receivables-page.tsx) |
@@ -368,4 +371,4 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/users/inactive` | [page.tsx](../../src/app/dashboard/users/inactive/page.tsx) | [inactive-users-screen.tsx](../../src/components/inactive-users-screen.tsx) |
 | `dashboard/users` | [page.tsx](../../src/app/dashboard/users/page.tsx) | Redireciona para `/dashboard/dp/collaborators` |
 
-Total: **186 páginas** no checkout usado para a geração.
+Total: **189 páginas** no checkout usado para a geração.

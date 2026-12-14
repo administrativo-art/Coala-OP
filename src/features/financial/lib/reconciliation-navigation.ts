@@ -62,6 +62,7 @@ export function cardStatementsReturnHref(value?: string | null): string {
 
 /** Keep the owning sidebar entry selected for the existing internal steps. */
 export function financialSidebarPath(pathname: string, visibleHrefs: string[]): string {
+  if ((pathname.startsWith("/dashboard/financial/cash-counting-sessions") || pathname.startsWith("/dashboard/financial/cash-closures/sessions/") || pathname === "/dashboard/financial/cash-deposits") && visibleHrefs.includes("/dashboard/financial/cash-counting-sessions")) return "/dashboard/financial/cash-counting-sessions";
   if (visibleHrefs.includes(pathname)) return pathname;
 
   const parents: Record<string, string> = {

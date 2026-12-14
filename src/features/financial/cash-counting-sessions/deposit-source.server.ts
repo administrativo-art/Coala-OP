@@ -4,10 +4,12 @@ import { financialDbAdmin as db } from "@/lib/firebase-financial-admin";
 import { AppError } from "@/lib/observability/app-error";
 import type { CashCountingSessionOperator, CashCountingSession } from "./types";
 import type { ServerUserContext } from "@/lib/auth-server";
+import type { CashClosureStatus } from "../cash-closures/types";
 import { assertCashCountingSessionClosureAccess, canManageCashCountingSessionsOfOthers } from "./access.server";
 
 export const COUNT_KEYS = "cashCountingOperatorKeys";
 export const PDV_OPERATOR_NAMESPACE = "pdvlegal.usuariopdv" as const;
+const LEGACY_CLOSURE_STATUSES: readonly CashClosureStatus[] = ["not_synced", "draft", "pending_review", "approved", "reopened", "sync_error"];
 export type CountingScope = { workspaceId: string; kioskId: string; refDate: string; operatorId: string };
 export type CountingClaim = CountingScope & { operatorNamespace: typeof PDV_OPERATOR_NAMESPACE; source: "manual_deposit" | "legacy_approval";
   sessionId: string | null; sessionOperatorId: string | null; version: number; state: "active" | "legacy_bound" };
@@ -62,6 +64,72 @@ export async function prepareLegacyCountingClaim(tx: FirebaseFirestore.Transacti
   // Defensive compatibility only: no new legacy reservation is created by this version.
   if (key.claim?.sessionId && link.sessionId && key.claim.sessionId !== link.sessionId) countingFailure("LEGACY_BOUND", "A contagem já está vinculada a outra sessão.");
   return { ref: key.ref, value: key.claim };
+}
+
+/** Explain only the day cache already represented by canonical, still-uncomposed legacy session records. */
+async function reconcileUncomposedLegacyDay(tx: FirebaseFirestore.Transaction, scope: CountingScope,
+  header: FirebaseFirestore.DocumentData, context: ServerUserContext | undefined, permission: "view" | "approve") {
+  const closureId = `${scope.kioskId}_${scope.refDate}`, closure = db.collection("cashClosures").doc(closureId);
+  if (typeof header.status !== "string" || !LEGACY_CLOSURE_STATUSES.some(status => status === header.status) || header.source?.provider !== "pdvlegal"
+    || !Number.isSafeInteger(header.operatorCount) || header.operatorCount < 1 || header.operatorCount > 50)
+    countingFailure("LEGACY_AMBIGUOUS", "Conjunto canônico do dia não comprovado.");
+  const pending = header.cashDeposit;
+  if (!pending || pending.status !== "not_allocated" || pending.allocationReason !== "awaiting_counting_session"
+    || ["allocatedCents", "issuedCents", "paidCents"].some(field => pending[field] !== 0)
+    || pending.batchId !== null || pending.batchItemId !== null || pending.adjustmentId !== null || pending.manualSplitRequired !== false
+    || !Array.isArray(pending.manualSplitBatchIds) || pending.manualSplitBatchIds.length) countingFailure("LEGACY_AMBIGUOUS", "Cabeçalho não comprova numerário ainda sem composição.");
+  const canonical = await tx.get(closure.collection("cashClosureOperators").limit(51).select(
+    "workspaceId", "kioskId", "date", "closureId", "operatorId", "status", "countedCashCents", "cashDeposit", "countingSessionId"));
+  if (canonical.size > 50) countingFailure("LEGACY_LIMIT", "Mais de50 operadores no dia legado.");
+  if (canonical.size !== header.operatorCount) countingFailure("LEGACY_AMBIGUOUS", "Conjunto canônico incompleto para explicar o agregado.");
+  const sessions = new Map<string, { data: FirebaseFirestore.DocumentData; count: number; counted: number; eligible: number }>();
+  const operators = new Set<string>(); let total = 0;
+  for (const document of canonical.docs) {
+    const operator = document.data(), deposit = operator.cashDeposit, sid = operator.countingSessionId, opId = operator.operatorId;
+    if (typeof opId !== "string" || !/^\d+$/.test(opId) || document.id !== opId || operators.has(opId) || opId === scope.operatorId
+      || operator.workspaceId !== scope.workspaceId || operator.kioskId !== scope.kioskId || operator.date !== scope.refDate
+      || operator.closureId !== closureId || operator.status !== "approved" || !Number.isSafeInteger(operator.countedCashCents) || operator.countedCashCents < 0
+      || !deposit || !Number.isSafeInteger(deposit.eligibleCents) || deposit.eligibleCents < 0 || deposit.status !== "not_allocated"
+      || deposit.allocationReason !== "awaiting_counting_session" || deposit.batchId !== null || deposit.batchItemId !== null
+      || deposit.manualSplitRequired !== false || deposit.adjustmentId != null
+      || deposit.manualSplitBatchIds != null && (!Array.isArray(deposit.manualSplitBatchIds) || deposit.manualSplitBatchIds.length !== 0)
+      || ["allocatedCents", "issuedCents", "paidCents"].some(field => deposit[field] !== undefined && deposit[field] !== 0)
+      || typeof sid !== "string" || !sid || sid.length > 180 || sid.includes("/")) countingFailure("LEGACY_AMBIGUOUS", "Atribuição pré-composição não comprovada no canônico.");
+    operators.add(opId);
+    let source = sessions.get(sid);
+    if (!source) {
+      const ref = db.collection("cashCountingSessions").doc(sid), snapshot = await tx.get(ref), data = snapshot.data();
+      authorizeCountingSourceSession(data as CashCountingSession | undefined, context, permission);
+      if (!data || !data.kioskIds.includes(scope.kioskId) || !["open", "counted"].includes(data.status)
+        || !Array.isArray(data.batchIds) || data.batchIds.length || !Array.isArray(data.bags) || data.bags.length
+        || data.denominationsConfirmedAt !== null || data.paidBatchCount !== 0
+        || !Number.isSafeInteger(data.finalizedOperatorCount) || !Number.isSafeInteger(data.countedCashCents)
+        || !Number.isSafeInteger(data.depositEligibleCents) || data.depositEligibleCents > data.countedCashCents)
+        countingFailure("LEGACY_AMBIGUOUS", "Sessão não está em pré-composição comprovada.");
+      const historical = await tx.get(db.collection("cashDepositBatches").where("workspaceId", "==", scope.workspaceId)
+        .where("countingSessionId", "==", sid).limit(1).select("countingSessionId"));
+      if (!historical.empty) countingFailure("LEGACY_AMBIGUOUS", "Há histórico de composição para a sessão vinculada.");
+      source = { data, count: 0, counted: 0, eligible: 0 }; sessions.set(sid, source);
+    }
+    const recordRef = db.collection("cashCountingSessions").doc(sid).collection("operators").doc(`${closureId}_${opId}`);
+    const snapshot = await tx.get(recordRef), record = snapshot.data();
+    if (!record || record.workspaceId !== scope.workspaceId || record.kioskId !== scope.kioskId || record.sessionId !== sid
+      || record.operatorId !== opId || record.closureId !== closureId || record.closureDate !== scope.refDate
+      || Object.hasOwn(record, "refDate") && record.refDate !== scope.refDate
+      || record.source !== undefined && record.source !== "legacy_approval"
+      || record.operatorNamespace !== undefined && record.operatorNamespace !== PDV_OPERATOR_NAMESPACE
+      || !Number.isSafeInteger(record.countedCashCents) || record.countedCashCents < 0 || record.countedCashCents !== operator.countedCashCents
+      || !Number.isSafeInteger(record.depositEligibleCents) || record.depositEligibleCents !== deposit.eligibleCents
+      || !["standard", "dre_only"].includes(record.depositPolicy)
+      || record.depositEligibleCents !== (record.depositPolicy === "dre_only" ? 0 : record.countedCashCents))
+      countingFailure("LEGACY_AMBIGUOUS", "Registro de sessão não confirma a atribuição canônica do dia.");
+    source.count++; source.counted += record.countedCashCents; source.eligible += record.depositEligibleCents; total += record.depositEligibleCents;
+    if (![source.counted, source.eligible, total].every(Number.isSafeInteger)) countingFailure("LEGACY_LIMIT", "Totais legados fora do limite seguro.");
+  }
+  for (const { data, count, counted, eligible } of sessions.values()) if (data.finalizedOperatorCount < count || data.countedCashCents < counted || data.depositEligibleCents < eligible)
+    countingFailure("LEGACY_AMBIGUOUS", "Agregado da sessão não contém os registros do dia.");
+  if (total !== header.cashDeposit?.eligibleCents) countingFailure("LEGACY_AMBIGUOUS", "Agregado do dia não explicado integralmente pelas contagens vinculadas.");
+  return total;
 }
 
 /** Exact bounded preflight. No truncated page, missing reference or unattributed item means free money. */
@@ -184,9 +252,16 @@ export async function inspectLegacyDepositSource(tx: FirebaseFirestore.Transacti
     }
   }
   const aggregateEligibleCents = header?.cashDeposit?.eligibleCents;
-  if (previous.empty && headerBound && (!Number.isSafeInteger(aggregateEligibleCents)
+  let precompositionExplained = false;
+  // Separate evidence branches: never add the session record again to an amount already represented by a batch item.
+  if (previous.empty && headerBound && !operator.exists && !cash.exists && items.empty && adjustments.empty
+    && sessionIds.size === 0 && batchIds.size === 0 && adjustmentIds.size === 0 && billIds.size === 0 && ledgerIds.size === 0) {
+    await reconcileUncomposedLegacyDay(tx, scope, header!, context, permission);
+    precompositionExplained = true;
+  }
+  if (previous.empty && headerBound && !precompositionExplained && (!Number.isSafeInteger(aggregateEligibleCents)
     || aggregateEligibleCents !== closureAttributedCents)) countingFailure("LEGACY_AMBIGUOUS", "Agregado financeiro não reconciliado integralmente aos itens atribuídos.");
-  const financiallyBound = financial || header?.status === "approved" || Boolean(headerBound && batchIds.size === 0);
+  const financiallyBound = financial || !precompositionExplained && (header?.status === "approved" || Boolean(headerBound && batchIds.size === 0));
   const previousRow = previous.docs[0];
   let legacyRecord: CashCountingSessionOperator | null = null;
   if (previousRow) {

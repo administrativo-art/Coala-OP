@@ -47,12 +47,12 @@ test("sidebar reúne conciliação e fechamento sem antecipar fechamento mensal"
   assert.match(reconciliation, /label: "Faturas de cartão de crédito".*show: permissions\.financial\?\.cardStatements\?\.view/);
   assert.match(reconciliation, /label: "Conciliação de vendas".*show: isDefaultAdmin/);
   assert.match(reconciliation, /label: "Conciliação de recebimentos".*show: isDefaultAdmin/);
-  assert.match(reconciliation, /label: "Fechamento de caixa".*show: permissions\.financial\?\.view/);
-  assert.match(reconciliation, /label: "Fechamento de caixa"[\s\S]*label: "Depósitos"/);
-  assert.match(reconciliation, /label: "Depósitos".*show: permissions\.financial\?\.cashDeposits\?\.view/);
+  assert.match(reconciliation, /label: "Auditoria de caixa".*show: permissions\.financial\?\.view/);
+  assert.doesNotMatch(reconciliation, /label: "Depósitos"/);
+  assert.match(source, /label: "Contagem para depósito".*cash-counting-sessions/);
   assert.doesNotMatch(source, /label: "Coala Financeiro"/);
   assert.doesNotMatch(source, /label: "Orçamento × despesas"/);
-  for (const label of ["Despesas", "Fechamento de caixa", "Visão do caixa"]) {
+  for (const label of ["Despesas", "Auditoria de caixa", "Contagem para depósito", "Visão do caixa"]) {
     assert.ok(source.includes(`label: "${label}"`));
   }
   assert.doesNotMatch(financial, /label: "(Contas a pagar|Controle de caixa|Fechamento mensal|Antecipações Stone)"/);
@@ -281,7 +281,8 @@ test("conciliação segue o contrato visual documentado", () => {
   assert.match(guide, /Use a opção `back` de `PageHeader`/);
   assert.match(guide, /texto-base em `14px`/);
   assert.match(guide, /Itens permanentes do módulo ficam na sidebar/);
-  assert.match(deposits, /<PageContainer variant="wide" surface/);
+  assert.match(deposits, /const Frame = embedded \? "div" : PageContainer/);
+  assert.match(deposits, /variant: "wide" as const, surface: true/);
   assert.match(deposits, /<PageHero[\s\S]*title="Depósitos em dinheiro"/);
   assert.doesNotMatch(deposits, /Financeiro <span[^>]*>›<\/span> Depósitos em dinheiro/);
   assert.match(deposits, /label="Cédulas em malotes"/);
