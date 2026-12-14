@@ -82,7 +82,7 @@ class MemoryTimeOfflineQueue : TimeOfflineQueue {
 }
 fun pending() = PendingUpload("11111111-1111-4111-8111-111111111111", "2026-10-01T12:00:00Z", "Compra", "cash_withdrawal", listOf(Document("nota.jpg", "image/jpeg", byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1))), emptyList())
 fun purchase() = ConfirmPurchase(pending().submissionId, "unit", "Fornecedor", null, "2026-10-01", 5000, "cash_withdrawal", null, "account", "center", items = listOf(PurchaseItem("Leite", 10.0, "un", 500, 5000)))
-fun countSession() = CountSession("count", "unit", "Unidade", "pending_review", "2026-10-01T12:00:00Z", "2026-10-01T13:00:00Z", listOf(CountItem("lot", "Leite", "L1", null, 12.0, "caixa")))
+fun countSession() = CountSession("count", "unit", "Unidade", "pending_review", "2026-10-01T12:00:00Z", "2026-10-01T13:00:00Z", listOf(CountItem("lot", "Leite", "L1", null, 12.0, "caixa")), quantityContractVersion = 2)
 fun repository(auth: TestAuth = TestAuth(), api: ApiService = DemoApi()) = ApiRepository(api, DemoApi(), RuntimeMode(auth), object : ReceiptOcr() {
     override suspend fun read(documents: List<Document>) = OcrReading(null, false)
 })

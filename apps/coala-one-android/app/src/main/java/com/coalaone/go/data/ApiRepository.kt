@@ -12,6 +12,7 @@ interface MobileRepository {
     suspend fun profile(): ProfileResponse
     suspend fun countContext(): CountContext
     suspend fun startCount(kioskId: String): CountSession
+    suspend fun restartCount(kioskId: String, sessionId: String): CountSession = error("Reinício de contagem indisponível neste cliente.")
     suspend fun saveCount(input: SaveCountRequest): SavedCount
     suspend fun cancelCount(sessionId: String): CancelledCount
     suspend fun repositions(): Repositions
@@ -24,6 +25,7 @@ interface MobileRepository {
     override suspend fun profile() = api.profile()
     override suspend fun countContext() = api.countContext()
     override suspend fun startCount(kioskId: String) = api.startCount(StartCountRequest(kioskId)).session
+    override suspend fun restartCount(kioskId: String, sessionId: String) = api.startCount(StartCountRequest(kioskId, sessionId)).session
     override suspend fun saveCount(input: SaveCountRequest) = api.saveCount(input)
     override suspend fun cancelCount(sessionId: String) = api.cancelCount(SessionRequest(sessionId))
     override suspend fun repositions() = api.repositions()

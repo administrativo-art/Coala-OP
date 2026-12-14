@@ -2401,6 +2401,28 @@ export type StockAuditAdjustment = {
     notes?: string;
 };
 
+export type StockCountMeasurement = {
+    version: 2;
+    mode: 'package' | 'base' | 'content';
+    category: UnitCategory;
+    unit: string;
+    /** Counting units per physical package. Never the logistic grouping. */
+    factor: number;
+    productId: string;
+    baseProductId?: string;
+    contentUnit?: string;
+    packageSize?: number;
+    baseUnit?: string;
+};
+
+export type StockCountEvidence = {
+    unit: string;
+    mode: StockCountMeasurement['mode'];
+    finalQuantity: number;
+    divergences: { id: string; quantity: number }[];
+    adjustments: { id: string; quantity: number }[];
+};
+
 export type StockAuditItem = {
     productId: string;
     productName: string;
@@ -2410,6 +2432,10 @@ export type StockAuditItem = {
     systemQuantity: number;
     displayUnit: string;
     finalQuantity: number;
+    /** Version 2 quantities above and movements below are canonical physical packages. */
+    measurement?: StockCountMeasurement;
+    physicalLots?: { lotId: string; systemQuantity: number }[];
+    countingEvidence?: StockCountEvidence;
     adjustment?: { // Kept for compatibility, but `divergences` array is the new source of truth.
         type: 'positive' | 'negative';
         quantity: number;
@@ -2423,7 +2449,10 @@ export type StockAuditSession = {
     id: string;
     kioskId: string;
     kioskName: string;
-    status: 'pending_review' | 'completed';
+    status: 'pending_review' | 'completed' | 'superseded';
+    quantityContractVersion?: 2;
+    supersedesSessionId?: string;
+    supersededBySessionId?: string;
     auditedBy: {
         userId: string;
         username: string;

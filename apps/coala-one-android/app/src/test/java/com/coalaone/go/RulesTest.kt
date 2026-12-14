@@ -37,6 +37,29 @@ class RulesTest {
         assertThrows(IllegalArgumentException::class.java) { Rules.countRequest(session, mapOf("lot" to CountDraft(exit = "13")), true) }
         assertThrows(IllegalArgumentException::class.java) { Rules.countRequest(session, mapOf("lot" to CountDraft(exit = "1", reason = "SAIDA_DESCARTE_OUTROS")), true) }
     }
+    @Test fun countingWireKeepsTheDisplayedMeasureAndPrecision() {
+        val session = countSession().copy(items = listOf(CountItem("lot", "Bag 5 L", "L1", null, 40.0, "L")))
+        val request = Rules.countRequest(session, mapOf("lot" to CountDraft(exit = "5")), true)
+        assertEquals(5.0, request.entries.single().exitQuantity, 0.0)
+        assertEquals(35.0, session.items.single().systemQuantity - request.entries.single().exitQuantity, 0.0)
+        assertEquals("2,500001", Rules.countQuantityText(2.500001))
+        assertEquals(2.500001, Rules.quantity(Rules.countQuantityText(2.500001)), 0.0)
+        val resumed = Rules.draft(session.items.single().copy(exitQuantity = 2.500001))
+        assertEquals("2,500001", resumed.exit)
+    }
+    @Test fun legacyCountRemainsReadableButCannotSaveOrApplyAnOldDraft() {
+        val session = countSession().copy(quantityContractVersion = null, editable = false, reviewMessage = "Revise e reinicie")
+        val local = StoredCountDraft(Long.MAX_VALUE, mapOf("lot" to CountDraft(exit = "20")), 1)
+        assertEquals("", Rules.merge(session, local).getValue("lot").exit)
+        assertEquals("20", local.drafts.getValue("lot").exit)
+        assertThrows(IllegalArgumentException::class.java) { Rules.countRequest(session, local.drafts, true) }
+    }
+    @Test fun explicitIncompatibleDraftVersionDoesNotReplaceTheSessionMeasure() {
+        val local = StoredCountDraft(Long.MAX_VALUE, mapOf("lot" to CountDraft(exit = "20")), 1)
+        assertEquals("", Rules.merge(countSession(), local).getValue("lot").exit)
+        // Old app drafts have the same displayed-unit wire; absent metadata alone is not a migration.
+        assertEquals("20", Rules.merge(countSession(), local.copy(quantityContractVersion = null)).getValue("lot").exit)
+    }
     @Test fun receiptRequiresEveryLotAndExplainedDivergence() {
         val activity = Reposition("a", "CD", "unit", "Unidade", "2026-10-01", rows = listOf(RepositionRow("base", "lot", "Leite", "L1", 12.0)))
         assertThrows(IllegalArgumentException::class.java) { Rules.receipt(activity, emptyMap()) }

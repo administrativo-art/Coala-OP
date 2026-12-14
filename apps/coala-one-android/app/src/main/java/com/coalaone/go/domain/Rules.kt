@@ -49,14 +49,18 @@ object Rules {
     fun quantityText(value: Double): String = BigDecimal.valueOf(value).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.', ',')
     fun cents(value: String): Long? = runCatching { BigDecimal(value.trim().replace(".", "").replace(',', '.')).movePointRight(2).longValueExact() }.getOrNull()
     fun changed(draft: CountDraft) = quantity(draft.exit) > 0 || quantity(draft.entry) > 0
-    fun draft(item: CountItem) = CountDraft(if (item.exitQuantity > 0) quantityText(item.exitQuantity) else "", item.exitReason, item.exitNotes, if (item.entryQuantity > 0) quantityText(item.entryQuantity) else "", item.entryNotes)
+    fun countQuantityText(value: Double): String = BigDecimal.valueOf(value).setScale(9, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.', ',')
+    fun draft(item: CountItem) = CountDraft(if (item.exitQuantity > 0) countQuantityText(item.exitQuantity) else "", item.exitReason, item.exitNotes, if (item.entryQuantity > 0) countQuantityText(item.entryQuantity) else "", item.entryNotes)
     fun merge(session: CountSession, local: StoredCountDraft?): Map<String, CountDraft> {
         val server = session.items.associate { it.lotId to draft(it) }
+        if (!session.editable) return server
+        if (local?.quantityContractVersion != null && local.quantityContractVersion != session.quantityContractVersion) return server
         val known = local?.drafts?.filterKeys { it in server } ?: emptyMap()
         val time = runCatching { Instant.parse(session.updatedAt).toEpochMilli() }.getOrNull()
         return if (known.isNotEmpty() && (time == null || local!!.savedAt > time)) server + known else server
     }
     fun countRequest(session: CountSession, drafts: Map<String, CountDraft>, complete: Boolean): SaveCountRequest {
+        require(session.editable && session.quantityContractVersion == 2) { session.reviewMessage ?: "Atualize ou revise esta contagem antes de salvar; a medida anterior não é segura." }
         val entries = session.items.mapNotNull { item ->
             val draft = drafts[item.lotId] ?: return@mapNotNull null
             if (!changed(draft)) return@mapNotNull null
