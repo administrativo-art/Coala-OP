@@ -45,14 +45,14 @@ async function repairState(id: string, context: ServerUserContext, tx?: Transact
   const sessions = await masked(refsFor([...operators.map(op => op.countingSessionId), ...keys.map(row => row.data.sessionId)]).map(sessionId => db.collection("cashCountingSessions").doc(sessionId)), ["workspaceId", "kioskIds", "batchIds"]);
   for (const session of sessions) if (!session.exists || session.data.workspaceId !== closure.workspaceId || !Array.isArray(session.data.kioskIds)
     || !session.data.kioskIds.includes(closure.kioskId)
-    || !session.data.kioskIds.every((unit: unknown) => typeof unit === "string" && canAccessUnit(context.userDoc, unit, { isDefaultAdmin: context.isDefaultAdmin }))) fail("SCOPE");
+    || !session.data.kioskIds.every((unit: unknown) => typeof unit === "string" && unit.length > 0 && unit.trim() === unit && canAccessUnit(context.userDoc, unit, { isDefaultAdmin: context.isDefaultAdmin }))) fail("SCOPE");
   const batches = await masked(refsFor([closure.cashDeposit?.batchId, ...(closure.cashDeposit?.manualSplitBatchIds ?? []), ...sessions.flatMap(row => row.data.batchIds ?? [])]).map(batchId => db.collection("cashDepositBatches").doc(batchId)), ["workspaceId", "countingSessionId", "kioskIds", "kioskId"]);
   for (const batch of batches) {
     if (!batch.exists || batch.data.workspaceId !== closure.workspaceId) fail("SCOPE");
     const data = batch.data, hasUnits = Object.hasOwn(data, "kioskIds"), hasLegacyUnit = Object.hasOwn(data, "kioskId");
     if (hasUnits && (!Array.isArray(data.kioskIds) || !data.kioskIds.length || !data.kioskIds.includes(closure.kioskId)
-      || !data.kioskIds.every((unit: unknown) => typeof unit === "string" && canAccessUnit(context.userDoc, unit, { isDefaultAdmin: context.isDefaultAdmin })))) fail("SCOPE");
-    if (hasLegacyUnit && (typeof data.kioskId !== "string" || data.kioskId !== closure.kioskId
+      || !data.kioskIds.every((unit: unknown) => typeof unit === "string" && unit.length > 0 && unit.trim() === unit && canAccessUnit(context.userDoc, unit, { isDefaultAdmin: context.isDefaultAdmin })))) fail("SCOPE");
+    if (hasLegacyUnit && (typeof data.kioskId !== "string" || !data.kioskId.length || data.kioskId.trim() !== data.kioskId || data.kioskId !== closure.kioskId
       || !canAccessUnit(context.userDoc, data.kioskId, { isDefaultAdmin: context.isDefaultAdmin })
       || hasUnits && !data.kioskIds.includes(data.kioskId))) fail("SCOPE");
     if (Object.hasOwn(data, "countingSessionId") && (typeof data.countingSessionId !== "string" || !sessions.some(session => session.id === data.countingSessionId))) fail("SCOPE");

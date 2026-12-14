@@ -222,3 +222,22 @@ test("P1 real PATCH returns recalculated strong Stone projection while saving ph
   const cash=result.lines.find(row=>row.channel==="cash");assert.equal(cash.countedCents,8200);assert.equal(cash.countedBy,uid);assert.equal(cash.reportedCents,12000);assert.equal(cash.expectedCents,13200);assert.deepEqual((await cardRef.get()).data().stoneCountProof,before.stoneCountProof);
   await cardRef.update({"nativeConference.expectedCents":5100});const changed=await invoke();assert.equal(changed.status,200);assert.notEqual((await changed.json()).electronicChannels[0].state,"confirmed");
 });
+
+
+test("item5 rejects blank or padded session and batch units even for a global administrator before provider calls or writes",async()=>{
+  const value=active=await fixture("item5-blank"),sid="repair-item5-session",bid="repair-item5-batch";
+  const session=db.collection("cashCountingSessions").doc(sid),batch=db.collection("cashDepositBatches").doc(bid);owned.push(session,batch);
+  await value.parent.collection("cashClosureOperators").doc("42").update({countingSessionId:sid});
+  for(const position of ["session","batch","legacy"]){
+    for(const invalid of ["","   ",` ${value.unit}`,`${value.unit} `]){
+      await session.set({workspaceId:"coala",kioskIds:position==="session"?[value.unit,invalid]:[value.unit],batchIds:[bid]});
+      await batch.set({workspaceId:"coala",countingSessionId:sid,...(position==="legacy"?{kioskId:invalid}:{kioskIds:position==="batch"?[value.unit,invalid]:[value.unit]})});
+      const before=await financial(value),sessionBefore=(await session.get()).data(),batchBefore=(await batch.get()).data(),calls=providerCalls;
+      const response=await request(value,{action:"preview"});assert.equal(response.status,403,`${position}:${JSON.stringify(invalid)}`);
+      assert.equal(providerCalls,calls);assert.deepEqual(await financial(value),before);assert.deepEqual((await session.get()).data(),sessionBefore);assert.deepEqual((await batch.get()).data(),batchBefore);
+    }
+  }
+  await session.set({workspaceId:"coala",kioskIds:[value.unit],batchIds:[bid]});
+  await batch.set({workspaceId:"coala",countingSessionId:sid,kioskId:value.unit});
+  assert.equal((await request(value,{action:"preview"})).status,200);
+});
