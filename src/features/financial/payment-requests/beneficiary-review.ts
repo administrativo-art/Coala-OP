@@ -29,6 +29,7 @@ const statementEvidenceSchema = z.object({
 
 export function canRevalidatePaidBeneficiary(request: BankPaymentRequest) {
   return request.status === "paid"
+    && request.beneficiarySnapshot?.identityKind !== "operator_declared_person"
     && request.paymentRail !== "barcode"
     && request.statementReconciliationStatus === "matched"
     && (request.beneficiaryVerificationStatus === "divergent"
