@@ -287,12 +287,14 @@ Enquanto a tela está ocupada, os botões da barra ficam desabilitados e a 40% d
 
 ### Filtro da lista de sangrias (Compra local)
 
-**Decidido (2026-10-20, 0.3.14).** A Compra local abre por etapas.
+**Decidido (14/12/2026).** A Compra local abre por unidades e separa captura da sangria de compra paga pela empresa.
 
-- **Etapa 1 — unidades:** um cartão por unidade com sangria aguardando nota, com o nome, "N sangrias aguardando nota", um círculo com o número e, quando houver, "N notas em revisão". Unidade sem sangria não aparece. Abaixo, "Outra compra" (Dinheiro do caixa / Recurso da empresa) e as notas guardadas que não pertencem a uma sangria da lista.
+- **Etapa 1 — unidades:** um cartão por unidade com sangria aguardando nota, com nome, quantidade e, quando houver, notas anexadas neste aparelho. Unidade sem sangria não aparece. Abaixo, "Recurso da empresa" mantém a compra com revisão. Sangria fora da lista não admite envio sem origem: atualizar e selecionar o movimento correto.
 - **Filtro (etapa 1):** só organização e grupo. Organização no cabeçalho escuro com `UnitPickerHeader`; grupos em `FilterChip`s com rolagem horizontal. **Sem números** nas opções (a contagem fica nos cartões). Aparecem todas as organizações e grupos acessíveis; o filtro só aparece com mais de uma opção. A última escolha fica salva no aparelho por conta.
-- **Etapa 2 — sangrias da unidade:** tocar no cartão abre as sangrias daquela unidade ("Unidades" ou voltar retornam). Uma nota já enviada para uma sangria fica **no próprio cartão** dela, destacado, com "Retomar revisão" e "Cancelar nota" (confirmação inline). Compras aguardando conciliação da unidade ficam abaixo.
-- **Cancelar nota:** também na revisão ("Cancelar esta nota"). Tira a nota do aparelho e do financeiro e libera a sangria.
+- **Etapa 2 — sangrias da unidade:** tocar no cartão abre as sangrias daquela unidade. Selecionar fixa origem, unidade e dia operacional. Anexar uma imagem JPG/PNG/WEBP e tocar em **Enviar nota** termina em **Nota recebida**, com estado da leitura rápida e tratamento financeiro pendente. Não abre revisão nem confirmação de compra. Falha de OCR não impede guardar a foto.
+- **Recebimento:** fica no próprio cartão da sangria, com **Ver recebimento**. O recibo conserva origem e dia, não entra no limite de vinte envios pendentes e os bytes locais só são retirados depois do aceite durável. A auditoria automática ainda não está configurada nesta entrega. Envio offline preserva UUID, origem e imagem para a próxima tentativa.
+- **Tentativa sem resposta:** a leitura OCR é guardada cifrada antes da requisição e reutilizada com o mesmo UUID, imagem e horário. **Conferir recebimento** reconcilia uma tentativa com erro; recibo de outro UUID é recusado. Se o servidor ainda estiver processando, a foto continua no aparelho para consulta/retry. O novo ramo não oferece cancelar a sangria ou retirar uma nota já recebida.
+- **Notas antigas:** uma nota já analisada pela versão anterior conserva revisão/cancelamento existentes; não é convertida nem reenviada automaticamente como nova evidência. Sem origem e sem aceite, permanece guardada para conferência no financeiro. Compra por recurso da empresa continua com revisão e confirmação humanas.
 
 ### Folha de seleção (`PickerSheet`)
 

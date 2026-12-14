@@ -22,6 +22,7 @@ data class PurchaseState(
     val selected: PendingUpload? = null,
     val analysis: ReceiptAnalysis? = null,
     val review: ConfirmPurchase? = null,
+    val evidence: CashWithdrawalEvidence? = null,
     val analysisResult: AnalysisResult? = null,
     val amountMissing: Boolean = false,
     val moneyMissing: Set<String> = emptySet(),
@@ -59,19 +60,27 @@ data class PurchaseState(
     }
     fun refresh() = run { mutable.update { it.copy(context = repository.api.purchaseContext(), withdrawals = repository.api.withdrawals()) } }
     fun select(source: String, withdrawal: Withdrawal? = null) {
+        if (source == "cash_withdrawal" && withdrawal == null) {
+            feedbackMutable.value = Feedback(notice = "Selecione a sangria da lista para vincular a nota.")
+            return
+        }
         val active = mutable.value.pendingLink
         if (active != null) {
             mutable.update { it.copy(linkFocusRequest = it.linkFocusRequest + 1) }
             if (withdrawal?.sourceId != active.withdrawal.sourceId) feedbackMutable.value = Feedback(notice = "Conclua ou cancele a vinculação em andamento antes de iniciar outra compra.")
             return
         }
-        mutable.update { it.copy(selected = PendingUpload(UUID.randomUUID().toString(), Instant.now().toString(), "", source, emptyList(), emptyList(), withdrawal), analysis = null, review = null, result = null, pendingLink = null) }
+        mutable.update { it.copy(selected = PendingUpload(UUID.randomUUID().toString(), Instant.now().toString(), "", source, emptyList(), emptyList(), withdrawal), analysis = null, review = null, evidence = null, result = null, pendingLink = null) }
     }
     fun note(value: String) { mutable.update { it.copy(selected = it.selected?.copy(note = value.take(240))) } }
     fun attach(document: Document, proof: Boolean) {
         val selected = mutable.value.selected ?: return
         val documents = if (proof) selected.paymentProofs else selected.receipts
-        if (documents.size >= 2) { feedbackMutable.value = Feedback(error = "Escolha até dois arquivos por documento."); return }
+        val cashEvidence = selected.fundingSource == "cash_withdrawal"
+        if (cashEvidence && (proof || document.mimeType !in listOf("image/jpeg", "image/png", "image/webp"))) {
+            feedbackMutable.value = Feedback(error = "Anexe uma foto JPG, PNG ou WEBP para esta sangria."); return
+        }
+        if (documents.size >= if (cashEvidence) 1 else 2) { feedbackMutable.value = Feedback(error = if (cashEvidence) "Envie uma foto por vez para esta sangria." else "Escolha até dois arquivos por documento."); return }
         mutable.update { it.copy(selected = if (proof) selected.copy(paymentProofs = documents + document) else selected.copy(receipts = documents + document)) }
     }
     fun remove(index: Int, proof: Boolean) { mutable.update { current -> current.copy(selected = current.selected?.let { upload -> if (proof) upload.copy(paymentProofs = upload.paymentProofs.filterIndexed { i, _ -> i != index }) else upload.copy(receipts = upload.receipts.filterIndexed { i, _ -> i != index }) }) } }
@@ -91,20 +100,26 @@ data class PurchaseState(
             if (response == null) {
                 val blocked = queue.list(uid).any { it.id == input.submissionId && it.state == "BLOCKED" }
                 mutable.update { it.copy(selected = null) }
-                feedbackMutable.value = Feedback(notice = if (blocked) "Envio protegido na fila. Abra os documentos pendentes para revisar o erro e corrigir o envio." else "Nota protegida na fila. Volte quando houver conexão para revisar os dados.")
+                feedbackMutable.value = Feedback(notice = if (blocked) "Envio protegido na fila. Abra os documentos pendentes para revisar o erro e corrigir o envio." else if (input.fundingSource == "cash_withdrawal") "Foto guardada no aparelho. Será enviada quando houver conexão." else "Nota protegida na fila. Volte quando houver conexão para revisar os dados.")
             } else showReview(input, response)
         } finally { mutable.update { it.copy(reading = false) } }
     }
-    fun sync() = run("Sincronização concluída; abra os envios recebidos para revisar.") { if (!mode.simulation) { scheduler.schedule(mode.identity().uid); sync.sync(mode.identity().uid) } }
+    fun sync() = run("Sincronização concluída; confira o status dos envios.") { if (!mode.simulation) { scheduler.schedule(mode.identity().uid); sync.sync(mode.identity().uid) } }
     fun resume(row: QueueRow) = run {
         val uid = ownerUid
         if (!mode.owns(uid)) return@run
         val payload = queue.payload(uid, row.id)
         val response = queue.acknowledged(uid, row.id)
-        if (response != null) showReview(payload, response) else mutable.update { it.copy(selected = payload, review = null) }
+        if (response != null) showReview(payload, response) else mutable.update { it.copy(selected = payload, review = null, evidence = null) }
     }
     private suspend fun showReview(input: PendingUpload, response: UploadResponse) {
         if (!mode.owns(ownerUid)) return
+        if (response.submission.kind == "cash_withdrawal_evidence") {
+            Rules.validateEvidenceAcknowledgement(input, response)
+            mutable.update { it.copy(selected = input.copy(receipts = emptyList(), paymentProofs = emptyList()), evidence = response.submission.evidence,
+                review = null, analysis = null, analysisResult = null, supplierLookup = null, result = null) }
+            return
+        }
         val analysis = response.submission.analysis ?: ReceiptAnalysis()
         val context = mutable.value.context ?: error("Contexto indisponível")
         val unit = input.withdrawal?.unitId ?: context.units.singleOrNull()?.id.orEmpty()
@@ -126,7 +141,7 @@ data class PurchaseState(
             "${item.localId}:price".takeIf { analysis.items.getOrNull(index)?.unitPriceCents == null },
             "${item.localId}:total".takeIf { analysis.items.getOrNull(index)?.totalCents == null },
         ) }.toSet()
-        mutable.update { it.copy(selected = input, analysis = analysis, analysisResult = response.submission.analysisResult, review = review, amountMissing = amountMissing, moneyMissing = moneyMissing, edited = saved?.edited.orEmpty(), supplierLookup = null) }
+        mutable.update { it.copy(selected = input, evidence = null, analysis = analysis, analysisResult = response.submission.analysisResult, review = review, amountMissing = amountMissing, moneyMissing = moneyMissing, edited = saved?.edited.orEmpty(), supplierLookup = null) }
         if (!mode.simulation) queue.saveDraft(ownerUid, input.submissionId, ReviewDraft(review, saved?.edited.orEmpty(), amountMissing, moneyMissing))
         lookup(review.supplierTaxId)
     }
@@ -174,9 +189,11 @@ data class PurchaseState(
         val current = mutable.value.review ?: return
         viewModelScope.launch { if (!mode.simulation && mode.owns(ownerUid)) queue.saveDraft(ownerUid, current.submissionId, ReviewDraft(current, mutable.value.edited, mutable.value.amountMissing, mutable.value.moneyMissing)) }
     }
-    fun leaveReview() { mutable.update { it.copy(selected = null, review = null, analysis = null) } }
+    fun leaveReview() { mutable.update { it.copy(selected = null, review = null, analysis = null, evidence = null) } }
     fun confirm() = run("Compra confirmada.") {
-        val current = mutable.value; val input = current.review ?: return@run
+        val current = mutable.value
+        require(current.evidence == null) { "Esta foto aguarda tratamento no financeiro." }
+        val input = current.review ?: return@run
         require(!current.amountMissing && current.moneyMissing.isEmpty()) { "Preencha os valores da nota e dos itens." }
         val withdrawal = current.selected?.withdrawal
         require(withdrawal == null || input.unitId == withdrawal.unitId && input.totalCents <= withdrawal.amountCents) { "A unidade e o valor devem corresponder à sangria escolhida." }
@@ -201,10 +218,26 @@ data class PurchaseState(
     fun openUnit(unitId: String) { mutable.update { it.copy(unitView = unitId, result = null) } }
     fun closeUnit() { mutable.update { it.copy(unitView = null) } }
     /** Gives up a note that was sent or kept but never confirmed: the server discards it, then the phone. */
-    fun discard(submissionId: String) = run("Nota cancelada. A sangria está livre para outra nota.") {
-        if (mode.simulation) repository.cancelUpload(submissionId) else sync.discard(mode.identity().uid, submissionId)
-        mutable.update { current ->
-            if (current.selected?.submissionId == submissionId) current.copy(selected = null, review = null, analysis = null) else current
+    fun discard(submissionId: String) = run {
+        if (mutable.value.evidence != null && mutable.value.selected?.submissionId == submissionId) {
+            feedbackMutable.value = Feedback(notice = "A foto já foi recebida e permanece vinculada à sangria.")
+            return@run
+        }
+        val outcome = if (mode.simulation) { repository.cancelUpload(submissionId); UploadDiscardResult.Cancelled }
+            else sync.discard(mode.identity().uid, submissionId)
+        when (outcome) {
+            is UploadDiscardResult.Received -> {
+                showReview(queue.payload(ownerUid, submissionId), outcome.response)
+                feedbackMutable.value = Feedback(notice = "A foto já foi recebida e permanece vinculada à sangria.")
+            }
+            is UploadDiscardResult.Preserved -> {
+                mutable.update { current -> if (current.selected?.submissionId == submissionId) current.copy(review = null, analysis = null) else current }
+                feedbackMutable.value = Feedback(notice = "O envio continua protegido no aparelho. Confira o recebimento ou tente enviar novamente.")
+            }
+            UploadDiscardResult.Cancelled -> {
+                mutable.update { current -> if (current.selected?.submissionId == submissionId) current.copy(selected = null, review = null, analysis = null) else current }
+                feedbackMutable.value = Feedback(notice = "Nota cancelada. A sangria está livre para outra nota.")
+            }
         }
     }
     /** The choice saved on this phone, applied once the units are known; a stale one opens on everything. */

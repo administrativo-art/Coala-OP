@@ -73,6 +73,19 @@ class RulesTest {
         assertThrows(IllegalArgumentException::class.java) { Rules.validateUpload(pending().copy(paymentProofs = pending().receipts)) }
         assertThrows(IllegalArgumentException::class.java) { Rules.validateUpload(pending().copy(receipts = pending().receipts + pending().receipts)) }
         assertThrows(IllegalArgumentException::class.java) { Rules.validateUpload(pending().copy(note = "a".repeat(241))) }
+        assertThrows(IllegalArgumentException::class.java) { Rules.validateUpload(pending().copy(withdrawal = null)) }
+        assertThrows(IllegalArgumentException::class.java) { Rules.validateUpload(pending().copy(receipts = listOf(pending().receipts.single().copy(mimeType = "application/pdf")))) }
+    }
+    @Test fun evidenceAcknowledgementMustBelongToTheSameWithdrawalBeforeDeletingBytes() {
+        val upload = pending(); val withdrawal = upload.withdrawal!!
+        val evidence = CashWithdrawalEvidence(withdrawal.sourceId, withdrawal.unitId, withdrawal.date, "unavailable", "archive")
+        val response = UploadResponse(Submission("server", status = "awaiting_audit", kind = "cash_withdrawal_evidence", evidence = evidence, submissionId = upload.submissionId))
+        Rules.validateEvidenceAcknowledgement(upload, response)
+        for (changed in listOf(evidence.copy(sourceId = "b".repeat(64)), evidence.copy(unitId = "another"), evidence.copy(businessDate = "2026-10-02"), evidence.copy(archiveDocumentId = ""))) {
+            assertThrows(IllegalArgumentException::class.java) { Rules.validateEvidenceAcknowledgement(upload, response.copy(submission = response.submission.copy(evidence = changed))) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { Rules.validateEvidenceAcknowledgement(upload, response.copy(submission = response.submission.copy(status = "processing"))) }
+        assertThrows(IllegalArgumentException::class.java) { Rules.validateEvidenceAcknowledgement(upload, response.copy(submission = response.submission.copy(submissionId = java.util.UUID.randomUUID().toString()))) }
     }
     @Test fun confirmationPreservesTotalsAndPaymentContract() {
         Rules.validatePurchase(purchase())

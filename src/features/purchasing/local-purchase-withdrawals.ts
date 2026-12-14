@@ -29,6 +29,16 @@ export function localPurchaseWithdrawalDates(today: string, cutoff?: string | nu
 /** Compra em dinheiro registrada sem sangria; o operador a concilia quando a sangria aparecer. */
 export type AwaitingLocalPurchase = { id: string; unitId: string; supplierName: string; purchaseDate: string; totalCents: number };
 
+export type WithdrawalUnitAttribution = {
+  version: 1;
+  method: "explicit_pdv_filial_unique_workspace";
+  workspaceId: string;
+  unitId: string;
+  pdvFilialId: string;
+  movementId: string;
+  mappingFingerprint: string;
+};
+
 export type OpenLocalPurchaseWithdrawal = {
   sourceId: string;
   unitId: string;

@@ -26,6 +26,18 @@ test('catálogo e contagens preservam atores legados sem declarar coleção não
   }
 });
 
+test('foto de sangria separa autor main.users de operador PDV e mantém escopo da unidade', () => {
+  const creator = sourceById('cash-photo-creators')!, pdv = sourceById('cash-evidence-pdv-operators')!;
+  assert.equal(creator.namespace, 'main.users'); assert.equal(creator.field, 'createdBy'); assert.equal(creator.role, 'actor');
+  assert.equal(pdv.namespace, 'pdvlegal.usuariopdv'); assert.equal(pdv.field, 'source.operatorId'); assert.equal(pdv.role, 'subject');
+  const actor = { workspace_id: 'w', isDefaultAdmin: false, userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: ['u'] },
+    permissions: { financial: { view: true, cashClosures: { view: true } } } } as Parameters<typeof canViewPersonRecord>[0];
+  assert.equal(canViewPersonRecord(actor, creator, { workspaceId: 'w', unitId: 'u' }), true);
+  assert.equal(canViewPersonRecord(actor, creator, { workspaceId: 'w', unitId: 'other' }), false);
+  assert.equal(canViewPersonRecord(actor, creator, { workspaceId: 'other', unitId: 'u' }), false);
+  assert.equal(canViewPersonRecord({ ...actor, permissions: {} } as typeof actor, creator, { workspaceId: 'w', unitId: 'u' }), false);
+});
+
 test('Coberturas descobrem somente pessoas nomeadas e separam ator humano da migração técnica', () => {
   assert.deepEqual(responsibilityParticipantKeys([
     { kind: 'people', personIds: ['ana', 'ana', 'bia'] },

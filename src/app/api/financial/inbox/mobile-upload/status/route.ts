@@ -33,4 +33,4 @@ const enforcer = defineSecurityEnforcer<NextRequest, StaticRouteContext, unknown
   },
 });
 export const GET = secureRoute({ contract, enforcer }, async ({ security }) =>
-  NextResponse.json({ submission: await getFinancialMobileUploadStatus({ actor: security.actor, ...security.input }) }, { headers: { "Cache-Control": "private, no-store" } }));
+  NextResponse.json({ submission: { kind: "purchase_review", ...await getFinancialMobileUploadStatus({ actor: security.actor, ...security.input }) } }, { headers: { "Cache-Control": "private, no-store" } }));
