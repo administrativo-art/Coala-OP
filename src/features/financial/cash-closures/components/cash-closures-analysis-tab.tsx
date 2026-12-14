@@ -210,7 +210,7 @@ export function CashClosuresAnalysisTab({
         <section className="min-w-0 flex-[999_1_620px] overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface" aria-labelledby="months-title">
           <div className="px-5 pb-2 pt-4">
             <h2 id="months-title" className="text-[18px] font-extrabold">Como anda cada mês</h2>
-            <p className="text-[13px] text-ds-ink-muted">Unidades com PDV do recorte · um mês só está fechado quando todos os dias passados foram aprovados</p>
+            <p className="text-[13px] text-ds-ink-muted">Dias aprovados são aprovações reais. Meses históricos são encerrados pelo corte, sem documentação.</p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-[14px]">
@@ -242,8 +242,8 @@ export function CashClosuresAnalysisTab({
                       <td className="px-3 py-2.5 text-right font-ds-mono text-[13px]">{formatBRL(aggregate.countedCents)}</td>
                       <td className={cn("px-3 py-2.5 text-right font-ds-mono text-[13px]", aggregate.differenceCents < 0 && "text-ds-danger", aggregate.differenceCents > 0 && "text-ds-ok")}>{signedBRL(aggregate.differenceCents)}</td>
                       <td className="px-3 py-2.5">
-                        <span className={cn("whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold", done ? "bg-ds-ok-bg text-ds-ok" : running ? "bg-ds-warn-bg text-ds-alert-ink" : "bg-ds-danger-bg text-ds-confirm-ink")}>
-                          {aggregate.elapsedDays === 0 ? "Sem dias" : done ? (running ? "Em dia" : "Fechado") : `Faltam ${aggregate.pendingDays} ${aggregate.pendingDays === 1 ? "dia" : "dias"}`}
+                        <span className={cn("whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold", aggregate.historicalDays ? "bg-ds-muted text-ds-ink-muted" : done ? "bg-ds-ok-bg text-ds-ok" : running ? "bg-ds-warn-bg text-ds-alert-ink" : "bg-ds-danger-bg text-ds-confirm-ink")}>
+                          {aggregate.historicalDays ? "Encerrado por corte histórico — sem documentação" : aggregate.elapsedDays === 0 ? "Sem dias" : done ? (running ? "Em dia" : "Fechado") : `Faltam ${aggregate.pendingDays} ${aggregate.pendingDays === 1 ? "dia" : "dias"}`}
                         </span>
                       </td>
                     </tr>

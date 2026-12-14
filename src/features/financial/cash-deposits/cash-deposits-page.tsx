@@ -769,7 +769,7 @@ export function CashDepositsPage({ focusSessionId, embedded = false }: { focusSe
             {cobranca.codigoSolicitacao && ["requested", "issued", "marked_received"].includes(cobranca.status) && permissions.financial.cashDeposits.cancel && <Button variant="danger-link" size="xs" className="self-start px-0" onClick={() => setCancelBatch(detail)}>Cancelar boleto</Button>}
           </PanelSection>}
 
-          {detail.countingSessionId && <Link href={`/dashboard/financial/cash-counting-sessions/${detail.countingSessionId}`} className="text-xs font-bold text-ds-accent-ink hover:underline">Abrir sessão de contagem {detail.countingSessionId.slice(0, 8)} ›</Link>}
+          {permissions.financial.cashClosures.view && detail.countingSessionId && <Link href={`/dashboard/financial/cash-counting-sessions/${detail.countingSessionId}`} className="text-xs font-bold text-ds-accent-ink hover:underline">Abrir sessão de contagem {detail.countingSessionId.slice(0, 8)} ›</Link>}
 
           {canIssue && <div className="sticky bottom-0 -mx-6 -mb-5 mt-auto flex justify-end gap-2 border-t border-ds-divider bg-ds-warm px-6 py-4"><Button variant="ds-ghost" size="md" className="mr-auto" onClick={() => setDetailId(null)}>Fechar</Button><Button variant="primary-modal" size="md" disabled={!permissions.financial.cashDeposits.issue} onClick={() => { setDetailId(null); void prepareIssue(detail); }}><Barcode className="h-4 w-4" />{["failed", "cancelled"].includes(detail.status) ? "Reemitir boleto" : "Emitir boleto"}</Button></div>}
         </>;

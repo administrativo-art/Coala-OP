@@ -44,6 +44,7 @@ const STATUS_LABEL: Record<CashCountingSession["status"], string> = {
 export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   const router = useRouter();
   const { firebaseUser, isDefaultAdmin, permissions } = useAuth();
+  const canViewSession = permissions.financial?.cashClosures?.view === true;
   const api = useAuthenticatedApi();
   const { toast } = useToast();
   const [data, setData] = useState<Payload | null>(null);
@@ -59,6 +60,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   const readGuard = useMemo(() => createDepositSessionReadGuard(), []);
 
   const load = useCallback(async (background = false) => {
+    if (!canViewSession) return;
     const request = readGuard.beginFull();
     setRefreshing(true);
     setLoadingMore(false);
@@ -72,11 +74,11 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
       if (readGuard.endFull(request)) setRefreshing(false);
       if (readGuard.isCurrent(request)) setLoading(false);
     }
-  }, [api, sessionId, toast, readGuard]);
+  }, [api, sessionId, toast, readGuard, canViewSession]);
   useEffect(() => { void load(); return () => readGuard.invalidate(); }, [load, readGuard]);
 
   async function loadMoreOperators() {
-    if (!data?.nextOperatorCursor) return;
+    if (!canViewSession || !data?.nextOperatorCursor) return;
     const request = readGuard.beginPage();
     if (request === null) return;
     setLoadingMore(true);
@@ -142,7 +144,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
     return data.session.kioskIds.map((id, index) => ({ id, name: data.session.kioskNames[index] ?? id }));
   }, [data]);
 
-  if (!permissions.financial?.cashClosures?.view) return null;
+  if (!canViewSession) return null;
   if (loading) return <div className="flex h-64 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin" /></div>;
   if (!data) return null;
   const { session, operators } = data;
