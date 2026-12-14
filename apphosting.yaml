@@ -150,7 +150,11 @@ env:
   # e-CNPJ A1 da desenvolvedora (chave + certificados em PEM) para PAdES do comprovante e CAdES do AFD.
   - variable: REP_P_ICP_SIGNER_PEM
     secret: REP_P_ICP_SIGNER_PEM
-  # Descoberta WSDL CCG autorizada com a identidade e-CNPJ já gerida; sem consulta SOAP nesta etapa.
+  # Descoberta WSDL e consulta GTIN CCG autorizadas com a identidade e-CNPJ já gerida.
+  - variable: CCG_GTIN_LOOKUP_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
   - variable: CCG_WSDL_DISCOVERY_ENABLED
     value: "true"
     availability:

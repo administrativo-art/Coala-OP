@@ -12,7 +12,7 @@ import { checkServerIdentity, createSecureContext } from 'node:tls';
 import { CCG_PUBLIC_AUTHORITIES } from '../../src/lib/barcode/ccg/public-trust';
 import { ccgPublicTrust, CCG_WSDL_URL, createCcgHttpsAdapter } from '../../src/lib/barcode/ccg/https-transport';
 import type { CcgManagedCredential, CcgManagedIdentityResolver } from '../../src/lib/barcode/ccg/managed-identity';
-import { CcgError } from '../../src/lib/barcode/ccg/contract';
+import { CCG_BINDING, CcgError } from '../../src/lib/barcode/ccg/contract';
 import { lookupCcgWithTransport } from '../../src/lib/barcode/ccg/client';
 
 const scope = { workspaceId: 'synthetic_workspace', issuerId: 'synthetic_issuer', cnpj: '00000000000100' };
@@ -35,21 +35,21 @@ after(async () => { if (directory) await rm(directory, { recursive: true, force:
 
 function identity(value: CcgManagedCredential = credential): CcgManagedIdentityResolver {
   return { async withCredential(requested, purpose, signal, use) {
-    assert.deepEqual(requested, scope); assert.equal(purpose, 'ccg_wsdl_discovery'); assert.ok(signal instanceof AbortSignal);
+    assert.deepEqual(requested, scope); assert.equal(purpose, value.purpose); assert.ok(signal instanceof AbortSignal);
     return use(value);
   } };
 }
 
-function http(options: { status?: number; body?: Buffer; headers?: Record<string, string>; hang?: boolean; failure?: boolean } = {}) {
-  let calls = 0; let policy: RequestOptions | undefined;
+function http(options: { status?: number; body?: Buffer; headers?: Record<string, string>; hang?: boolean; failure?: boolean; soap?: boolean } = {}) {
+  let calls = 0; let policy: RequestOptions | undefined; let sent: Uint8Array | undefined;
   const request = ((url: URL, init: RequestOptions, callback: (response: IncomingMessage) => void) => {
-    calls++; assert.equal(url.href, CCG_WSDL_URL); policy = init;
+    calls++; assert.equal(url.href, options.soap ? 'https://dfe-servico.svrs.rs.gov.br/ws/ccgConsGTIN/ccgConsGTIN.asmx' : CCG_WSDL_URL); policy = init;
     assert.doesNotThrow(() => createSecureContext((init.agent as Agent).options));
     if (options.failure) throw new Error('SECRET_CERTIFICATE HTTPS_OPTIONS');
     const req = new EventEmitter() as ClientRequest;
     let destroyed = false;
     req.destroy = () => { destroyed = true; req.emit('close'); return req; };
-    req.end = (() => { if (!options.hang) queueMicrotask(() => {
+    req.end = ((body?: unknown) => { if (body instanceof Uint8Array) sent = Buffer.from(body); if (!options.hang) queueMicrotask(() => {
       if (destroyed) return;
       const response = Object.assign(new EventEmitter(), { statusCode: options.status ?? 200, headers: options.headers ?? {} }) as IncomingMessage;
       callback(response); if (destroyed) return;
@@ -58,7 +58,7 @@ function http(options: { status?: number; body?: Buffer; headers?: Record<string
     }); return req; }) as ClientRequest['end'];
     return req;
   }) as unknown as typeof nativeRequest;
-  return { request, calls: () => calls, policy: () => policy! };
+  return { request, calls: () => calls, policy: () => policy!, sent: () => sent };
 }
 
 function assertOwnedDisposed(policy: RequestOptions) {
@@ -124,15 +124,65 @@ test('refusa redirect/teto/timeout e sanitiza erros;403 preserva status/hash sem
   }
 });
 
-test('consulta SOAP permanece bloqueada antes de resolver identidade ou enviar; resolver tardio não envia após timeout', async () => {
+test('consulta SOAP sem escopo explícito não resolve identidade; resolver tardio não envia após timeout', async () => {
   let resolved = 0;
   const resolver: CcgManagedIdentityResolver = { async withCredential(_scope, _purpose, _signal, use) { resolved++; return use(credential); } };
   const fake = http(); const adapter = createCcgHttpsAdapter(resolver, { request: fake.request, clock: () => instant });
-  await assert.rejects(lookupCcgWithTransport('7891234567895', adapter), error => error instanceof CcgError && error.code === 'BINDING_UNVERIFIED');
+  await assert.rejects(lookupCcgWithTransport('7891234567895', adapter), error => error instanceof CcgError && error.code === 'IDENTITY_INVALID');
   assert.equal(resolved, 0); assert.equal(fake.calls(), 0);
   const late: CcgManagedIdentityResolver = { async withCredential(_scope, _purpose, _signal, use) {
     await new Promise(resolve => setTimeout(resolve, 25)); return use(credential);
   } };
   await assert.rejects(createCcgHttpsAdapter(late, { request: fake.request, clock: () => instant, timeoutMs: 5 }).discoverWsdl(scope), error => error instanceof CcgError && error.code === 'TIMEOUT');
   await new Promise(resolve => setTimeout(resolve, 30)); assert.equal(fake.calls(), 0);
+});
+
+const soapResult = (status = '9490') => Buffer.from(`<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><ccgConsGTINResponse xmlns="${CCG_BINDING.namespace}"><nfeResultMsg><retConsGTIN xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><verAplic>OFFLINE1</verAplic><cStat>${status}</cStat><xMotivo>Resposta sintética</xMotivo><dhResp>2026-12-14T13:00:00-03:00</dhResp><GTIN>7891234567895</GTIN><tpGTIN>13</tpGTIN><xProd>Produto sintético</xProd><NCM>00000000</NCM><CEST>0000000</CEST></retConsGTIN></nfeResultMsg></ccgConsGTINResponse></s:Body></s:Envelope>`);
+const soapHeaders = { 'content-type': 'application/soap+xml; charset=utf-8' };
+
+test('consulta envia um POST SOAP1.2 fixo e limpa somente cópias próprias da identidade de lookup', async () => {
+  for (const status of ['9490', '656']) {
+    const fake = http({ soap: true, body: soapResult(status), headers: soapHeaders });
+    const adapter = createCcgHttpsAdapter(identity({ ...credential, purpose: 'ccg_gtin_lookup' }), { scope, request: fake.request, clock: () => instant });
+    const result = await lookupCcgWithTransport('7891234567895', adapter);
+    assert.equal(result.cStat, status); assert.equal(fake.calls(), 1);
+    assert.equal(result.statusAllowsFiscalData, status === '9490');
+    const policy = fake.policy(), headers = policy.headers as Record<string, string | number>;
+    assert.equal(policy.method, 'POST'); assert.equal(policy.rejectUnauthorized, true);
+    assert.equal(headers['Content-Type'], `application/soap+xml; charset=utf-8; action="${CCG_BINDING.soapAction}"`);
+    assert.equal(headers['Content-Length'], fake.sent()?.byteLength);
+    assert.match(Buffer.from(fake.sent()!).toString(), /<GTIN>7891234567895<\/GTIN>/);
+    assert.doesNotMatch(JSON.stringify(headers), /Authorization|PRIVATE KEY|CERTIFICATE/);
+    assertOwnedDisposed(policy);
+  }
+});
+
+test('consulta não repete recusas/Fault/timeout e nunca propaga corpo ou credenciais', async () => {
+  const fault = Buffer.from('<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><s:Fault><s:Reason><s:Text>SECRET</s:Text></s:Reason></s:Fault></s:Body></s:Envelope>');
+  const cases = [
+    { status: 403, body: Buffer.from('SECRET_IIS') }, { status: 429, body: Buffer.from('SECRET_RATE') },
+    { status: 500, body: fault }, { status: 302 }, { body: Buffer.alloc(65537) },
+    { headers: { 'content-type': 'text/xml' } }, { headers: { ...soapHeaders, 'content-encoding': 'gzip' } },
+    { failure: true }, { hang: true },
+  ];
+  for (const options of cases) {
+    const fake = http({ soap: true, body: soapResult(), headers: soapHeaders, ...options });
+    const adapter = createCcgHttpsAdapter(identity({ ...credential, purpose: 'ccg_gtin_lookup' }), { scope, request: fake.request, clock: () => instant, timeoutMs: 15 });
+    await assert.rejects(lookupCcgWithTransport('7891234567895', adapter), error => {
+      assert.ok(error instanceof CcgError); assert.doesNotMatch(error.message, /SECRET|CERTIFICATE|PRIVATE KEY/); assert.equal('cause' in error, false);
+      if (options.status === 403 || options.status === 429) assert.equal(error.httpStatus, options.status);
+      if (options.status === 500) assert.equal(error.code, 'SOAP_FAULT');
+      return true;
+    });
+    assert.equal(fake.calls(), 1); assertOwnedDisposed(fake.policy());
+  }
+});
+
+test('identidade de descoberta não autoriza lookup e identidade lookup não autoriza descoberta', async () => {
+  const fake = http({ soap: true });
+  const resolver: CcgManagedIdentityResolver = { async withCredential(_scope, _purpose, _signal, use) { return use(credential); } };
+  await assert.rejects(lookupCcgWithTransport('7891234567895', createCcgHttpsAdapter(resolver, { scope, request: fake.request, clock: () => instant })), CcgError);
+  const other: CcgManagedIdentityResolver = { async withCredential(_scope, _purpose, _signal, use) { return use({ ...credential, purpose: 'ccg_gtin_lookup' }); } };
+  await assert.rejects(createCcgHttpsAdapter(other, { request: fake.request, clock: () => instant }).discoverWsdl(scope), CcgError);
+  assert.equal(fake.calls(), 0);
 });

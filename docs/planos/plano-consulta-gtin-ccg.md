@@ -1,55 +1,48 @@
-# Preparação offline CCG e metadados do certificado gerido
+# Consulta CCG e metadados do certificado gerido
 
 ## Estado e autorização — 14/12/2026
 
-Usuário pediu automatizar a consulta CCG e informou certificado já gerido pelo
-sistema. Implementação local autorizada; Nemo executa a leitura real de metadados.
-Shuri não faz autenticação/consulta CCG real, não lê material secreto real nas ferramentas nem altera produção. Decisões posteriores do usuário: usar o mesmo e-CNPJ gerido também no CCG e finalizar/publicar/consultar. Nemo coordena a publicação e a primeira descoberta autenticada após confirmar o rollout.
-Base: `c7748a472a6de817d0a9d13534d38807a45c1881`, branch
-`feat/consulta-gtin-ccg`. A fonte revisada foi consolidada em `release/operacional-ccg-20261214`; publicação autorizada, ainda sem rollout desta entrega comprovado.
+O usuário autorizou implementar, publicar e consultar CCG usando o mesmo e-CNPJ
+já gerido no backend para ponto. Nenhum segredo é exportado. Nemo coordena QA,
+commits/publicações e chamadas reais; Shuri implementa e testa offline.
 
-## Situação verificada e entrega local
+Etapa anterior publicada em main 2342b73a5a3008fc30af03db474c94511d56d2b6 e
+promovida a production eab2e7cab75c659b4d838afe9fa88f38d16a10cb, rollout 011 confirmado
+por Nemo. Inclui metadata CLI, descoberta WSDL e identidade gerida com flags e
+vínculo esperado. WSDL autenticado HTTP200 obtido por Nemo: 3591 bytes,
+SHA256 3c1099ac2dcda40aaea58ece897c0342a2a64429d05ae8fe203647635d970499.
+Esse artefato público fixa o binding; não comprova CCC ou retorno fiscal de GTIN.
 
-1. Comando fixo `rep-p-signer-status` usa autenticação/renovação oficial, GET exato
-   da API segura existente e projeção mínima sem segredo. Testes mock de sessão,
-   transporte, campos e403/404; checkpoint entregue a Nemo. Não altera DP core.
-2. Quatro XSD oficiais da NT2022.001 obtidos no portal SVRS e fixados por hash.
-   Parser/resultado CCG separado do lookup GS1/modelo CEST único; cliente exige
-   transporte injetável e não modifica produtos. Casos0/1/3CEST, parciais9497/9498,
-   SOAP Fault, XML hostil, tamanho/timeout e656 cobertos offline.
-3. Trust resolvido em incremento posterior por CAs públicas ITI de raizICPv10 e
-   SERPROSSLv1, fixadas por origem/SHA256DER e assinaturas. TARS confirmou TLS e
-   hostname no GET WSDL público e recebeu403, sem certificado cliente; isso não
-   prova a causa do acesso negado. Binding SOAP continua não obtido.
-4. Adapter NodeHTTPS/mTLS para descoberta futura GET?WSDL preparado e testado
-   offline, com porta backend-only de identidade gerida, escopo/propósito,
-   certificado/chave correspondentes, hostname/TLS>=1.2, limites20s/64KiB,
-   redirects/erros protegidos. Loader concreto local da fonte já gerida implementado em incremento posterior, fechado por flags/finalidade/CNPJ esperado no servidor; não foi executado com material real.
-   SOAP permanece bloqueado antes de obter identidade/enviar; não há serializer
-   ou consulta GTIN operacional. Handshake mTLS autenticado e CCC não comprovados.
-5. Endpoint secureRoute e CLI de descoberta WSDL preparados localmente, ainda não
-   publicados: conta ativa/admin/workspace/global, input vazio e loader gerido
-   sem secretref/host/emitente pelo caller. API sóstatus/metadados/artefato público;
-   CLI salva arquivo privado com hash/idempotência e proteção de symlinks.
-   Import puro de validação CNPJ do DP revisado por Doc Brown; nenhum
-   arquivo/comportamento de ponto ou assinatura foi alterado.
+## Incremento SOAP
 
-O [guia técnico](../engineering/ccg-gtin.md) contém contrato, fontes, limites e
-caminho mínimo de integração. Evidências autossuficientes privadas em
-`.ai-work/development-technology/ccg-gtin-lookup-20261214/implementation-record.md`.
-Metadados empresariais reais ficam no registro privado de Nemo, sem fixtures ou
-relatórios externos com identidade real.
+Base 2342b73a5a3008fc30af03db474c94511d56d2b6, branch
+`feat/ccg-gtin-query-20261214`. Contrato 1.00 e quatro XSD públicos preservados.
+O [guia técnico](../engineering/ccg-gtin.md) descreve namespaces/action/wrappers,
+limites, APIs e flags. Não há alteração Android/APK ou DP core.
 
-## Critérios e próxima condição
+1. Fixar WSDL por hash e implementar serializer/parser SOAP1.2 exatos, preservando
+   identidade GTIN8/12/13/14, status e CEST0..3; NCM rejeitado nunca é oferecido válido.
+2. Implementar exchange HTTPS/mTLS de um POST sem retry/cache, reaproveitando
+   trust exclusivo e cópias efêmeras/limpeza; propósito lookup separado da descoberta.
+3. Expor GET seguro estrito por GTIN e CLI oficial com validação antes de auth,
+   flags runtime e projeção mínima; nenhum campo/estoque/produto é gravado.
+4. Executar testes sintéticos de XML, transporte, identity/auth/tenant/flags,
+   erros e CLI, typecheck dirigido incluindo testes, contratos/mapas/docs pertinentes.
+5. Nemo conduz revisão independente e ciclo main→promo→rollout; só então executa
+   consultas autorizadas. Não aumentar permissões, copiar segredo ou repetir
+   automaticamente recusa/656. Registrar fonte/data/status real sem inferir CCC.
 
-- Preservar source/data/cStat/xMotivo/dhResp e lista CEST, sem copiar códigos por
-  similaridade ou aceitar NCM rejeitado. Não gravar classificação automaticamente.
-- Obter/comprovar binding oficial, mantendo trust restrito; definir identidade/CCC e mecanismo
-  gerido autorizado no backend, sem exportar certificado nem reutilizar ponto
-  automaticamente. Se exigir mudança DP normativa, gate Doc Brown antes de commit.
-- Concluir publicação/ativação autorizadas após revisões e confirmar o rollout; Nemo então testa descoberta autenticada controlada. Depois integrar SOAP apenas com binding comprovado, revisar permissões/segurança e homologar por etapa. Descoberta, CCC e consulta SOAP real permanecem sem comprovação até a execução. Nenhuma classificação será gravada automaticamente.
-- Revisão independente/commits ficam com Nemo. Worktree retido por código local
-  não integrado; retirar apenas regeneráveis exclusivos após checks e preservar
-  fontes públicas/evidências privadas.
+Consulta SOAP desta etapa aguarda QA/publicação/retorno real. A autorização já
+existe; o gate é técnico. Descoberta GET200 e pin manual não equivalem a consulta
+fiscal concluída. C-3PO/operador avaliam divergência documental, sem gravar códigos
+automaticamente ou encaminhar classificação cadastral ao Financeiro.
 
-Verificações deste incremento e gates finais ficam no registro privado autossuficiente `backend-increment-record.md` do chamado, sem identidade real da empresa.
+## Evidência e limites
+
+Registro privado autossuficiente desta etapa:
+`.ai-work/development-technology/ccg-gtin-query-20261214/implementation-record.md`.
+Fixtures usam identidade fictícia e material sintético, sem env/Keychain/rede ou
+certificado empresarial. Não criar fonte pessoal, coleção, listener ou polling.
+Custo: auth pontual existente e uma requisição CCG por comando, zero leituras ou
+escritas de coleções de negócio. Doc Brown prévio permanece aplicável ao import
+puro de validação CNPJ; nenhuma assinatura de ponto foi alterada.

@@ -1,6 +1,6 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { BarcodeValidator } from '../barcode-validator';
-import { CCG_CONTRACT, CCG_MAX_RESPONSE_BYTES, CCG_NAMESPACE, CcgError, type CcgResult } from './contract';
+import { CCG_BINDING, CCG_CONTRACT, CCG_MAX_RESPONSE_BYTES, CCG_NAMESPACE, CCG_SOAP_NAMESPACE, CcgError, validateCcgGtin, type CcgResult } from './contract';
 
 type XmlNode = { name: string; attributes: Record<string, string>; children: XmlNode[]; text: string };
 
@@ -46,44 +46,87 @@ function validResponseDate(value: string) {
   return calendar.getUTCFullYear() === Number(match[1]) && calendar.getUTCMonth() + 1 === Number(match[2]) && calendar.getUTCDate() === Number(match[3]);
 }
 
-/** Parses the XSD-fixed data payload. Success SOAP wrappers are deliberately unavailable until binding is proven. */
-export function parseCcgResponse(xml: string | Uint8Array, requestedGtin: string, retrievedAt: string): CcgResult {
-  const input = BarcodeValidator.validate(requestedGtin);
-  if (!/^\d+$/.test(requestedGtin) || !input.ok) throw new CcgError('INPUT_INVALID');
+type Namespaces = Record<string, string>;
+function expanded(node: XmlNode, inherited: Namespaces) {
+  const namespaces = { ...inherited };
+  for (const [key, value] of Object.entries(node.attributes)) {
+    if (key === '@_xmlns') namespaces[''] = value;
+    else if (key.startsWith('@_xmlns:')) namespaces[key.slice(8)] = value;
+  }
+  const parts = node.name.split(':');
+  if (parts.length > 2 || (parts.length === 2 && !namespaces[parts[0]])) return invalid();
+  return { local: parts.at(-1)!, namespace: namespaces[parts.length === 2 ? parts[0] : ''], namespaces };
+}
+function attributes(node: XmlNode, allowed: string[] = []) {
+  if (Object.keys(node.attributes).some(key => key !== '@_xmlns' && !key.startsWith('@_xmlns:') && !allowed.includes(key))) return invalid();
+}
+function container(node: XmlNode, inherited: Namespaces, namespace: string, local: string) {
+  const name = expanded(node, inherited);
+  if (name.namespace !== namespace || name.local !== local || node.text.trim()) return invalid();
+  attributes(node); return name.namespaces;
+}
+function soapPayload(root: XmlNode) {
+  const envelope = container(root, {}, CCG_SOAP_NAMESPACE, 'Envelope');
+  const children = [...root.children];
+  if (children[0] && expanded(children[0], envelope).local === 'Header') {
+    const header = children.shift()!; container(header, envelope, CCG_SOAP_NAMESPACE, 'Header');
+    if (header.children.length) return invalid();
+  }
+  if (children.length !== 1) return invalid();
+  const body = children[0], bodyNs = container(body, envelope, CCG_SOAP_NAMESPACE, 'Body');
+  if (body.children.length !== 1) return invalid();
+  const response = body.children[0]; const responseName = expanded(response, bodyNs);
+  if (responseName.namespace === CCG_SOAP_NAMESPACE && responseName.local === 'Fault') throw new CcgError('SOAP_FAULT');
+  const responseNs = container(response, bodyNs, CCG_BINDING.namespace, CCG_BINDING.response);
+  if (response.children.length !== 1) return invalid();
+  const result = response.children[0]; const resultNs = container(result, responseNs, CCG_BINDING.namespace, CCG_BINDING.output);
+  if (result.children.length !== 1) return invalid();
+  return { root: result.children[0], namespaces: resultNs };
+}
+
+function parseReturn(root: XmlNode, inherited: Namespaces, requestedGtin: string, retrievedAt: string): CcgResult {
+  validateCcgGtin(requestedGtin);
   if (!Number.isFinite(Date.parse(retrievedAt))) return invalid();
-  const root = parseXml(xml);
-  const envelopePrefix = root.name.includes(':') ? root.name.split(':')[0] : '';
-  const soapNamespace = root.attributes[envelopePrefix ? `@_xmlns:${envelopePrefix}` : '@_xmlns'];
-  if (root.name.split(':').at(-1) === 'Envelope' && soapNamespace === 'http://www.w3.org/2003/05/soap-envelope'
-    && root.children.some(body => body.name.split(':').at(-1) === 'Body' && body.children.some(child => child.name.split(':').at(-1) === 'Fault'))) throw new CcgError('SOAP_FAULT');
-  if (root.name !== 'retConsGTIN' || root.attributes['@_xmlns'] !== CCG_NAMESPACE || root.attributes['@_versao'] !== '1.00'
-    || Object.keys(root.attributes).length !== 2 || root.text.trim()) return invalid();
+  const rootName = expanded(root, inherited);
+  if (rootName.local !== 'retConsGTIN' || rootName.namespace !== CCG_NAMESPACE || root.attributes['@_versao'] !== '1.00' || root.text.trim()) return invalid();
+  attributes(root, ['@_versao']);
   const order = ['verAplic', 'cStat', 'xMotivo', 'dhResp', 'GTIN', 'tpGTIN', 'xProd', 'NCM', 'CEST'];
   const values = new Map<string, string[]>(); let previous = -1;
   for (const child of root.children) {
-    const position = order.indexOf(child.name);
-    if (position < previous || position < 0 || child.children.length || Object.keys(child.attributes).length) return invalid();
-    previous = position;
-    const rows = [...(values.get(child.name) ?? []), child.text];
-    if (rows.length > (child.name === 'CEST' ? 3 : 1)) return invalid();
-    values.set(child.name, rows);
+    const name = expanded(child, rootName.namespaces); const position = order.indexOf(name.local);
+    if (name.namespace !== CCG_NAMESPACE || position < previous || position < 0 || child.children.length) return invalid();
+    attributes(child); previous = position;
+    const rows = [...(values.get(name.local) ?? []), child.text];
+    if (rows.length > (name.local === 'CEST' ? 3 : 1)) return invalid();
+    values.set(name.local, rows);
   }
   const get = (name: string) => values.get(name)?.[0];
   const verAplic = get('verAplic'), cStat = get('cStat'), xMotivo = get('xMotivo'), dhResp = get('dhResp');
   if (!verAplic || !token(verAplic, 20) || !cStat || !/^\d{3,4}$/.test(cStat) || !xMotivo || !token(xMotivo, 255) || !dhResp || !validResponseDate(dhResp)) return invalid();
   const gtin = get('GTIN'), type = get('tpGTIN'), xProd = get('xProd'), ncm = get('NCM'), cest = values.get('CEST') ?? [];
-  if ((gtin !== undefined && !BarcodeValidator.validate(gtin).ok) || (type !== undefined && !['8', '12', '13', '14'].includes(type))
+  if ((gtin !== undefined && (!/^\d+$/.test(gtin) || !BarcodeValidator.validate(gtin).ok)) || (type !== undefined && !['8', '12', '13', '14'].includes(type))
     || (gtin !== undefined && type !== undefined && Number(type) !== gtin.length)
     || (xProd !== undefined && !token(xProd, 500, 2)) || (ncm !== undefined && !/^\d{8}$/.test(ncm)) || cest.some(code => !/^\d{7}$/.test(code))) return invalid();
-  if (gtin && gtin.padStart(14, '0') !== requestedGtin.padStart(14, '0')) throw new CcgError('GTIN_MISMATCH');
-  const partial = cStat === '9497' || cStat === '9498';
-  const success = cStat === '9490';
-  const usable = success && Boolean(gtin && type && xProd && ncm);
-  const reveal = success || partial;
+  if (gtin && gtin !== requestedGtin) throw new CcgError('GTIN_MISMATCH');
+  const partial = cStat === '9497' || cStat === '9498'; const success = cStat === '9490';
+  const usable = success && Boolean(gtin && type && xProd && ncm); const reveal = success || partial;
   return { source: 'sefaz_svrs_ccg', retrievedAt, contract: CCG_CONTRACT, transportVerification: 'not_proven', requestedGtin,
     layoutVersion: '1.00', verAplic, cStat, xMotivo, dhResp,
     outcome: success ? usable ? 'success' : 'partial' : partial ? 'partial' : 'rejected',
     ...(reveal && gtin ? { gtin } : {}), ...(reveal && type ? { tpGTIN: Number(type) as 8 | 12 | 13 | 14 } : {}),
     ...(reveal && xProd ? { xProd } : {}), ...(success && ncm ? { ncm } : {}), cest: reveal ? cest : [], statusAllowsFiscalData: usable,
     warnings: partial ? ['partial_documentation_conflict', 'rejected_fiscal_data_omitted'] : !success ? ['rejected_fiscal_data_omitted'] : usable ? [] : ['success_missing_optional_fields'] };
+}
+
+/** Pinned inner XSD payload; can also inspect the proven SOAP wrapper without guessing alternatives. */
+export function parseCcgResponse(xml: string | Uint8Array, requestedGtin: string, retrievedAt: string): CcgResult {
+  const root = parseXml(xml); const name = expanded(root, {});
+  if (name.namespace === CCG_SOAP_NAMESPACE && name.local === 'Envelope') {
+    const payload = soapPayload(root); return parseReturn(payload.root, payload.namespaces, requestedGtin, retrievedAt);
+  }
+  return parseReturn(root, {}, requestedGtin, retrievedAt);
+}
+/** Real lookup requires the complete SOAP1.2 wrapper pinned by the official WSDL. */
+export function parseCcgSoapResponse(xml: string | Uint8Array, requestedGtin: string, retrievedAt: string): CcgResult {
+  const payload = soapPayload(parseXml(xml)); return parseReturn(payload.root, payload.namespaces, requestedGtin, retrievedAt);
 }
