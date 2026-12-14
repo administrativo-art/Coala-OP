@@ -364,6 +364,7 @@ export type FinancialInboxMessage = {
   attachments: FinancialInboxAttachment[];
   mobilePurchaseFundingSource?: "cash_withdrawal" | "company_payment";
   mobilePurchaseAnalysis?: MobilePurchaseAnalysis | null;
+  mobilePurchaseAnalysisResult?: import("./mobile-upload").MobilePurchaseAnalysisResult | null;
   mobileFiscalVerification?: MobileFiscalVerification | null;
   rawStoragePath: string | null;
   rawSha256: string | null;

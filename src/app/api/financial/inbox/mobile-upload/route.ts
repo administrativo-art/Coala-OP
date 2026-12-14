@@ -85,7 +85,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, StaticRouteContext, unknown
     if (!formData) {
       throw new AppError({ code: "FINANCIAL_INBOX_MOBILE_FORM_INVALID", kind: "VALIDATION", safeMessage: "Envio inválido." });
     }
-    const allowedFields = new Set(["submissionId", "capturedAt", "note", "fundingSource", "receipt", "paymentProof"]);
+    const allowedFields = new Set(["submissionId", "capturedAt", "note", "fundingSource", "ocrText", "ocrEngine", "receipt", "paymentProof"]);
     const fields = [...formData.keys()];
     const fileFields = new Set(["receipt", "paymentProof"]);
     if (fields.some((field) => !allowedFields.has(field))
@@ -97,6 +97,8 @@ const enforcer = defineSecurityEnforcer<NextRequest, StaticRouteContext, unknown
       ...(typeof formData.get("capturedAt") === "string" && formData.get("capturedAt") ? { capturedAt: formData.get("capturedAt") } : {}),
       ...(typeof formData.get("note") === "string" && formData.get("note") ? { note: formData.get("note") } : {}),
       fundingSource: formData.get("fundingSource"),
+      ...(typeof formData.get("ocrText") === "string" ? { ocrText: formData.get("ocrText") } : {}),
+      ...(typeof formData.get("ocrEngine") === "string" ? { ocrEngine: formData.get("ocrEngine") } : {}),
     });
     if (!metadataResult.success) {
       throw new AppError({
@@ -139,5 +141,5 @@ const enforcer = defineSecurityEnforcer<NextRequest, StaticRouteContext, unknown
 
 export const POST = secureRoute({ contract, enforcer }, async ({ security }) => {
   const result = await ingestFinancialMobileUpload({ actor: security.actor, ...security.input });
-  return NextResponse.json({ submission: result }, { status: result.duplicate ? 200 : 201 });
+  return NextResponse.json({ submission: result }, { status: result.status === "processing" ? 202 : result.duplicate ? 200 : 201 });
 });

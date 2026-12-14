@@ -646,6 +646,61 @@ class ViewModelsTest {
         vm.review(vm.state.value.review!!.copy(unitId = "simulation-unit", accountPlanId = "account", resultCenterId = "center")); vm.confirm(); advanceUntilIdle()
         assertEquals(2, confirms); assertTrue(queue.rows.value.isEmpty()); assertNull(vm.state.value.review)
     }
+    @Test fun purchaseDraftSurvivesRecreationAndNewReadingOnlyFillsGaps() = runTest {
+        val first = ReceiptAnalysis("Lido", purchaseDate = "2026-10-01", amountCents = 5000,
+            items = listOf(AnalysisItem("Leite", 1.0, "un", 5000, 5000)))
+        val api = object : ApiService by DemoApi() {
+            override suspend fun upload(fields: Map<String, okhttp3.RequestBody>, documents: List<okhttp3.MultipartBody.Part>, expectedOwner: String?) =
+                UploadResponse(Submission("server", status = "pending_review", analysis = first))
+        }
+        val repo = repository(auth, api)
+        val firstVm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
+        runCurrent(); firstVm.select("cash_withdrawal"); firstVm.attach(pending().receipts.single(), false)
+        firstVm.upload(); advanceUntilIdle()
+        val original = firstVm.state.value.review!!
+        firstVm.review(original.copy(supplierName = "Corrigido", purchaseDate = "2026-10-03", totalCents = 6000))
+        val priceKey = "${original.items.single().localId}:price"
+        firstVm.review(firstVm.state.value.review!!.copy(items = listOf(original.items.single().copy(unitPriceCents = 0))))
+        firstVm.setItemMoneyMissing(priceKey, true)
+        advanceUntilIdle()
+        val id = original.submissionId
+        assertEquals("Corrigido", queue.purchaseDrafts[auth.current!!.uid to id]!!.review.supplierName)
+        queue.markUploaded(auth.current!!.uid, id, UploadResponse(Submission(id, status = "pending_review",
+            analysis = ReceiptAnalysis("Outro", purchaseDate = "2026-10-02", amountCents = 7000,
+                suggestedAccountId = "new-account", items = listOf(AnalysisItem("Novo", 1.0, "un", 7000, 7000))))))
+        val resumed = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
+        runCurrent(); resumed.resume(queue.rows.value.single()); advanceUntilIdle()
+        assertEquals("Corrigido", resumed.state.value.review!!.supplierName)
+        assertEquals("2026-10-03", resumed.state.value.review!!.purchaseDate)
+        assertEquals(6000L, resumed.state.value.review!!.totalCents)
+        assertEquals("new-account", resumed.state.value.review!!.accountPlanId)
+        assertEquals("Leite", resumed.state.value.review!!.items.single().description)
+        assertEquals(0L, resumed.state.value.review!!.items.single().unitPriceCents)
+        assertTrue(priceKey in resumed.state.value.moneyMissing)
+        resumed.confirm(); advanceUntilIdle()
+        assertNotNull(resumed.feedback.value.error)
+    }
+    @Test fun logoutDuringSuspendedOcrCannotExposeOrAcknowledgeOldNote() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val reader = object : ReceiptOcr() { override suspend fun read(documents: List<Document>): OcrReading {
+            gate.await(); return OcrReading("CNPJ 11222333000181", true)
+        } }
+        val api = object : ApiService by DemoApi() {
+            override suspend fun upload(fields: Map<String, okhttp3.RequestBody>, documents: List<okhttp3.MultipartBody.Part>, expectedOwner: String?) =
+                UploadResponse(Submission("server", status = "pending_review", analysis = ReceiptAnalysis("Outro")))
+        }
+        val repo = ApiRepository(api, DemoApi(), mode, reader)
+        val vm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
+        runCurrent(); vm.select("cash_withdrawal"); vm.attach(pending().receipts.single(), false)
+        val id = vm.state.value.selected!!.submissionId
+        vm.upload(); runCurrent(); assertTrue(vm.state.value.reading)
+        auth.signOut(); runCurrent(); gate.complete(Unit); advanceUntilIdle()
+        assertNull(vm.state.value.review)
+        assertNull(vm.state.value.selected)
+        assertNull(queue.acks["test-owner" to id])
+        assertNull(queue.purchaseDrafts["test-owner" to id])
+        assertEquals("READY", queue.rows.value.single().state)
+    }
     @Test fun noteKeptForWithdrawalShowsOnItsCardAndCancelsOnServerThenPhone() = runTest {
         val cancelled = mutableListOf<String>(); var failCancel = true
         val api = object : ApiService by DemoApi() {

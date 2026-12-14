@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalReceiptUnit, type MobilePurchaseAnalysis } from "@/features/financial/inbox/mobile-upload";
 
 const documentId = z.string().trim().min(1).max(200).regex(/^[^/]+$/);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -29,6 +30,56 @@ export type LocalPurchaseItemTreatment = "existing_item" | "item_not_found" | "a
 export type LocalPurchaseItemResolutionStatus = "resolved" | "pending";
 export type LocalPurchaseOperationalStatus = "resolved" | "partially_resolved" | "pending_review";
 
+/** Sanitized comparison between the review baseline and the confirmed purchase. */
+export function localPurchaseReviewDifference(analysis: MobilePurchaseAnalysis | null, confirmed: {
+  supplierName: string; supplierTaxId?: string | null; purchaseDate: string; totalCents: number;
+  accountPlanId: string; items: Array<{ description: string; quantity: number; unit: string; unitPriceCents: number; totalCents: number }>;
+}) {
+  if (!analysis) return null;
+  const compare = (suggested: string | number | null, actual: string | number | null) =>
+    suggested == null ? "filled" : suggested === actual ? "unchanged" : "changed";
+  const canonicalText = (value: string) => value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("pt-BR");
+  const fields = {
+    supplierName: compare(analysis.supplierName ? canonicalText(analysis.supplierName) : null, canonicalText(confirmed.supplierName)),
+    supplierTaxId: compare(analysis.supplierTaxId?.replace(/\D/g, "") ?? null, confirmed.supplierTaxId?.replace(/\D/g, "") ?? null),
+    purchaseDate: compare(analysis.purchaseDate, confirmed.purchaseDate),
+    totalCents: compare(analysis.amountCents, confirmed.totalCents),
+    accountPlanId: compare(analysis.suggestedAccountId, confirmed.accountPlanId),
+  };
+  const itemSignature = (item: { description: string; quantity: number | null; unit: string | null;
+    unitPriceCents: number | null; totalCents: number | null }) => JSON.stringify([
+    canonicalText(item.description), item.quantity, item.unit ? canonicalReceiptUnit(item.unit) : null,
+    item.unitPriceCents, item.totalCents,
+  ]);
+  const suggestedUsed = new Set<number>();
+  const confirmedUsed = new Set<number>();
+  // Match complete lines first, independent of order. No catalog link is inferred here.
+  confirmed.items.forEach((item, confirmedIndex) => {
+    const match = analysis.items.findIndex((suggested, index) =>
+      !suggestedUsed.has(index) && itemSignature(suggested) === itemSignature(item));
+    if (match >= 0) { suggestedUsed.add(match); confirmedUsed.add(confirmedIndex); }
+  });
+  let editedItemCount = 0;
+  // A unique unchanged description anchors an edited line; ambiguous/renamed lines remain unpaired.
+  confirmed.items.forEach((item, confirmedIndex) => {
+    if (confirmedUsed.has(confirmedIndex)) return;
+    const name = canonicalText(item.description);
+    const candidates = analysis.items.map((suggested, index) => ({ suggested, index }))
+      .filter(({ suggested, index }) => !suggestedUsed.has(index) && canonicalText(suggested.description) === name);
+    const peers = confirmed.items.filter((other, index) => !confirmedUsed.has(index) && canonicalText(other.description) === name);
+    if (candidates.length !== 1 || peers.length !== 1) return;
+    suggestedUsed.add(candidates[0]!.index);
+    confirmedUsed.add(confirmedIndex);
+    editedItemCount++;
+  });
+  const filledItemCount = confirmed.items.length - confirmedUsed.size;
+  const removedItemCount = analysis.items.length - suggestedUsed.size;
+  const itemCountChanged = analysis.items.length !== confirmed.items.length;
+  return { fields, filledFieldCount: Object.values(fields).filter((value) => value === "filled").length,
+    changedFieldCount: Object.values(fields).filter((value) => value === "changed").length,
+    itemCountChanged, filledItemCount, editedItemCount, removedItemCount };
+}
+
 export function effectiveLocalPurchaseItemTreatment(item: {
   stock?: { productId: string } | null;
   aiTreatment?: LocalPurchaseItemTreatment;
@@ -57,6 +108,7 @@ export const confirmLocalPurchaseSchema = z.object({
   unitId: documentId,
   supplierName: z.string().trim().min(2).max(240),
   supplierTaxId: z.string().regex(/^\d{14}$/).nullable().optional(),
+  supplierEntityId: documentId.nullable().optional(),
   purchaseDate: isoDate,
   totalCents: z.number().int().positive().max(100_000_000),
   fundingSource: z.enum(["cash_withdrawal", "company_payment"]),

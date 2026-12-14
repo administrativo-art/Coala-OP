@@ -5,6 +5,7 @@ import { getStorage } from "firebase-admin/storage";
 import { adminApp } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { extractFinancialDocument, FINANCIAL_DOCUMENT_EXTRACTION_VERSION } from "./document-extraction.server";
+import { mobileOpenAiModel } from "./mobile-openai-models.server";
 import { shouldUseFinancialDocumentAi } from "./document-ai-policy";
 import { archiveFinancialInboxLinkedDocuments } from "./linked-document-resolver.server";
 import type { FinancialInboxAttachment, FinancialInboxDocumentHints, FinancialInboxMessage } from "./types";
@@ -56,7 +57,7 @@ async function processAttachment(
     senderDomain: message.senderDomain,
     allowAi,
     model: message.provider === "mobile"
-      ? process.env.OPENAI_MOBILE_RECEIPT_MODEL?.trim() || "gpt-5-mini"
+      ? mobileOpenAiModel("visual_fallback")
       : undefined,
   });
   const extractedAt = new Date().toISOString();

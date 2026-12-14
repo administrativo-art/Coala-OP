@@ -21,6 +21,7 @@ import {
   linkLocalPurchaseWithdrawalSchema,
   localPurchaseExpenseId,
   localPurchaseItemResolutionStatus,
+  localPurchaseReviewDifference,
   summarizeLocalPurchaseItems,
 } from "./local-purchase";
 
@@ -113,6 +114,18 @@ export async function confirmLocalPurchase(raw: unknown, actor: ServerUserContex
   if (!actor.isDefaultAdmin && sourceMessage.get("submittedBy.userId") !== actor.userDoc.id) {
     failure("DOCUMENT_FORBIDDEN", "O envio pertence a outro usuário.", "AUTHORIZATION");
   }
+  let supplierEntity: { id: string; document: string; groupId: string | null; establishmentLabel: string | null } | null = null;
+  if (input.supplierEntityId) {
+    if (!input.supplierTaxId) failure("SUPPLIER_TAX_ID_REQUIRED", "Informe o CNPJ completo do estabelecimento.");
+    const entity = await dbAdmin.collection("entities").doc(input.supplierEntityId).get();
+    const entityDocument = String(entity.get("documentNormalized") ?? entity.get("document") ?? entity.get("cnpj") ?? "").replace(/\D/g, "");
+    if (!entity.exists || entity.get("type") !== "pessoa_juridica" || entity.get("workspaceId") !== actor.workspace_id || entityDocument !== input.supplierTaxId) {
+      failure("SUPPLIER_ENTITY_MISMATCH", "O CNPJ do estabelecimento escolhido difere da nota.", "CONFLICT");
+    }
+    const groupId = typeof entity.get("supplierGroupId") === "string" ? entity.get("supplierGroupId") as string : null;
+    const group = groupId ? await dbAdmin.collection("supplierGroups").doc(groupId).get() : null;
+    supplierEntity = { id: entity.id, document: entityDocument, groupId: group?.exists && group.get("workspaceId") === actor.workspace_id ? groupId : null, establishmentLabel: String(entity.get("establishmentLabel") ?? "") || null };
+  }
   if (sourceMessage.get("status") === "ignored" && !sourceMessage.get("localPurchaseId")) {
     failure("DOCUMENT_CANCELLED", "Este envio foi cancelado. Anexe a nota de novo.", "CONFLICT");
   }
@@ -196,7 +209,7 @@ export async function confirmLocalPurchase(raw: unknown, actor: ServerUserContex
   const date = Timestamp.fromDate(new Date(`${input.purchaseDate}T12:00:00.000Z`));
 
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
-    const existing = await transaction.get(purchaseRef);
+    const [existing, currentMessage] = await Promise.all([transaction.get(purchaseRef), transaction.get(messageRef)]);
     if (existing.exists) {
       if (existing.get("submissionId") !== input.submissionId) failure("ID_COLLISION", "Identificador de compra em conflito.", "CONFLICT");
       // A retry finishes the stock entry of the purchase as it was confirmed, never of the new payload.
@@ -207,6 +220,11 @@ export async function confirmLocalPurchase(raw: unknown, actor: ServerUserContex
         storedStockEntry: existing.get("stockEntryStatus") === "done" ? "done" as const : "not_needed" as const,
         itemSummary: storedSummary };
     }
+    if (!currentMessage.exists || currentMessage.get("workspaceId") !== actor.workspace_id || currentMessage.get("status") !== "pending_review" || currentMessage.get("localPurchaseId")) {
+      failure("DOCUMENT_CHANGED", "O envio mudou antes da confirmação; revise a nota.", "CONFLICT");
+    }
+    if (!actor.isDefaultAdmin && currentMessage.get("submittedBy.userId") !== actor.userDoc.id) failure("DOCUMENT_FORBIDDEN", "O envio pertence a outro usuário.", "AUTHORIZATION");
+    if (currentMessage.get("mobilePurchaseAnalysisResult.attempt") !== sourceMessage.get("mobilePurchaseAnalysisResult.attempt")) failure("ANALYSIS_CHANGED", "A leitura da nota mudou; revise os dados antes de confirmar.", "CONFLICT");
 
     if (withdrawal && withdrawalLinkRef) {
       const [link, claim] = await Promise.all([
@@ -226,17 +244,22 @@ export async function confirmLocalPurchase(raw: unknown, actor: ServerUserContex
     const status = input.fundingSource === "cash_withdrawal"
       ? "awaiting_cash_withdrawal"
       : "awaiting_company_payment";
+    const reviewDifference = localPurchaseReviewDifference(currentMessage.get("mobilePurchaseAnalysis") ?? null, input);
     transaction.create(purchaseRef, {
       id: purchaseId,
       workspaceId: actor.workspace_id,
       submissionId: input.submissionId,
       sourceMessageId: messageRef.id,
+      reviewDifference,
       unitId: input.unitId,
       unitName,
       supplierName: input.supplierName,
       stockLines,
       stockEntryStatus: stockLines.length ? "pending" : "not_needed",
       supplierTaxId: input.supplierTaxId ?? null,
+      supplierEntityId: supplierEntity?.id ?? null,
+      supplierGroupId: supplierEntity?.groupId ?? null,
+      supplierEstablishmentLabel: supplierEntity?.establishmentLabel ?? null,
       purchaseDate: input.purchaseDate,
       competenceMonth: input.purchaseDate.slice(0, 7),
       totalCents: input.totalCents,
@@ -319,6 +342,7 @@ export async function confirmLocalPurchase(raw: unknown, actor: ServerUserContex
     transaction.set(messageRef, {
       localPurchaseId: purchaseId,
       localPurchaseStatus: status,
+      reviewDifference,
       updatedAt: now,
     }, { merge: true });
     transaction.create(purchaseRef.collection("events").doc(), {
