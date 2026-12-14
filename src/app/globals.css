@@ -1005,3 +1005,11 @@
   border-top: 1px solid rgba(42, 31, 42, 0.12);
   margin-block: 0;
 }
+
+
+/* Contagem para depósito: barra "Retomar de onde parou" (protótipo aprovado) */
+@keyframes resume-ring { 0% { box-shadow: 0 0 0 0 rgba(209, 54, 112, .45); border-color: var(--ds-accent); } 35% { box-shadow: 0 0 0 12px rgba(209, 54, 112, 0); border-color: var(--ds-accent); } 50%, 100% { box-shadow: 0 0 0 0 rgba(209, 54, 112, 0); border-color: var(--ds-border); } }
+.resume-bar { animation: resume-ring 3s ease-out infinite; }
+.resume-bar .resume-arrow { transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+.resume-bar button:hover .resume-arrow, .resume-bar button:focus-visible .resume-arrow { transform: translateX(4px); }
+@media (prefers-reduced-motion: reduce) { .resume-bar { animation: none; } .resume-bar .resume-arrow { transition: none; } .resume-bar button:hover .resume-arrow { transform: none; } }

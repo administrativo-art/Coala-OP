@@ -93,7 +93,6 @@ Arquivos locais percorridos: 43.
 
 Chamadas candidatas encontradas:
 
-- `/api/financial/cash-closures/overview` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-closures/overview/route.ts`](../../src/app/api/financial/cash-closures/overview/route.ts)
 - `/api/financial/cash-counting-sessions` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/route.ts`](../../src/app/api/financial/cash-counting-sessions/route.ts)
 - `/api/financial/cash-counting-sessions/` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts`](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/route.ts)
 - `/api/financial/cash-deposits` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-deposits/route.ts`](../../src/app/api/financial/cash-deposits/route.ts)
@@ -317,11 +316,11 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/financial/cash-counting-sessions/[sessionId]/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/%5BsessionId%5D/page.tsx), [`src/app/dashboard/financial/cash-counting-sessions/new/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/new/page.tsx), [`src/app/dashboard/financial/cash-counting-sessions/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/page.tsx).
 
-Arquivos locais percorridos: 68.
+Arquivos locais percorridos: 67.
 
 Chamadas candidatas encontradas:
 
-- `/api/financial/cash-closures/overview` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-closures/overview/route.ts`](../../src/app/api/financial/cash-closures/overview/route.ts)
+- `/api/financial/cash-closures/overview` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx); rota candidata [`src/app/api/financial/cash-closures/overview/route.ts`](../../src/app/api/financial/cash-closures/overview/route.ts)
 - `/api/financial/cash-counting-sessions` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/route.ts`](../../src/app/api/financial/cash-counting-sessions/route.ts)
 - `/api/financial/cash-counting-sessions/` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts`](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/route.ts)
 - `/api/financial/cash-deposits` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-deposits/route.ts`](../../src/app/api/financial/cash-deposits/route.ts)

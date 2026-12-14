@@ -28,7 +28,7 @@ const PRE_ISSUE = ["open", "locked", "failed", "cancelled"];
 
 function DenCard({ valueCents, kind, quantities, setQuantities, disabled }: { valueCents: number; kind: "note" | "coin"; quantities: Record<number, number>; setQuantities: React.Dispatch<React.SetStateAction<Record<number, number>>>; disabled: boolean }) {
   const label = `${kind === "note" ? "Cédula" : "Moeda"} de ${formatBRL(valueCents)}`;
-  return <label className="rounded-xl border border-ds-border bg-ds-muted p-3 transition-colors focus-within:border-ds-accent-soft focus-within:bg-ds-accent-soft/40">
+  return <label className="rounded-[14px] border border-ds-border bg-ds-muted px-3 py-[11px] transition-colors duration-150 focus-within:border-ds-accent/20 focus-within:bg-ds-accent-soft">
     <span className="block text-xs font-bold text-ds-ink-muted">{label}</span>
     <Input className="mt-2 bg-white" type="number" inputMode="numeric" min={0} step={1} disabled={disabled} aria-label={`Quantidade de ${kind === "note" ? "cédulas" : "moedas"} de ${formatBRL(valueCents)}`} value={quantities[valueCents] ?? 0}
       onChange={event => setQuantities(current => ({ ...current, [valueCents]: Math.max(0, Number.parseInt(event.target.value || "0", 10) || 0) }))} />
@@ -113,7 +113,7 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
 
   const heroTitle = DEPOSIT_FLOW_STEPS[step].label;
   return <div className="space-y-5">
-    <PageHero kicker="Financeiro · Contagem para depósito" title={heroTitle} subtitle={<>Sessão <span className="font-mono">{session.id.slice(0, 8)}</span> · {session.kioskNames.join(" · ")}</>}
+    <PageHero smallTitle kicker="Financeiro · Contagem para depósito" title={heroTitle} subtitle={<>Sessão <span className="font-mono">{session.id.slice(0, 8)}</span> · {session.kioskNames.join(" · ")}</>}
       actions={<Button asChild variant="on-dark-secondary" size="md"><Link href={`/dashboard/financial/cash-counting-sessions/${session.id}`}>Ver contagem</Link></Button>} />
     <nav aria-label="Etapas do depósito" className="space-y-2">
     <ol aria-label="Etapas do depósito" className="grid gap-2 sm:grid-cols-3">
@@ -150,7 +150,7 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
             <div className="space-y-3 rounded-ds-card border border-ds-border bg-ds-surface p-5" aria-label="Conferência">
               <p className="text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-ds-ink-faint">Conferência</p>
               <dl className="space-y-1.5 text-[13.5px]"><div className="flex justify-between"><dt className="text-ds-ink-muted">Esperado</dt><dd className="font-mono font-bold">{formatBRL(session.depositEligibleCents)}</dd></div><div className="flex justify-between"><dt className="text-ds-ink-muted">Total físico</dt><dd className="font-mono font-bold">{formatBRL(physicalTotal)}</dd></div><div className="flex justify-between"><dt className="text-ds-ink-muted">Diferença</dt><dd className={cn("font-mono font-bold", diff === 0 ? "text-ds-ok" : "text-ds-warn")}>{formatBRL(diff)}</dd></div></dl>
-              <div className="h-1.5 overflow-hidden rounded-full bg-ds-muted" aria-hidden><div className={cn("h-full rounded-full", diff === 0 ? "bg-ds-ok" : "bg-ds-warn")} style={{ width: `${Math.min(100, session.depositEligibleCents > 0 ? (physicalTotal / session.depositEligibleCents) * 100 : 0)}%` }} /></div>
+              <div className="h-2.5 overflow-hidden rounded-full bg-ds-divider" aria-hidden><div className="h-full rounded-full bg-ds-dark transition-[width] duration-200" style={{ width: `${Math.min(100, session.depositEligibleCents > 0 ? (physicalTotal / session.depositEligibleCents) * 100 : 0)}%` }} /></div>
               <p role="status" className={cn("text-[12.5px] font-bold", diff === 0 ? "text-ds-ok" : "text-ds-warn")}>{diff === 0 ? "O total físico é igual ao esperado. Pode confirmar." : diff < 0 ? `Faltam ${formatBRL(-diff)} para chegar ao valor esperado.` : `Sobram ${formatBRL(diff)} em relação ao valor esperado.`}</p>
               <Button variant="primary-page" className="w-full" disabled={busy !== null || !canIssue || diff !== 0}
                 onClick={() => void act("compose", () => post(`/api/financial/cash-counting-sessions/${encodeURIComponent(session.id)}/denominations`, { denominations: CASH_COUNTING_DENOMINATION_VALUES_CENTS.map(valueCents => ({ valueCents, quantity: quantities[valueCents] ?? 0 })) }), "Composição física confirmada")}>
