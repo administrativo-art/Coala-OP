@@ -144,7 +144,9 @@ function parseMovement(input: {
   if (!source) return null;
   const rawAmount = field(source, ["valor", "Valor", "valorTotal", "ValorTotal", "valortotal", "quantia"]);
   if (typeof rawAmount !== "number" && typeof rawAmount !== "string") return null;
-  if (input.strict && typeof rawAmount === "string" && !rawAmount.trim()) return null;
+  // A mixed/malformed separator must not become a valid amount during normalization.
+  if (input.strict && typeof rawAmount === "string"
+    && !/^(?:\d+(?:[.,]\d+)?|\d{1,3}(?:\.\d{3})+,\d+)$/.test(rawAmount.trim())) return null;
   const numericAmount = typeof rawAmount === "number"
     ? rawAmount
     : Number(rawAmount.includes(",")

@@ -195,3 +195,18 @@ test("since-date strict rejects conflicting provider IDs across days and wholly 
       assert.throws(()=>parsePdvCashMovements({...base,[kind]:values}),error=>error instanceof PdvSourceStageError&&error.reasonCode==="MOVEMENT_IDENTITY_CONFLICT");
   }
 });
+
+
+test("strict monetary syntax is checked before normalization even on a later day, while valid decimals zero and legacy stay compatible",()=>{
+  for(const kind of ["withdrawals","supplies"] as const){
+    const base={strict:true,date:"2026-12-13",filialId:"101",paymentMethods:[{codigo:1,nome:"DINHEIRO"}],withdrawals:[],supplies:[]};
+    const row={codigo:1,codloja:101,codusuario:42,codformapgto:kind==="supplies"?0:1,dtmovimento:"2026-12-13T15:00:00",valor:"40"};
+    for(const day of ["13","14"])for(const valor of ["1,2.3","1.2.3","1,2,3","   ","1.23,45","1234.567,89","1.234.56,78","1,234.56","1e3","0x10"])
+      assert.throws(()=>parsePdvCashMovements({...base,[kind]:[{...row,valor,dtmovimento:`2026-12-${day}T15:00:00`}]}),error=>error instanceof PdvSourceStageError&&error.reasonCode==="MOVEMENT_COVERAGE_INCOMPLETE");
+    for(const[valor,cents]of [[0,0],[40.5,4050],["0",0],["0,00",0],["0.00",0],["40",4000],["40,50",4050],["40.50",4050],[" 40,50 ",4050],["1.234,56",123456],["12.345.678,90",1234567890],["1.234",123]]as const){
+      assert.equal(parsePdvCashMovements({...base,[kind]:[{...row,valor}]})[0].amountCents,cents);
+      assert.deepEqual(parsePdvCashMovements({...base,[kind]:[{...row,valor,dtmovimento:"2026-12-14T15:00:00"}]}),[]);
+    }
+    assert.equal(parsePdvCashMovements({...base,strict:false,[kind]:[{...row,valor:"1,2.3"}]})[0].amountCents,123);
+  }
+});
