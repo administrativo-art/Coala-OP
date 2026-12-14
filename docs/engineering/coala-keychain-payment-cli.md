@@ -19,6 +19,85 @@ node --import tsx scripts/financial/coala-authenticated-payment.mts prepare --em
 node --import tsx scripts/financial/coala-authenticated-payment.mts cancel-replace --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --current-scheduled-for AAAA-MM-DD --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --confirm-financial-actions
 ```
 
+### Consulta limitada de produtos, bases e categoria por ID
+
+`main-lookup --kind catalog-*` reutiliza a sessão oficial, sem Admin SDK, cache de
+barcode ou escrita de catálogo. Produtos e bases usam filtros e projeção no
+`documents:runQuery`, com padrão de 10 resultados mais uma sentinela. `--limit`
+aceita de 1 a 25; não há varredura automática. Quando `truncated` for verdadeiro,
+`nextCursor` permite continuar a mesma busca com `--cursor`.
+
+```sh
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-product-barcode --value 7898932481065
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-product-brands --value '["DAUS","Daus","daus"]' --limit 10
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-base-name-prefix --value BEBIDA --limit 10
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-base-id --value BASE_ID
+node --import tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-category-id --value CATEGORY_ID
+```
+
+Também aceita `catalog-product-brand` (marca exata),
+`catalog-product-name-prefix` (`baseName`), `catalog-product-legacy-name-prefix`
+(`name` legado), `catalog-product-base` (`baseProductId`) e `catalog-product-id`.
+Prefixos e marcas são sensíveis a maiúsculas e acentos; não fazem substring.
+Vazio não comprova ausência por outra grafia/campo. Código busca somente `barcode`,
+não o array `barcodes`. A projeção inclui NCM/CEST, vínculos, embalagem e imagem
+quando existentes; fiscal de similar é candidato, não validação nem cópia automática.
+`imageUrl` mantém URLs públicas HTTP(S) sem query, fragmento ou credenciais; endereço com esses componentes é omitido integralmente e substituído por metadados seguros (host e indicadores), sem fabricar link removendo token; quando contém imagem `data:`, a saída traz somente
+metadados (`kind: inline`, MIME, codificação, tamanho codificado e `payloadOmitted`),
+sem imprimir bytes/base64 da imagem.
+
+Regras atuais permitem produtos/bases com sessão ativa e conformidade de perfil
+(`firestore.rules`, `isAuth`). Categorias não têm leitura REST direta:
+`catalog-category-id` faz GET pontual na API existente, que revalida permissão de
+compras. Use ID obtido de produto/outra evidência; o ID de fallback da UI `insumo`
+não comprova categoria persistida. A consulta não lista categorias personalizadas.
+404 retorna vazio com cobertura pontual. Nenhuma regra ou permissão é alterada.
+
+Custo máximo de catálogo por chamada: `limit + 1` documentos para busca ou um
+documento de categoria por ID, além das leituras internas de autenticação/regras.
+Sem polling. Renovação da sessão fica sob gestão do helper oficial.
+
+Para localizar a nota de um produto sem varrer compras, use
+`main-lookup --kind catalog-purchase-history-product --value PRODUCT_ID`
+(campo exato `stockProductId` em `effective_cost_history`) ou
+`catalog-purchase-history-base --value BASE_ID` (campo `baseItemId`). Ambos
+mantêm limite/cursor e projetam somente IDs de produto/base/fornecedor/pedido/
+recebimento e data, sem custos ou valores. A cobertura é apenas o histórico
+encontrado; uma compra sem esse lançamento não fica comprovadamente ausente.
+
+Com o ID obtido, `catalog-purchase-order-id --value ORDER_ID` lê somente esse
+pedido, projetando identidade fiscal, `linkedExpenseId` e descritores de anexos.
+URLs, caminhos e tokens são omitidos, inclusive documentos inline. O índice do
+descritor identifica sua posição no pedido; não substitui conferência da referência
+no download. NCM/CEST por item não são modelados nesse cabeçalho. Não baixa arquivo.
+Se houver `linkedExpenseId`, prefira `expense-invoices` e
+`expense-invoice-download`, que já validam referências e PDF com hash em diretório
+privado. Regras existentes exigem `isAuth` e administração ou visão de compras
+para histórico/pedidos; nenhuma permissão é ampliada.
+Bases projetam também somente `lastEffectivePrice.entityId`, sem custo/valor do
+mapa, como referência de fornecedor para investigar compras antigas sem histórico.
+
+Se a DANFE estiver somente no pedido, o comando abaixo baixa a referência exata
+do índice observado, com o SHA-256 do descritor. Não aceita URL arbitrária:
+
+```sh
+node --import tsx scripts/financial/coala-authenticated-payment.mts purchase-document-download --email EMAIL --id ORDER_ID --document-index 0 --expected-sha256 HASH --output-dir DIRETORIO_PRIVADO
+```
+
+O comando relê o pedido autenticado e confirma workspace, role `danfe`, índice
+(0 a 19) e hash; verifica HTTPS, host FirebaseStorage, bucket público configurado
+do projeto e caminho de `operations/purchase-receipts`. Relê o recebimento por ID
+para conferir vínculo com o pedido e `workspaceId` explícito igual ao autorizado. Ausência/escopo divergente do recebimento impede download: produtor e regras atuais exigem o campo e não há política legada comprovada para inferi-lo pelo vínculo. A requisição do arquivo usa transporte
+dedicado, sem ampliar a allowlist financeira global nem enviar o bearer do Coala
+ao Storage. Redirecionamentos são recusados. PDF exige MIME, assinatura `%PDF-`,
+limite de 20 MiB declarado/stream e SHA-256 igual ao esperado.
+
+O diretório deve ser próprio, 0700 e sem symlink; o arquivo é 0600, com nome estável
+derivado de pedido/índice/hash. Reexecução relê a referência e reutiliza arquivo
+somente se o hash for igual; divergência não sobrescreve. Falha na criação remove
+a cópia parcial. Saída contém apenas IDs, caminho local, hash, tamanho e estado de
+reuso; nunca URL com token, caminho do Storage ou conteúdo. Não escreve no Coala.
+
 Acrescente `--memory-session NOME` a cada comando executado enquanto o processo
 `session` estiver aberto. O fluxo de compra assistida oferece `purchase-create`,
 `purchase-fiscal-link`, `purchase-confirm`, `purchase-sync-expense` e
