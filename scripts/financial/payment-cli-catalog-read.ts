@@ -2,20 +2,25 @@ import { decodeFirestoreValue } from "./payment-cli-query-contract";
 import { PaymentCliError, paymentCliFetch, paymentCliJson } from "./payment-cli-transport";
 
 const productFields = [
-  "name", "baseName", "brand", "barcode", "barcodes", "baseProductId",
+  "name", "baseName", "brand", "barcode", "gtin", "codigo_barras", "barcodes", "baseProductId", "workspaceId", "isArchived",
   "operationalCategoryId", "operationalCategoryName", "operationalDestination",
   "category", "unit", "packageType", "packageSize", "multiplo_caixa", "rotulo_caixa",
   "defaultCountingUnit", "countingInstruction", "ncm", "cest", "imageUrl",
 ] as const;
-const baseFields = ["name", "category", "unit", "classification", "barcode", "barcodes", "lastEffectivePrice"] as const;
+const baseFields = ["name", "category", "unit", "classification", "barcode", "barcodes", "workspaceId", "isArchived", "lastEffectivePrice"] as const;
 const baseSelectFields = [...baseFields.filter(field => field !== "lastEffectivePrice"), "lastEffectivePrice.entityId"];
 const categoryFields = ["name", "slug", "destination", "isArchived", "workspaceId"] as const;
+const createProductFields = ["name", "baseName", "brand", "barcode", "gtin", "codigo_barras", "barcodes", "baseProductId", "workspaceId", "isArchived", "category", "unit", "packageType", "packageSize"] as const;
+const createBaseFields = ["name", "category", "unit", "workspaceId", "isArchived"] as const;
 const purchaseHistoryFields = ["stockProductId", "baseItemId", "supplierId", "purchaseOrderId", "purchaseReceiptId", "occurredAt"] as const;
 const fiscalIdentityFields = ["operationNature", "operationType", "model", "series", "number", "issuedAt", "protocol", "authorizedAt", "issuerCnpj", "issuerIe", "issuerName", "issuerCity", "issuerUf"] as const;
 const purchaseOrderFields = ["supplierId", "supplierName", "status", "invoiceAccessKey", "invoiceNumber", "purchaseDate", "createdAt", "linkedExpenseId", "fiscal", "documentUrl", "fiscalDocuments"] as const;
 
 const queryKinds = {
   "catalog-product-barcode": { collection: "products", field: "barcode", mode: "barcode", fields: productFields },
+  "catalog-product-gtin": { collection: "products", field: "gtin", mode: "barcode", fields: productFields },
+  "catalog-product-codigo-barras": { collection: "products", field: "codigo_barras", mode: "barcode", fields: productFields },
+  "catalog-product-barcodes-array": { collection: "products", field: "barcodes", mode: "array-barcode", fields: productFields },
   "catalog-product-brand": { collection: "products", field: "brand", mode: "exact", fields: productFields },
   "catalog-product-brands": { collection: "products", field: "brand", mode: "in", fields: productFields },
   "catalog-product-name-prefix": { collection: "products", field: "baseName", mode: "prefix", fields: productFields },
@@ -31,7 +36,7 @@ const queryKinds = {
 } as const;
 
 type QueryKind = keyof typeof queryKinds;
-type LookupOptions = { projectId: string; kind: string; value: string; limit?: number; cursor?: string };
+type LookupOptions = { projectId: string; kind: string; value: string; limit?: number; cursor?: string; projection?: "create-preflight" };
 type Cursor = { version: 1; kind: string; value: string; id: string; sortValue?: string };
 
 export function isCatalogLookupKind(kind: string) {
@@ -129,6 +134,7 @@ function checkedCursor(encoded: string, kind: string, value: string): Cursor {
 
 export function mainCatalogReadRequest(options: LookupOptions) {
   if (!isCatalogLookupKind(options.kind)) throw new PaymentCliError("Busca de catálogo não permitida.");
+  if (options.projection !== undefined && options.projection !== 'create-preflight') throw new PaymentCliError('Projeção de catálogo não permitida.');
   if (!/^[a-z][a-z0-9-]{4,62}$/.test(options.projectId)) throw new PaymentCliError("Projeto do catálogo inválido.");
   const limit = options.limit ?? 10;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 25) throw new PaymentCliError("Limite de catálogo deve ser inteiro de 1 a 25.");
@@ -142,6 +148,8 @@ export function mainCatalogReadRequest(options: LookupOptions) {
     };
   }
   const definition = queryKinds[options.kind as QueryKind];
+  if (options.projection && !['products', 'baseProducts'].includes(definition.collection)) throw new PaymentCliError('Projeção de preflight indisponível para esta coleção.');
+  const selectedFields = options.projection ? definition.collection === 'products' ? createProductFields : createBaseFields : definition.fields;
   let value: string;
   let fieldValue: Record<string, unknown>;
   if (definition.mode === "document" || definition.mode === "id") {
@@ -149,7 +157,7 @@ export function mainCatalogReadRequest(options: LookupOptions) {
     fieldValue = definition.mode === "document"
       ? { referenceValue: `projects/${options.projectId}/databases/coala/documents/${definition.collection}/${value}` }
       : { stringValue: value };
-  } else if (definition.mode === "barcode") {
+  } else if (definition.mode === "barcode" || definition.mode === "array-barcode") {
     value = options.value;
     if (!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(value)) throw new PaymentCliError("Código de catálogo deve ter 8, 12, 13 ou 14 dígitos.");
     fieldValue = { stringValue: value };
@@ -173,7 +181,7 @@ export function mainCatalogReadRequest(options: LookupOptions) {
     ? { compositeFilter: { op: "AND", filters: [
       filter("GREATER_THAN_OR_EQUAL", fieldValue), filter("LESS_THAN_OR_EQUAL", { stringValue: `${value}\uf8ff` }),
     ] } }
-    : filter(definition.mode === "in" ? "IN" : "EQUAL", fieldValue);
+    : filter(definition.mode === "in" ? "IN" : definition.mode === "array-barcode" ? "ARRAY_CONTAINS" : "EQUAL", fieldValue);
   const sortField = definition.mode === "prefix" ? definition.field : "__name__";
   const cursor = options.cursor ? checkedCursor(options.cursor, options.kind, value) : undefined;
   if (cursor && (sortField !== "__name__") !== (cursor.sortValue !== undefined)) {
@@ -182,9 +190,9 @@ export function mainCatalogReadRequest(options: LookupOptions) {
   return {
     url: `https://firestore.googleapis.com/v1/projects/${options.projectId}/databases/coala/documents:runQuery`,
     method: "POST" as const, kind: options.kind, value, limit,
-    fields: definition.fields as readonly string[], collection: definition.collection, sortField,
+    fields: selectedFields as readonly string[], collection: definition.collection, sortField,
     body: { structuredQuery: {
-      select: { fields: ("selectFields" in definition ? definition.selectFields : definition.fields).map(fieldPath => ({ fieldPath })) },
+      select: { fields: (options.projection ? selectedFields : "selectFields" in definition ? definition.selectFields : definition.fields).map(fieldPath => ({ fieldPath })) },
       from: [{ collectionId: definition.collection }], where,
       orderBy: [
         ...(sortField === "__name__" ? [] : [{ field: { fieldPath: sortField }, direction: "ASCENDING" }]),

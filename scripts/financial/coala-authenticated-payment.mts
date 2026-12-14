@@ -18,6 +18,9 @@ import { paymentLookupQuery, decodeFirestoreValue } from "./payment-cli-query-co
 import { mainPaymentLookupQuery, summarizeMainPaymentLookup } from "./payment-cli-main-query-contract";
 import { isCatalogLookupKind, mainCatalogReadRequest, readMainCatalog } from "./payment-cli-catalog-read";
 import { PaymentCliError, paymentCliErrorMessage, paymentCliFetch, paymentCliJson } from "./payment-cli-transport";
+import { catalogProductCreate } from "./payment-cli-catalog-product-create";
+import { catalogProductRename } from "./payment-cli-catalog-product-rename";
+import { loadCatalogCreateManifest } from "./payment-cli-catalog-product-journal";
 import { downloadExpenseInvoiceCli, listExpenseInvoiceCliRefs } from "./payment-cli-expense-invoices";
 import { downloadPurchaseDocument, validatePurchaseDocumentDownload } from "./payment-cli-purchase-document";
 import { startMemorySessionServer, tokenFromMemorySession } from "./payment-cli-memory-session";
@@ -100,6 +103,8 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts expense-invoice-download --email EMAIL --expense-id ID --message-id ID --file-id ID --output-dir DIRETORIO_PRIVADO
   npx tsx scripts/financial/coala-authenticated-payment.mts purchase-document-download --email EMAIL --id ORDER_ID --document-index N --expected-sha256 HASH --output-dir DIRETORIO_PRIVADO
   npx tsx scripts/financial/coala-authenticated-payment.mts lookup --email EMAIL --kind expense-amount|expense-supplier|expense-purchase-order|expense-due-date|expense-account|expense-account-center|expense-unit-month|expense-center-due-month --value VALOR
+  npx tsx scripts/financial/coala-authenticated-payment.mts catalog-product-rename --email EMAIL --manifest ARQUIVO_PRIVADO --journal-dir DIRETORIO_PRIVADO --dry-run|--apply
+  npx tsx scripts/financial/coala-authenticated-payment.mts catalog-product-create --email EMAIL --manifest ARQUIVO_PRIVADO --journal-dir DIRETORIO_PRIVADO --dry-run|--apply
   npx tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind entity-document|entity-name|purchase-supplier|purchase-supplier-name|purchase-invoice-key --value VALOR
   npx tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-product-barcode|catalog-product-brand|catalog-product-brands|catalog-product-name-prefix|catalog-product-legacy-name-prefix|catalog-product-base|catalog-product-id|catalog-base-name-prefix|catalog-base-id|catalog-category-id --value VALOR [--limit 10] [--cursor CURSOR]
   npx tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind catalog-purchase-history-product|catalog-purchase-history-base|catalog-purchase-order-id --value ID [--limit 10] [--cursor CURSOR]
@@ -749,7 +754,7 @@ function printStatus(request: Record<string, unknown>) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (!["login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (!["catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -757,6 +762,25 @@ async function main() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PaymentCliError("E-mail inválido.");
   if (command === "login") return login(email);
   if (command === "session") return serveMemorySession(email);
+  if (command === "catalog-product-rename") {
+    const dryRun = process.argv.includes("--dry-run"), apply = process.argv.includes("--apply");
+    if (dryRun === apply) throw new PaymentCliError("Escolha exatamente --dry-run ou --apply.");
+    const result = await catalogProductRename(await loadCatalogCreateManifest(requireOption("manifest")), {
+      mode: dryRun ? 'dry-run' : 'apply', journalDir: requireOption("journal-dir"), getToken: () => commandToken(email) });
+    stdout.write(`${JSON.stringify(result)}\n`);
+    if ('status' in result && result.status === 'review_required') process.exitCode = 2;
+    return;
+  }
+  if (command === "catalog-product-create") {
+    const dryRun = process.argv.includes("--dry-run"), apply = process.argv.includes("--apply");
+    if (dryRun === apply) throw new PaymentCliError("Escolha exatamente --dry-run ou --apply.");
+    const manifest = await loadCatalogCreateManifest(requireOption("manifest"));
+    const result = await catalogProductCreate(manifest, { mode: dryRun ? 'dry-run' : 'apply', journalDir: requireOption("journal-dir"),
+      projectId: firebaseClientConfig.projectId, getToken: () => commandToken(email) });
+    stdout.write(`${JSON.stringify(result)}\n`);
+    if ('status' in result && result.status === 'review_required') process.exitCode = 2;
+    return;
+  }
   if (command === "expense-invoices") {
     const references = await listExpenseInvoiceCliRefs(await commandToken(email), requireOption("expense-id"));
     stdout.write(`${JSON.stringify({ expenseId: option("expense-id"), references })}\n`);

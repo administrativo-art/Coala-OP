@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Criação limitada de derivados no catálogo](plano-cadastro-derivados-catalogo.md) | Operacional; helper local validado no cadastro de dois derivados Daus por Nemo, sem deploy de API |
 | [Setor Operacional — cadastro e curadoria de insumos](plano-setor-operacional-cadastro-insumos.md) | Operações e Estoque; inventário de campos base/derivado e roteiro do agente em especificação |
 | [Correção da conversão nas contagens de estoque](plano-correcao-contagem-unidades.md) | Estoque; implementação local autorizada após configurar C-3PO, em andamento |
 | [Compra local: leitura da nota e estabelecimentos do fornecedor](plano-compra-local-leitura-nota.md) | Coala Go, Compras e agrupamento comercial de fornecedores |

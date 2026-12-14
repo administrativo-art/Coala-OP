@@ -188,3 +188,10 @@ Se a compra tem NF emitida por uma empresa e o Pix será recebido por outra enti
 No preparo, `--previous-paid-request-id` fornece evidência de um pagamento por boleto já conciliado do mesmo fornecedor. Antes dele, confirme o CNPJ na entidade e configure/valide seu perfil Pix pelas ações próprias de cadastro; a confirmação da previsão não altera entidade nem perfil. O serviço pode então confirmar a previsão como despesa efetiva e associar o CNPJ fiscal à despesa. Use `--preserve-boleto` somente quando o operador confirmar que o boleto anexado será mantido como documento e que a cobrança será paga via Pix. O servidor consulta a linha no Inter e bloqueia quando houver ordem válida ou resultado inconclusivo. A CLI retorna o ID da despesa efetiva para as etapas de autorização e envio.
 
 Para substituir um Pix de fornecedor, informe `--replacement-of ID_DA_ORDEM_ANTERIOR` nas três etapas. O backend reconsulta o Inter e exige estado terminal sem pagamento. A nova ordem aguarda aprovação no aplicativo conforme o retorno do banco.
+
+
+## Criação limitada de derivados
+
+`catalog-product-create --email EMAIL --manifest ARQUIVO_PRIVADO --journal-dir DIRETORIO_PRIVADO --dry-run|--apply` usa POST existente de registry/products. Manifesto/imagens/preflight dos dois precedem o primeiro envio. Campos automáticos e custos não são aceitos; não cria base/lote/saldo/compra. Journal privado e readback preservam incerteza sem retry/rollback. Veja [contrato,limites e comandos](catalog-product-create-cli.md). A execução depende da autorização específica de cadastro; nenhuma confirmação financeira é necessária para a ação já autorizada.
+
+`catalog-product-rename --email EMAIL --manifest ARQUIVO_PRIVADO --journal-dir DIRETORIO_PRIVADO --dry-run|--apply` envia somente `baseName` pelo PATCH publicado. Confere ambos os alvos antes de escrever e preserva os demais campos por hash/readback. Use diretório de journal próprio; não reenvie um resultado incerto. O mesmo [guia](catalog-product-create-cli.md#renomeação-pontual) descreve identidade, limites e concorrência.
