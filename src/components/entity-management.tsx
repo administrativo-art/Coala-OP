@@ -11,6 +11,8 @@ import { useEntities } from '@/hooks/use-entities';
 import { useToast } from '@/hooks/use-toast';
 import { CadastrosHero, CardGrid, Chevron, EmptyResults, GridCard, ListHead, ListRow, ListShell, ListSkeleton, ResultsBar, TagChip, type CadastrosTabProps, type Tone } from '@/components/cadastros/cadastros-ui';
 import { EntityFichaModal, type EntityFichaEditTarget } from '@/components/entity-ficha-modal';
+import { SupplierGroupPanel } from '@/components/cadastros/supplier-group-panel';
+import { canViewPurchasing } from '@/lib/purchasing-permissions';
 import { ENTITY_EMAIL_PURPOSES, ENTITY_ICMS_OPTIONS, ENTITY_IE_STATUS_OPTIONS, ENTITY_SIGNATORY_SCOPES, formatEntityDate, isAttentionCadastralStatus, type EntityEmailPurpose } from '@/components/cadastros/entity-form-options';
 import { buildChips, countByKey, initialsOf, type CadastrosStatus } from '@/components/cadastros/cadastros-utils';
 import { useAuth } from '@/hooks/use-auth';
@@ -745,7 +747,10 @@ function AddEditEntityModal({ open, onOpenChange, entityToEdit, initialStep = 1,
                 if (!response.ok) throw new Error(result.error || 'Falha ao salvar empresa.');
                 savedEntityId = String(result.id ?? targetId ?? '');
             } else if (entityToEdit) {
-                await updateEntity({ ...entityToEdit, ...payload });
+                const editableEntity = { ...entityToEdit };
+                delete editableEntity.supplierGroupId;
+                delete editableEntity.establishmentLabel;
+                await updateEntity({ ...editableEntity, ...payload });
                 savedEntityId = entityToEdit.id;
             } else {
                 savedEntityId = await addEntity(payload);
@@ -1311,10 +1316,11 @@ const entityCity = (entity: Entity) =>
 
 export function EntityManagement({ view, onViewChange }: CadastrosTabProps) {
   const { entities, loading, deleteEntity } = useEntities();
-  const { firebaseUser, permissions } = useAuth();
+  const { firebaseUser, permissions, isDefaultAdmin } = useAuth();
   const { toast } = useToast();
   const [entityToEdit, setEntityToEdit] = useState<Entity | null>(null);
   const [asoEntity, setAsoEntity] = useState<Entity | null>(null);
+  const [groupEntity, setGroupEntity] = useState<Entity | null>(null);
   const [asoClinicStatuses, setAsoClinicStatuses] = useState<Record<string, { active: boolean }>>({});
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -1534,9 +1540,20 @@ export function EntityManagement({ view, onViewChange }: CadastrosTabProps) {
         asoClinic={opened ? asoClinicStatuses[opened.id] : undefined}
         onEdit={(target) => { if (opened) handleEdit(opened, target); }}
         actions={opened ? [
+          ...(opened.type === 'pessoa_juridica' && (isDefaultAdmin || permissions.registration?.view) ? [{ label: 'Estabelecimentos do fornecedor', onClick: () => { setGroupEntity(opened); closeFicha(); } }] : []),
           ...(canManageAsoClinics ? [{ label: 'Serviços de saúde ocupacional', onClick: () => { const entity = opened; closeFicha(); setAsoEntity(entity); } }] : []),
           ...(!isInactive(opened) ? [{ label: 'Inativar', tone: 'danger' as const, onClick: () => setPendingInactivate(opened) }] : []),
         ] : []}
+      />
+
+      <SupplierGroupPanel
+        open={Boolean(groupEntity)}
+        onOpenChange={(nextOpen) => { if (!nextOpen) setGroupEntity(null); }}
+        entity={groupEntity}
+        canView={isDefaultAdmin || Boolean(permissions.registration?.view)}
+        canAdd={isDefaultAdmin || Boolean(permissions.registration?.entities?.add)}
+        canEdit={isDefaultAdmin || Boolean(permissions.registration?.entities?.edit)}
+        canViewHistory={isDefaultAdmin || canViewPurchasing(permissions)}
       />
 
       <AlertDialog open={Boolean(pendingInactivate)} onOpenChange={(nextOpen) => { if (!nextOpen && !isBusy) setPendingInactivate(null); }}>

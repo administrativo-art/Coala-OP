@@ -69,3 +69,26 @@ test("leitura de previsão mantém apropriações para comparação com guia rea
   assert.deepEqual(summary?.accountAllocations, [{ accountPlanId: "irpj", amount: 100 }]);
   assert.equal(Object.hasOwn(summary ?? {}, "hidden"), false);
 });
+
+test("inspect por ID mostra somente métricas sanitizadas da nota", () => {
+  const message = { id: "inbox_1", localPurchaseId: "purchase_1",
+    mobilePurchaseAnalysisResult: { status: "partial", missingFields: ["supplierTaxId"], source: "ocr_plus_openai",
+      openaiCalls: 1, usage: [{ stage: "account_fallback", model: "gpt-6-luna", inputTokens: 20,
+        outputTokens: 5, durationMs: 100, usageKnown: true, prompt: "private" }] },
+    reviewDifference: { fields: { supplierTaxId: "filled", supplierName: "private", privateKey: "PII" }, filledFieldCount: 1,
+      changedFieldCount: "private", filledItemCount: 2, removedItemCount: -1, itemCountChanged: false,
+      editedItemCount: Number.NaN, rawValue: "private" },
+    mobilePurchaseAnalysis: { supplierName: "private" }, attachments: [] };
+  const summary = summarizePaymentRead("inspect", { message });
+  assert.equal((summary.message?.mobilePurchaseAnalysisResult as { openaiCalls: number }).openaiCalls, 1);
+  assert.equal((summary.message?.reviewDifference as { filledFieldCount: number }).filledFieldCount, 1);
+  assert.deepEqual((summary.message?.reviewDifference as { fields: object }).fields, { supplierTaxId: "filled" });
+  assert.equal((summary.message?.reviewDifference as { changedFieldCount: number | null }).changedFieldCount, null);
+  assert.equal((summary.message?.reviewDifference as { removedItemCount: number | null }).removedItemCount, null);
+  assert.doesNotMatch(JSON.stringify(summary), /private/);
+  assert.doesNotMatch(JSON.stringify(summary), /PII/);
+  const find = summarizePaymentRead("find", { messages: [message] });
+  assert.equal(Object.hasOwn(find.messages?.[0] ?? {}, "mobilePurchaseAnalysisResult"), false);
+  assert.equal(Object.hasOwn(find.messages?.[0] ?? {}, "reviewDifference"), false);
+  assert.equal(Object.hasOwn(find.messages?.[0] ?? {}, "localPurchaseId"), false);
+});

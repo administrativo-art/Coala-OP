@@ -45,8 +45,8 @@ android {
         applicationId = "coalaone.go"
         minSdk = 26
         targetSdk = 36
-        versionCode = configured("COALA_VERSION_CODE", "60").toInt()
-        versionName = configured("COALA_VERSION_NAME", "0.3.55")
+        versionCode = configured("COALA_VERSION_CODE", "61").toInt()
+        versionName = configured("COALA_VERSION_NAME", "0.3.56")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", quoted(configured("COALA_API_BASE_URL", "https://op.coalashakes.com")))
         buildConfigField("String", "FIREBASE_API_KEY", quoted(configured("COALA_FIREBASE_API_KEY")))
@@ -131,6 +131,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     implementation("io.coil-kt.coil3:coil-compose:3.1.0")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
+    // Bundled Latin model works on the first scan, including offline devices.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.1.0")
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")
