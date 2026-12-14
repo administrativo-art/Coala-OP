@@ -121,6 +121,18 @@ test("precomposition rejects contradictory or malformed refDate in lookup and re
   }
 });
 
+test("precomposition rejects session eligible greater than counted in lookup and registration without writes", async () => {
+  const value = await fixture("eligible-greater-than-counted");
+  // Both aggregates contain the entire day; their contradiction must still prevent a new entitlement.
+  await value.sessionRef.update({ depositEligibleCents: 674411 });
+  const before = await raw(value), beforeSession = (await value.sessionRef.get()).data();
+  await assert.rejects(sessions.lookupDepositCount(value.scope, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+  await assert.rejects(sessions.registerManualDepositCount(value.session.id, value.body, context), error => error.code === "DEPOSIT_COUNT_LEGACY_AMBIGUOUS");
+  assert.deepEqual(await raw(value), before); assert.deepEqual((await value.sessionRef.get()).data(), beforeSession);
+  assert.equal((await db.collection("cashCountingOperatorKeys").doc(countKey(value.scope)).get()).exists, false);
+  assert.equal((await value.sessionRef.collection("operators").doc(countKey(value.scope)).get()).exists, false);
+});
+
 test("unexplained cache, missing or changed records, composition history and partial canonical sets fail closed", async () => {
   for (const kind of ["cache", "missing", "changed", "history", "canonical", "session-stage", "scope", "header-paid", "header-missing"]) {
     const value = await fixture(kind);

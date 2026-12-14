@@ -104,7 +104,8 @@ async function reconcileUncomposedLegacyDay(tx: FirebaseFirestore.Transaction, s
         || !Array.isArray(data.batchIds) || data.batchIds.length || !Array.isArray(data.bags) || data.bags.length
         || data.denominationsConfirmedAt !== null || data.paidBatchCount !== 0
         || !Number.isSafeInteger(data.finalizedOperatorCount) || !Number.isSafeInteger(data.countedCashCents)
-        || !Number.isSafeInteger(data.depositEligibleCents)) countingFailure("LEGACY_AMBIGUOUS", "Sessão não está em pré-composição comprovada.");
+        || !Number.isSafeInteger(data.depositEligibleCents) || data.depositEligibleCents > data.countedCashCents)
+        countingFailure("LEGACY_AMBIGUOUS", "Sessão não está em pré-composição comprovada.");
       const historical = await tx.get(db.collection("cashDepositBatches").where("workspaceId", "==", scope.workspaceId)
         .where("countingSessionId", "==", sid).limit(1).select("countingSessionId"));
       if (!historical.empty) countingFailure("LEGACY_AMBIGUOUS", "Há histórico de composição para a sessão vinculada.");
