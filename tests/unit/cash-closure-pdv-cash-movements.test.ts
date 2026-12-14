@@ -165,3 +165,48 @@ test("review: strict movement and payment catalog envelopes require exact valid 
   assert.throws(() => parsePdvCashMovements({ ...base, paymentMethods: { data: [{ codigo: 1, nome: "DINHEIRO" }], totalCount: 0 } }), error => error instanceof PdvSourceStageError && error.reasonCode === "MOVEMENT_ENVELOPE_INCOMPLETE");
   assert.deepEqual(parsePdvCashMovements({ ...base, strict: false, supplies: { data: [], totalCount: "1" } }), []); // existing permissive consumers unchanged
 });
+
+
+test("since-date strict validates and deduplicates the entire scoped batch before selecting13 or14",()=>{
+  for(const kind of ["withdrawals","supplies"] as const){
+    const row=(codigo:number,day:string)=>({codigo,codloja:101,codusuario:42,codformapgto:kind==="supplies"?0:1,terminal_id:"A",dtmovimento:`2026-12-${day}T15:00:00`,valor:Number(day)});
+    const next=row(2,"14"),base={strict:true,date:"2026-12-13",filialId:"101",paymentMethods:[{codigo:1,nome:"DINHEIRO"}],withdrawals:[],supplies:[],[kind]:[row(1,"13"),next,{...next},{codigo:99,codloja:202,dtmovimento:"unknown",valor:"invalid"}]};
+    const current=parsePdvCashMovements(base);assert.equal(current.length,1);assert.equal(current[0].id,"1");assert.equal(current[0].date,"2026-12-13");assert.equal(current[0].amountCents,1300);
+    const future=parsePdvCashMovements({...base,date:"2026-12-14"});assert.equal(future.length,1);assert.equal(future[0].id,"2");assert.equal(future[0].amountCents,1400);
+  }
+});
+
+test("since-date strict never discards uninterpretable own data as another day or invalid foreign filial",()=>{
+  for(const kind of ["withdrawals","supplies"] as const){
+    const row={codigo:1,codloja:101,codusuario:42,codformapgto:kind==="supplies"?0:1,dtmovimento:"2026-12-13T15:00:00",valor:40};
+    const base={strict:true,date:"2026-12-13",filialId:"101",paymentMethods:[{codigo:1,nome:"DINHEIRO"}],withdrawals:[],supplies:[]};
+    const invalid=[{dtmovimento:"unknown"},{dtmovimento:"2026-12-14Tinvalid"},{dtmovimento:"2026-02-30T15:00:00"},{dtmovimento:undefined,dtabertura:"2026-12-14T15:00:00"},{data:"unknown",dtmovimento:"2026-12-14T15:00:00"},...([null,"",-1,"invalid",Number.MAX_VALUE].map(valor=>({valor}))),{dtmovimento:"2026-12-14T15:00:00",valor:"invalid"}];
+    for(const patch of invalid)assert.throws(()=>parsePdvCashMovements({...base,[kind]:[{...row,...patch}]}),error=>error instanceof PdvSourceStageError&&error.reasonCode==="MOVEMENT_COVERAGE_INCOMPLETE");
+    assert.equal(parsePdvCashMovements({...base,[kind]:[{...row,dtmovimento:"13/12/2026 15:00:00",valor:"0"}]})[0].amountCents,0);
+    for(const codloja of [null,"",-1,"unknown"])assert.throws(()=>parsePdvCashMovements({...base,[kind]:[{...row,codloja}]}),error=>error instanceof PdvSourceStageError&&error.reasonCode==="MOVEMENT_FILIAL_MISSING");
+  }
+});
+
+test("since-date strict rejects conflicting provider IDs across days and wholly outside the selected day",()=>{
+  for(const kind of ["withdrawals","supplies"] as const){
+    const row={codigo:1,codloja:101,codusuario:42,codformapgto:kind==="supplies"?0:1,dtmovimento:"2026-12-13T15:00:00",valor:40};
+    const base={strict:true,date:"2026-12-13",filialId:"101",paymentMethods:[{codigo:1,nome:"DINHEIRO"}],withdrawals:[],supplies:[]};
+    for(const values of [[row,{...row,dtmovimento:"2026-12-14T15:00:00"}],[{...row,dtmovimento:"2026-12-14T15:00:00"},{...row,dtmovimento:"2026-12-14T15:00:00",valor:41}]])
+      assert.throws(()=>parsePdvCashMovements({...base,[kind]:values}),error=>error instanceof PdvSourceStageError&&error.reasonCode==="MOVEMENT_IDENTITY_CONFLICT");
+  }
+});
+
+
+test("strict monetary syntax is checked before normalization even on a later day, while valid decimals zero and legacy stay compatible",()=>{
+  for(const kind of ["withdrawals","supplies"] as const){
+    const base={strict:true,date:"2026-12-13",filialId:"101",paymentMethods:[{codigo:1,nome:"DINHEIRO"}],withdrawals:[],supplies:[]};
+    const row={codigo:1,codloja:101,codusuario:42,codformapgto:kind==="supplies"?0:1,dtmovimento:"2026-12-13T15:00:00",valor:"40"};
+    for(const day of ["13","14"])for(const valor of ["1,2.3","1.2.3","1,2,3","   ","1.23,45","1234.567,89","1.234.56,78","1,234.56","1e3","0x10"])
+      assert.throws(()=>parsePdvCashMovements({...base,[kind]:[{...row,valor,dtmovimento:`2026-12-${day}T15:00:00`}]}),error=>error instanceof PdvSourceStageError&&error.reasonCode==="MOVEMENT_COVERAGE_INCOMPLETE");
+    for(const[valor,cents]of [[0,0],[40.5,4050],["0",0],["0,00",0],["0.00",0],["40",4000],["40,50",4050],["40.50",4050],[" 40,50 ",4050],["1.234,56",123456],["12.345.678,90",1234567890],["1.234",123]]as const){
+      assert.equal(parsePdvCashMovements({...base,[kind]:[{...row,valor}]})[0].amountCents,cents);
+      assert.deepEqual(parsePdvCashMovements({...base,[kind]:[{...row,valor,dtmovimento:"2026-12-14T15:00:00"}]}),[]);
+    }
+    assert.equal(parsePdvCashMovements({...base,strict:false,[kind]:[{...row,valor:"1,2.3"}]})[0].amountCents,123);
+  }
+});
