@@ -43,9 +43,20 @@ export const supplierPaymentProfileInputSchema = z
 export const entityPixProfileInputSchema = z.object({
   pixKey: z.string().trim().max(180),
   pixKeyType: z.enum(["cpf", "cnpj", "email", "phone", "random"]).optional(),
+  identityKind: z.literal("operator_declared_person").optional(),
+  purpose: z.literal("occasional_work").optional(),
+  declarationConfirmed: z.literal(true).optional(),
+  expectedName: z.string().trim().min(2).max(180).optional(),
 }).strict().superRefine((value, context) => {
   if (value.pixKey && !value.pixKeyType) {
     context.addIssue({ code: "custom", path: ["pixKeyType"], message: "Informe o tipo da chave Pix." });
+  }
+  if (value.identityKind && (!value.pixKey || !["phone", "email", "random"].includes(value.pixKeyType ?? "") || value.purpose !== "occasional_work"
+    || value.declarationConfirmed !== true || !value.expectedName)) {
+    context.addIssue({ code: "custom", path: ["identityKind"], message: "A declaração exige nome confirmado e chave Pix telefone, e-mail ou aleatória." });
+  }
+  if (!value.identityKind && (value.purpose || value.declarationConfirmed || value.expectedName)) {
+    context.addIssue({ code: "custom", path: ["identityKind"], message: "Declaração de identidade incompleta." });
   }
 });
 

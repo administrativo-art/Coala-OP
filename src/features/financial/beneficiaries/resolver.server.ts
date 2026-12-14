@@ -7,11 +7,14 @@ import { WORKSPACE_ID } from "@/lib/workspace";
 import { matchesPersonWorkspace } from "@/features/privacy/person-workspace";
 import { decryptPaymentDestination } from "./security.server";
 import {
+  hasNoDeclaredEntityDocument,
   inferPixKeyType,
   maskBrazilianDocument,
   maskPaymentDestination,
   normalizeBrazilianDocument,
   normalizeValidatedPixKey,
+  normalizeDeclaredPhonePixKey,
+  normalizeDeclaredPixKey,
   validBrazilianTaxId,
   pixDocumentKeyMatchesHolder,
   resolvePixKeyType,
@@ -64,7 +67,7 @@ async function resolveEmployee(sourceId: string): Promise<ResolvedPaymentBenefic
   };
 }
 
-async function resolveEntity(sourceId: string, requireValidated = false): Promise<ResolvedPaymentBeneficiary> {
+async function resolveEntity(sourceId: string, requireValidated = false, allowDeclared = false): Promise<ResolvedPaymentBeneficiary> {
   const [entity, profile] = await Promise.all([
     dbAdmin.collection("entities").doc(sourceId).get(),
     financialDbAdmin.collection("supplierPaymentProfiles").doc(sourceId).get(),
@@ -73,9 +76,22 @@ async function resolveEntity(sourceId: string, requireValidated = false): Promis
   if (entity.get("status") === "inactive") throw paymentRequestError("A pessoa ou empresa favorecida está inativa.");
   if (!profile.exists) throw paymentRequestError("A pessoa ou empresa não possui chave Pix cadastrada.");
   const entityDocument = normalizeBrazilianDocument(entity.get("document") ?? entity.get("cnpj"));
+  const declared = profile.get("identityKind") === "operator_declared_person";
+  if (declared && !allowDeclared) throw paymentRequestError("O perfil declarado só pode ser usado no Pix de despesa manual elegível.");
+  if (declared && (!hasNoDeclaredEntityDocument(entity.data()) || entity.get("type") !== "pessoa_fisica"
+    || profile.get("active") !== true || profile.get("purpose") !== "occasional_work"
+    || !profile.get("validatedAt") || profile.get("entityId") !== sourceId
+    || profile.get("paymentMethod") !== "pix_key" || !["phone", "email", "random"].includes(profile.get("pixKeyType"))
+    || !matchesPersonWorkspace(entity.data(), WORKSPACE_ID)
+    || !matchesPersonWorkspace(profile.data(), WORKSPACE_ID)
+    || !profile.get("declarationFingerprint") || !profile.get("declarationBy")
+    || !profile.get("declarationAt")
+    || String(profile.get("holderName") ?? "").trim() !== String(entity.get("name") ?? "").trim())) {
+    throw paymentRequestError("O perfil Pix declarado está incompleto ou diverge da pessoa física cadastrada.");
+  }
   const isPerson = entityDocument.length === 11;
   const isCompany = entityDocument.length === 14;
-  if (requireValidated && (profile.get("active") !== true || !profile.get("validatedAt")
+  if (!declared && requireValidated && (profile.get("active") !== true || !profile.get("validatedAt")
     || profile.get("paymentMethod") !== "pix_key"
     || !validBrazilianTaxId(entityDocument)
     || (isPerson && entity.get("type") !== "pessoa_fisica")
@@ -91,11 +107,15 @@ async function resolveEntity(sourceId: string, requireValidated = false): Promis
     throw paymentRequestError("A pessoa ou empresa não possui chave Pix cadastrada.");
   }
   const pixKeyType = profile.get("pixKeyType") ?? inferPixKeyType(paymentData.pixKey);
-  if (requireValidated && (!profile.get("pixKeyType")
+  if (declared && (!normalizeDeclaredPixKey(paymentData.pixKey, pixKeyType)
+    || profile.get("destinationHash") !== createHash("sha256").update(`${WORKSPACE_ID}:${pixKeyType}:${normalizeDeclaredPixKey(paymentData.pixKey, pixKeyType)}`).digest("hex"))) {
+    throw paymentRequestError("A chave Pix declarada perdeu sua reserva de destino.");
+  }
+  if (!declared && requireValidated && (!profile.get("pixKeyType")
     || !normalizeValidatedPixKey(paymentData.pixKey, pixKeyType, entityDocument))) {
     throw paymentRequestError("O tipo ou o valor da chave Pix validada é incompatível com o favorecido.");
   }
-  if (!pixDocumentKeyMatchesHolder({ pixKey: paymentData.pixKey, pixKeyType, holderDocument: entityDocument })) {
+  if (!declared && !pixDocumentKeyMatchesHolder({ pixKey: paymentData.pixKey, pixKeyType, holderDocument: entityDocument })) {
     throw paymentRequestError("A chave Pix documental não pertence ao CPF/CNPJ do favorecido.");
   }
   return {
@@ -103,6 +123,9 @@ async function resolveEntity(sourceId: string, requireValidated = false): Promis
     sourceId,
     name: String(entity.get("name") ?? entity.get("razao_social") ?? "Favorecido"),
     document: entityDocument,
+    ...(declared ? { identityKind: "operator_declared_person" as const,
+      personRef: { namespace: "main.entities" as const, id: sourceId },
+      declarationFingerprint: String(profile.get("declarationFingerprint")) } : { identityKind: "documented" as const }),
     paymentMethod: "pix_key",
     pixKeyType,
     pixKey: paymentData.pixKey,
@@ -113,6 +136,10 @@ async function resolveEntity(sourceId: string, requireValidated = false): Promis
 
 export function resolveValidatedEntityPixBeneficiary(sourceId: string) {
   return resolveEntity(sourceId, true);
+}
+
+export function resolveDeclaredEntityPixBeneficiary(sourceId: string) {
+  return resolveEntity(sourceId, true, true);
 }
 
 export async function resolvePaymentBeneficiary(
@@ -140,9 +167,18 @@ export function createBeneficiarySnapshot(
     sourceId: resolved.sourceId,
     name: resolved.name,
     document: maskBrazilianDocument(resolved.document),
-    documentHash: createHash("sha256").update(normalizeBrazilianDocument(resolved.document)).digest("hex"),
+    ...(resolved.identityKind === "operator_declared_person" ? {
+      identityKind: "operator_declared_person" as const,
+      personRef: resolved.personRef,
+      declarationFingerprint: resolved.declarationFingerprint,
+    } : {
+      identityKind: "documented" as const,
+      documentHash: createHash("sha256").update(normalizeBrazilianDocument(resolved.document)).digest("hex"),
+    }),
     ...(resolved.paymentMethod === "pix_key" && resolved.pixKey && resolved.pixKeyType
-      ? { destinationHash: createHash("sha256").update(`${resolved.pixKeyType}:${normalizeValidatedPixKey(resolved.pixKey, resolved.pixKeyType, resolved.document) ?? resolved.pixKey}`).digest("hex") }
+      ? { destinationHash: createHash("sha256").update(resolved.identityKind === "operator_declared_person"
+        ? `${WORKSPACE_ID}:${resolved.pixKeyType}:${normalizeDeclaredPixKey(resolved.pixKey, resolved.pixKeyType)}`
+        : `${resolved.pixKeyType}:${normalizeValidatedPixKey(resolved.pixKey, resolved.pixKeyType, resolved.document) ?? resolved.pixKey}`).digest("hex") }
       : {}),
     paymentMethod: resolved.paymentMethod,
     pixKeyType: resolved.pixKeyType,

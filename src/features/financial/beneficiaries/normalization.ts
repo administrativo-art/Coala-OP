@@ -2,6 +2,14 @@ import type { PixKeyType } from "./types";
 import { CnpjValidator } from "@/lib/company/cnpj-validator";
 import { isValidCpf } from "@/lib/hr/employee-document-match";
 
+/** Declared identity requires absence in every entity document field, before digit normalization. */
+export function hasNoDeclaredEntityDocument(entity: Record<string, unknown> | undefined) {
+  return ["document", "documentNormalized", "cnpj", "cpf", "cpfCnpj"].every(field => {
+    const value = entity?.[field];
+    return value == null || (typeof value === "string" && value.trim() === "");
+  });
+}
+
 export function normalizeBrazilianDocument(value: unknown) {
   return String(value ?? "").replace(/\D/g, "");
 }
@@ -62,6 +70,22 @@ export function normalizeValidatedPixKey(value: string, type: PixKeyType, holder
     if (!/^[1-9][0-9]9[0-9]{8}$/.test(national)) return null;
     return `+55${national}`;
   }
+  return null;
+}
+
+/** The declared mode has no document to validate and permits only a Brazilian phone key. */
+export function normalizeDeclaredPhonePixKey(value: string): string | null {
+  const compact = value.trim().replace(/[\s()-]/g, "");
+  if (!/^\+55[1-9][0-9]9[0-9]{8}$/.test(compact)) return null;
+  return compact;
+}
+
+export function normalizeDeclaredPixKey(value: string, type: PixKeyType): string | null {
+  if (type === "phone") return normalizeDeclaredPhonePixKey(value);
+  const key = value.trim();
+  if (type === "email") return /^[\x21-\x7e]+@[\x21-\x7e]+\.[\x21-\x7e]+$/.test(key)
+    && key.split("@").length === 2 ? key.toLowerCase() : null;
+  if (type === "random") return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key) ? key.toLowerCase() : null;
   return null;
 }
 
