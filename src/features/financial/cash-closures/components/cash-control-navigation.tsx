@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
 import { BackButton } from "@/components/navigation/back-button";
@@ -21,7 +22,7 @@ export function CashControlNavigation({ crumbs }: CashControlNavigationProps) {
     />
     {crumbs.map((crumb, index) => <span key={`${crumb.label}:${index}`} className="flex min-w-0 items-center gap-2 text-xs font-bold">
       {index > 0 ? <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-ds-ink-faint" /> : null}
-      <span className={index === crumbs.length - 1 ? "truncate text-ds-ink" : "shrink-0 text-ds-ink-faint"}>{crumb.label}</span>
+      {crumb.href ? <Link href={crumb.href} className="shrink-0 text-ds-ink-faint hover:underline">{crumb.label}</Link> : <span className="truncate text-ds-ink">{crumb.label}</span>}
     </span>)}
   </nav>;
 }

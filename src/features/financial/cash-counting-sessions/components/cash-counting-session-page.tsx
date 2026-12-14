@@ -112,7 +112,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
     try {
       await api(`/api/financial/cash-counting-sessions/${sessionId}/finish`, { method: "POST", json: {} });
       toast({ title: "Contagem encerrada. Informe agora as cédulas e moedas." });
-      router.push(`/dashboard/financial/cash-deposits?sessionId=${encodeURIComponent(sessionId)}`);
+      router.push(`/dashboard/financial/cash-counting-sessions?aba=depositos&sessionId=${encodeURIComponent(sessionId)}`);
     } catch (error) {
       toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao encerrar a contagem." });
     } finally {
@@ -162,7 +162,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
 
   return <PageContainer variant="wide" surface className="space-y-5 pb-10">
     <CashControlNavigation crumbs={[
-      { label: "Fechamento do caixa", href: "/dashboard/financial/cash-closures" },
+      { label: "Contagem para depósito", href: "/dashboard/financial/cash-counting-sessions" },
       { label: `Sessão ${session.id.slice(0, 8)}` },
     ]} />
     <PageHero
@@ -172,7 +172,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
       actions={<>
         <Button variant="on-dark-secondary" size="md" disabled={working || loadingMore} onClick={() => void load(true)}>Atualizar sessão</Button>
         {session.status === "open" && canCount && <div className="flex flex-wrap gap-2">{session.finalizedOperatorCount === 0 && <Button variant="on-dark-secondary" size="md" disabled={working} onClick={() => setCancelOpen(true)}><XCircle className="mr-2 h-4 w-4" />Cancelar sessão</Button>}<Button variant="primary-page" size="md" disabled={working || session.finalizedOperatorCount === 0} onClick={() => void finishSession()}>{working ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}Finalizar sessão de contagem</Button></div>}
-        {session.status !== "open" && session.status !== "cancelled" && session.depositEligibleCents > 0 && canComposeDeposit && <Button asChild variant="primary-page" size="md"><Link href={`/dashboard/financial/cash-deposits?sessionId=${encodeURIComponent(session.id)}`}>Ir para depósitos<ArrowRight className="ml-2 h-4 w-4" /></Link></Button>}
+        {session.status !== "open" && session.status !== "cancelled" && session.depositEligibleCents > 0 && canComposeDeposit && <Button asChild variant="primary-page" size="md"><Link href={`/dashboard/financial/cash-counting-sessions?aba=depositos&sessionId=${encodeURIComponent(session.id)}`}>Ir para depósitos<ArrowRight className="ml-2 h-4 w-4" /></Link></Button>}
       </>}
     />
 
@@ -190,7 +190,7 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
     {session.status === "open" && canCount && !data.capabilities.registrationEnabled && <p role="status" className="rounded-xl bg-ds-warn-bg p-3 text-sm text-ds-alert-ink">O registro de novas contagens está indisponível no momento. As contagens existentes continuam disponíveis.</p>}
     {session.status === "open" && !canCount && <div className="rounded-xl border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-sm text-ds-alert-ink">Você pode acompanhar esta sessão, mas somente o responsável ou quem possui permissão para reabrir sessões alheias pode fazer a contagem.</div>}
 
-    {session.status !== "open" && session.status !== "cancelled" && session.depositEligibleCents > 0 && canComposeDeposit && <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-ds-border bg-ds-ok-bg px-5 py-4"><span><strong className="block text-[15px] font-black text-ds-ok">Sessão de contagem finalizada.</strong><span className="mt-1 block text-xs font-semibold text-ds-ok">A composição de cédulas e moedas, a emissão do boleto e a liquidação continuam em Depósitos.</span></span><Button asChild className="h-10 rounded-xl bg-ds-accent font-bold hover:bg-ds-accent-hover"><Link href={`/dashboard/financial/cash-deposits?sessionId=${encodeURIComponent(session.id)}`}>Ir para depósitos<ArrowRight className="ml-2 h-4 w-4" /></Link></Button></div>}
+    {session.status !== "open" && session.status !== "cancelled" && session.depositEligibleCents > 0 && canComposeDeposit && <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-ds-border bg-ds-ok-bg px-5 py-4"><span><strong className="block text-[15px] font-black text-ds-ok">Sessão de contagem finalizada.</strong><span className="mt-1 block text-xs font-semibold text-ds-ok">A composição de cédulas e moedas, a emissão do boleto e a liquidação continuam em Depósitos.</span></span><Button asChild className="h-10 rounded-xl bg-ds-accent font-bold hover:bg-ds-accent-hover"><Link href={`/dashboard/financial/cash-counting-sessions?aba=depositos&sessionId=${encodeURIComponent(session.id)}`}>Ir para depósitos<ArrowRight className="ml-2 h-4 w-4" /></Link></Button></div>}
 
     <div className="grid gap-4 xl:grid-cols-[minmax(320px,.9fr)_minmax(0,1.35fr)]">
       <Card className="rounded-[18px] border-0 bg-ds-warm shadow-none">

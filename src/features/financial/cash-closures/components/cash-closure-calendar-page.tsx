@@ -1,4 +1,6 @@
 "use client";
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { cashClosureAuditDisposition } from "../audit-disposition";
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -105,12 +107,13 @@ export function CashClosureCalendarPage({ kioskId, year, month, sessionId }: { k
       const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       const closure = byDate.get(date);
       const future = date > today;
-      const info = statusInfo(closure);
+      const disposition = closure?.auditDisposition ?? cashClosureAuditDisposition(closure?.workspaceId ?? WORKSPACE_ID, date);
+      const info = disposition.state === "historical_cutoff" ? { label: disposition.label!, className: "border-ds-border bg-ds-muted text-ds-ink-muted", icon: Clock3 } : statusInfo(closure);
       const Icon = info.icon;
       const batchSequence = depositBatchSequence(closure);
       const isToday = date === today;
       return <Link key={date} aria-disabled={future} href={future ? "#" : `/dashboard/financial/cash-closures/${encodeURIComponent(kioskId)}/${year}/${String(month).padStart(2, "0")}/${String(day).padStart(2, "0")}${sessionQuery}`} className={cn("flex min-h-24 flex-col rounded-xl border px-2.5 py-2 text-left transition-colors", future ? "pointer-events-none border-ds-border bg-ds-muted text-ds-ink-faint" : "hover:brightness-[.98]", info.className, isToday && !future && "ring-2 ring-inset ring-ds-accent")}><div className="flex items-center justify-between"><strong className={cn("text-sm", isToday && "text-ds-accent-ink")}>{day}</strong>{isToday && !future ? <span className="text-[8px] font-black uppercase tracking-wide text-ds-accent-ink">Hoje</span> : !future && <Icon className="h-3.5 w-3.5" />}</div>{closure && <div className="mt-auto pt-1.5 text-[10.5px] leading-4">{pdvSalesCents(closure.pdvSales) !== null && <p><span className="text-[9px] font-bold opacity-70">Vendas</span> <strong className="font-mono">{formatBRL(pdvSalesCents(closure.pdvSales)!)}</strong></p>}<p className="truncate font-mono font-extrabold">{info.label}</p>{batchSequence && <span className="mt-1 inline-flex rounded-full border border-black/5 bg-white/70 px-1.5 py-px text-[9px] font-extrabold">Bloco #{batchSequence}</span>}</div>}{!closure && !future && <p className="mt-auto truncate pt-1.5 text-[10px] font-bold">{info.label}</p>}</Link>;
-    })}</div><div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-ds-border pt-3 text-[11px] font-semibold text-ds-ink-muted"><Legend color="border-ds-border bg-ds-ok-bg" label="Bateu" /><Legend color="border-ds-confirm-border bg-ds-danger-bg" label="Diferença final" /><Legend color="border-ds-alert-border bg-ds-warn-bg" label="Contagem pendente" /><Legend color="border-ds-border bg-ds-muted" label="Rascunho" /><span className="hidden h-3.5 w-px bg-ds-muted sm:block" /><span className="flex items-center gap-1.5"><span className="rounded-full border border-ds-border bg-ds-muted px-1.5 py-px text-[9px] font-extrabold">Bloco #N</span>dinheiro em depósito</span></div></CardContent></Card>}
+    })}</div><div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-ds-border pt-3 text-[11px] font-semibold text-ds-ink-muted"><Legend color="border-ds-border bg-ds-ok-bg" label="Bateu" /><Legend color="border-ds-confirm-border bg-ds-danger-bg" label="Diferença final" /><Legend color="border-ds-alert-border bg-ds-warn-bg" label="Auditoria pendente" /><Legend color="border-ds-border bg-ds-muted" label="Rascunho" /><span className="hidden h-3.5 w-px bg-ds-muted sm:block" /><span className="flex items-center gap-1.5"><span className="rounded-full border border-ds-border bg-ds-muted px-1.5 py-px text-[9px] font-extrabold">Bloco #N</span>dinheiro em depósito</span></div></CardContent></Card>}
   </PageContainer>;
 }
 

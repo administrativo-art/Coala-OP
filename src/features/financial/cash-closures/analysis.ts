@@ -1,13 +1,15 @@
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { cashClosureAuditDisposition } from "./audit-disposition";
 import type { CashCountingSession } from "@/features/financial/cash-counting-sessions/types";
 import { CASH_CLOSURE_DRE_VERSION } from "../../../../functions/src/cash-closure-dre";
 import type { CashClosure, CashClosureMonthlySummary } from "./types";
 
 /** Situação de um dia de fechamento na análise (somente leitura). */
-export type ClosureDayStatus = "ok" | "difference" | "pending" | "draft" | "error" | "missing" | "today" | "future";
+export type ClosureDayStatus = "historical" | "ok" | "difference" | "pending" | "draft" | "error" | "missing" | "today" | "future";
 
 export const CLOSED_DAY_STATUSES: ReadonlySet<ClosureDayStatus> = new Set(["ok", "difference"]);
 
-type DayStatusSource = Pick<CashClosure, "status" | "differenceTotalCents">;
+type DayStatusSource = Pick<CashClosure, "status" | "differenceTotalCents"> & Partial<Pick<CashClosure, "workspaceId">>;
 
 export function daysInMonth(year: number, month: number) {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -24,6 +26,7 @@ export function dateKey(year: number, month: number, day: number) {
 /** Mesma regra do calendário: aprovado com diferença ≠ bateu; o dia de hoje e os futuros não são pendência. */
 export function closureDayStatus(closure: DayStatusSource | undefined, date: string, today: string): ClosureDayStatus {
   if (date > today) return "future";
+  if (cashClosureAuditDisposition(closure?.workspaceId ?? WORKSPACE_ID, date).state === "historical_cutoff") return "historical";
   if (!closure) return date === today ? "today" : "missing";
   if (closure.status === "sync_error") return "error";
   if (closure.status === "draft" || closure.status === "reopened") return "draft";
@@ -61,18 +64,20 @@ export type UnitMonthStats = {
   pending: number;
   future: number;
   differenceDays: number;
+  historical: number;
 };
 
 export function unitMonthStats(days: MonthDayStatus[]): UnitMonthStats {
-  let closed = 0, pending = 0, future = 0, differenceDays = 0;
+  let closed = 0, pending = 0, future = 0, differenceDays = 0, historical = 0;
   for (const day of days) {
     if (day.status === "future" || day.status === "today") { future++; continue; }
+    if (day.status === "historical") { historical++; continue; }
     if (CLOSED_DAY_STATUSES.has(day.status)) {
       closed++;
       if (day.status === "difference") differenceDays++;
     } else pending++;
   }
-  return { elapsed: closed + pending, closed, pending, future, differenceDays };
+  return { elapsed: closed + pending + historical, closed, pending, future, differenceDays, historical };
 }
 
 export type MonthAggregate = {
@@ -83,6 +88,7 @@ export type MonthAggregate = {
   elapsedDays: number;
   approvedDays: number;
   pendingDays: number;
+  historicalDays: number;
   /** Esperado para conferência: vendas + suprimentos − sangrias (inclui o fundo de caixa de cada dia). */
   expectedCents: number;
   /** Vendas dos cupons do PDV, sem suprimentos nem sangrias; soma só as unidades com venda apurada. */
@@ -120,14 +126,16 @@ export function aggregateMonthlySummaries(
     const elapsed = elapsedDays(year, month, today);
     const aggregate: MonthAggregate = {
       key: monthKey(year, month), year, month, unitCount: summariesByUnit.length, elapsedDays: elapsed * summariesByUnit.length,
-      approvedDays: 0, pendingDays: 0, expectedCents: 0, salesCents: 0, salesMissingUnits: 0, countedCents: 0, differenceCents: 0,
+      approvedDays: 0, pendingDays: 0, historicalDays: 0, expectedCents: 0, salesCents: 0, salesMissingUnits: 0, countedCents: 0, differenceCents: 0,
       countedCashCents: 0, allocatedCashCents: 0, issuedCashCents: 0, paidCashCents: 0,
     };
     for (const unit of summariesByUnit) {
       const summary = unit.summaries.find((item) => item.year === year && item.month === month);
       const approved = Math.min(summary?.approvedCount ?? 0, elapsed);
       aggregate.approvedDays += approved;
-      aggregate.pendingDays += Math.max(elapsed - approved, 0);
+      const historical = (summary?.auditSummary?.disposition ?? cashClosureAuditDisposition(summary?.workspaceId ?? WORKSPACE_ID, `${monthKey(year, month)}-01`)).state === "historical_cutoff";
+      aggregate.historicalDays += historical ? elapsed : 0;
+      aggregate.pendingDays += historical ? 0 : Math.max(elapsed - approved, 0);
       if (!summary) continue;
       aggregate.expectedCents += summary.expectedTotalCents ?? 0;
       const sales = monthlySummarySalesCents(summary);
@@ -158,17 +166,20 @@ export type SessionKioskCard = {
   kioskId: string;
   kioskName: string;
   periods: Array<{ year: number; month: number }>;
-  finalizedOperators: number;
+  finalizedOperators: number | null;
 };
 
 /** Um cartão por quiosque de cada sessão ativa, com os meses dela e os operadores já finalizados naquele quiosque. */
-export function sessionKioskCards(session: Pick<CashCountingSession, "id" | "scopes" | "finalizedOperatorCountsByScope">): SessionKioskCard[] {
+export function sessionKioskCards(session: Pick<CashCountingSession, "id" | "scopes" | "finalizedOperatorCountsByScope"> & Partial<Pick<CashCountingSession, "kioskIds" | "kioskNames" | "finalizedOperatorCount">>): SessionKioskCard[] {
   const byKiosk = new Map<string, SessionKioskCard>();
   for (const scope of session.scopes ?? []) {
     const card = byKiosk.get(scope.kioskId) ?? { sessionId: session.id, kioskId: scope.kioskId, kioskName: scope.kioskName, periods: [], finalizedOperators: 0 };
     card.periods.push({ year: scope.year, month: scope.month });
-    card.finalizedOperators += session.finalizedOperatorCountsByScope?.[scope.key] ?? 0;
+    card.finalizedOperators = (card.finalizedOperators ?? 0) + (session.finalizedOperatorCountsByScope?.[scope.key] ?? 0);
     byKiosk.set(scope.kioskId, card);
+  }
+  for (const [index, kioskId] of (session.kioskIds ?? []).entries()) {
+    if (!byKiosk.has(kioskId)) byKiosk.set(kioskId, { sessionId: session.id, kioskId, kioskName: session.kioskNames?.[index] ?? kioskId, periods: [], finalizedOperators: session.finalizedOperatorCount === 0 ? 0 : null });
   }
   return [...byKiosk.values()].map((card) => ({ ...card, periods: card.periods.sort((a, b) => a.year - b.year || a.month - b.month) }));
 }

@@ -194,7 +194,8 @@ test("sessão e composição física exigem permissões e responsabilidade expl�
   assert.doesNotMatch(sessionPageSource, /ID da sessão:/);
   assert.match(sessionPageSource, /Responsável: \{session\.openedByName\}/);
   assert.match(sessionsTabSource, /Responsável: \{session\.openedByName\}/);
-  assert.match(closuresOverviewSource, /sessions\/new/);
+  assert.doesNotMatch(closuresOverviewSource, /sessions\/new/);
+  assert.match(readFileSync("src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx", "utf8"), /cash-counting-sessions\/new/);
   assert.match(countingDialogSource, /Responsável pela sessão:/);
   assert.match(countingDialogSource, /session\.openedByName/);
   assert.match(sessionPageSource, /cashClosures\.approve && canManageSession/);

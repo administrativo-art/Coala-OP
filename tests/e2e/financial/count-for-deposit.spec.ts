@@ -13,7 +13,7 @@ async function login(page: Page) {
   await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
 }
 async function harness(page: Page) {
-  let session = demoCountSession(E2E_USER.uid), enabled = true, created = false, failedOnce = false, rejectNext = false, existingElsewhere = false;
+  let session = demoCountSession(E2E_USER.uid), enabled = true, created = true, failedOnce = false, rejectNext = false, existingElsewhere = false;
   const records = new Map<string, CashCountingSessionOperator>(), writes: { path: string; body: Record<string, unknown> }[] = [];
   const reads: string[] = [], audit = demoCountAudit(E2E_USER.uid);
   let batch: CashDepositBatch | null = null, issued = 0, approvals = 0;
@@ -110,8 +110,15 @@ test("contagem progressiva repete sem fechar e segue para composição e boleto 
   test.setTimeout(420_000);
   const model = await harness(page), evidence = process.env.COUNT_DEPOSIT_EVIDENCE_DIR ?? info.outputDir;
   await mkdir(evidence, { recursive: true });
-  await login(page); await page.goto("/dashboard/financial/cash-closures/sessions/new");
-  await page.getByText(countUnit.name, { exact: true }).click(); await page.getByRole("button", { name: "Abrir sessão", exact: true }).click();
+  await login(page); await page.goto("/dashboard/financial/cash-counting-sessions");
+  await expect(page.getByRole("combobox", {name:"Unidade",exact:true})).toHaveText("Todas as unidades", {timeout:120_000});
+  await expect(page.getByText("Dias aguardando contagem",{exact:true})).toHaveCount(0);
+  expect(model.writes).toHaveLength(0);
+  await expect(page.getByRole("link",{name:`Contar ${countUnit.name}`,exact:true})).toBeVisible();
+  await page.screenshot({path:`${evidence}/hub-desktop.png`});
+  await page.setViewportSize({width:390,height:844}); await page.screenshot({path:`${evidence}/hub-mobile.png`});
+  await page.setViewportSize({width:1280,height:720});
+  await page.getByRole("link",{name:"Ver sessão completa",exact:true}).click();
   await expect(page).toHaveURL(new RegExp(model.session().id), { timeout: 120_000 });
   await page.screenshot({ path: `${evidence}/count-page-desktop.png` });
   const dialog = await openEntry(page), date = dialog.getByLabel("Data do malote");
@@ -138,7 +145,8 @@ test("contagem progressiva repete sem fechar e segue para composição e boleto 
   await expect(date).toHaveValue(""); expect(model.session().depositEligibleCents).toBe(10000);
   await dialog.getByRole("button",{name:"Fechar",exact:true}).click(); await page.screenshot({path:`${evidence}/count-page-mobile.png`});
   await page.setViewportSize({width:1280,height:720}); await page.getByRole("button",{name:"Finalizar sessão de contagem",exact:true}).click();
-  await expect(page).toHaveURL(/cash-deposits\?sessionId=/);
+  await expect(page).toHaveURL(/cash-counting-sessions\?aba=depositos&sessionId=deposit-count-session-demo/);
+  await expect(page.getByText(/Visão global de depósitos/)).toBeVisible();
   const physical=page.getByRole("dialog",{name:"Composição física do malote"}); await expect(physical).toBeVisible();
   await physical.getByLabel(/^R\$\s*100,00/).fill("1"); await physical.getByRole("button",{name:"Confirmar e criar malotes"}).click();
   await expect(physical).toHaveCount(0); await page.locator("#deposit-demo-bag").click();
@@ -149,7 +157,7 @@ test("contagem progressiva repete sem fechar e segue para composição e boleto 
 
 test("erros preservam campos, zero é explícito, duplicidade e adoção não inventam autoria", async ({page})=>{
   test.setTimeout(300_000); const model=await harness(page); await login(page);
-  await page.goto(`/dashboard/financial/cash-closures/sessions/${model.session().id}`); const dialog=await openEntry(page), date=dialog.getByLabel("Data do malote");
+  await page.goto(`/dashboard/financial/cash-counting-sessions/${model.session().id}`); const dialog=await openEntry(page), date=dialog.getByLabel("Data do malote");
   await date.fill("28112026"); await selectOperator(page,"105"); const amount=dialog.getByLabel("Valor físico contado no malote",{exact:true});
   await amount.fill("0"); await dialog.getByRole("button",{name:"Registrar contagem"}).click();
   await expect(dialog.getByRole("alert")).toContainText("Falha temporária"); await expect(date).toHaveValue("28/11/2026"); await expect(amount).toHaveValue("0,00");
@@ -162,7 +170,7 @@ test("erros preservam campos, zero é explícito, duplicidade e adoção não in
   const ownTotal = model.session().countedCashCents;
   await date.fill("28112026"); await selectOperator(page,"102"); await amount.fill("19"); model.existingElsewhereNext();
   await dialog.getByRole("button",{name:"Registrar contagem"}).click(); await expect(date).toHaveValue("");
-  await expect(dialog.getByRole("link",{name:"Ver sessão original",exact:true})).toHaveAttribute("href","/dashboard/financial/cash-closures/sessions/prior-session-demo");
+  await expect(dialog.getByRole("link",{name:"Ver sessão original",exact:true})).toHaveAttribute("href","/dashboard/financial/cash-counting-sessions/prior-session-demo");
   expect(model.session().countedCashCents).toBe(ownTotal); expect(model.session().status).toBe("open"); expect(model.records.has("102")).toBe(false);
   await date.fill("28112026"); await selectOperator(page,"101"); await amount.fill("81"); model.setEnabled(false);
   await dialog.getByRole("button",{name:"Registrar contagem"}).click(); await expect(amount).toHaveValue("81,00"); await expect(date).toHaveValue("28/11/2026");
