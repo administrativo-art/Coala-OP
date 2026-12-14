@@ -399,3 +399,21 @@ test("CI contract: incomplete diagnostic artifacts stay null and never change fi
   assert.equal((await readCashConferenceBase(id)).diagnostic, null);
   assert.deepEqual(await raw(), before);
 });
+
+
+test("since-date cumulative movement batches preserve a two-day closing window without duplication or next-day leakage",async()=>{
+  const day="2026-12-13",previous="2026-12-12",next="2026-12-14",calls=[];
+  const movement=(codigo,date,kind,valor)=>({codigo,codloja:101,codusuario:42,terminal_id:"TERM-A",dtmovimento:`${date}T${date===previous?"23":"00"}:${kind==="supply"?"10":"20"}:00`,valor,codformapgto:kind==="supply"?0:1});
+  const supplies=[movement(1,previous,"supply",40),movement(2,day,"supply",40),movement(3,next,"supply",40)],withdrawals=[movement(11,previous,"withdrawal",2),movement(12,day,"withdrawal",3),movement(13,next,"withdrawal",4)];
+  const official=[conference({dt_inicial:`${previous}T23:00:00`,dt_final:`${day}T01:00:00`,itens:[{codformapgto:1,descricaoformapgto:"DINHEIRO",valorpdv:90,valorinformado:90,diferenca:0}]})];
+  const collector=createCashConferenceCollector({token:async()=>"demo",conferences:async()=>official,users:async()=>[],
+    coupons:async(_token,date)=>[coupon(date===previous?1:2,date===previous?5:10,{dtrecebimento:`${date}T${date===previous?"23":"00"}:30:00`})],
+    movements:async(_token,from)=>{calls.push(from);return{paymentMethods:[{codigo:1,nome:"DINHEIRO"}],withdrawals:withdrawals.filter(row=>row.dtmovimento.slice(0,10)>=from),supplies:[...supplies.filter(row=>row.dtmovimento.slice(0,10)>=from),{codigo:99,codloja:202,valor:null,dtmovimento:"unknown"}]};}});
+  const deadline=Date.now()+30000,signal=AbortSignal.timeout(30000),collected=await collector.collect("101",day,signal,deadline);
+  assert.deepEqual(collected.collectedDates,[previous,day]);assert.deepEqual(calls.sort(),[previous,day]);assert.equal(collected.cashMovements.length,4);
+  assert.equal(new Set(collected.cashMovements.map(row=>`${row.kind}:${row.id}`)).size,4);assert.ok(collected.cashMovements.every(row=>row.date!==next));
+  assert.equal(await collector.collect("101",day,signal,deadline),collected);assert.equal(calls.length,2);
+  const built=buildCashClosureFromPdv(collected.coupons,{workspaceId:"coala",kioskId:"since-date-demo",kioskName:"Demo",pdvFilialId:"101",date:day,cashMovements:collected.cashMovements,collectedDates:collected.collectedDates,movementDates:collected.movementDates,nativeConferences:collected.officialRaw});
+  const cash=built.lines.find(row=>row.channel==="cash");assert.equal(cash.pdvSales.amountCents,1000);assert.equal(cash.metadata.supplyCents,4000);assert.equal(cash.metadata.withdrawalCents,300);
+  assert.equal(cash.importEvidence.windows.length,1);const window=cash.importEvidence.windows[0];assert.equal(window.complete,true);assert.equal(window.amounts.salesCents,1500);assert.equal(window.amounts.supplyCents,8000);assert.equal(window.amounts.withdrawalCents,500);assert.equal(window.amounts.expectedCents,9000);assert.equal(window.movements.length,4);
+});

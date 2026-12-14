@@ -195,16 +195,7 @@ test("P0 real job persists successful empty and completed bridge results with st
   const env={CASH_CLOSURE_JOB_SECRET:"demo-recovery-secret",PDVLEGAL_COD_EMPRESA:"demo",PDVLEGAL_TOKEN:"demo",PDVLEGAL_USERNAME:"demo",PDVLEGAL_PASSWORD:"demo"};
   const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]])), originalFetch=globalThis.fetch;
   Object.assign(process.env,env);
-  globalThis.fetch=async(input,init)=>{
-    const url=String(input); if(!url.startsWith("https://api.tabletcloud.com.br"))return originalFetch(input,init);
-    if(url.endsWith("/token"))return Response.json({access_token:"demo"});
-    if(url.includes("/conferenciacaixa/"))return Response.json(value.native);
-    if(url.includes("/cupom/"))return Response.json([value.coupon]);
-    if(url.includes("getSuprimento"))return Response.json(value.raw.supplies);
-    if(url.includes("getSangria"))return Response.json(value.raw.withdrawals);
-    if(url.includes("forma"))return Response.json(value.raw.paymentMethods);
-    return Response.json([]);
-  };
+  globalThis.fetch=createPdvMockFetch(value,originalFetch);
   try{
     const invoke=async()=>{const response=await JOB(new NextRequest("http://localhost/api/jobs/cash-closures/daily-sync",{method:"POST",headers:{Authorization:"Bearer demo-recovery-secret","Content-Type":"application/json"},body:JSON.stringify({date})}),{params:Promise.resolve({})});assert.equal(response.status,200);const body=await response.json();const ref=own(db.collection("cashClosureJobRuns").doc(body.runId));return(await ref.get()).data();};
     const empty=await invoke();assert.equal(empty.status,"success");assert.equal(empty.results[0].appPreLinks.linked,0);assert.equal(Object.hasOwn(empty.results[0].appPreLinks,"reason"),false);
@@ -215,10 +206,27 @@ test("P0 real job persists successful empty and completed bridge results with st
 });
 
 
+function createPdvMockFetch(value,fallback){
+  return async(input,init)=>{
+    let parsed;
+    try { parsed=new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input); }
+    catch { return new Response(null,{status:400}); }
+    if(parsed.origin!=="https://api.tabletcloud.com.br")return fallback(input,init);
+    const url=parsed.href;
+    if(url.endsWith("/token"))return Response.json({access_token:"demo"});
+    if(url.includes("/conferenciacaixa/"))return Response.json(value.native);
+    if(url.includes("/cupom/"))return Response.json([value.coupon]);
+    if(url.includes("getSuprimento"))return Response.json(value.raw.supplies);
+    if(url.includes("getSangria"))return Response.json(value.raw.withdrawals);
+    if(url.includes("forma"))return Response.json(value.raw.paymentMethods);
+    return Response.json([]);
+  };
+}
+
 async function withSyncProvider(value,callback){
   await own(main.collection("kiosks").doc(value.kioskId)).set({workspaceId:"coala",pdvFilialId:"101"});
   const env={PDVLEGAL_COD_EMPRESA:"demo",PDVLEGAL_TOKEN:"demo",PDVLEGAL_USERNAME:"demo",PDVLEGAL_PASSWORD:"demo"},previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]])),originalFetch=globalThis.fetch;Object.assign(process.env,env);
-  globalThis.fetch=async(input,init)=>{const url=String(input);if(!url.startsWith("https://api.tabletcloud.com.br"))return originalFetch(input,init);if(url.endsWith("/token"))return Response.json({access_token:"demo"});if(url.includes("/conferenciacaixa/"))return Response.json(value.native);if(url.includes("/cupom/"))return Response.json([value.coupon]);if(url.includes("getSuprimento"))return Response.json(value.raw.supplies);if(url.includes("getSangria"))return Response.json(value.raw.withdrawals);if(url.includes("forma"))return Response.json(value.raw.paymentMethods);return Response.json([]);};
+  globalThis.fetch=createPdvMockFetch(value,originalFetch);
   try{return await callback({workspaceId:"coala",kioskId:value.kioskId,date,actor,context:{decoded:{uid:actor.userId},userDoc:{username:"Demo"},permissions:{},isDefaultAdmin:true,workspace_id:"coala"}});}finally{globalThis.fetch=originalFetch;for(const[key,value]of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value;}
 }
 
@@ -232,4 +240,14 @@ test("createOnly defaults false and the normal sync still imports and auto-links
   assert.equal(syncCashClosureSchema.parse({kioskId:"demo",date}).createOnly,false);
   const value=fixture("create-only-default"),purchase=await confirmed(value);const result=await withSyncProvider(value,input=>syncCashClosure(input));
   assert.equal(result.created,true);assert.equal(result.didImport,true);assert.equal((await purchase.claim.get()).exists,true);assert.equal((await purchase.expense.get()).get("status"),"paid");
+});
+
+
+test("PDV job and sync mock exact origin rejects suffix userinfo and HTTP via intercepted fallback",async()=>{
+  const seen=[],mock=createPdvMockFetch({},async input=>{seen.push(input);return new Response(null,{status:204});});
+  for(const input of ["https://api.tabletcloud.com.br/token",new URL("https://api.tabletcloud.com.br/token"),new Request("https://api.tabletcloud.com.br/token")])assert.equal((await mock(input)).status,200);
+  assert.equal(seen.length,0);
+  const rejected=["https://api.tabletcloud.com.br.evil.invalid/token","https://api.tabletcloud.com.br@evil.invalid/token","http://api.tabletcloud.com.br/token",new Request("https://api.tabletcloud.com.br.evil.invalid/token")];
+  for(const input of rejected)assert.equal((await mock(input)).status,204);
+  assert.deepEqual(seen,rejected);const before=seen.length;assert.equal((await mock("not a URL")).status,400);assert.equal(seen.length,before);
 });
