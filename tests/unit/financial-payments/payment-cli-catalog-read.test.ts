@@ -26,7 +26,7 @@ const catalogDocument = (collection: string, id: string, fields: Record<string, 
 test("catálogo filtra e projeta no servidor com limite mais sentinela", () => {
   const request = mainCatalogReadRequest(base);
   assert.equal(request.method, "POST");
-  assert.ok("body" in request);
+  assert.ok(request.body);
   const query = request.body.structuredQuery;
   assert.equal(query.from[0].collectionId, "products");
   assert.equal(query.limit, 11);
@@ -35,7 +35,8 @@ test("catálogo filtra e projeta no servidor com limite mais sentinela", () => {
   assert.ok(query.select.fields.some(field => field.fieldPath === "cest"));
   assert.ok(!query.select.fields.some(field => ["createdBy", "notes", "privateNote"].includes(field.fieldPath)));
   const brands = mainCatalogReadRequest({ ...base, kind: "catalog-product-brands", value: '["DAUS","Daus","daus"]', limit: 25 });
-  assert.ok("body" in brands);
+  assert.equal(brands.method, "POST");
+  assert.ok(brands.body);
   assert.equal(brands.body.structuredQuery.limit, 26);
   assert.deepEqual(brands.body.structuredQuery.where, { fieldFilter: { field: { fieldPath: "brand" }, op: "IN", value: { arrayValue: { values: [
     { stringValue: "DAUS" }, { stringValue: "Daus" }, { stringValue: "daus" },
@@ -76,7 +77,8 @@ test("prefixo e cursor mantêm ordenação, projeção e filtro da mesma busca",
   assert.ok(!Object.hasOwn(page.results[0], "privateNote"));
   assert.ok(page.nextCursor);
   const next = mainCatalogReadRequest({ ...options, cursor: page.nextCursor });
-  assert.ok("body" in next);
+  assert.equal(next.method, "POST");
+  assert.ok(next.body);
   assert.deepEqual(next.body.structuredQuery.startAt, { before: false, values: [
     { stringValue: "BEBIDA B" }, { referenceValue: "projects/demo-cli/databases/coala/documents/products/p2" },
   ] });
@@ -107,7 +109,8 @@ test("imagens incorporadas saem somente como metadados e URLs HTTP continuam dis
 
 test("base por ID projeta somente campos cadastrais permitidos", () => {
   const request = mainCatalogReadRequest({ ...base, kind: "catalog-base-id", value: "base_1" });
-  assert.ok("body" in request);
+  assert.equal(request.method, "POST");
+  assert.ok(request.body);
   assert.equal(request.body.structuredQuery.from[0].collectionId, "baseProducts");
   assert.deepEqual(request.body.structuredQuery.where, { fieldFilter: { field: { fieldPath: "__name__" }, op: "EQUAL", value: {
     referenceValue: "projects/demo-cli/databases/coala/documents/baseProducts/base_1",
@@ -134,7 +137,8 @@ test("categoria é GET por ID, sem listar coleção nem expor autoria", async ()
 test("histórico por produto/base retorna somente IDs e data, com cursor limitado", async () => {
   for (const [kind, field] of [["catalog-purchase-history-product", "stockProductId"], ["catalog-purchase-history-base", "baseItemId"]]) {
     const request = mainCatalogReadRequest({ ...base, kind, value: "target_1", limit: 2 });
-    assert.ok("body" in request);
+    assert.equal(request.method, "POST");
+    assert.ok(request.body);
     assert.equal(request.body.structuredQuery.from[0].collectionId, "effective_cost_history");
     assert.deepEqual(request.body.structuredQuery.where, { fieldFilter: {
       field: { fieldPath: field }, op: "EQUAL", value: { stringValue: "target_1" },
@@ -153,7 +157,8 @@ test("histórico por produto/base retorna somente IDs e data, com cursor limitad
   assert.ok(!JSON.stringify(result).includes("purchaseQuantity"));
   assert.ok(result.nextCursor);
   const next = mainCatalogReadRequest({ ...options, cursor: result.nextCursor });
-  assert.ok("body" in next);
+  assert.equal(next.method, "POST");
+  assert.ok(next.body);
   assert.deepEqual(next.body.structuredQuery.startAt, { before: false, values: [
     { referenceValue: "projects/demo-cli/databases/coala/documents/effective_cost_history/h2" },
   ] });
@@ -162,7 +167,8 @@ test("histórico por produto/base retorna somente IDs e data, com cursor limitad
 test("pedido por ID expõe identidade e descritores, sem URLs, tokens, paths ou conteúdo inline", async () => {
   const options = { ...base, kind: "catalog-purchase-order-id", value: "order_1", token: "FICTITIOUS" };
   const request = mainCatalogReadRequest(options);
-  assert.ok("body" in request);
+  assert.equal(request.method, "POST");
+  assert.ok(request.body);
   assert.equal(request.body.structuredQuery.from[0].collectionId, "purchase_orders");
   assert.deepEqual(request.body.structuredQuery.where, { fieldFilter: { field: { fieldPath: "__name__" }, op: "EQUAL", value: {
     referenceValue: "projects/demo-cli/databases/coala/documents/purchase_orders/order_1",
@@ -192,7 +198,8 @@ test("pedido por ID expõe identidade e descritores, sem URLs, tokens, paths ou 
 test("base revela somente fornecedor da última referência, sem custos ou mapa completo", async () => {
   const options = { ...base, kind: "catalog-base-id", value: "base_1", token: "FICTITIOUS" };
   const request = mainCatalogReadRequest(options);
-  assert.ok("body" in request);
+  assert.equal(request.method, "POST");
+  assert.ok(request.body);
   const selected = request.body.structuredQuery.select.fields.map(item => item.fieldPath);
   assert.ok(selected.includes("lastEffectivePrice.entityId"));
   assert.ok(!selected.includes("lastEffectivePrice"));
