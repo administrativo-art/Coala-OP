@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, Clock3, FileText, Info, MapPin, Moon, RefreshCw, Share2 } from "lucide-react";
 
 import { PanelSection, SidePanel } from "@/components/patterns/side-panel";
+import type { DPReviewReason, TimeReviewView } from "@/features/dp/time-review/core";
 import { Button } from "@/components/ui/button";
 import { StatusPill, type StatusPillVariant } from "@/components/ui/status-pill";
 import { DayLine, LegendItem } from "@/features/dp/time-adjustments/day-line";
@@ -16,7 +17,8 @@ import { useAuth } from "@/hooks/use-auth";
 
 import { absenceStatus, adjustmentStateOf, balanceOf, durationLabel, incidentFact, INCIDENTS, MarkingClassificationEditor,
   type ClassificationActions, type ReceiptActions } from "./day-list";
-import { fiscalClock, INCIDENT_SEVERITY, minutesOf, plannedBreakMinutesOf, toleranceOf, type DayMarking, type DayView } from "./day-model";
+import { fiscalClock, INCIDENT_SEVERITY, minutesSince, plannedBreakMinutesOf, toleranceOf, type DayMarking, type DayView } from "./day-model";
+import { ReviewRequestSection } from "./review-request-section";
 import { ReceiptPill } from "./marking-ui";
 import { expectedPunchesOf, MARKING_PURPOSES, nextMarkingOf, PurposeDot, purposeLabel, suggestedLabel, type MarkingPurpose } from "./record-strip";
 import { ADJUSTMENT_STATUS_VARIANT } from "./time-recording-views";
@@ -47,8 +49,10 @@ const ISSUE_LABELS: Partial<Record<BankIssue, string>> = {
 const NATURE: Record<BankStatementLine["line"]["nature"], { title: (line: BankStatementLine["line"]) => string; sign: 1 | -1 | 0; tone: string; mark: string }> = {
   bank_credit: { title: (line) => `Banco de horas · crédito${line.factor && line.factor !== 1 ? ` ×${String(line.factor).replace(".", ",")}` : ""}`, sign: 1, tone: "bg-ds-ok-bg text-ds-ok", mark: "+" },
   bank_debit: { title: () => "Banco de horas · débito", sign: -1, tone: "bg-ds-danger-bg text-ds-danger", mark: "−" },
-  payroll_overtime: { title: (line) => `Folha · hora extra${line.ratePercent ? ` ${line.ratePercent}%` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },
+  payroll_overtime: { title: (line) => `Folha · ${line.reason === "payroll_settlement" || line.reason === "credit_expired" ? "banco de horas" : "hora extra"}${(line.origin?.ratePercent ?? line.ratePercent) !== undefined ? ` ${line.origin?.ratePercent ?? line.ratePercent}%` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },
   payroll_discount: { title: () => "Folha · desconto", sign: -1, tone: "bg-ds-danger-bg text-ds-danger", mark: "$" },
+  payroll_indemnity: { title: (line) => line.reason === "rest_suppressed" ? "Folha · descanso de 11h entre jornadas"
+    : `Folha · intervalo intrajornada${line.categoryId ? ` (${line.categoryId})` : ""}`, sign: 1, tone: "bg-ds-info-bg text-ds-info", mark: "$" },
   review: { title: () => "Em conferência pelo DP", sign: 0, tone: "bg-ds-caution-bg text-ds-caution", mark: "?" },
 };
 
@@ -229,12 +233,15 @@ function TimelineGap({ kind, minutes, open }: { kind: "work" | "break"; minutes:
  * passam pelo pedido ao DP e a classificação muda só a leitura da jornada.
  */
 export function DayDetailPanel({ day, days, today, unitNames, receipts, classifications, onClose, onNavigate, onRequestAbsence, adjustments,
-  onRequestAdjustment, onOpenAdjustment, readOnly = false, markingMode = null, bank, onRecord, employeeUid }: {
+  onRequestAdjustment, onOpenAdjustment, readOnly = false, markingMode = null, bank, onRecord, employeeUid,
+  review = null, onMarkReviewed, onRequestReview }: {
   day: DayView | null; days: DayView[]; today: string; unitNames: Map<string, string>; receipts: ReceiptActions | null;
   classifications: ClassificationActions | null; onClose: () => void; onNavigate: (date: string) => void;
   onRequestAbsence: (date: string) => void; adjustments: AdjustmentView[]; onRequestAdjustment: (date: string) => void;
   onOpenAdjustment: (id: string) => void; readOnly?: boolean; markingMode?: "official" | "pilot" | "disabled" | null;
   bank: DayBank | "unavailable" | null; onRecord?: () => void; employeeUid: string;
+  review?: TimeReviewView | null; onMarkReviewed?: (id: string) => Promise<void>;
+  onRequestReview?: (date: string, reason: DPReviewReason) => Promise<void>;
 }) {
   if (!day) return null;
   const work = day.shift?.type === "work" ? day.shift : null;
@@ -265,7 +272,8 @@ export function DayDetailPanel({ day, days, today, unitNames, receipts, classifi
   // Prévia do resultado e tolerância: a mesma regra da apuração (tolerância única da jornada).
   const difference = past && work && !day.absence && effective.length && effective.length % 2 === 0 && day.plannedWorkMinutes !== null
     ? day.workedMinutes - day.plannedWorkMinutes : null;
-  const toleranceApplied = difference !== null && difference !== 0 && Math.abs(difference) <= toleranceOf(work);
+  const toleranceApplied = difference !== null && difference !== 0
+    && (work?.policyTolerances ? day.balanceMinutes === 0 : Math.abs(difference) <= toleranceOf(work));
 
   return (
     <SidePanel open onOpenChange={(open) => !open && onClose()}
@@ -307,6 +315,9 @@ export function DayDetailPanel({ day, days, today, unitNames, receipts, classifi
           </div>
         </PanelSection>
       ) : null}
+
+      <ReviewRequestSection day={day} today={today} review={review} readOnly={readOnly}
+        onMarkReviewed={onMarkReviewed} onRequestReview={onRequestReview} />
 
       {day.incidents.length || pending.length || day.absence ? (
         <div className="space-y-2">
@@ -370,8 +381,8 @@ export function DayDetailPanel({ day, days, today, unitNames, receipts, classifi
               const marking = effective[index];
               const following = effective[index + 1];
               const kind = index % 2 === 0 ? "work" as const : "break" as const;
-              const gap = marking && following ? minutesOf(fiscalClock(following.markedAt)) - minutesOf(fiscalClock(marking.markedAt))
-                : marking && !following && isToday && kind === "work" ? nowMinutes - minutesOf(fiscalClock(marking.markedAt)) : null;
+              const gap = marking && following ? minutesSince(day.date, following.markedAt) - minutesSince(day.date, marking.markedAt)
+                : marking && !following && isToday && kind === "work" ? nowMinutes - minutesSince(day.date, marking.markedAt) : null;
               const plannedPurpose = MARKING_PURPOSES[Math.min(index, 3)]?.[0] as MarkingPurpose | undefined;
               return (
                 <Fragment key={marking?.receiptId ?? `slot-${index}`}>
@@ -477,7 +488,7 @@ function PolicySection({ day, today, bank, difference, toleranceApplied }: {
           <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-ds-md border border-ds-border bg-ds-surface px-3 py-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-ds-sm bg-ds-modal-soft text-ds-modal-ink"><Moon className="h-3.5 w-3.5" aria-hidden /></span>
             <span className="min-w-0"><span className="block text-[13px] font-bold text-ds-ink">Hora noturna (22h–5h)</span>
-              <span className="block text-[11.5px] text-ds-ink-muted">Tempo físico contado. Hora reduzida e adicional noturno são tratados na folha pelo DP.</span></span>
+              <span className="block text-[11.5px] text-ds-ink-muted">Tempo de relógio. Onde a hora reduzida vale, o saldo e os lançamentos já a incluem; o adicional noturno é da folha.</span></span>
             <span className="font-ds-mono text-[15px] font-extrabold text-ds-ink">{durationLabel(day.nightMinutes)}</span>
           </div>
         ) : null}

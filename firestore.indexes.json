@@ -1,6 +1,48 @@
 
 {
   "indexes": [
+    {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"documentNormalized","order":"ASCENDING"}]},
+    {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"document","order":"ASCENDING"}]},
+    {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"supplierGroupId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"localPurchases","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"supplierGroupId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup":"localPurchases","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"supplierEntityId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup": "providerPortalAudit", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "releaseId", "order": "ASCENDING"}, {"fieldPath": "event", "order": "ASCENDING"}, {"fieldPath": "at", "order": "ASCENDING"}]},
+    {"collectionGroup": "providerPortalGrants", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "revokedAt", "order": "ASCENDING"}, {"fieldPath": "expiresAt", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
+    {"collectionGroup": "providerPortalGrants", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "revokedAt", "order": "ASCENDING"}, {"fieldPath": "memberId", "order": "ASCENDING"}, {"fieldPath": "officeId", "order": "ASCENDING"}, {"fieldPath": "expiresAt", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
+    {"collectionGroup":"returnRequests","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup":"lots","queryScope":"COLLECTION","fields":[{"fieldPath":"expiryDate","order":"ASCENDING"},{"fieldPath":"quantity","order":"ASCENDING"}]},
+    {"collectionGroup":"lots","queryScope":"COLLECTION","fields":[{"fieldPath":"kioskId","order":"ASCENDING"},{"fieldPath":"expiryDate","order":"ASCENDING"},{"fieldPath":"quantity","order":"ASCENDING"}]},
+
+    {
+      "collectionGroup": "quotations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "validUntil", "order": "ASCENDING" }
+      ]
+    },
+    {"collectionGroup":"dp_employmentReferenceHistories","queryScope":"COLLECTION","fields":[{"fieldPath":"userId","order":"ASCENDING"},{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"createdBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"createdBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"updatedBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"updatedBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"publishedBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"publishedBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"archivedBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"archivedBy","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"applicability.collaboratorIds","arrayConfig":"CONTAINS"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_overtimePolicies","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"applicability.collaboratorIds","arrayConfig":"CONTAINS"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_unitGroups","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"responsibleUserId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_unitGroups","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"responsibleUserId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_unitGroups","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"responsibilityVacatedByTerminationUserId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_unitGroups","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"responsibilityVacatedByTerminationUserId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_unitOrganizations","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"responsibleUserId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_unitOrganizations","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"responsibleUserId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_unitOrganizations","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"responsibilityVacatedByTerminationUserId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"dp_unitOrganizations","queryScope":"COLLECTION","fields":[{"fieldPath":"workspace_id","order":"ASCENDING"},{"fieldPath":"responsibilityVacatedByTerminationUserId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+
+    {"collectionGroup":"lots","queryScope":"COLLECTION","fields":[{"fieldPath":"productId","order":"ASCENDING"},{"fieldPath":"quantity","order":"ASCENDING"}]},
+    {"collectionGroup":"providerPortalGrants","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"officeId","order":"ASCENDING"},{"fieldPath":"memberId","order":"ASCENDING"},{"fieldPath":"revokedAt","order":"ASCENDING"},{"fieldPath":"expiresAt","order":"ASCENDING"}]},
     {"collectionGroup":"assets","queryScope":"COLLECTION","fields":[{"fieldPath":"custody.holderId","order":"ASCENDING"},{"fieldPath":"custody.holderType","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
     {"collectionGroup":"assetCustodyTransfers","queryScope":"COLLECTION","fields":[{"fieldPath":"fromHolder.holderId","order":"ASCENDING"},{"fieldPath":"fromHolder.holderType","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
     {"collectionGroup":"assetCustodyTransfers","queryScope":"COLLECTION","fields":[{"fieldPath":"toHolder.holderId","order":"ASCENDING"},{"fieldPath":"toHolder.holderType","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
@@ -22,6 +64,13 @@
       { "fieldPath": "metadata.target_id", "order": "ASCENDING" },
       { "fieldPath": "timestamp", "order": "DESCENDING" }
     ] },
+    { "collectionGroup": "actionLogs", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspace_id", "order": "ASCENDING" },
+      { "fieldPath": "module", "order": "ASCENDING" },
+      { "fieldPath": "action", "order": "ASCENDING" },
+      { "fieldPath": "metadata.period_id", "order": "ASCENDING" },
+      { "fieldPath": "timestamp", "order": "ASCENDING" }
+    ] },
     { "collectionGroup": "dp_schedules", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "unitId", "order": "ASCENDING" },
       { "fieldPath": "year", "order": "ASCENDING" },
@@ -39,6 +88,11 @@
       { "fieldPath": "workspaceId", "order": "ASCENDING" },
       { "fieldPath": "workDate", "order": "ASCENDING" }
     ] },
+    { "collectionGroup": "dp_shiftSwapRequests", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" },
+      { "fieldPath": "status", "order": "ASCENDING" },
+      { "fieldPath": "createdAt", "order": "DESCENDING" }
+    ] },
     { "collectionGroup": "dp_absenceOperationalAvailability", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "workspaceId", "order": "ASCENDING" },
       { "fieldPath": "unitId", "order": "ASCENDING" },
@@ -55,6 +109,30 @@
     { "collectionGroup": "dp_responsibilityCoverages", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "workspaceId", "order": "ASCENDING" },
       { "fieldPath": "activity", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_responsibilityCoverages", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "participantKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_responsibilityCoverages", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_responsibilityCoverageAudit", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "participantKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_responsibilityCoverageAudit", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_shiftSwapRequests", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "participantUids", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_shiftSwapRequests", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorKeys", "arrayConfig": "CONTAINS" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_shiftReferenceHistory", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "userId", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "dp_shiftReferenceHistory", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorId", "order": "ASCENDING" }, { "fieldPath": "__name__", "order": "ASCENDING" }
     ] },
     { "collectionGroup": "dp_responsibilityTasks", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "workspaceId", "order": "ASCENDING" },
@@ -763,6 +841,16 @@
       "fields": [{ "fieldPath": "assetId", "order": "ASCENDING" }, { "fieldPath": "occurredAt", "order": "DESCENDING" }]
     },
     {
+      "collectionGroup": "assetMovements",
+      "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "assetId", "order": "ASCENDING" }, { "fieldPath": "type", "order": "ASCENDING" }, { "fieldPath": "occurredAt", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "assetHistoryCorrections",
+      "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "assetId", "order": "ASCENDING" }, { "fieldPath": "targetKey", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }]
+    },
+    {
       "collectionGroup": "assetCustodyTransfers",
       "queryScope": "COLLECTION",
       "fields": [{ "fieldPath": "assetId", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }]
@@ -824,9 +912,15 @@
           "order": "ASCENDING"
         }
       ]
-    }
+    },
+    {"collectionGroup": "uniformTransactions","queryScope": "COLLECTION","fields": [{"fieldPath": "workspaceId","order": "ASCENDING"},{"fieldPath": "collaboratorUserId","order": "ASCENDING"},{"fieldPath": "__name__","order": "ASCENDING"}]}
   ],
   "fieldOverrides": [
+    { "collectionGroup": "mobileInboxUploadReservations", "fieldPath": "deleteAfter", "ttl": true, "indexes": [] },
+    { "collectionGroup": "shifts", "fieldPath": "userId", "indexes": [
+      { "order": "ASCENDING", "queryScope": "COLLECTION" },
+      { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+    ] },
     { "collectionGroup": "privacyPersonCursorStates", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "authIdentityMigrations", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     {

@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { NextRequest } from 'next/server';
+import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
+import { enableServerOnlyTestImports } from '../helpers/server-only-runtime.mjs';
+assertFirestoreEmulatorSafety({ projectId: 'demo-coala-repository' });
+enableServerOnlyTestImports('demo-coala-repository');
+const { authAdmin, dbAdmin } = await import('../../src/lib/firebase-admin.ts');
+const { hrDbAdmin: db } = await import('../../src/lib/firebase-rh-admin.ts');
+const { adjustFunctionSalary, readSalaryHistory, salaryEventId } = await import('../../src/features/hr/compensation/salary-history.server.ts');
+const { salarySnapshot } = await import('../../src/features/hr/compensation/salary-history.ts');
+const historyRoute = await import('../../src/app/api/hr/functions/[functionId]/salary-history/route.ts');
+const profileRoute = await import('../../src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts');
+const patchRoute = await import('../../src/app/api/hr/functions/[functionId]/route.ts');
+const { sourceById } = await import('../../src/features/privacy/person-inventory.ts');
+const { canViewPersonRecord, collectPersonSource } = await import('../../src/features/privacy/person-inventory.server.ts');
+const { requireUser } = await import('../../src/lib/auth-server.ts');
+const context = { workspaceId: 'coala', actorUserId: 'salary-actor-auth', actorName: 'Ator sintético' };
+const beforeUpdatedAt = '2020-01-01T12:00:00.000Z';
+const input = (amount = 1894.54) => ({ operationId: randomUUID(), effectiveFrom: '2020-11-01', reason: 'Reajuste sintético CCT', sourceLabel: 'CCT sintética', expectedUpdatedAt: beforeUpdatedAt, configuration: { type: 'fixed', amount } });
+const base = (name = 'Atendente') => ({ name, isActive: true, salaryRange: { min: 1787.3, max: 1787.3, currency: 'BRL' }, updatedAt: beforeUpdatedAt });
+
+test('transação preserva antes/depois, registra líder, deduplica e resolve concorrência sem escrita parcial', { timeout: 120_000 }, async () => {
+  const baseRef = db.collection('jobFunctions').doc('history-base');
+  const leaderRef = db.collection('jobFunctions').doc('history-leader');
+  const inactiveRef = db.collection('jobFunctions').doc('history-inactive');
+  await baseRef.set(base());
+  await leaderRef.set({ name: 'Líder', isActive: true, updatedAt: beforeUpdatedAt, salaryCalculation: { type: 'base_plus_percentage', baseFunctionId: baseRef.id, additionalPercentage: 37 } });
+  await inactiveRef.set({ name: 'Referência inativa', isActive: false, updatedAt: beforeUpdatedAt, salaryCalculation: { type: 'base_plus_percentage', baseFunctionId: baseRef.id, additionalPercentage: 37 } });
+  const adjustment = input();
+  const first = await adjustFunctionSalary(db, context, baseRef.id, adjustment);
+  assert.equal(first.affectedFunctions, 3);
+  assert.equal(first.event.before.amount, 1787.3);
+  assert.equal(first.event.after.amount, 1894.54);
+  assert.equal(first.event.effectiveFrom, '2020-11-01');
+  assert.notEqual(first.event.recordedAt.slice(0, 10), first.event.effectiveFrom);
+  const leaderHistory = await readSalaryHistory(db, 'coala', leaderRef.id);
+  assert.equal(leaderHistory.entries.length, 1);
+  assert.equal(leaderHistory.entries[0].before.amount, 2448.6);
+  assert.equal(leaderHistory.entries[0].after.amount, 2595.52);
+  assert.equal(leaderHistory.entries[0].after.calculation.baseAmount, 1894.54);
+  assert.equal(leaderHistory.entries[0].actorUserId, context.actorUserId);
+  assert.equal((await leaderRef.get()).get('updatedAt'), beforeUpdatedAt, 'regra vinculada permanece intacta');
+  assert.equal((await inactiveRef.get()).get('isActive'), false);
+  assert.equal((await readSalaryHistory(db, 'coala', inactiveRef.id)).entries[0].after.amount, 2595.52, 'a referência calculada muda mesmo quando a função está inativa');
+  assert.equal((await adjustFunctionSalary(db, context, baseRef.id, adjustment)).unchanged, true);
+  await assert.rejects(adjustFunctionSalary(db, context, baseRef.id, { ...adjustment, reason: 'Outro motivo' }), /outros dados/);
+  const current = await baseRef.get();
+  const a = { ...input(1900), expectedUpdatedAt: current.get('updatedAt') };
+  const b = { ...input(1950), expectedUpdatedAt: current.get('updatedAt') };
+  const concurrent = await Promise.allSettled([adjustFunctionSalary(db, context, baseRef.id, a), adjustFunctionSalary(db, context, baseRef.id, b)]);
+  assert.equal(concurrent.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal((await readSalaryHistory(db, 'coala', baseRef.id)).entries.length, 2);
+  assert.equal((await readSalaryHistory(db, 'coala', leaderRef.id)).entries.length, 2);
+  const snapshot = (await baseRef.get()).data();
+  const lead = (await leaderRef.get()).data();
+  assert.equal((await readSalaryHistory(db, 'coala', leaderRef.id)).entries[0].after.amount, salarySnapshot(lead, snapshot).amount);
+  await assert.rejects(adjustFunctionSalary(db, context, baseRef.id, { ...input(2000), effectiveFrom: '2020-10-01', expectedUpdatedAt: snapshot.updatedAt }), /vigência posterior/);
+  assert.equal((await baseRef.get()).get('salaryRange.min'), snapshot.salaryRange.min);
+});
+
+test('paginação mantém datas iguais sem duplicar e cursor fica vinculado à função/workspace', { timeout: 60_000 }, async () => {
+  const batch = db.batch();
+  for (let i = 0; i < 23; i++) {
+    const operationId = `page-${i}`;
+    const id = salaryEventId('coala', 'history-pages', operationId);
+    batch.create(db.collection('jobFunctionSalaryHistory').doc(id), { id, schemaVersion: 1, workspaceId: 'coala', functionId: 'history-pages', effectiveFrom: '2020-11-01', recordedAt: '2020-12-01T12:00:00.000Z', operationId });
+  }
+  await batch.commit();
+  const first = await readSalaryHistory(db, 'coala', 'history-pages');
+  assert.equal(first.entries.length, 20);
+  assert.ok(first.nextCursor);
+  const next = await readSalaryHistory(db, 'coala', 'history-pages', first.nextCursor);
+  assert.equal(next.entries.length, 3);
+  assert.equal(next.nextCursor, null);
+  assert.equal(new Set([...first.entries, ...next.entries].map(event => event.id)).size, 23);
+  await assert.rejects(readSalaryHistory(db, 'coala', 'different', first.nextCursor), /outra função/);
+  await assert.rejects(readSalaryHistory(db, 'coala', 'history-pages', 'invalid'), /Página inválida/);
+});
+
+async function actor(uid, permissions = {}, { isDefaultAdmin = false, ...user } = {}) {
+  const email = `${uid}@example.test`;
+  await authAdmin.createUser({ uid, email, password: 'synthetic-password-123' });
+  await authAdmin.setCustomUserClaims(uid, { profileId: uid, sessionVersion: 0 });
+  await dbAdmin.collection('profiles').doc(uid).set({ isDefaultAdmin, permissions });
+  await dbAdmin.collection('users').doc(uid).set({ username: uid, email, profileId: uid, isActive: true, sessionVersion: 0, profileCompliance: { status: 'complete', policyVersion: 1 }, ...user });
+  const response = await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: 'synthetic-password-123', returnSecureToken: true }) });
+  const data = await response.json();
+  assert.ok(data.idToken);
+  return data.idToken;
+}
+function request(path, token, method = 'GET', body) { return new NextRequest(`http://localhost${path}`, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }); }
+
+test('APIs exigem salário, escopo e identidade canônica; PATCH não pode contornar o histórico', { timeout: 120_000 }, async () => {
+  const fn = db.collection('jobFunctions').doc('salary-api-function');
+  await fn.set(base());
+  const admin = await actor('salary-api-admin', {}, { isDefaultAdmin: true });
+  const metadataManager = await actor('salary-api-metadata', { dp: { collaborators: { view: true, edit: true } } });
+  const manager = await actor('salary-api-manager', { dp: { collaborators: { view: true, edit: true }, rh: { can_view_salary: true } } }, { unitAccessScope: 'selected', unitAccessUnitIds: ['unit-a'], unitIds: ['unit-a'], unitId: 'unit-a' });
+  const own = await actor('salary-api-person-auth', { dp: { collaborators: { ownProfileOnly: true }, rh: { can_view_salary: true } } }, { hrEmployeeId: 'salary-api-person-hr', jobFunctionIds: [fn.id], unitIds: ['unit-b'], unitId: 'unit-b' });
+  await db.collection('employees').doc('salary-api-person-hr').set({ bizneo_employee_id: 'salary-api-person-hr', auth_uid: 'salary-api-person-auth', name: 'Pessoa sintética', unit_id: 'unit-b' });
+  const routeCtx = { params: Promise.resolve({ functionId: fn.id }) };
+  const path = `/api/hr/functions/${fn.id}/salary-history`;
+  assert.equal((await historyRoute.GET(request(path, null), routeCtx)).status, 401);
+  assert.equal((await historyRoute.GET(request(path, metadataManager), routeCtx)).status, 403);
+  assert.equal((await historyRoute.GET(request(path, own), routeCtx)).status, 403);
+  const posted = await historyRoute.POST(request(path, admin, 'POST', input()), routeCtx);
+  assert.equal(posted.status, 200, JSON.stringify(await posted.clone().json()));
+  const event = (await posted.json()).event;
+  assert.equal(event.actorUserId, 'salary-api-admin');
+  const forged = await historyRoute.POST(request(path, admin, 'POST', { ...input(), actorUserId: 'forged' }), routeCtx);
+  assert.equal(forged.status, 400);
+  const direct = await patchRoute.PATCH(request(`/api/hr/functions/${fn.id}`, admin, 'PATCH', { salaryRange: { min: 2000, currency: 'BRL' } }), routeCtx);
+  assert.equal(direct.status, 400);
+  const metadata = await patchRoute.PATCH(request(`/api/hr/functions/${fn.id}`, metadataManager, 'PATCH', { description: 'Metadado sem salário' }), routeCtx);
+  assert.equal(metadata.status, 200, JSON.stringify(await metadata.clone().json()));
+  assert.equal((await fn.get()).get('salaryRange.min'), 1894.54);
+  const personPath = '/api/rh/employee-profile/salary-api-person-hr/salary-history';
+  const personCtx = { params: Promise.resolve({ employeeId: 'salary-api-person-hr' }) };
+  const ownResponse = await profileRoute.GET(request(personPath, own), personCtx);
+  assert.equal(ownResponse.status, 200, JSON.stringify(await ownResponse.clone().json()));
+  const ownBody = await ownResponse.json();
+  assert.equal(ownBody.scope, 'current-function-reference');
+  assert.equal(ownBody.functions[0].functionId, fn.id);
+  assert.equal((await profileRoute.GET(request(personPath, manager), personCtx)).status, 403, 'outra unidade');
+  assert.equal((await profileRoute.GET(request(`${personPath}?functionId=not-linked`, own), personCtx)).status, 403);
+  const alias = '/api/rh/employee-profile/salary-api-person-auth/salary-history';
+  assert.equal((await profileRoute.GET(request(alias, admin), { params: Promise.resolve({ employeeId: 'salary-api-person-auth' }) })).status, 404, 'UID não se torna ID RH');
+  const source = sourceById('function-salary-history-actors');
+  assert.equal(source.namespace, 'main.users');
+  assert.equal(source.role, 'actor');
+  // Discovery is by actor UID, never by the person whose current function has this reference.
+  assert.equal(event.actorUserId === 'salary-api-person-hr', false);
+  assert.equal(event.actorUserId === 'salary-api-person-auth', false);
+  const adminContext = await requireUser(request(path, admin));
+  const discovered = await collectPersonSource({ actor: adminContext, sourceId: source.id, ref: { namespace: 'main.users', id: 'salary-api-admin' }, limit: 20 });
+  assert.ok(discovered.items.some(item => JSON.stringify(item).includes(event.id)), JSON.stringify(discovered));
+  const personDiscovery = await collectPersonSource({ actor: adminContext, sourceId: source.id, ref: { namespace: 'hr.employees', id: 'salary-api-person-hr' }, limit: 20 });
+  assert.equal(personDiscovery.items.length, 0);
+  assert.equal(canViewPersonRecord(adminContext, source, { ...event, actorNamespace: 'system:migration' }), false);
+  assert.equal(canViewPersonRecord(adminContext, source, { ...event, workspaceId: 'other' }), false);
+});

@@ -84,3 +84,19 @@ test("backend só retoma ordem que ele próprio autorizou", () => {
   assertRejected(rejection({ ...request, status: "ready_to_submit", authorizedBy: "user_other" }), /executor financeiro/);
 });
 
+test("aprovação automática permanece restrita a data até o vencimento", () => {
+  const holidayRequest = { ...request, barcodeSnapshot: {
+    ...request.barcodeSnapshot, dueDate: "2026-12-25", scheduledFor: "2026-12-28",
+  } };
+  const holidayMessage = { ...message, classification: {
+    ...message.classification, dueDate: "2026-12-25",
+  } };
+  assertRejected(financialServiceApprovalRejection({
+    request: holidayRequest,
+    inboxMessageId: holidayRequest.sourceId,
+    inboxMessage: holidayMessage,
+    allowedSourceIds: new Set([holidayRequest.sourceId]),
+    workspaceId: "coala", today: "2026-12-11",
+  }), /data programada fora do período seguro/);
+});
+

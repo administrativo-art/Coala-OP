@@ -1,14 +1,17 @@
 "use client";
 
+import { RoleBank } from "./role-bank";
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, useDroppable, useDraggable, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { useAuth } from '@/hooks/use-auth';
 import { fetchHrBootstrap } from '@/features/hr/lib/client';
 import { IntegrationTemplateManager } from '@/features/hr/integration/IntegrationTemplateManager';
-import type { Candidate, CandidateDecisionAction, CandidateStageHistoryEntry, CandidateStatus, DPShiftDefinition, DPUnit, HrFormQuestion, HrQuestionWeight, JobFunction, JobRole, JobRoleSalaryRange, JobOpening, JobOpeningStatus, OnboardingProcess, OnboardingStage, OnboardingStageId, RecruitmentCompositionPreset, RecruitmentCriterionCategory, RecruitmentQuestionCondition, RecruitmentQuestionConditionOperator, RecruitmentQuestionScoringUse, RecruitmentScoringSourceLayer, RecruitmentFormConfig, RecruitmentStage } from '@/types';
+import { kioskAttendantQuestions, kioskDescription, kioskSuccessMessage, SOFT_SALES_HISTORY_ID } from '@/lib/kiosk-attendant-form';
+import type { SoftSalesReview, Candidate, CandidateDecisionAction, CandidateStageHistoryEntry, CandidateStatus, DPShiftDefinition, DPUnit, HrFormQuestion, HrQuestionWeight, JobFunction, JobRole, JobRoleSalaryRange, JobOpening, JobOpeningStatus, OnboardingProcess, OnboardingStage, OnboardingStageId, RecruitmentCompositionPreset, RecruitmentCriterionCategory, RecruitmentQuestionCondition, RecruitmentQuestionConditionOperator, RecruitmentQuestionScoringUse, RecruitmentScoringSourceLayer, RecruitmentFormConfig, RecruitmentStage } from '@/types';
 import { buildRecruitmentQuestionTree, DEFAULT_TALENT_POOL_FORM, groupRecruitmentQuestionsBySection, getRecruitmentQuestionOptions, makeRecruitmentSectionId, mergeRecruitmentQuestionModels, type RecruitmentQuestionTreeNode } from '@/lib/recruitment-forms';
-import { applyRecruitmentScoring, RECRUITMENT_CATEGORY_BASE_WEIGHTS, RECRUITMENT_CATEGORY_LABELS, RECRUITMENT_COMPOSITION_PRESETS, RECRUITMENT_DEFAULT_RUBRICS, STANDARD_RECRUITMENT_CRITERIA } from '@/lib/recruitment-scoring';
+import { hasKioskRubric, periodKey, type RelevantPeriod } from "@/lib/kiosk-experience";
+import { calculateRecruitmentScore, applyRecruitmentScoring, RECRUITMENT_CATEGORY_BASE_WEIGHTS, RECRUITMENT_CATEGORY_LABELS, RECRUITMENT_COMPOSITION_PRESETS, RECRUITMENT_DEFAULT_RUBRICS, STANDARD_RECRUITMENT_CRITERIA } from '@/lib/recruitment-scoring';
 import { createCandidateStageHistoryEntry, mergeRecruitmentStageModels, normalizeRecruitmentStages, RECRUITMENT_PIPELINE_STATUSES } from '@/lib/recruitment-pipeline';
 import { DEFAULT_ONBOARDING_DOCUMENTS, normalizeOnboardingStages } from '@/lib/recruitment-onboarding';
 import { hasFormalizationPermission } from '@/lib/hr-formalization-permissions';
@@ -1965,7 +1968,15 @@ function formatFormAnswer(value: unknown) {
 }
 
 function getCandidateScore(candidate: Candidate) {
-  return candidate.latestApplication?.recruitmentScore ?? candidate.recruitmentScore ?? null;
+  const application = candidate.latestApplication;
+  const score = application?.recruitmentScore ?? candidate.recruitmentScore;
+  const questions = application?.formQuestionSnapshot ?? candidate.formQuestionSnapshot ?? [];
+  if (!hasKioskRubric(questions) || score?.relevantExperience) return score ?? null;
+  return calculateRecruitmentScore({
+    questions, answers: application?.formAnswers ?? candidate.formAnswers ?? {},
+    snapshot: application?.recruitmentScoring ?? candidate.recruitmentScoring,
+    calculatedAt: score?.calculatedAt,
+  });
 }
 
 function getCandidateScoreValue(candidate: Candidate) {
@@ -1985,7 +1996,7 @@ function EligibilityBadge({ candidate }: { candidate: Candidate }) {
   if (score && status === 'eligible') {
     return (
       <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">
-        {score.percentage}/100
+        {score.percentage}/100{score.relevantExperience?.pending ? " · parcial" : ""}
       </span>
     );
   }
@@ -2387,6 +2398,25 @@ function CandidateDetailPanel({ candidate, roles, openings, units, getToken, can
     }
   };
 
+  const application = candidate.latestApplication;
+  const review = application?.softSalesReview;
+  const [reviewStatus, setReviewStatus] = useState<SoftSalesReview['status']>(review?.status ?? 'pending');
+  const [reviewEvidence, setReviewEvidence] = useState(review?.evidence ?? '');
+  const saveSalesReview = async () => {
+    if (!application || !reviewEvidence.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const saved: SoftSalesReview = await apiFetch(`/api/hr/applications/${application.id}/soft-sales-review`, getToken, {
+        method: 'PATCH', body: JSON.stringify({ status: reviewStatus, evidence: reviewEvidence.trim() }),
+      });
+      onUpdated({ ...candidate, latestApplication: { ...application, softSalesReview: saved } });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao salvar a conferência.');
+    } finally {
+      setSaving(false);
+    }
+  };
   const role = roles.find(r => r.id === candidate.jobRoleId);
   const opening = openings.find(o => o.id === candidate.jobOpeningId);
   const recruitmentScore = getCandidateScore(candidate);
@@ -2398,7 +2428,7 @@ function CandidateDetailPanel({ candidate, roles, openings, units, getToken, can
     (questionSnapshot as HrFormQuestion[]).filter(question => Object.prototype.hasOwnProperty.call(formAnswers, question.id)),
     'Respostas do formulário'
   );
-  const answerEntriesWithoutQuestion = answerEntries.filter(([questionId]) => !questionsById.has(questionId));
+  const answerEntriesWithoutQuestion = answerEntries.filter(([questionId]) => questionId !== periodKey && !questionsById.has(questionId));
   const stageHistory = (
     candidate.latestApplication?.stageHistory?.length
       ? candidate.latestApplication.stageHistory
@@ -2551,7 +2581,7 @@ function CandidateDetailPanel({ candidate, roles, openings, units, getToken, can
             }`}>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Triagem automática</p>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">{questionsById.has(SOFT_SALES_HISTORY_ID) ? 'Avaliação de experiência' : 'Triagem automática'}</p>
                   <p className="mt-1 text-sm font-semibold text-white">
                     {recruitmentScore.status === 'not_eligible' ? 'Não atende requisito mínimo' : 'Elegível para ranking'}
                   </p>
@@ -2561,6 +2591,34 @@ function CandidateDetailPanel({ candidate, roles, openings, units, getToken, can
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">/100</p>
                 </div>
               </div>
+              {recruitmentScore.relevantExperience && (
+                <div className="mt-4 space-y-2 text-sm text-slate-200">
+                  {recruitmentScore.questionScores.filter(item => item.weight > 0).map(item =>
+                    <p key={item.questionId}>{item.label}: {item.points} / {item.weight}</p>)}
+                  <p>{recruitmentScore.relevantExperience?.pending ? 'Período na atividade a confirmar · nota parcial' :
+                    'Meses relevantes: ' + recruitmentScore.relevantExperience?.months}</p>
+                  {((formAnswers[periodKey] ?? []) as RelevantPeriod[]).map((period, i) =>
+                    <p key={i}>{period.work} · {period.start} a {period.end}</p>)}
+                  {formAnswers[SOFT_SALES_HISTORY_ID] ? <p>Relato: {formatFormAnswer(formAnswers[SOFT_SALES_HISTORY_ID])}</p> : null}
+                  {application && <>
+                  <label className="block">Conferência do RH
+                    <select className="block rounded bg-slate-900 p-2" value={reviewStatus} disabled={!canManage || saving}
+                      onChange={event => setReviewStatus(event.target.value as SoftSalesReview['status'])}>
+                      <option value="pending">Pendente</option>
+                      <option value="confirmed">Comprovada</option>
+                      <option value="unconfirmed">Não comprovada</option>
+                    </select>
+                  </label>
+                  <label className="block">Fonte e resultado da conferência
+                    <textarea className="block w-full rounded bg-slate-900 p-2" value={reviewEvidence}
+                      disabled={!canManage || saving} maxLength={500} onChange={event => setReviewEvidence(event.target.value)} />
+                  </label>
+                  {canManage && <button type="button" onClick={saveSalesReview}
+                    disabled={saving || !reviewEvidence.trim() || (reviewStatus === review?.status && reviewEvidence.trim() === review?.evidence)}
+                    className="rounded border border-slate-600 px-3 py-2 disabled:opacity-40">Salvar conferência</button>}
+                  </>}
+                </div>
+              )}
               {recruitmentScore.failedEliminatory.length > 0 && (
                 <div className="mt-3 space-y-1">
                   {recruitmentScore.failedEliminatory.slice(0, 3).map(item => (
@@ -2983,7 +3041,7 @@ function DraggableCard({ candidate, stage, onOpen }: { candidate: Candidate; sta
           <div className="mb-3">
             <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-slate-500">
               <span>Score</span>
-              <span>{score.percentage}/100</span>
+              <span>{score.percentage}/100{score.relevantExperience?.pending ? " · parcial" : ""}</span>
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
               <div
@@ -4543,7 +4601,7 @@ function TalentsView({ candidates, roles, openings, getToken, canManage, onOpen,
   const [reactivationNote, setReactivationNote] = useState('');
   const [reactivationError, setReactivationError] = useState<string | null>(null);
 
-  const talentPoolCandidates = candidates.filter(c => c.status === TALENT_POOL_STATUS || c.source === 'talent_pool');
+  const talentPoolCandidates = candidates.filter(c => (c.status === TALENT_POOL_STATUS || c.source === 'talent_pool') && !['rejected','withdrawn'].includes(c.status) && !Object.values(c.bankDecisions??{}).some(d=>d.stage==='discarded'));
   const activeOpenings = openings.filter(opening => opening.status === 'open');
   const selectedReactivationOpening = activeOpenings.find(opening => opening.id === reactivationOpeningId) ?? null;
   const reactivationStages = normalizeRecruitmentStages(selectedReactivationOpening?.pipelineStages);
@@ -5842,6 +5900,25 @@ function RecruitmentQuestionModelEditor({ roles, functions, getToken, canManage,
             </span>
           </div>
         </div>
+
+        {canManage && kind === 'role' && /\batendente\b/i.test(selected?.name ?? '') && (
+          <button
+            type="button"
+            disabled={kioskAttendantQuestions.every(field => questions.some(question => question.id === field.id))}
+            onClick={() => {
+              const existing = new Set(questions.map(question => question.id));
+              setQuestions([...questions, ...kioskAttendantQuestions.filter(field => !existing.has(field.id))]);
+              setModelText(current => ({
+                ...current,
+                publicDescription: current.publicDescription || kioskDescription,
+                successMessage: current.successMessage || kioskSuccessMessage,
+              }));
+            }}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-40"
+          >
+            Adicionar formulário de Atendente de Quiosque
+          </button>
+        )}
 
         <RecruitmentQuestionsDesigner
           questions={questions}
@@ -7467,6 +7544,7 @@ export function RecruitmentShell({ section = 'jobs' }: { section?: RecruitmentSe
       )}
 
       {/* ─── Por vaga ─── */}
+      {(section==="talents" || section==="jobs")&&<RoleBank key={selectedOpening?.id??section} initialOpening={viewMode!=="openings"?selectedOpening??undefined:undefined} roles={roles} candidates={candidates} openings={openings} canManage={canManage} getToken={getToken} refresh={loadData} onOpen={setDetailCandidate} onOpening={section==="jobs"?handleOpeningsFilterFromTab:undefined}/>}
       {section === 'jobs' && viewMode === 'openings' && (
         <OpeningsView
           openings={openings}
@@ -7482,9 +7560,10 @@ export function RecruitmentShell({ section = 'jobs' }: { section?: RecruitmentSe
         />
       )}
 
+
       {/* ─── Banco de talentos ─── */}
       {section === 'talents' && (
-        <TalentsView
+        <details><summary>Cadastros anteriores e vínculo com vagas</summary><TalentsView
           candidates={candidates}
           roles={roles}
           openings={openings}
@@ -7492,7 +7571,7 @@ export function RecruitmentShell({ section = 'jobs' }: { section?: RecruitmentSe
           canManage={canManage}
           onOpen={setDetailCandidate}
           onReactivated={loadData}
-        />
+        /></details>
       )}
 
       {/* ─── Integração ─── */}
@@ -7537,6 +7616,7 @@ export function RecruitmentShell({ section = 'jobs' }: { section?: RecruitmentSe
 
       {detailCandidate && (
         <CandidateDetailPanel
+          key={detailCandidate.latestApplication?.id ?? detailCandidate.id}
           candidate={detailCandidate}
           roles={roles}
           openings={openings}

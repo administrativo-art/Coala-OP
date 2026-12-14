@@ -1,10 +1,10 @@
 import { RecruitmentShell } from "@/components/hr/recruitment/recruitment-shell";
-import { RecruitmentComingSoon } from "@/components/hr/recruitment/recruitment-coming-soon";
 
-export default function RecruitmentPage() {
-  if (process.env.NODE_ENV === "production") {
-    return <RecruitmentComingSoon title="Gestão da vaga em construção" />;
-  }
+import { RecruitmentDesignPreview } from "@/components/hr/recruitment/recruitment-design-preview";
+
+export default async function RecruitmentPage({ searchParams }: { searchParams: Promise<{ previa?: string }> }) {
+
+  if (process.env.NODE_ENV === "development" && (await searchParams).previa === "layouts") return <RecruitmentDesignPreview />;
 
   return <RecruitmentShell section="jobs" />;
 }

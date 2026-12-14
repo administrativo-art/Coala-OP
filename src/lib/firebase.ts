@@ -5,6 +5,7 @@ import { getAuth, connectAuthEmulator } from "firebase/auth";
 import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
 import { initializeClientAppCheck } from "./firebase-app-check";
 import { assertFirebaseClientConfig, firebaseClientConfig } from "./firebase-client-config";
+import { clientAuthEmulatorPort, clientFirestoreEmulatorPort } from './firebase-client-emulator';
 
 assertFirebaseClientConfig();
 
@@ -25,9 +26,9 @@ const auth = getAuth(app);
 const functions = getFunctions(app);
 
 if (process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATOR === 'true') {
-  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  connectFirestoreEmulator(db, '127.0.0.1', clientFirestoreEmulatorPort);
   connectStorageEmulator(storage, '127.0.0.1', 9199);
-  connectAuthEmulator(auth, 'http://127.0.0.1:9099');
+  connectAuthEmulator(auth, `http://127.0.0.1:${clientAuthEmulatorPort}`);
   connectFunctionsEmulator(functions, '127.0.0.1', 5001);
 }
 

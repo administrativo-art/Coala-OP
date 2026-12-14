@@ -142,6 +142,9 @@ async function prepareIssue(input: {
     if (!["open", "locked", "failed", "cancelled"].includes(batch.status)) {
       throw new Error("Este bloco não está disponível para emissão.");
     }
+    if (batch.countingSessionId && !batch.assembledAt) {
+      throw new Error("Confirme a montagem do malote antes de emitir o boleto.");
+    }
     if (!batch.coinPreparedAt) {
       throw new Error("Separe as moedas do bloco antes de emitir o boleto.");
     }
@@ -549,7 +552,8 @@ async function applyInterDetail(cobrancaId: string, detail: InterCobrancaDetail)
       const newlyPaid = batch.status !== "paid";
       const paidBatchCount = Number(sessionData.paidBatchCount ?? 0) + (newlyPaid ? 1 : 0);
       const batchCount = Array.isArray(sessionData.batchIds) ? sessionData.batchIds.length : 0;
-      const completed = paidBatchCount >= batchCount && Number(sessionData.coinPendingExchangeCents ?? 0) === 0;
+      // Moedas aguardando troca não influenciam: a sessão conclui quando todos os malotes estão pagos.
+      const completed = batchCount > 0 && paidBatchCount >= batchCount;
       transaction.set(countingSessionRef, {
         paidBatchCount,
         ...(completed ? { status: "completed", completedAt: now } : {}),

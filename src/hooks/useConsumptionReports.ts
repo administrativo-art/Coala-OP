@@ -7,12 +7,12 @@ import { useConsumptionAnalysis } from './use-consumption-analysis';
 // It maps the output of the existing useConsumptionAnalysis hook
 // to the expected { data, isLoading, error } format.
 export const useConsumptionReports = () => {
-  const { history, loading, addReport, deleteReport } = useConsumptionAnalysis();
+  const { history, loading, error, addReport, deleteReport } = useConsumptionAnalysis();
   
   return {
     data: history,
     isLoading: loading,
-    error: null, // Assuming no error state is currently exposed by useConsumptionAnalysis
+    error,
     addReport,
     deleteReport,
   };

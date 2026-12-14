@@ -1,9 +1,12 @@
 
 "use client";
 
+import { useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { db } from '@/lib/firebase';
-import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, query, where, getDocs, writeBatch } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, getDocs, writeBatch } from 'firebase/firestore';
 import { type Classification } from '@/types';
 import { useBaseProducts } from '@/hooks/use-base-products';
 
@@ -17,6 +20,7 @@ function toSlug(s: string): string {
 }
 
 export interface ClassificationsContextType {
+  dataDemand: DataDemand;
   classifications: Classification[];
   loading: boolean;
   addClassification: (name: string) => Promise<Classification>;
@@ -27,23 +31,28 @@ export interface ClassificationsContextType {
 export const ClassificationsContext = createContext<ClassificationsContextType | undefined>(undefined);
 
 export function ClassificationsProvider({ children }: { children: React.ReactNode }) {
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
   const [classifications, setClassifications] = useState<Classification[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dataReady, setDataReady] = useState(false);
   
-  const { baseProducts, updateMultipleBaseProducts } = useBaseProducts();
+  const { baseProducts, updateMultipleBaseProducts } = useBaseProducts({ enabled: dataActive });
 
   useEffect(() => {
+    if (!dataActive) {
+      setDataReady(false); setClassifications([]); setLoading(false); return; }
+    setLoading(true);
     const q = query(collection(db, "classifications"));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
+    const unsubscribe = subscribePagedCollection(q, (snapshot) => {
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Classification));
       setClassifications(data.sort((a,b) => a.name.localeCompare(b.name)));
-      setLoading(false);
+      setDataReady(true); setLoading(false);
     }, (error) => {
       console.error("Error fetching classifications:", error);
       setLoading(false);
     });
     return () => unsubscribe();
-  }, []);
+  }, [dataActive]);
 
   const addClassification = useCallback(async (name: string): Promise<Classification> => {
     const cleanName = normalizeName(name);
@@ -82,12 +91,13 @@ export function ClassificationsProvider({ children }: { children: React.ReactNod
   }, []);
 
   const value = useMemo(() => ({
+    dataDemand,
     classifications,
-    loading,
+    loading: loading || (dataActive && !dataReady),
     addClassification,
     renameClassification,
     deleteClassification
-  }), [classifications, loading, addClassification, renameClassification, deleteClassification]);
+  }), [dataDemand, dataActive, dataReady, classifications, loading, addClassification, renameClassification, deleteClassification]);
 
   return (
     <ClassificationsContext.Provider value={value}>

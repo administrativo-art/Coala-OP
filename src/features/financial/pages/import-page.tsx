@@ -1528,7 +1528,7 @@ export function FinancialImportPage({
   importDialogOpen?: boolean;
   onImportDialogOpenChange?: (open: boolean) => void;
 } = {}) {
-  const { firebaseUser, permissions, user, users } = useAuth();
+  const { firebaseUser, permissions, user, users } = useAuth({ directory: true });
   const { entities } = useEntities();
   const { kiosks } = useKiosks();
   const { orders } = usePurchaseOrders();
@@ -1720,7 +1720,7 @@ export function FinancialImportPage({
         const financial = financialByOrderId.get(order.id);
         if (!financial || financial.status === "cancelled") return null;
         const goodsAmountEstimated = Math.max(
-          Number(financial.goodsAmountEstimated ?? order.totalEstimated ?? 0) - Number(financial.freightAmountEstimated ?? order.deliveryFee ?? 0),
+          Number(financial.goodsAmountEstimated ?? (Number(order.totalEstimated ?? 0) - Number(financial.freightAmountEstimated ?? order.deliveryFee ?? 0))),
           0
         );
         const freightAmountEstimated = Number(financial.freightAmountEstimated ?? order.deliveryFee ?? 0);

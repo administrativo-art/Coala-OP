@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { responsibilityTaskListSchema } from '@/features/dp/responsibility-coverage/schemas';
@@ -24,7 +25,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, Context, unknown, ServerUse
   id: 'dp-responsibility-tasks-list-v1', guarantees: ['authenticated-user', 'active-user', 'permission-checked', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireUser(request).catch((cause) => { throw new AppError({ code: 'AUTHENTICATION_REQUIRED', kind: 'AUTHENTICATION', cause }); });
-    const parsed = responsibilityTaskListSchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
+    const parsed = responsibilityTaskListSchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'DP_RESPONSIBILITY_TASK_LIST_INPUT_INVALID', kind: 'VALIDATION' });
     if (!actor.isDefaultAdmin && actor.permissions.dp.schedules.edit !== true
       && actor.permissions.dp.responsibilities.manage !== true

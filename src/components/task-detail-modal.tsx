@@ -76,7 +76,7 @@ function TaskOriginDetails({ origin }: { origin: TaskOrigin }) {
 
 export function TaskDetailModal({ task, onOpenChange }: TaskDetailModalProps) {
   const router = useRouter();
-  const { user, users, isDefaultAdmin } = useAuth();
+  const { user, users, isDefaultAdmin } = useAuth({ directory: true });
   const { profiles } = useProfiles();
   const { updateTask, deleteTask } = useTasks();
   const [rejectionNotes, setRejectionNotes] = useState('');

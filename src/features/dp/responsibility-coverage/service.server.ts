@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { createHash } from 'node:crypto';
-import { Filter, type DocumentSnapshot, type Query, type Transaction } from 'firebase-admin/firestore';
+import { FieldPath, Filter, type DocumentSnapshot, type Query, type Transaction } from 'firebase-admin/firestore';
 
 import { buildPermissionSet, type ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
@@ -12,11 +12,11 @@ import type {
   DPResponsibilityActivity,
   DPResponsibilityCoverage,
   DPResponsibilityScope,
-  PermissionSet,
   User,
 } from '@/types';
-import { responsibilityCoverageStatus } from './model';
-import { responsibilityLevelSchema, type SaveResponsibilityCoverageInput } from './schemas';
+import { eligibleResponsibilityCandidate, hasResponsibilityActivityPermission, validResponsibilityLevels } from './eligibility';
+import { responsibilityCoverageStatus, responsibilityParticipantKeys } from './model';
+import { responsibilityLevelSchema, saveResponsibilityCoverageSchema, type SaveResponsibilityCoverageInput } from './schemas';
 
 const coverageCollection = dbAdmin.collection('dp_responsibilityCoverages');
 const taskCollection = dbAdmin.collection('dp_responsibilityTasks');
@@ -34,11 +34,6 @@ export function responsibilityCoverageId(workspaceId: string, activity: DPRespon
 }
 export function responsibilityScopeKey(scope: DPResponsibilityScope) {
   return `${scope.kind}:${scope.id}`;
-}
-function activityPermission(permissions: PermissionSet, activity: DPResponsibilityActivity) {
-  if (activity === 'schedules') return permissions.dp.schedules.edit === true;
-  if (activity === 'vacations') return permissions.dp.vacation.approve === true;
-  return permissions.dp.requests.review === true;
 }
 function canManageCoverage(actor: ServerUserContext) {
   return actor.isDefaultAdmin || actor.permissions.dp.responsibilities.manage === true;
@@ -165,7 +160,7 @@ class CandidateDirectory {
       const profile = await this.profile(profileId);
       const admin = profile?.get('isDefaultAdmin') === true;
       const permissions = buildPermissionSet(profile?.get('permissions'), admin);
-      const hasPermission = admin || activityPermission(permissions, activity);
+      const hasPermission = hasResponsibilityActivityPermission(permissions, activity);
       const hasScope = unitIds.length > 0 && unitIds.every((unitId) => canAccessUnit(user, unitId, { isDefaultAdmin: admin }));
       if (!hasPermission) result.missingPermissionCount += 1;
       if (!hasScope) result.missingScopeCount += 1;
@@ -181,7 +176,8 @@ function checkedCoverage(snapshot: DocumentSnapshot, workspaceId: string, activi
   if (data.workspaceId !== workspaceId || data.activity !== activity || data.scope?.kind !== scope.kind || data.scope?.id !== scope.id
     || !Number.isSafeInteger(data.version) || data.version < 1 || !['draft', 'active'].includes(data.state)
     || !Array.isArray(data.levels) || data.levels.length > 20
-    || data.levels.some((level) => !responsibilityLevelSchema.safeParse(level).success)) {
+    || data.levels.some((level) => !responsibilityLevelSchema.safeParse(level).success)
+    || !validResponsibilityLevels(activity, data.levels)) {
     throw fail('DP_RESPONSIBILITY_CONFIG_INVALID', 'A configuração de cobertura está inconsistente.', 'DATA_INTEGRITY');
   }
   return data;
@@ -198,6 +194,9 @@ export async function resolveResponsibilityCoverage(params: {
   const ref = coverageCollection.doc(responsibilityCoverageId(params.workspaceId, params.activity, params.scope));
   const stored = params.proposed ? null : checkedCoverage(await read(reader, ref), params.workspaceId, params.activity, params.scope);
   const config = params.proposed ?? stored;
+  if (config && !validResponsibilityLevels(params.activity, config.levels)) {
+    throw fail('DP_RESPONSIBILITY_CONFIG_INVALID', 'A configuração de cobertura está inconsistente.', 'DATA_INTEGRITY');
+  }
   const unitIds = await scopeUnitIds(reader, params.scope);
   if (!config) return { configured: false, active: false, state: 'draft', version: 0, unitIds,
     status: 'draft', effectiveLevel: null, eligibleUserIds: [], diagnostics: [], gapReason: 'not_configured' };
@@ -239,7 +238,7 @@ export async function listResponsibilityCoverages(actor: ServerUserContext, acti
     ...allUnits.filter((unit) => typeof unit.get('groupId') !== 'string' || !unit.get('groupId'))
       .map((unit) => ({ scope: { kind: 'unit' as const, id: unit.id }, name: `${String(unit.get('name') ?? 'Unidade')} · sem grupo`, unitIds: [unit.id] })),
   ].filter((entry) => entry.unitIds.every((unitId) => canAccessUnit(actor.userDoc, unitId, { isDefaultAdmin: actor.isDefaultAdmin })));
-  const activities: DPResponsibilityActivity[] = activity ? [activity] : ['schedules', 'vacations', 'absences'];
+  const activities: DPResponsibilityActivity[] = activity ? [activity] : ['schedules', 'vacations', 'time', 'payslips', 'absences'];
   const configById = new Map(configs.docs.map((document) => [document.id, document]));
   const directory = new CandidateDirectory(null);
   const rows = [];
@@ -256,6 +255,61 @@ export async function listResponsibilityCoverages(actor: ServerUserContext, acti
     }
   }
   return rows;
+}
+
+type CandidatePageInput = { activity: Exclude<DPResponsibilityActivity, 'absences'>;
+  scopeKind: DPResponsibilityScope['kind']; scopeId: string; limit: number; cursor?: string };
+type CandidateCursor = { v: 1; workspaceId: string; activity: CandidatePageInput['activity']; scopeKind: CandidatePageInput['scopeKind'];
+  scopeId: string; lastId: string };
+function decodeCandidateCursor(value: string | undefined, actor: ServerUserContext, input: CandidatePageInput) {
+  if (!value) return null;
+  try {
+    const cursor = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as CandidateCursor;
+    if (cursor.v === 1 && cursor.workspaceId === actor.workspace_id && cursor.activity === input.activity
+      && cursor.scopeKind === input.scopeKind && cursor.scopeId === input.scopeId
+      && typeof cursor.lastId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(cursor.lastId)) return cursor.lastId;
+  } catch { /* cursor inválido */ }
+  throw fail('DP_RESPONSIBILITY_CANDIDATE_CURSOR_INVALID', 'Atualize a lista de candidatos.', 'VALIDATION');
+}
+
+/** Página de leitura limitada; o cursor segue os usuários examinados, inclusive quando ninguém passa no filtro. */
+export async function listResponsibilityCandidates(actor: ServerUserContext, input: CandidatePageInput) {
+  if (actor.permissions.dp.view !== true || !canManageCoverage(actor)) {
+    throw fail('DP_RESPONSIBILITY_CANDIDATE_FORBIDDEN', 'Sem permissão para consultar candidatos de cobertura.', 'AUTHORIZATION');
+  }
+  const scope: DPResponsibilityScope = { kind: input.scopeKind, id: input.scopeId };
+  const unitIds = await scopeUnitIds(null, scope);
+  if (!unitIds.length) throw fail('DP_RESPONSIBILITY_SCOPE_EMPTY', 'A abrangência não possui unidades ativas.', 'NOT_FOUND');
+  if (!unitIds.every((unitId) => canAccessUnit(actor.userDoc, unitId, { isDefaultAdmin: actor.isDefaultAdmin }))) {
+    throw fail('DP_RESPONSIBILITY_SCOPE_FORBIDDEN', 'Sem acesso a todas as unidades desta cobertura.', 'AUTHORIZATION');
+  }
+  const lastId = decodeCandidateCursor(input.cursor, actor, input);
+  let query: Query = dbAdmin.collection('users').where('isActive', '==', true).orderBy(FieldPath.documentId());
+  if (lastId) query = query.startAfter(lastId);
+  const page = await query.limit(input.limit + 1).get();
+  const scanned = page.docs.slice(0, input.limit);
+  const profiles = new Map<string, Promise<DocumentSnapshot>>();
+  const candidates = (await Promise.all(scanned.map(async (document) => {
+    const data = document.data();
+    const profileId = typeof data.profileId === 'string' ? data.profileId : null;
+    const profile = profileId ? await (() => {
+      const cached = profiles.get(profileId);
+      if (cached) return cached;
+      const pending = dbAdmin.collection('profiles').doc(profileId).get();
+      profiles.set(profileId, pending);
+      return pending;
+    })() : null;
+    const admin = profile?.get('isDefaultAdmin') === true;
+    const permissions = buildPermissionSet(profile?.get('permissions'), admin);
+    if (!eligibleResponsibilityCandidate({ active: data.isActive === true, permissions,
+      activity: input.activity, user: data as User, unitIds, isDefaultAdmin: admin })) return null;
+    return { id: document.id, username: typeof data.username === 'string' && data.username.trim() ? data.username.trim() : 'Sem nome' };
+  }))).filter((candidate): candidate is { id: string; username: string } => candidate !== null);
+  const nextCursor = page.docs.length > input.limit && scanned.length
+    ? Buffer.from(JSON.stringify({ v: 1, workspaceId: actor.workspace_id, activity: input.activity,
+      scopeKind: input.scopeKind, scopeId: input.scopeId, lastId: scanned.at(-1)!.id } satisfies CandidateCursor)).toString('base64url')
+    : null;
+  return { candidates, nextCursor };
 }
 
 async function gapAlertRecipients(reader: Transaction) {
@@ -288,6 +342,9 @@ function writeTaskNotifications(tx: Transaction, task: FirebaseFirestore.Documen
 
 export async function saveResponsibilityCoverage(actor: ServerUserContext, input: SaveResponsibilityCoverageInput) {
   if (!canManageCoverage(actor)) throw fail('DP_RESPONSIBILITY_MANAGE_FORBIDDEN', 'Sem permissão para administrar as coberturas.', 'AUTHORIZATION');
+  if (!saveResponsibilityCoverageSchema.safeParse(input).success) {
+    throw fail('DP_RESPONSIBILITY_SAVE_INPUT_INVALID', 'A cobertura informada é inválida.', 'VALIDATION');
+  }
   const id = responsibilityCoverageId(actor.workspace_id, input.activity, input.scope);
   const ref = coverageCollection.doc(id);
   const result = await dbAdmin.runTransaction(async (tx) => {
@@ -322,6 +379,9 @@ export async function saveResponsibilityCoverage(actor: ServerUserContext, input
     const now = new Date().toISOString();
     const payload = { id, workspaceId: actor.workspace_id, activity: input.activity, scope: input.scope,
       scopeKey: responsibilityScopeKey(input.scope), levels: input.levels, state: input.state,
+      participantKeys: responsibilityParticipantKeys(input.levels),
+      actorKeys: [...new Set([current.exists ? current.get('createdBy') : actor.decoded.uid, actor.decoded.uid])]
+        .filter((uid): uid is string => typeof uid === 'string' && uid.length > 0).map((uid) => `main.users:${uid}`),
       version: proposedVersion, createdAt: current.exists ? current.get('createdAt') : now,
       createdBy: current.exists ? current.get('createdBy') : actor.decoded.uid,
       updatedAt: now, updatedBy: actor.decoded.uid, lastOperationId: input.operationId,
@@ -329,7 +389,9 @@ export async function saveResponsibilityCoverage(actor: ServerUserContext, input
     tx.set(ref, payload);
     tx.create(dbAdmin.collection('dp_responsibilityCoverageAudit').doc(`${id}_${proposedVersion}`), {
       workspaceId: actor.workspace_id, coverageId: id, activity: input.activity, scope: input.scope,
-      version: proposedVersion, state: input.state, levels: input.levels, actorUid: actor.decoded.uid, at: now,
+      version: proposedVersion, state: input.state, levels: input.levels,
+      participantKeys: responsibilityParticipantKeys(input.levels), actorKeys: [`main.users:${actor.decoded.uid}`],
+      actorUid: actor.decoded.uid, at: now,
     });
     const gapRecipients = resolution.eligibleUserIds.length ? [] : await gapAlertRecipients(tx);
     for (const task of pendingTasks.docs) {

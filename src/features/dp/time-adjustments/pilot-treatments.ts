@@ -30,7 +30,7 @@ export type PilotTreatment = {
  * do tratamento oficial para que as telas apliquem o "antes × depois" sem um caminho paralelo.
  */
 export function pilotTreatmentsOf(requests: readonly PilotTreatmentSource[]): PilotTreatment[] {
-  return requests.filter((request) => request.status === 'approved').flatMap((request) => {
+  const all = requests.filter((request) => request.status === 'approved').flatMap((request) => {
     const operations: PilotOperation[] = request.operations?.length ? request.operations
       : [{ kind: request.kind, target: request.target, inclusion: request.inclusion }];
     const many = operations.length > 1;
@@ -48,6 +48,8 @@ export function pilotTreatmentsOf(requests: readonly PilotTreatmentSource[]): Pi
       return treatments;
     });
   });
+  const revoked = discardedReceiptIds(all);
+  return all.filter((item) => item.type !== 'inclusion' || !revoked.has(item.id));
 }
 
 /** Recibos que um pedido aprovado já desconsiderou: impedem aprovar outro que desconsidere a mesma batida. */

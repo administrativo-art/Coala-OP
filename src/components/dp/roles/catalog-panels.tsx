@@ -17,6 +17,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import type { Profile } from "@/types";
 import type { JobDepartment, JobFunction, JobRole } from "@/types";
+import { FunctionSalaryHistory } from "@/features/hr/compensation/salary-history-view";
+import { BrlAmountInput } from "@/features/hr/compensation/brl-amount-input";
 import {
   NONE,
   departmentSchema,
@@ -495,6 +497,7 @@ export function FunctionPanel({
   onClose,
   onMode,
   onSubmit,
+  onSalarySaved,
 }: {
   state: FunctionPanelState | null;
   functions: JobFunction[];
@@ -508,6 +511,7 @@ export function FunctionPanel({
   onClose: () => void;
   onMode: (state: FunctionPanelState) => void;
   onSubmit: (values: FunctionFormValues, current: JobFunction | null) => Promise<void>;
+  onSalarySaved: () => Promise<void>;
 }) {
   const form = useForm<FunctionFormValues>({
     resolver: zodResolver(functionSchema),
@@ -550,7 +554,7 @@ export function FunctionPanel({
               <PanelField label="Departamento">{item.departmentId ? departmentNameById.get(item.departmentId) ?? item.departmentName ?? "Departamento removido" : "Sem departamento"}</PanelField>
               <PanelField label="Função pai">{item.parentId ? functions.find((entry) => entry.id === item.parentId)?.name ?? "Função removida" : "Raiz"}</PanelField>
               <PanelField label="Perfil padrão">{item.defaultProfileId ? profileNameById.get(item.defaultProfileId) ?? item.defaultProfileId : "Sem perfil padrão"}</PanelField>
-              <PanelField label="Salário mensal">{item.salaryRange?.min != null ? item.salaryRange.min.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Não informado"}</PanelField>
+              <PanelField label="Salário mensal">{item.salaryCalculation ? `Base vinculada + ${item.salaryCalculation.additionalPercentage.toLocaleString("pt-BR")}%` : item.salaryRange?.min != null ? item.salaryRange.min.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "Não informado"}</PanelField>
             </div>
             <PanelField label="Cargos compatíveis">
               {(item.compatibleRoleIds ?? []).length > 0
@@ -559,6 +563,7 @@ export function FunctionPanel({
             </PanelField>
             <PanelField label="Descrição">{item.description || "Sem descrição."}</PanelField>
           </PanelSection>
+          <FunctionSalaryHistory key={item.id} item={item} functions={functions} onSaved={onSalarySaved} />
           {canManage ? (
             <div className="mt-auto grid grid-cols-2 gap-2 border-t border-ds-divider pt-4">
               <Button type="button" variant="primary-modal" size="md" onClick={() => onMode({ mode: "edit", item })}>Editar função</Button>
@@ -599,15 +604,15 @@ export function FunctionPanel({
           <Controller control={control} name="defaultProfileId" render={({ field }) => (
             <SelectField id="fn-profile" label="Perfil padrão da função" value={field.value} onChange={field.onChange} noneLabel="Sem perfil padrão" options={profiles} />
           )} />
-          <Field
+          {!item ? <Field
             label="Salário mensal (R$)"
             htmlFor="fn-salary"
             requirement="opcional"
             error={errors.monthlySalary?.message}
             hint="Base salarial da função, usada para preencher a integração do colaborador ao contratar. Gratificações ou adicionais são tratados à parte."
           >
-            <Input id="fn-salary" type="number" min={0} step="0.01" placeholder="Ex.: 1800" aria-invalid={!!errors.monthlySalary} className={cn(fieldInputClass, "font-ds-mono")} {...register("monthlySalary")} />
-          </Field>
+            <Controller control={control} name="monthlySalary" render={({ field }) => <BrlAmountInput id="fn-salary" value={field.value ?? null} onChange={value => field.onChange(value ?? undefined)} />} />
+          </Field> : <p className="text-sm text-ds-ink-muted">Para alterar salário ou adicional, use Registrar reajuste no histórico de remuneração da função.</p>}
           <Field label="Descrição interna" htmlFor="fn-description" requirement="opcional">
             <Textarea id="fn-description" rows={4} placeholder="Escopo interno da função." className={cn(fieldInputClass, "h-auto py-2.5")} {...register("description")} />
           </Field>

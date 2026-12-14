@@ -140,12 +140,12 @@ test('cobertura recusa turno em mês já fechado pelo DP e aceita em mês aberto
   const workspaceId = 'coverage-closure-integration';
   const closure = hrDbAdmin.collection(CLOSURES).doc(closureKey(workspaceId, '2026-09-15'));
   try {
-    await assertCoverageCompetenceOpen(workspaceId, '2026-09-15');
+    await assertCoverageCompetenceOpen(workspaceId, '2026-09-15', 'coverage-closure-user');
     await closure.set({ workspaceId, competence: '2026-09', status: 'closed', version: 1 });
-    await assert.rejects(assertCoverageCompetenceOpen(workspaceId, '2026-09-30'), (error) => error.code === 'PTRP_COMPETENCE_CLOSED');
-    await assertCoverageCompetenceOpen(workspaceId, '2026-10-01');
+    await assert.rejects(assertCoverageCompetenceOpen(workspaceId, '2026-09-30', 'coverage-closure-user'), (error) => error.code === 'PTRP_COMPETENCE_CLOSED');
+    await assertCoverageCompetenceOpen(workspaceId, '2026-10-01', 'coverage-closure-user');
     await closure.update({ status: 'open' });
-    await assertCoverageCompetenceOpen(workspaceId, '2026-09-15');
+    await assertCoverageCompetenceOpen(workspaceId, '2026-09-15', 'coverage-closure-user');
   } finally {
     await closure.delete();
   }

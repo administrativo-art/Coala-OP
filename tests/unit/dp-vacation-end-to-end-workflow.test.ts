@@ -7,6 +7,7 @@ const server = readFileSync('src/features/hr/vacations/server.ts', 'utf8');
 const receiptUpload = readFileSync('src/features/hr/vacations/receipt-upload.server.ts', 'utf8');
 const receiptSignature = readFileSync('src/features/hr/vacations/payment-completion.server.ts', 'utf8');
 const webhook = readFileSync('src/app/api/webhooks/autentique/route.ts', 'utf8');
+const webhookHandler = readFileSync('src/features/hr/documents/autentique-webhook.server.ts', 'utf8');
 const paymentService = readFileSync('src/features/financial/payment-requests/service.server.ts', 'utf8');
 const interPix = readFileSync('src/lib/integrations/inter/pix-payments.server.ts', 'utf8');
 const workflowUi = readFileSync('src/components/dp/dp-vacation-workflow.tsx', 'utf8');
@@ -60,7 +61,7 @@ test('pagamento nasce no fluxo protegido e nunca é autorizado automaticamente p
   assert.match(server, /sourceType: 'vacation'/);
   assert.match(paymentService, /const status: BankPaymentRequestStatus = "awaiting_financial_authorization"/);
   assert.match(server, /recipient: \{ strategy: 'financial_pool' \}/);
-  assert.match(paymentService, /return request\.sourceType === "termination" \|\| request\.sourceType === "aso" \? submitPaymentRequest\(id, actor\) : request/);
+  assert.match(paymentService, /return request\.sourceType === "termination" \|\| request\.sourceType === "aso"\s*\? submitPaymentRequest\(id, actor, undefined, sendPix\) : request/);
   assert.match(interPix, /dataPagamento: input\.scheduledFor/);
 });
 
@@ -68,8 +69,9 @@ test('recibo somente segue para assinatura depois do pagamento confirmado', () =
   assert.match(receiptSignature, /workflow\.payment\.status !== 'paid'/);
   assert.match(receiptSignature, /DP_VACATION_PAYMENT_NOT_CONFIRMED/);
   assert.match(receiptSignature, /VACATION_PAYMENT_CONFIRMED/);
-  assert.match(webhook, /purpose === "vacation_receipt"/);
-  assert.match(webhook, /syncVacationReceiptSignatureRequest/);
+  assert.match(webhook, /processAutentiqueWebhookRequest/);
+  assert.match(webhookHandler, /purpose === "vacation_receipt"/);
+  assert.match(webhookHandler, /syncVacationReceiptSignatureRequest/);
 });
 
 test('RH só encerra a trilha depois do recibo assinado', () => {

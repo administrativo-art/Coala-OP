@@ -9,6 +9,7 @@ import { fetchWithTimeout } from '@/lib/fetch-utils';
 import { signageDb } from '@/lib/firebase-signage';
 import { getNextSlide, getPublishedTimestamp, isSlideScheduleActive, PLAYER_DAILY_RELOAD_HOUR, PLAYER_HEARTBEAT_MS, PLAYER_WATCHDOG_MS, resolveActiveSlide, SIGNAGE_FETCH_TIMEOUT_MS } from '@/lib/signage';
 import { type PublishedPlayerDocument } from '@/types';
+import { hasNewPlayerPublication, shouldRecoverPlayer, startPlayerHeartbeat } from '@/lib/signage-player-runtime';
 
 const cacheKeyPrefix = 'coala-signage-player:';
 
@@ -33,7 +34,6 @@ export function SignagePlayer() {
   const rotationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dailyReloadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const watchdogIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const heartbeatIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
 
   function applyPublishedDocument(nextValue: PublishedPlayerDocument, source: 'cache' | 'http' | 'realtime') {
@@ -59,7 +59,7 @@ export function SignagePlayer() {
 
   async function sendHeartbeat(targetKioskId: string, currentSlideId?: string, updatedAt?: string) {
     try {
-      await fetchWithTimeout('/api/signage/heartbeat', {
+      const response = await fetchWithTimeout('/api/signage/heartbeat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(deviceToken ? { 'X-Device-Token': deviceToken } : {}) },
         body: JSON.stringify({
@@ -69,6 +69,10 @@ export function SignagePlayer() {
           status: realtimeConnected ? 'realtime' : 'cache',
         }),
       }, SIGNAGE_FETCH_TIMEOUT_MS);
+      if (response.ok) {
+        const result = await response.json().catch(() => null) as { publishedAt?: unknown } | null;
+        if (hasNewPlayerPublication(updatedAt, result?.publishedAt)) await loadPublishedFromHttp(targetKioskId);
+      }
     } catch {
       // heartbeat is best-effort; player rendering should not depend on it
     }
@@ -143,6 +147,7 @@ export function SignagePlayer() {
 
     const unsubscribe = onSnapshot(
       doc(signageDb, 'publishedPlayers', kioskId),
+      { includeMetadataChanges: true },
       (snapshot) => {
         if (!snapshot.exists()) {
           setError('Nenhum conteúdo publicado para este quiosque.');
@@ -151,7 +156,8 @@ export function SignagePlayer() {
         }
 
         const nextValue = snapshot.data() as PublishedPlayerDocument;
-        applyPublishedDocument(nextValue, 'realtime');
+        applyPublishedDocument(nextValue, snapshot.metadata.fromCache ? 'cache' : 'realtime');
+        if (snapshot.metadata.fromCache) { setRealtimeConnected(false); setStatus('offline'); }
       },
       () => {
         setRealtimeConnected(false);
@@ -160,7 +166,7 @@ export function SignagePlayer() {
     );
 
     return () => unsubscribe();
-  }, [kioskId]);
+  }, [kioskId, deviceToken]);
 
   const allSlides = published?.slides ?? [];
   const [, setScheduleTick] = useState(0);
@@ -179,9 +185,13 @@ export function SignagePlayer() {
   const activeId = activeSlide?.id ?? null;
   const activeDurationMs = activeSlide?.durationMs;
   const slidesRef = useRef(slides);
+  const heartbeatStateRef = useRef({ slideId: activeSlide?.id, updatedAt: published?.updatedAt });
+  const sendHeartbeatRef = useRef(sendHeartbeat);
 
   useEffect(() => {
     slidesRef.current = slides;
+    heartbeatStateRef.current = { slideId: activeSlide?.id, updatedAt: published?.updatedAt };
+    sendHeartbeatRef.current = sendHeartbeat;
   });
 
   useEffect(() => {
@@ -234,7 +244,7 @@ export function SignagePlayer() {
     if (watchdogIntervalRef.current) clearInterval(watchdogIntervalRef.current);
     if (!kioskId) return;
     watchdogIntervalRef.current = setInterval(() => {
-      if (Date.now() - lastSyncAt > PLAYER_WATCHDOG_MS) {
+      if (shouldRecoverPlayer(realtimeConnected, lastSyncAt, Date.now(), PLAYER_WATCHDOG_MS)) {
         void loadPublishedFromHttp(kioskId).catch(() => {
           window.location.reload();
         });
@@ -244,21 +254,13 @@ export function SignagePlayer() {
     return () => {
       if (watchdogIntervalRef.current) clearInterval(watchdogIntervalRef.current);
     };
-  }, [kioskId, lastSyncAt]);
+  }, [kioskId, deviceToken, lastSyncAt, realtimeConnected]);
 
   useEffect(() => {
-    if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
     if (!kioskId) return;
-
-    void sendHeartbeat(kioskId, activeSlide?.id, published?.updatedAt);
-    heartbeatIntervalRef.current = setInterval(() => {
-      void sendHeartbeat(kioskId, activeSlide?.id, published?.updatedAt);
-    }, PLAYER_HEARTBEAT_MS);
-
-    return () => {
-      if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
-    };
-  }, [activeSlide?.id, kioskId, published?.updatedAt, realtimeConnected]);
+    return startPlayerHeartbeat(() => heartbeatStateRef.current,
+      (state) => sendHeartbeatRef.current(kioskId, state.slideId, state.updatedAt), PLAYER_HEARTBEAT_MS);
+  }, [kioskId, deviceToken]);
 
   const statusBadge = useMemo(() => {
     if (status === 'online' && realtimeConnected) {

@@ -13,6 +13,8 @@ import { operationsHeadline, pendingOperations, type AdjustmentDayContext } from
 import { ADJUSTMENT_KIND_LABELS, ADJUSTMENT_STATUS_LABELS, type AdjustmentView } from "./types";
 
 type Kind = AdjustmentView["kind"];
+import { inclusionTargetId } from './inclusion-target';
+
 type Marking = { receiptId: string; markedAt: string; nsr: number; treatment?: "original" | "discarded" | "included" };
 type Request = <T>(input: string, init: { method?: string; json?: unknown; fallbackError: string }) => Promise<T>;
 
@@ -27,7 +29,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 export function AdjustmentComparison({ originals, kind, targetReceiptId, newMarkedAt, scope = "official" }: {
   originals: Marking[]; kind: Kind; targetReceiptId: string | null; newMarkedAt: string | null; scope?: "official" | "pilot";
 }) {
-  const before = originals.filter((item) => item.treatment !== "included");
+  const before = originals;
   const discarded = kind !== "include" && targetReceiptId ? before.find((item) => item.receiptId === targetReceiptId) ?? null : null;
   const after = [...before.filter((item) => item.receiptId !== discarded?.receiptId && item.treatment !== "discarded").map((item) => ({ time: clock(item.markedAt), state: "original" })),
     ...(newMarkedAt && kind !== "discard" ? [{ time: clock(newMarkedAt), state: "included" }] : [])].sort((left, right) => left.time.localeCompare(right.time));
@@ -45,7 +47,7 @@ export function AdjustmentComparison({ originals, kind, targetReceiptId, newMark
   );
   return (
     <div className="space-y-3">
-      {row("Antes (registro original, fica guardado)", before.map((item) => chip(clock(item.markedAt), "original", item.receiptId)))}
+      {row("Antes do pedido", before.map((item) => chip(clock(item.markedAt), item.treatment ?? "original", item.receiptId)))}
       {row("Pedido", [
         ...(discarded ? [chip(clock(discarded.markedAt), "discarded", "d")] : []),
         ...(newMarkedAt && kind !== "discard" ? [chip(clock(newMarkedAt), "included", "i")] : []),
@@ -58,7 +60,8 @@ export function AdjustmentComparison({ originals, kind, targetReceiptId, newMark
 
 function AdjustmentOperationsComparison({ originals, adjustment }: { originals: Marking[]; adjustment: AdjustmentView }) {
   const operations = adjustment.operations?.length ? adjustment.operations : [{ kind: adjustment.kind, target: adjustment.target, inclusion: adjustment.inclusion }];
-  const before = originals.filter((item) => item.treatment !== "included");
+  const ownInclusions = new Set(operations.map((_, index) => inclusionTargetId(adjustment.id, operations.length, index)));
+  const before = originals.filter((item) => !ownInclusions.has(item.receiptId));
   const discarded = new Set(operations.flatMap((item) => item.target && item.kind !== "include" ? [item.target.receiptId] : []));
   const included = operations.flatMap((item) => item.inclusion && item.kind !== "discard" ? [item.inclusion.markedAt] : []);
   const after = [...before.filter((item) => !discarded.has(item.receiptId) && item.treatment !== "discarded").map((item) => clock(item.markedAt)), ...included.map(clock)].sort();
@@ -132,7 +135,7 @@ export function AdjustmentReport({ adjustment, originals, names, day, dayLoading
       )}
       <PanelSection title="Dados do pedido">
         <div className="grid grid-cols-2 gap-4">
-          <Field label="Batidas originais">{operations.flatMap((item) => item.target ? [`${clock(item.target.markedAt)} · ${adjustment.scope === "pilot" ? "sequência" : "NSR"} ${adjustment.scope === "pilot" ? item.target.pilotSequence : item.target.nsr}`] : []).join("; ") || "— (inclusão)"}</Field>
+          <Field label="Batidas escolhidas">{operations.flatMap((item) => item.target ? [item.target.receiptId.endsWith("_inclusion") ? `${clock(item.target.markedAt)} · incluída por ajuste` : `${clock(item.target.markedAt)} · ${adjustment.scope === "pilot" ? "sequência" : "NSR"} ${adjustment.scope === "pilot" ? item.target.pilotSequence : item.target.nsr}`] : []).join("; ") || "— (inclusão)"}</Field>
           <Field label="Horários novos">{operations.flatMap((item) => item.inclusion ? [clock(item.inclusion.markedAt)] : []).join("; ") || "— (só desconsiderar)"}</Field>
           <Field label="Tratamento">{adjustment.kind === "include" ? "Inclusão" : adjustment.kind === "discard" ? "Desconsideração" : "Desconsideração + inclusão"}</Field>
           <Field label="Dia">{adjustment.workDate.split("-").reverse().join("/")}</Field>
@@ -160,7 +163,7 @@ export function AdjustmentReport({ adjustment, originals, names, day, dayLoading
 export function AdjustmentRequestPanel({ open, workDate, originals, request, scope = "official", onClose, onSubmitted }: {
   open: boolean; workDate: string; originals: Marking[]; request: Request; scope?: "official" | "pilot"; onClose: () => void; onSubmitted: (adjustment: AdjustmentView) => void;
 }) {
-  const effective = originals.filter((item) => item.treatment !== "discarded" && item.treatment !== "included");
+  const effective = originals.filter((item) => item.treatment !== "discarded");
   const [step, setStep] = useState<"form" | "summary" | "done">("form");
   const [kind, setKind] = useState<Kind>(effective.length % 2 === 1 ? "include" : "correct");
   const [targetId, setTargetId] = useState<string | null>(effective.at(-1)?.receiptId ?? null);

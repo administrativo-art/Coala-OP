@@ -1,11 +1,13 @@
-import { createHash } from "node:crypto";
+import { financialSourceHash, financialSourceTransition } from "./financial-source";
+import { revalidateStoneCount, STONE_COUNT_ACTOR } from "./stone-count-proof";
 
 import { isPdvAutoCountedChannel, type CashClosureChannel } from "./channel-normalization";
 import { linePdvSalesSource, sumPdvSales } from "./dre-contract";
 import {
   financeExpectedCentsForLine,
   financeReportedCentsForLine,
-  preserveCashSupplyClassifications,
+  classifyAutomaticCashFund,
+  type CashSupplyReservations,
 } from "./supply-classification";
 import {
   CASH_CLOSURE_CHANNELS,
@@ -34,6 +36,7 @@ export function emptyChannelTotals(): CashClosureChannelTotals {
 }
 
 export function withPdvAutomaticClosureTotals(closure: CashClosure): CashClosure {
+  if (closure.nativeConferenceUpdatedAt) return closure;
   const empty = emptyChannelTotals();
   const expectedByChannelCents = { ...empty, ...(closure.expectedByChannelCents ?? {}) };
   const legacy = closure.reportedTotalCents === undefined;
@@ -103,11 +106,11 @@ function lineStatus(countedCents: number | null, differenceCents: number | null)
 
 function normalizeExistingLine(line: CashClosureLine, closureStatus: CashClosure["status"]): CashClosureLine {
   const pdvSales = linePdvSalesSource(line);
-  const automatic = isPdvAutoCountedChannel(line.channel);
+  const automatic = isPdvAutoCountedChannel(line.channel) && !line.nativeConference && !line.nativeConferenceMissing;
   const legacy = line.reportedCents === undefined;
   const calculatedExpectedCents = line.calculatedExpectedCents ?? line.expectedCents;
   const expectedAdjustmentCents = line.expectedAdjustmentCents ?? line.expectedCents - calculatedExpectedCents;
-  const reportedCents = automatic ? line.expectedCents : legacy ? line.countedCents : line.reportedCents;
+  const reportedCents = line.nativeConferenceMissing ? null : automatic ? line.expectedCents : legacy ? line.countedCents : line.reportedCents;
   const countedCents = automatic
     ? line.expectedCents
     : legacy && closureStatus !== "approved"
@@ -117,7 +120,7 @@ function normalizeExistingLine(line: CashClosureLine, closureStatus: CashClosure
   const normalizedLine = { ...line, reportedCents, countedCents };
   const financeExpectedCents = financeExpectedCentsForLine(normalizedLine);
   const financeReportedCents = financeReportedCentsForLine(normalizedLine);
-  const differenceCents = countedCents === null ? null : countedCents - financeExpectedCents;
+  const differenceCents = line.nativeConferenceMissing || countedCents === null ? null : countedCents - financeExpectedCents;
   return {
     ...line,
     pdvSales,
@@ -143,74 +146,48 @@ function normalizeExistingLine(line: CashClosureLine, closureStatus: CashClosure
   };
 }
 
-function normalizedSourceHash(built: BuiltCashClosure) {
-  const input = {
-    date: built.date,
-    expectedTotalCents: built.expectedTotalCents,
-    lines: built.lines
-      .map((line) => ({
-        id: cashClosureLineId(line.operatorId, line.channel),
-        operatorName: line.operatorName,
-        calculatedExpectedCents: line.calculatedExpectedAmountCents ?? line.expectedAmountCents,
-        rawPaymentNames: [...line.rawPaymentNames].sort(),
-        metadata: {
-          grossCashCents: line.metadata.grossCashCents,
-          changeCents: line.metadata.changeCents,
-          paymentRowCount: line.metadata.paymentRowCount,
-          supplyCents: line.metadata.supplyCents,
-          withdrawalCents: line.metadata.withdrawalCents,
-          // A justificativa é evidência descritiva do PDV. Uma correção textual não muda
-          // a identidade financeira da origem nem invalida contagens já aprovadas.
-          cashMovements: line.metadata.cashMovements?.map(movement => Object.fromEntries(
-            Object.entries(movement).filter(([key]) => !["pdvReason", "pdvDescription"].includes(key)),
-          )),
-        },
-      }))
-      .sort((left, right) => left.id.localeCompare(right.id)),
-    source: {
-      ...built.source,
-      rawPaymentNames: [...built.source.rawPaymentNames].sort(),
-      unknownPaymentNames: [...built.source.unknownPaymentNames].sort(),
-    },
-  };
-  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
-}
 
 function builtLineToPersistent(
   built: BuiltCashClosure,
   line: BuiltCashClosureLine,
   existing: CashClosureLine | undefined,
   now: string,
+  reservations?: CashSupplyReservations,
 ): CashClosureLine {
   const id = cashClosureLineId(line.operatorId, line.channel);
-  const automaticallyCounted = isPdvAutoCountedChannel(line.channel);
-  const calculatedExpectedCents = line.calculatedExpectedAmountCents ?? line.expectedAmountCents;
+  const automaticallyCounted = isPdvAutoCountedChannel(line.channel) && !existing?.nativeConference && !existing?.nativeConferenceMissing;
+  const calculatedExpectedCents = existing?.nativeConference?.expectedCents ?? line.calculatedExpectedAmountCents ?? line.expectedAmountCents;
   const hasExpectedAdjustment = existing?.expectedAdjustedAt != null;
   const expectedCents = hasExpectedAdjustment ? existing.expectedCents : calculatedExpectedCents;
   const expectedAdjustmentCents = expectedCents - calculatedExpectedCents;
-  const reportedCents = automaticallyCounted
+  const reportedCents = existing?.nativeConferenceMissing ? null : existing?.nativeConference ? existing.nativeConference.reportedCents : automaticallyCounted
     ? expectedCents
     : existing?.reportedCents ?? line.reportedAmountCents;
-  const countedCents = automaticallyCounted
+  const countedCents = existing?.nativeConference || existing?.nativeConferenceMissing ? existing.countedCents : automaticallyCounted
     ? expectedCents
     : existing?.countedCents ?? line.countedAmountCents;
   const metadata = {
     ...line.metadata,
-    supplyClassifications: preserveCashSupplyClassifications(
-      existing?.metadata.supplyClassifications,
-      line.metadata.cashMovements,
-    ),
+    supplyClassifications: classifyAutomaticCashFund({ workspaceId: built.workspaceId, date: built.date,
+      operatorId: line.operatorId, now, existing: existing?.metadata.supplyClassifications,
+      movements: line.channel === "cash" ? line.metadata.cashMovements : [], reservations }),
   };
   const financialLine = { ...line, date: built.date, expectedCents, reportedCents, countedCents, metadata };
   const financeExpectedCents = financeExpectedCentsForLine(financialLine);
   const financeReportedCents = financeReportedCentsForLine(financialLine);
   const reportedDifferenceCents = reportedCents === null ? null : reportedCents - expectedCents;
-  const differenceCents = countedCents === null ? null : countedCents - financeExpectedCents;
+  const differenceCents = existing?.nativeConferenceMissing || countedCents === null ? null : countedCents - financeExpectedCents;
   const automaticCountIsCurrent =
     automaticallyCounted &&
     existing?.countedCents === countedCents &&
     existing.countedBy === "system:pdv";
   const comparable = {
+    ...(line.pdvSourceMissing ? { pdvSourceMissing: true } : {}),
+    ...(line.importEvidence ? { importEvidence: line.importEvidence.fingerprint === existing?.importEvidence?.fingerprint
+      ? existing.importEvidence : { ...line.importEvidence, committedAt: now } } : {}),
+    ...(existing?.stoneCountProof ? { stoneCountProof: existing.stoneCountProof } : {}),
+    ...(existing?.nativeConference ? { nativeConference: existing.nativeConference } : {}),
+    ...(existing?.nativeConferenceMissing ? { nativeConferenceMissing: true } : {}),
     pdvSales: line.pdvSales ?? { version: 1 as const, amountCents: null },
     operatorName: line.operatorName,
     channelLabel: line.channelLabel,
@@ -247,6 +224,11 @@ function builtLineToPersistent(
   };
   const existingComparable = existing
     ? {
+        ...(existing.importEvidence ? { importEvidence: existing.importEvidence } : {}),
+        ...(existing.pdvSourceMissing ? { pdvSourceMissing: true } : {}),
+        ...(existing.stoneCountProof ? { stoneCountProof: existing.stoneCountProof } : {}),
+        ...(existing.nativeConference ? { nativeConference: existing.nativeConference } : {}),
+        ...(existing.nativeConferenceMissing ? { nativeConferenceMissing: true } : {}),
         pdvSales: existing.pdvSales,
         operatorName: existing.operatorName,
         channelLabel: existing.channelLabel,
@@ -274,7 +256,7 @@ function builtLineToPersistent(
       }
     : null;
 
-  return {
+  return revalidateStoneCount({
     id,
     closureId: cashClosureId(built.kioskId, built.date),
     workspaceId: built.workspaceId,
@@ -284,17 +266,21 @@ function builtLineToPersistent(
     channel: line.channel,
     ...comparable,
     updatedAt: existing && JSON.stringify(existingComparable) === JSON.stringify(comparable) ? existing.updatedAt : now,
-  };
+  }, now);
 }
 
 function staleCountedLine(existing: CashClosureLine, now: string): CashClosureLine {
+  if (existing.nativeConference) return revalidateStoneCount({ ...normalizeExistingLine(existing, "draft"),
+    ...(existing.stoneCountProof && existing.countedBy === STONE_COUNT_ACTOR ? { stoneCountProof: { ...existing.stoneCountProof,
+      status: "stale" as const, staleReason: "pdv_projection_changed" as const, staleAt: now } } : {}),
+    pdvSourceMissing: true, updatedAt: existing.pdvSourceMissing ? existing.updatedAt : now }, now);
   const hasExpectedAdjustment = existing.expectedAdjustedAt !== null;
   const expectedCents = hasExpectedAdjustment ? existing.expectedCents : 0;
   const reportedDifferenceCents = existing.reportedCents === null ? null : existing.reportedCents - expectedCents;
   const financialLine = { ...existing, expectedCents };
   const financeExpectedCents = financeExpectedCentsForLine(financialLine);
   const financeReportedCents = financeReportedCentsForLine(financialLine);
-  const differenceCents = existing.countedCents === null ? null : existing.countedCents - financeExpectedCents;
+  const differenceCents = existing.nativeConferenceMissing || existing.countedCents === null ? null : existing.countedCents - financeExpectedCents;
   return {
     ...existing,
     // A disappeared PDV line has zero source sales, even when its count is retained.
@@ -400,23 +386,29 @@ export function mergeBuiltClosureForPersistence(input: {
   built: BuiltCashClosure;
   existingClosure?: CashClosure | null;
   existingLines?: CashClosureLine[];
+  approvedOperatorIds?: ReadonlySet<string>;
   now: string;
+  supplyReservations?: CashSupplyReservations;
 }): MergeCashClosureResult {
   const { built, existingClosure, existingLines = [], now } = input;
+  const frozenOperators = new Set(existingLines.filter(line => existingClosure?.status === "approved"
+    || input.approvedOperatorIds?.has(line.operatorId)).map(line => line.operatorId));
   const normalizedExistingLines = existingLines.map((line) =>
-    normalizeExistingLine(line, existingClosure?.status ?? "draft"),
+    frozenOperators.has(line.operatorId) ? line : normalizeExistingLine(line, existingClosure?.status ?? "draft"),
   );
   const existingById = new Map(normalizedExistingLines.map((line) => [line.id, line]));
-  const nextLines = built.lines.map((line) => {
+  const nextLines = built.lines.flatMap((line) => {
     const id = cashClosureLineId(line.operatorId, line.channel);
     const existing = existingById.get(id);
     existingById.delete(id);
-    return builtLineToPersistent(built, line, existing, now);
+    if (frozenOperators.has(line.operatorId)) return existing ? [existing] : [];
+    return [builtLineToPersistent(built, line, existing, now, input.supplyReservations)];
   });
 
   const deletedLineIds: string[] = [];
   for (const stale of existingById.values()) {
-    if (stale.reportedCents === null && stale.countedCents === null) deletedLineIds.push(stale.id);
+    if (frozenOperators.has(stale.operatorId)) nextLines.push(stale);
+    else if (!stale.nativeConference && !stale.nativeConferenceMissing && stale.reportedCents === null && stale.countedCents === null) deletedLineIds.push(stale.id);
     else nextLines.push(staleCountedLine(stale, now));
   }
   nextLines.sort(
@@ -424,13 +416,12 @@ export function mergeBuiltClosureForPersistence(input: {
       left.operatorName.localeCompare(right.operatorName, "pt-BR") || left.channel.localeCompare(right.channel),
   );
 
-  const sourceHash = normalizedSourceHash(built);
-  const sourceChanged = existingClosure ? existingClosure.sourceHash !== sourceHash : true;
   const aggregates = aggregateLines(nextLines);
   const status = existingClosure?.status === "sync_error" || !existingClosure ? "draft" : existingClosure.status;
   const closureId = cashClosureId(built.kioskId, built.date);
 
   const closure: CashClosure = {
+    ...(nextLines.some(line => line.nativeConference) ? { nativeConferenceUpdatedAt: existingClosure?.nativeConferenceUpdatedAt ?? now } : {}),
     id: closureId,
     workspaceId: built.workspaceId,
     kioskId: built.kioskId,
@@ -442,7 +433,10 @@ export function mergeBuiltClosureForPersistence(input: {
     day: built.day,
     status,
     ...aggregates,
-    pdvSales: built.pdvSales ?? { version: 1, amountCents: null },
+    pdvSales: existingClosure?.status === "approved" && existingClosure.pdvSales
+      ? existingClosure.pdvSales
+      : built.pdvSales?.amountCents === null ? { version: 1, amountCents: null }
+        : sumPdvSales(nextLines.map(line => line.pdvSales ?? { version: 1, amountCents: null })),
     cashDepositEligibleCents: existingClosure?.cashDepositEligibleCents ?? 0,
     finalizedCountedTotalCents: existingClosure?.finalizedCountedTotalCents ?? (status === "approved" ? aggregates.countedTotalCents : 0),
     finalizedDifferenceTotalCents: existingClosure?.finalizedDifferenceTotalCents ?? (status === "approved" ? aggregates.differenceTotalCents : 0),
@@ -450,7 +444,7 @@ export function mergeBuiltClosureForPersistence(input: {
     operatorCount: new Set(nextLines.map((line) => line.operatorId)).size,
     finalizedOperatorCount: existingClosure?.finalizedOperatorCount ?? (status === "approved" ? new Set(nextLines.map((line) => line.operatorId)).size : 0),
     source: built.source,
-    sourceHash,
+    sourceHash: "",
     cashDepositPolicy: existingClosure?.cashDepositPolicy ?? "standard",
     cashDepositPolicyReason: existingClosure?.cashDepositPolicyReason ?? null,
     cashDeposit: existingClosure?.cashDeposit ?? {
@@ -463,9 +457,7 @@ export function mergeBuiltClosureForPersistence(input: {
       pendingSince: null,
     },
     approvedWithDivergence: existingClosure?.approvedWithDivergence ?? false,
-    pdvChangedAfterApproval:
-      existingClosure?.pdvChangedAfterApproval === true ||
-      ((existingClosure?.status === "approved" || (existingClosure?.finalizedOperatorCount ?? 0) > 0) && sourceChanged),
+    pdvChangedAfterApproval: existingClosure?.pdvChangedAfterApproval === true,
     syncedAt: now,
     syncError: null,
     submittedAt: existingClosure?.submittedAt ?? null,
@@ -480,12 +472,17 @@ export function mergeBuiltClosureForPersistence(input: {
     updatedAt: now,
   };
 
-  return { closure, lines: nextLines, deletedLineIds, sourceChanged };
+  if (built.importSnapshot) closure.importSnapshot = { ...built.importSnapshot, kind: "collection-manifest", windows: [], committedAt: now };
+  const transition = existingClosure ? financialSourceTransition(existingClosure, existingLines, closure, nextLines) : { hash: financialSourceHash(closure, nextLines), changed: true };
+  closure.sourceHash = transition.hash;
+  closure.pdvChangedAfterApproval ||= (existingClosure?.status === "approved" || (existingClosure?.finalizedOperatorCount ?? 0) > 0) && transition.changed;
+  return { closure, lines: nextLines, deletedLineIds, sourceChanged: transition.changed };
 }
 
 export function recomputeCashClosureFromLines(closure: CashClosure, lines: CashClosureLine[], now: string): CashClosure {
   return {
     ...closure,
+    ...(lines.some(line => line.nativeConference) ? { nativeConferenceUpdatedAt: closure.nativeConferenceUpdatedAt ?? now } : {}),
     ...aggregateLines(lines),
     // Keep an explicit incomplete import incomplete, including an empty source.
     pdvSales: (!closure.pdvSales && (!Array.isArray(closure.source?.integrityWarnings) || closure.source.integrityWarnings.length > 0))
@@ -538,12 +535,15 @@ export function recalculateCountedLine(
   note: string | null,
   actorId: string,
   now: string,
+  manualStoneOverride = false,
 ): CashClosureLine {
   const financeExpectedCents = financeExpectedCentsForLine(line);
   const financeReportedCents = financeReportedCentsForLine(line);
-  const differenceCents = countedCents === null ? null : countedCents - financeExpectedCents;
+  const differenceCents = line.nativeConferenceMissing || countedCents === null ? null : countedCents - financeExpectedCents;
   return {
     ...line,
+    ...(line.stoneCountProof && (line.stoneCountProof.status === "valid" || manualStoneOverride) && actorId !== STONE_COUNT_ACTOR
+      ? { stoneCountProof: { ...line.stoneCountProof, status: "stale" as const, staleAt: now, staleReason: "manual_count" as const } } : {}),
     countedCents,
     conferenceDifferenceCents:
       countedCents === null || financeReportedCents === null ? null : countedCents - financeReportedCents,

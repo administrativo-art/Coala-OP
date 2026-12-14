@@ -5,6 +5,8 @@ import { delimiter, join } from "node:path";
 import { FIREBASE_TEST_CREDENTIAL_ENV_KEYS } from "../tests/helpers/firestore-emulator-safety.mjs";
 
 const TEST_PROJECT_ID = "demo-coala-e2e";
+const payrollPortalOnly = process.argv.includes("--dp-payroll-portal");
+const inboxTreatmentOnly = process.argv.includes("--inbox-treatment");
 
 function javaHomeFromMac() {
   if (process.platform !== "darwin") return null;
@@ -69,6 +71,17 @@ const env = {
   GOOGLE_CLOUD_PROJECT: TEST_PROJECT_ID,
   GCLOUD_PROJECT: TEST_PROJECT_ID,
   NEXT_DIST_DIR: ".next-e2e",
+  ...(process.argv.includes("--cash-native") ? {
+    NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: "8288", NEXT_PUBLIC_AUTH_EMULATOR_PORT: "9298",
+    NEXT_DIST_DIR: ".next-cash-native-e2e",
+  } : {}),
+  ...(process.argv.includes('--salary-history') ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '18087', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '19087' } : {}),
+  ...(payrollPortalOnly ? {
+    PAYROLL_PORTAL_E2E: "1", E2E_PORT: "3026", NEXT_DIST_DIR: ".next-payroll-portal-e2e",
+    NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: "8180", NEXT_PUBLIC_AUTH_EMULATOR_PORT: "9190",
+    NEXT_PUBLIC_ACCOUNTANT_PORTAL_PREVIEW: "0", NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=tsx"].filter(Boolean).join(" "),
+  } : {}),
+  ...(inboxTreatmentOnly ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '8180', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '9190' } : {}),
 };
 
 const child = spawn(
@@ -78,15 +91,49 @@ const child = spawn(
     "--project",
     TEST_PROJECT_ID,
     "--config",
-    "firebase.e2e.json",
+    process.argv.includes("--cash-native") ? "firebase.cash-native.test.json" : (inboxTreatmentOnly || payrollPortalOnly) ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
     "--only",
     "auth,firestore",
-    process.argv.includes('--person-inventory-partial')
+    payrollPortalOnly
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-portal-ui.spec.ts tests/e2e/hr/dp-payroll-portal-journey.spec.ts'
+      : process.argv.includes('--data-demand-returns')
+      ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts --grep "avarias paginam"'
+      : process.argv.includes('--data-demand')
+      ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts'
+      : process.argv.includes('--salary-history')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/function-salary-history.spec.ts'
+      : process.argv.includes('--dp-payroll-http')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-http.spec.ts'
+      : process.argv.includes('--dp-payroll-ui')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-ui.spec.ts'
+      : process.argv.includes('--asset-maintenance')
+      ? 'npm run test:e2e:playwright -- tests/e2e/assets/maintenance.spec.ts'
+      : process.argv.includes('--time-closure-record')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/time-closure-record.spec.ts'
+      : process.argv.includes('--dp-shift-swap-approval')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-shift-swap-approval.spec.ts'
+      : process.argv.includes('--dp-coverage-candidates-real')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-responsibility-candidates-real.spec.ts'
+      : process.argv.includes('--dp-coverage-ui')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-shift-swap-approval.spec.ts --grep "Coberturas ficam"'
+      : process.argv.includes('--point')
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/time-recording.spec.ts'
+      : process.argv.includes('--archive-folders')
+      ? 'npm run test:e2e:playwright -- tests/e2e/documents/archive.spec.ts --grep "Acervo inclui gerados"'
+      : process.argv.includes('--document-receipt')
+      ? 'npm run test:e2e:playwright -- tests/e2e/documents/receipt-payment.spec.ts'
+      : process.argv.includes('--person-inventory-partial')
       ? 'npm run test:e2e:playwright -- tests/e2e/settings/person-inventory.spec.ts --grep "inventário explicita"'
+      : process.argv.includes('--purchasing')
+      ? 'npm run test:e2e:playwright -- tests/e2e/purchasing/orders.spec.ts'
+      : process.argv.includes('--goal-guide')
+      ? 'npm run test:e2e:playwright -- tests/e2e/goals/guide.spec.ts'
       : process.argv.includes('--person-inventory')
       ? 'npm run test:e2e:playwright -- tests/e2e/settings/person-inventory.spec.ts'
       : process.argv.includes('--archive-company')
       ? 'npm run test:e2e:playwright -- tests/e2e/documents/archive.spec.ts --grep "Acervo mantém"'
+      : inboxTreatmentOnly
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/inbox.spec.ts --grep "boleto direto com falha"'
       : process.argv.includes('--billing-invoice-destinations')
       ? 'npm run test:e2e:playwright -- tests/e2e/financial/inbox.spec.ts --grep "confirma NF sem patrimônio|NF patrimonial confirmada"'
       : process.argv.includes('--archive-sources')
@@ -97,6 +144,12 @@ const child = spawn(
       ? 'npm run test:e2e:playwright -- tests/e2e/documents/archive.spec.ts'
       : process.argv.includes('--vacation-documents')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/vacations.spec.ts --grep "descarte exige motivo"'
+      : process.argv.includes('--stock-untracked')
+      ? 'npm run test:e2e:playwright -- tests/e2e/stock/untracked-lots.spec.ts'
+      : process.argv.includes("--cash-native")
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/cash-counting.spec.ts --grep "PDV e Caixa nativos"'
+      : process.argv.includes("--count-for-deposit")
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/count-for-deposit.spec.ts'
       : "npm run test:e2e:playwright",
   ],
   { env, shell: process.platform === "win32", stdio: "inherit" },

@@ -98,6 +98,18 @@ const PERMISSION_LABELS: Record<string, string> = {
   request: "Solicitar",
   review: "Analisar",
   responsibilities: "Cobertura de responsabilidades",
+  payslips: "Contracheques",
+  payroll: "Folha regional",
+  manageContacts: "Configurar contador",
+  sendToAccountant: "Enviar ao contador",
+  bindIdentity: "Vincular identidade",
+  approveStatement: "Revisar extrato",
+  confirmRubrics: "Confirmar rubricas",
+  sendCorrections: "Pedir ajustes",
+  releaseReceipts: "Liberar recibos",
+  reviewReceipts: "Revisar recibos",
+  handoffFinance: "Encaminhar ao Financeiro",
+  respond: "Responder",
   receiveUnassignedAlerts: "Receber alertas sem responsável",
   manageSettings: "Gerenciar configurações",
   collaborators: "Colaboradores",
@@ -123,6 +135,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   beneficiaries: "Beneficiários",
   paymentRequests: "Solicitações de pagamento",
   cashClosures: "Fechamentos de caixa",
+  monthClosings: "Fechamento do mês",
   cashDeposits: "Depósitos de caixa",
   interIntegration: "Integração bancária",
   pay: "Pagar",
@@ -224,7 +237,7 @@ export function readablePermission(path: string) {
 
 export function AccessProfilesSettings({ canEdit }: AccessProfilesSettingsProps) {
   const { profiles, loading, adminProfileId, deleteProfile } = useProfiles();
-  const { firebaseUser, isDefaultAdmin, activeUsers, permissions } = useAuth();
+  const { firebaseUser, isDefaultAdmin, activeUsers, permissions } = useAuth({ directory: true });
   const [jobCatalog, setJobCatalog] = useState<{ roles: JobRole[]; functions: JobFunction[] } | null>(null);
   const [jobCatalogError, setJobCatalogError] = useState(false);
   const canSeeUsers = isDefaultAdmin || canReadUsersDirectory(permissions);

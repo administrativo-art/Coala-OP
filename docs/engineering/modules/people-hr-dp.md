@@ -32,3 +32,7 @@ O cabeçalho não mostra fila do Bizneo; confirmação, reenvio e remoção de D
 A ficha oculta filiação, observação de VT e razão social, preservando os valores armazenados. Dados contratuais omite unidade empregadora, unidade financeira e o botão de edição duplicado; o editor geral **Editar dados** continua autorizado pelas mesmas permissões. A seção Sistemas exibe Bizneo e PDV Legal, sem repetir a conta Coala One.
 
 `contractProbationDates` projeta o dia civil seguinte ao último período de experiência, inclusive para decisão manual e datas históricas sem processo vinculado. Isso exibe uma previsão, sem efetivar o vínculo, criar processo ou gravar uma nova data; processo encerrado não projeta prazo indeterminado. O processo vinculado tem precedência sobre campos históricos. `pdvAccessUnitLabel` resolve o nome pelo identificador explícito de unidade ou filial; não presume a unidade financeira nem altera permissões, integrações ou vínculos. Cobertura: `contract-editor-presentation.test.ts`, `pdv-access-presentation.test.ts` e cenário existente `tests/e2e/hr/contract-editor.spec.ts` atualizado.
+
+### Histórico salarial de referência — 01/12/2026
+
+[Fluxo de remuneração por função](../flows/function-remuneration.md): consulta no detalhe de funções, ficha DP e aba Remunerações do RH. Usa vínculos atuais comprovados e não infere histórico contratual individual. Vigência, valor anterior/novo, regra, motivo, origem e ator ficam preservados em eventos imutáveis.

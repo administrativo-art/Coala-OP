@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { listUserNotifications, markUserNotificationsRead, type UserNotification } from "@/features/notifications/client";
 
 export interface LegacyTask {
+  hasMore?: boolean;
   id: string;
   type: string;
   title: string;

@@ -170,3 +170,13 @@ describe("publicação para o colaborador (duas macros)", () => {
     assert.equal(canAccessDocument({ documentTypeCode: "ASO_PERIODIC" }, basicViewer).allowed, false);
   });
 });
+
+
+test("ADMIN_ONLY persistido prevalece sobre tipo, matriz e publicação", () => {
+  const doc = { documentTypeCode: "TIME_CLOSING_PACKAGE", category: "remuneration", accessPolicyId: "ADMIN_ONLY", publication: PUBLISHED };
+  for (const subject of [basicViewer, financeViewer, elevatedHr, owner, { ...elevatedHr, profileRole: "admin" as const, accessMatrix: DEFAULT_PROFILE_ACCESS_MATRIX }]) {
+    assert.equal(canAccessDocument(doc, subject).allowed, false);
+  }
+  assert.equal(canAccessDocument(doc, admin).allowed, true);
+  assert.equal(canAccessDocument(doc, { ...basicViewer, canManageUsers: true }).allowed, true);
+});

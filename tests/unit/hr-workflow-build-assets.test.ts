@@ -73,6 +73,15 @@ test('empacota todos os ativos locais usados pelas etapas da integração', () =
   }
 });
 
+test('rotas da folha empacotam PDFjs e canvas para análise e isolamento do recibo', () => {
+  for (const route of ['/api/dp/payroll-cycles/statement', '/api/dp/payroll-cycles/statement/analysis',
+    '/api/dp/payroll-cycles/receipts', '/api/documents/templates/**']) {
+    const assets = tracingIncludes[route] ?? [];
+    assert.ok(assets.includes('./node_modules/pdfjs-dist/legacy/build/pdf.mjs'), route);
+    assert.ok(assets.includes('./node_modules/@napi-rs/canvas-*/{package.json,*.node}'), route);
+  }
+});
+
 test('isola o renderizador de PDF do servidor sem alterar o pacote do navegador', () => {
   assert.ok(nextConfig.serverExternalPackages?.includes('react-pdf-renderer-server'));
   assert.ok(nextConfig.serverExternalPackages?.includes('react-pdf-react-server'));

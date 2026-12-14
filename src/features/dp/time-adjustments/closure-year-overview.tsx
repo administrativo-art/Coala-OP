@@ -8,6 +8,7 @@ import { authenticatedApiRequest } from "@/lib/authenticated-api-client";
 import { useDP } from "@/components/dp-context";
 
 import type { ClosurePerson } from "./closure-core";
+import { organizationLabel } from "./organization-screen-model";
 
 export const MONTH_NAMES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 export const NO_ORGANIZATION = "Sem unidade financeira";
@@ -18,7 +19,7 @@ export const competenceLabel = (competence: string) => `${MONTH_NAMES[Number(com
 export function pendingOfPerson(person: ClosurePerson) {
   return person.adjustments.filter((item) => item.status === "in_review").length
     + person.absences.filter((item) => ["submitted", "in_review", "adjustments_requested"].includes(item.status)).length
-    + person.shiftSwaps.filter((item) => item.status === "pending").length;
+    + person.shiftSwaps.filter((item) => item.status === "pending" || item.status === "awaiting_dp").length;
 }
 
 type PersonRef = { id: string; unitId?: string | null; employerUnitId?: string | null };
@@ -45,7 +46,8 @@ export function useOrganizationOf(people: PersonRef[]) {
   }, [people, units, unitGroups, unitOrganizations]);
 }
 
-type MonthPayload = { closure: { status: "open" | "closed"; version: number } | null; people: ClosurePerson[]; pending: { adjustments: number; absences: number; shiftSwaps: number } };
+type MonthPayload = { closure: { status: "open" | "closed"; version: number } | null; people: ClosurePerson[]; pending: { adjustments: number; absences: number; shiftSwaps: number };
+  organizationEnabled?: boolean; organizationStatuses?: Record<string, "open" | "closed"> };
 type MonthState = { status: "loading" } | { status: "error" } | { status: "ready"; data: MonthPayload };
 
 const TONES = {
@@ -68,6 +70,7 @@ export function ClosureYearOverview({ firebaseUser, people, organization, onOpen
   const [year, setYear] = useState(currentYear);
   const [months, setMonths] = useState<Record<string, MonthState>>({});
   const organizationOf = useOrganizationOf(people);
+  const { units, unitOrganizations } = useDP();
   const years = [currentYear - 1, currentYear];
 
   useEffect(() => {
@@ -105,13 +108,15 @@ export function ClosureYearOverview({ firebaseUser, people, organization, onOpen
           const state = months[competence];
           const future = competence > currentCompetence;
           const data = state?.status === "ready" ? state.data : null;
-          const closed = data?.closure?.status === "closed";
+          const whole = data?.closure?.status === "closed";
+          const ownClosed = Object.entries(data?.organizationStatuses ?? {}).some(([key, status]) => status === "closed" && organizationLabel(key, units, unitOrganizations) === organization);
+          const closed = whole || ownClosed;
           const members = (data?.people ?? []).filter((person) => organizationOf(person.uid) === organization);
           const pendingPeople = members.filter((person) => pendingOfPerson(person)).length;
           const pendingTotal = members.reduce((sum, person) => sum + pendingOfPerson(person), 0);
           const tone = future ? "future" : closed ? "closed" : pendingTotal ? "pending" : "open";
           const statusLabel = future ? "Futuro" : !state || state.status === "loading" ? "Carregando…" : state.status === "error" ? "Indisponível"
-            : closed ? `Fechada · v${data!.closure!.version}` : pendingTotal ? "Com pendência" : competence === currentCompetence ? "Em andamento" : "Aberta";
+            : closed ? whole ? `Fechada · v${data!.closure!.version}` : "Fechada" : pendingTotal ? "Com pendência" : competence === currentCompetence ? "Em andamento" : "Aberta";
           const pct = closed ? 100 : members.length ? Math.round(((members.length - pendingPeople) / members.length) * 100) : 0;
           const style = TONES[tone];
           return (

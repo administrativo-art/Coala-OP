@@ -63,7 +63,7 @@ export async function dispatchAbsenceNotification(requestId: string, version: nu
     let eligible = pendingReview ? request.assignedReviewerIds : [request.beneficiaryUid];
     if (pendingReview && request.stage) {
       const live = await resolveAbsenceApprovers(request.policySnapshot, request.stage, request.beneficiaryUid,
-        request.unitId, request.requesterUid);
+        request.unitId, request.workspaceId, request.requesterUid);
       eligible = eligible.filter((uid) => live.reviewerIds.includes(uid));
     }
     const targetUids = recipients.filter((uid) => eligible.includes(uid)).slice(0, 20);

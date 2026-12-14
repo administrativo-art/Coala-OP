@@ -40,10 +40,10 @@ interface AddReturnRequestModalProps {
 }
 
 export function AddReturnRequestModal({ open, onOpenChange }: AddReturnRequestModalProps) {
-  const { products, getProductFullName, loading: productsLoading } = useProducts();
-  const { addReturnRequest, loading: addingRequest } = useReturnRequests();
+  const { products, getProductFullName, loading: productsLoading } = useProducts({ enabled: open });
+  const { addReturnRequest, loading: addingRequest } = useReturnRequests({ mode: 'mutations' });
   const { user, isDefaultAdmin } = useAuth();
-  const { lots, loading: lotsLoading } = useExpiryProducts();
+  const { lots, loading: lotsLoading } = useExpiryProducts({ enabled: open });
   
   const form = useForm<ReturnRequestFormValues>({
     resolver: zodResolver(returnRequestSchema),

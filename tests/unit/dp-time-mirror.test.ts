@@ -78,16 +78,32 @@ test('pacote do fechamento junta espelho e contracheque sem alterar as páginas'
   assert.equal((await PDFDocument.load(bundle.bytes)).getPageCount(), mirrorPages + 2);
   assert.equal(bundle.pageCount, mirrorPages + 2);
   assert.match(closingTermText({ name: 'Maria', month: 'agosto de 2026' }).join(' '), /não é quitação/);
+  assert.match(closingTermText({ name: 'Maria', month: 'agosto de 2026', proof: true }).join(' '), /comprovante de pagamento do salário/);
+  assert.doesNotMatch(closingTermText({ name: 'Maria', month: 'agosto de 2026' }).join(' '), /comprovante/);
   assert.match(bundle.sha256, /^[a-f0-9]{64}$/);
   await assert.rejects(composeClosingPackage({ mirror, payslip: Buffer.from('não é pdf'), title: 'x', name: 'M', month: 'm' }));
   assert.equal(closingPackagePath('ws', '2026-08', 2, 'u'), 'time-closing-packages/ws/2026-08/v2/u');
 });
 
-test('prazo de 24 horas da assinatura do pacote: recusado ou enviado há mais de 24 horas está atrasado', async () => {
+test('pacote legado não reabre assinatura recusada nem vence automaticamente após 24 horas', async () => {
   const { isOverdue } = await import('../../src/features/dp/time-adjustments/closing-package');
   const now = new Date('2026-10-20T12:00:00.000Z');
-  assert.equal(isOverdue({ status: 'sent', sentAt: '2026-10-19T11:59:00.000Z' }, now), true);
+  assert.equal(isOverdue({ status: 'sent', sentAt: '2026-10-19T11:59:00.000Z' }, now), false);
   assert.equal(isOverdue({ status: 'sent', sentAt: '2026-10-19T12:01:00.000Z' }, now), false);
-  assert.equal(isOverdue({ status: 'refused', sentAt: '2026-10-20T11:00:00.000Z' }, now), true);
+  assert.equal(isOverdue({ status: 'refused', sentAt: '2026-10-20T11:00:00.000Z' }, now), false);
   assert.equal(isOverdue({ status: 'signed', sentAt: '2026-10-01T00:00:00.000Z' }, now), false);
+});
+
+
+test('espelho híbrido mostra somente a carga do dia e preserva as batidas reais', async () => {
+  const date = '2026-01-05';
+  const work = { date, type: 'work' as const, shiftName: null };
+  const snapshot = buildMirrorSnapshot({ ...MIRROR_PREVIEW_INPUT(), shifts: [
+    { ...work, manualOrder: 1, manualMode: 'fixed', startTime: '13:00', endTime: '18:00', breakDurationMinutes: 60 },
+    { ...work, manualOrder: 0, manualMode: 'flexible', startTime: null, endTime: null, manualWorkMinutes: 240 },
+  ] });
+  assert.equal(snapshot.days[0].shift, '08:00 planejadas');
+  assert.deepEqual(snapshot.days[0].punches.map(({ nsr, time }) => [nsr, time]), [[1, '08:00']]);
+  const pdf = await renderMirrorPdf(snapshot, mirrorSnapshotHash(snapshot), null);
+  assert.equal((await PDFDocument.load(pdf)).getPageCount(), 1);
 });

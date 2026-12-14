@@ -91,7 +91,7 @@ function TreeNameCell<T extends HrTreeItem>({
 }
 
 export function DPSettingsRoles() {
-  const { firebaseUser, activeUsers } = useAuth();
+  const { firebaseUser, activeUsers } = useAuth({ directory: true });
   const { departments, roles, functions, units, loading, error, refresh, access } = useHrBootstrap();
   const { profiles } = useProfiles();
   const { toast } = useToast();
@@ -165,7 +165,7 @@ export function DPSettingsRoles() {
       parentId: values.parentId || null,
       compatibleRoleIds: values.compatibleRoleIds,
       defaultProfileId: values.defaultProfileId || undefined,
-      salaryRange: values.monthlySalary !== undefined ? { min: values.monthlySalary, currency: "BRL" } : undefined,
+      salaryRange: !item && values.monthlySalary !== undefined ? { min: values.monthlySalary, currency: "BRL" } : undefined,
       isActive: values.isActive,
       description: values.description || undefined,
     };
@@ -440,6 +440,11 @@ export function DPSettingsRoles() {
         onClose={() => setFunctionPanel(null)}
         onMode={setFunctionPanel}
         onSubmit={handleFunctionSubmit}
+        onSalarySaved={async () => {
+          await refresh();
+          setFunctionPanel(null);
+          toast({ title: "Reajuste registrado", description: "Histórico e referências salariais atualizados." });
+        }}
       />
     </div>
   );

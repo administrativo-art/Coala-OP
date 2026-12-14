@@ -121,6 +121,7 @@ export function FinancialDashboardPage() {
           {show("fin-reconciliation-hub") && <HubWidget widgetId="fin-reconciliation-hub" title="Central de conciliação" compactTitle="Conciliação" subtitle="Extratos, cartões, vendas e recebimentos" href={FINANCIAL_ROUTES.salesReconciliation} icon={widgetIcons.reconciliation} tone="warn"
             status={null}
             links={[
+              ...only(fin?.cashClosures?.view, link("Auditoria de caixa", "Resumo e pendências", "/dashboard/financial/cash-closures", widgetIcons.wallet, "ok")),
               ...only(fin?.audits?.view, link("Extratos bancários", "Auditoria do extrato", FINANCIAL_ROUTES.bankStatements, widgetIcons.statements, "info")),
               ...only(fin?.cardStatements?.view, link("Faturas de cartão", "Conciliar cobranças", FINANCIAL_ROUTES.cardStatements, widgetIcons.payments, "accent")),
               ...only(fin?.reconciliation?.view, link("Vendas × Stone", "PDV e adquirente", FINANCIAL_ROUTES.salesReconciliation, widgetIcons.reconciliation, "warn")),
@@ -128,12 +129,10 @@ export function FinancialDashboardPage() {
               ...only(fin?.reconciliation?.view, link("Recebíveis", "Carteira e previsões", "/dashboard/financial/cash-flow/receivables", widgetIcons.wallet, "info")),
               ...only(fin?.reconciliation?.view, link("Antecipações", "Pagamentos antecipados", FINANCIAL_ROUTES.stoneAnticipations, widgetIcons.limits, "danger")),
             ]} />}
-          {show("fin-cash-control-hub") && <HubWidget widgetId="fin-cash-control-hub" title="Controle de caixa" compactTitle="Caixa físico" subtitle="Fechamento, contagem e depósitos" href="/dashboard/financial/cash-closures" icon={widgetIcons.cash} tone="ok"
+          {show("fin-cash-control-hub") && <HubWidget widgetId="fin-cash-control-hub" title="Contagem para depósito" compactTitle="Contagem" subtitle="Malotes e depósitos em dinheiro" href="/dashboard/financial/cash-counting-sessions" icon={widgetIcons.cash} tone="ok"
             status={null}
             links={[
-              ...only(fin?.cashClosures?.view, link("Fechamento do caixa", "Conferência diária", "/dashboard/financial/cash-closures", widgetIcons.wallet, "ok")),
-              ...only(fin?.cashClosures?.view, link("Sessões de contagem", "Malotes e operadores", "/dashboard/financial/cash-closures", widgetIcons.counting, "accent")),
-              ...only(fin?.cashDeposits?.view, link("Depósitos", "Contagem e envio ao banco", "/dashboard/financial/cash-deposits", widgetIcons.financeHub, "info")),
+              ...only(fin?.cashClosures?.view || fin?.cashDeposits?.view, link("Contagem para depósito", "Malotes e operadores", "/dashboard/financial/cash-counting-sessions", widgetIcons.counting, "accent")),
             ]} />}
           {show("fin-planning-hub") && <HubWidget widgetId="fin-planning-hub" title="Planejamento e resultado" compactTitle="Resultado" subtitle="DRE, orçamento e fluxo de caixa" href={FINANCIAL_ROUTES.dre} icon={widgetIcons.budgets} tone="info"
             status={null}

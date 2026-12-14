@@ -2455,13 +2455,13 @@ export function FormsDashboardShell() {
                     <div className="rounded-md bg-muted/40 p-3">
                       <p className="font-medium">Recomputar agregados</p>
                       <p className="mt-1 break-all font-mono text-muted-foreground">
-                        GET /api/forms/analytics/jobs/recompute-daily?workspace_id=&lt;workspace&gt;&days=2
+                        POST /api/forms/analytics/jobs/recompute-daily?workspace_id=&lt;workspace&gt;&days=2
                       </p>
                     </div>
                     <div className="rounded-md bg-muted/40 p-3">
                       <p className="font-medium">Anonimizar vencidas</p>
                       <p className="mt-1 break-all font-mono text-muted-foreground">
-                        GET /api/forms/analytics/jobs/anonymize-due?workspace_id=&lt;workspace&gt;&batch_limit=200
+                        POST /api/forms/analytics/jobs/anonymize-due?workspace_id=&lt;workspace&gt;&batch_limit=200
                       </p>
                     </div>
                   </div>

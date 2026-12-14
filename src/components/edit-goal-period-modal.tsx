@@ -24,7 +24,7 @@ interface EditGoalPeriodModalProps {
 
 export function EditGoalPeriodModal({ open, onOpenChange, period }: EditGoalPeriodModalProps) {
   const { employeeGoals, updatePeriod, addEmployeeGoal, deleteEmployeeGoal, rebalancePeriodEmployeeGoals } = useGoals();
-  const { users } = useAuth();
+  const { users } = useAuth({ directory: true });
   const { kiosks } = useKiosks();
   const { toast } = useToast();
 

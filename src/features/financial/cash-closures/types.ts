@@ -1,5 +1,6 @@
 import type { CashClosureChannel } from "./channel-normalization";
 import type { CashClosureDreSummary, CashDifferences, PdvSalesSource } from "./dre-contract";
+import type { CashImportSnapshot, CashImportLine } from "./conference-types";
 
 export type { CashClosureChannel };
 
@@ -73,8 +74,10 @@ export type CashSupplyClassification = {
   movementFingerprint: string;
   kind: CashSupplyClassificationKind;
   classifiedAt: string;
-  classifiedBy: string;
-  classifiedByName: string;
+  classifiedBy: string | null;
+  classifiedByName: string | null;
+  source?: "automatic_fund";
+  ruleVersion?: "pdv-fund-40-v1";
 };
 
 export type CashClosureLineMetadata = {
@@ -90,7 +93,31 @@ export type CashClosureLineMetadata = {
   lastCouponAt?: string;
 };
 
+/** Original totals from the operator's native PDV closing, before Finance fund deductions. */
+export type CashClosureNativeConference = {
+  version: 1;
+  fetchedAt: string;
+  expectedCents: number;
+  reportedCents: number;
+  entries: Array<{
+    conferenceId: string;
+    operatorNamespace: "pdvlegal.usuariopdv";
+    filialId: string;
+    operatorId: string;
+    terminalId: string;
+    startedAt: string;
+    endedAt: string;
+    paymentMethodId: string;
+    paymentName: string;
+    expectedCents: number;
+    reportedCents: number;
+    differenceCents: number;
+  }>;
+};
+
 export type BuiltCashClosureLine = {
+  pdvSourceMissing?: boolean;
+  importEvidence?: CashImportLine;
   pdvSales?: PdvSalesSource;
   operatorId: string;
   operatorName: string;
@@ -115,6 +142,7 @@ export type BuiltCashClosureLine = {
  * e independentes do Caixa e do Financeiro.
  */
 export type BuiltCashClosure = {
+  importSnapshot?: CashImportSnapshot;
   pdvSales?: PdvSalesSource;
   workspaceId: string;
   kioskId: string;
@@ -133,6 +161,9 @@ export type BuiltCashClosure = {
 };
 
 export type CashClosureBuildContext = {
+  nativeConferences?: unknown;
+  collectedDates?: string[];
+  movementDates?: string[];
   workspaceId: string;
   kioskId: string;
   kioskName: string;
@@ -184,8 +215,15 @@ export type CashDepositPeriodPolicy = {
 };
 
 export type CashClosure = {
+  /** Read-only audit projection; never an approval, reconciliation or financial state. */
+  auditDisposition?: import("./audit-disposition").CashClosureAuditDisposition;
+  importSnapshot?: CashImportSnapshot;
+  nativeConferenceUpdatedAt?: string;
   pdvSales?: PdvSalesSource;
   finalizedCashDifferences?: CashDifferences;
+  /** One source per operator: finalized Finance count, otherwise cashier's PDV count. */
+  dreSelectedCashDifferences?: CashDifferences | null;
+  drePdvFallbackOperatorCount?: number | null;
   id: string;
   workspaceId: string;
   kioskId: string;
@@ -246,6 +284,7 @@ export type CashClosure = {
 export type CashClosureOperator = {
   pdvSales?: PdvSalesSource;
   cashDifferences?: CashDifferences;
+  pdvCashDifferences?: CashDifferences;
   id: string;
   closureId: string;
   workspaceId: string;
@@ -269,6 +308,9 @@ export type CashClosureOperator = {
   countingSessionId?: string | null;
   countingSessionFinalizedAt?: string | null;
   approvedSourceHash?: string | null;
+  /** Approval remains historical at its referenced version; current source can require a new audit. */
+  depositCountAuditState?: "current" | "stale" | "unknown";
+  approvedDepositCountReference?: { key: string; sessionId: string; recordId: string; version: number };
   approvedWithDivergence: boolean;
   approvedAt: string | null;
   approvedBy: string | null;
@@ -280,6 +322,11 @@ export type CashClosureOperator = {
 };
 
 export type CashClosureLine = {
+  independentCountReference?: { key: string; sessionId: string; recordId: string; version: number };
+  importEvidence?: CashImportLine;
+  stoneCountProof?: import("./stone-count-proof").StoneCountProof;
+  nativeConference?: CashClosureNativeConference;
+  nativeConferenceMissing?: boolean;
   pdvSales?: PdvSalesSource;
   pdvSourceMissing?: boolean;
   id: string;
@@ -321,6 +368,11 @@ export type CashClosureAuditAction =
   | "withdrawal_unlinked"
   | "created_from_pdv"
   | "pdv_resynced"
+  | "native_conference_imported"
+  | "stone_count_applied"
+  | "stone_count_overridden"
+  | "cash_conference_diagnosed"
+  | "cash_conference_state"
   | "reported_amount_updated"
   | "reported_note_updated"
   | "expected_amount_adjusted"
@@ -362,6 +414,7 @@ export type CashClosureActor = {
 
 export type CashClosureDraftLineInput = {
   id: string;
+  manualOverride?: true;
   reportedCents?: number | null;
   countedCents?: number | null;
   reportedNote?: string | null;
@@ -375,12 +428,16 @@ export type CashClosureExpectedAdjustmentInput = {
 };
 
 export type CashClosureWithLines = {
+  electronicChannels?: import("./electronic-audit").ElectronicChannelAudit[];
+  depositCountEvidence?: import("../cash-counting-sessions/types").CashCountingSessionOperator[];
   closure: CashClosure;
   lines: CashClosureLine[];
   operators: CashClosureOperator[];
 };
 
 export type CashClosureMonthlySummary = Partial<Omit<CashClosureDreSummary, "dreRevenueTotalCents">> & {
+  /** Read-only audit counters, separate from the original financial and status totals. */
+  auditSummary?: import("./audit-disposition").CashClosureAuditSummary;
   id: string;
   workspaceId: string;
   kioskId: string;

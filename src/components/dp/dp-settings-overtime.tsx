@@ -5,12 +5,14 @@ import { ChevronDown, Plus, Trash2 } from 'lucide-react';
 
 import { Chevron, EmptyResults, ListHead, ListRow, ListShell, ListSkeleton } from '@/components/cadastros/cadastros-ui';
 import { useDP } from '@/components/dp-context';
+import { PolicyRulesFields, PolicyRulesView } from '@/components/dp/dp-overtime-policy-rules-fields';
 import { DPTimeApplicabilityFields, TimeConfigurationNotice } from '@/components/dp/dp-time-config-fields';
 import { ControlPanel, ControlSearch } from '@/components/patterns/control-panel';
 import { Field, fieldInputClass } from '@/components/patterns/field';
 import { FilterChips } from '@/components/patterns/filter-chips';
 import { InlineConfirm } from '@/components/patterns/inline-confirm';
 import { PanelField, PanelSection, SidePanel } from '@/components/patterns/side-panel';
+import { WizardModal, type WizardStep } from '@/components/patterns/wizard-modal';
 import { Button } from '@/components/ui/button';
 import { InfoTooltip } from '@/components/ui/info-tooltip';
 import { Input } from '@/components/ui/input';
@@ -31,6 +33,7 @@ import { activeOperationalUnits } from '@/lib/dp-units';
 import { filterTimeConfigsByListStatus, timeConfigListCounts, type DPTimeConfigListStatus } from '@/lib/dp-time-config-status';
 import { resolveUnitAccess } from '@/lib/unit-access';
 import { cn } from '@/lib/utils';
+import { policyRulesFormFor, policyRulesFromForm, type PolicyRulesForm } from '@/features/dp/time-config/policy-rules-form';
 import { CYCLE_PRESET_LABELS, CYCLE_PRESETS, cycleLabel, presetOf, RESIDUAL_LABELS, type CyclePreset } from '@/features/dp/time-bank/cycle';
 import type { DPOvertimeCategory, DPOvertimePolicy, DPTimeApplicability, DPTimeBankCycle } from '@/types';
 
@@ -75,6 +78,7 @@ type OvertimeForm = {
     cycleResidual: DPTimeBankCycle['residualDestination'];
   };
   externalCoverageRule: DPOvertimePolicy['externalCoverageRule'];
+  rules: PolicyRulesForm;
 };
 
 type PanelState =
@@ -94,6 +98,20 @@ function defaultCategory(index = 0): CategoryForm {
   };
 }
 
+/** Faixas com que uma política nova nasce; o operador ajusta conforme a CCT ou o acordo individual. */
+function legalCategories(): CategoryForm[] {
+  const category = (id: string, name: string, trigger: DPOvertimeCategory['trigger'], ratePercent: string, destination: DPOvertimeCategory['destination']): CategoryForm =>
+    ({ id, name, trigger, ratePercent, destination, bankCreditFactor: '', requiresApproval: destination === 'payroll' && trigger === 'workday' });
+  return [
+    category('HE1 - 50%', 'Hora extra 50%', 'workday', '50', 'payroll'),
+    category('HE2.1 - 100%', 'Hora extra 100% - Feriado', 'holiday', '100', 'payroll'),
+    category('HE2.1.2 - 100%', 'Hora extra 100% - Domingo', 'sunday', '100', 'payroll'),
+    // A lei só garante 100% no descanso semanal; outra folga (ex.: a segunda do 5x2) depende da CCT.
+    category('folga', 'Trabalho em dia de folga', 'rest_day', '0', 'review'),
+    category('fora-da-escala', 'Trabalho fora da escala', 'unplanned_work', '0', 'review'),
+  ];
+}
+
 function formFor(item?: DPOvertimePolicy): OvertimeForm {
   return {
     name: item?.name ?? '',
@@ -102,13 +120,14 @@ function formFor(item?: DPOvertimePolicy): OvertimeForm {
     applicability: item?.applicability ?? { scope: { kind: 'company' } },
     validFrom: item?.validFrom ?? new Date().toISOString().slice(0, 10),
     validTo: item?.validTo ?? '',
-    dailyOvertimeLimit: item?.dailyOvertimeLimitMinutes ? formatDuration(item.dailyOvertimeLimitMinutes) : '',
+    // Política nova nasce com o limite legal de 2h por dia (CLT art. 59).
+    dailyOvertimeLimit: item?.dailyOvertimeLimitMinutes ? formatDuration(item.dailyOvertimeLimitMinutes) : item ? '' : '02:00',
     weeklyOvertimeLimit: item?.weeklyOvertimeLimitMinutes ? formatDuration(item.weeklyOvertimeLimitMinutes) : '',
     categories: item?.categories.map((category) => ({
       ...category,
       ratePercent: String(category.ratePercent),
       bankCreditFactor: category.bankCreditFactor == null ? '' : String(category.bankCreditFactor),
-    })) ?? [defaultCategory()],
+    })) ?? legalCategories(),
     timeBank: {
       enabled: item?.timeBank.enabled ?? false,
       allowNegativeBalance: item?.timeBank.allowNegativeBalance ?? false,
@@ -116,14 +135,46 @@ function formFor(item?: DPOvertimePolicy): OvertimeForm {
       negativeLimit: item?.timeBank.negativeLimitMinutes ? formatDuration(item.timeBank.negativeLimitMinutes) : '',
       expirationDays: item?.timeBank.expirationDays == null ? '' : String(item.timeBank.expirationDays),
       expiredBalanceDestination: item?.timeBank.expiredBalanceDestination ?? 'review',
-      cyclePreset: presetOf(item?.timeBank.cycle),
-      cycleUnit: item?.timeBank.cycle?.unit ?? 'day',
-      cycleLength: item?.timeBank.cycle ? String(item.timeBank.cycle.length) : '',
-      cycleAnchorDate: item?.timeBank.cycle?.anchorDate ?? item?.validFrom ?? new Date().toISOString().slice(0, 10),
+      // O ciclo do banco é sempre mensal; o editor não oferece outro tamanho.
+      cyclePreset: 'monthly',
+      cycleUnit: 'month',
+      cycleLength: '1',
+      cycleAnchorDate: item?.timeBank.cycle?.anchorDate ?? `${(item?.validFrom ?? new Date().toISOString().slice(0, 10)).slice(0, 7)}-01`,
       cycleResidual: item?.timeBank.cycle?.residualDestination ?? 'review',
     },
     externalCoverageRule: item?.externalCoverageRule ?? 'origin',
+    rules: policyRulesFormFor(item),
   };
+}
+
+const WIZARD_STEPS: WizardStep[] = [
+  { id: 'identity', label: 'Identificação', description: 'Nome, referência da CCT e cobertura em outra unidade.' },
+  { id: 'scope', label: 'Abrangência e vigência', description: 'Quem a política atende e a partir de quando vale.' },
+  { id: 'rules', label: 'Limites e tolerâncias', description: 'Limites de hora extra, tolerâncias de ponto e intervalo.' },
+  { id: 'categories', label: 'Faixas de hora extra', description: 'Em cada situação, quanto a hora vale e para onde vai.' },
+  { id: 'bank', label: 'Banco de horas', description: 'Saldo, limites e o que fazer com o resíduo de cada mês.' },
+  { id: 'review', label: 'Revisão', description: 'Confira o resumo e salve como rascunho ou publique.' },
+];
+
+/** Confere só os campos da etapa, para o erro aparecer onde o operador está. */
+function stepError(index: number, form: OvertimeForm): string | null {
+  try {
+    if (index === 0 && form.name.trim().length < 2) throw new Error('Informe um nome com pelo menos 2 caracteres.');
+    if (index === 1) {
+      if (!form.validFrom) throw new Error('Informe o início da vigência.');
+      if (form.validTo && form.validTo < form.validFrom) throw new Error('O fim da vigência deve ser posterior ao início.');
+      if (form.applicability.scope.kind !== 'company' && !form.applicability.scope.id) throw new Error('Selecione a abrangência da política.');
+    }
+    if (index === 2) {
+      optionalDuration(form.dailyOvertimeLimit, 'O limite de hora extra por dia');
+      optionalDuration(form.weeklyOvertimeLimit, 'O limite de hora extra por semana');
+      policyRulesFromForm(form.rules);
+    }
+    if (index === 3 || index === 4 || index === 5) buildPayload(form);
+    return null;
+  } catch (failure) {
+    return failure instanceof Error ? failure.message : 'Revise os campos desta etapa.';
+  }
 }
 
 function statusVariant(status: DPOvertimePolicy['status']) {
@@ -176,6 +227,7 @@ function buildPayload(form: OvertimeForm) {
       destination: category.destination,
       ...(category.destination === 'time_bank' ? { bankCreditFactor } : {}),
       requiresApproval: category.requiresApproval,
+      ...(category.destination === 'payroll' && category.mandatoryPayroll ? { mandatoryPayroll: true } : {}),
     };
   });
   if (!form.timeBank.enabled && categories.some((category) => category.destination === 'time_bank')) throw new Error('Ative o banco de horas para usar uma faixa com esse destino.');
@@ -185,6 +237,7 @@ function buildPayload(form: OvertimeForm) {
   const expirationDays = form.timeBank.expirationDays ? Number(form.timeBank.expirationDays) : undefined;
   if (expirationDays !== undefined && (!Number.isInteger(expirationDays) || expirationDays <= 0)) throw new Error('A validade do banco deve ser informada em dias inteiros.');
   const cycle = buildCycle(form.timeBank);
+  const rules = policyRulesFromForm(form.rules);
 
   return {
     name: form.name.trim(),
@@ -206,6 +259,8 @@ function buildPayload(form: OvertimeForm) {
       ...(form.timeBank.enabled && cycle ? { cycle } : {}),
     },
     externalCoverageRule: form.externalCoverageRule,
+    ...(rules.tolerances ? { tolerances: rules.tolerances } : {}),
+    ...(rules.intrajornada ? { intrajornada: rules.intrajornada } : {}),
   };
 }
 
@@ -225,7 +280,7 @@ const destinationLabels: Record<DPOvertimeCategory['destination'], string> = {
 };
 
 export function DPSettingsOvertime() {
-  const { permissions, isDefaultAdmin, activeUsers, user } = useAuth();
+  const { permissions, isDefaultAdmin, activeUsers, user } = useAuth({ directory: true });
   const canManage = Boolean(
     (isDefaultAdmin || permissions.dp?.settings?.manageTime === true)
     && user
@@ -242,17 +297,28 @@ export function DPSettingsOvertime() {
   const [saving, setSaving] = useState(false);
   const [confirmingArchive, setConfirmingArchive] = useState(false);
   const archiveTriggerRef = useRef<HTMLButtonElement>(null);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [highestStep, setHighestStep] = useState(0);
+  const [initialJson, setInitialJson] = useState('');
+  const [publishOnSave, setPublishOnSave] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const keepFeedbackRef = useRef(false);
 
   const editing = panel?.mode === 'edit' || panel?.mode === 'create';
   const item = panel && panel.mode !== 'create' ? panel.item : panel?.supersedes ?? null;
 
   useEffect(() => {
-    setSaveError(null);
     setConfirmingArchive(false);
-    if (panel?.mode === 'edit') setForm(formFor(panel.item));
-    if (panel?.mode === 'create') {
-      const nextForm = formFor(panel.supersedes);
-      setForm(panel.supersedes ? { ...nextForm, validFrom: '', validTo: '' } : nextForm);
+    if (keepFeedbackRef.current) keepFeedbackRef.current = false;
+    else { setSaveError(null); setNotice(null); }
+    if (panel?.mode === 'edit' || panel?.mode === 'create') {
+      const nextForm = panel.mode === 'edit' ? formFor(panel.item) : formFor(panel.supersedes);
+      const opened = panel.mode === 'create' && panel.supersedes ? { ...nextForm, validFrom: '', validTo: '' } : nextForm;
+      setForm(opened);
+      setInitialJson(JSON.stringify(opened));
+      setStepIndex(0);
+      setHighestStep(0);
+      setPublishOnSave(false);
     }
   }, [panel]);
 
@@ -281,6 +347,8 @@ export function DPSettingsOvertime() {
           action: 'update',
           data: {
             ...payload,
+            // Seção desligada apaga a regra do rascunho.
+            ...policyRulesFromForm(form.rules),
             description: form.description.trim() || null,
             collectiveAgreementReference: form.collectiveAgreementReference.trim() || null,
             validTo: form.validTo || null,
@@ -288,10 +356,25 @@ export function DPSettingsOvertime() {
             weeklyOvertimeLimitMinutes: optionalDuration(form.weeklyOvertimeLimit, 'O limite de hora extra por semana') ?? null,
           },
         });
+        keepFeedbackRef.current = true;
+        setNotice('Rascunho salvo. Ele ainda não vale: publique para ativar.');
         setPanel({ mode: 'view', item: updated });
       } else if (panel?.mode === 'create') {
         const created = await create({ ...payload, ...(panel.supersedes ? { supersedesId: panel.supersedes.id } : {}) });
-        setPanel({ mode: 'view', item: created });
+        keepFeedbackRef.current = true;
+        if (publishOnSave) {
+          try {
+            const published = await update(created.id, { action: 'publish' });
+            setNotice('Política criada e publicada.');
+            setPanel({ mode: 'view', item: published });
+          } catch (publishFailure) {
+            setSaveError(`O rascunho foi salvo, mas não foi possível publicar: ${publishFailure instanceof Error ? publishFailure.message : 'erro desconhecido'}`);
+            setPanel({ mode: 'view', item: created });
+          }
+        } else {
+          setNotice('Rascunho criado. Ele ainda não vale: confira e use “Publicar política” para ativar.');
+          setPanel({ mode: 'view', item: created });
+        }
       }
     } catch (saveFailure) {
       setSaveError(saveFailure instanceof Error ? saveFailure.message : 'Não foi possível salvar a política.');
@@ -370,7 +453,7 @@ export function DPSettingsOvertime() {
         {items.length === 0 ? <p className="px-5 py-12 text-center text-sm text-ds-ink-muted">Nenhuma política cadastrada. Crie a primeira como rascunho.</p> : visibleItems.length === 0 ? <EmptyResults title={statusItems.length === 0 ? `Nenhuma política ${listStatus === 'active' ? 'ativa' : 'arquivada'}.` : 'Nenhuma política encontrada com essa busca.'} onClear={() => setSearch('')} /> : null}
       </ListShell>
 
-      <SidePanel open={!!panel} onOpenChange={(open) => { if (!open) setPanel(null); }} kicker={panel?.mode === 'create' ? (panel.supersedes ? 'Nova versão' : 'Nova política') : panel?.mode === 'edit' ? 'Editar política' : `Hora extra · v${item?.version ?? 1}`} title={editing ? (form.name || 'Sem nome') : (item?.name ?? '')} subtitle="Abrangência, vigência, tolerância geral, faixas e banco de horas.">
+      <SidePanel open={panel?.mode === 'view'} onOpenChange={(open) => { if (!open) setPanel(null); }} kicker={`Hora extra · v${item?.version ?? 1}`} title={item?.name ?? ''} subtitle="Abrangência, vigência, tolerâncias, faixas e banco de horas.">
         {panel && !editing && item ? (
           <>
             <PanelSection title="Aplicação">
@@ -388,6 +471,7 @@ export function DPSettingsOvertime() {
                 {item.timeBank.enabled && item.timeBank.cycle ? <PanelField label="Saldo no fim do ciclo">{RESIDUAL_LABELS[item.timeBank.cycle.residualDestination]}</PanelField> : null}
               </div>
             </PanelSection>
+            <PolicyRulesView policy={item} />
             <PanelSection title="Faixas" aside={`${item.categories.length}`}>
               {item.categories.map((category) => (
                 <div key={category.id} className="rounded-ds-md border border-ds-divider px-3 py-2.5">
@@ -396,10 +480,12 @@ export function DPSettingsOvertime() {
                     {triggerLabels[category.trigger]}
                     {category.trigger === 'specific_weekdays' && category.weekdays?.length ? ` (${category.weekdays.map((day) => WEEKDAY_LABELS[day]).join(', ')})` : ''}
                     {' · '}{destinationLabels[category.destination]}
+                    {category.mandatoryPayroll ? ' · pagamento obrigatório' : ''}
                   </p>
                 </div>
               ))}
             </PanelSection>
+            {notice ? <p role="status" className="rounded-ds-btn border border-ds-divider bg-ds-surface px-3.5 py-3 text-[12.5px] font-semibold text-ds-ink-2">{notice}</p> : null}
             <TimeConfigurationNotice>Somente configuração: nenhuma hora ou valor é calculado ao publicar.</TimeConfigurationNotice>
             {saveError ? <p role="alert" className="rounded-ds-btn border border-ds-confirm-border bg-ds-confirm-bg px-3.5 py-3 text-[12.5px] font-semibold text-ds-confirm-ink">{saveError}</p> : null}
             <div className="mt-auto space-y-3 border-t border-ds-divider pt-4">
@@ -423,23 +509,84 @@ export function DPSettingsOvertime() {
           </>
         ) : null}
 
-        {panel && editing ? (
-          <form className="flex flex-1 flex-col gap-5" onSubmit={(event) => { event.preventDefault(); void savePolicy(); }} noValidate>
-            <Field label="Nome" htmlFor="overtime-name"><Input id="overtime-name" className={fieldInputClass} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="Ex.: CCT São Luís 2026" /></Field>
-            <Field label="Descrição" htmlFor="overtime-description" requirement="opcional"><textarea id="overtime-description" className={`${fieldInputClass} min-h-20 py-2`} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} /></Field>
-            <Field label="Referência da CCT ou acordo" htmlFor="overtime-agreement" requirement="opcional" hint="Referência informativa. O sistema não interpreta o documento automaticamente."><Input id="overtime-agreement" className={fieldInputClass} value={form.collectiveAgreementReference} onChange={(event) => setForm((current) => ({ ...current, collectiveAgreementReference: event.target.value }))} placeholder="Ex.: CCT 2026 · cláusula 12" /></Field>
-            <PanelSection title="Abrangência"><DPTimeApplicabilityFields value={form.applicability} onChange={(applicability) => setForm((current) => ({ ...current, applicability }))} units={activeOperationalUnits(units)} unitOrganizations={activeOperationalUnits(unitOrganizations)} unitGroups={unitGroups} roles={roles} functions={functions} people={activeUsers} /></PanelSection>
-            <PanelSection title="Vigência e limites">
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Início" htmlFor="overtime-valid-from"><Input id="overtime-valid-from" type="date" className={fieldInputClass} value={form.validFrom} onChange={(event) => setForm((current) => ({ ...current, validFrom: event.target.value }))} /></Field>
-                <Field label="Fim" htmlFor="overtime-valid-to" requirement="opcional"><Input id="overtime-valid-to" type="date" className={fieldInputClass} value={form.validTo} onChange={(event) => setForm((current) => ({ ...current, validTo: event.target.value }))} /></Field>
-                <Field label="Limite de hora extra por dia" htmlFor="overtime-daily-limit" requirement="opcional" hint="Máximo de horas extras reconhecidas automaticamente no dia. Não é o total da jornada. O excedente deverá seguir para revisão. Use HH:MM."><Input id="overtime-daily-limit" className={`${fieldInputClass} font-ds-mono`} value={form.dailyOvertimeLimit} onChange={(event) => setForm((current) => ({ ...current, dailyOvertimeLimit: event.target.value }))} placeholder="02:00" /></Field>
-                <Field label="Limite de hora extra por semana" htmlFor="overtime-weekly-limit" requirement="opcional" hint="Máximo acumulado de horas extras reconhecidas automaticamente na semana. O excedente deverá seguir para revisão. Use HH:MM."><Input id="overtime-weekly-limit" className={`${fieldInputClass} font-ds-mono`} value={form.weeklyOvertimeLimit} onChange={(event) => setForm((current) => ({ ...current, weeklyOvertimeLimit: event.target.value }))} placeholder="10:00" /></Field>
-              </div>
-            </PanelSection>
-            <PanelSection title="Faixas de hora extra" aside={`${form.categories.length}`}>
+      </SidePanel>
+
+      {panel && editing ? (
+        <WizardModal
+          open
+          onOpenChange={(open) => { if (!open) setPanel(item ? { mode: 'view', item } : null); }}
+          mode={panel.mode === 'edit' ? 'edit' : 'new'}
+          stepper="sidebar"
+          saveMode="final"
+          sidebarWidth={360}
+          height={800}
+          steps={WIZARD_STEPS}
+          stepIndex={stepIndex}
+          highestStep={highestStep}
+          onStepChange={(index) => { setSaveError(null); setStepIndex(index); setHighestStep((current) => Math.max(current, index)); }}
+          onValidateStep={(index) => {
+            const message = stepError(index, form);
+            setSaveError(message);
+            return message === null;
+          }}
+          title={panel.mode === 'edit' ? 'Editar política de hora extra' : panel.supersedes ? 'Nova versão da política' : 'Nova política de hora extra'}
+          description="Abrangência, vigência, tolerâncias, faixas e banco de horas."
+          submitLabel={publishOnSave ? 'Salvar e publicar' : 'Salvar rascunho'}
+          onSubmit={() => void savePolicy()}
+          submitting={saving}
+          dirty={JSON.stringify(form) !== initialJson}
+          sidebar={
+            <div className="space-y-5">
+              <p className="text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-ds-accent-kicker">{panel.mode === 'edit' ? 'Editar política' : panel.supersedes ? 'Nova versão' : 'Nova política'}</p>
+              <p className={cn('wrap-break-word text-[30px] font-extrabold leading-[1.05] tracking-[-0.03em]', !form.name.trim() && 'text-ds-on-dark-muted')}>{form.name.trim() || 'Sem nome'}</p>
+              <dl className="space-y-2.5 rounded-ds-btn-lg bg-white/6 p-4 text-[12.5px]">
+                <div className="flex justify-between gap-3"><dt className="text-ds-on-dark-muted">Abrangência</dt><dd className="text-right font-bold">{applicabilityLabel(form.applicability, { unitNames, unitGroupNames: groupNames, unitOrganizationNames: organizationNames })}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-ds-on-dark-muted">Vigência</dt><dd className="text-right font-bold">{form.validFrom ? formatValidityBR(form.validFrom, form.validTo || undefined) : 'A definir'}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-ds-on-dark-muted">Faixas</dt><dd className="font-bold">{form.categories.length}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-ds-on-dark-muted">Banco de horas</dt><dd className="font-bold">{form.timeBank.enabled ? 'Ciclo mensal' : 'Desativado'}</dd></div>
+              </dl>
+            </div>
+          }
+          footerNote="Salvar ou publicar não calcula ponto nem gera valor financeiro."
+        >
+          <div className="space-y-5">
+            {saveError ? <p role="alert" className="rounded-ds-btn border border-ds-confirm-border bg-ds-confirm-bg px-3.5 py-3 text-[12.5px] font-semibold text-ds-confirm-ink">{saveError}</p> : null}
+            {stepIndex === 0 ? (
+              <>
+                <Field label="Nome" htmlFor="overtime-name"><Input id="overtime-name" className={fieldInputClass} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="Ex.: CCT São Luís 2026" /></Field>
+                <Field label="Descrição" htmlFor="overtime-description" requirement="opcional"><textarea id="overtime-description" className={`${fieldInputClass} min-h-20 py-2`} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} /></Field>
+                <Field label="Referência da CCT ou acordo" htmlFor="overtime-agreement" requirement="opcional" hint="Referência informativa. O sistema não interpreta o documento automaticamente."><Input id="overtime-agreement" className={fieldInputClass} value={form.collectiveAgreementReference} onChange={(event) => setForm((current) => ({ ...current, collectiveAgreementReference: event.target.value }))} placeholder="Ex.: CCT 2026 · cláusula 12" /></Field>
+                <Field label="Cobertura em outra unidade" htmlFor="overtime-external-coverage" hint={<span className="inline-flex items-center gap-1.5">Define qual política considerar quando a pessoa cobre um turno fora da unidade de origem.<InfoTooltip title="Cobertura externa"><p>A cobertura não muda o vínculo da pessoa e não participa das metas da unidade de execução.</p><p>Escolha revisão manual quando a CCT aplicável depender de análise humana.</p></InfoTooltip></span>}>
+                  <OvertimeSelect id="overtime-external-coverage" value={form.externalCoverageRule} onChange={(event) => setForm((current) => ({ ...current, externalCoverageRule: event.target.value as DPOvertimePolicy['externalCoverageRule'] }))}><option value="origin">Usar regra da unidade de origem</option><option value="execution_unit">Usar regra da unidade de execução</option><option value="manual_review">Enviar para revisão manual</option></OvertimeSelect>
+                </Field>
+              </>
+            ) : null}
+            {stepIndex === 1 ? (
+              <>
+                <PanelSection title="Abrangência"><DPTimeApplicabilityFields value={form.applicability} onChange={(applicability) => setForm((current) => ({ ...current, applicability }))} units={activeOperationalUnits(units)} unitOrganizations={activeOperationalUnits(unitOrganizations)} unitGroups={unitGroups} roles={roles} functions={functions} people={activeUsers} /></PanelSection>
+                <PanelSection title="Vigência">
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Início" htmlFor="overtime-valid-from"><Input id="overtime-valid-from" type="date" className={fieldInputClass} value={form.validFrom} onChange={(event) => setForm((current) => ({ ...current, validFrom: event.target.value }))} /></Field>
+                    <Field label="Fim" htmlFor="overtime-valid-to" requirement="opcional"><Input id="overtime-valid-to" type="date" className={fieldInputClass} value={form.validTo} onChange={(event) => setForm((current) => ({ ...current, validTo: event.target.value }))} /></Field>
+                  </div>
+                </PanelSection>
+              </>
+            ) : null}
+            {stepIndex === 2 ? (
+              <>
+                <PanelSection title="Limites de hora extra">
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Limite de hora extra por dia" htmlFor="overtime-daily-limit" requirement="opcional" hint="Máximo de horas extras reconhecidas automaticamente no dia. Não é o total da jornada. O excedente deverá seguir para revisão. Use HH:MM."><Input id="overtime-daily-limit" className={`${fieldInputClass} font-ds-mono`} value={form.dailyOvertimeLimit} onChange={(event) => setForm((current) => ({ ...current, dailyOvertimeLimit: event.target.value }))} placeholder="02:00" /></Field>
+                    <Field label="Limite de hora extra por semana" htmlFor="overtime-weekly-limit" requirement="opcional" hint="Máximo acumulado de horas extras reconhecidas automaticamente na semana. O excedente deverá seguir para revisão. Use HH:MM."><Input id="overtime-weekly-limit" className={`${fieldInputClass} font-ds-mono`} value={form.weeklyOvertimeLimit} onChange={(event) => setForm((current) => ({ ...current, weeklyOvertimeLimit: event.target.value }))} placeholder="10:00" /></Field>
+                  </div>
+                </PanelSection>
+                <PolicyRulesFields value={form.rules} onChange={(rules) => setForm((current) => ({ ...current, rules }))} />
+              </>
+            ) : null}
+            {stepIndex === 3 ? (
+              <PanelSection title="Faixas de hora extra" aside={`${form.categories.length}`}>
               <TimeConfigurationNotice>
-                A tolerância fica na jornada de cada pessoa, não aqui. Para uma CCT com 50% nos dias comuns, crie uma faixa geral e cadastre domingo e feriado em faixas separadas. Feriado é a condição mais específica e deve prevalecer na apuração futura.
+                Para uma CCT com 50% nos dias comuns, crie uma faixa geral e cadastre domingo e feriado em faixas separadas. Feriado é a condição mais específica e deve prevalecer na apuração futura.
               </TimeConfigurationNotice>
               <div className="space-y-3">
                 {form.categories.map((category, index) => (
@@ -481,44 +628,55 @@ export function DPSettingsOvertime() {
                         </div>
                       </Field>
                       <Field label="Destino" htmlFor={`overtime-category-destination-${index}`}><OvertimeSelect id={`overtime-category-destination-${index}`} value={category.destination} onChange={(event) => updateCategory(index, { destination: event.target.value as DPOvertimeCategory['destination'], bankCreditFactor: event.target.value === 'time_bank' ? (category.bankCreditFactor || '1') : '' })}>{Object.entries(destinationLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</OvertimeSelect></Field>
-                      {category.destination === 'time_bank' ? <Field label="Fator de crédito" htmlFor={`overtime-category-factor-${index}`} hint="1,5 credita 1h30 para cada hora apurada."><Input id={`overtime-category-factor-${index}`} type="number" min={0.01} step="0.01" className={fieldInputClass} value={category.bankCreditFactor} onChange={(event) => updateCategory(index, { bankCreditFactor: event.target.value })} /></Field> : null}
+                      {category.destination === 'time_bank' ? <Field label="Fator de crédito" htmlFor={`overtime-category-factor-${index}`} hint="1 = hora por hora (regra geral). Mude só se a convenção prever outra proporção."><Input id={`overtime-category-factor-${index}`} type="number" min={0.01} step="0.01" className={fieldInputClass} value={category.bankCreditFactor} onChange={(event) => updateCategory(index, { bankCreditFactor: event.target.value })} /></Field> : null}
                     </div>
+                    {category.destination === 'payroll' ? <label className="flex items-center justify-between gap-3 text-xs font-bold text-ds-ink-2"><span>Pagamento obrigatório: o dia desta faixa não vai para o banco</span><Switch aria-label={`Pagamento obrigatório na faixa ${index + 1}`} checked={Boolean(category.mandatoryPayroll)} onCheckedChange={(mandatoryPayroll) => updateCategory(index, { mandatoryPayroll })} /></label> : null}
                     <label className="flex items-center justify-between gap-3 text-xs font-bold text-ds-ink-2"><span>Exigir autorização antes do destino</span><Switch aria-label={`Exigir autorização na faixa ${index + 1}`} checked={category.requiresApproval} onCheckedChange={(requiresApproval) => updateCategory(index, { requiresApproval })} /></label>
                   </div>
                 ))}
                 <Button type="button" variant="ds-secondary" size="sm" onClick={() => setForm((current) => ({ ...current, categories: [...current.categories, defaultCategory(current.categories.length)] }))}><Plus className="mr-1.5 h-4 w-4" />Adicionar faixa</Button>
               </div>
-            </PanelSection>
-            <PanelSection title="Banco de horas">
+              </PanelSection>
+            ) : null}
+            {stepIndex === 4 ? (
+              <PanelSection title="Banco de horas">
               <label className="flex items-center justify-between gap-3 text-[13px] font-bold text-ds-ink-2"><span>Permitir destino para banco de horas</span><Switch aria-label="Ativar banco de horas" checked={form.timeBank.enabled} onCheckedChange={(enabled) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, enabled } }))} /></label>
               {form.timeBank.enabled ? <div className="space-y-3">
                 <label className="flex items-center justify-between gap-3 text-xs font-bold text-ds-ink-2"><span>Permitir saldo negativo</span><Switch aria-label="Permitir saldo negativo" checked={form.timeBank.allowNegativeBalance} onCheckedChange={(allowNegativeBalance) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, allowNegativeBalance } }))} /></label>
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Limite positivo" htmlFor="time-bank-positive" requirement="opcional" hint="Use HH:MM."><Input id="time-bank-positive" className={`${fieldInputClass} font-ds-mono`} value={form.timeBank.positiveLimit} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, positiveLimit: event.target.value } }))} /></Field>
                   <Field label="Limite negativo" htmlFor="time-bank-negative" requirement="opcional" hint="Use HH:MM."><Input id="time-bank-negative" className={`${fieldInputClass} font-ds-mono`} value={form.timeBank.negativeLimit} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, negativeLimit: event.target.value } }))} /></Field>
-                  <Field label="Validade do saldo" htmlFor="time-bank-expiration" requirement="opcional" hint="Em dias."><Input id="time-bank-expiration" type="number" min={1} className={fieldInputClass} value={form.timeBank.expirationDays} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, expirationDays: event.target.value } }))} /></Field>
-                  <Field label="Destino ao vencer" htmlFor="time-bank-expired"><OvertimeSelect id="time-bank-expired" value={form.timeBank.expiredBalanceDestination} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, expiredBalanceDestination: event.target.value as OvertimeForm['timeBank']['expiredBalanceDestination'] } }))}><option value="review">Revisão manual</option><option value="payroll">Folha</option><option value="forfeit">Descartar saldo</option></OvertimeSelect></Field>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Ciclo do banco" htmlFor="time-bank-cycle" hint="Período em que o saldo é apurado; no fim, o residual segue o destino escolhido."><OvertimeSelect id="time-bank-cycle" value={form.timeBank.cyclePreset} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, cyclePreset: event.target.value as CyclePreset } }))}>{(Object.keys(CYCLE_PRESET_LABELS) as CyclePreset[]).map((key) => <option key={key} value={key}>{CYCLE_PRESET_LABELS[key]}</option>)}</OvertimeSelect></Field>
-                  {form.timeBank.cyclePreset !== 'none' ? <Field label="Marco inicial" htmlFor="time-bank-anchor" hint="Primeiro dia do primeiro ciclo."><Input id="time-bank-anchor" type="date" className={fieldInputClass} value={form.timeBank.cycleAnchorDate} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, cycleAnchorDate: event.target.value } }))} /></Field> : null}
-                  {form.timeBank.cyclePreset === 'custom' ? <>
-                    <Field label="Tamanho do ciclo" htmlFor="time-bank-cycle-length"><Input id="time-bank-cycle-length" type="number" min={1} max={form.timeBank.cycleUnit === 'month' ? 12 : 366} className={fieldInputClass} value={form.timeBank.cycleLength} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, cycleLength: event.target.value } }))} /></Field>
-                    <Field label="Unidade" htmlFor="time-bank-cycle-unit" hint="Seis meses não são 180 dias."><OvertimeSelect id="time-bank-cycle-unit" value={form.timeBank.cycleUnit} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, cycleUnit: event.target.value as DPTimeBankCycle['unit'] } }))}><option value="day">Dias corridos</option><option value="month">Meses</option></OvertimeSelect></Field>
-                  </> : null}
-                  {form.timeBank.cyclePreset !== 'none' ? <Field label="Saldo no fim do ciclo" htmlFor="time-bank-residual"><OvertimeSelect id="time-bank-residual" value={form.timeBank.cycleResidual} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, cycleResidual: event.target.value as DPTimeBankCycle['residualDestination'] } }))}>{(Object.keys(RESIDUAL_LABELS) as Array<DPTimeBankCycle['residualDestination']>).map((key) => <option key={key} value={key}>{RESIDUAL_LABELS[key]}</option>)}</OvertimeSelect></Field> : null}
+                  <Field label="Ciclo do banco" htmlFor="time-bank-cycle-fixed" hint="O saldo é apurado todo mês; no fim, o resíduo segue o destino escolhido em Saldo no fim do ciclo."><Input id="time-bank-cycle-fixed" className={fieldInputClass} value="Mensal" readOnly /></Field>
+                  <Field label="Marco inicial" htmlFor="time-bank-anchor" hint="Primeiro dia do primeiro ciclo."><Input id="time-bank-anchor" type="date" className={fieldInputClass} value={form.timeBank.cycleAnchorDate} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, cycleAnchorDate: event.target.value } }))} /></Field>
+                  <Field label="Saldo no fim do ciclo" htmlFor="time-bank-residual"><OvertimeSelect id="time-bank-residual" value={form.timeBank.cycleResidual} onChange={(event) => setForm((current) => ({ ...current, timeBank: { ...current.timeBank, cycleResidual: event.target.value as DPTimeBankCycle['residualDestination'] } }))}>{(Object.keys(RESIDUAL_LABELS) as Array<DPTimeBankCycle['residualDestination']>).map((key) => <option key={key} value={key}>{RESIDUAL_LABELS[key]}</option>)}</OvertimeSelect></Field>
                 </div>
               </div> : <p className="text-xs text-ds-ink-muted">As faixas ficam disponíveis apenas para folha ou revisão manual.</p>}
-            </PanelSection>
-            <Field label="Cobertura em outra unidade" htmlFor="overtime-external-coverage" hint={<span className="inline-flex items-center gap-1.5">Define qual política considerar quando a pessoa cobre um turno fora da unidade de origem.<InfoTooltip title="Cobertura externa"><p>A cobertura não muda o vínculo da pessoa e não participa das metas da unidade de execução.</p><p>Escolha revisão manual quando a CCT aplicável depender de análise humana.</p></InfoTooltip></span>}>
-              <OvertimeSelect id="overtime-external-coverage" value={form.externalCoverageRule} onChange={(event) => setForm((current) => ({ ...current, externalCoverageRule: event.target.value as DPOvertimePolicy['externalCoverageRule'] }))}><option value="origin">Usar regra da unidade de origem</option><option value="execution_unit">Usar regra da unidade de execução</option><option value="manual_review">Enviar para revisão manual</option></OvertimeSelect>
-            </Field>
-            <TimeConfigurationNotice>Salvar ou publicar não calcula ponto nem gera valor financeiro.</TimeConfigurationNotice>
-            {saveError ? <p role="alert" className="rounded-ds-btn border border-ds-confirm-border bg-ds-confirm-bg px-3.5 py-3 text-[12.5px] font-semibold text-ds-confirm-ink">{saveError}</p> : null}
-            <div className="mt-auto grid grid-cols-2 gap-2 border-t border-ds-divider pt-4"><Button type="button" variant="ds-secondary" size="md" disabled={saving} onClick={() => item ? setPanel({ mode: 'view', item }) : setPanel(null)}>Cancelar</Button><Button type="submit" variant="primary-modal" size="md" loading={saving}>{panel.mode === 'edit' ? 'Salvar rascunho' : 'Criar rascunho'}</Button></div>
-          </form>
-        ) : null}
-      </SidePanel>
+              </PanelSection>
+            ) : null}
+            {stepIndex === 5 ? (
+              <>
+                <PanelSection title="Resumo">
+                  <dl className="space-y-2 text-[13px]">
+                    <div className="flex justify-between gap-3"><dt className="text-ds-ink-muted">Nome</dt><dd className="font-bold">{form.name.trim() || '—'}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-ds-ink-muted">Abrangência</dt><dd className="text-right font-bold">{applicabilityLabel(form.applicability, { unitNames, unitGroupNames: groupNames, unitOrganizationNames: organizationNames })}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-ds-ink-muted">Vigência</dt><dd className="font-bold">{formatValidityBR(form.validFrom, form.validTo || undefined)}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-ds-ink-muted">Faixas</dt><dd className="font-bold">{form.categories.map((category) => category.name).join(', ')}</dd></div>
+                    <div className="flex justify-between gap-3"><dt className="text-ds-ink-muted">Banco de horas</dt><dd className="font-bold">{form.timeBank.enabled ? `Ciclo mensal desde ${form.timeBank.cycleAnchorDate.split('-').reverse().join('/')} · fim do ciclo: ${RESIDUAL_LABELS[form.timeBank.cycleResidual]}` : 'Desativado'}</dd></div>
+                  </dl>
+                </PanelSection>
+                {panel.mode === 'create' ? (
+                  <label className="flex items-center justify-between gap-3 rounded-ds-btn-lg border border-ds-divider px-3 py-3 text-[13px] font-bold text-ds-ink-2">
+                    <span>Publicar assim que salvar<span className="block text-xs font-normal text-ds-ink-muted">Desligado, a política fica como rascunho e não vale até você publicar.</span></span>
+                    <Switch aria-label="Publicar assim que salvar" checked={publishOnSave} onCheckedChange={setPublishOnSave} />
+                  </label>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </WizardModal>
+      ) : null}
     </div>
   );
 }

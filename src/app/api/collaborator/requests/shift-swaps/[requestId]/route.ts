@@ -18,10 +18,10 @@ type Resource = { requestId: string; ownerId: string; workspaceId: string };
 
 const contract = defineSecurityContract({ schemaVersion: 1, id: 'collaborator.requests.shift-swaps.decide', version: 1,
   surface: { method: 'PATCH', path: '/api/collaborator/requests/shift-swaps/[requestId]' }, exposure: 'authenticated', identity: { kind: 'active-user' },
-  authorization: { kind: 'custom', strategy: 'shift-swap-participant-action' }, resourceScope: { kind: 'custom', strategy: 'shift-swap-participant' },
+  authorization: { kind: 'custom', strategy: 'shift-swap-participant-or-time-coverage' }, resourceScope: { kind: 'custom', strategy: 'shift-swap-participant-or-dp-unit' },
   input: { kind: 'schema', schema: 'shift-swap-decision', unknownFields: 'reject' }, effects: { mode: 'write', audit: 'server-authoritative' }, errorExposure: 'sanitized' });
 const enforcer = defineSecurityEnforcer<NextRequest, Context, unknown, ServerUserContext, DecideShiftSwapInput, Resource>({
-  id: 'collaborator-shift-swap-decision-v1', guarantees: ['authenticated-user', 'active-user', 'authorization:shift-swap-participant-action', 'scope:shift-swap-participant', 'input-validated', 'fields-allowlisted'],
+  id: 'collaborator-shift-swap-decision-v2', guarantees: ['authenticated-user', 'active-user', 'authorization:shift-swap-participant-or-time-coverage', 'scope:shift-swap-participant-or-dp-unit', 'input-validated', 'fields-allowlisted'],
   async enforce({ request, routeContext }) {
     const current = await requireUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
     if (current.userDoc.id !== current.decoded.uid) throw new AppError({ code: 'SHIFT_SWAP_OWNER_MISMATCH', kind: 'AUTHORIZATION' });

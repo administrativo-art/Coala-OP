@@ -91,22 +91,26 @@ export function resolvePublicationPolicy(documentTypeCode: string | null | undef
   return overrides?.[documentTypeCode] ?? DEFAULT_DOCUMENT_PUBLICATION_POLICY[documentTypeCode] ?? never;
 }
 
-export function isPublishedToEmployee(doc: { publication?: DocumentPublication | null; documentTypeCode?: string | null; deletedAt?: unknown }) {
-  return doc.publication?.status === 'published' && Boolean(doc.documentTypeCode) && doc.documentTypeCode !== 'UNKNOWN_DOCUMENT' && !doc.deletedAt;
+export function isPublishedToEmployee(doc: { publication?: DocumentPublication | null; documentTypeCode?: string | null; deletedAt?: unknown;
+  accessPolicyId?: string | null; signatureRequired?: boolean; signatureStatus?: string | null }) {
+  return doc.accessPolicyId !== 'ADMIN_ONLY' && (!doc.signatureRequired || doc.signatureStatus === 'signed')
+    && doc.publication?.status === 'published' && Boolean(doc.documentTypeCode) && doc.documentTypeCode !== 'UNKNOWN_DOCUMENT' && !doc.deletedAt;
 }
 
 /**
  * Publicação automática no momento certo: só quando a política do tipo é automática e o gatilho aconteceu. Documento
  * que exige assinatura só é publicado assinado; tipo "nunca" e "manual" não publicam sozinhos.
  */
-export function shouldAutoPublish(policy: DocumentPublicationPolicy, event: DocumentPublicationTrigger, doc: { signatureRequired?: boolean; signatureStatus?: string | null }) {
+export function shouldAutoPublish(policy: DocumentPublicationPolicy, event: DocumentPublicationTrigger, doc: { signatureRequired?: boolean; signatureStatus?: string | null; accessPolicyId?: string | null }) {
+  if (doc.accessPolicyId === 'ADMIN_ONLY') return false;
   if (policy.mode !== 'automatic') return false;
   if (doc.signatureRequired && doc.signatureStatus !== 'signed') return false;
   return policy.trigger === event || (policy.trigger === 'validated' && event === 'signed');
 }
 
 /** Pode publicar manualmente: nunca para tipo "nunca", não identificado ou documento com assinatura pendente. */
-export function canPublishManually(policy: DocumentPublicationPolicy, doc: { documentTypeCode?: string | null; signatureRequired?: boolean; signatureStatus?: string | null; employeeId?: string | null }) {
+export function canPublishManually(policy: DocumentPublicationPolicy, doc: { documentTypeCode?: string | null; signatureRequired?: boolean; signatureStatus?: string | null; employeeId?: string | null; accessPolicyId?: string | null }) {
+  if (doc.accessPolicyId === 'ADMIN_ONLY') return false;
   if (!doc.employeeId || !doc.documentTypeCode || doc.documentTypeCode === 'UNKNOWN_DOCUMENT') return false;
   if (policy.mode === 'never') return false;
   return !doc.signatureRequired || doc.signatureStatus === 'signed';

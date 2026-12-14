@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { exportOwnRepPReceipts } from '@/features/dp/rep-p/service.server';
@@ -26,7 +27,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUse
   guarantees: ['authenticated-user', 'active-user', 'owner-checked', 'input-validated', 'fields-allowlisted'],
   async enforce({ request }) {
     const actor = await requireAuthenticatedUser(request).catch((cause) => rethrowServerAuthenticationFailure(cause));
-    const parsed = repPOwnHistorySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()));
+    const parsed = repPOwnHistorySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!parsed.success) throw new AppError({ code: 'REP_P_RECEIPT_ARCHIVE_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Período de exportação inválido.' });
     return { actor, input: parsed.data, resource: { workspaceId: actor.workspace_id, employeeId: actor.decoded.uid } };
   },

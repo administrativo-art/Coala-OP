@@ -33,6 +33,8 @@ Nenhuma tela foi conferida em emulador ou aparelho neste levantamento. Medidas, 
 
 ## Princípios
 
+**Decidido em 12/12/2026 — revisão de nota de compra local:** durante o envio, a ação existente mostra “Lendo nota”. A revisão mostra separadamente leitura concluída, parcial, sem dados ou falha, com campos a conferir. Data e valor ausentes ficam vazios; valor em edição usa BRL/pt-BR, preserva a digitação de centenas/milhares e a limpeza do campo. A nota anexada pode ser visualizada, inclusive páginas de PDF. Uma nova leitura não substitui correções locais; o rascunho cifrado acompanha o mesmo envio e o CNPJ completo do estabelecimento, sem vínculo fiscal por nome/raiz. Consulta de cadastro negada não equivale a CNPJ ausente e não bloqueia preenchimento manual.
+
 **Decidido em 27/10/2026 — ponto offline transparente:** preparação e renovação são automáticas, sem tela de autorização/atestação nem status técnico de prontidão. A ação principal permanece **Registrar ponto** com e sem internet. A fonte local é rotulada **Horário do registro**, e a confirmação local informa que o ponto foi salvo no aparelho e será enviado automaticamente. Comprovante e confirmação oficial aparecem somente depois do envio confirmado. O selo de ensaio permanece explícito. Quando a unidade escalada não está liberada no vínculo, mostrar unidade da escala e unidade de registro separadamente; o seletor oferece somente unidades já liberadas. A tela não altera o vínculo.
 
 **Decidido em 30/10/2026 — permissão de localização preparada uma vez:** na primeira abertura de **Ponto** após a atualização, o Coala Go solicita a permissão de localização em primeiro plano. A concessão permanece no aplicativo, independentemente do turno, mas nenhuma leitura acontece fora da confirmação de uma batida cujo turno e unidade estejam configurados para coleta. Negar não bloqueia o ponto e a caixa do sistema não reaparece automaticamente a cada abertura; a ação contextual continua disponível quando necessário. O app nunca pede localização em segundo plano para a coleta pontual.
@@ -364,7 +366,7 @@ Uma ação principal por rodapé. Rótulo no formato verbo + objeto ("Baixar atu
 | Signage | Lista de unidades; depois o painel da unidade; depois o guia em passos | Como está hoje |
 | Ponto | Operação de hoje; cartões abrem Registros, Histórico de ajustes, Banco de horas e Espelhos mensais. Os três primeiros reutilizam Detalhe do dia. Sem "Todas as unidades": a batida precisa de uma unidade; turno Entre unidades permite escolher a unidade atual | Decidido (2026-10-23) |
 | Solicitações | A entrada usa cartões: Jornada contém ausência e troca de turno; Benefícios contém vale-transporte. Ausência e troca também podem começar no dia escolhido da Escala. Ajuste de ponto fica exclusivamente em Ponto, ligado ao dia e às batidas | Decidido (2026-10-22) |
-| Aplicativo | Bloqueado com conta conhecida: pede a biometria sozinho, se a pessoa ativou. Sem conta: entrada | Como está hoje |
+| Aplicativo | Bloqueado com conta conhecida: pede a biometria sozinho, se a pessoa ativou. Sem conta: entrada. A conferência inicial da conta Google ocorre sem tela intermediária; a vinculação ocupa a entrada somente quando a API confirma pendência obrigatória. | Decidido (2026-11-16) |
 
 A regra da Escala está em `ModulesState.selectedScheduleUnit` (valor inicial `Rules.ALL_UNITS`) e no reinício a cada visita em `ScheduleScreen`; `coala-go-ui-contract.test.ts` e `ViewModelsTest` protegem as duas partes.
 
@@ -448,3 +450,31 @@ No Ponto sem internet, dados ainda não consultados aparecem como indisponíveis
 ### Ciclo de contingência v2 na candidata local
 
 Preparo e renovação continuam automáticos e invisíveis como operação técnica:24horas para iniciar e24horas do primeiro registro. Encerrar ciclo só informa conclusão autoritativa depois da confirmação servidor e do envio de pendências; a visualização de cliente legado é identificada como local. O próximo preparo é tentado automaticamente, sem botão de autorização. Batida local confirmada no armazenamento reabre a visualização do novo ciclo, mantendo separadas confirmação local e confirmação fiscal. O [guia REP](../engineering/flows/dp-time-recording.md) descreve os limites e a recuperação; sem mudança de layout ou componentes visuais.
+
+23/11/2026 — Em Ajustes, dias devolvidos pelo RH mostram orientação, resposta e situação. O colaborador seleciona explicitamente o ajuste relacionado ou envia justificativa. O fluxo continua usando o pedido de ajuste existente para alteração dos horários. Implementação local com compilação em validação.
+
+## Revisão antecipada no Ponto (25/11/2026)
+
+Em Registros, quando há pedidos abertos, um `CardBlock` no topo mostra "N dias para revisar" com a ação secundária "Ver dias para revisar" (alterna o filtro). O dia aberto mostra o `ReviewCard` (fundo `Tokens.accentSoft`): motivo do DP ou da rotina e a ação secundária "Revisei este dia"; em dia ímpar ou sem batidas a ação não aparece e o texto orienta ajuste ou ausência. O chip "Para revisar" usa `Tokens.wine` sobre `Tokens.accentSoft`. Na Política de jornada de cobertura, o dia aberto mostra "Pode estender até HH:MM" em texto `Tokens.muted`.
+
+**Decidido (03/12/2026) — aviso de pendências do ponto:** o cartão inteiro é o alvo do toque (sem botão dentro), com `titleMedium` no título, `bodyLarge` nas datas e "Toque para resolver"; abre a tela **Pendências do ponto**, que é o único lugar da lista de devolutivas (não repetir em Registros). Na visualização como outra pessoa o cartão também abre a tela, com "somente consulta" no lugar de "Toque para resolver"; o servidor recusa qualquer envio (decisão do programador, 03/12/2026, Coala Go 0.3.51).
+
+## Contracheque pessoal e avisos condensados (09/12/2026)
+
+**Decidido (programador, 09/12/2026): aplicar a prévia do app.** Substitui a primeira tela publicada no mesmo dia (contagem por origem com botão "Ver avisos", entrada em largura total e detalhe em cartões soltos).
+
+**Início.** Uma barra só, recolhida, com o título "N avisos" (`N+` quando há mais para carregar) e `DropdownChevron`; a barra inteira abre e recolhe. Aberta, cada aviso é uma linha tocável com título e apoio: "Contracheque de <mês> disponível" com "Revisar e assinar", "Continuar assinatura", "Assinatura em acompanhamento" ou "Finalize a conversa para decidir"; "O RH respondeu sua dúvida" abre a conversa direto. O cartão de pendências do ponto continua igual. A entrada é o bloco **Contracheques** ("Recibos e pagamentos") dentro da grade de módulos, sem depender das permissões deles e ausente em Visualizar como.
+
+**Ano.** Sobretítulo "Contracheques", ano como título e setas ‹ ›. Grade de 12 meses em 2×6: "Disponível", "✓ Assinado" (fundo `Tokens.okBg`), "Não assinado", "Consultar pagamento" (mês sem contracheque, esmaecido, ainda tocável) ou "Ainda não" (futuro, desativado). A paginação "Carregar mais meses" continua.
+
+**Mês.** Sobretítulo com a competência, título "Meu contracheque". Ordem: líquido grande com selo da assinatura; Pagamento (a ordem atual é consultada ao abrir; a anterior, só no toque); Resumo (bruto e líquido); O que entra; O que sai; Outras linhas; Bases de cálculo; Folha de ponto recolhida, com o aviso de espelho incompleto sempre visível; "Conversa deste mês" e o resultado da última conversa. Nome de rubrica sublinhado: o toque mostra a explicação cadastrada ou, sem ela, o caminho para perguntar ao RH. Bruto e líquido vêm do rótulo impresso reconhecido; o app não soma nem dá orientação tributária. Pagamento recusado, expirado, com falha ou cancelado aparece como "Pagamento não concluído", nunca "Em processamento".
+
+**Rodapé fixo (`Page(footer=)`).** Sem decisão e sem conversa aberta: "Assinar contracheque", "Conversar com o RH" e "Não assinar" (não exige conversa anterior). Com conversa aberta: assinar desativado e "Finalize a conversa para assinar ou não." Assinatura iniciada: "Continuar assinatura" (navegador externo, mesma lista de endereços permitidos) ou o estado em andamento. Assinado: "Baixar PDF assinado". Recusado: "Assinatura encerrada. O pagamento não muda." Assinar e não assinar pedem confirmação no próprio rodapé; a recusa exige motivo de 10 caracteres.
+
+**Subtelas.** "Conversa com o RH" (balões, as próprias à direita em `Tokens.accentSoft`; somente leitura depois da decisão) e "Finalizar conversa" (cartões Resolvida e Não resolvida, nenhum pré-marcado, explicação de 10 caracteres). Voltar do Android: finalizar → conversa → mês → ano → início. Ao tocar em "Finalizar conversa" na conversa, o aviso de mensagem enviada some; erros continuam.
+
+**Datas do contracheque.** Horário da mensagem e prazo aparecem como `DD/MM/AAAA, HH:mm` em `America/Belem`, como na web, qualquer que seja o fuso do aparelho (`payrollDateTime`). Sem data confiável, o balão omite o horário e o prazo vira "Confira o prazo com o RH.". Onde só o dia aparece (resultado e abertura de conversa, pagamento, folha de ponto), `payrollDate` mostra o dia de Belém para instantes e mantém datas civis como vieram; sem data confiável, "—".
+
+**Batida incluída pelo DP.** Na lista do dia, a inclusão por ajuste não tem selo de comprovante, nem "Pendente", e não abre comprovante; mantém o texto "Incluída por ajuste aprovado pelo DP". As batidas originais, inclusive as desconsideradas, mantêm o selo.
+
+A consulta pessoal se oculta em Visualizar como e seus callbacks continuam revalidando o UID real. Ficaram de fora da prévia, por não haver dado no servidor: resumo de horas do mês, motivo e quantidade de mensagens na lista de conversas e assinatura dentro do app. A fonte nativa passou por 167 testes JVM, lint e compilação. A tela atual foi inspecionada em AVD Pixel 7/API35 com DemoApi, incluindo avisos, conversa, calendário e pagamento sem recibo. O instalador oficial 0.3.55/código60 foi compilado e teve pacote, certificado e hash conferidos. Esses ensaios não executaram assinatura nem pagamento em provedor real.

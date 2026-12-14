@@ -5,16 +5,18 @@
 import { useContext, useCallback } from 'react';
 import { ProductsContext, type ProductsContextType } from '@/components/products-provider';
 import { type Product } from '@/types';
+import { useDataConsumer } from '@/hooks/use-data-demand';
 
 interface UseProductsHook extends ProductsContextType {
     getProductFullName: (product: Product | null | undefined) => string;
 }
 
-export const useProducts = (): UseProductsHook => {
+export const useProducts = (options: { enabled?: boolean } = {}): UseProductsHook => {
   const context = useContext(ProductsContext);
   if (context === undefined) {
     throw new Error('useProducts must be used within a ProductsProvider');
   }
+  useDataConsumer(context!.dataDemand, options.enabled !== false);
 
   const getProductFullName = useCallback((product: Product | null | undefined) => {
     if (!product) return '';

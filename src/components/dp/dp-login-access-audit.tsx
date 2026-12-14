@@ -52,7 +52,7 @@ function ExtensionPill({ group }: { group: Group }) {
 }
 
 export function DPLoginAccessAudit() {
-  const { firebaseUser, activeUsers } = useAuth();
+  const { firebaseUser, activeUsers } = useAuth({ directory: true });
   const [selectedUserId, setSelectedUserId] = React.useState("all");
   const [selectedUnitId, setSelectedUnitId] = React.useState("all");
   const [shiftIdQuery, setShiftIdQuery] = React.useState("");

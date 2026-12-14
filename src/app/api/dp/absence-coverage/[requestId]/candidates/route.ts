@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { absenceCoverageCandidatesQuerySchema, absenceCoverageRouteSchema } from '@/features/dp/absences/coverage/schemas';
@@ -28,7 +29,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, Context, unknown, ServerUse
   async enforce({ request, routeContext }) {
     const actor = await requireUser(request).catch((cause) => { throw new AppError({ code: 'AUTHENTICATION_REQUIRED', kind: 'AUTHENTICATION', cause }); });
     const route = absenceCoverageRouteSchema.safeParse(await routeContext.params);
-    const input = absenceCoverageCandidatesQuerySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
+    const input = absenceCoverageCandidatesQuerySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!route.success || !input.success) throw new AppError({ code: 'DP_ABSENCE_COVERAGE_INPUT_INVALID', kind: 'VALIDATION' });
     if (!actor.isDefaultAdmin && actor.permissions.dp.schedules.edit !== true) {
       throw new AppError({ code: 'DP_ABSENCE_COVERAGE_FORBIDDEN', kind: 'AUTHORIZATION' });

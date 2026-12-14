@@ -19,6 +19,8 @@ data class HomeToday(val contextKey: String? = null, val loaded: Boolean = false
     val timeOptions: TimeOptions? = null, val timeClockOffset: Long? = null, val timePunches: List<OwnMarking> = emptyList(), val timeShift: OwnShift? = null,
     val timeWorkDate: String? = null, val timeShifts: List<OwnShift> = emptyList(), val timeMarkingsAvailable: Boolean? = null,
     val timeTreatments: List<Treatment> = emptyList(),
+    /** Dias que o RH devolveu e que ainda esperam a resposta da pessoa (datas AAAA-MM-DD, em ordem). */
+    val pendingDays: List<String> = emptyList(),
     val timeTreatmentsAvailable: Boolean? = null, val timeOfflinePending: Int = 0,
     val timeClockSource: com.coalaone.go.domain.ClockSource = com.coalaone.go.domain.ClockSource.NONE,
     val goalUnit: String? = null, val goalToday: Double? = null, val goalDaily: Double? = null, val goalPercent: Double? = null, val openCounts: List<String> = emptyList(), val repositions: Int? = null)
@@ -164,6 +166,10 @@ fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean):
                     if (reads.any { it == null }) null else reads.filterNotNull().flatten()
                 }
             }
+            // Aviso fixo: dias com pendência de ponto (calculados no servidor), até serem tratados.
+            val pendingDays = async {
+                if (!modules.timeRecording) null else quiet { repository.api.pendingDays().items.map { it.date } }
+            }
             val time = async {
                 if (!modules.timeRecording) null else {
                     val elapsed = android.os.SystemClock.elapsedRealtime()
@@ -216,6 +222,7 @@ fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean):
             val treatments = timeTreatments.await()
             next = if (treatments == null) next.copy(timeTreatmentsAvailable = false)
                 else next.copy(timeTreatments = treatments, timeTreatmentsAvailable = true)
+            pendingDays.await()?.let { next = next.copy(pendingDays = it) }
             publishToday(contextKey, generation, next)
             counts.await()?.let { next = next.copy(openCounts = it) }
             repositions.await()?.let { next = next.copy(repositions = it) }

@@ -39,7 +39,7 @@ type FormValues = z.infer<typeof bulkEditSchema>;
 
 export function BulkEditScheduleModal({ open, onOpenChange, selectedKeys, onConfirm }: BulkEditScheduleModalProps) {
   const { kiosks } = useKiosks();
-  const { users } = useAuth();
+  const { users } = useAuth({ directory: true });
   const { bulkUpdateSchedules, loading } = useMonthlySchedule();
   const { toast } = useToast();
 

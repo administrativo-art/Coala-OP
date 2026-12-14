@@ -1,8 +1,15 @@
+import {addDecision,decisionFor} from '@/lib/recruitment-role-bank';
+import type {Candidate} from '@/types';
+import { hasKioskRubric, periodKey, readRelevantPeriods } from "@/lib/kiosk-experience";
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
-import { getFeatureFlags } from '@/lib/feature-flags';
+import { z } from 'zod';
+import { publicRegistrationSchema, readPublicRegistration } from '@/lib/recruitment-public-input.server';
+import { defineSecurityContract } from '@/lib/security/route-contract';
+import { createStandardSecurityEnforcer } from '@/lib/security/enforcer';
+import { secureRoute } from '@/lib/security/secure-route.server';
 import type { HrFormQuestion } from '@/types';
 import { createCandidateStageHistoryEntry } from '@/lib/recruitment-pipeline';
 import {
@@ -214,18 +221,22 @@ function isInsideApplicationWindow(data: FirebaseFirestore.DocumentData, now: st
   return true;
 }
 
-export async function POST(request: NextRequest) {
-  const flags = await getFeatureFlags();
-  if (flags.kill_recruitment_public_landing) {
-    return jsonError('Candidaturas temporariamente indisponíveis.', 503);
-  }
+const schema = publicRegistrationSchema.extend({
+  slug: z.string(), source: z.string().nullish(),
+});
+const contract = defineSecurityContract({
+  schemaVersion: 1, id: 'hr.public.apply', version: 1,
+  surface: { method: 'POST', path: '/api/hr/apply' }, exposure: 'public',
+  identity: { kind: 'none' }, authorization: { kind: 'none' }, resourceScope: { kind: 'none' },
+  input: { kind: 'schema', schema: 'hr.public.apply', unknownFields: 'strip' },
+  effects: { mode: 'write', audit: 'none' }, errorExposure: 'sanitized',
+});
+const enforcer = createStandardSecurityEnforcer<NextRequest, unknown, unknown, undefined, z.infer<typeof schema>, undefined>(contract, {
+  parseInput: ({ request }) => readPublicRegistration(request, schema, () => isRateLimited(getClientKey(request))),
+});
 
-  if (isRateLimited(getClientKey(request))) {
-    return jsonError('Muitas tentativas. Tente novamente em alguns minutos.', 429);
-  }
-
-  const body = await request.json().catch(() => null);
-  if (!body) return jsonError('Payload inválido.');
+export const POST = secureRoute({ contract, enforcer }, async ({ request, security }) => {
+  const body = security.input;
 
   const slug = trimText(body.slug, 120);
   const name = trimText(body.name, 120);
@@ -281,6 +292,10 @@ export async function POST(request: NextRequest) {
   try {
     formAnswers = normalizeFormAnswers(rawFormAnswers, visibleFormQuestions);
     visibleFormQuestions = getConditionallyVisibleRecruitmentQuestions(formQuestions, formAnswers);
+    if (hasKioskRubric(visibleFormQuestions)) {
+      const periods = readRelevantPeriods(body.relevantPeriods, new Date().toISOString());
+      if (periods !== undefined) formAnswers[periodKey] = periods;
+    }
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : 'Respostas do formulário inválidas.');
   }
@@ -295,23 +310,6 @@ export async function POST(request: NextRequest) {
     calculatedAt: now,
   });
 
-  const existingCandidate = await hrDbAdmin
-    .collection('candidates')
-    .where('email', '==', email)
-    .limit(1)
-    .get();
-
-  const candidateRef = existingCandidate.empty
-    ? hrDbAdmin.collection('candidates').doc()
-    : existingCandidate.docs[0].ref;
-  const candidateData = existingCandidate.empty ? null : existingCandidate.docs[0].data();
-  const applicationRef = hrDbAdmin.collection('applications').doc(`${candidateRef.id}_${opening.id}`);
-  const applicationDoc = await applicationRef.get();
-
-  if (applicationDoc.exists || candidateData?.jobOpeningId === opening.id) {
-    return jsonError('Este e-mail já tem uma candidatura para esta vaga.', 409);
-  }
-
   const historyEntry = createCandidateStageHistoryEntry({
     fromStatus: null,
     toStatus: 'applied',
@@ -322,7 +320,6 @@ export async function POST(request: NextRequest) {
   });
 
   const applicationPayload = {
-    candidateId: candidateRef.id,
     jobOpeningId: opening.id,
     jobRoleId: openingData.jobRoleId,
     jobRoleName: openingData.jobRoleName,
@@ -363,7 +360,6 @@ export async function POST(request: NextRequest) {
     shiftDefinitionId: openingData.shiftDefinitionId ?? null,
     shiftDefinitionName: openingData.shiftDefinitionName ?? null,
     jobOpeningId: opening.id,
-    latestApplicationId: applicationRef.id,
     status: 'applied',
     notes: coverMessage || null,
     source,
@@ -392,18 +388,31 @@ export async function POST(request: NextRequest) {
     createdBy: 'public',
   };
 
-  const batch = hrDbAdmin.batch();
-  batch.set(applicationRef, applicationPayload);
-  if (existingCandidate.empty) {
-    batch.set(candidateRef, candidatePayload);
-  } else {
-    batch.set(candidateRef, {
-      ...candidatePayload,
-      createdBy: candidateData?.createdBy ?? 'public',
-      firstAppliedAt: candidateData?.firstAppliedAt ?? candidateData?.appliedAt ?? now,
-    }, { merge: true });
-  }
-  await batch.commit();
+  const attemptRef=hrDbAdmin.collection("applications").doc();
+  const accepted=await hrDbAdmin.runTransaction(async tx=>{
+    const matches=await tx.get(hrDbAdmin.collection("candidates").where("email","==",email).limit(1));
+    const person=matches.docs[0];
+    const candidateRef=person?.ref??hrDbAdmin.collection("candidates").doc();
+    const applicationRef=hrDbAdmin.collection("applications").doc(candidateRef.id+"_"+opening.id);
+    const original=await tx.get(applicationRef);
+    const latestId=original.get("latestAttemptId");
+    const last=typeof latestId==="string"?await tx.get(hrDbAdmin.collection("applications").doc(latestId)):original;
+    const roleId=openingData.jobRoleId;
+    const current=(person?.data()??{}) as Candidate;
+    const prior=decisionFor(current,roleId);
+    const discardedForOpening=last.get("status")!=="hired"&&prior.stage==="discarded"&&current.latestApplicationId===last.id&&current.jobOpeningId===opening.id;
+    if(last.exists && !discardedForOpening && !["rejected","withdrawn"].includes(last.get("status")))return false;
+    if(!original.exists&&current.jobOpeningId===opening.id&&!["rejected","withdrawn"].includes(current.status)&&prior.stage!=="discarded")return false;
+    const ref=original.exists?attemptRef:applicationRef;
+    tx.create(ref,{...applicationPayload,candidateId:candidateRef.id,...(original.exists?{previousApplicationId:last.id}:{})});
+    if(original.exists)tx.update(applicationRef,{latestAttemptId:ref.id});
+    tx.set(candidateRef,{...candidatePayload,latestApplicationId:ref.id,createdBy:current.createdBy??"public",firstAppliedAt:person?.get("firstAppliedAt")??current.appliedAt??now},{merge:true});
+    if(prior.stage==="discarded"){
+      tx.set(candidateRef,{bankDecisions:{[roleId]:addDecision(prior,{stage:"pending",at:now,actor:"public",openingId:null,note:"Nova candidatura após descarte"})}},{merge:true});
+    }
+    return true;
+  });
+  if(!accepted)return jsonError("Este e-mail já tem uma candidatura para esta vaga.",409);
 
   return NextResponse.json({ ok: true }, { status: 201 });
-}
+});

@@ -11,6 +11,14 @@ import { absenceCatalogStore } from './catalog.server';
 import { AppError } from '@/lib/observability/app-error';
 import type { DPAbsencePolicy, DPTimeApplicability } from '@/types';
 
+import { isFixedAllowance, reservedAllowanceName } from './fixed-allowances';
+
+function assertEditableType(id?: string, name?: string) {
+  if (isFixedAllowance(id) || reservedAllowanceName(name)) {
+    throw new AppError({ code: 'DP_ABSENCE_FIXED_TYPE', kind: 'CONFLICT', safeMessage: 'Este tipo de abono é fixo no catálogo de ausências.' });
+  }
+}
+
 const COLLECTION = 'dp_absenceTypes';
 const catalogDb = () => absenceCatalogStore();
 const LIST_LIMIT = 100;
@@ -107,6 +115,7 @@ export async function createAbsenceType(params: {
 }) {
   const { context, input, requestId } = params;
   const { supersedesId, ...fields } = input;
+  assertEditableType(supersedesId, fields.name);
   await validateApplicabilityReferences(fields.policies as DPAbsencePolicy[]);
   const store = catalogDb();
   const ref = store.collection(COLLECTION).doc();
@@ -144,6 +153,7 @@ export async function updateAbsenceType(params: {
   requestId: string;
 }) {
   const { context, id, input, requestId } = params;
+  assertEditableType(id, input.action === 'update' ? input.data.name : undefined);
   const store = catalogDb();
   const ref = store.collection(COLLECTION).doc(id);
   const existing = await ref.get();
@@ -218,6 +228,7 @@ export async function updateAbsenceType(params: {
 
 export async function deleteAbsenceType(params: { context: ServerUserContext; id: string; requestId: string }) {
   const { context, id, requestId } = params;
+  assertEditableType(id);
   const store = catalogDb();
   const ref = store.collection(COLLECTION).doc(id);
   await store.runTransaction(async (transaction) => {

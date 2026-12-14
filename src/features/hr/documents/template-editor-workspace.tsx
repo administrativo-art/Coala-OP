@@ -429,7 +429,7 @@ export default function DocumentTemplateDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const templatesBasePath = "/dashboard/documents/generator/models";
-  const { firebaseUser, permissions, activeUsers } = useAuth();
+  const { firebaseUser, permissions, activeUsers } = useAuth({ directory: true });
   const canView = hasFormalizationPermission(permissions, "templates.view");
   const canManage = hasFormalizationPermission(permissions, "templates.manage");
   const canPublish = hasFormalizationPermission(permissions, "templates.publish");

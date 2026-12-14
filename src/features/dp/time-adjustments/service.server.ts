@@ -1,4 +1,5 @@
 import 'server-only';
+import { isInclusionTarget } from './inclusion-target';
 
 import { createHash } from 'node:crypto';
 
@@ -10,13 +11,18 @@ import { configuredRepPClock } from '@/features/dp/rep-p/hlb-ntp-clock.server';
 import { readOwnRepPReceiptForAdjustment, REP_P_PILOT_DAY_GUARDS, repPEstablishmentForEmployer,
   repPPilotDayGuardId } from '@/features/dp/rep-p/service.server';
 import { repPMarkingTimeZone } from '@/features/dp/rep-p/time-zones';
+import { attributeWorkDate, civilDateForWorkDate, markingReadRange } from '@/features/dp/time-bank/work-date';
+import { readWorkDateShifts } from '@/features/dp/time-bank/work-date.server';
+import { nightShiftEnabled } from '@/features/dp/time-config/rollout.server';
 import { repPOfficialMarkingEnabled, repPOfficialStartDate, repPPilotWorkDateAllowed } from '@/features/dp/rep-p/runtime-config';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { repPDbAdmin } from '@/lib/firebase-rep-p-admin';
 import { AppError } from '@/lib/observability/app-error';
+import { reportSystemError } from '@/lib/observability/reporter';
 import { canAccessUnit } from '@/lib/unit-access';
+import { assertTimeCoverage } from '@/features/dp/responsibility-coverage/time-access.server';
 
 import {
   adjustmentActHash, adjustmentPayloadDigest, aejReason, zonedFiscalTimestamp,
@@ -24,28 +30,31 @@ import {
 } from './core';
 import type { AdjustmentDecisionInput, AdjustmentMonthInput, CreateAdjustmentInput } from './schemas';
 import { discardedReceiptIds, pilotTreatmentsOf } from './pilot-treatments';
+import { adjustmentRestoresAutomaticAbsence } from './automatic-absence-core';
+import { CLOSURES, closureKey, personClosureLock, readPersonClosure } from './closure-lock.server';
+
+export { CLOSURES, closureKey };
 
 export const ADJUSTMENTS = 'ptrp_adjustmentRequests';
 export const PILOT_ADJUSTMENTS = 'repP_pilotAdjustmentRequests';
 export const TREATMENTS = 'ptrp_treatments';
 export const CLASSIFICATION_REQUESTS = 'ptrp_markingClassificationRequests';
 export const CLASSIFICATIONS = 'ptrp_markingClassifications';
-/** Documento da competência fechada, gravado por `closure.server.ts`. Período fechado não aceita pedido nem decisão. */
-export const CLOSURES = 'ptrp_competenceClosures';
 /** Auditoria de cada AEJ gerado (quem, quando, período, carimbo e versões dos fechamentos usados). */
 export const AEJ_EXPORTS = 'ptrp_aejExports';
+const treatmentRef = (hrDb: Firestore, id: string) => hrDb.collection('ptrp_treatments').doc(id);
 const REVIEW_LIMIT = 50;
 const MONTH_LIMIT = 200;
 const PILOT_MARKINGS = 'repP_pilotMarkings';
 
 export type AdjustmentOperationRecord = {
   kind: AdjustmentKind;
-  target: { receiptId: string; nsr: number; markedAt: string; executionUnitId: string } | null;
+  target: { receiptId: string; nsr: number | null; markedAt: string; executionUnitId: string } | null;
   inclusion: { markedAt: string; executionUnitId: string } | null;
 };
 export type PilotAdjustmentOperationRecord = {
   kind: AdjustmentKind;
-  target: { receiptId: string; pilotSequence: number; markedAt: string; executionUnitId: string } | null;
+  target: { receiptId: string; pilotSequence: number | null; markedAt: string; executionUnitId: string } | null;
   inclusion: { markedAt: string; executionUnitId: string } | null;
 };
 export type AdjustmentRecord = {
@@ -54,7 +63,7 @@ export type AdjustmentRecord = {
   kind: AdjustmentKind; status: AdjustmentStatus; version: number;
   establishmentId: string; unitId: string; requestDigest?: string;
   unitIds?: string[];
-  target: { receiptId: string; nsr: number; markedAt: string; executionUnitId: string } | null;
+  target: { receiptId: string; nsr: number | null; markedAt: string; executionUnitId: string } | null;
   inclusion: { markedAt: string; executionUnitId: string } | null;
   operations?: AdjustmentOperationRecord[];
   reason: string; aejReason: string;
@@ -93,11 +102,8 @@ export async function actInstant(clock: Clock) {
   }
 }
 
-export function closureKey(workspaceId: string, workDate: string) { return `${workspaceId}_${workDate.slice(0, 7)}`; }
-
-async function assertOpenCompetence(hrDb: Firestore, workspaceId: string, workDate: string) {
-  const closure = await hrDb.collection(CLOSURES).doc(closureKey(workspaceId, workDate)).get();
-  if (closure.exists && closure.get('status') === 'closed') {
+async function assertOpenCompetence(deps: { hrDb: Firestore; mainDb: Firestore }, workspaceId: string, employeeUid: string, workDate: string) {
+  if ((await readPersonClosure(deps, workspaceId, employeeUid, workDate)).closed) {
     throw fail('PTRP_COMPETENCE_CLOSED', 'Esta competência já foi fechada; não aceita pedido de ajuste.', 'CONFLICT');
   }
 }
@@ -247,7 +253,13 @@ async function createOwnPilotAdjustment(context: ServerUserContext, input: Compa
   for (const item of requestedOperations) {
     let target: PilotAdjustmentOperationRecord['target'] = null;
     if ('targetReceiptId' in item && item.targetReceiptId) {
-      target = await readOwnPilotMarkingForAdjustment(context, item.targetReceiptId, input.workDate, deps);
+      if (isInclusionTarget(item.targetReceiptId)) {
+        const day = await deps.hrDb.collection('repP_pilotAdjustmentRequests').where('workspaceId', '==', context.workspace_id)
+          .where('employeeUid', '==', context.decoded.uid).where('workDate', '==', input.workDate).limit(41).get();
+        if (day.size > 40) throw fail('PTRP_ADJUSTMENT_TARGET_INVALID', 'Há ajustes demais neste dia para conferir a inclusão.');
+        const source = pilotTreatmentsOf(day.docs.map((doc) => doc.data() as PilotAdjustmentRecord)).find((entry) => entry.id === item.targetReceiptId);
+        if (source?.markedAt && source.executionUnitId) target = { receiptId: source.id, markedAt: source.markedAt, executionUnitId: source.executionUnitId, pilotSequence: null };
+      } else target = await readOwnPilotMarkingForAdjustment(context, item.targetReceiptId, input.workDate, deps);
       if (!target) throw fail('REP_P_PILOT_ADJUSTMENT_TARGET_INVALID', 'Batida do ensaio não encontrada neste dia.', 'NOT_FOUND');
     }
     let inclusion: PilotAdjustmentOperationRecord['inclusion'] = null;
@@ -336,17 +348,30 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
     }
     return adjustmentDto(stored);
   }
-  await assertOpenCompetence(deps.hrDb, context.workspace_id, input.workDate);
+  await assertOpenCompetence(deps, context.workspace_id, context.decoded.uid, input.workDate);
   const reference = await resolveEmploymentReferenceForSystem({ workspaceId: context.workspace_id,
     userId: context.decoded.uid, date: input.workDate, database: deps.mainDb });
   if (reference.status !== 'matched') throw fail('PTRP_EMPLOYMENT_UNRESOLVED', 'Não há vínculo válido para a data do ajuste.');
 
   const establishment = await repPEstablishmentForEmployer(context.workspace_id, reference.period.employer.cnpj, { repDb: deps.repDb });
+  // Só com o turno noturno ligado há leitura de escala; desligado, o pedido vale para a data civil, como sempre.
+  const workDateShifts = nightShiftEnabled()
+    ? await readWorkDateShifts(context.workspace_id, context.decoded.uid, input.workDate, input.workDate,
+      { mainDb: deps.mainDb, hrDb: deps.hrDb })
+    : null;
   const operations: AdjustmentOperationRecord[] = [];
   for (const item of requestedOperations) {
     let target: AdjustmentOperationRecord['target'] = null;
     if ('targetReceiptId' in item && item.targetReceiptId) {
-      target = await readOwnRepPReceiptForAdjustment(context, item.targetReceiptId, input.workDate, { repDb: deps.repDb });
+      if (isInclusionTarget(item.targetReceiptId)) {
+        const source = await treatmentRef(deps.hrDb, item.targetReceiptId).get();
+        if (source.get('status') === 'active' && source.get('type') === 'inclusion' && source.get('workspaceId') === context.workspace_id
+          && source.get('employeeUid') === context.decoded.uid && source.get('workDate') === input.workDate) {
+          target = { receiptId: source.id, nsr: null, markedAt: source.get('markedAt'), executionUnitId: source.get('executionUnitId') };
+        }
+      } else target = await readOwnRepPReceiptForAdjustment(context, item.targetReceiptId, input.workDate, { repDb: deps.repDb },
+        workDateShifts ? (recordedDate, markedAt) => /^\d{4}-\d{2}-\d{2}$/.test(recordedDate)
+          && attributeWorkDate(recordedDate, markedAt, workDateShifts) === input.workDate : undefined);
       if (!target) throw fail('PTRP_ADJUSTMENT_TARGET_INVALID', 'Batida não encontrada neste dia.', 'NOT_FOUND');
     }
     let inclusion: AdjustmentOperationRecord['inclusion'] = null;
@@ -357,7 +382,11 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
       }
       const unit = await deps.mainDb.collection('dp_units').doc(unitId).get();
       const zone = repPMarkingTimeZone(unit.get('timeZone'), establishment.timeZone ?? 'America/Fortaleza');
-      inclusion = { markedAt: zonedFiscalTimestamp(input.workDate, item.newTime, zone), executionUnitId: unitId };
+      const civilDate = workDateShifts ? civilDateForWorkDate(input.workDate, item.newTime, workDateShifts) : input.workDate;
+      if (!civilDate) {
+        throw fail('PTRP_ADJUSTMENT_OTHER_SHIFT', 'Este horário pertence ao turno de outro dia. Faça o pedido no dia em que o turno começou.');
+      }
+      inclusion = { markedAt: zonedFiscalTimestamp(civilDate, item.newTime, zone), executionUnitId: unitId };
       if (Date.parse(inclusion.markedAt.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) > Date.now()) {
         throw fail('PTRP_ADJUSTMENT_FUTURE', 'Não é possível incluir um horário que ainda não aconteceu.');
       }
@@ -395,13 +424,14 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
     acts: [{ ...firstAct, previousHash: null, hash: adjustmentActHash(null, firstAct, adjustmentPayloadDigest(payload)) }],
     createdAt: at, updatedAt: at,
   };
+  const requestLock = await personClosureLock(deps, context.workspace_id, context.decoded.uid, input.workDate);
   const saved = await deps.hrDb.runTransaction(async (tx) => {
     const pilotQuery = pilotMarkingsOnDay(deps.hrDb, context.workspace_id, context.decoded.uid, input.workDate);
     const pilotDayGuard = deps.hrDb.collection(REP_P_PILOT_DAY_GUARDS)
       .doc(repPPilotDayGuardId(context.workspace_id, context.decoded.uid, input.workDate));
     const [again, closure, pilotMarkings, pilotGuard] = await Promise.all([
       tx.get(ref),
-      tx.get(deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, input.workDate))),
+      tx.get(requestLock.ref),
       tx.get(pilotQuery),
       tx.get(pilotDayGuard),
     ]);
@@ -411,7 +441,7 @@ export async function createOwnAdjustment(context: ServerUserContext, input: Com
         && stored.requestDigest === requestDigest) return stored;
       throw fail('PTRP_ADJUSTMENT_ATTEMPT_CONFLICT', 'Pedido já registrado.', 'CONFLICT');
     }
-    if (closure.exists && closure.get('status') === 'closed') throw fail('PTRP_COMPETENCE_CLOSED', 'Esta competência já foi fechada; não aceita pedido de ajuste.', 'CONFLICT');
+    if (requestLock.stateOf(closure).closed) throw fail('PTRP_COMPETENCE_CLOSED', 'Esta competência já foi fechada; não aceita pedido de ajuste.', 'CONFLICT');
     if (!pilotMarkings.empty || guardReservesPilotDomain(pilotGuard)) {
       throw fail('PTRP_PILOT_DAY_ADJUSTMENT_FORBIDDEN',
         'Batidas de ensaio não aceitam ajuste formal. Altere somente a classificação da batida.', 'CONFLICT');
@@ -477,10 +507,22 @@ export async function readAdjustmentRequestForDay(deps: DayReadDeps, adjustmentI
  * Batidas do dia da pessoa: oficiais (banco do REP-P) para o pedido oficial, do ensaio (banco coala-rh, como em
  * `readOwnPilotMarkingForAdjustment`) para a simulação, nunca as duas.
  */
-export function readDayMarkingDocuments(deps: DayReadDeps, scope: 'official' | 'pilot', workspaceId: string, employeeUid: string, workDate: string) {
+export async function readDayMarkingDocuments(deps: DayReadDeps & { mainDb: Firestore }, scope: 'official' | 'pilot', workspaceId: string,
+  employeeUid: string, workDate: string) {
   const database = scope === 'pilot' ? deps.hrDb : deps.repDb;
-  return database.collection(scope === 'pilot' ? PILOT_MARKINGS : 'repP_receipts').where('workspaceId', '==', workspaceId)
-    .where('employeeId', '==', employeeUid).where('recordedDate', '==', workDate).limit(DAY_MARKINGS_LIMIT + 1).get();
+  const base = database.collection(scope === 'pilot' ? PILOT_MARKINGS : 'repP_receipts').where('workspaceId', '==', workspaceId)
+    .where('employeeId', '==', employeeUid);
+  if (scope === 'pilot' || !nightShiftEnabled()) return base.where('recordedDate', '==', workDate).limit(DAY_MARKINGS_LIMIT + 1).get();
+  const range = markingReadRange(workDate, workDate);
+  const [snapshot, shifts] = await Promise.all([
+    base.where('recordedDate', '>=', range.start).where('recordedDate', '<=', range.end).orderBy('recordedDate').limit(DAY_MARKINGS_LIMIT + 1).get(),
+    readWorkDateShifts(workspaceId, employeeUid, workDate, workDate, { mainDb: deps.mainDb, hrDb: deps.hrDb }),
+  ]);
+  const docs = snapshot.docs.filter((document) => {
+    const markedAt = String(document.get('snapshot.markedAt') ?? document.get('markedAt') ?? '');
+    return markedAt && attributeWorkDate(String(document.get('recordedDate')), markedAt, shifts) === workDate;
+  });
+  return { docs, size: snapshot.size > DAY_MARKINGS_LIMIT ? snapshot.size : docs.length };
 }
 
 /** Tratamentos oficiais do dia. O ensaio não grava tratamento: o do ensaio é derivado dos pedidos aprovados (`pilot-treatments.ts`). */
@@ -549,6 +591,7 @@ async function decideClassificationRequest(context: ServerUserContext, requestId
     throw fail(owner ? 'PTRP_ADJUSTMENT_SELF_DECISION' : 'PTRP_ADJUSTMENT_REVIEW_FORBIDDEN',
       owner ? 'Quem pediu não pode decidir o próprio ajuste.' : 'Sem permissão para decidir este ajuste.', 'AUTHORIZATION');
   }
+  if (input.action !== 'cancel') await assertTimeCoverage(context, [String(before.get('unitId') ?? '')]);
   const status = input.action === 'approve' ? 'approved' : input.action === 'reject' ? 'rejected' : 'cancelled';
   const now = Timestamp.now();
   const receiptId = String(before.get('receiptId'));
@@ -558,16 +601,16 @@ async function decideClassificationRequest(context: ServerUserContext, requestId
     throw fail('REP_P_MARKING_NOT_FOUND', 'Batida não encontrada.', 'NOT_FOUND');
   }
   const classificationRef = deps.hrDb.collection(CLASSIFICATIONS).doc(receiptId);
-  const closureRef = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, String(before.get('workDate'))));
+  const closureLock = await personClosureLock(deps, context.workspace_id, String(before.get('employeeId')), String(before.get('workDate')));
   const result = await deps.hrDb.runTransaction(async (tx) => {
     const [requestSnapshot, classificationSnapshot, closureSnapshot] = await Promise.all([
-      tx.get(ref), tx.get(classificationRef), tx.get(closureRef),
+      tx.get(ref), tx.get(classificationRef), tx.get(closureLock.ref),
     ]);
     if (!requestSnapshot.exists || requestSnapshot.get('status') !== 'in_review') throw fail('PTRP_ADJUSTMENT_NOT_PENDING', 'Este pedido já foi decidido.', 'CONFLICT');
     if (Number(requestSnapshot.get('version')) !== input.expectedVersion) throw fail('PTRP_ADJUSTMENT_VERSION_CONFLICT', 'O pedido mudou. Atualize e tente de novo.', 'CONFLICT');
     if (status === 'approved') {
-      if (!closureSnapshot.exists || closureSnapshot.get('status') !== 'closed'
-        || Number(closureSnapshot.get('version')) !== Number(requestSnapshot.get('closureVersion'))) {
+      const closureState = closureLock.stateOf(closureSnapshot);
+      if (!closureState.closed || Number(closureState.version) !== Number(requestSnapshot.get('closureVersion'))) {
         throw fail('PTRP_CLASSIFICATION_CLOSURE_CHANGED', 'O fechamento mudou desde este pedido. Atualize a classificação e envie uma nova solicitação.', 'CONFLICT');
       }
       const classification = { purpose: requestSnapshot.get('requestedPurpose'), source: 'reviewed', status: 'confirmed',
@@ -604,6 +647,7 @@ async function decidePilotAdjustment(context: ServerUserContext, adjustmentId: s
     if (!canReview(context) || !units.every((unitId) => canAccessUnit(context.userDoc, unitId, { isDefaultAdmin: context.isDefaultAdmin }))) {
       throw fail('PTRP_ADJUSTMENT_REVIEW_FORBIDDEN', 'Sem permissão para decidir este ajuste.', 'AUTHORIZATION');
     }
+    await assertTimeCoverage(context, units);
   }
   const { at, clockSource } = await actInstant(deps.clock);
   const action = input.action === 'approve' ? 'approved' as const : input.action === 'reject' ? 'rejected' as const : 'cancelled' as const;
@@ -661,7 +705,8 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
     if (!canReview(context) || !units.every((unitId) => canAccessUnit(context.userDoc, unitId, { isDefaultAdmin: context.isDefaultAdmin }))) {
       throw fail('PTRP_ADJUSTMENT_REVIEW_FORBIDDEN', 'Sem permissão para decidir este ajuste.', 'AUTHORIZATION');
     }
-    await assertOpenCompetence(deps.hrDb, context.workspace_id, current.workDate);
+    await assertTimeCoverage(context, units);
+    await assertOpenCompetence(deps, context.workspace_id, current.employeeUid, current.workDate);
   }
   const { at, clockSource } = await actInstant(deps.clock);
   const currentOperations = adjustmentOperations(current);
@@ -670,17 +715,21 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
     if (operation.target && operation.kind !== 'include' && await hasActiveDiscard(deps.hrDb, context.workspace_id, operation.target.receiptId)) discardTaken = true;
   }
   if (discardTaken) throw fail('PTRP_ADJUSTMENT_ALREADY_TREATED', 'Esta batida já foi desconsiderada por outro ajuste aprovado.', 'CONFLICT');
+  const automaticRef = deps.hrDb.collection('ptrp_automaticAbsences').doc(createHash('sha256')
+    .update(JSON.stringify([context.workspace_id, current.employeeUid, current.workDate])).digest('hex'));
+  const decisionLock = await personClosureLock(deps, context.workspace_id, current.employeeUid, current.workDate);
   const result = await deps.hrDb.runTransaction(async (tx) => {
     const pilotDayGuard = deps.hrDb.collection(REP_P_PILOT_DAY_GUARDS)
       .doc(repPPilotDayGuardId(context.workspace_id, current.employeeUid, current.workDate));
-    const [snapshot, closure, pilotMarkings, pilotGuard] = await Promise.all([
+    const [snapshot, closure, pilotMarkings, pilotGuard, automatic] = await Promise.all([
       tx.get(ref),
-      tx.get(deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, current.workDate))),
+      tx.get(decisionLock.ref),
       tx.get(pilotMarkingsOnDay(deps.hrDb, context.workspace_id, current.employeeUid, current.workDate)),
       tx.get(pilotDayGuard),
+      tx.get(automaticRef),
     ]);
     const value = snapshot.data() as AdjustmentRecord;
-    if (input.action !== 'cancel' && closure.exists && closure.get('status') === 'closed') {
+    if (input.action !== 'cancel' && decisionLock.stateOf(closure).closed) {
       throw fail('PTRP_COMPETENCE_CLOSED', 'Esta competência já foi fechada.', 'CONFLICT');
     }
     if (value.status !== 'in_review') throw fail('PTRP_ADJUSTMENT_NOT_PENDING', 'Este pedido já foi decidido.', 'CONFLICT');
@@ -696,7 +745,22 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
     const next: AdjustmentRecord = { ...value, status: action, version: value.version + 1, updatedAt: at,
       acts: [...value.acts, { ...act, previousHash, hash: adjustmentActHash(previousHash, act, adjustmentPayloadDigest({ id: value.id, status: action })) }],
       ...(action !== 'cancelled' ? { decidedAt: at, decidedBy: context.decoded.uid } : {}) };
+    const revoked = action === 'approved' ? adjustmentOperations(value).flatMap((operation) =>
+      operation.target && isInclusionTarget(operation.target.receiptId) ? [operation.target] : []) : [];
+    for (const target of revoked) {
+      const source = await tx.get(treatmentRef(deps.hrDb, target.receiptId));
+      if (source.get('status') !== 'active' || source.get('type') !== 'inclusion' || source.get('workspaceId') !== value.workspaceId
+        || source.get('employeeUid') !== value.employeeUid || source.get('workDate') !== value.workDate || source.get('markedAt') !== target.markedAt) {
+        throw fail('PTRP_ADJUSTMENT_ALREADY_TREATED', 'A inclusão mudou ou já foi revogada.', 'CONFLICT');
+      }
+    }
+    for (const target of revoked) tx.update(treatmentRef(deps.hrDb, target.receiptId),
+      { status: 'revoked', revokedAt: at, revokedBy: context.decoded.uid, revokedByAdjustmentId: value.id });
     tx.set(ref, next);
+    if (automatic.exists && adjustmentRestoresAutomaticAbsence(next)) {
+      tx.update(automaticRef, { scheduleSyncStatus: 'pending_restoration', scheduleSyncRequestedAt: at,
+        scheduleSyncVersion: Number(automatic.get('scheduleSyncVersion') ?? 0) + 1 });
+    }
     if (action === 'approved') {
       // Original preservada na ARP; o tratamento só acrescenta informação identificada (art. 82 p.ú.).
       const common = { workspaceId: value.workspaceId, employeeUid: value.employeeUid, workDate: value.workDate,
@@ -706,18 +770,28 @@ export async function decideAdjustment(context: ServerUserContext, adjustmentId:
       const operations = adjustmentOperations(value);
       for (const [index, operation] of operations.entries()) {
         const suffix = operations.length === 1 ? '' : `_${index + 1}`;
-        if (operation.target && operation.kind !== 'include') {
-          tx.create(deps.hrDb.collection(TREATMENTS).doc(`${value.id}${suffix}_discard`), { ...common, type: 'discard', operationIndex: index,
+        if (operation.target && operation.kind !== 'include' && !isInclusionTarget(operation.target.receiptId)) {
+          tx.create(treatmentRef(deps.hrDb, `${value.id}${suffix}_discard`), { ...common, type: 'discard', operationIndex: index,
             originalReceiptId: operation.target.receiptId, originalNsr: operation.target.nsr, originalMarkedAt: operation.target.markedAt,
             markedAt: null, executionUnitId: operation.target.executionUnitId });
         }
         if (operation.inclusion && operation.kind !== 'discard') {
-          tx.create(deps.hrDb.collection(TREATMENTS).doc(`${value.id}${suffix}_inclusion`), { ...common, type: 'inclusion', operationIndex: index,
+          tx.create(treatmentRef(deps.hrDb, `${value.id}${suffix}_inclusion`), { ...common, type: 'inclusion', operationIndex: index,
             originalReceiptId: null, markedAt: operation.inclusion.markedAt, executionUnitId: operation.inclusion.executionUnitId });
         }
       }
     }
     return next;
   });
+  if (adjustmentRestoresAutomaticAbsence(result)) {
+    try {
+      const { reconcileAutomaticAbsenceForDay } = await import('./automatic-absence.server');
+      await reconcileAutomaticAbsenceForDay(result.workspaceId, result.employeeUid, result.workDate, deps);
+    } catch (error) {
+      // The hourly reconciliation retries the durable HR decision if the scale update is unavailable.
+      reportSystemError({ error, source: 'dp.time-adjustments', operation: 'reconcileAutomaticAbsenceForDay',
+        code: 'AUTOMATIC_ABSENCE_SCHEDULE_SYNC_PENDING', isTerminal: false });
+    }
+  }
   return adjustmentDto(result);
 }

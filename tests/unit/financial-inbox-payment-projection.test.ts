@@ -174,9 +174,65 @@ test("aprovação pendente no Inter continua operacional e arquivo existente nã
       statementReconciliationStatus: "matched",
     }),
     observedAt: "2026-10-22T18:00:00.000Z",
+    reciprocalStatementMatch: true,
   });
   assert.equal(paid.transition, "update");
   assert.equal(paid.patch.status, "archived");
   assert.equal(Object.hasOwn(paid.patch, "thread"), false);
   assert.equal((paid.patch.resolution as { financialState: string }).financialState, "reconciled");
+});
+
+test("pedido pago da Caixa com referência unilateral continua aguardando extrato", () => {
+  const unverified = planFinancialInboxPaymentProjection({
+    message: message(),
+    request: request({ status: "paid", statementReconciliationStatus: "matched", statementTransactionId: "unverified" }),
+    observedAt: "2026-10-22T18:00:00.000Z",
+  });
+  assert.equal(unverified.transition, "update");
+  assert.equal(unverified.patch.status, "awaiting_statement");
+  assert.equal(unverified.patch.bankState, "awaiting_statement");
+});
+
+test("boleto direto só encerra a caixa com entrega e reabre divergência ou substituição", () => {
+  const original = message({
+    status: "archived",
+    archivedAt: "2026-10-21T12:00:00.000Z",
+    archivedBy: "system:financial-inbox-handoff",
+    resolution: { ...message().resolution!, kind: "reminder", status: "archived", financialState: "scheduled" },
+  });
+  const direct = {
+    expenseId: "expense-1", sourceType: "expense_boleto", sourceId: "expense-1",
+    workspaceId: "workspace-1", interRequestId: "inter-1",
+  } as const;
+  const observedAt = "2026-10-22T12:00:00.000Z";
+  const divergent = planFinancialInboxPaymentProjection({
+    message: original, observedAt, request: { ...direct, status: "awaiting_statement", statementReconciliationStatus: "divergent" },
+  });
+  assert.equal(divergent.patch.status, "divergent");
+  assert.equal(divergent.patch.archivedAt, null);
+  const replacement = planFinancialInboxPaymentProjection({
+    message: original, observedAt, request: { ...direct, interRequestId: undefined, status: "awaiting_financial_authorization" },
+  });
+  assert.equal(replacement.patch.status, "awaiting_authorization");
+  assert.equal(replacement.patch.purgeEligibleAt, null);
+  const cancelled = planFinancialInboxPaymentProjection({
+    message: original, observedAt, request: { ...direct, status: "awaiting_statement", bankStatus: "CANCELADO" },
+  });
+  assert.equal(cancelled.patch.status, "payment_failed");
+  assert.equal(cancelled.patch.bankState, "cancelled");
+  const incomplete = planFinancialInboxPaymentProjection({
+    message: message({ resolution: { ...original.resolution!, status: "identified" } }), observedAt,
+    request: { ...direct, status: "scheduled", interRequestId: undefined },
+  });
+  assert.equal(incomplete.patch.status, "awaiting_authorization");
+  const withoutStatement = planFinancialInboxPaymentProjection({
+    message: original, observedAt, request: { ...direct, status: "paid", statementReconciliationStatus: "matched" },
+  });
+  assert.equal(withoutStatement.patch.bankState, "awaiting_statement");
+  const withStatement = planFinancialInboxPaymentProjection({
+    message: original, observedAt,
+    request: { ...direct, status: "paid", statementReconciliationStatus: "matched", statementTransactionId: "statement-1" },
+    reciprocalStatementMatch: true,
+  });
+  assert.equal(withStatement.patch.bankState, "reconciled");
 });

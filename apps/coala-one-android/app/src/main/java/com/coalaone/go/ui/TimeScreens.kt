@@ -173,7 +173,7 @@ private fun shareFile(context: Context, file: File, mimeType: String, title: Str
     var position = 0
     punches.forEachIndexed { punchIndex, punch ->
         val index = if (punch.discarded) null else position++
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).then(if (punch.receiptId != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "Ver comprovante") { onReceipt(punch) } else Modifier).padding(vertical = 6.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).then(if (punch.receiptId != null && !punch.included) Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "Ver comprovante") { onReceipt(punch) } else Modifier).padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(34.dp).background(if (punch.discarded) Tokens.soft else Tokens.accentSoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                 Text(index?.let { "${it + 1}ª" } ?: "—", color = if (punch.discarded) Tokens.faint else Tokens.accent, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp))
@@ -189,7 +189,8 @@ private fun shareFile(context: Context, file: File, mimeType: String, title: Str
                 }, color = if (location.evaluation == "inside") Tokens.info else Tokens.muted, style = MaterialTheme.typography.bodySmall) }
             }
             when {
-                punch.receiptId == null -> Unit
+                // Na inclusão do DP o id é o do ajuste: não há comprovante REP-P a esperar.
+                punch.included || punch.receiptId == null -> Unit
                 punch.receiptStatus == "available" -> StatusChip("Comprovante", Tokens.info, Tokens.infoBg)
                 else -> StatusChip("Pendente", Tokens.warning, Tokens.warningBg)
             }
@@ -220,6 +221,26 @@ private fun shareFile(context: Context, file: File, mimeType: String, title: Str
 }
 
 /** Digital clock with seconds (Portaria 671, Anexo IX), from the official reading plus the phone's elapsed time. */
+@Composable private fun ManualJourneySegments(state: TimeState) {
+    val date = state.today.toString()
+    val segments = TimeRules.manualSegments(state.shifts, date)
+    if (segments.isEmpty()) return
+    val current = TimeRules.currentManualSegment(segments, state.markings, date)
+    CardBlock {
+        Text("Jornada em trechos", style = MaterialTheme.typography.titleMedium)
+        segments.forEach { segment ->
+            val timing = if (segment.manualMode == "flexible") {
+                val load = "${segment.manualWorkMinutes ?: 0} min"
+                if (segment.startTime != null && segment.endTime != null)
+                    "Flexível · $load · Janela ${segment.startTime}–${segment.endTime}" else "Flexível · $load"
+            } else "Fixo · Entrada ${segment.startTime} · Saída ${segment.endTime}"
+            val prefix = if (segment == current) "Trecho atual ou próximo · " else ""
+            Text("$prefix${segment.unitName ?: "Unidade"} · $timing",
+                style = if (segment == current) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
 @Composable private fun OfficialClockCard(state: TimeState, online: Boolean) {
     val zone = TimeRules.unitZone(state.options, state.unitId)
     // Monotonic clock plus the official offset: changing the phone's hour does not move the time shown.
@@ -265,7 +286,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
     }
 }
 
-@Composable fun TimeScreen(vm: TimeViewModel, onBack: () -> Unit, startConfirming: Boolean = false, startDayDetail: String? = null,
+@Composable fun TimeScreen(vm: TimeViewModel, onBack: () -> Unit, startConfirming: Boolean = false, startPending: Boolean = false, startDayDetail: String? = null,
     onInformAbsence: (String) -> Unit = {}) {
     val state by vm.state.collectAsState(); val feedback by vm.feedback.collectAsState()
     val viewAsActive = LocalDeveloperViewAsActive.current
@@ -290,7 +311,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
         }
         lifecycle.addObserver(observer); onDispose { lifecycle.removeObserver(observer) }
     }
-    var section by rememberSaveable { mutableStateOf(if (startDayDetail == null) "today" else "day") }
+    var section by rememberSaveable { mutableStateOf(if (startPending) "pending" else if (startDayDetail == null) "today" else "day") }
     var confirming by rememberSaveable { mutableStateOf(false) }
     var pendingDirectRecord by rememberSaveable { mutableStateOf(startConfirming && !viewAsActive) }
     LaunchedEffect(viewAsActive) { if (viewAsActive) { confirming = false; pendingDirectRecord = false } }
@@ -305,7 +326,9 @@ private fun breakColors(level: BreakLevel) = when (level) {
     val units = state.options?.executionUnits.orEmpty()
     val pilotMode = state.options?.mode == "pilot"
     val today = state.today.toString()
-    val todayShift = state.shifts.firstOrNull { it.date == today }
+    val manualSegments = TimeRules.manualSegments(state.shifts, today)
+    val todayShift = if (manualSegments.isNotEmpty()) TimeRules.currentManualSegment(manualSegments, state.markings, today)
+        else state.shifts.firstOrNull { it.date == today }
     val todayMarkings = state.markings.filter { it.workDate == today }
     val (suggestedPurpose, suggestionReliable) = daySuggestion(state)
     val todayPunches = TimeRules.day(today, state.markings, state.treatments)
@@ -350,6 +373,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
             "comprovantes-ponto-$start-a-$end-${if (complete) "completo" else "incompleto"}.zip", "application/zip",
             { _, then -> vm.receiptArchive(context.cacheDir, then) }) { selectedReceiptArchive = false }
     }
+    LaunchedEffect(section, state.pendingDays, state.dayCorrections, state.adjustments) { if (section == "pending") vm.loadPendingDetails() }
     LaunchedEffect(section, state.month, detailDate) {
         when (section) {
             // Back on today from another month of the records: today's punches are read again.
@@ -379,12 +403,12 @@ private fun breakColors(level: BreakLevel) = when (level) {
                     else !pendingAttempt && canPreserveOffline) { confirming = true }
         }
     } }
-    val screenTitle = when (section) { "records" -> "Registros"; "adjustments" -> "Histórico de ajustes"; "bank" -> "Banco de horas"; "mirror" -> "Espelhos mensais"; "day" -> "Detalhe do dia"; else -> "Registro de ponto" }
-    val leave: () -> Unit = { when (section) { "today" -> onBack(); "day" -> if (detailSource == "home") onBack() else section = detailSource
+    val screenTitle = when (section) { "records" -> "Registros"; "adjustments" -> "Histórico de ajustes"; "bank" -> "Banco de horas"; "mirror" -> "Espelhos mensais"; "day" -> "Detalhe do dia"; "pending" -> "Pendências do ponto"; else -> "Registro de ponto" }
+    val leave: () -> Unit = { when (section) { "today" -> onBack(); "pending" -> if (startPending) onBack() else section = "today"; "day" -> if (detailSource == "home") onBack() else section = detailSource
         else -> { section = "today"; java.time.YearMonth.from(state.today).let { if (state.month != it) vm.month(it) } } } }
     fun openDay(date: String, source: String) { detailDate = date; detailSource = source; section = "day"; confirming = false }
     Page(screenTitle, feedback, leave, footer = footer, onRefresh = {
-        when (section) { "today" -> vm.load(online); "records", "adjustments" -> vm.month(state.month); "bank" -> vm.loadBank();
+        when (section) { "today" -> vm.load(online); "records", "adjustments" -> vm.month(state.month); "pending" -> { vm.month(state.month); vm.loadPendingDetails() }; "bank" -> vm.loadBank();
             "day" -> detailDate?.let { if (detailSource == "home") vm.loadDay(it) else vm.loadBank(it) }; "mirror" -> vm.loadMirrorYear(state.month.year) }
     }, showConnectivityNotice = false, header = {
         TopBar(screenTitle, busy = screenBusy, onBack = leave)
@@ -393,6 +417,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
     }) {
         if (section == "today") {
             OfficialClockCard(state, online)
+            ManualJourneySegments(state)
             ScheduledUnitNotice(state.options, todayShift, state.unitId)
             if (todayShift?.executionUnitPolicy == "free" && todayShift.locationTrackingPolicy == "workday") {
                 CardBlock {
@@ -455,6 +480,7 @@ private fun breakColors(level: BreakLevel) = when (level) {
             else Action("Pedir ajuste de ponto", secondary = true, enabled = !feedback.busy) { asking = today }
             Text("CONSULTAS", color = Tokens.wine, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.2.sp), modifier = Modifier.padding(top = 4.dp))
             listOf(
+                Triple("pending", "Pendências do ponto", "Devolutivas do RH e o que falta resolver"),
                 Triple("records", "Registros", "Batidas e detalhes de cada dia"),
                 Triple("adjustments", "Histórico de ajustes", "Pedidos, decisões e antes × depois"),
                 Triple("bank", "Banco de horas", "Saldo e lançamentos detalhados"),
@@ -466,10 +492,12 @@ private fun breakColors(level: BreakLevel) = when (level) {
             }
         } else if (section == "records") RecordsTab(state, feedback.busy, vm,
             onReceipt = { receipt = it to markedAtOf(it) }, onAdjust = { asking = it }, onAbsence = onInformAbsence, onDay = { openDay(it, "records") }, onArchive = { selectedReceiptArchive = true })
+        else if (section == "pending") PendingScreen(state, feedback.busy, vm, onAdjust = { asking = it }, onDay = { openDay(it, "pending") })
         else if (section == "adjustments") AdjustmentHistoryTab(state, feedback.busy, vm) { openDay(it, "adjustments") }
         else if (section == "bank") BankTab(state, feedback.busy, vm) { openDay(it, "bank") }
         else if (section == "day" && detailDate != null) DayDetail(state, detailDate!!, feedback.busy,
-            onReceipt = { receipt = it to markedAtOf(it) }, onAdjust = { asking = it }, onAbsence = onInformAbsence, focus = if (detailSource == "home") "records" else detailSource)
+            onReceipt = { receipt = it to markedAtOf(it) }, onAdjust = { asking = it }, onAbsence = onInformAbsence, focus = if (detailSource == "home" || detailSource == "pending") "records" else detailSource)
+            .also { DayCorrectionsList(state.dayCorrections, state.adjustments, feedback.busy, vm, detailDate) }
         else MirrorYearTab(state, feedback.busy, vm) { competence -> vm.openMirror(competence) { selectedMirror = true } }
     }
 }
@@ -577,7 +605,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
             val notices = listOfNotNull(
                 "O mês aberto pode mudar até o fechamento.".takeIf { response.previewCompetences.isNotEmpty() },
                 statement.missing.takeIf { it.isNotEmpty() }?.let { "Falta apurar: ${it.joinToString()}" },
-                statement.nightMinutes.takeIf { it > 0 }?.let { "${TimeRules.durationText(it)} em período noturno. Hora reduzida e adicional seguem para conferência da folha." },
+                statement.nightMinutes.takeIf { it > 0 }?.let { TimeRules.nightNotice(it, statement.reducedNight) },
                 statement.lines.count { TimeRules.bankGroup(it.line.nature) == "review" }.takeIf { it > 0 }?.let { "$it ${if (it == 1) "lançamento" else "lançamentos"} a conferir pelo DP." })
             if (notices.isNotEmpty()) Column(Modifier.fillMaxWidth().background(Tokens.warningBg, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(if (response.previewCompetences.isNotEmpty()) "Prévia: antes do fechamento" else "Antes de conferir", color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
@@ -714,6 +742,21 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     }
 }
 
+/** Pedido de revisão antecipada: "Revisei este dia" nunca em dia ímpar ou sem batidas (o servidor também recusa). */
+@Composable private fun ReviewCard(review: ReviewRequest, day: ServerDay?, busy: Boolean, onReviewed: () -> Unit) {
+    val blocked = day?.incidents?.any { it == "odd" || it == "missing" } == true
+    Column(Modifier.fillMaxWidth().background(Tokens.accentSoft, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Revise este dia", style = MaterialTheme.typography.titleSmall)
+        Text(review.reasonLabel?.let { "O DP pediu: ${it.lowercase()}." } ?: "A rotina diária encontrou um ponto a conferir neste dia.",
+            color = Tokens.ink, style = MaterialTheme.typography.bodySmall)
+        if (blocked) Text("Falta batida neste dia: peça a correção das batidas ou justifique com uma ausência.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+        else {
+            Text("Se estiver tudo certo, confirme. Confirmar não muda batidas nem o espelho.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+            Action("Revisei este dia", secondary = true, enabled = !busy, onClick = onReviewed)
+        }
+    }
+}
+
 @Composable private fun RecordsTab(state: TimeState, busy: Boolean, vm: TimeViewModel, onReceipt: (DayPunch) -> Unit,
     onAdjust: (String) -> Unit, onAbsence: (String) -> Unit, onDay: (String) -> Unit, onArchive: () -> Unit) {
     val first = state.month.atDay(1)
@@ -735,14 +778,26 @@ private fun purposeColor(purpose: String?) = when (purpose) {
         .filter { date -> state.markings.any { it.workDate == date.toString() } || state.shifts.any { it.date == date.toString() } || state.treatments.any { it.workDate == date.toString() } }
     val readings = days.associateWith { date -> TimeRules.recordDay(date.toString(), state.markings, state.shifts.firstOrNull { it.date == date.toString() }, state.treatments, state.today) }
     val withAdjustment = state.adjustments.filter { it.status == "in_review" }.map { it.workDate }.toSet()
-    val toReview = days.filter { it.toString() !in state.automaticAbsences
+    // Contrato central: com os dias do servidor, "a conferir" segue as ocorrências da web; sem eles, a leitura local.
+    val serverToday = state.serverToday ?: state.today.toString()
+    val toReview = if (state.serverDays.isNotEmpty()) days.filter { date -> date.toString() < serverToday && date.toString() !in state.automaticAbsences
+        && state.serverDays[date.toString()]?.incidents?.isNotEmpty() == true }
+    else days.filter { it.toString() !in state.automaticAbsences
         && readings[it]?.first in setOf(com.coalaone.go.domain.RecordDayState.MISSING, com.coalaone.go.domain.RecordDayState.REVIEW) }
+    val openReviews = state.reviewRequests.filter { it.status == "open" }.associateBy { it.date }
+    if (openReviews.isNotEmpty()) CardBlock {
+        Text("${openReviews.size} ${if (openReviews.size == 1) "dia" else "dias"} para revisar", style = MaterialTheme.typography.titleMedium)
+        Text("Confira as batidas e peça ajuste se houver erro. A revisão pode ser feita em horário de trabalho.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+        Action(if (filter == "to_review") "Mostrar todos" else "Ver dias para revisar", secondary = true, enabled = !busy) {
+            filter = if (filter == "to_review") "all" else "to_review" }
+    }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CountTile("${days.count { d -> state.markings.any { it.workDate == d.toString() } }}", "dias com batida", Tokens.ink, Tokens.surface, filter == "all", Modifier.weight(1f).fillMaxHeight()) { filter = "all" }
         CountTile("${toReview.size}", "a conferir", if (toReview.isEmpty()) Tokens.ink else Tokens.warning, if (toReview.isEmpty()) Tokens.surface else Tokens.warningBg, filter == "review", Modifier.weight(1f).fillMaxHeight()) { filter = "review" }
         CountTile("${withAdjustment.count { d -> days.any { it.toString() == d } }}", "ajuste em análise", if (withAdjustment.isEmpty()) Tokens.ink else Tokens.amberInk, if (withAdjustment.isEmpty()) Tokens.surface else Tokens.amberBg, filter == "adjustment", Modifier.weight(1f).fillMaxHeight()) { filter = "adjustment" }
     }
-    val shown = when (filter) { "review" -> toReview; "adjustment" -> days.filter { it.toString() in withAdjustment }; else -> days }
+    val shown = when (filter) { "review" -> toReview; "adjustment" -> days.filter { it.toString() in withAdjustment }
+        "to_review" -> days.filter { it.toString() in openReviews }; else -> days }
     if (days.isEmpty()) EmptyState("Nenhuma batida neste mês")
     else if (shown.isEmpty()) EmptyState(if (filter == "review") "Nenhum dia a conferir" else "Nenhum ajuste em análise", "Toque em \"dias com batida\" para ver o mês inteiro.")
     shown.forEach { date ->
@@ -760,6 +815,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                 }
                 when {
                     key in withAdjustment -> StatusChip("Ajuste em análise", Tokens.amberInk, Tokens.amberBg)
+                    key in openReviews -> StatusChip("Para revisar", Tokens.wine, Tokens.accentSoft)
                     key in state.automaticAbsences -> StatusChip("Falta registrada", Tokens.danger, Tokens.dangerBg)
                     reading == com.coalaone.go.domain.RecordDayState.MISSING -> StatusChip("Sem batida", Tokens.warning, Tokens.warningBg)
                     reading == com.coalaone.go.domain.RecordDayState.REVIEW -> StatusChip("A conferir", Tokens.warning, Tokens.warningBg)
@@ -774,6 +830,8 @@ private fun purposeColor(purpose: String?) = when (purpose) {
             }
             if (open) {
                 ShiftPills(shift)
+                state.serverDays[key]?.extendUntil?.let { Text("Pode estender até $it", color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
+                openReviews[key]?.let { review -> ReviewCard(review, state.serverDays[key], busy) { vm.markReviewed(review.id) } }
                 if (key in state.automaticAbsences) Text("Falta registrada automaticamente após 24 horas sem batida, solicitação de ausência ou ajuste. Você ainda pode solicitar ausência ou pedir ajuste deste dia.",
                     color = Tokens.danger, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth().background(Tokens.dangerBg, RoundedCornerShape(12.dp)).padding(12.dp))
@@ -782,7 +840,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                 DayActions(buildList {
                     add("Detalhar dia" to { onDay(key) })
                     add((if (pilotDay) "Simular ajuste" else "Pedir ajuste") to { onAdjust(key) })
-                    if (punches.isEmpty() && shift?.type == "work") add("Informar ausência" to { onAbsence(key) })
+                    if (punches.isEmpty() && (shift?.type == "work" || key in state.automaticAbsences)) add("Informar ausência" to { onAbsence(key) })
                 }, !busy)
                 if (pilotDay) Text("Simulação: se aprovada, muda só este dia de teste, sem efeito fiscal.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
             }
@@ -807,12 +865,77 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     }
 }
 
+/** Devolutivas do ponto: dias com pendência e pedidos recusados, cada um com o que fazer. Aberta pelo aviso do início. */
+@Composable private fun PendingScreen(state: TimeState, busy: Boolean, vm: TimeViewModel, onAdjust: (String) -> Unit, onDay: (String) -> Unit) {
+    val pending = state.pendingDays.associateBy { it.date }
+    val rejected = state.rejectedAdjustments.associateBy { it.workDate }
+    val corrections = (state.dayCorrections + state.pendingCorrections).distinctBy { it.id }
+    val dates = (pending.keys + rejected.keys).sorted()
+    if (state.pendingDetailsFailed) Text("Não foi possível ler as respostas do RH. Puxe para atualizar.", color = Tokens.warning, style = MaterialTheme.typography.bodyMedium)
+    if (dates.isEmpty()) {
+        if (state.pendingRead && state.pendingDetailsRead && !state.pendingDetailsFailed && !busy) EmptyState("Nada pendente no ponto", "Quando o RH devolver um dia ou faltar algo, aparece aqui.")
+        else if (!busy) EmptyState("Pendências ainda não consultadas", "Puxe para atualizar quando houver conexão.")
+        return
+    }
+    dates.forEach { date ->
+        val item = pending[date]
+        val refusal = rejected[date]
+        CardBlock {
+            Text(dayTitle(LocalDate.parse(date)), style = MaterialTheme.typography.titleMedium)
+            item?.let {
+                Text(it.labels().joinToString(" · "), color = Tokens.warning, style = MaterialTheme.typography.titleMedium)
+                Text(it.day?.markings?.joinToString(" · ") { mark -> TimeRules.minuteOf(mark.markedAt) }?.ifBlank { null } ?: "Sem batidas", style = MaterialTheme.typography.bodyLarge)
+            }
+            refusal?.let {
+                Text("Pedido recusado", color = Tokens.danger, style = MaterialTheme.typography.titleMedium)
+                it.acts.lastOrNull { act -> act.action == "rejected" }?.reason?.let { reason -> Text(reason, style = MaterialTheme.typography.bodyLarge) }
+            }
+            DayCorrectionsList(corrections, (state.adjustments + state.pendingAdjustments).distinctBy { it.id }, busy, vm, date)
+            Action("Pedir ajuste", enabled = !busy) { onAdjust(date) }
+            Action("Abrir dia", secondary = true, enabled = !busy) {
+                val month = java.time.YearMonth.from(LocalDate.parse(date))
+                if (month != state.month) vm.month(month)
+                onDay(date)
+            }
+        }
+    }
+}
+
+@Composable private fun DayCorrectionsList(items: List<DayCorrection>, adjustments: List<Adjustment>, busy: Boolean, vm: TimeViewModel, only: String? = null) {
+    items.filter { only == null || it.workDate == only }.forEach { item ->
+        var response by rememberSaveable(item.id, item.version) { mutableStateOf("") }
+        var adjustmentId by rememberSaveable(item.id, item.version) { mutableStateOf("") }
+        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Conferência de " + java.time.LocalDate.parse(item.workDate).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")), color = Tokens.ink)
+            Text(item.reason, color = Tokens.ink)
+            Text(when (item.status) {
+                "requested" -> "Aguardando sua resposta"
+                "responded" -> "Aguardando decisão do RH"
+                else -> "Conferência concluída"
+            }, color = Tokens.ink)
+            item.response?.let { Text(it, color = Tokens.ink) }
+            if (item.status == "requested") {
+                Text("Se precisar corrigir horários, envie primeiro o pedido de ajuste e selecione-o abaixo.", color = Tokens.ink)
+                TextButton({ adjustmentId = "" }, enabled = !busy) { Text(if (adjustmentId.isEmpty()) "✓ Somente justificativa" else "Somente justificativa") }
+                adjustments.filter { it.workDate == item.workDate && it.scope != "pilot" }.forEach { adjustment ->
+                    TextButton({ adjustmentId = adjustment.id }, enabled = !busy) {
+                        Text((if (adjustmentId == adjustment.id) "✓ " else "") + "Vincular ajuste " + adjustment.status + " · " + adjustment.id.takeLast(8))
+                    }
+                }
+                OutlinedTextField(response, { response = it.take(1000) }, label = { Text("Resposta ao RH") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                Button({ vm.respondToDayCorrection(item, response, adjustmentId.ifEmpty { null }) }, enabled = !busy && response.trim().length >= 10) { Text("Enviar resposta") }
+            }
+        }
+    }
+}
+
 @Composable private fun AdjustmentHistoryTab(state: TimeState, busy: Boolean, vm: TimeViewModel, onDay: (String) -> Unit) {
     AuxiliaryMonthPicker(state, busy, vm)
     if (!state.monthDataAvailable) {
         EmptyState("Ajustes ainda não consultados", "Puxe para atualizar quando a consulta estiver disponível.")
         return
     }
+    DayCorrectionsList(state.dayCorrections, state.adjustments, busy, vm)
     var filter by rememberSaveable { mutableStateOf("all") }
     if (state.adjustments.isEmpty() && !busy) EmptyState("Nenhum ajuste neste mês", "Os pedidos enviados aparecem aqui com a decisão do gestor ou do DP.")
     if (state.adjustments.isNotEmpty()) {
@@ -849,7 +972,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                             Text("Batida original", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
                             Text(operation.target?.let { TimeRules.minuteOf(it.markedAt) } ?: "—", color = Tokens.faint,
                                 style = MaterialTheme.typography.titleLarge.copy(fontFamily = CodeFont, textDecoration = if (operation.target != null && operation.kind != "include") TextDecoration.LineThrough else null))
-                            operation.target?.let { Text(if (adjustment.scope == "pilot") "Sequência do ensaio ${it.pilotSequence ?: "—"}" else "Registro oficial ${it.nsr ?: "—"}", color = Tokens.faint, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp)) }
+                            operation.target?.let { Text(if (it.receiptId.endsWith("_inclusion")) "Incluída por ajuste" else if (adjustment.scope == "pilot") "Sequência do ensaio ${it.pilotSequence ?: "—"}" else "Registro oficial ${it.nsr ?: "—"}", color = Tokens.faint, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp)) }
                         }
                         Text("→", color = Tokens.faint, style = MaterialTheme.typography.titleMedium)
                         Column(Modifier.weight(1f)) {
@@ -983,7 +1106,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     if (pilotDay) Text("Simulação: se aprovada, muda só este dia de teste; não altera ponto oficial, banco, espelho ou folha.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
     DayActions(buildList {
         add((if (pilotDay) "Simular ajuste" else "Pedir ajuste") to { onAdjust(workDate) })
-        if (punches.isEmpty() && shift?.type == "work") add("Informar ausência" to { onAbsence(workDate) })
+        if (punches.isEmpty() && (shift?.type == "work" || workDate in state.automaticAbsences)) add("Informar ausência" to { onAbsence(workDate) })
     }, !busy)
 }
 
@@ -1028,7 +1151,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     val attemptId = rememberSaveable { TimeRules.newAttempt() }
     LaunchedEffect(date) { selectedTargets = emptyList(); correctedTimes = emptyMap(); val month = runCatching { java.time.YearMonth.from(LocalDate.parse(date)) }.getOrNull(); if (month != null && month != state.month) vm.month(month) }
     val punches = TimeRules.day(date, state.markings, state.treatments)
-    val choices = punches.filter { !it.discarded && !it.included && it.receiptId != null }
+    val choices = punches.filter { !it.discarded && it.receiptId != null }
     val sent = state.sentAdjustment
     val pilotSimulation = state.markings.any { it.workDate == date && it.pilot }
         || (date == state.today.toString() && state.options?.mode == "pilot")
@@ -1061,7 +1184,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                 SummaryLine("Dia", fullDate(date))
                 SummaryLine("Batidas registradas", punches.filter { !it.discarded }.joinToString(" · ") { it.time }.ifBlank { "Nenhuma" })
                 SummaryLine("Pedido", kindLabel)
-                if (kind != "include") SummaryLine("Batidas escolhidas", selectedTargets.mapNotNull { id -> choices.firstOrNull { it.receiptId == id }?.let { "${it.time} · ${if (it.pilot) "sequência do ensaio" else "registro oficial"} ${it.nsr}" } }.joinToString("; "))
+                if (kind != "include") SummaryLine("Batidas escolhidas", selectedTargets.mapNotNull { id -> choices.firstOrNull { it.receiptId == id }?.let { if (it.included) "${it.time} · incluída por ajuste" else "${it.time} · ${if (it.pilot) "sequência do ensaio" else "registro oficial"} ${it.nsr}" } }.joinToString("; "))
                 if (kind == "include") SummaryLine("Horários informados", includedTimes.filter { it.isNotBlank() }.joinToString(" · "))
                 if (kind == "correct") SummaryLine("Correções", selectedTargets.mapNotNull { id -> choices.firstOrNull { it.receiptId == id }?.let { "${it.time} → ${correctedTimes[id].orEmpty()}" } }.joinToString("; "))
                 SummaryLine("Justificativa", reason.trim())
@@ -1107,7 +1230,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
                         selectedTargets = if (selected) selectedTargets - id else selectedTargets + id
                     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Checkbox(selected, null)
-                        Text("${punch.time} · ${if (punch.pilot) "sequência do ensaio" else "registro oficial"} ${punch.nsr}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                        Text(if (punch.included) "${punch.time} · incluída por ajuste" else "${punch.time} · ${if (punch.pilot) "sequência do ensaio" else "registro oficial"} ${punch.nsr}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
                     }
                     if (kind == "correct" && selected) LabeledTimeInput("Horário correto", correctedTimes[id].orEmpty(), !feedback.busy) { next ->
                         correctedTimes = correctedTimes + (id to next)
@@ -1190,7 +1313,7 @@ private fun purposeColor(purpose: String?) = when (purpose) {
     }
 }
 
-private fun swapStatus(value: String) = when (value) { "pending" -> "Aguardando resposta"; "accepted" -> "Aceita"; "rejected" -> "Recusada"; "cancelled" -> "Cancelada"; else -> "Escala alterada" }
+private fun swapStatus(value: String) = when (value) { "pending" -> "Aguardando resposta"; "awaiting_dp" -> "Aguardando DP"; "accepted" -> "Aprovada"; "rejected" -> "Recusada"; "cancelled" -> "Cancelada"; else -> "Escala alterada" }
 private fun swapShift(value: ShiftSwapShift) = "${fullDate(value.date)} · ${value.startTime}–${value.endTime} · ${value.occupantName}"
 
 @Composable private fun ShiftSwapCard(request: ShiftSwapRequest, busy: Boolean, vm: RequestsViewModel) {
@@ -1198,18 +1321,19 @@ private fun swapShift(value: ShiftSwapShift) = "${fullDate(value.date)} · ${val
     CardBlock {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${request.requesterName} ⇄ ${request.targetName}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            StatusChip(swapStatus(request.status), if (request.status == "accepted") Tokens.okInk else if (request.status == "pending") Tokens.warning else Tokens.muted,
-                if (request.status == "accepted") Tokens.okBg else if (request.status == "pending") Tokens.warningBg else Tokens.soft)
+            StatusChip(swapStatus(request.status), if (request.status == "accepted") Tokens.okInk else if (request.status == "pending" || request.status == "awaiting_dp") Tokens.warning else Tokens.muted,
+                if (request.status == "accepted") Tokens.okBg else if (request.status == "pending" || request.status == "awaiting_dp") Tokens.warningBg else Tokens.soft)
         }
         Text("Oferecido: ${swapShift(request.offeredShift)}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
         Text("Solicitado: ${swapShift(request.requestedShift)}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
         request.reason?.let { Text("Motivo: $it", color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
         if (request.viewerActions.accept) {
-            Text("Ao aceitar, você confirma sua identidade pela sessão autenticada e os dois turnos serão invertidos automaticamente.", color = Tokens.info, style = MaterialTheme.typography.bodySmall)
-            Action("Aceitar e trocar", busy, onClick = { vm.decideShiftSwap(request, "accept") })
+            Text("Ao aceitar, você confirma sua identidade pela sessão autenticada. Os turnos só mudam após a aprovação do DP.", color = Tokens.info, style = MaterialTheme.typography.bodySmall)
+            Action("Aceitar proposta", busy, onClick = { vm.decideShiftSwap(request, "accept") })
             NoteInput("Motivo da recusa", rejectReason, 500, "Explique por que não aceita (mínimo de 5 caracteres)", !busy) { rejectReason = it }
             Action("Recusar", busy, enabled = rejectReason.trim().length >= 5, secondary = true) { vm.decideShiftSwap(request, "reject", rejectReason.trim()) }
         } else if (request.viewerActions.cancel) Action("Cancelar proposta", busy, secondary = true) { vm.decideShiftSwap(request, "cancel") }
+        if (request.status == "awaiting_dp") Text("Aceite registrado. A escala ainda não mudou; aguarda aprovação do DP.", color = Tokens.info, style = MaterialTheme.typography.bodySmall)
         if (request.events.isNotEmpty()) Text("${request.events.size} ${if (request.events.size == 1) "ato de identidade registrado" else "atos de identidade registrados"}.", color = Tokens.faint, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -1396,8 +1520,13 @@ private fun swapShift(value: ShiftSwapShift) = "${fullDate(value.date)} · ${val
 private fun daySuggestion(state: TimeState): Pair<String, Boolean> {
     val today = state.today.toString()
     val markings = state.markings.filter { it.workDate == today }
-    val shift = state.shifts.firstOrNull { it.date == today }
-    return TimeRules.suggestedPurpose(markings, shift) to
+    val segments = TimeRules.manualSegments(state.shifts, today)
+    val current = TimeRules.currentManualSegment(segments, markings, today)
+    val shift = current ?: state.shifts.firstOrNull { it.date == today }
+    val purpose = if (current?.breakType == "none" &&
+        markings.maxByOrNull { TimeRules.markingInstant(it.markedAt)?.toEpochMilli() ?: 0L }?.classification?.purpose == "journey_start")
+        "journey_end" else TimeRules.suggestedPurpose(markings, shift)
+    return purpose to
         (state.dayLoad == DayLoad.READ && markings.all { it.classification?.purpose != null })
 }
 
@@ -1461,6 +1590,7 @@ internal class PunchSubmitter(val capturing: State<Boolean>, val submit: (online
         mutableStateOf(if (suggestionReliable) suggestedPurpose else null)
     }
     val lockedPurpose = pending?.purpose
+    ManualJourneySegments(state)
     if (pilotMode) Text("ENSAIO · SEM VALIDADE REP-P", color = Tokens.warning, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = .8.sp))
     val (heading, time, origin) = when {
         // A replay resends the first attempt: its time is shown as such, the server keeps the official one.
@@ -1502,12 +1632,20 @@ internal class PunchSubmitter(val capturing: State<Boolean>, val submit: (online
         else -> "A marcação ficará preservada neste aparelho até a conexão voltar."
     }, color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
     val purpose = lockedPurpose ?: declaredPurpose
+    val differentPurpose = pending == null && suggestionReliable && purpose != null && purpose != suggestedPurpose
+    var confirmedDifference by rememberSaveable(state.today.toString(), purpose, suggestedPurpose) { mutableStateOf(false) }
+    if (differentPurpose) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = confirmedDifference, enabled = !busy, onCheckedChange = { confirmedDifference = it })
+            Text("Confirmo que quero registrar " + TimeRules.purposeLabel(purpose!!) + ".")
+        }
+    }
     FooterPair("Voltar", !busy, onCancel, when {
         pending != null -> "Reenviar batida"
         preserving && pilotMode -> "Preservar ensaio no aparelho"
         preserving -> "Preservar no aparelho"
         else -> "Confirmar ponto"
-    }, !busy && purpose != null) {
+    }, !busy && purpose != null && (!differentPurpose || confirmedDifference)) {
         onSubmitted()
         purpose?.let { submitter.submit(online, it) }
     }
@@ -1573,7 +1711,9 @@ internal class PunchSubmitter(val capturing: State<Boolean>, val submit: (online
     val busy = feedback.busy || submitter.capturing.value
     val units = state.options?.executionUnits.orEmpty()
     val today = state.today.toString()
-    val todayShift = state.shifts.firstOrNull { it.date == today }
+    val manualSegments = TimeRules.manualSegments(state.shifts, today)
+    val todayShift = if (manualSegments.isNotEmpty()) TimeRules.currentManualSegment(manualSegments, state.markings, today)
+        else state.shifts.firstOrNull { it.date == today }
     if (choosingUnit) PickerSheet("Unidade da batida", units.map { it.id to it.name }, state.unitId.orEmpty(), { vm.unit(it) }) { choosingUnit = false }
     fun close() { vm.dismissLast(); vm.dismissOffline(); onDismiss() }
     ModalBottomSheet(onDismissRequest = { if (!busy) close() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Tokens.surface) {

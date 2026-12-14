@@ -19,6 +19,7 @@ import {
   FileText,
   Flag,
   FolderOpen,
+  Receipt,
   Inbox,
   ListOrdered,
   Loader2,
@@ -59,6 +60,7 @@ import {
   type GoalDistributionSnapshot,
 } from "@/lib/goals-distribution";
 import { calculateTieredGoalBonus, formatCurrencyBRL } from "@/lib/goal-methods";
+import { goalReliefBasisForStart } from "@/lib/goal-relief-basis";
 import { canViewTechnicalSheets } from "@/lib/commercial-permissions";
 import { resolveSafeReturnPath } from "@/lib/safe-return-path";
 import { formatStockExpiryDate, getStockExpiryAlert, getStockExpirySummary, type StockExpiryAlertLevel } from "@/lib/stock-expiry-alert";
@@ -390,7 +392,9 @@ function getGoalBonusContext(
   const fixedGoals = bonusParticipants.filter((item) => item.participantRole !== "relief");
   const reliefGoals = bonusParticipants.filter((item) => item.participantRole === "relief");
   const periodShiftCount = Math.max(period.shifts?.length ?? 1, 1);
-  const totalPeriodTurns = getPeriodDateKeys(period).length * periodShiftCount;
+  const totalPeriodDays = getPeriodDateKeys(period).length;
+  const totalPeriodTurns = totalPeriodDays * periodShiftCount;
+  const reliefBasis = goalReliefBasisForStart(period.startDate);
   const preview = calculateTieredGoalBonus(
     methodSnapshot,
     period.currentValue ?? goal.currentValue,
@@ -400,6 +404,9 @@ function getGoalBonusContext(
       reliefWorkerCount: reliefGoals.length,
       reliefWorkerCoveredTurnsByPerson: reliefGoals.map((item) => item.scheduledTurnCount ?? 0),
       totalPeriodTurns,
+      reliefWorkerBasis: reliefBasis,
+      reliefWorkerCoveredDaysByPerson: reliefGoals.map((item) => item.scheduledDays ?? 0),
+      totalPeriodDays,
     }
   );
 
@@ -407,6 +414,7 @@ function getGoalBonusContext(
 
   const role = getGoalRole(goal);
   const ownCoveredTurns = getGoalCoveredTurns(goal);
+  const ownCoveredDays = Math.max(0, ...(goal.originalGoals ?? [goal]).map((item) => item.scheduledDays ?? 0));
   let individualBonus = preview.perCollaboratorBonus;
   let roleLabel = "Colaborador fixo";
 
@@ -416,8 +424,10 @@ function getGoalBonusContext(
   } else if (role === "relief") {
     roleLabel = "Folguista";
     if (preview.reliefWorkerSplit) {
-      individualBonus = totalPeriodTurns > 0
-        ? (ownCoveredTurns / totalPeriodTurns) * preview.totalTeamBonus
+      const denominator = reliefBasis === 'days' ? totalPeriodDays : totalPeriodTurns;
+      const covered = reliefBasis === 'days' ? ownCoveredDays : ownCoveredTurns;
+      individualBonus = denominator > 0
+        ? (covered / denominator) * preview.totalTeamBonus
         : preview.reliefWorkerSplit.reliefWorkerBonus;
     }
   } else if (preview.reliefWorkerSplit) {
@@ -1139,12 +1149,13 @@ function SidebarEscala({
   error: string | null;
   showMockup?: boolean;
 }) {
-  const { shiftDefinitions } = useDPStore();
+  const { units, shiftDefinitions } = useDPStore();
   const todayKey = dateKey(new Date());
   const upcoming = useMemo(() => {
     return [...shifts]
       .filter((shift) => shift.type !== "day_off" && shift.date >= todayKey)
-      .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`))
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.manualOrder != null && b.manualOrder != null
+        ? a.manualOrder - b.manualOrder : a.startTime.localeCompare(b.startTime)))
       .slice(0, 5);
   }, [shifts, todayKey]);
 
@@ -1211,10 +1222,15 @@ function SidebarEscala({
               <div key={shift.id} className="flex items-center justify-between gap-2 py-1 text-sm">
                 <span className={isToday ? "font-semibold text-ds-accent-ink" : "text-ds-ink-muted"}>
                   {label}
-                  {definition?.name ? <span className="ml-1.5 text-xs text-ds-ink-faint">{definition.name}</span> : null}
+                  {shift.manualOrder != null ? <span className="ml-1.5 text-xs text-ds-ink-faint">
+                    {units.find(({ id }) => id === shift.unitId)?.name ?? shift.unitId}
+                    {' · '}{shift.manualDay?.mode === "flexible" ? "Flexível" : "Fixo"}
+                  </span> : definition?.name ? <span className="ml-1.5 text-xs text-ds-ink-faint">{definition.name}</span> : null}
                 </span>
                 <span className="font-mono text-xs tabular-nums text-ds-ink-muted">
-                  {shift.startTime}–{shift.endTime}
+                  {shift.manualOrder != null && shift.manualDay?.mode === "flexible"
+                    ? `${shift.manualDay.expectedWorkMinutes} min${shift.startTime && shift.endTime ? ` · ${shift.startTime}–${shift.endTime}` : ""}`
+                    : `${shift.startTime}–${shift.endTime}`}
                 </span>
               </div>
             );
@@ -1501,7 +1517,12 @@ function SidebarMetas({
           </Tabs>
         )}
 
-        <div className="flex justify-end border-t pt-4">
+        <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
+          <Button asChild variant="ds-secondary">
+            <Link href="/dashboard/goals/guide">
+              <BookOpen aria-hidden="true" className="mr-2 h-4 w-4" />Entenda a meta
+            </Link>
+          </Button>
           <Button asChild className="bg-ds-accent text-white hover:bg-ds-accent-hover">
             <Link href="/dashboard/goals/tracking">
               Acompanhar metas
@@ -1729,7 +1750,7 @@ function CollaboratorDashboardPanelInner() {
   // Today's shift (greeting + timeline markers)
   const todayShift = useMemo(() => {
     const candidates = effectiveShifts
-      .filter((shift) => shift.date === todayKey && shift.type !== "day_off")
+      .filter((shift) => shift.date === todayKey && shift.type !== "day_off" && shift.manualDay?.mode !== "flexible")
       .sort((a, b) => a.startTime.localeCompare(b.startTime));
     const shift = candidates[0];
     if (!shift) return null;
@@ -2074,6 +2095,13 @@ function CollaboratorDashboardPanelInner() {
                   title="Meus documentos"
                   description="Espelho e contracheque, recibos e termos"
                   tone="bg-ds-ok-bg text-ds-ok"
+                />
+                <QuickAccessCard
+                  href="/dashboard/collaborator/payroll"
+                  icon={<Receipt className="h-5 w-5" />}
+                  title="Recibo de salário"
+                  description="Conferir, tirar dúvidas e assinar"
+                  tone="bg-ds-accent-soft text-ds-accent-ink"
                 />
                 <QuickAccessCard
                   href="/dashboard/collaborator/requests"

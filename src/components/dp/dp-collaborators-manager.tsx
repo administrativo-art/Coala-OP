@@ -892,7 +892,7 @@ function CollaboratorRow({ user, onEdit, onTerminate, canEdit, canTerminate, shi
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export function DPCollaboratorsManager() {
-  const { activeUsers, permissions } = useAuth();
+  const { activeUsers, permissions } = useAuth({ directory: true });
   const { shiftDefinitions, shiftDefsLoading, shiftDefsError } = useDP();
   const { roles, functions, units, loading: hrLoading, error: hrError } = useHrBootstrap();
   const { toast } = useToast();

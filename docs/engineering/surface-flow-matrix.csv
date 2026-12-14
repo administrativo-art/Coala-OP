@@ -1,4 +1,31 @@
 kind,source,symbol,guide,note
+api,src/app/api/collaborator/payroll/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Conversa própria do contracheque por UID do token com mensagens imutáveis revisão CAS e encerramento explícito.
+api,src/app/api/collaborator/payroll/previews/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia própria vigente por competência ou edição por ID e avisos paginados com campos públicos do titular.
+api,src/app/api/collaborator/payroll/signature/route.ts,,docs/engineering/flows/dp-payroll.md,Assinatura ou recusa pessoal com revalidação da fonte e pacote único no Acervo; download assinado por hash e titular.
+api,src/app/api/dp/payroll-cycles/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Fila e resposta RH por permissão respond e cobertura nominal atual das unidades pessoais sem diretório global.
+api,src/app/api/dp/payroll-cycles/previews/route.ts,,docs/engineering/flows/dp-payroll.md,Prontidão e liberação humana da prévia individual com recibo visual aprovado partes completas e hashes congelados.
+api,src/app/api/jobs/dp-payroll/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Job com segredo interno fecha até 100 conversas vencidas por CAS e sinaliza sobra; prazo pausa enquanto aguarda RH.
+function,functions/src/system-notice-jobs.ts,dpPayrollConversationInactivityJob,docs/engineering/flows/dp-payroll.md,Agendamento horário no minuto 45 America/Belem chama o job de inatividade com segredo existente sem assinar recusar ou pagar.
+api,src/app/api/dp/payroll-cycles/route.ts,,docs/engineering/flows/dp-payroll.md,GET de um ciclo regional por chave exata e POST de preparação transacional sem envio; escopo por todas as unidades e permissões dp.payroll.
+api,src/app/api/dp/payroll-cycles/context/route.ts,,docs/engineering/flows/dp-payroll.md,Contexto mínimo paginado de regionais e versões fechadas para operadores segregados de folha sem permissões do ponto ou diretório global.
+api,src/app/api/dp/payroll-cycles/send/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia de reconciliação e envio humano do PDF regional com manifesto por canal e Acervo restrito antes do provedor.
+api,src/app/api/dp/payroll-cycles/statement/route.ts,,docs/engineering/flows/dp-payroll.md,Leitura de página e ações explícitas de sugestão IA revisão pessoal e aprovação regional do extrato versionado.
+api,src/app/api/dp/payroll-cycles/statement/candidates/route.ts,,docs/engineering/flows/dp-payroll.md,Lista paginada mínima da equipe congelada com UID e vínculo RH recíproco para confirmação contábil sem diretório global.
+api,src/app/api/dp/payroll-cycles/statement/analysis/route.ts,,docs/engineering/flows/dp-payroll.md,Leitura histórica limitada de análise canônica e comparação de versões por página sob permissão de folha e escopo regional.
+api,src/app/api/dp/payroll-cycles/statement/sources/route.ts,,docs/engineering/flows/dp-payroll.md,Lista original contábil restrito e compõe manifesto regional de fontes selecionadas por operador com CAS e PDF combinado.
+api,src/app/api/dp/payroll-cycles/rubrics/route.ts,,docs/engineering/flows/dp-payroll.md,Consulta e confirma código do contador por CNPJ com grant DP específico versão auditoria e explicação sem validar cálculo monetário.
+api,src/app/api/dp/payroll-cycles/corrections/route.ts,,docs/engineering/flows/dp-payroll.md,Envio humano de ajustes ao contador na mesma thread com outbox idempotente por versão e retorno de falha incerta.
+api,src/app/api/dp/payroll-cycles/receipt-request/route.ts,,docs/engineering/flows/dp-payroll.md,Pedido humano inicial de recibos após extrato aprovado na mesma thread do contador com outbox idempotente por versão; GET só lê.
+api,src/app/api/dp/payroll-cycles/portal/route.ts,,docs/engineering/flows/dp-payroll.md,Habilitação individual explícita e atendimento do ciclo pelo RH no Portal do Contador.
+api,src/app/api/dp/payroll-cycles/receipts/route.ts,,docs/engineering/flows/dp-payroll.md,Análise e conferência individual de recibos do contador com vínculo explícito e derivado rasterizado restrito por titular.
+api,src/app/api/dp/payroll-cycles/receipts/corrections/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia e envio humano de correções de páginas divergentes de recibos na mesma thread regional com outbox próprio e CAS.
+api,src/app/api/dp/payroll-cycles/finance/route.ts,,docs/engineering/flows/dp-payroll.md,Encaminhamento humano de recibo aprovado para despesa salarial efetiva e ordem aguardando autorização financeira; leitura regional de estado.
+api,src/app/api/dp/payroll-cycles/finance/release/route.ts,,docs/engineering/flows/dp-payroll.md,Liberação da folha de uma vez: com todos os recibos conferidos, cria a ordem salarial, autoriza e envia ao Inter; a aprovação final é do operador no app do banco.
+api,src/app/api/jobs/dp-payroll/reminders/route.ts,,docs/engineering/flows/dp-payroll.md,Job autenticado por segredo confere prazo regional explícito perfil atual e unidades antes de aviso interno idempotente ao DP.
+api,src/app/api/collaborator/payroll/payments/route.ts,,docs/engineering/flows/dp-payroll.md,Lista e consulta próprias por UID do token e ciclo opaco; comprovante pago com vínculo recíproco e caminho canônico.
+api,src/app/api/dp/payroll-contacts/route.ts,,docs/engineering/flows/dp-payroll.md,Contato regional da folha por entidade contábil PJ; GET exato e PUT versionado auditado com permissão manageContacts.
+api,src/app/api/dp/payroll-contacts/options/route.ts,,docs/engineering/flows/dp-payroll.md,Lista paginada mínima de entidades PJ com contato de folha configurado para seleção sem acesso genérico ao diretório.
+api,src/app/api/dp/shift-swaps/route.ts,,docs/engineering/flows/collaborator-requests.md,Leitura e decisão DP de propostas de troca de turno por identidade e escopo da unidade.
 function,functions/src/asset-maintenance-jobs.ts,assetMaintenanceDailyMaterialize,docs/engineering/flows/assets.md,Agenda diaria limitada que chama a rota interna com segredo proprio e materializa planos pela antecedencia configurada; deploy nao confirmado.
 api,src/app/api/dp/time-recording/location-access/route.ts,,docs/engineering/flows/dp-time-recording.md,Consulta de coordenadas por titular ou permissao expressa com unidade dia paginacao e auditoria antes da resposta.
 api,src/app/api/mobile/push/devices/route.ts,,docs/engineering/coala-go-parity.md,Registro e revogacao propria de push com sessao e atestacao mobile; sem rota publica de envio.
@@ -21,10 +48,11 @@ api,src/app/api/user-notifications/route.ts,,docs/engineering/access-and-privacy
 api,src/app/api/dp/absence-availability/[requestId]/reconcile/route.ts,,docs/engineering/flows/dp-absences.md,Reconciliacao RH somente em sombra; nao aplica turno nem consome outbox operacional.
 api,src/app/api/dp/absence-operational/[requestId]/reconcile/route.ts,,docs/engineering/flows/dp-absences.md,Reconcilia fence de ausencia operacional local sob gate e permissao de escala; aborta preparo ou retenta ativacao e reversao.
 api,src/app/api/dp/responsibility-coverages/route.ts,,docs/engineering/flows/dp-absences.md,Consulta e configura hierarquia de cobertura do DP por atividade e grupo ou unidade com permissao dedicada.
+api,src/app/api/dp/responsibility-coverages/candidates/route.ts,,docs/engineering/flows/dp-absences.md,Lista paginada minima de pessoas elegiveis por atividade e abrangencia sem conceder acesso ao diretorio global.
 api,src/app/api/dp/responsibility-tasks/route.ts,,docs/engineering/flows/dp-absences.md,Lista paginada de pendencias operacionais atribuidas ou sem cobertura conforme permissao e abrangencia.
 api,src/app/api/dp/responsibility-tasks/[taskId]/route.ts,,docs/engineering/flows/dp-absences.md,Primeiro responsavel elegivel assume por CAS e conclui com justificativa e auditoria.
 api,src/app/api/dp/schedules/[scheduleId]/absences/route.ts,,docs/engineering/flows/dp-absences.md,Projecao minima de ausencias aprovadas na competencia da escala sem motivo tipo ou documento.
-api,src/app/api/financial/acquirer-fees/route.ts,,docs/engineering/flows/stone-sales-review.md,Previa e apropriacao de taxas explicitas; admin padrao e escopo revalidados; sem novo debito bancario.
+api,src/app/api/financial/acquirer-fees/route.ts,,docs/engineering/flows/stone-sales-review.md,Apuracao de taxas e configuracao do modo automatico; leitura e reavaliacao das pendencias do mes; admin padrao e vinculo revalidados.
 api,src/app/api/admin/fix-receipts/route.ts,,docs/engineering/access-and-privacy.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/ai/analyze-consumption/route.ts,,docs/engineering/flows/stock-analysis.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/ai/analyze-goals/route.ts,,docs/engineering/flows/goals.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -49,6 +77,7 @@ api,src/app/api/auth/first-access/[token]/route.ts,,docs/engineering/access-and-
 api,src/app/api/auth/forgot-password/route.ts,,docs/engineering/access-and-privacy.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/auth/last-login/route.ts,,docs/engineering/access-and-privacy.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/auth/password-changed/route.ts,,docs/engineering/access-and-privacy.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/auth/pdv-password/route.ts,,docs/engineering/access-and-privacy.md,POST autenticado do titular; reautenticacao recente e acesso PDV ativo; troca a senha na API externa.
 api,src/app/api/auth/view-as/route.ts,,docs/engineering/access-and-privacy.md,Ferramenta DEV somente leitura; ator real preservado e inicio/fim auditados.
 api,src/app/api/catalogo/route.ts,,docs/engineering/flows/catalog.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/client/bootstrap/route.ts,,docs/engineering/access-and-privacy.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -81,6 +110,7 @@ api,src/app/api/documents/editor/route.ts,,docs/engineering/flows/document-gener
 api,src/app/api/documents/generate/route.ts,,docs/engineering/flows/document-generation.md,POST secureRoute com schema estrito e autorização pessoal servidor antes de resolução e Storage.
 api,src/app/api/documents/generated/[id]/audit/route.ts,,docs/engineering/flows/document-generation.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/documents/generated/[id]/file/route.ts,,docs/engineering/flows/document-generation.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/documents/generated/[id]/payment/route.ts,,docs/engineering/flows/document-generation.md,Envio Pix do recibo aprovado ao Inter com permissao financeira e documental.
 api,src/app/api/documents/generated/[id]/route.ts,,docs/engineering/flows/document-generation.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/documents/generated/[id]/signature/route.ts,,docs/engineering/flows/document-generation.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/documents/generated/route.ts,,docs/engineering/flows/document-generation.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -101,6 +131,7 @@ api,src/app/api/dashboard/layouts/route.ts,,docs/engineering/flows/platform-home
 api,src/app/api/dp/bootstrap/route.ts,,docs/engineering/flows/dp-overview.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/dp/collaborators/[userId]/employment-reference/route.ts,,docs/engineering/flows/people-access.md,Consulta pontual e publicacao transacional de timeline privada de vinculo por vigencia; consumida pela ficha do colaborador sem polling.
 api,src/app/api/dp/time-recording/employees/[employeeUid]/route.ts,,docs/engineering/flows/dp-time-recording.md,Consulta mensal somente leitura de escala batidas ausencias ajustes e unidades; exige permissao dedicada ou fechamento e escopo da pessoa por unidade.
+api,src/app/api/dp/time-recording/employees/[employeeUid]/review-requests/route.ts,,docs/engineering/flows/dp-time-recording.md,Pedir revisao do DP na conferencia: permissao de conferencia escopo de unidades mes aberto motivo da lista um pedido aberto por dia; so pede nunca lanca batida.
 api,src/app/api/dp/natasha/team/route.ts,,docs/engineering/flows/dp-schedules.md,Equipe candidata minima da Natasha; leitura autenticada por unidades com permissao dupla e limites fail-closed; sem escala ou escrita.
 api,src/app/api/dp/natasha/journeys/route.ts,,docs/engineering/flows/dp-schedules.md,Jornadas publicadas e historicas resolvidas por pessoa e data; leitura autenticada e limitada por unidades autorizadas; sem premissa manual nem escrita.
 api,src/app/api/dp/natasha/availability/route.ts,,docs/engineering/flows/dp-schedules.md,Disponibilidade candidata v2 cruza férias e ausências operacionais ativas com ack RH e readiness; leitura autenticada limitada sem folgas ou indisponibilidades externas.
@@ -108,6 +139,7 @@ api,src/app/api/dp/natasha/shift-definitions/route.ts,,docs/engineering/flows/dp
 api,src/app/api/dp/schedules/[scheduleId]/coverage-demands/[date]/route.ts,,docs/engineering/flows/dp-schedules.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/dp/schedules/[scheduleId]/route.ts,,docs/engineering/flows/dp-schedules.md,Leitura pontual ou exclusao transacional e auditada; ambos revalidam permissao e unidade.
 api,src/app/api/dp/schedules/[scheduleId]/draft-shifts/route.ts,,docs/engineering/flows/dp-schedules.md,Leitura do rascunho e descarte explicito de conflitos para editores com acesso a unidade.
+api,src/app/api/dp/schedules/[scheduleId]/draft-shifts/day-off/route.ts,,docs/engineering/flows/dp-schedules.md,Adiciona ou remove DSR do rascunho com controle de versao e permissao para a unidade.
 api,src/app/api/dp/schedules/[scheduleId]/publish/route.ts,,docs/engineering/flows/dp-schedules.md,Publicacao do rascunho com permissao propria e ativacao atomica da revisao oficial.
 api,src/app/api/dp/schedules/[scheduleId]/external-candidates/route.ts,,docs/engineering/flows/dp-schedules.md,Busca prefixada e limitada de pessoas externas; exige permissao especifica e acesso a unidade da escala; retorna projecao minima.
 api,src/app/api/dp/schedules/[scheduleId]/day-offs/route.ts,,docs/engineering/flows/dp-schedules.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -134,6 +166,9 @@ api,src/app/api/dp/time-recording/location-policies/[unitId]/route.ts,,docs/engi
 api,src/app/api/dp/time-recording/offline-permits/route.ts,,docs/engineering/flows/dp-time-recording.md,POST prepara protocolo v2 de 24h para iniciar ciclo e 24h desde a primeira batida com aparelho unico; v1 preservado para filas antigas; exclusivo Coala Go atestado sem criar NSR.
 api,src/app/api/dp/time-recording/offline-cycles/route.ts,,docs/engineering/flows/dp-time-recording.md,POST encerra ciclo proprio assinado e drenado com Hora Legal e auditoria sem criar NSR; nao inicia nem prolonga ciclo.
 api,src/app/api/dp/time-recording/month/route.ts,,docs/engineering/flows/dp-time-recording.md,Escala do mes do proprio usuario para o Registro de ponto: escalas do mes uma por unidade e turnos proprios pelo indice userId+date (ate 62) com intervalo do cadastro; somente leitura sem ARP.
+api,src/app/api/dp/time-recording/month-view/route.ts,,docs/engineering/flows/dp-time-recording.md,Mes do Registro de ponto da propria colaboradora numa leitura: escala batidas ajustes ausencias e contrato central do dia (monthDays) calculado no servidor; somente leitura sem ARP.
+api,src/app/api/dp/time-recording/pending-days/route.ts,,docs/engineering/flows/dp-time-recording.md,Dias com pendencia de ponto da propria pessoa (batidas impares; escalado sem batidas; tipo errado; devolvidos pelo RH) nos tres ultimos meses; somente leitura sem ARP.
+api,src/app/api/dp/time-recording/review-requests/[requestId]/route.ts,,docs/engineering/flows/dp-time-recording.md,Revisei este dia: confirmacao organizacional da propria colaboradora em pedido aberto; recusada em dia impar ou sem batidas; nao altera batida espelho nem AEJ.
 api,src/app/api/dp/time-recording/adjustments/route.ts,,docs/engineering/flows/dp-time-recording.md,GET pedidos de ajuste e tratamentos do proprio titular no mes; POST pedido proprio com justificativa (inclusao desconsideracao ou correcao) validando vinculo batida alvo e competencia aberta; nunca altera a ARP.
 api,src/app/api/dp/time-recording/adjustments/review/route.ts,,docs/engineering/flows/dp-time-recording.md,Fila de ajustes em analise para quem tem dp.requests.review nas unidades acessiveis sem os proprios pedidos; limite 50.
 api,src/app/api/dp/time-recording/adjustments/[adjustmentId]/route.ts,,docs/engineering/flows/dp-time-recording.md,PATCH aprovar ou recusar com justificativa por quem analisa (nunca o solicitante) ou cancelar pelo titular; aprovar cria desconsideracao e inclusao em ptrp_treatments na mesma transacao com ato encadeado.
@@ -142,6 +177,8 @@ api,src/app/api/dp/time-recording/closures/route.ts,,docs/engineering/flows/dp-t
 api,src/app/api/dp/time-recording/closures/[competence]/route.ts,,docs/engineering/flows/dp-time-recording.md,PATCH reabre competencia fechada com dp.timeClosure.reopen motivo e versao esperada; a versao fechada fica preservada e o proximo fechamento declara o que mudou.
 api,src/app/api/dp/time-recording/mirrors/route.ts,,docs/engineering/flows/dp-time-recording.md,GET situacao do espelho do mes fechado e da assinatura do pacote (titular ou dp.timeClosure para outra pessoa) sem escrita; POST gera o instantaneo uma vez por pessoa e versao do fechamento.
 api,src/app/api/dp/time-recording/closing-packages/route.ts,,docs/engineering/flows/dp-time-recording.md,GET o que falta para o pacote do fechamento da pessoa (contracheque e-mail situacao) com dp.timeClosure sem escrita; POST monta espelho e contracheque num PDF assina com e-CNPJ destacado e envia a Autentique uma vez por pessoa e versao do fechamento.
+api,src/app/api/dp/time-recording/closing-packages/files/route.ts,,docs/engineering/flows/dp-time-recording.md,GET arquivos do pacote do fechamento para auditoria (enviado; assinado; assinatura da empresa) de todas as versoes; exige fechar e revisar com todas as unidades; download confere hash e grava actionLogs.
+api,src/app/api/dp/time-recording/closing-packages/accountant/route.ts,,docs/engineering/flows/dp-time-recording.md,GET PDF da lista do contador gerado na hora sem armazenar; exige fechar e revisar com todas as unidades; so pessoas prontas e demais como conferir; CPF mascarado; grava actionLogs com hash.
 api,src/app/api/dp/time-recording/mirrors/pdf/route.ts,,docs/engineering/flows/dp-time-recording.md,GET PDF do espelho ja gerado derivado so do instantaneo gravado; titular ou dp.timeClosure; sem escrita.
 api,src/app/api/dp/time-recording/time-bank/route.ts,,docs/engineering/flows/dp-time-recording.md,GET extrato com previa do mes aberto e apuracoes fechadas; POST apura por versao encerra ciclo aprova extra e cria ou estorna compensacao ajuste e lancamento na folha; outra pessoa exige dp.timeClosure.
 api,src/app/api/dp/time-recording/pending-receipts/route.ts,,docs/engineering/flows/dp-time-recording.md,Monitoracao de comprovantes pendentes por workspace para gestor global de Tempo; limitada a 100 sem CPF nem bytes.
@@ -168,7 +205,7 @@ api,src/app/api/financial/accounts/route.ts,,docs/engineering/flows/expenses.md,
 api,src/app/api/financial/agent/route.ts,,docs/engineering/flows/financial-overview.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/analysis-routines/route.ts,,docs/engineering/flows/financial-overview.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/analysis-routines/scheduler/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/financial/beneficiaries/entities/[entityId]/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/beneficiaries/entities/[entityId]/route.ts,,docs/engineering/flows/payment-requests.md,Leitura e atualização de chave Pix de entidade com tipo explícito e autorização de cadastro.
 api,src/app/api/financial/beneficiaries/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/bootstrap/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/budget-inputs/route.ts,,docs/engineering/flows/financial-budgets.md,Orcamentos na main; conferir escopo por acao e gatilho.
@@ -208,8 +245,11 @@ api,src/app/api/financial/cash-counting-sessions/[sessionId]/coins/exchange/rout
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/denominations/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/draft-position/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts,,docs/engineering/flows/count-for-deposit.md,GET catálogo autorizado e POST contagem humana com claim durável; todas unidades e gestão da sessão antes de dados pessoais.
+api,src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts,,docs/engineering/flows/count-for-deposit.md,Correção CAS explícita com motivo e reopen; bloqueia histórico de emissão sem alterar auditoria ou recebimento.
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-counting-sessions/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts,,docs/engineering/flows/cash-deposits.md,Confirmacao humana de malote montado; exigida antes da emissao de boleto de sessao de contagem.
 api,src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-deposits/[batchId]/coins/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-deposits/[batchId]/issue/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -222,19 +262,27 @@ api,src/app/api/financial/cash-deposits/inter/webhook/route.ts,,docs/engineering
 api,src/app/api/financial/cash-deposits/reports/export/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-deposits/reports/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-deposits/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/cash-flow-study/route.ts,,docs/engineering/flows/cash-flow.md,Estudo de fluxo de caixa de 13 semanas: GET sem parâmetros (secureRoute; administrador padrão) junta saldo do Inter pela API, carteira Stone, lotes de depósito, fechamentos, despesas abertas e realizado do Inter com consultas limitadas; só leitura.
 api,src/app/api/financial/data/route.ts,,docs/engineering/flows/cash-flow.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/dre/cmv-closure/route.ts,,docs/engineering/flows/dre.md,POST fechar/reabrir CMV por unidade e competencia; transacao e autorizacao por acao.
 api,src/app/api/financial/dre/source-data/route.ts,,docs/engineering/flows/dre.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/dre/stock-cmv/route.ts,,docs/engineering/flows/dre.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/expenses/[expenseId]/invoice-files/route.ts,,docs/engineering/flows/financial-inbox.md,Lista e vincula PDF de nota fiscal arquivado a despesa efetiva por IDs exatos.
+api,src/app/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]/route.ts,,docs/engineering/flows/financial-inbox.md,Le PDF por referencia reciproca e hash com autorizacao de despesa e caixa.
 api,src/app/api/financial/expenses/[expenseId]/boleto/payment/route.ts,,docs/engineering/flows/payment-requests.md,"Rota adicionada na main70aaab65; conferir schemas, permissao e consumidores."
 api,src/app/api/financial/expenses/[expenseId]/boleto/route.ts,,docs/engineering/flows/payment-requests.md,"Rota adicionada na main70aaab65; conferir schemas, permissao e consumidores."
+api,src/app/api/financial/expenses/[expenseId]/supplier-pix/route.ts,,docs/engineering/flows/payment-requests.md,Preparo de Pix para fornecedor PF/PJ ou recebedor indicado em compra confirmada com NF; preserva fornecedor fiscal e revalida despesa vinculada.
+api,src/app/api/financial/expenses/cli-create/route.ts,,docs/engineering/flows/expenses.md,Criacao autenticada e idempotente de despesa manual efetiva por manifesto estrito para CLI; referencia fornecedor entidade unidade conta e centro.
+api,src/app/api/financial/expenses/[expenseId]/consultancy-pix/route.ts,,docs/engineering/flows/payment-requests.md,Preparo protegido de Pix da consultoria de RH provisionada com obrigacao real deterministica; sem envio automatico.
 api,src/app/api/financial/expenses/[expenseId]/payments/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/expenses/[expenseId]/settlement/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/expenses/provision-series/route.ts,,docs/engineering/flows/expenses.md,Ajuste assistido e transacional de valor de previsoes recorrentes com identidade e valor anterior conferidos.
 api,src/app/api/financial/import-sessions/[sessionId]/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/inbox/[id]/analyze/route.ts,,docs/engineering/flows/financial-inbox.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/inbox/[id]/case/route.ts,,docs/engineering/flows/financial-inbox.md,Consulta segura do contexto da cobrança e correção allowlistada da leitura sem alterar a despesa.
+api,src/app/api/financial/inbox/[id]/expense/route.ts,,docs/engineering/flows/financial-inbox.md,Criação restrita e idempotente de despesa real para guia DARE arquivada antes do vínculo financeiro.
 api,src/app/api/financial/inbox/[id]/files/[fileId]/route.ts,,docs/engineering/flows/financial-inbox.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/inbox/[id]/link/route.ts,,docs/engineering/flows/financial-inbox.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/inbox/[id]/payment/route.ts,,docs/engineering/flows/financial-inbox.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -254,10 +302,13 @@ api,src/app/api/financial/payment-requests/[id]/submit/route.ts,,docs/engineerin
 api,src/app/api/financial/payment-requests/adopt-inter/route.ts,,docs/engineering/flows/payment-requests.md,Vincula agendamento DDA ja existente no Inter a despesa ou provisao com conferencia bancaria e auditoria; nao envia pagamento.
 api,src/app/api/financial/payment-requests/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/pdv-stone-review/route.ts,,docs/engineering/flows/stone-sales-review.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts,,docs/engineering/flows/stone-sales-review.md,Registra a resolução auditada de um Pix Stone sem vínculo.
 api,src/app/api/financial/stone-agenda/route.ts,,docs/engineering/flows/receivables-stone.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/stone-anticipations/route.ts,,docs/engineering/flows/receivables-stone.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/stone-future-receivables/route.ts,,docs/engineering/flows/receivables-stone.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/financial/stone-receipts/reconcile/route.ts,,docs/engineering/flows/stone-sales-review.md,Consulta autenticada e administrativa; lê arquivos Stone publicados e créditos Inter limitados, sem escrita financeira.
+api,src/app/api/financial/stone-receipts/reconcile/route.ts,,docs/engineering/flows/stone-sales-review.md,Consulta autenticada e administrativa da 1ª parte dos recebimentos (venda → conta Stone); lê arquivos Stone publicados, carteira, Pix e fechamento de vendas, sem escrita financeira.
+api,src/app/api/financial/stone-fee-expenses/route.ts,,docs/engineering/flows/stone-sales-review.md,Despesa do mês das taxas Stone: GET mostra o plano (uma despesa por tipo) e os bloqueios a partir da conferência salva; POST lança ou desfaz (secureRoute; administrador padrão) em expenses, com registro stoneFeeMonthExpenses e histórico stoneFeeMonthExpenseEvents com ator.
+api,src/app/api/financial/stone-fees/route.ts,,docs/engineering/flows/stone-sales-review.md,Taxas dos recebíveis Stone: GET monta a visão (taxa atual por recorrência e exceções) a partir das conferências salvas; GET também devolve o histórico por período (view=history) e as ocorrências; POST grava a decisão do administrador padrão (secureRoute) em stoneReceiptDecisions, com histórico em stoneReceiptDecisionEvents e ator, abre a ocorrência em stoneReceiptOccurrences ao contestar e registra contato ou resultado dela (action).
 api,src/app/api/financial/stone-mappings/route.ts,,docs/engineering/flows/stone-sales-review.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/stone-portfolio-cron/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/stone-portfolio/route.ts,,docs/engineering/flows/receivables-stone.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -314,6 +365,7 @@ api,src/app/api/hr/aso-clinics/route.ts,,docs/engineering/flows/onboarding-aso.m
 api,src/app/api/hr/aso/candidate/[token]/route.ts,,docs/engineering/flows/onboarding-aso.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/aso/clinic/[token]/route.ts,,docs/engineering/flows/onboarding-aso.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/bootstrap/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/hr/applications/[applicationId]/soft-sales-review/route.ts,,docs/engineering/flows/recruitment.md,Conferencia da experiencia em venda de sorvete soft pelo RH na candidatura.
 api,src/app/api/hr/candidates/[id]/profile/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/candidates/[id]/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/candidates/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -402,7 +454,7 @@ api,src/app/api/integrations/marketing/products/route.ts,,docs/engineering/flows
 api,src/app/api/integrations/pdvlegal/filiais/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/integrations/pdvlegal/inspect/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/integrations/pdvlegal/sync/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/jobs/cash-closures/daily-sync/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/jobs/cash-closures/daily-sync/route.ts,,docs/engineering/flows/cash-closures.md,Conferência informativa D−1 com segredo deadline cache e criação atômica somente se inexistente.
 api,src/app/api/jobs/cash-deposits/reconcile/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/jobs/documents/retention-reconcile/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/jobs/financial-budgets/generate/route.ts,,docs/engineering/flows/financial-budgets.md,Orcamentos na main; conferir escopo por acao e gatilho.
@@ -436,6 +488,7 @@ api,src/app/api/purchasing/pending-by-destination/ignore/route.ts,,docs/engineer
 api,src/app/api/registry/[...path]/route.ts,,docs/engineering/flows/registry.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/stock/replenishment-policy/route.ts,,docs/engineering/flows/stock-analysis.md,Estado autenticado da flag de politica; sem escrita.
 api,src/app/api/registry/cnpj/[cnpj]/route.ts,,docs/engineering/flows/registry.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/registry/supplier-groups/route.ts,,docs/engineering/flows/registry.md,Grupo comercial opcional com consulta CNPJ exata limitada e associacao explicita de estabelecimento fiscal.
 api,src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts,,docs/engineering/flows/rh-bizneo.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/rh/employee-profile/[employeeId]/route.ts,,docs/engineering/flows/rh-bizneo.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/rh/field-map/route.ts,,docs/engineering/flows/rh-bizneo.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -497,7 +550,7 @@ api,src/app/api/webhooks/autentique/route.ts,,docs/engineering/runtime-surfaces.
 api,src/app/api/jobs/assets/maintenance-materialize/route.ts,,docs/engineering/flows/assets.md,Job diario autenticado materializa preventivas na janela com limite 100.
 api,src/app/api/webhooks/inter/banking/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/webhooks/inter/cobranca/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/webhooks/resend/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/webhooks/resend/route.ts,,docs/engineering/flows/dp-payroll.md,Webhook Svix preserva Financeiro e ASO; token regional correlaciona extrato da folha com versão e Acervo restrito.
 api,src/app/api/webhooks/stone/conciliation/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 function,functions/src/cash-closure-jobs.ts,cashClosureDailySync,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/cash-closure-summaries.ts,cashClosureSummaryReinforcement,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
@@ -526,7 +579,6 @@ function,functions/src/index.ts,absenceTerminationEffectsResume,docs/engineering
 function,functions/src/index.ts,reactivateUser,docs/engineering/runtime-surfaces.md,onCall; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/index.ts,reconcileGeneratedDocumentRetention,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/index.ts,reconcilePdvSalesHistory,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
-function,functions/src/index.ts,syncBizneoUsersMonthly,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/index.ts,syncGoalsForRange,docs/engineering/runtime-surfaces.md,onCall; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/index.ts,terminateUser,docs/engineering/runtime-surfaces.md,onCall; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/instagram-insights-snapshot-job.ts,instagramInsightsSnapshotScheduler,docs/engineering/flows/instagram-publishing.md,onSchedule a cada 6 horas; preserva metricas Meta agregadas; deploy nao confirmado.
@@ -548,7 +600,6 @@ api,src/app/api/collaborator/requests/shift-swaps/options/route.ts,,docs/enginee
 api,src/app/api/dev/transport-voucher-templates/[kind]/route.ts,,docs/engineering/flows/collaborator-requests.md,Previa ficticia somente local dos termos de adesao suspensao e reativacao; bloqueada em producao.
 function,functions/src/rh/propagation.ts,checkFieldMapConsistency,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/rh/sync.ts,manualSyncFromBizneo,docs/engineering/runtime-surfaces.md,onCall; consultar familia e consumidores no guia; deploy nao confirmado.
-function,functions/src/rh/sync.ts,syncFromBizneo,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/rh/sync.ts,syncRhAccessCache,docs/engineering/runtime-surfaces.md,onDocumentWritten; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/rh/termination.ts,lgpdScheduledCleanup,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/rh/termination.ts,onTermination,docs/engineering/runtime-surfaces.md,onDocumentWritten; consultar familia e consumidores no guia; deploy nao confirmado.
@@ -586,8 +637,10 @@ page,src/app/vagas/[slug]/page.tsx,,docs/engineering/flows/recruitment.md,Entrad
 page,src/app/vagas/banco-de-talentos/page.tsx,,docs/engineering/flows/recruitment.md,Entrada externa classificada no external-page-map; publicidade nao presumida.
 page,src/app/vagas/onboarding/[token]/page.tsx,,docs/engineering/flows/onboarding-public-documents.md,Entrada externa classificada no external-page-map; publicidade nao presumida.
 page,src/app/vagas/page.tsx,,docs/engineering/flows/recruitment.md,Entrada externa classificada no external-page-map; publicidade nao presumida.
-api,src/app/api/financial/inbox/mobile-upload/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Envio de nota e comprovante pelo aplicativo com analise unica de IA; idempotente por submissionId; nao registra compra.
+api,src/app/api/financial/inbox/mobile-upload/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Envio de nota e comprovante com OCR Android opcional e OpenAI apenas para dados ou conta inconclusivos; idempotente por submissionId; nao registra compra.
 api,src/app/api/financial/inbox/mobile-upload/cancel/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Cancelamento pelo aplicativo de nota enviada e nao confirmada; so quem enviou; descarta a entrada na caixa de entrada e libera a sangria.
+api,src/app/api/financial/inbox/mobile-upload/reanalyze/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Reanalise idempotente da mesma nota privada com reserva e conclusao transacionais; nao confirma compra.
+api,src/app/api/financial/inbox/mobile-upload/status/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Consulta pontual por submissionId e UID para retomar envio inicial em processamento sem nova chamada de IA.
 api,src/app/api/mobile/app-attestation/route.ts,,docs/engineering/android-direct-apk-attestation.md,GET emite desafio autenticado sem escrita; POST verifica prova Android de hardware para APK direto e emite passe HMAC do titular; prova Play antiga preservada para compatibilidade.
 api,src/app/api/purchasing/local-purchases/confirm/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Confirma compra local revisada; cria despesa e pre-vinculo de sangria e dispara entrada de estoque idempotente em outro banco.
 api,src/app/api/purchasing/local-purchases/context/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Cadastros para a revisao no aplicativo; unidades acessiveis incluem hierarquia explicita de organizacao e grupo; produtos de estoque so com permissao propria; GET sem escrita.
@@ -619,12 +672,15 @@ api,src/app/api/jobs/rep-p/receipts-retry/route.ts,,docs/engineering/flows/dp-ti
 api,src/app/api/jobs/rep-p/availability-events/route.ts,,docs/engineering/flows/dp-time-recording.md,Recebe do relay PubSub autenticado transicoes confirmadas da policy externa; idempotente por incidente e sem NSR enquanto a coleta oficial estiver desligada.
 api,src/app/api/jobs/dp/time-closing/overdue/route.ts,,docs/engineering/flows/dp-time-recording.md,POST interno da rotina de hora em hora; pacotes do fechamento sem assinatura em 24 horas ou recusados abrem aviso para os responsaveis pelo fechamento; resolve os que deixaram de ter atraso.
 api,src/app/api/jobs/dp/time-recording/automatic-absences/route.ts,,docs/engineering/flows/dp-time-recording.md,POST interno de hora em hora; registra falta injustificada 24 horas depois do fim do turno quando nao ha batida solicitacao de ausencia ou ajuste de ponto.
+api,src/app/api/jobs/dp/time-recording/review-requests/route.ts,,docs/engineering/flows/dp-time-recording.md,POST interno diario (08:00 Sao Luis) da revisao antecipada; abre pedidos dos dias de ontem com erro grave pelo contrato central do dia reavalia os abertos e envia aviso no sino e push generico; sabado lembrete da semana e dia 1 resumo do mes; nao cria batida ajuste nem falta.
 api,src/app/api/jobs/dp/absences/tacit-approval/route.ts,,docs/engineering/flows/dp-absences.md,Aprovacao por decurso de prazo das ausencias autenticada por SYSTEM_NOTICES_JOB_SECRET; ate 50 pedidos vencidos por execucao pelo mesmo caminho da analise humana.
 api,src/app/api/jobs/system-notices/daily/route.ts,,docs/engineering/flows/system-notices.md,Rotina diaria idempotente autenticada por SYSTEM_NOTICES_JOB_SECRET; certificado Hora Legal do ponto comprovantes pendentes e revisao de normas.
 function,functions/src/system-notice-jobs.ts,repPReceiptRetryJob,docs/engineering/flows/dp-time-recording.md,Agendamento a cada 15 minutos que chama a reemissao de comprovantes de ponto pendentes com o segredo da rotina de avisos.
+function,functions/src/system-notice-jobs.ts,dpPayrollResponseReminderJob,docs/engineering/flows/dp-payroll.md,Agendamento horario de avisos internos da folha com prazo regional explicito; chama rota autenticada sem email ao contador.
 function,functions/src/system-notice-jobs.ts,absenceTacitApprovalJob,docs/engineering/flows/dp-absences.md,Agendamento de hora em hora que chama a aprovacao por decurso de prazo das ausencias com o segredo da rotina de avisos.
-function,functions/src/system-notice-jobs.ts,timeClosingOverdueJob,docs/engineering/flows/dp-time-recording.md,Agendada de hora em hora (minuto 20); chama POST /api/jobs/dp/time-closing/overdue para abrir ou resolver o aviso de pacote do fechamento sem assinatura em 24 horas.
+function,functions/src/system-notice-jobs.ts,timeClosingOverdueJob,docs/engineering/flows/dp-time-recording.md,Agendada de hora em hora no minuto 20; reconcilia cancelamentos de pacotes históricos sem recriar envio por recusa ou prazo de assinatura.
 function,functions/src/system-notice-jobs.ts,automaticAbsenceJob,docs/engineering/flows/dp-time-recording.md,Agendada de hora em hora (minuto 35); chama POST /api/jobs/dp/time-recording/automatic-absences e preserva pedidos posteriores e a auditoria da falta.
+function,functions/src/system-notice-jobs.ts,timeReviewDailyJob,docs/engineering/flows/dp-time-recording.md,Agendada diaria 08:00 America/Fortaleza; chama POST /api/jobs/dp/time-recording/review-requests com o segredo interno.
 function,functions/src/system-notice-jobs.ts,systemNoticesDailyMonitor,docs/engineering/flows/system-notices.md,Agendamento diario 08h America/Belem que chama a rota de avisos com segredo proprio e verifica certificado comprovantes normas e novo quorum da Hora Legal.
 function,functions/src/rep-p-availability.ts,repPAvailabilityAlertRelay,docs/engineering/flows/dp-time-recording.md,Relay PubSub sem acesso a ARP; encaminha notificacoes do Cloud Monitoring ao unico escritor App Hosting e repete em falha.
 api,src/app/api/dp/absence-coverage/[requestId]/route.ts,,docs/engineering/flows/dp-absences.md,Le e grava a cobertura de cada turno retirado pela ausencia (coberto/fechado/desfalque) com auditoria e aviso ao substituto.
@@ -635,7 +691,8 @@ api,src/app/api/jobs/users/operational-follow-up/route.ts,,docs/engineering/flow
 function,functions/src/system-notice-jobs.ts,operationalFollowUpJob,docs/engineering/flows/people-access.md,Agendada a cada 15 minutos; chama POST /api/jobs/users/operational-follow-up com SYSTEM_NOTICES_JOB_SECRET para concluir quiosques e PDV das vigencias ativadas.
 api,src/app/api/assets/[assetId]/acquisition/route.ts,,docs/engineering/flows/assets.md,Aquisição canônica vinculada a compra somente leitura e com allowlist.
 api,src/app/api/assets/[assetId]/audits/list/route.ts,,docs/engineering/flows/assets.md,Auditorias do ativo paginadas e limitadas.
-api,src/app/api/assets/[assetId]/history/route.ts,,docs/engineering/flows/assets.md,Histórico consolidado paginado com exportação CSV e PDF limitada.
+api,src/app/api/assets/[assetId]/history/route.ts,,docs/engineering/flows/assets.md,Historico consolidado com filtros vinculados ao cursor e exportacao limitada sem truncamento silencioso.
+api,src/app/api/assets/[assetId]/history/corrections/route.ts,,docs/engineering/flows/assets.md,Retificacoes narrativas imutaveis com autoria idempotencia alvo validado e leitura paginada; exige historico e edicao para criar.
 api,src/app/api/assets/[assetId]/maintenance-occurrences/[occurrenceId]/order/route.ts,,docs/engineering/flows/assets.md,Download privado e autorizado da ordem MNT.
 api,src/app/api/assets/[assetId]/maintenance-occurrences/list/route.ts,,docs/engineering/flows/assets.md,Ocorrências de manutenção paginadas e limitadas.
 api,src/app/api/assets/[assetId]/maintenance-plans/list/route.ts,,docs/engineering/flows/assets.md,Planos preventivos paginados e limitados.
@@ -650,3 +707,41 @@ api,src/app/api/documents/editor/templates/[tid]/publish/route.ts,,docs/engineer
 api,src/app/api/documents/editor/templates/[tid]/route.ts,,docs/engineering/flows/document-generation.md,GET secureRoute: abre modelo e conteudo da versao atual por workspace; exige hr.documents.generate; sem escrita.
 api,src/app/api/documents/editor/templates/[tid]/use/route.ts,,docs/engineering/flows/document-generation.md,POST secureRoute: cria rascunho sem titular a partir da versao PUBLICADA (transacao com auditoria used); exige hr.documents.generate; 409 se arquivado/nao publicado/versao publicada mudou.
 api,src/app/api/documents/editor/templates/route.ts,,docs/engineering/flows/document-generation.md,GET lista paginada (status, limit 1-25, cursor) e POST cria modelo (content ou fromDocument; fromDocument exige poder abrir o documento); secureRoute; exige hr.documents.generate; sem catalogo.
+api,src/app/api/financial/dre/export/route.ts,,docs/engineering/flows/dre.md,Exportacao contextual PDF XLSX somente leitura com escopo financeiro e unidades.
+api,src/app/api/jobs/acquirer-fees/auto/route.ts,,docs/engineering/flows/stone-sales-review.md,Reconhecimento diario automatico das taxas de venda conciliada; modo por unidade (desligado, simulacao, ativo); mesmo portao do botao Reconhecer.
+function,functions/src/acquirer-fee-auto-jobs.ts,acquirerFeeAutoRecognition,docs/engineering/flows/stone-sales-review.md,onSchedule diario 05:40 America/Belem; chama a rota de reconhecimento automatico; deploy nao confirmado.
+api,src/app/api/financial/month-closing/route.ts,,docs/engineering/flows/month-closing.md,Leitura do fechamento mensal por competencia com secureRoute; somente leitura.
+api,src/app/api/dp/schedules/manual-journey/route.ts,,docs/engineering/flows/dp-schedules.md,Salva em conjunto os trechos de uma jornada manual no rascunho com controle de versao por escala.
+api,src/app/api/dp/time-recording/day-corrections/route.ts,,docs/engineering/flows/dp-time-recording.md,GET pedidos de ajuste e tratamentos do proprio titular no mes; POST pedido proprio com justificativa (inclusao desconsideracao ou correcao) validando vinculo batida alvo e competencia aberta; nunca altera a ARP.
+api,src/app/api/dp/service-providers/route.ts,,docs/engineering/access-and-privacy.md,Acesso individual de prestador com sessao propria e concessoes revogaveis.
+api,src/app/api/service-portal/login/route.ts,,docs/engineering/access-and-privacy.md,Acesso individual de prestador com sessao propria e concessoes revogaveis.
+api,src/app/api/service-portal/activate/route.ts,,docs/engineering/access-and-privacy.md,Acesso individual de prestador com sessao propria e concessoes revogaveis.
+api,src/app/api/service-portal/session/route.ts,,docs/engineering/access-and-privacy.md,Acesso individual de prestador com sessao propria e concessoes revogaveis.
+api,src/app/api/service-portal/logout/route.ts,,docs/engineering/access-and-privacy.md,Acesso individual de prestador com sessao propria e concessoes revogaveis.
+page,src/app/prestadores/page.tsx,,docs/engineering/access-and-privacy.md,Portal proprio de prestadores sem providers internos.
+page,src/app/prestadores/ativar/page.tsx,,docs/engineering/access-and-privacy.md,Portal proprio de prestadores sem providers internos.
+api,src/app/api/dp/service-providers/closures/route.ts,,docs/engineering/service-provider-access.md,Conferencia e liberacao explicita do fechamento individual para uma concessao do contador.
+api,src/app/api/service-portal/closures/route.ts,,docs/engineering/service-provider-access.md,Consulta e abertura auditada de fechamento individual e download protegido do contracheque selecionado.
+api,src/app/api/service-portal/payroll/route.ts,,docs/engineering/service-provider-access.md,Leituras de folha liberada e conversa de membro externo por ciclo e pessoa.
+api,src/app/api/service-portal/payroll/upload/route.ts,,docs/engineering/flows/dp-payroll.md,Recepção de PDF autenticado com prova regional integral antes do corpo.
+api,src/app/api/dp/time-recording/payslip-reconciliation/route.ts,,docs/engineering/flows/dp-time-recording.md,Conferencia RH de eventos do contracheque contra entrega imutavel com revisao fechamento todas unidades documento exato e bloqueio de assinatura.
+api,src/app/api/dp/time-recording/closing-progress/route.ts,,docs/engineering/flows/dp-time-recording.md,Acompanhamento DP limitado por competencia sem extrato ou PDF por pessoa e sem escrita.
+api,src/app/api/dp/time-recording/payroll-finance/route.ts,,docs/engineering/flows/dp-time-recording.md,Conferencia documental com permissao RH e financeira de titulos existentes sem criar lancamento ou pagamento.
+api,src/app/api/documents/archive/generated/route.ts,,docs/engineering/flows/document-central.md,Pasta projetada paginada dos gerados com mesma ACL global legada e allowlist.
+api,src/app/api/documents/archive/sources/[source]/route.ts,,docs/engineering/flows/document-central.md,Pastas contextuais somente leitura com paginacao e escopo da origem; anexos admissionais somente apos conclusao com documento final.
+api,src/app/api/documents/archive/sources/[source]/file/route.ts,,docs/engineering/flows/document-central.md,Bytes da origem com revalidacao de permissao workspace unidade titular tipo e integridade quando persistida; sem bearer URL.
+api,src/app/api/jobs/hr/onboarding-document-discard/route.ts,,docs/engineering/runtime-surfaces.md,Servico autenticado por segredo proprio; apaga apenas objetos de admissao cancelada com origem comprovada e audita pendencias.
+function,functions/src/onboarding-document-discard.ts,onboardingDocumentDiscardRequested,docs/engineering/runtime-surfaces.md,Retomada de exclusao definitiva admissional por eventos ou agenda com segredo especifico e API interna limitada.
+function,functions/src/onboarding-document-discard.ts,discardLateOnboardingObject,docs/engineering/runtime-surfaces.md,Retomada de exclusao definitiva admissional por eventos ou agenda com segredo especifico e API interna limitada.
+function,functions/src/onboarding-document-discard.ts,discardLateOnboardingEmployeeDocument,docs/engineering/runtime-surfaces.md,Retomada de exclusao definitiva admissional por eventos ou agenda com segredo especifico e API interna limitada.
+function,functions/src/onboarding-document-discard.ts,retryOnboardingDocumentDiscard,docs/engineering/runtime-surfaces.md,Retomada de exclusao definitiva admissional por eventos ou agenda com segredo especifico e API interna limitada.
+api,src/app/api/hr/functions/[functionId]/salary-history/route.ts,,docs/engineering/flows/function-remuneration.md,Historico de referencia salarial e reajuste transacional com base dependentes vigencia ator e idempotencia.
+api,src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts,,docs/engineering/flows/function-remuneration.md,Referencia das funcoes atuais com ID RH exato permissao salarial perfil unidade e paginas limitadas.
+api,src/app/api/hr/recruitment/bank-decision/route.ts,,docs/engineering/flows/recruitment.md,Decisão transacional do RH no banco por cargo com versão e histórico.
+api,src/app/api/auth/cli-read/route.ts,,docs/engineering/access-and-privacy.md,Pareamento e revogacao de uma chave de leitura CLI por conta
+api,src/app/api/financial/cli-provisions/route.ts,,docs/engineering/flows/payment-requests.md,Leitura autenticada de despesas e ordens vinculadas pelo Coala
+api,src/app/api/dp/schedules/[scheduleId]/day-offs/local/route.ts,,docs/engineering/flows/dp-schedules.md,Remoção explícita de DSR somente no Coala com alvo estrito ACL trava de competência overlay fence e auditoria sem cliente Bizneo.
+api,src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts,,docs/engineering/flows/cash-closures.md,Importa valores originais do encerramento do operador PDV com resync workspace unidade e transacao sem conciliacao financeira.
+api,src/app/api/financial/cash-closures/stone-counts/route.ts,,docs/engineering/flows/cash-closures.md,Preview somente leitura e apply por dia de bruto capturado Stone comprovado por operador canal com CAS e preservacao de humanos aprovados e dinheiro.
+api,src/app/api/financial/cash-closures/[closureId]/daily-conference/route.ts,,docs/engineering/flows/cash-closures.md,Leitura ou observação informativa autenticada por workspace e unidade sem alterar financeiro; CAS e versões no audit.
+api,src/app/api/financial/cash-closures/[closureId]/repair-import/route.ts,,docs/engineering/flows/cash-closures.md,Previa e reparo assistido coupon-only com CAS movimentos inalterados cutoff e preservacao de fontes humanas nativas Stone aprovadas e vinculos.

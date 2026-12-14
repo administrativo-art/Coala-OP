@@ -1,3 +1,4 @@
+import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isCivilDate } from '@/features/dp/employment-reference/resolve';
@@ -28,7 +29,7 @@ const enforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, Serv
     const actor = await requireUser(request).catch((cause) => { throw new AppError({ code: 'DP_EXTERNAL_CANDIDATES_AUTH_REQUIRED', kind: 'AUTHENTICATION', cause }); });
     if (!actor.isDefaultAdmin && (actor.permissions.dp.schedules.view !== true || actor.permissions.dp.schedules.edit !== true || actor.permissions.dp.schedules.assignExternal !== true)) throw new AppError({ code: 'DP_EXTERNAL_CANDIDATES_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para consultar coberturas externas.' });
     const route = routeSchema.safeParse(await routeContext.params);
-    const query = querySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams.entries()));
+    const query = querySchema.safeParse(uniqueQueryParams(request.nextUrl.searchParams));
     if (!route.success || !query.success) throw new AppError({ code: 'DP_EXTERNAL_CANDIDATES_INPUT_INVALID', kind: 'VALIDATION', safeMessage: 'Informe ao menos dois caracteres para buscar.' });
     const schedule = await dbAdmin.collection('dp_schedules').doc(route.data.scheduleId).get();
     const unitId = schedule.get('unitId');

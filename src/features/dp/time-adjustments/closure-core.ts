@@ -3,40 +3,50 @@
  * cada pessoa traz, um a um e ligados ao dia, os pedidos de ajuste, as ausências e as trocas de turno que tocam
  * o mês, inclusive recusados e cancelados. Puro: o serviço lê, este módulo monta, carimba e compara versões.
  */
+import type { OvertimeDecisions } from '../time-bank/overtime-decision';
+import type { RosterReason } from './closure-roster';
 import { createHash } from 'node:crypto';
 
 export type ClosureAdjustment = {
   id: string; workDate: string; kind: 'include' | 'discard' | 'correct'; status: 'in_review' | 'approved' | 'rejected' | 'cancelled';
-  original: { nsr: number; markedAt: string } | null; inclusion: { markedAt: string } | null; reason: string;
-  operations?: Array<{ kind: 'include' | 'discard' | 'correct'; original: { nsr: number; markedAt: string } | null; inclusion: { markedAt: string } | null }>;
+  original: { nsr: number | null; markedAt: string; inclusionId?: string } | null; inclusion: { markedAt: string } | null; reason: string;
+  operations?: Array<{ kind: 'include' | 'discard' | 'correct'; original: { nsr: number | null; markedAt: string; inclusionId?: string } | null; inclusion: { markedAt: string } | null }>;
   requestedBy: string; requestedAt: string; decidedBy: string | null; decidedAt: string | null; decisionReason: string | null;
 };
 /** Sem motivo nem anexo: a declaração referencia o pedido sem reproduzir dado de saúde. */
 export type ClosureAbsence = {
-  id: string; typeName: string; startDate: string; endDate: string; startTime: string | null; endTime: string | null;
+  id: string; typeName: string; typeId?: string; startDate: string; endDate: string; startTime: string | null; endTime: string | null;
   quantity: number; unit: 'day' | 'hour'; status: string; approval: 'review' | 'tacit_timeout' | 'automatic_timeout' | null; decidedBy: string | null;
   decidedAt: string | null; attachmentCount: number;
   effect?: 'excused_absence' | 'unexcused_absence' | 'worked_credit' | 'time_bank_debit' | 'manual_review';
   automatic?: boolean;
 };
 export type ClosureShiftSwap = {
-  id: string; status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'stale'; date: string;
+  id: string; status: 'pending' | 'awaiting_dp' | 'accepted' | 'rejected' | 'cancelled' | 'stale'; date: string;
   unitId: string; unitName: string; requesterUid: string; requesterName: string; targetUid: string; targetName: string;
   offeredShift: { startTime: string; endTime: string; shiftName: string | null };
   requestedShift: { startTime: string; endTime: string; shiftName: string | null };
   reason: string | null; requestedAt: string; decidedAt: string | null;
-  acts: Array<{ action: 'submitted' | 'accepted' | 'rejected' | 'cancelled' | 'marked_stale'; at: string; actorUid: string; actorName: string; declaration: string }>;
+  acts: Array<{ action: 'submitted' | 'colleague_accepted' | 'accepted' | 'rejected' | 'dp_rejected' | 'cancelled' | 'marked_stale'; at: string; actorUid: string; actorName: string; declaration: string }>;
 };
 export type ClosurePerson = {
-  uid: string; name: string | null; adjustments: ClosureAdjustment[]; absences: ClosureAbsence[]; shiftSwaps: ClosureShiftSwap[];
+  uid: string; name: string | null; rosterReason?: RosterReason; adjustments: ClosureAdjustment[]; absences: ClosureAbsence[]; shiftSwaps: ClosureShiftSwap[];
+  /** Escolhas da hora extra congeladas na versão; ausente quando não há nenhuma. */
+  breakChoices?: Record<string, import('./closure-alerts').FrozenBreakChoice>;
+  overtimeDecisions?: OvertimeDecisions;
 };
-export type ClosureRosterPerson = { uid: string; name: string | null };
+export type ClosureRosterPerson = Pick<ClosurePerson, 'uid' | 'name' | 'rosterReason'>;
 export type ClosureChanges = { added: string[]; changed: string[]; removed: string[] };
 
-/** Versões fechadas antes da inclusão da troca de turno continuam legíveis sem migração destrutiva. */
+/**
+ * Versões fechadas antes da inclusão da troca de turno continuam legíveis sem migração destrutiva. As escolhas de hora
+ * extra não saem daqui: só a apuração as lê, direto da versão, e telas e espelho não recebem motivo nem autor.
+ */
 export function normalizeClosurePerson(value: ClosurePerson): ClosurePerson {
+  // `part` é a cópia da parte no fechamento por organização e carrega as mesmas escolhas: também não sai daqui.
+  const { overtimeDecisions: _decisions, part: _part, ...person } = value as ClosurePerson & { part?: unknown };
   return {
-    ...value,
+    ...person,
     adjustments: Array.isArray(value.adjustments) ? value.adjustments : [],
     absences: Array.isArray(value.absences) ? value.absences : [],
     shiftSwaps: Array.isArray(value.shiftSwaps) ? value.shiftSwaps : [],
@@ -47,12 +57,14 @@ export function normalizeClosurePerson(value: ClosurePerson): ClosurePerson {
 export const OPEN_ABSENCE_STATUSES = ['submitted', 'in_review', 'adjustments_requested'] as const;
 
 /**
- * O mês só fecha depois de terminado em todo o Brasil e com um dia de margem para o turno que cruza a meia-noite:
- * a data civil de referência é a do fuso mais a oeste (Rio Branco, UTC−5) um dia antes do instante do fechamento.
+ * O mês está terminado quando o instante já está em outro mês no fuso da operação (São Luís, `America/Fortaleza`).
+ * Não há prazo de espera: o fechamento depende só de não haver pendência. Mês ainda em andamento não fecha, porque
+ * congelaria dias que não aconteceram. (Quando o turno que passa da meia-noite for ligado, reavaliar uma margem.)
  */
+export const BUSINESS_TIME_ZONE = 'America/Fortaleza';
 export function competenceEnded(competence: string, atIso: string) {
-  const reference = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Rio_Branco', year: 'numeric', month: '2-digit', day: '2-digit' })
-    .format(new Date(Date.parse(atIso) - 86_400_000));
+  const reference = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(new Date(Date.parse(atIso)));
   return competence < reference.slice(0, 7);
 }
 
@@ -108,13 +120,14 @@ export function buildDeclaration(adjustments: Array<ClosureAdjustment & { employ
  * ausência no mês. Pessoas com ocorrência continuam incluídas ainda que tenham saído da equipe antes do fechamento.
  */
 export function includeClosureRoster(people: ClosurePerson[], roster: ClosureRosterPerson[]): ClosurePerson[] {
-  const merged = new Map(people.map((person) => [person.uid, { ...person, adjustments: [...person.adjustments], absences: [...person.absences], shiftSwaps: [...person.shiftSwaps] }]));
+  const merged = new Map<string, ClosurePerson>(people.map((person) => [person.uid, { ...person, rosterReason: 'occurrence', adjustments: [...person.adjustments], absences: [...person.absences], shiftSwaps: [...person.shiftSwaps] }]));
   for (const subject of roster) {
     const current = merged.get(subject.uid);
     if (current) {
+      if (subject.rosterReason) current.rosterReason = subject.rosterReason;
       if (!current.name && subject.name) current.name = subject.name;
     } else {
-      merged.set(subject.uid, { uid: subject.uid, name: subject.name, adjustments: [], absences: [], shiftSwaps: [] });
+      merged.set(subject.uid, { ...subject, adjustments: [], absences: [], shiftSwaps: [] });
     }
   }
   return [...merged.values()].sort((left, right) => (left.name ?? '').localeCompare(right.name ?? '', 'pt-BR') || left.uid.localeCompare(right.uid));
@@ -124,7 +137,7 @@ export function pendingOf(people: ClosurePerson[]) {
   return {
     adjustments: people.reduce((sum, entry) => sum + entry.adjustments.filter((item) => item.status === 'in_review').length, 0),
     absences: people.reduce((sum, entry) => sum + entry.absences.filter((item) => (OPEN_ABSENCE_STATUSES as readonly string[]).includes(item.status)).length, 0),
-    shiftSwaps: new Set(people.flatMap((entry) => entry.shiftSwaps.filter((item) => item.status === 'pending').map((item) => item.id))).size,
+    shiftSwaps: new Set(people.flatMap((entry) => entry.shiftSwaps.filter((item) => item.status === 'pending' || item.status === 'awaiting_dp').map((item) => item.id))).size,
   };
 }
 

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { E2E_USER, E2E_INVOICE_DESTINATIONS, clearInvoiceDestinationE2EFixtures, resetFinancialE2EFixtures, seedInvoiceDestinationE2EFixtures } from "../support/global-setup";
+import { E2E_USER, E2E_INVOICE_DESTINATIONS, clearInvoiceDestinationE2EFixtures, resetFinancialE2EFixtures, existingBoletoInboxE2EFixture, seedInvoiceDestinationE2EFixtures } from "../support/global-setup";
 
 test.beforeEach(async () => {
   await resetFinancialE2EFixtures();
@@ -9,12 +9,13 @@ test.afterEach(async () => {
   await clearInvoiceDestinationE2EFixtures();
 });
 
-async function loginForInvoice(page: import("@playwright/test").Page) {
-  await page.goto("/login");
+async function loginForInvoice(page: import("@playwright/test").Page, destination?: string) {
+  await page.goto(destination ? `/login?next=${encodeURIComponent(destination)}` : "/login", { waitUntil: "domcontentloaded" });
   await page.getByLabel("E-mail").fill(E2E_USER.email);
   await page.getByLabel("Senha").fill(E2E_USER.password);
   await page.getByRole("button", { name: "Entrar no sistema" }).click();
-  await expect(page.getByRole("button", { name: "Entrar no sistema" })).toBeHidden();
+  if (destination) await page.waitForURL(destination, { waitUntil: "domcontentloaded" });
+  else await expect(page.getByRole("button", { name: "Entrar no sistema" })).toBeHidden();
 }
 
 test("confirma NF sem patrimônio, cancela exclusão e retoma após erro sem falso sucesso", async ({ page }) => {
@@ -146,4 +147,33 @@ test("separa ruído automático de descarte manual e arquiva só a página visí
   await expect(page.getByRole("button", { name: /Abrir cobrança Boletim sem cobrança A E2E/ })).toBeVisible();
   await page.getByRole("button", { name: "Descartados manualmente" }).click();
   await expect(page.getByRole("button", { name: /Abrir cobrança Boletim sem cobrança A E2E/ })).toBeHidden();
+});
+
+
+test("boleto direto com falha preserva a referência sem expor recuperação da caixa", async ({ page }) => {
+  test.setTimeout(180_000);
+  const message = await existingBoletoInboxE2EFixture();
+  const staleSuggestion = {
+    ...message,
+    id: "e2e-existing-boleto-stale-suggestion",
+    subject: "Sugestão antiga de boleto direto E2E",
+    status: "suggestion_available",
+    bankState: "not_prepared",
+    paymentRequestId: null,
+    paymentRequestSourceType: undefined,
+    resolution: null,
+    existingExpenseSuggestion: { status: "suggested", expenseId: "e2e-existing-boleto-expense",
+      description: "Boleto direto E2E", reasons: ["mesmo fornecedor", "mesmo valor", "mesmo vencimento"] },
+  };
+  await page.route((url) => url.pathname === "/api/financial/inbox", async (route) => {
+    await route.fulfill({ json: { messages: [message, staleSuggestion] } });
+  });
+  await loginForInvoice(page, "/dashboard/financial/expenses/inbox");
+  await page.getByRole("button", { name: /Abrir cobrança Boleto direto com falha E2E/ }).click();
+  await expect(page.getByText("Revisar falha no envio ao Inter", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Criar nova tentativa", exact: true })).toHaveCount(0);
+  await page.getByRole("dialog").getByRole("button", { name: "Fechar", exact: true }).click();
+  await page.getByRole("button", { name: /Abrir cobrança Sugestão antiga de boleto direto E2E/ }).click();
+  await expect(page.getByRole("button", { name: "Reprocessar documento", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Vincular à despesa", exact: true })).toHaveCount(0);
 });

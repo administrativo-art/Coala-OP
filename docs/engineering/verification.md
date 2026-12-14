@@ -10,6 +10,8 @@ Escolha as verificações depois de identificar o fluxo pelo [mapa](system-map.m
 2. **Antes do push:** rode os contratos específicos da superfície alterada, o E2E correspondente quando o fluxo crítico realmente depender de integração, e `git diff --check`.
 3. **No PR:** o único gate `quality` executa uma vez a verificação integral, as regras do Firestore e o build das Functions. Esse resultado no SHA do PR substitui uma segunda execução completa local.
 
+O CI instala as dependências de `functions` antes de `npm run verify`: os testes de inicialização carregam os agendamentos reais com o SDK daquele lockfile. A mesma instalação serve ao build posterior das Functions, sem instalação duplicada.
+
 Não rode `npm run check` e depois `npm run verify`: `verify` já inclui `check`. Não repita localmente uma suíte verde no mesmo estado. Se o CI falhar, reproduza somente o comando falho, corrija, valide o subconjunto afetado e deixe o CI repetir o conjunto integral no novo SHA.
 
 Os quatro grupos E2E de observação rodam automaticamente em todo PR para `main`, além da execução semanal e do acionamento manual. O workflow `E2E observation` reúne a preparação de Node, Java, dependências e Chromium uma única vez. Não executa em PRs de promoção para `production` e não integra os checks obrigatórios para merge. Uma alteração em fluxo crítico continua obrigada a rodar o E2E dirigido daquele fluxo antes do push.

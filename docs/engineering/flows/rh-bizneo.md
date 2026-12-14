@@ -16,4 +16,6 @@ A [rota de perfil](../../../src/app/api/rh/employee-profile/[employeeId]/route.t
 
 ## Evidências da etapa 2
 
+`checkFieldMapConsistency`, em [`propagation.ts`](../../../functions/src/rh/propagation.ts), continua semanal e consulta o mapeamento/API para detectar divergências; isso não reativa a importação de colaboradores. A função declara `BIZNEO_TOKEN` em `secrets`, corrigindo o vínculo ausente constatado por metadados em 10/12/2026. O valor não foi consultado. O [teste de metadados do SDK](../../../tests/unit/scheduler-initialization.test.ts) verifica que o endpoint de implantação exige esse segredo; conferir a execução depois da implantação autorizada, sem tratar a declaração no código como vínculo já publicado.
+
 A [verificação por grupo](../flow-verification.md) aponta testes disponíveis e lacunas na main. Execuções do worktree de correções não certificam esta base; funções ou regras isoladas não certificam o percurso completo.

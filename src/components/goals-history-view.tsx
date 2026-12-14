@@ -382,7 +382,7 @@ export type GoalsHistoryStatus = GoalPeriodDoc['status'];
 export function GoalsHistoryView({ kioskId, groupId = null, status }: { kioskId: string | null; groupId?: string | null; status: GoalsHistoryStatus | null }) {
   const { periods, employeeGoals, loading, reopenPeriod } = useGoals();
   const { kiosks } = useKiosks();
-  const { permissions, users } = useAuth();
+  const { permissions, users } = useAuth({ directory: true });
   const { toast } = useToast();
 
   const filterKiosk = kioskId ?? 'all';

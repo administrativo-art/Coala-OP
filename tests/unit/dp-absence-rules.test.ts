@@ -86,3 +86,11 @@ test('catálogo de ausências aceita a paleta ampliada', () => {
     assert.equal(parsed.success, true, `cor ${color} deveria ser aceita`);
   }
 });
+
+test('os dois abonos reservam o nome e mantêm unidades distintas', async () => {
+  const { fixedAllowances, isFixedAllowance, reservedAllowanceName } = await import('../../src/features/dp/absences/fixed-allowances');
+  assert.deepEqual(fixedAllowances.map(({ name, unit }) => [name, unit]), [['Abono', 'day'], ['Abono parcial', 'hour']]);
+  assert.equal(reservedAllowanceName('  ABONO   PARCIAL '), true);
+  assert.equal(reservedAllowanceName('Atestado médico'), false);
+  assert.ok(fixedAllowances.every((type) => isFixedAllowance(type.id)));
+});

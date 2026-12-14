@@ -1,9 +1,11 @@
+import { payrollReviewReason } from '../../src/features/dp/time-bank/payroll-readiness';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { applyWeeklyOvertimeLimits, bankLinesWithMovements, buildStatement, categoryFor, computeBankDay, journeyReferenceMinutes, monthTotals, overnightWorkDate,
+import { applyScheduledHoliday, applyWeeklyOvertimeLimits, bankLinesWithMovements, buildStatement, categoryFor, computeBankDay, journeyReferenceMinutes, monthTotals, overnightWorkDate,
   type BankDayInput, type BankPolicy, type BankShift } from '../../src/features/dp/time-bank/core';
 import { cycleLabel, cycleOf, presetOf } from '../../src/features/dp/time-bank/cycle';
+import { buildDayView, type DayShift } from '../../src/features/dp/rep-p/day-model';
 import type { DPOvertimeCategory } from '../../src/types';
 
 const categories: DPOvertimeCategory[] = [
@@ -55,6 +57,12 @@ describe('Banco de horas: apuração do dia', () => {
     assert.deepEqual([excused.lines, excused.abonoMinutes], [[], 440]);
     const unexcused = computeBankDay(day({ absences: [{ ...absence, effect: 'unexcused_absence' }] }));
     assert.deepEqual([unexcused.lines, unexcused.unjustifiedAbsence, unexcused.absences], [[{ nature: 'payroll_discount', minutes: 440, reason: 'absence_unexcused' }], true, [{ id: 'a', effect: 'unexcused_absence' }]]);
+    const withAllowance = computeBankDay(day({ absences: [
+      { ...absence, automatic: true, effect: 'unexcused_absence' },
+      { ...absence, id: 'allowance', typeId: 'system-abono-parcial', unit: 'hour', minutes: 120, effect: 'excused_absence' },
+    ] }));
+    assert.deepEqual([withAllowance.abonoMinutes, withAllowance.unjustifiedAbsence, withAllowance.lines],
+      [120, false, [{ nature: 'payroll_discount', minutes: 320, reason: 'absence_unexcused' }]]);
     const bankDebit = computeBankDay(day({ absences: [{ ...absence, effect: 'time_bank_debit' }] }));
     assert.deepEqual([bankDebit.lines, bankDebit.unjustifiedAbsence], [[{ nature: 'bank_debit', minutes: 440, reason: 'absence_debit' }], false]);
     // Injustificada em horas: desconto na folha das horas, e o banco só vê o resto.
@@ -76,6 +84,21 @@ describe('Banco de horas: apuração do dia', () => {
     assert.deepEqual(limited.lines.map((line) => [line.nature, line.minutes, line.reason]), [['bank_credit', 45, 'worked_more'], ['review', 30, 'daily_limit_exceeded']]);
   });
 
+  it('feriado escalado usa as horas trabalhadas e a faixa própria vigente, uma única vez', () => {
+    const input = day({ holiday: true, markings: punches('2026-10-14', '08:00', '12:00', '13:00', '17:00') });
+    const result = computeBankDay(input);
+    assert.deepEqual(result.lines, [{ nature: 'payroll_overtime', minutes: 480, reason: 'holiday_work', categoryId: 'feriado', ratePercent: 100 }]);
+    assert.equal(result.issues.includes('HOLIDAY_SCHEDULED'), false);
+    const frozen = { ...result, issues: ['HOLIDAY_SCHEDULED' as const], lines: [], deltaMinutes: null, consideredMinutes: null };
+    assert.deepEqual(applyScheduledHoliday(frozen, policy), result);
+    assert.equal(applyScheduledHoliday(result, policy), result);
+    assert.equal(applyScheduledHoliday(frozen, { ...policy, version: 2 }), frozen);
+    assert.equal(applyScheduledHoliday(frozen, { ...policy, categories: categories.filter(c => c.trigger !== 'holiday') }), frozen);
+    assert.ok(computeBankDay({ ...input, markings: input.markings.slice(0, 3) }).issues.includes('ODD_MARKINGS'));
+    const pending = computeBankDay({ ...input, policy: { ...policy, categories: categories.map(c => ({ ...c, requiresApproval: true })) } });
+    assert.equal(pending.lines[0].reason, 'pending_approval');
+  });
+
   it('trabalho na folga, no domingo e no feriado vai para a folha pela faixa da política', () => {
     const off: BankShift = { ...shift, type: 'day_off', referenceMinutes: null };
     const rest = computeBankDay(day({ shift: off, markings: punches('2026-10-14', '10:00', '14:00') }));
@@ -92,7 +115,7 @@ describe('Banco de horas: apuração do dia', () => {
 
   it('casos sem regra segura vão para revisão, sem lançamento', () => {
     assert.deepEqual(computeBankDay(day({ markings: punches('2026-10-14', '10:00', '13:00', '13:15') })).issues, ['ODD_MARKINGS']);
-    assert.deepEqual(computeBankDay(day({ holiday: true, markings: punches('2026-10-14', '10:00', '16:15') })).lines, []);
+    assert.deepEqual(computeBankDay(day({ holiday: true, policy: { ...policy, categories: [] }, markings: punches('2026-10-14', '10:00', '16:15') })).lines, []);
     assert.ok(computeBankDay(day({ shift: { ...shift, referenceMinutes: null } })).issues.includes('NO_JOURNEY'));
     assert.ok(computeBankDay(day({ shift: { ...shift, referenceMinutes: 0 } })).issues.includes('NO_JOURNEY'));
     assert.ok(computeBankDay(day({ policy: null })).issues.includes('NO_POLICY'));
@@ -224,11 +247,16 @@ describe('Banco de horas: ciclo e extrato', () => {
     const approvalPolicy = { ...policy, categories: categories.map((item) => item.id === 'banco' ? { ...item, requiresApproval: true } : item) };
     const pending = computeBankDay(day({ date: '2026-10-10', policy: approvalPolicy, shift: { ...shift, referenceMinutes: 360 },
       markings: punches('2026-10-10', '10:00', '13:00', '13:15', '17:15') }));
-    const stale = bankLinesWithMovements([{ competence: '2026-10', closureVersion: 2, days: [pending], totals: monthTotals([pending]) }], [{
+    const october = { competence: '2026-10', closureVersion: 2, days: [pending], totals: monthTotals([pending]) };
+    const approval = {
       id: 'approval', uid: 'u', date: '2026-10-10', competence: '2026-10', status: 'active', kind: 'overtime_approval', minutes: 60,
       reason: 'Aprovação da versão anterior.', createdAt: '2026-10-11T00:00:00Z', createdBy: 'dp', categoryId: 'banco', replacesMinutes: 60,
       sourceClosureVersion: 1, line: { nature: 'bank_credit', minutes: 90, reason: 'approved_overtime', categoryId: 'banco', factor: 1.5 },
-    }]);
+    } as const;
+    const stale = bankLinesWithMovements([october], [approval]);
+    assert.match(payrollReviewReason(october, [approval]) ?? '', /aguardando aprovação/);
+    assert.equal(payrollReviewReason(october, [{ ...approval, sourceClosureVersion: 2 }]), null);
+    assert.match(payrollReviewReason(october, [{ ...approval, sourceClosureVersion: 2, status: 'reversed' }]) ?? '', /aguardando aprovação/);
     assert.deepEqual(stale.map((item) => item.line.reason), ['pending_approval']);
   });
 
@@ -245,5 +273,68 @@ describe('Banco de horas: ciclo e extrato', () => {
     const withCarry = buildStatement({ period, today: '2026-10-20', missing: [], openingMinutes: 0, months,
       carryFrom: '2026-10-10', timeBank: policy.timeBank });
     assert.deepEqual([withCarry.openingMinutes, withCarry.balanceMinutes], [90, 10]);
+  });
+});
+
+describe('Banco na Política de jornada de cobertura (25/11/2026)', () => {
+  // Líder: turno 09:00–15:15 (6h líquidas), carga 8h, tolerância 5. Pode estender até 18:00 (início + 8h + 1h).
+  const coverage: BankShift = { type: 'work', startTime: '09:00', endTime: '15:15', overnight: false, plannedMinutes: 360,
+    referenceMinutes: 480, toleranceMinutes: 5, journeyId: 'j40', coverage: true };
+  const at8 = (shiftValue: BankShift, ...times: string[]) => computeBankDay(day({ date: '2026-12-01', shift: shiftValue,
+    markings: punches('2026-12-01', ...times) }));
+
+  it('cumpriu só o turno de 6h: −2h no banco, como as demais', () => {
+    assert.equal(at8(coverage, '09:00', '12:00', '12:15', '15:15').deltaMinutes, -120);
+  });
+
+  it('completou a carga e saiu 3 min depois do limite: dentro da tolerância, sem extra', () => {
+    const result = at8(coverage, '09:00', '12:00', '13:00', '18:03');
+    assert.equal(result.deltaMinutes, 0);
+    assert.equal(result.toleranceApplied, true);
+  });
+
+  it('saiu 6 min depois do limite: conta inteiro', () => {
+    assert.equal(at8(coverage, '09:00', '12:00', '13:00', '18:06').deltaMinutes, 6);
+  });
+
+  it('sem horário fixo: o saldo do dia na tela do ponto é igual ao do banco, entrando em qualquer hora', () => {
+    const screenShift: DayShift = { type: 'work', startTime: '09:00', endTime: '15:15', shiftName: 'CS', unitName: 'U', breakType: 'fixed',
+      breakStart: '12:00', breakEnd: '12:15', breakDurationMinutes: 15, breakWindowStart: null, breakWindowEnd: null, expectedPunches: 4,
+      toleranceMinutes: 5, unitId: 'u', coverage: true, referenceMinutes: 480 };
+    for (const times of [['09:00', '12:00', '12:15', '15:15'], ['09:00', '12:00', '13:00', '18:03'], ['09:00', '12:00', '13:00', '18:06'],
+      ['10:17', '14:23', '14:38', '16:33'], ['09:00', '12:00', '13:00', '17:20']]) {
+      const view = buildDayView({ date: '2026-12-01', today: '2026-12-02', shift: screenShift, absences: [],
+        markings: times.map((time, index) => ({ receiptId: `r${index}`, markedAt: at('2026-12-01', time), nsr: index + 1, executionUnitId: 'u', receiptStatus: 'available' as const })) });
+      assert.equal(view.balanceMinutes, at8(coverage, ...times).deltaMinutes, times.join(' '));
+    }
+  });
+
+  it('fora da política, o mesmo horário compara a saída com o fim do turno (sem tolerância)', () => {
+    const attendant = { ...coverage, coverage: undefined };
+    assert.equal(at8(attendant, '09:00', '12:00', '13:00', '18:03').deltaMinutes, 3);
+  });
+});
+
+describe('Tolerância do intervalo da jornada (excesso)', () => {
+  const equal: BankShift = { ...shift, referenceMinutes: 360, toleranceMinutes: 0, breakMinutes: 15, journeyBreak: { reductionMinutes: 5, excessMinutes: 5 } };
+  const dayShift = (excess: number): DayShift => ({ type: 'work', startTime: '10:00', endTime: '16:15', overnight: false, unitId: 'u', unitName: 'U',
+    breakType: 'fixed', breakDurationMinutes: 15, toleranceMinutes: 0, journeyBreak: { reductionMinutes: 5, excessMinutes: excess } } as unknown as DayShift);
+
+  it('intervalo 3 min acima do previsto, dentro de 5, não gera débito no banco', () => {
+    const inside = computeBankDay(day({ shift: equal, markings: punches('2026-10-14', '10:00', '13:00', '13:18', '16:15') }));
+    assert.deepEqual(inside.lines, []);
+  });
+
+  it('intervalo 6 min acima do previsto, fora de 5, desconta todo o excesso', () => {
+    const outside = computeBankDay(day({ shift: equal, markings: punches('2026-10-14', '10:00', '13:00', '13:21', '16:15') }));
+    assert.deepEqual(outside.lines, [{ nature: 'bank_debit', minutes: 6, reason: 'worked_less' }]);
+  });
+
+  it('a tela do ponto e o banco concordam no saldo do dia com excesso tolerado', () => {
+    const markings = punches('2026-10-14', '10:00', '13:00', '13:18', '16:15');
+    const bank = computeBankDay(day({ shift: equal, markings }));
+    const view = buildDayView({ date: '2026-10-14', today: '2026-10-20', shift: dayShift(5), shifts: [], markings: markings.map((markedAt, index) => ({ receiptId: String(index), markedAt, nsr: index + 1, executionUnitId: 'u', receiptStatus: 'available' as const })), absences: [], adjustments: [] } as never);
+    assert.equal(view.incidents.includes('long_break'), false);
+    assert.equal(view.balanceMinutes ?? 0, bank.deltaMinutes);
   });
 });

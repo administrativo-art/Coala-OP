@@ -25,7 +25,7 @@ function records(value: unknown) {
     : [];
 }
 
-function contactsFromDocuments(
+export function contactsFromDocuments(
   documents: FirebaseFirestore.DocumentSnapshot[],
   purpose: CompanyEmailPurpose,
 ) {

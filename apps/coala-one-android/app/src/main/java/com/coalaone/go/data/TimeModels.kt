@@ -60,10 +60,23 @@ import kotlinx.serialization.Serializable
 @Serializable data class BreakSegment(val start: String, val end: String)
 @Serializable data class OwnShift(val date: String, val type: String, val startTime: String? = null, val endTime: String? = null, val overnight: Boolean = false, val unitId: String? = null, val unitName: String? = null, val shiftName: String? = null,
     val assignmentKind: String = "regular",
+    val manualOrder: Int? = null, val manualMode: String? = null, val manualWorkMinutes: Int? = null,
     val breakType: String? = null, val breakStart: String? = null, val breakEnd: String? = null, val breakDurationMinutes: Int? = null, val breakWindowStart: String? = null, val breakWindowEnd: String? = null,
     val breakSegments: List<BreakSegment>? = null, val breakSplit: String? = null, val breakPauseCount: Int? = null, val breakMinPauseMinutes: Int? = null,
     val toleranceMinutes: Int? = null, val expectedPunches: Int? = null,
-    val executionUnitPolicy: String = "scheduled", val locationTrackingPolicy: String = "disabled", val unitTimeZone: String? = null)
+    val executionUnitPolicy: String = "scheduled", val locationTrackingPolicy: String = "disabled", val unitTimeZone: String? = null,
+    /** Política de jornada de cobertura congelada no turno e carga da jornada no dia (referência do banco). */
+    val coverage: Boolean = false, val referenceMinutes: Int? = null)
+/** Dia calculado no servidor (contrato central, `month-days.ts`); o app só exibe. */
+@Serializable data class ServerDay(val date: String, val incidents: List<String> = emptyList(), val workedMinutes: Int = 0,
+    val breakMinutes: Int? = null, val balanceMinutes: Int? = null, val extendUntil: String? = null, val expectedBreakMinutes: Int? = null)
+@Serializable data class MonthDays(val month: String, val today: String, val algorithmVersion: Int, val days: List<ServerDay>)
+/** Pedido de revisão antecipada; organizacional, nunca altera batida. */
+@Serializable data class ReviewRequest(val id: String, val date: String, val status: String, val origin: String,
+    val reasonLabel: String? = null, val incidents: List<String> = emptyList(), val createdAt: String, val reviewedAt: String? = null)
+@Serializable data class OwnMonthView(val monthDays: MonthDays? = null, val reviewRequests: List<ReviewRequest> = emptyList())
+@Serializable data class ReviewAction(val action: String = "reviewed")
+@Serializable data class ReviewResult(val id: String, val status: String, val reviewedAt: String)
 @Serializable data class OwnMonth(val month: String, val shifts: List<OwnShift>, val automaticAbsences: List<String> = emptyList(), val truncated: Boolean = false)
 
 /** Privacy-separated journey trail. It never changes a punch, NSR, receipt, AFD or payroll result. */
@@ -99,14 +112,17 @@ import kotlinx.serialization.Serializable
 // Banco e espelho: consultas pessoais, sem ações de DP no aplicativo.
 @Serializable data class TimeBankPolicy(val id: String, val version: Int, val name: String = "Política de banco de horas", val enabled: Boolean = false)
 @Serializable data class TimeBankCycle(val start: String, val end: String, val index: Int)
-@Serializable data class TimeBankLineValue(val nature: String, val minutes: Int, val reason: String, val categoryId: String? = null, val ratePercent: Double? = null)
+/** Faixa do crédito de onde saiu a hora do banco paga na folha. */
+@Serializable data class TimeBankOrigin(val ratePercent: Double)
+@Serializable data class TimeBankLineValue(val nature: String, val minutes: Int, val reason: String, val categoryId: String? = null, val ratePercent: Double? = null,
+    val origin: TimeBankOrigin? = null)
 @Serializable data class TimeBankStatementLine(val date: String, val competence: String, val closureVersion: Int, val line: TimeBankLineValue)
 /** Base do dia no banco de horas: jornada contratual (referência) e escala; "considerado" é o que o cálculo contou como trabalhado. */
 @Serializable data class TimeBankDayBase(val date: String, val referenceMinutes: Int? = null, val plannedMinutes: Int? = null,
     val workedMinutes: Int = 0, val consideredMinutes: Int? = null)
 @Serializable data class TimeBankLimits(val positiveExceeded: Boolean = false, val negativeExceeded: Boolean = false, val negativeNotAllowed: Boolean = false)
 @Serializable data class TimeBankStatement(val cycle: TimeBankCycle? = null, val openingMinutes: Int = 0, val balanceMinutes: Int = 0,
-    val credit: Int = 0, val debit: Int = 0, val payroll: Int = 0, val discount: Int = 0, val review: Int = 0, val nightMinutes: Int = 0,
+    val credit: Int = 0, val debit: Int = 0, val payroll: Int = 0, val discount: Int = 0, val review: Int = 0, val nightMinutes: Int = 0, val reducedNight: Boolean = false,
     val lines: List<TimeBankStatementLine> = emptyList(), val dayBases: List<TimeBankDayBase> = emptyList(), val missing: List<String> = emptyList(), val ended: Boolean = false,
     val settlementOutdated: Boolean = false, val limits: TimeBankLimits = TimeBankLimits())
 @Serializable data class TimeBankResponse(val policy: TimeBankPolicy? = null, val statement: TimeBankStatement? = null, val previewCompetences: List<String> = emptyList())

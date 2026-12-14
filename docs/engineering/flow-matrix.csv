@@ -7,6 +7,7 @@ src/app/dashboard/assets/page.tsx,active,assets,
 src/app/dashboard/audit/page.tsx,active,stock-count,
 src/app/dashboard/collaborator/page.tsx,active,collaborator-dashboard,
 src/app/dashboard/collaborator/documents/page.tsx,active,employee-documents,Pasta do colaborador (macro 02): só documentos publicados para o titular.
+src/app/dashboard/collaborator/payroll/page.tsx,active,collaborator-dashboard,Recibo de salário da colaboradora: conferir, conversar com o RH, assinar ou recusar.
 src/app/dashboard/collaborator/requests/page.tsx,active,collaborator-requests,
 src/app/dashboard/collaborator/schedule/page.tsx,active,collaborator-schedule,
 src/app/dashboard/collaborator/time-recording/page.tsx,active,dp-time-recording,Tela própria com batida e conferência mensal; permanece na barra lateral.
@@ -61,10 +62,10 @@ src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.ts
 src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx,active,cash-closures,
 src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx,active,cash-closures,
 src/app/dashboard/financial/cash-closures/page.tsx,active,cash-closures,
-src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx,active,cash-closures,
-src/app/dashboard/financial/cash-closures/sessions/new/page.tsx,active,cash-closures,
-src/app/dashboard/financial/cash-deposits/page.tsx,active,cash-deposits,
-src/app/dashboard/financial/cash-flow/agent/page.tsx,active,cash-flow,
+src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx,navigation,count-for-deposit,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.
+src/app/dashboard/financial/cash-closures/sessions/new/page.tsx,navigation,count-for-deposit,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.
+src/app/dashboard/financial/cash-deposits/page.tsx,navigation,cash-deposits,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.
+src/app/dashboard/financial/cash-flow/agent/page.tsx,redirect,cash-flow,Visao do caixa (management); A receber (receivables); Antecipacoes Stone (padrao).
 src/app/dashboard/financial/budget-comparison/page.tsx,active,cash-flow,Consulta de orçamento e despesas da competência
 src/app/dashboard/financial/cash-flow/page.tsx,active,cash-flow,
 src/app/dashboard/financial/cash-flow/receivables/page.tsx,active,receivables,
@@ -79,6 +80,8 @@ src/app/dashboard/financial/expenses/page.tsx,active,expenses,
 src/app/dashboard/financial/expenses/pending-audit/page.tsx,redirect,expenses,/dashboard/financial/expenses?status=pending_audit
 src/app/dashboard/financial/financial-flow/page.tsx,redirect,cash-flow,/dashboard/financial/cash-flow
 src/app/dashboard/financial/inbox/page.tsx,redirect,financial-inbox,/dashboard/financial/expenses/inbox
+src/app/dashboard/financial/month-closing/expenses/page.tsx,active,month-closing,Fluxo de Despesas do fechamento mensal (somente leitura).
+src/app/dashboard/financial/month-closing/page.tsx,active,month-closing,Tela inicial do fechamento mensal (somente leitura).
 src/app/dashboard/financial/page.tsx,active,financial-overview,Painel com indicadores
 src/app/dashboard/financial/payment-requests/page.tsx,redirect,payment-requests,/dashboard/financial/expenses/authorizations
 src/app/dashboard/financial/reconciliation/card-statements/page.tsx,active,card-statements,
@@ -94,6 +97,7 @@ src/app/dashboard/forms/models/[modelId]/page.tsx,active,forms,
 src/app/dashboard/forms/models/new/page.tsx,active,forms,
 src/app/dashboard/forms/page.tsx,active,forms,
 src/app/dashboard/goals/analysis/page.tsx,active,goals,
+src/app/dashboard/goals/guide/page.tsx,active,goals,
 src/app/dashboard/goals/history/page.tsx,redirect,goals,/dashboard/goals/analysis?tab=closures
 src/app/dashboard/goals/page.tsx,redirect,goals,/dashboard/goals/tracking
 src/app/dashboard/goals/registration/page.tsx,active,goals,
@@ -103,8 +107,8 @@ src/app/dashboard/hr/org-chart/page.tsx,active,organization,
 src/app/dashboard/hr/recruitment/forms/page.tsx,redirect,recruitment,/dashboard/settings?department=pessoal&tab=recruitment
 src/app/dashboard/hr/recruitment/integration/clinics/page.tsx,redirect,registry,/dashboard/registration/entities
 src/app/dashboard/hr/recruitment/integration/page.tsx,active,hr-integration,
-src/app/dashboard/hr/recruitment/page.tsx,active,recruitment,Em produção exibe tela de construção
-src/app/dashboard/hr/recruitment/talents/page.tsx,active,recruitment,
+src/app/dashboard/hr/recruitment/page.tsx,active,recruitment,Gestão de vagas e triagem por cargo para o RH autenticado
+src/app/dashboard/hr/recruitment/talents/page.tsx,active,recruitment,Banco por cargo com fila de avaliação e descarte com histórico
 src/app/dashboard/import/page.tsx,inactive,,
 src/app/dashboard/inventory/page.tsx,active,inventory-conversion,
 src/app/dashboard/inventory-control/page.tsx,active,stock-control,
@@ -179,3 +183,8 @@ src/app/dashboard/users/inactive/page.tsx,active,people-access,
 src/app/dashboard/users/page.tsx,redirect,people-access,/dashboard/dp/collaborators
 src/app/dashboard/documents/history/page.tsx,active,document-central,Histórico agregado por origem autorizada; diferencia eventos de estados atuais legados.
 src/app/dashboard/documents/generated/manage/page.tsx,active,document-generation,Gestão detalhada de revisão auditoria e assinatura dos documentos gerados.
+src/app/dashboard/dp/prestadores/page.tsx,active,people-access,Gestao de escritorios e contas individuais de prestadores com escopo empregador e competencia.
+src/app/dashboard/documents/archive/page.tsx,active,document-central;document-generation,Pastas paginadas das fontes gerados editor e recebidos a classificar com ACL da origem.
+src/app/dashboard/financial/cash-counting-sessions/[sessionId]/page.tsx,active,count-for-deposit,Hub Contagens/Depósitos e sessão original; sem modelo financeiro novo.
+src/app/dashboard/financial/cash-counting-sessions/new/page.tsx,active,count-for-deposit,Hub Contagens/Depósitos e sessão original; sem modelo financeiro novo.
+src/app/dashboard/financial/cash-counting-sessions/page.tsx,active,count-for-deposit;cash-deposits,Hub Contagens/Depósitos e sessão original; sem modelo financeiro novo.

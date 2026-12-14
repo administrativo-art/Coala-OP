@@ -1,28 +1,245 @@
 {
   "schemaVersion": 1,
-  "nonPersonalCollections": [],
+  "nonPersonalCollections": [
+    "onboardingDocumentDiscardQueue",
+    "accounts",
+    "dailySalesRefundWatches",
+    "dp_payrollDeliveryGuards",
+    "dp_units",
+    "expenseCliBusinessClaims",
+    "feeAutoPendingMonths",
+    "financialAcquirerFeeBatches",
+    "financialSystemState",
+    "jobRoles",
+    "kiosks",
+    "pixRefundReviewDates",
+    "profiles",
+    "resultCenters",
+    "stonePixRefundBackfills",
+    "stonePixRefundMonths",
+    "stoneReceiptMonthSnapshots",
+    "providerPortalLoginAttempts",
+    "lots",
+    "dp_calendars",
+    "holidays"
+  ],
   "approvedLegacyGaps": [
+    "cash-app-prelink-confirmers",
+    "cash-withdrawal-mirror-updaters",
+    "cash-withdrawal-mirror-subjects",
+    "cash-withdrawal-settlement-subjects",
+    "goal-period-bonus-participants",
+    "goal-period-closure-actors",
+    "employee-goal-participants",
+    "closure-version-mirrors-gap",
+    "closure-version-people-gap",
+    "closure-version-package-users-gap",
+    "closure-version-package-employees-gap",
+    "closure-version-package-creators-gap",
+    "purchase-order-person-suppliers-gap",
+    "purchase-order-confirmers-gap",
     "audit-targets",
-    "editor-content-versions"
+    "editor-content-versions",
+    "financial-expense-payment-records",
+    "financial-expected-debit-counterparties-gap",
+    "financial-obligation-link-confirmers-gap",
+    "financial-payment-adjustment-classifiers-gap",
+    "financial-import-draft-subjects-gap",
+    "financial-bank-statement-event-subjects-gap",
+    "stone-pix-file-owner-identity-gap",
+    "stone-portfolio-raw-xml-identity-gap",
+    "financial-cash-counting-session-openers",
+    "cash-count-operator-subjects",
+    "cash-count-counters",
+    "cash-count-key-subjects",
+    "cash-count-audit-actors",
+    "cash-count-audit-previous-counters",
+    "cash-count-audit-legacy-subjects",
+    "cash-count-preflight-closure-approvers",
+    "cash-count-preflight-item-subjects",
+    "cash-count-preflight-adjustment-actors",
+    "cash-count-preflight-batch-issuers",
+    "cash-count-preflight-policy-creators",
+    "financial-inter-charge-creators",
+    "financial-card-statement-creators",
+    "financial-card-obligation-creators",
+    "schedule-draft-edit-subjects",
+    "stock-return-creators-gap",
+    "stock-return-history-actors-gap",
+    "task-creators-gap",
+    "task-history-actors-gap",
+    "task-watchers-gap",
+    "task-user-assignees-gap",
+    "stock-return-idempotency-actors-gap"
+  ],
+  "staticCollectionConstants": [
+    { "file": "src/features/financial/cash-closures/withdrawal-classification.server.ts", "name": "LOCAL_PURCHASE_WITHDRAWAL_LINKS", "value": "localPurchaseWithdrawalLinks" },
+    {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSIONS", "value": "cashCountingSessions"},
+    {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_OPERATORS", "value": "operators"},
+    {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_AUDIT", "value": "cashCountingSessionAuditLogs"},
+    {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "DEPOSIT_BATCHES", "value": "cashDepositBatches"},
+    {"file": "src/features/financial/cash-deposits/repository.server.ts", "name": "BATCHES", "value": "cashDepositBatches"},
+    { "file": "src/features/financial/cash-counting-sessions/deposit-source.server.ts", "name": "COUNT_KEYS", "value": "cashCountingOperatorKeys" },
+    { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "AUDIT_LOGS", "value": "cashClosureAuditLogs" },
+    { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "OPERATORS", "value": "cashClosureOperators" },
+    { "file": "src/features/financial/sales-reconciliation/review-state.server.ts", "name": "SALES_REVIEW_COLLECTION", "value": "dailySalesReviews" }
   ],
   "dynamicCollectionReaders": [
+    {
+      "file": "src/features/dp/time-adjustments/closing-package-evidence.server.ts",
+      "function": "closingPackageVersion",
+      "call": "db.collection(CLOSURES)",
+      "functionSha256": "0c8b4b38d1a30c143730be4b075a96ec1797ecd82ceb2fe394283b9ca1337a10"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/closing-accountant.server.ts",
+      "function": "storedClosure",
+      "call": "hrDb.collection(CLOSURES)",
+      "functionSha256": "eb24005e33a18e03391d4fce0f4a64ffbcf30870d15b47388289fe32a0a59146"
+    },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",
-      "functionSha256": "dc358a2c7dc14670962230101db117310a335c4fa91550af8f44da4c9ae95bc6"
+      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(\"employees\").doc(value).collection(source.collection)",
-      "functionSha256": "dc358a2c7dc14670962230101db117310a335c4fa91550af8f44da4c9ae95bc6"
+      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collectionGroup(source.collection)",
-      "functionSha256": "dc358a2c7dc14670962230101db117310a335c4fa91550af8f44da4c9ae95bc6"
+      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
+    },
+    {
+      "file": "src/features/privacy/person-inventory.server.ts",
+      "function": "canViewPersonSourceRow",
+      "call": "financialDbAdmin.collection(parentCollection)",
+      "functionSha256": "883e634e6e9353e2d7084c6dcf31cb37e59e7a7117b568eef34f632d31efca2f"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/closure-lock.server.ts",
+      "function": "prepare",
+      "call": "deps.hrDb.collection(CLOSURES)",
+      "functionSha256": "7fc5e02197c8889c22280b2ec9c79a918bbcad52a72b4925b07f16a6a479fa67"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/closure-organization.server.ts",
+      "function": "contractChanges",
+      "call": "mainDb.collection('users').doc(uid).collection(CONTRACT_CHANGES)",
+      "functionSha256": "770177300140a88a91f105dd742af37a9abb37239ca871d691d4b5c201b89787"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/organization-closure.server.ts",
+      "function": "versionPeople",
+      "call": "version.collection(VERSION_PEOPLE)",
+      "functionSha256": "41855406adb8a090117ab9f588614b55373bedff349e8c303236b441c0cf61ea"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/organization-closure.server.ts",
+      "function": "competenceDocument",
+      "call": "hrDb.collection(CLOSURES)",
+      "functionSha256": "fb7a2ae8a8331310f8daecd3231ff5941435a3efd75a80a30382059d63f65e5b"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/organization-closure.server.ts",
+      "function": "versionPackages",
+      "call": "version.collection(VERSION_PACKAGES)",
+      "functionSha256": "6eb575971c40a5f93c924047e32e66b6c2e3c9e0913711733b45a61b7e213629"
+    },
+    {
+      "file": "src/features/service-portal/closure-server.ts",
+      "function": "closureRecords",
+      "call": "db.collection(CLOSURE_COLLECTION)",
+      "functionSha256": "5f1ac6ed4267648bb19052c24947b19e105ebe03e7d3ac5bf86153a2923ac375"
+    },
+    {
+      "file": "src/features/service-portal/closure-server.ts",
+      "function": "closureVersions",
+      "call": "ref.collection(VERSION_COLLECTION)",
+      "functionSha256": "0795b07362724f5f07ccdac6a48507ef257294a19eacf9d75720db392e88056a"
+    },
+    {
+      "file": "src/features/service-portal/closure-server.ts",
+      "function": "closurePeople",
+      "call": "ref.collection(PEOPLE_COLLECTION)",
+      "functionSha256": "407f0c7b78a49279c38f3a132dffddf52ae179a365b99a958177bf09400b8561"
+    },
+    {
+      "file": "src/features/service-portal/closure-server.ts",
+      "function": "closureMirrors",
+      "call": "ref.collection(MIRROR_COLLECTION)",
+      "functionSha256": "46d9016a00fe91508bbaac806030f543a0b2c151c711f45737fcb0892e38b500"
+    },
+    {
+      "file": "src/features/service-portal/closure-server.ts",
+      "function": "closureBanks",
+      "call": "ref.collection(BANK_COLLECTION)",
+      "functionSha256": "b16855d1769b331e0b5cee3b4ff693fa32a4ed4d1a0c71cd34d0b6286c105801"
+    },
+    {
+      "file": "src/features/service-portal/closure-server.ts",
+      "function": "closureMovements",
+      "call": "ref.collection(MOVEMENT_COLLECTION)",
+      "functionSha256": "43bc70fc86b604252c8ddf99be1d25ddc1aea885bfeee2de6536855424fbb457"
+    },
+    {
+      "file": "src/features/service-portal/closure-server.ts",
+      "function": "closurePackages",
+      "call": "ref.collection(PACKAGE_COLLECTION)",
+      "functionSha256": "6e58cddea2f0f5e785d425b38136c77c2e7e5e1599466261f954dc74845b709f"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/payslip-reconciliation.server.ts",
+      "function": "reconciliationClosures",
+      "call": "db.collection(LEGACY_CLOSURES)",
+      "functionSha256": "90501cced09ea25447091b480c67b2449f1801ad960e725fb4655b4b852b84c1"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/payslip-reconciliation.server.ts",
+      "function": "reconciliationPeople",
+      "call": "ref.collection(LEGACY_PEOPLE)",
+      "functionSha256": "7d71d8b1d9af1266a200b140191473c719a3c2309d55c0309bcb1567815c9035"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/payslip-reconciliation.server.ts",
+      "function": "reconciliationPackages",
+      "call": "ref.collection(LEGACY_PACKAGES)",
+      "functionSha256": "a1f2ff92e15ee1b53a4193c1e5a48261633eeee84241022261148507a46a5db7"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/closing-package.server.ts",
+      "function": "closingPackages",
+      "call": "ref.collection(CLOSING_PACKAGES)",
+      "functionSha256": "25fd21488a05575ac562b3141012670c79355916ed04f25e421ddc3081432ab8"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/closing-package.server.ts",
+      "function": "storedPackageFiles",
+      "call": "deps.hrDb.collection(CLOSURES)",
+      "functionSha256": "8d245b67197c78fe8e1ee2b2130f7ad37b5add2d0c6d7c867fd13dfab6aa8c1f"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/payroll-finance.server.ts",
+      "function": "financeClosures",
+      "call": "db.collection(FINANCE_CLOSURES)",
+      "functionSha256": "fc2b97bb737829364ff89397e6a18c4af222cb7209ea9be8b47595f2692d3a3a"
+    },
+    {
+      "file": "src/features/dp/time-adjustments/payroll-finance.server.ts",
+      "function": "financePeople",
+      "call": "ref.collection(FINANCE_PEOPLE)",
+      "functionSha256": "ae22b024af2a5960fe270412aea360a606bb445421319a2347281a4799b3843e"
+    },
+    {
+      "file": "src/features/assets/history-corrections.server.ts",
+      "function": "historyTargetReference",
+      "call": "dbAdmin.collection(HISTORY_TARGETS[target.source].collection)",
+      "functionSha256": "62bd82bf6114631a81a618973895a37a1d725c9320ced45fc42da124de54bab6"
     }
   ]
 }

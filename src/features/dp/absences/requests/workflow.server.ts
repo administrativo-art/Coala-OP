@@ -22,7 +22,8 @@ import type { z } from 'zod';
 import { absenceListQuerySchema } from './workflow-schemas';
 import { dispatchAbsenceNotification } from './notifications.server';
 import { ABSENCE_REVIEW_SLA_HOURS, createAbsenceReviewSla } from './review-sla';
-import { CLOSURES, closureKey } from '@/features/dp/time-adjustments/service.server';
+import { personClosureLock, type PersonClosureLock } from '@/features/dp/time-adjustments/closure-lock.server';
+import { monthDates } from '@/features/dp/time-adjustments/closure-organization-state';
 import { operationalGuardRequested } from '../operational/occupancy-guard.server';
 import { acknowledgeOperationalActivation, acknowledgeOperationalReversal, activateOperationalAbsence,
   beginOperationalIntent, markOperationalIntentPrepared, operationalIntentRef, prepareOperationalAbsence,
@@ -54,22 +55,34 @@ const fail = (code: string, message: string, kind: 'VALIDATION' | 'CONFLICT' | '
 const nowIso = () => new Date().toISOString();
 const operationHash = (input: AbsenceActionInput) => hash(JSON.stringify(input));
 
-function closureRefs(workspaceId: string, startDate: string, endDate: string) {
-  const competences = absenceCompetences(startDate, endDate);
-  if (competences.length > 14) throw fail('ABSENCE_PERIOD_INVALID', 'Período da ausência inválido.', 'VALIDATION');
-  return competences.map((competence) => hrDbAdmin.collection(CLOSURES).doc(closureKey(workspaceId, competence)));
+/** Uma trava por mês tocado, com a união dos dias de todos os períodos naquele mês. */
+function closureLocks(workspaceId: string, beneficiaryUid: string, periods: Array<{ startDate: string; endDate: string }>) {
+  const months = new Map<string, Set<string>>();
+  for (const { startDate, endDate } of periods) {
+    const competences = absenceCompetences(startDate, endDate);
+    if (competences.length > 14) throw fail('ABSENCE_PERIOD_INVALID', 'Período da ausência inválido.', 'VALIDATION');
+    for (const competence of competences) {
+      const days = months.get(competence) ?? new Set<string>();
+      for (const date of monthDates(competence)) if (date >= startDate && date <= endDate) days.add(date);
+      months.set(competence, days);
+    }
+  }
+  return Promise.all([...months.values()].map((days) => personClosureLock({ hrDb: hrDbAdmin, mainDb: dbAdmin },
+    workspaceId, beneficiaryUid, [...days].sort())));
 }
 
-function assertClosureSnapshotsOpen(snapshots: FirebaseFirestore.DocumentSnapshot[]) {
-  if (snapshots.some((snapshot) => snapshot.exists && snapshot.get('status') === 'closed')) {
+/** `snapshots` na mesma ordem de `locks`. */
+function assertClosureLocksOpen(locks: PersonClosureLock[], snapshots: FirebaseFirestore.DocumentSnapshot[]) {
+  if (locks.some((lock, index) => lock.stateOf(snapshots[index]).closed)) {
     throw fail('PTRP_COMPETENCE_CLOSED', 'Uma competência deste período já foi fechada; reabra antes de alterar a ausência.', 'CONFLICT');
   }
 }
 
-async function assertAbsenceCompetencesOpen(workspaceId: string, periods: Array<{ startDate: string; endDate: string }>) {
-  const refs = new Map<string, FirebaseFirestore.DocumentReference>();
-  for (const period of periods) for (const ref of closureRefs(workspaceId, period.startDate, period.endDate)) refs.set(ref.path, ref);
-  assertClosureSnapshotsOpen(await Promise.all([...refs.values()].map((ref) => ref.get())));
+/** Confere antes das etapas pesadas e devolve as travas, que a transação relê. */
+async function assertAbsenceCompetencesOpen(workspaceId: string, beneficiaryUid: string, periods: Array<{ startDate: string; endDate: string }>) {
+  const locks = await closureLocks(workspaceId, beneficiaryUid, periods);
+  assertClosureLocksOpen(locks, await Promise.all(locks.map((lock) => lock.ref.get())));
+  return locks;
 }
 
 function fingerprint(target: NonNullable<Awaited<ReturnType<typeof ownAbsenceResolutionTarget>>>) {
@@ -133,12 +146,19 @@ function dto(value: AbsenceRequestRecord, actor: ServerUserContext): AbsenceRequ
       && canAccessUnit(actor.userDoc, value.unitId, { isDefaultAdmin: actor.isDefaultAdmin }),
   };
 }
-function ownOrReviewer(actor: ServerUserContext, value: AbsenceRequestRecord) {
+async function ownOrReviewer(actor: ServerUserContext, value: AbsenceRequestRecord) {
   if (value.workspaceId !== actor.workspace_id) throw fail('ABSENCE_REQUEST_NOT_FOUND', 'Solicitação não encontrada.', 'NOT_FOUND');
   if (value.beneficiaryUid === actor.decoded.uid || value.requesterUid === actor.decoded.uid) return;
-  if (value.status === 'in_review' && value.assignedReviewerIds.includes(actor.decoded.uid)
+  if (value.status === 'in_review' && value.stage !== 'dp' && value.assignedReviewerIds.includes(actor.decoded.uid)
     && (actor.isDefaultAdmin || actor.permissions.dp.requests.review === true)
     && canAccessUnit(actor.userDoc, value.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) return;
+  if (value.status === 'in_review' && value.stage === 'dp'
+    && actor.permissions.dp.requests.review === true
+    && canAccessUnit(actor.userDoc, value.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) {
+    const live = await resolveAbsenceApprovers(value.policySnapshot, 'dp', value.beneficiaryUid,
+      value.unitId, value.workspaceId, value.requesterUid);
+    if (live.reviewerIds.includes(actor.decoded.uid)) return;
+  }
   if ((actor.isDefaultAdmin || actor.permissions.dp.requests.view === true)
     && canAccessUnit(actor.userDoc, value.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) return;
   throw fail('ABSENCE_REQUEST_NOT_FOUND', 'Solicitação não encontrada.', 'NOT_FOUND');
@@ -237,10 +257,11 @@ export async function createAbsenceDraft(actor: ServerUserContext, input: Create
   await verifyAbsenceFiles(files, store);
   const keyRef = idempotency.doc(hash(`${actor.workspace_id}:${actor.decoded.uid}:${input.idempotencyKey}`));
   const requestHash = hash(JSON.stringify(input));
+  const createLocks = await closureLocks(actor.workspace_id, beneficiary.id, [input.request]);
   const result = await hrDbAdmin.runTransaction(async (tx) => {
     const [key, type, prepared, closures] = await Promise.all([
       tx.get(keyRef), tx.get(hrDbAdmin.collection('dp_absenceTypes').doc(input.request.absenceTypeId)), prepRef ? tx.get(prepRef) : null,
-      Promise.all(closureRefs(actor.workspace_id, input.request.startDate, input.request.endDate).map((ref) => tx.get(ref))),
+      Promise.all(createLocks.map((lock) => tx.get(lock.ref))),
     ]);
     if (key.exists) {
       const existing = await tx.get(requests.doc(String(key.get('requestId'))));
@@ -248,7 +269,7 @@ export async function createAbsenceDraft(actor: ServerUserContext, input: Create
         && existing.get('beneficiaryUid') === beneficiary.id && key.get('requestHash') === requestHash) return existing.data() as AbsenceRequestRecord;
       throw fail('ABSENCE_IDEMPOTENCY_CONFLICT', 'Chave de repetição inválida.');
     }
-    assertClosureSnapshotsOpen(closures);
+    assertClosureLocksOpen(createLocks, closures);
     if (!type.exists) throw fail('ABSENCE_TYPE_UNAVAILABLE', 'Tipo de ausência indisponível.', 'NOT_FOUND');
     const absenceType = { id: type.id, ...type.data() } as DPAbsenceType;
     let preview;
@@ -266,7 +287,7 @@ export async function createAbsenceDraft(actor: ServerUserContext, input: Create
     const policy = absenceType.policies.find((candidate) => candidate.id === preview.rule.id)!;
     const requiresCustodian = files.length > 0 || policy.allowFutureCancel
       || policy.approvalFlow === 'dp' || policy.approvalFlow === 'manager_then_dp';
-    const custodian = requiresCustodian ? await resolveAbsenceApprovers(policy, 'dp', beneficiary.id, target.unitId) : null;
+    const custodian = requiresCustodian ? await resolveAbsenceApprovers(policy, 'dp', beneficiary.id, target.unitId, actor.workspace_id) : null;
     const timestamp = nowIso();
     const value: AbsenceRequestRecord = {
       id: requestId, workspaceId: actor.workspace_id, requesterUid: actor.decoded.uid, beneficiaryUid: beneficiary.id,
@@ -300,16 +321,31 @@ export async function getAbsenceRequest(actor: ServerUserContext, requestId: str
   const snapshot = await requests.doc(requestId).get();
   if (!snapshot.exists) throw fail('ABSENCE_REQUEST_NOT_FOUND', 'Solicitação não encontrada.', 'NOT_FOUND');
   const value = snapshot.data() as AbsenceRequestRecord;
-  ownOrReviewer(actor, value);
+  await ownOrReviewer(actor, value);
   const result = dto(value, actor);
   let approverIds = value.status === 'in_review' ? value.assignedReviewerIds : [];
   let approvalPending = false;
+  if (value.status === 'in_review' && value.stage === 'dp') {
+    try {
+      approverIds = (await resolveAbsenceApprovers(value.policySnapshot, 'dp', value.beneficiaryUid,
+        value.unitId, value.workspaceId, value.requesterUid)).reviewerIds;
+    } catch (error) {
+      if (!(error instanceof AppError) || !['ABSENCE_APPROVAL_UNCONFIGURED', 'ABSENCE_APPROVER_UNAVAILABLE'].includes(error.code)) throw error;
+      approverIds = [];
+      approvalPending = true;
+    }
+    result.assignedReviewerIds = approverIds;
+    result.canReview = !value.operationalPending && approverIds.includes(actor.decoded.uid)
+      && actor.decoded.uid !== value.beneficiaryUid && actor.decoded.uid !== value.requesterUid
+      && actor.permissions.dp.requests.review === true
+      && canAccessUnit(actor.userDoc, value.unitId, { isDefaultAdmin: actor.isDefaultAdmin });
+  }
   if (['draft', 'adjustments_requested'].includes(value.status)) {
     const stage = nextStage(value);
     if (stage) {
       try {
         approverIds = (await resolveAbsenceApprovers(value.policySnapshot, stage, value.beneficiaryUid,
-          value.unitId, value.requesterUid)).reviewerIds;
+          value.unitId, value.workspaceId, value.requesterUid)).reviewerIds;
       } catch (error) {
         if (!(error instanceof AppError) || !['ABSENCE_APPROVAL_UNCONFIGURED', 'ABSENCE_APPROVER_UNAVAILABLE'].includes(error.code)) throw error;
         approvalPending = true;
@@ -367,7 +403,7 @@ export async function listAbsenceRequests(actor: ServerUserContext, options: z.i
   if (options.scope === 'mine') query = query.where(Filter.or(
     Filter.where('beneficiaryUid', '==', actor.decoded.uid),
     Filter.where('requesterUid', '==', actor.decoded.uid)));
-  if (options.scope === 'review') query = query.where('assignedReviewerIds', 'array-contains', actor.decoded.uid).where('status', '==', 'in_review');
+  if (options.scope === 'review') query = query.where('status', '==', 'in_review');
   if (options.scope === 'team') query = query.where('status', '==', options.status ?? 'in_review');
   else if (options.scope === 'mine' && options.status) query = query.where('status', '==', options.status);
   if (options.beneficiaryUid) query = query.where('beneficiaryUid', '==', options.beneficiaryUid);
@@ -388,7 +424,7 @@ export async function listAbsenceRequests(actor: ServerUserContext, options: z.i
     const cursor = await requests.doc(options.cursor).get();
     if (!cursor.exists || cursor.get('workspaceId') !== actor.workspace_id || (options.scope === 'mine'
       && cursor.get('beneficiaryUid') !== actor.decoded.uid && cursor.get('requesterUid') !== actor.decoded.uid)
-      || (options.scope === 'review' && (!(cursor.get('assignedReviewerIds') ?? []).includes(actor.decoded.uid) || cursor.get('status') !== 'in_review'))
+      || (options.scope === 'review' && cursor.get('status') !== 'in_review')
       || (options.scope === 'team' && cursor.get('status') !== (options.status ?? 'in_review'))
       || (options.status && cursor.get('status') !== options.status)
       || (options.beneficiaryUid && cursor.get('beneficiaryUid') !== options.beneficiaryUid)
@@ -403,7 +439,27 @@ export async function listAbsenceRequests(actor: ServerUserContext, options: z.i
   }
   const snapshot = await query.limit(options.limit + 1).get();
   const rows = snapshot.docs.slice(0, options.limit).map((doc) => doc.data() as AbsenceRequestRecord);
-  return { requests: rows.map((value) => dto(value, actor)),
+  const visible: AbsenceRequestDto[] = [];
+  for (const value of rows) {
+    const result = dto(value, actor);
+    if (options.scope === 'review') {
+      if (value.stage === 'dp') {
+        try {
+          const live = await resolveAbsenceApprovers(value.policySnapshot, 'dp', value.beneficiaryUid,
+            value.unitId, value.workspaceId, value.requesterUid);
+          result.assignedReviewerIds = live.reviewerIds;
+          result.canReview = live.reviewerIds.includes(actor.decoded.uid) && !value.operationalPending
+            && actor.decoded.uid !== value.beneficiaryUid && actor.decoded.uid !== value.requesterUid;
+        } catch (error) {
+          if (!(error instanceof AppError) || !['ABSENCE_APPROVAL_UNCONFIGURED', 'ABSENCE_APPROVER_UNAVAILABLE'].includes(error.code)) throw error;
+          continue;
+        }
+      }
+      if (!result.canReview) continue;
+    }
+    visible.push(result);
+  }
+  return { requests: visible,
     nextCursor: snapshot.size > options.limit ? snapshot.docs[options.limit - 1].id : null };
 }
 
@@ -415,19 +471,22 @@ function nextStage(value: AbsenceRequestRecord): AbsenceApprovalStage | null {
 
 function checkReviewer(actor: ServerUserContext, value: AbsenceRequestRecord) {
   if (actor.decoded.uid === value.beneficiaryUid || actor.decoded.uid === value.requesterUid
-    || !value.assignedReviewerIds.includes(actor.decoded.uid)
+    || (value.stage !== 'dp' && !value.assignedReviewerIds.includes(actor.decoded.uid))
     || (!actor.isDefaultAdmin && actor.permissions.dp.requests.review !== true)
     || !canAccessUnit(actor.userDoc, value.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) {
     throw fail('ABSENCE_REVIEW_FORBIDDEN', 'Sem permissão para esta decisão.', 'AUTHORIZATION');
   }
 }
 
-function checkCustodian(actor: ServerUserContext, value: AbsenceRequestRecord) {
-  if (value.custodianDpUid !== actor.decoded.uid || actor.decoded.uid === value.beneficiaryUid
+async function checkCustodian(actor: ServerUserContext, value: AbsenceRequestRecord) {
+  if (actor.decoded.uid === value.beneficiaryUid || actor.decoded.uid === value.requesterUid
     || (!actor.isDefaultAdmin && actor.permissions.dp.requests.review !== true)
     || !canAccessUnit(actor.userDoc, value.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) {
     throw fail('ABSENCE_CUSTODIAN_FORBIDDEN', 'Sem permissão para esta confirmação.', 'AUTHORIZATION');
   }
+  const live = await resolveAbsenceApprovers(value.policySnapshot, 'dp', value.beneficiaryUid,
+    value.unitId, value.workspaceId, value.requesterUid);
+  if (!live.reviewerIds.includes(actor.decoded.uid)) throw fail('ABSENCE_CUSTODIAN_FORBIDDEN', 'Sem permissão para esta confirmação.', 'AUTHORIZATION');
 }
 
 /** Ator de sistema da aprovação por decurso de prazo; nunca é uma pessoa nem tem perfil. */
@@ -501,7 +560,7 @@ export async function actOnAbsenceRequest(actor: ServerUserContext, requestId: s
   if (tacit && (input.action !== 'approve' || actor.decoded.uid !== ABSENCE_TACIT_ACTOR_UID || current.status !== 'in_review')) {
     throw fail('ABSENCE_ACTION_FORBIDDEN', 'Ação indisponível.', 'AUTHORIZATION');
   }
-  if (!tacit) ownOrReviewer(actor, current);
+  if (!tacit) await ownOrReviewer(actor, current);
   if (current.operationalPending && (current.operationalPending.operationId !== input.operationId
     || current.operationalPending.actorUid !== actor.decoded.uid
     || current.operationalPending.actionHash !== operationHash(input))) {
@@ -522,16 +581,16 @@ export async function actOnAbsenceRequest(actor: ServerUserContext, requestId: s
   if (['approve', 'reject', 'request_adjustments'].includes(input.action) && !tacit) {
     if (current.status !== 'in_review') throw fail('ABSENCE_ACTION_FORBIDDEN', 'Ação indisponível.', 'AUTHORIZATION');
     checkReviewer(actor, current);
-    const live = await resolveAbsenceApprovers(current.policySnapshot, current.stage!, current.beneficiaryUid, current.unitId, current.requesterUid);
+    const live = await resolveAbsenceApprovers(current.policySnapshot, current.stage!, current.beneficiaryUid, current.unitId, current.workspaceId, current.requesterUid);
     if (!live.reviewerIds.includes(actor.decoded.uid)) throw fail('ABSENCE_REVIEW_CHANGED', 'A atribuição da etapa mudou. Atualize a solicitação.', 'AUTHORIZATION');
   }
   if (input.action === 'confirm_profile') {
     if (current.status !== 'in_review') throw fail('ABSENCE_ACTION_FORBIDDEN', 'Ação indisponível.', 'AUTHORIZATION');
-    checkCustodian(actor, current);
+    await checkCustodian(actor, current);
   }
   if (input.action === 'cancel') {
     if (current.status === 'approved') {
-      checkCustodian(actor, current);
+      await checkCustodian(actor, current);
       if (!current.policySnapshot.allowFutureCancel) throw fail('ABSENCE_CANCEL_DISABLED', 'Cancelamento não permitido para este tipo.');
       if (current.input.startDate <= belemCivilDate(new Date())) throw fail('ABSENCE_CANCEL_NOT_FUTURE', 'Cancelamento aprovado disponível somente antes do início.');
     } else if (!isRequester || !['draft', 'adjustments_requested', 'in_review'].includes(current.status)) {
@@ -572,15 +631,15 @@ export async function actOnAbsenceRequest(actor: ServerUserContext, requestId: s
   if (['approve', 'confirm_profile'].includes(input.action) && !beneficiaryTarget) throw fail('ABSENCE_BENEFICIARY_INACTIVE', 'Vínculo ativo do titular não confirmado. Decisão bloqueada.');
   if (finalApproval) await assertNoApprovedVacation(current);
   if (input.action === 'approve' && input.confirmProfile) {
-    checkCustodian(actor, current);
+    await checkCustodian(actor, current);
     if (!input.profileReason) throw fail('ABSENCE_PROFILE_REASON_REQUIRED', 'Informe o motivo da confirmação.', 'VALIDATION');
   }
   const next = input.action === 'submit' || input.action === 'approve' ? nextStage(current) : null;
-  const assignment = next ? await resolveAbsenceApprovers(current.policySnapshot, next, current.beneficiaryUid, current.unitId, current.requesterUid) : null;
+  const assignment = next ? await resolveAbsenceApprovers(current.policySnapshot, next, current.beneficiaryUid, current.unitId, current.workspaceId, current.requesterUid) : null;
   if (input.action === 'submit' && !assignment && current.attachments.length && !current.custodianDpUid) {
     throw fail('ABSENCE_CUSTODIAN_REQUIRED', 'Responsável de DP pelos documentos não configurado.');
   }
-  await assertAbsenceCompetencesOpen(actor.workspace_id, [
+  const actionLocks = await assertAbsenceCompetencesOpen(actor.workspace_id, current.beneficiaryUid, [
     { startDate: current.startDate, endDate: current.endDate },
     ...(input.action === 'update_draft' ? [{ startDate: input.request.startDate, endDate: input.request.endDate }] : []),
   ]);
@@ -619,13 +678,10 @@ export async function actOnAbsenceRequest(actor: ServerUserContext, requestId: s
         || original.lastOperationHash !== operationHash(input)) throw fail('ABSENCE_IDEMPOTENCY_CONFLICT', 'Chave de repetição inválida.');
       return original;
     }
-    if (original.version !== input.expectedVersion || original.status !== current.status) throw fail('ABSENCE_VERSION_CONFLICT', 'A solicitação foi alterada. Atualize e tente novamente.');
-    const periodRefs = new Map<string, FirebaseFirestore.DocumentReference>();
-    for (const period of [{ startDate: original.startDate, endDate: original.endDate },
-      ...(input.action === 'update_draft' ? [{ startDate: input.request.startDate, endDate: input.request.endDate }] : [])]) {
-      for (const ref of closureRefs(actor.workspace_id, period.startDate, period.endDate)) periodRefs.set(ref.path, ref);
-    }
-    assertClosureSnapshotsOpen(await Promise.all([...periodRefs.values()].map((ref) => tx.get(ref))));
+    // As travas foram preparadas com os dias de `current`: se o período mudou, a versão também mudou.
+    if (original.version !== input.expectedVersion || original.status !== current.status
+      || original.startDate !== current.startDate || original.endDate !== current.endDate) throw fail('ABSENCE_VERSION_CONFLICT', 'A solicitação foi alterada. Atualize e tente novamente.');
+    assertClosureLocksOpen(actionLocks, await Promise.all(actionLocks.map((lock) => tx.get(lock.ref))));
     if (input.action === 'cancel' && original.status === 'approved' && original.input.startDate <= belemCivilDate(new Date())) {
       throw fail('ABSENCE_CANCEL_NOT_FUTURE', 'Cancelamento aprovado disponível somente antes do início.');
     }
@@ -700,7 +756,7 @@ export async function actOnAbsenceRequest(actor: ServerUserContext, requestId: s
       if (attachments.length > 5) throw fail('ABSENCE_FILE_LIMIT', 'São permitidos até cinco arquivos.', 'VALIDATION');
       if (preview.attachmentRequired && !attachments.length) throw fail('ABSENCE_DOCUMENT_REQUIRED', 'Anexe o documento exigido.', 'VALIDATION');
       const custodian = attachments.length || policy.allowFutureCancel || ['dp', 'manager_then_dp'].includes(policy.approvalFlow)
-        ? await resolveAbsenceApprovers(policy, 'dp', original.beneficiaryUid, target.unitId) : null;
+        ? await resolveAbsenceApprovers(policy, 'dp', original.beneficiaryUid, target.unitId, actor.workspace_id) : null;
       value.status = 'draft'; value.revision += 1; value.input = input.request;
       if (input.reason) value.reason = input.reason; else delete value.reason;
       delete value.reviewSla;

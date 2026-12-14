@@ -103,7 +103,7 @@ function InactiveUserRow({
 }
 
 export function InactiveUsersScreen() {
-  const { users, permissions, reactivateUser } = useAuth();
+  const { users, permissions, reactivateUser } = useAuth({ directory: true });
   const { profiles } = useProfiles();
   const { kiosks } = useKiosks();
   const [savingId, setSavingId] = useState<string | null>(null);

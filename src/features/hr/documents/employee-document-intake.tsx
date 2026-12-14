@@ -180,7 +180,7 @@ function correctionReason(document: AnalysisDocument, current: Record<string, Em
 export function EmployeeDocumentIntake({ employeeId: userId, employeeName, uploadOpen: uploadModalOpen, onUploadOpenChange: setUploadModalOpen, onArchived }: {
   employeeId: string; employeeName: string; uploadOpen: boolean; onUploadOpenChange: (open: boolean) => void; onArchived: () => void;
 }) {
-  const { firebaseUser, users } = useAuth();
+  const { firebaseUser, users } = useAuth({ directory: true });
   const employee = { username: employeeName };
   /** Só quem gerencia a pasta usa este componente; as APIs revalidam a permissão. */
   const canManage = true;

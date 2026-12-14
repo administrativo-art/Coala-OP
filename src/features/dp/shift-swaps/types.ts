@@ -1,4 +1,4 @@
-export type ShiftSwapStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'stale';
+export type ShiftSwapStatus = 'pending' | 'awaiting_dp' | 'accepted' | 'rejected' | 'cancelled' | 'stale';
 
 export type ShiftSwapIdentityEvidence = {
   authenticatedUid: string;
@@ -12,7 +12,7 @@ export type ShiftSwapIdentityEvidence = {
 };
 
 export type ShiftSwapEvent = {
-  action: 'submitted' | 'accepted' | 'rejected' | 'cancelled' | 'marked_stale';
+  action: 'submitted' | 'colleague_accepted' | 'accepted' | 'rejected' | 'dp_rejected' | 'cancelled' | 'marked_stale';
   at: string;
   actorUid: string;
   actorName: string;
@@ -56,6 +56,8 @@ export type ShiftSwapRequest = {
     accept: boolean;
     reject: boolean;
     cancel: boolean;
+    approveDp?: boolean;
+    rejectDp?: boolean;
   };
 };
 

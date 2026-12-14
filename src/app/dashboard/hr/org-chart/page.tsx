@@ -1277,7 +1277,7 @@ function OrgTreeNode({
 // ─── Main Page ──────────────────────────────────────────────────────────────
 
 export default function OrgChartPage() {
-  const { firebaseUser, users: allUsers } = useAuth();
+  const { firebaseUser, users: allUsers } = useAuth({ directory: true });
   const { roles, departments, functions, access, loading, error, refresh } = useHrBootstrap();
   const { profiles } = useProfiles();
 

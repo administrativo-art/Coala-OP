@@ -11,6 +11,10 @@ const countingDialogSource = readFileSync(
   path.join(process.cwd(), "src/features/financial/cash-counting-sessions/components/cash-counting-dialog.tsx"),
   "utf8",
 );
+const conferenceLayoutSource = readFileSync(
+  path.join(process.cwd(), "src/features/financial/cash-closures/components/cash-conference-layout.module.css"),
+  "utf8",
+);
 const sessionNewPageSource = readFileSync(
   path.join(process.cwd(), "src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx"),
   "utf8",
@@ -21,6 +25,10 @@ const sessionPageSource = readFileSync(
 );
 const closuresOverviewSource = readFileSync(
   path.join(process.cwd(), "src/features/financial/cash-closures/components/cash-closures-overview-page.tsx"),
+  "utf8",
+);
+const sessionsTabSource = readFileSync(
+  path.join(process.cwd(), "src/features/financial/cash-closures/components/cash-closures-sessions-tab.tsx"),
   "utf8",
 );
 const depositsPageSource = readFileSync(
@@ -58,13 +66,15 @@ test("modal de contagem salva rascunho sem polling nem refresh durante a digita�
   assert.match(countingDialogSource, /draft\.lines\.filter\(\(line\) => dirtyIds\.has\(line\.id\)\)/);
 });
 
-test("modal mostra todos os canais, fluxo das divergências e justificativa somente do Financeiro", () => {
+test("modal mostra todos os canais, diferenças calculadas e permite conferir apenas os valores", () => {
   assert.match(countingDialogSource, /manualLines\.map/);
   assert.match(countingDialogSource, /automaticLines\.map/);
   assert.doesNotMatch(countingDialogSource, /Justificativa do Caixa/);
-  assert.match(countingDialogSource, /Justificativa do Financeiro/);
+  for (const source of [countingDialogSource, dayPageSource]) {
+    assert.doesNotMatch(source, /<Textarea value=\{line\.note|Falta justificativa/);
+  }
   assert.match(countingDialogSource, /PDV esperado/);
-  assert.match(countingDialogSource, /Caixa informado/);
+  assert.match(countingDialogSource, /Caixa declarado/);
   assert.match(countingDialogSource, /Financeiro contado/);
   assert.match(countingDialogSource, /Resultado final/);
   assert.match(countingDialogSource, /Financeiro × malote esperado/);
@@ -118,10 +128,20 @@ test("suprimentos são classificados por operador entre fundo de caixa e suprime
 });
 
 test("modal de contagem respeita a viewport e o fluxo interno usa o retorno canônico", () => {
-  assert.match(countingDialogSource, /max-w-\[min\(1180px,calc\(100vw-2rem\)\)\]/);
+  const modalClassName = /<DialogContent\b[^>]*\bclassName="([^"]*)"/.exec(countingDialogSource)?.[1];
+  assert.ok(modalClassName, "O modal deve declarar seus limites na própria superfície.");
+  const classes = modalClassName.split(/\s+/);
+  assert.ok(classes.includes("w-[calc(100vw-1rem)]"), "O modal deve preservar a margem lateral no móvel.");
+  const viewportLimit = /^sm:max-w-\[min\(([1-9]\d*)px,calc\(100vw-2rem\)\)\]$/;
+  const desktopLimit = classes.map(value => viewportLimit.exec(value)).find(value => value !== null);
+  assert.ok(desktopLimit, "A largura máxima deve usar o menor valor entre o teto desktop e a viewport com margem.");
+  assert.ok(classes.includes(`max-w-[${desktopLimit[1]}px]`), "O teto base deve corresponder ao limite desktop.");
+  assert.ok(classes.includes("min-w-0") && classes.includes("overflow-hidden"), "O conteúdo não pode expandir a superfície além da viewport.");
   assert.match(countingDialogSource, /md:grid-cols-\[minmax\(240px,300px\)_minmax\(0,1fr\)\]/);
   assert.match(countingDialogSource, /bg-ds-dark[\s\S]*Contar malote/);
-  assert.match(countingDialogSource, /lg:grid-cols-\[minmax\(0,1fr\)_auto_minmax\(0,1fr\)_auto_minmax\(0,1fr\)_auto_minmax\(0,1\.1fr\)\]/);
+  assert.match(countingDialogSource, /conferenceLayout\.comparison\b/);
+  assert.match(conferenceLayoutSource, /\.comparison\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(conferenceLayoutSource, /@container cash-finance \(min-width: \d+px\) \{[\s\S]*?\.comparison \{ grid-template-columns: minmax\(0, 1fr\) auto minmax\(0, 1fr\) auto minmax\(0, 1fr\) auto minmax\(0, 1\.1fr\);/);
   assert.match(countingDialogSource, /overflow-x-auto/);
   assert.match(cashControlNavigationSource, /<BackButton/);
   assert.match(cashControlNavigationSource, /fallbackHref/);
@@ -173,7 +193,9 @@ test("nova sessão escolhe somente unidades", () => {
 test("sessão e composição física exigem permissões e responsabilidade explícitas", () => {
   assert.doesNotMatch(sessionPageSource, /ID da sessão:/);
   assert.match(sessionPageSource, /Responsável: \{session\.openedByName\}/);
-  assert.match(closuresOverviewSource, /Responsável: <span className="ml-1 truncate">\{session\.openedByName\}/);
+  assert.match(sessionsTabSource, /Responsável: \{session\.openedByName\}/);
+  assert.doesNotMatch(closuresOverviewSource, /sessions\/new/);
+  assert.match(readFileSync("src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx", "utf8"), /cash-counting-sessions\/new/);
   assert.match(countingDialogSource, /Responsável pela sessão:/);
   assert.match(countingDialogSource, /session\.openedByName/);
   assert.match(sessionPageSource, /cashClosures\.approve && canManageSession/);
@@ -183,15 +205,19 @@ test("sessão e composição física exigem permissões e responsabilidade expl�
 
 test("sessão de contagem mantém o cabeçalho, etapas horizontais e colunas anteriores", () => {
   assert.match(sessionPageSource, /<PageHero/);
-  assert.match(sessionPageSource, /<CashFlowStepper scope="counting"/);
+  assert.match(sessionPageSource, /<DepositCountEntryDialog/);
+  assert.doesNotMatch(sessionPageSource, /<CashCountingDialog|<CashFlowStepper scope="counting"|\bisResume\b|\bresumeUnit\b/);
   assert.match(sessionPageSource, /Sessão de contagem finalizada/);
   assert.match(sessionPageSource, /Ir para depósitos/);
-  assert.match(sessionPageSource, /xl:grid-cols-\[minmax\(320px,.9fr\)_minmax\(0,1.35fr\)\]/);
-  assert.match(sessionPageSource, /Unidades da sessão/);
-  assert.match(sessionPageSource, /Contagens por turno/);
+  assert.match(sessionPageSource, /xl:grid-cols-\[minmax\(0,1.6fr\)_minmax\(280px,.8fr\)\]/);
+  assert.match(sessionPageSource, /aria-label="Resumo da sessão"/);
+  assert.match(sessionPageSource, /Finalizar sessão de contagem/);
+  assert.match(sessionPageSource, /aria-label="Confirmar finalização"/);
+  assert.match(sessionPageSource, /Contar em/);
+  assert.match(sessionPageSource, /Contagens registradas/);
   assert.match(sessionPageSource, /finalizedByDate\.map/);
-  assert.match(sessionPageSource, /Malote de \{closureDate\.split/);
-  assert.match(sessionPageSource, /Só aparecem as contagens finalizadas nesta sessão/);
+  assert.match(sessionPageSource, /Malote de \$\{closureDate\.split/);
+  assert.match(sessionPageSource, /Contagens registradas/);
   assert.doesNotMatch(sessionPageSource, /xl:grid-cols-\[240px_minmax\(0,1fr\)\]/);
 });
 

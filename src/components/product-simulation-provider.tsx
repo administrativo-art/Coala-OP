@@ -1,10 +1,14 @@
 
 "use client";
 
+import { useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
+
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { type EffectivePriceResolution, type PriceOverride, type ProductSimulation, type ProductSimulationItem, type SimulationPriceHistory } from '@/types';
 import { db } from '@/lib/firebase';
-import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, query, writeBatch, where, getDocs, runTransaction } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, query, writeBatch, where, getDocs, runTransaction } from 'firebase/firestore';
 import { useAuth } from '@/hooks/use-auth';
 import { useBaseProducts } from '@/hooks/use-base-products';
 import { useCompanySettings } from '@/hooks/use-company-settings';
@@ -56,6 +60,9 @@ interface BulkUpdatePayload {
 }
 
 export interface ProductSimulationContextType {
+  dataDemand: DataDemand;
+  historyDemand: DataDemand;
+  historyLoading: boolean;
   simulations: ProductSimulation[];
   simulationItems: ProductSimulationItem[];
   priceHistory: SimulationPriceHistory[];
@@ -74,8 +81,13 @@ export interface ProductSimulationContextType {
 export const ProductSimulationContext = createContext<ProductSimulationContextType | undefined>(undefined);
 
 export function ProductSimulationProvider({ children }: { children: React.ReactNode }) {
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
+  const { demand: historyDemand, active: historyActive } = useDataDemand();
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyReady, setHistoryReady] = useState(false);
     const { user, permissions } = useAuth();
-    const { baseProducts, loading: loadingBases } = useBaseProducts();
+    const canRead = !!(permissions?.pricing?.view || canViewTechnicalSheets(permissions));
+    const { baseProducts, loading: loadingBases } = useBaseProducts({ enabled: dataActive && canRead });
     const { pricingParameters } = useCompanySettings();
     const { channels } = useChannels();
     const [rawSimulations, setRawSimulations] = useState<ProductSimulation[]>([]);
@@ -83,6 +95,7 @@ export function ProductSimulationProvider({ children }: { children: React.ReactN
     const [priceHistory, setPriceHistory] = useState<SimulationPriceHistory[]>([]);
     const [priceOverrides, setPriceOverrides] = useState<PriceOverride[]>([]);
     const [loading, setLoading] = useState(true);
+  const [dataReady, setDataReady] = useState(false);
 
     const simulations = useMemo(() => {
         if (loading || !baseProducts.length) return rawSimulations;
@@ -111,7 +124,13 @@ export function ProductSimulationProvider({ children }: { children: React.ReactN
     }, [rawSimulations, simulationItems, baseProducts, loading, pricingParameters]);
 
     useEffect(() => {
-        const canRead = permissions?.pricing?.view || canViewTechnicalSheets(permissions);
+    if (!dataActive) {
+      setDataReady(false);
+      setRawSimulations([]); setSimulationItems([]); setPriceHistory([]); setPriceOverrides([]);
+      setLoading(false);
+      return;
+    }
+
         if (!canRead) {
             setRawSimulations([]);
             setSimulationItems([]);
@@ -120,8 +139,11 @@ export function ProductSimulationProvider({ children }: { children: React.ReactN
             setLoading(false);
             return;
         }
+        setLoading(true);
+        const ready = new Set<string>();
+        const markReady = (source: string) => { ready.add(source); if (ready.size === 3) { setDataReady(true); setLoading(false); } };
         const qSims = query(collection(db, "productSimulations"));
-        const unsubSims = onSnapshot(qSims, (snapshot) => {
+        const unsubSims = subscribePagedCollection(qSims, (snapshot) => {
             const data = snapshot.docs.map(doc => {
                 const docData = doc.data();
                 if (docData.categoryId && !docData.categoryIds) {
@@ -133,32 +155,24 @@ export function ProductSimulationProvider({ children }: { children: React.ReactN
                 return { id: doc.id, ...docData } as ProductSimulation;
             });
             setRawSimulations(data.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
-            if(!loadingBases) setLoading(false);
+            markReady('simulations');
         }, (error) => {
             console.error("Error fetching simulations:", error);
             setLoading(false);
         });
 
         const qItems = query(collection(db, "productSimulationItems"));
-        const unsubItems = onSnapshot(qItems, (snapshot) => {
+        const unsubItems = subscribePagedCollection(qItems, (snapshot) => {
             const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ProductSimulationItem));
-            setSimulationItems(data);
+            setSimulationItems(data); markReady('items');
         }, (error) => {
             console.error("Error fetching simulation items:", error);
         });
         
-        const qHistory = query(collection(db, "simulationPriceHistory"));
-        const unsubHistory = onSnapshot(qHistory, (snapshot) => {
-            const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as SimulationPriceHistory));
-            setPriceHistory(data.sort((a,b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime()));
-        }, (error) => {
-            console.error("Error fetching price history:", error);
-        });
-
         const qOverrides = query(collection(db, "priceOverrides"));
-        const unsubOverrides = onSnapshot(qOverrides, (snapshot) => {
+        const unsubOverrides = subscribePagedCollection(qOverrides, (snapshot) => {
             const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as PriceOverride));
-            setPriceOverrides(data.sort((a, b) => a.id.localeCompare(b.id)));
+            setPriceOverrides(data.sort((a, b) => a.id.localeCompare(b.id))); markReady('overrides');
         }, (error) => {
             console.error("Error fetching price overrides:", error);
         });
@@ -166,10 +180,9 @@ export function ProductSimulationProvider({ children }: { children: React.ReactN
         return () => {
             unsubSims();
             unsubItems();
-            unsubHistory();
             unsubOverrides();
         };
-    }, [loadingBases, permissions]);
+    }, [canRead, dataActive]);
 
     const getSimulationOverrides = useCallback((simulationId: string) => {
         return priceOverrides.filter(override => override.simulationId === simulationId);
@@ -533,13 +546,26 @@ export function ProductSimulationProvider({ children }: { children: React.ReactN
     }, [user, pricingParameters]);
 
 
+    useEffect(() => {
+        if (!historyActive || !dataActive || !canRead) {
+            setPriceHistory([]); setHistoryLoading(false); setHistoryReady(false); return;
+        }
+        setHistoryLoading(true);
+        return subscribePagedCollection(query(collection(db, "simulationPriceHistory")), (snapshot) => {
+            setPriceHistory(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as SimulationPriceHistory))
+                .sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime()));
+            setHistoryReady(true); setHistoryLoading(false);
+        }, () => setHistoryLoading(false));
+    }, [dataActive, historyActive, canRead]);
+
     const value = useMemo(() => {
         return {
+            dataDemand, historyDemand, historyLoading: historyLoading || (historyActive && canRead && !historyReady),
             simulations,
             simulationItems,
             priceHistory,
             priceOverrides,
-            loading,
+            loading: dataActive && canRead ? loading || loadingBases || !dataReady : false,
             addSimulation,
             updateSimulation,
             deleteSimulation,
@@ -549,7 +575,7 @@ export function ProductSimulationProvider({ children }: { children: React.ReactN
             getSimulationOverrides,
             resolveSimulationPrice,
         }
-    }, [simulations, simulationItems, priceHistory, priceOverrides, loading, addSimulation, updateSimulation, deleteSimulation, bulkUpdateSimulations, upsertPriceOverride, deletePriceOverride, getSimulationOverrides, resolveSimulationPrice, baseProducts]);
+    }, [dataDemand, dataActive, dataReady, canRead, historyActive, historyReady, historyDemand, historyLoading, loadingBases, simulations, simulationItems, priceHistory, priceOverrides, loading, addSimulation, updateSimulation, deleteSimulation, bulkUpdateSimulations, upsertPriceOverride, deletePriceOverride, getSimulationOverrides, resolveSimulationPrice, baseProducts]);
     
     return <ProductSimulationContext.Provider value={value}>{children}</ProductSimulationContext.Provider>;
 }

@@ -753,6 +753,7 @@ export async function effectuateImportSessionItem(params: {
       const expenseSnapshot = await expenseRef.get();
       if (!expenseSnapshot.exists) throw new Error("EXPENSE_NOT_FOUND");
       const expense = expenseSnapshot.data() ?? {};
+      if (expense.supplierPixInstallmentLock) throw new Error("EXPENSE_SUPPLIER_PIX_INSTALLMENT_LOCKED");
       const installmentNumber = asNumber(expenseDraft.settlementInstallmentNumber) || asNumber(item.suggestedInstallmentNumber);
       const installments = asArray(expense.installments).map(asRecord);
       const targetInstallment = installmentNumber > 0

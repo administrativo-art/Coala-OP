@@ -95,7 +95,7 @@ test('inventory separates subject, actor and candidate linkage; enforces ACL and
   for (const actor of actors) {
     await authAdmin.createUser({ uid: actor.uid, email: actor.email, password });
     await authAdmin.setCustomUserClaims(actor.uid, { profileId: actor.profile, sessionVersion: 0 });
-    await dbAdmin.collection('profiles').doc(actor.profile).set({ isDefaultAdmin: actor.admin, permissions: { settings: { view: true }, dp: { collaborators: { view: actor.people !== false } }, hr: { formalization: { view: true, documents: { view: true }, sensitiveData: { view: true } } } } });
+    await dbAdmin.collection('profiles').doc(actor.profile).set({ isDefaultAdmin: actor.admin, permissions: { settings: { view: true }, dp: { view: actor.admin, responsibilities: { manage: actor.admin }, collaborators: { view: actor.people !== false } }, hr: { formalization: { view: true, documents: { view: true }, sensitiveData: { view: true } } } } });
     await dbAdmin.collection('users').doc(actor.uid).set({ username: actor.uid, email: actor.email, profileId: actor.profile, isActive: true, sessionVersion: 0, unitAccessScope: actor.admin ? 'all' : 'selected', unitAccessUnitIds: ['unit-a'], unitIds: ['unit-a'], profileCompliance: { status: 'complete', policyVersion: 1 } });
   }
   const uid = 'person-inventory-subject'; const employeeId = 'person-inventory-employee'; const candidateId = 'person-inventory-candidate';
@@ -104,6 +104,12 @@ test('inventory separates subject, actor and candidate linkage; enforces ACL and
   await hrDbAdmin.collection('employees').doc(employeeId).set({ auth_uid: uid });
   await hrDbAdmin.collection('employees').doc(employeeId).collection('consentimentos_imagem_voz_historico').doc('consent-1').set({ event: 'granted' });
   await dbAdmin.collection('dp_personScheduleIndex').doc('person-inventory-schedule-index').set({ userId: uid, competence: '2026-11', scheduleIds: ['schedule-1'] });
+  await dbAdmin.collection('dp_schedules').doc('person-inventory-schedule').set({ workspaceId: 'coala', unitId: 'unit-a',
+    year: 2026, month: 11, publishedBy: actors[1].uid });
+  await dbAdmin.collection('dp_schedules').doc('person-inventory-schedule').collection('shifts').doc('person-inventory-shift')
+    .set({ userId: uid, date: '2026-11-10', type: 'work' });
+  await dbAdmin.collection('dp_responsibilityTasks').doc('person-inventory-task').set({ workspaceId: 'coala', unitId: 'unit-a',
+    beneficiaryUid: uid, activity: 'schedules', kind: 'automatic_absence_restoration_review' });
   await hrDbAdmin.collection('candidates').doc(candidateId).set({});
   await hrDbAdmin.collection('candidates').doc('person-inventory-foreign-candidate').set({ workspaceId: 'foreign' });
   await hrDbAdmin.collection('employees').doc('person-inventory-foreign-employee').set({ workspaceId: 'foreign' });
@@ -120,7 +126,13 @@ test('inventory separates subject, actor and candidate linkage; enforces ACL and
   await financialDbAdmin.collection('bankPaymentRequests').doc('person-inventory-termination-payment').set({ sourceType: 'termination', beneficiaryReference: { sourceType: 'employee', sourceId: uid }, workspaceId: 'coala' });
   await financialDbAdmin.collection('expenses').doc('person-inventory-vacation-expense').set({ sourceType: 'vacation', employeeId, workspaceId: 'coala' });
   await financialDbAdmin.collection('expenses').doc('person-inventory-other-expense').set({ sourceType: 'other', employeeId, workspaceId: 'coala' });
+  for (const [collection, id] of [['dp_responsibilityCoverages', 'person-inventory-coverage'], ['dp_responsibilityCoverageAudit', 'person-inventory-coverage-audit']]) {
+    await dbAdmin.collection(collection).doc(id).set({ workspaceId: 'coala', participantKeys: [`main.users:${uid}`], actorKeys: [`main.users:${actors[1].uid}`],
+      levels: [{ kind: 'people', personIds: [uid] }, { kind: 'role', jobRoleId: 'role-not-a-person' }] });
+  }
   t.after(async () => {
+    await Promise.all([['dp_responsibilityCoverages', 'person-inventory-coverage'], ['dp_responsibilityCoverageAudit', 'person-inventory-coverage-audit']]
+      .map(([collection, id]) => dbAdmin.collection(collection).doc(id).delete()));
     for (const collection of ['generatedDocuments', 'users', 'profiles']) {
       const ids = collection === 'generatedDocuments' ? ['person-inventory-document-1', 'person-inventory-document-2', 'person-inventory-foreign', 'person-inventory-other-unit-document'] : collection === 'users' ? [uid, 'person-inventory-foreign-user', 'person-inventory-other-unit', ...actors.map((actor) => actor.uid)] : actors.map((actor) => actor.profile);
       await Promise.all(ids.map((id) => dbAdmin.collection(collection).doc(id).delete()));
@@ -128,6 +140,8 @@ test('inventory separates subject, actor and candidate linkage; enforces ACL and
     await Promise.all([hrDbAdmin.collection('employees').doc(employeeId).delete(), hrDbAdmin.collection('candidates').doc(candidateId).delete(), hrDbAdmin.collection('onboardingProcesses').doc('person-inventory-onboarding').delete(), hrDbAdmin.collection('onboardingProcesses').doc('person-inventory-collision').delete()]);
     await Promise.all([hrDbAdmin.collection('candidates').doc('person-inventory-foreign-candidate').delete(), hrDbAdmin.collection('employees').doc('person-inventory-foreign-employee').delete(), hrDbAdmin.collection('candidates').doc('person-inventory-cross-candidate').delete(), hrDbAdmin.collection('onboardingProcesses').doc('person-inventory-cross-process').delete(), dbAdmin.collection('users').doc('person-inventory-cross-user').delete()]);
     await Promise.all([hrDbAdmin.collection('employees').doc(employeeId).collection('consentimentos_imagem_voz_historico').doc('consent-1').delete(), dbAdmin.collection('dp_personScheduleIndex').doc('person-inventory-schedule-index').delete()]);
+    await Promise.all([dbAdmin.collection('dp_schedules').doc('person-inventory-schedule').collection('shifts').doc('person-inventory-shift').delete(),
+      dbAdmin.collection('dp_schedules').doc('person-inventory-schedule').delete(), dbAdmin.collection('dp_responsibilityTasks').doc('person-inventory-task').delete()]);
     await Promise.all(['person-inventory-entity-payment', 'person-inventory-vacation-payment', 'person-inventory-salary-payment', 'person-inventory-termination-payment'].map((id) => financialDbAdmin.collection('bankPaymentRequests').doc(id).delete()));
     await Promise.all(['person-inventory-vacation-expense', 'person-inventory-other-expense'].map((id) => financialDbAdmin.collection('expenses').doc(id).delete()));
     await hrDbAdmin.collection('employeeDocuments').doc('person-inventory-health-document').delete();
@@ -146,6 +160,17 @@ test('inventory separates subject, actor and candidate linkage; enforces ACL and
   }
   const catalog = await get(`/api/privacy/person-inventory?namespace=main.users&id=${uid}`, admin);
   assert.equal(catalog.status, 200);
+  for (const [source, personId, expectedRole] of [
+    ['responsibility-coverage-participants', uid, 'participant'], ['responsibility-coverage-actors', actors[1].uid, 'actor'],
+    ['responsibility-coverage-audit-participants', uid, 'participant'], ['responsibility-coverage-audit-actors', actors[1].uid, 'actor'],
+  ]) {
+    const result = await get(`/api/privacy/person-inventory?namespace=main.users&id=${personId}&source=${source}`, admin);
+    assert.equal(result.status, 200); assert.equal(result.body.items.length, 1); assert.equal(result.body.items[0].role, expectedRole);
+  }
+  const roleNotPerson = await get('/api/privacy/person-inventory?namespace=main.users&id=role-not-a-person&source=responsibility-coverage-participants', admin);
+  assert.deepEqual(roleNotPerson.body.items, []);
+  const deniedCoverage = await get(`/api/privacy/person-inventory?namespace=main.users&id=${uid}&source=responsibility-coverage-participants`, viewer);
+  assert.equal(deniedCoverage.body.status, 'restricted');
   assert.ok(catalog.body.equivalents.some((ref) => ref.namespace === 'hr.candidates' && ref.id === candidateId));
   const fromHr = await get(`/api/privacy/person-inventory?namespace=hr.employees&id=${employeeId}`, admin);
   const fromCandidate = await get(`/api/privacy/person-inventory?namespace=hr.candidates&id=${candidateId}`, admin);
@@ -190,6 +215,12 @@ test('inventory separates subject, actor and candidate linkage; enforces ACL and
   assert.equal(consents.status, 200); assert.equal(consents.body.items[0].recordPath, `employees/${employeeId}/consentimentos_imagem_voz_historico/consent-1`);
   const schedules = await get(`/api/privacy/person-inventory?namespace=main.users&id=${uid}&source=schedule-index`, admin);
   assert.equal(schedules.status, 200); assert.deepEqual(schedules.body.items.map((item) => item.id), ['person-inventory-schedule-index']);
+  const shifts = await get(`/api/privacy/person-inventory?namespace=main.users&id=${uid}&source=schedule-shift-subjects`, admin);
+  assert.equal(shifts.status, 200); assert.deepEqual(shifts.body.items.map((item) => item.id), ['person-inventory-shift']);
+  const tasks = await get(`/api/privacy/person-inventory?namespace=main.users&id=${uid}&source=schedule-responsibility-subjects`, admin);
+  assert.equal(tasks.status, 200); assert.deepEqual(tasks.body.items.map((item) => item.id), ['person-inventory-task']);
+  const publishers = await get(`/api/privacy/person-inventory?namespace=main.users&id=${actors[1].uid}&source=schedule-publishers`, admin);
+  assert.equal(publishers.status, 200); assert.deepEqual(publishers.body.items.map((item) => item.id), ['person-inventory-schedule']);
   await dbAdmin.collection('users').doc('person-inventory-foreign-user').set({ workspaceId: 'foreign', unitAccessScope: 'all' });
   const foreignTarget = await get('/api/privacy/person-inventory?namespace=main.users&id=person-inventory-foreign-user', admin);
   assert.equal(foreignTarget.status, 403);

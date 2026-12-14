@@ -839,6 +839,11 @@ export type PermissionSet = {
     schedules: { view: boolean; create: boolean; edit: boolean; publish: boolean; delete: boolean; export: boolean; publishBizneo: boolean; assignExternal: boolean; };
     vacation: { viewAll: boolean; request: boolean; approve: boolean; manageSettings: boolean; };
     requests: { view: boolean; review: boolean; };
+    /** Responder conversas de contracheques; perfis antigos não recebem a permissão. */
+    payslips?: { respond: boolean; };
+    /** Monthly payroll permissions are separate from point closure and financial bank approval. */
+    payroll?: { view: boolean; manageContacts: boolean; sendToAccountant: boolean; bindIdentity: boolean; approveStatement: boolean; confirmRubrics: boolean; sendCorrections: boolean;
+      releaseReceipts: boolean; reviewReceipts: boolean; handoffFinance: boolean; };
     /** Consulta somente leitura do registro e banco de horas de terceiros; ausente em perfis antigos (desligado). */
     timeRecording?: { view: boolean; readLocation?: boolean; };
     /** Fechamento do ponto por competência; ausente em perfis antigos (desligado). */
@@ -867,6 +872,8 @@ export type PermissionSet = {
     beneficiaries: { view: boolean; viewMaskedPaymentData: boolean; managePaymentData: boolean; };
     paymentRequests: { view: boolean; create: boolean; authorize: boolean; submit: boolean; refresh: boolean; viewProof: boolean; };
     cashClosures: { view: boolean; edit: boolean; approve: boolean; adjustExpected: boolean; reopen: boolean; resync: boolean; };
+    /** Fechamento financeiro mensal da empresa. Perfis salvos antes deste campo não o têm: ausência equivale a negado. */
+    monthClosings?: { view: boolean; close: boolean; reopen: boolean; };
     cashDeposits: { view: boolean; issue: boolean; cancel: boolean; adjust: boolean; };
     interIntegration: { manage: boolean; };
     settings: { view: boolean; manageAccountPlans: boolean; manageResultCenters: boolean; manageBankAccounts: boolean; manageImportAliases: boolean; manageExpenseDescriptions: boolean; manageBudgets: boolean; };
@@ -1086,6 +1093,10 @@ export type User = {
   operationalUnitPeriods?: import('@/lib/operational-unit-periods').OperationalUnitPeriod[];
   birthDate?: Timestamp;
   shiftDefinitionId?: string;
+  /** Política de cobertura por pessoa, com vigência (cadastro do colaborador, 01/12/2026). Ausente ou nulo = desligado. */
+  coveragePeriod?: import('@/lib/dp-person-flex').PersonFlexPeriod | null;
+  /** "Entre unidades" por pessoa, com vigência. Ausente ou nulo = desligado. */
+  crossUnitPeriod?: import('@/lib/dp-person-flex').PersonFlexPeriod | null;
   overnight?: boolean;
   loginRestrictionEnabled?: boolean;
   needsTransportVoucher?: boolean;
@@ -1263,6 +1274,7 @@ export type RecruitmentQuestionScore = {
 };
 
 export type RecruitmentScoreResult = {
+  relevantExperience?: { months: number; points: number; pending: boolean };
   status: RecruitmentEligibilityStatus;
   rankingEligible: boolean;
   score: number;
@@ -1643,6 +1655,7 @@ export type OnboardingPrivacyAcceptance = {
 };
 
 export type OnboardingProcess = {
+  documentDiscard?: { status: "pending" | "completed"; removedFiles?: number; blockedFiles?: number; waitingForUploads?: boolean; waitingForOperation?: boolean; storageRecoverySeconds?: number; updatedAt?: string };
   personIdentity?: import("@/features/privacy/onboarding-person").OnboardingPersonIdentity;
   personOrigin?: { schemaVersion: 1; kind: "manual-natural" | "pj-company" };
   personProvisioning?: { schemaVersion: 1; operationId: string; uid: string; hrEmployeeId: string; origin: string; subjectRef: import("@/features/privacy/person-subject").SubjectRef | null; state: string };
@@ -1954,7 +1967,16 @@ export type OnboardingProcess = {
   cancelReason?: string | null;
 };
 
+export type SoftSalesReview = {
+  status: "pending" | "confirmed" | "unconfirmed";
+  evidence: string;
+  reviewedBy: string;
+  reviewedAt: string;
+};
+
 export type Candidate = {
+  bankDecisions?: Record<string, import("@/lib/recruitment-role-bank").BankDecision>;
+  bankSubmissions?: Record<string, import("@/lib/recruitment-role-bank").BankSubmission>;
   id: string;
   name: string;
   email: string;
@@ -1976,6 +1998,7 @@ export type Candidate = {
   latestApplicationId?: string;
   latestApplication?: {
     id: string;
+    softSalesReview?: SoftSalesReview;
     stage?: CandidateStatus;
     status?: string;
     onboardingId?: string | null;
@@ -2471,6 +2494,9 @@ export type Entity = {
   nickname?: string;
   document: string; // CPF ou CNPJ
   documentNormalized?: string;
+  /** Optional commercial grouping; fiscal identity, address and payment data stay on this entity. */
+  supplierGroupId?: string | null;
+  establishmentLabel?: string | null;
   address: {
     street: string;
     number: string;
@@ -2487,10 +2513,10 @@ export type Entity = {
       id: string;
       department: string;
       email: string;
-      purposes?: Array<'onboarding' | 'termination' | 'aso' | 'vacation'>;
+      purposes?: Array<'onboarding' | 'termination' | 'aso' | 'vacation' | 'payroll'>;
     }>;
   };
-  departmentEmailPurposes?: Array<'onboarding' | 'termination' | 'aso' | 'vacation'>;
+  departmentEmailPurposes?: Array<'onboarding' | 'termination' | 'aso' | 'vacation' | 'payroll'>;
   responsible?: string; // Only for pessoa_juridica
   documentSignatoryUserId?: string;
   documentSignatoryName?: string;
@@ -2672,6 +2698,10 @@ export type PurchaseOrder = {
   freightPaymentMode?: PurchaseFreightPaymentMode;
   freightSupplierId?: string | null;
   freightSupplierName?: string | null;
+  serviceFee?: number;
+  serviceFeeAccountPlanId?: string;
+  serviceFeeAccountPlanName?: string;
+  serviceFeePaymentMode?: PurchaseFreightPaymentMode;
   resultCenterId?: string;
   resultCenterName?: string;
   deliveryFee?: number;
@@ -2681,9 +2711,13 @@ export type PurchaseOrder = {
   notes?: string;
   linkedExpenseId?: string;
   linkedFreightExpenseId?: string;
+  linkedServiceFeeExpenseId?: string;
   archivedLinkedExpenseId?: string;
   financialArchiveRunId?: string;
   financialExpenseArchivedAt?: string;
+  financialSupersededByOrderId?: string;
+  financialSupersededAt?: string;
+  financialSupersededReason?: string;
   createdAt: string;
   createdBy: string; // userId
   confirmedAt?: string;
@@ -2722,6 +2756,9 @@ export type PurchaseOrderItem = {
   unit: string;
   purchaseUnitType?: PurchaseUnitType;
   purchaseUnitLabel?: string;
+  isMultipack?: boolean;
+  unitsPerPackage?: number | null;
+  stockRegistrationMode?: 'individual' | 'package' | null;
   quantityOrdered: number;
   unitPriceOrdered: number;
   discountOrdered?: number;
@@ -2810,6 +2847,9 @@ export type PurchaseReceiptItem = {
   unit: string;
   purchaseUnitType?: PurchaseUnitType;
   purchaseUnitLabel?: string;
+  isMultipack?: boolean;
+  unitsPerPackage?: number | null;
+  stockRegistrationMode?: 'individual' | 'package' | null;
   quantityOrdered: number;
   quantityReceived: number;
   quantityPendingStockEntry?: number;
@@ -2865,6 +2905,9 @@ export type PurchaseFinancial = {
   freightAccountPlanId?: string;
   freightAccountPlanName?: string;
   freightPaymentMode?: PurchaseFreightPaymentMode;
+  serviceFeePaymentMode?: PurchaseFreightPaymentMode;
+  serviceFeeAccountPlanId?: string;
+  serviceFeeAccountPlanName?: string;
   freightSupplierId?: string | null;
   freightSupplierName?: string | null;
   resultCenterId?: string;
@@ -2873,6 +2916,7 @@ export type PurchaseFinancial = {
   amountEstimated: number;
   goodsAmountEstimated?: number;
   freightAmountEstimated?: number;
+  serviceFeeAmountEstimated?: number;
   goodsAmountPaid?: number;
   freightAmountPaid?: number;
   amountConfirmed?: number;
@@ -2882,6 +2926,7 @@ export type PurchaseFinancial = {
   installmentsCount?: number;
   linkedExpenseId?: string;
   linkedFreightExpenseId?: string;
+  linkedServiceFeeExpenseId?: string;
   paidAt?: string;
   createdAt: string;
   updatedAt: string;
@@ -3101,6 +3146,9 @@ export const defaultGuestPermissions: PermissionSet = {
       schedules: { view: false, create: false, edit: false, publish: false, delete: false, export: false, publishBizneo: false, assignExternal: false },
       vacation: { viewAll: false, request: false, approve: false, manageSettings: false },
       requests: { view: false, review: false },
+      payslips: { respond: false },
+      payroll: { view: false, manageContacts: false, sendToAccountant: false, bindIdentity: false, approveStatement: false, confirmRubrics: false, sendCorrections: false,
+        releaseReceipts: false, reviewReceipts: false, handoffFinance: false },
       timeRecording: { view: false, readLocation: false },
       timeClosure: { close: false, reopen: false },
       responsibilities: { manage: false, receiveUnassignedAlerts: false },
@@ -3124,6 +3172,7 @@ export const defaultGuestPermissions: PermissionSet = {
       beneficiaries: { view: false, viewMaskedPaymentData: false, managePaymentData: false },
       paymentRequests: { view: false, create: false, authorize: false, submit: false, refresh: false, viewProof: false },
       cashClosures: { view: false, edit: false, approve: false, adjustExpected: false, reopen: false, resync: false },
+      monthClosings: { view: false, close: false, reopen: false },
       cashDeposits: { view: false, issue: false, cancel: false, adjust: false },
       interIntegration: { manage: false },
       settings: { view: false, manageAccountPlans: false, manageResultCenters: false, manageBankAccounts: false, manageImportAliases: false, manageExpenseDescriptions: false, manageBudgets: false },
@@ -3217,6 +3266,9 @@ export const defaultAdminPermissions: PermissionSet = {
       schedules: { view: true, create: true, edit: true, publish: true, delete: true, export: true, publishBizneo: true, assignExternal: true },
       vacation: { viewAll: true, request: true, approve: true, manageSettings: true },
       requests: { view: true, review: true },
+      payslips: { respond: true },
+      payroll: { view: true, manageContacts: true, sendToAccountant: true, bindIdentity: true, approveStatement: true, confirmRubrics: true, sendCorrections: true,
+        releaseReceipts: true, reviewReceipts: true, handoffFinance: true },
       timeRecording: { view: true, readLocation: false },
       timeClosure: { close: true, reopen: true },
       responsibilities: { manage: true, receiveUnassignedAlerts: true },
@@ -3240,6 +3292,7 @@ export const defaultAdminPermissions: PermissionSet = {
       beneficiaries: { view: true, viewMaskedPaymentData: true, managePaymentData: true },
       paymentRequests: { view: true, create: true, authorize: true, submit: true, refresh: true, viewProof: true },
       cashClosures: { view: true, edit: true, approve: true, adjustExpected: true, reopen: true, resync: true },
+      monthClosings: { view: true, close: true, reopen: true },
       cashDeposits: { view: true, issue: true, cancel: true, adjust: true },
       interIntegration: { manage: true },
       settings: { view: true, manageAccountPlans: true, manageResultCenters: true, manageBankAccounts: true, manageImportAliases: true, manageExpenseDescriptions: true, manageBudgets: true },
@@ -3509,7 +3562,7 @@ export type GoalMethod = 'manual' | 'tiered_unit_bonus' | 'historical_average' |
 export type GoalParticipantSource = 'schedule' | 'manual'
 export type GoalParticipantRole = 'fixed' | 'relief' | 'leader'
 export type GoalBonusSplitMode = 'equal' | 'weighted_by_presence' | 'manual'
-export type GoalReliefWorkerSplitMode = 'proportional_by_covered_shifts'
+export type GoalReliefWorkerSplitMode = 'proportional_by_covered_shifts' | 'proportional_by_worked_days'
 export type GoalIncentiveTone = 'info' | 'warning' | 'success'
 export type GoalIncentiveTriggerType = 'distance_to_next_tier_percent' | 'distance_to_next_tier_amount' | 'tier_reached'
 
@@ -3583,6 +3636,7 @@ export interface GoalClosureBonusParticipant {
   employeeId: string
   role: GoalParticipantRole
   scheduledTurns: number
+  scheduledDays?: number
   bonusAmount: number
 }
 
@@ -3602,6 +3656,8 @@ export interface GoalClosureBonusSnapshot {
   leadershipBonus: number
   totalPrize: number
   totalPeriodTurns: number
+  totalPeriodDays?: number
+  reliefBasis?: 'turns' | 'days'
   participants: GoalClosureBonusParticipant[]
   capturedAt?: Timestamp
 }
@@ -3829,6 +3885,8 @@ export type DPJourneyScaleValidation =
   | { mode: 'consecutive_days' }
   | { mode: 'manual_review' };
 
+export type DPCoveragePolicy = { jobRoleIds: string[]; jobFunctionIds: string[] };
+
 export type DPJourney = {
   id: string;
   lineageId: string;
@@ -3851,9 +3909,24 @@ export type DPJourney = {
   useDefinedShiftWhenShorter?: boolean;
   /**
    * Tolerância única da jornada, em minutos (art. 58 §1º da CLT: até 10 por dia): diferença do dia dentro dela não vira
-   * débito nem crédito, e é a mesma margem dos avisos de intervalo. Ausente em jornadas anteriores = sem tolerância.
+   * débito nem crédito. Vale só no início e no fim da jornada, nunca no intervalo (25/11/2026). Ausente = sem tolerância.
    */
   toleranceMinutes?: number;
+  /**
+   * Tolerância do intervalo (01/12/2026), separada da tolerância do dia. Redução: minutos a menos aceitos no intervalo de
+   * 1h ou mais (TST Tema 14, até 5 no total); intervalos de 15 e 30 min não têm tolerância na redução. Excesso: minutos a
+   * mais no intervalo que contam como trabalhados; passou disso, todo o excesso desconta. Ausentes = 5 e 5.
+   */
+  breakReductionToleranceMinutes?: number;
+  breakExcessToleranceMinutes?: number;
+  /** Redução tolerada nos intervalos de 15 e 30 min (02/12/2026). Ausente = 2. */
+  shortBreakReductionToleranceMinutes?: number;
+  /**
+   * Política de jornada de cobertura: para quem tem um destes cargos ou funções, um turno menor que a carga marca o
+   * início e a cobertura mínima, e a pessoa pode estender até completar a carga. Só vale com
+   * `useDefinedShiftWhenShorter` ligado. Ausente ou vazia = ninguém.
+   */
+  coveragePolicy?: DPCoveragePolicy;
   allowedShiftDefinitionIds?: string[];
   applicability: DPTimeApplicability;
   validFrom: string;
@@ -3878,6 +3951,8 @@ export type DPOvertimeCategory = {
   destination: 'payroll' | 'time_bank' | 'review';
   bankCreditFactor?: number;
   requiresApproval: boolean;
+  /** As horas desta faixa têm de ser pagas: o dia em que ela vale não vai para o banco. */
+  mandatoryPayroll?: boolean;
 };
 
 export type DPTimeBankCycle = {
@@ -3889,7 +3964,27 @@ export type DPTimeBankCycle = {
   residualDestination: 'carry' | 'payroll' | 'review' | 'forfeit';
 };
 
+/** De onde veio uma regra da política: lei, convenção coletiva, acordo individual ou regra interna. */
+export type DPPolicyRuleSource = { origin: 'law' | 'cct' | 'individual_agreement' | 'internal'; reference?: string };
+
+export type DPPolicyTolerances = {
+  /** Entrada e saída: limite por marcação (CLT art. 58 §1º). */
+  markingMinutes: number;
+  /** Entrada e saída: limite somado no dia (CLT art. 58 §1º). */
+  dailyMinutes: number;
+  /** Intervalo: tolerância TOTAL (saída + volta) para intervalos de 15, 30 e 60 minutos. */
+  breakMinutes: { upTo15: number; upTo30: number; upTo60: number };
+  source: DPPolicyRuleSource;
+};
+
+/** Intervalo intrajornada suprimido (art. 71 §4º): paga todo o tempo suprimido, com natureza indenizatória. */
+export type DPPolicyIntrajornada = { code: string; ratePercent: number; source: DPPolicyRuleSource };
+
 export type DPOvertimePolicy = {
+  /** Presente = a política manda nas tolerâncias do dia; ausente = vale a tolerância da jornada. */
+  tolerances?: DPPolicyTolerances;
+  /** Presente (com `tolerances`) = o intervalo suprimido é apurado. */
+  intrajornada?: DPPolicyIntrajornada;
   id: string;
   lineageId: string;
   version: number;
@@ -3935,7 +4030,7 @@ export type DPAbsenceApprovalLevel =
   | { kind: 'function'; functionId: string; fallbackJobRoleId?: string }
   | { kind: 'role'; jobRoleId: string };
 
-export type DPResponsibilityActivity = 'schedules' | 'vacations' | 'absences';
+export type DPResponsibilityActivity = 'schedules' | 'vacations' | 'time' | 'payslips' | 'absences';
 export type DPResponsibilityScope = { kind: 'unit_group' | 'unit'; id: string };
 export type DPResponsibilityCoverage = {
   id: string;
@@ -3955,7 +4050,7 @@ export type DPResponsibilityTask = {
   id: string;
   workspaceId: string;
   activity: DPResponsibilityActivity;
-  kind: 'absence_schedule_recomposition' | 'absence_cancellation_review';
+  kind: 'absence_schedule_recomposition' | 'absence_cancellation_review' | 'automatic_absence_restoration_review';
   scope: DPResponsibilityScope;
   unitId: string;
   requestId: string;
@@ -3990,6 +4085,8 @@ export type DPAbsencePolicy = {
   attachment: 'not_required' | 'required';
   approvalFlow: 'automatic' | 'manager' | 'dp' | 'manager_then_dp';
   approvalAssignments?: { manager?: DPAbsenceApprovalLevel[]; dp?: DPAbsenceApprovalLevel[] };
+  /** Exceção explícita: usa os níveis de DP deste tipo em vez da cobertura Ponto. */
+  dpApprovalOverride?: boolean;
   rejectionReasonRequired: boolean;
   allowFutureEdit: boolean;
   allowFutureCancel: boolean;
@@ -4103,6 +4200,8 @@ export type DPSchedule = {
   };
   coverageDemands?: DPCoverageDemands; // YYYY-MM-DD → intervalos mínimos para unidades sob demanda
   draftCoverageDemands?: DPCoverageDemands;
+  closedDates?: string[];
+  draftClosedDates?: string[];
   createdAt: Timestamp;
 };
 
@@ -4119,7 +4218,16 @@ export type DPScheduleRestRecord = {
   }>;
 };
 
+export type DPManualShiftDay =
+  | { mode: 'fixed'; expectedBreakMinutes: number }
+  | { mode: 'flexible'; expectedWorkMinutes: number; expectedBreakMinutes: number };
+
 export type DPShift = {
+  manualDay?: DPManualShiftDay | null;
+  manualDayId?: string | null;
+  manualOrder?: number | null;
+  manualBreak?: { start: string; end: string } | null;
+  travelFromPreviousMinutes?: number | null;
   id: string;
   scheduleId: string;
   unitId: string;
@@ -4137,6 +4245,9 @@ export type DPShift = {
   originUnitId?: string;
   exceptionReason?: string;
   countsTowardGoals?: boolean;
+  dayOffDraft?: boolean;
+  /** Ausente preserva o envio legado ao Bizneo; local nunca sincroniza na publicação. */
+  dayOffSyncMode?: 'local' | 'bizneo';
   dayOffSource?: 'predicted' | 'manual';
   dayOffConfirmedAt?: Timestamp;
   dayOffConfirmedBy?: string;

@@ -11,10 +11,17 @@ import { readOfficialPersonMonth, readOfficialScheduleShifts, type OfficialShift
 
 import { journeyReferenceMinutes, type BankJourney } from '@/features/dp/time-bank/core';
 import { AUTOMATIC_ABSENCES } from '@/features/dp/time-adjustments/automatic-absence.server';
-import { automaticAbsenceSuperseded } from '@/features/dp/time-adjustments/automatic-absence-core';
+import { adjustmentRestoresAutomaticAbsence, automaticAbsenceSuperseded } from '@/features/dp/time-adjustments/automatic-absence-core';
 
+import { journeyBreakReductionTable, journeyBreakTolerance, type JourneyBreakTolerance } from '@/features/dp/time-config/policy-rules';
+import { policyDayRulesFor } from '@/features/dp/time-config/policy-tolerance.server';
+import { nightShiftEnabled, nightToleranceEnabled, timeParticipation } from '@/features/dp/time-config/rollout.server';
+import { participatesOn } from '@/features/dp/time-config/participation';
+import { crossesMidnight } from '@/features/dp/time-bank/work-date';
 import { repPOwnMonthSchema } from './schemas';
 import { isBrazilTimeZone } from './time-zones';
+
+const MAX_DISPLACED_RECORDS = 400;
 
 /** Turno escalado da própria pessoa num dia, com o intervalo do cadastro do turno e a tolerância da jornada; nunca dado fiscal. */
 export type RepPOwnScheduledShift = {
@@ -23,6 +30,13 @@ export type RepPOwnScheduledShift = {
   startTime: string | null;
   endTime: string | null;
   overnight: boolean;
+  /** Só com o turno noturno ligado, em turno que passa da meia-noite. */
+  workDateRule?: boolean;
+  /** Só com a regra das 22h ligada, em turno que termina nesse horário. */
+  nightToleranceRule?: boolean;
+  manualOrder?: number;
+  manualMode?: 'fixed' | 'flexible';
+  manualWorkMinutes?: number;
   unitId: string | null;
   unitName: string | null;
   assignmentKind?: 'regular' | 'external_coverage';
@@ -43,15 +57,24 @@ export type RepPOwnScheduledShift = {
   breakMinPauseMinutes: number | null;
   /** Tolerância da versão da jornada resolvida na escrita do turno; null = sem jornada ou sem tolerância. */
   toleranceMinutes: number | null;
+  /** Tolerância do intervalo da jornada do turno (redução e excesso); ausente sem jornada lida. */
+  journeyBreak?: JourneyBreakTolerance;
+  /** Da política vigente no dia, quando ela define tolerâncias. */
+  policyTolerances?: { markingMinutes: number; dailyMinutes: number; breakMinutes: { upTo15: number; upTo30: number; upTo60: number } };
+  intrajornada?: boolean;
   /** Versão da jornada do turno e a carga dela no dia (referência do banco de horas); null sem jornada resolvida. */
   journeyId: string | null;
   referenceMinutes: number | null;
+  /** Turno de quem está na Política de jornada de cobertura, decidido na escrita do turno. */
+  coverage?: boolean;
 };
 
 export type RepPOwnMonth = {
   month: string; shifts: RepPOwnScheduledShift[]; holidays: string[];
   /** Optional keeps injected readers and older clients compatible during rollout. */
   automaticAbsences?: string[]; truncated: boolean;
+  /** Presente só com o turno noturno ligado: avisa a tela de que a jornada de agora pode ser a de ontem. */
+  nightShift?: true;
 };
 
 // Um mês tem no máximo 31 dias; dois turnos por dia cobrem trocas e coberturas sem ler mais que o necessário.
@@ -99,11 +122,60 @@ export async function readOwnRepPMonth(context: ServerUserContext, raw: unknown,
     { automaticAbsence: { workspaceId: context.workspace_id, uid: context.decoded.uid } });
 }
 
+/** Faltas automáticas de uma pessoa num período; consulta única das duas leituras deste arquivo. */
+function automaticAbsencesOfPerson(hrDb: Firestore, workspaceId: string, uid: string, start: string, end: string) {
+  return hrDb.collection(AUTOMATIC_ABSENCES).where('workspaceId', '==', workspaceId).where('employeeUid', '==', uid)
+    .where('workDate', '>=', start).where('workDate', '<=', end).orderBy('workDate');
+}
+
+/** Turnos que a falta automática retirou da escala e que ainda não voltaram a ela. Só os horários. */
+export async function readDisplacedShifts(hrDb: Firestore, workspaceId: string, uid: string, start: string, end: string) {
+  const snapshot = await automaticAbsencesOfPerson(hrDb, workspaceId, uid, start, end).limit(MAX_DISPLACED_RECORDS + 1).get();
+  const shifts = snapshot.docs.filter((doc) => doc.get('scheduleSyncStatus') !== 'restored')
+    .flatMap((doc) => (doc.get('displacedShifts') as Array<{ shift?: Record<string, unknown> }> | undefined) ?? [])
+    .flatMap(({ shift }) => typeof shift?.date === 'string' ? [{ date: shift.date, type: shift.type === 'day_off' ? 'day_off' as const : 'work' as const,
+      startTime: text(shift.startTime), endTime: text(shift.endTime), overnight: shift.overnight === true }] : []);
+  return { shifts, truncated: snapshot.size > MAX_DISPLACED_RECORDS };
+}
+
+type ShiftView = { get(field: string): unknown };
+const slotOf = (shift: ShiftView) => ['date', 'startTime', 'endTime', 'unitId'].map((field) => String(shift.get(field) ?? '')).join('|');
+
+/**
+ * Turnos contratados que a falta automática tirou da escala e não voltaram a ela. Sem eles o dia da falta fica sem
+ * jornada: o banco não desconta e o espelho e o AEJ perdem o horário. A escala atual prevalece: com qualquer turno ou
+ * folga no dia (republicação, troca, restauração pela metade), nada é recolocado, para não somar horários nem
+ * descontar em folga. Vale só para quem participa do ponto.
+ */
+async function displacedContractShifts(hrDb: Firestore, subject: { workspaceId: string; uid: string }, start: string, end: string, scheduled: ShiftView[]) {
+  const snapshot = await automaticAbsencesOfPerson(hrDb, subject.workspaceId, subject.uid, start, end).limit(MAX_DISPLACED_RECORDS + 1).get();
+  if (snapshot.size > MAX_DISPLACED_RECORDS) throw new AppError({ code: 'REP_P_DISPLACED_SHIFT_LIMIT', kind: 'DATA_INTEGRITY', safeMessage: 'Há faltas automáticas demais para conferir a escala contratada.' });
+  const participation = timeParticipation();
+  const scheduledDates = new Set(scheduled.map((shift) => String(shift.get('date'))));
+  const taken = new Set<string>();
+  const restored: ShiftView[] = [];
+  for (const doc of snapshot.docs) {
+    if (doc.get('status') !== 'active' || doc.get('scheduleSyncStatus') === 'restored'
+      || !participatesOn(participation, subject.uid, String(doc.get('workDate')))) continue;
+    for (const { shift } of (doc.get('displacedShifts') as Array<{ shift?: Record<string, unknown> }> | undefined) ?? []) {
+      if (!shift || typeof shift.date !== 'string' || shift.date < start || shift.date > end || shift.type !== 'work') continue;
+      const view = revisionShiftView(shift as OfficialShift);
+      // A cópia pode repetir o mesmo turno quando a rotina o encontrou de novo numa revisão posterior.
+      if (scheduledDates.has(shift.date) || taken.has(slotOf(view))) continue;
+      taken.add(slotOf(view));
+      restored.push(view);
+    }
+  }
+  return restored;
+}
+
 /**
  * Escala do mês de uma pessoa pelos identificadores dela (uid e cadastro do RH). Usada pela tela própria e pelo
  * espelho do fechamento, que confere a permissão antes de chamar.
  */
-export async function readRepPMonthOfPerson(ids: Array<string | null | undefined>, competence: string, injected: Partial<Dependencies> = {}, options: { holidays?: boolean; automaticAbsence?: { workspaceId: string; uid: string } } = {}): Promise<RepPOwnMonth> {
+export async function readRepPMonthOfPerson(ids: Array<string | null | undefined>, competence: string, injected: Partial<Dependencies> = {}, options: { holidays?: boolean; automaticAbsence?: { workspaceId: string; uid: string };
+  /** Banco, espelho e AEJ: recoloca o turno que a falta automática retirou. As telas do dia e os alertas não usam. */
+  contractShifts?: { workspaceId: string; uid: string } } = {}): Promise<RepPOwnMonth> {
   const { db, hrDb } = { ...defaults, ...injected };
   const [year, month] = competence.split('-').map(Number);
   const start = `${competence}-01`;
@@ -112,9 +184,8 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
 
   const [schedules, automaticAbsences] = await Promise.all([
     db.collection('dp_schedules').where('year', '==', year).where('month', '==', month).select('unitId', 'createdAt', 'calendarId', 'publicationStatus', 'publicationVersion', 'activeRevisionId').get(),
-    options.automaticAbsence ? hrDb.collection(AUTOMATIC_ABSENCES)
-      .where('workspaceId', '==', options.automaticAbsence.workspaceId).where('employeeUid', '==', options.automaticAbsence.uid)
-      .where('workDate', '>=', start).where('workDate', '<=', end).orderBy('workDate').limit(32).get() : null,
+    options.automaticAbsence
+      ? automaticAbsencesOfPerson(hrDb, options.automaticAbsence.workspaceId, options.automaticAbsence.uid, start, end).limit(32).get() : null,
   ]);
   const latestByUnit = new Map<string, string>();
   for (const schedule of schedules.docs.filter((item) => hasPublishedScheduleVersion(item.data())).sort((left, right) =>
@@ -144,7 +215,9 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
   }
   const legacy = (shifts?.docs ?? []).filter((doc) => official.has(doc.ref.parent.parent?.id ?? '') && !pointerIds.has(doc.ref.parent.parent?.id ?? ''));
   const revision = revisionRows.flat().filter((shift) => pointerIds.has(shift.scheduleId));
-  const ownShifts = [...legacy, ...revision.map(revisionShiftView)];
+  const scheduled = [...legacy, ...revision.map(revisionShiftView)];
+  const ownShifts = options.contractShifts
+    ? [...scheduled, ...await displacedContractShifts(hrDb, options.contractShifts, start, end, scheduled)] : scheduled;
 
   const definitionIds = [...new Set(ownShifts.map((doc) => text(doc.get('shiftDefinitionId'))).filter((value): value is string => Boolean(value)))];
   const unitIds = [...new Set(ownShifts.map((doc) => text(doc.get('unitId'))).filter((value): value is string => Boolean(value)))];
@@ -155,7 +228,9 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
     unitIds.length ? db.getAll(...unitIds.map((id) => db.collection('dp_units').doc(id))) : [],
     journeyIds.length ? db.getAll(...journeyIds.map((id) => db.collection('dp_journeys').doc(id))) : [],
   ]);
+  const policyRulesOn = ownIds.length ? await policyDayRulesFor(db, ownIds[0]) : () => null;
   const journeyById = new Map(journeys.filter((doc) => doc.exists).map((doc) => [doc.id, doc]));
+  const breakByJourney = new Map([...journeyById].map(([id, doc]) => [id, journeyBreakTolerance({ breakReductionToleranceMinutes: doc.get('breakReductionToleranceMinutes'), breakExcessToleranceMinutes: doc.get('breakExcessToleranceMinutes'), shortBreakReductionToleranceMinutes: doc.get('shortBreakReductionToleranceMinutes') })]));
   const toleranceByJourney = new Map([...journeyById].map(([id, doc]) => [id, minutes(doc.get('toleranceMinutes'))]));
   // Feriados do calendário das escalas oficiais do mês, só para o banco de horas (um calendário por ano, até 200 datas).
   const calendarIds = !options.holidays ? [] : [...new Set(schedules.docs.filter((doc) => official.has(doc.id)).map((doc) => text(doc.get('calendarId'))).filter((value): value is string => Boolean(value)))].slice(0, 10);
@@ -169,8 +244,8 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
 
   const result: RepPOwnScheduledShift[] = ownShifts.map((doc) => {
     const definition = definitionById.get(text(doc.get('shiftDefinitionId')) ?? '');
-    const breakStart = text(definition?.get('breakStart'));
-    const breakEnd = text(definition?.get('breakEnd'));
+    const breakStart = text(doc.get('manualBreak.start')) ?? text(definition?.get('breakStart'));
+    const breakEnd = text(doc.get('manualBreak.end')) ?? text(definition?.get('breakEnd'));
     const declaredBreak = text(definition?.get('breakType'));
     const breakType = (['none', 'fixed', 'flexible', 'staggered'] as const).find((value) => value === declaredBreak)
       ?? (breakStart && breakEnd ? 'fixed' : 'none');
@@ -180,12 +255,27 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
       ? rawSegments.filter((segment) => typeof segment?.start === 'string' && typeof segment?.end === 'string')
         .map((segment) => ({ start: String(segment.start), end: String(segment.end) }))
       : null;
+    const manualOrder = minutes(doc.get('manualOrder'));
+    const manualMode = doc.get('manualDay.mode');
+    const manualWorkMinutes = minutes(doc.get('manualDay.expectedWorkMinutes'));
+    const dayRules = policyRulesOn(String(doc.get('date')));
+    // Política com tolerâncias manda no dia; sem ela, vale a tolerância da versão da jornada.
+    const toleranceMinutes = dayRules?.tolerances.markingMinutes
+      ?? toleranceByJourney.get(text(doc.get('journeyResolution.journeyId')) ?? '') ?? null;
     return {
+      ...(manualOrder != null && (manualMode === 'fixed' || manualMode === 'flexible')
+        ? { manualOrder, manualMode, ...(manualMode === 'flexible' && manualWorkMinutes != null ? { manualWorkMinutes } : {}) }
+        : {}),
       date: String(doc.get('date')),
       type: doc.get('type') === 'day_off' ? 'day_off' : 'work',
       startTime: text(doc.get('startTime')),
       endTime: text(doc.get('endTime')),
       overnight: doc.get('overnight') === true,
+      ...(nightShiftEnabled() && doc.get('type') !== 'day_off' && crossesMidnight(doc.get('overnight'), text(doc.get('startTime')), text(doc.get('endTime')))
+        ? { workDateRule: true } : {}),
+      // Sem tolerância a regra não muda minuto algum: o turno fica sem a marca e as liberações de alerta dele continuam válidas.
+      ...(nightToleranceEnabled() && doc.get('type') !== 'day_off' && text(doc.get('endTime')) === '22:00' && (toleranceMinutes || dayRules)
+        ? { nightToleranceRule: true } : {}),
       unitId,
       unitName: unitId ? unitNameById.get(unitId) ?? null : null,
       assignmentKind: doc.get('assignmentKind') === 'external_coverage' ? 'external_coverage' : 'regular',
@@ -202,18 +292,32 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
       breakWindowStart: breakType === 'staggered' ? text(definition?.get('breakWindowStart')) : null,
       breakWindowEnd: breakType === 'staggered' ? text(definition?.get('breakWindowEnd')) : null,
       expectedPunches: minutes(definition?.get('expectedPunches')),
-      executionUnitPolicy: definition?.get('executionUnitPolicy') === 'free' ? 'free' : 'scheduled',
+      // "Entre unidades": pela definição do turno ou pela regra da pessoa congelada na escrita do turno.
+      executionUnitPolicy: definition?.get('executionUnitPolicy') === 'free' || doc.get('journeyResolution.crossUnit') === true ? 'free' : 'scheduled',
       locationTrackingPolicy: (['disabled', 'punch_only', 'workday'] as const).find((value) => value === definition?.get('locationTrackingPolicy')) ?? 'disabled',
       breakSegments: segments?.length ? segments : null,
       breakSplit: definition?.get('breakSplit') === 'multiple' && breakType !== 'fixed' ? 'multiple' : 'single',
       breakPauseCount: minutes(definition?.get('breakPauseCount')),
       breakMinPauseMinutes: minutes(definition?.get('breakMinPauseMinutes')),
-      toleranceMinutes: toleranceByJourney.get(text(doc.get('journeyResolution.journeyId')) ?? '') ?? null,
+      toleranceMinutes,
+      journeyBreak: breakByJourney.get(text(doc.get('journeyResolution.journeyId')) ?? '') ?? journeyBreakTolerance(null),
+      ...(policyRulesOn(String(doc.get('date'))) ? {
+        policyTolerances: {
+          markingMinutes: policyRulesOn(String(doc.get('date')))!.tolerances.markingMinutes,
+          dailyMinutes: policyRulesOn(String(doc.get('date')))!.tolerances.dailyMinutes,
+          // A jornada decide a tolerância do intervalo (01/12/2026); a tabela da política fica sem efeito.
+          breakMinutes: journeyBreakReductionTable(breakByJourney.get(text(doc.get('journeyResolution.journeyId')) ?? '') ?? journeyBreakTolerance(null)) },
+        intrajornada: policyRulesOn(String(doc.get('date')))!.intrajornada,
+      } : {}),
       journeyId: journeyById.has(text(doc.get('journeyResolution.journeyId')) ?? '') ? text(doc.get('journeyResolution.journeyId')) : null,
       referenceMinutes: journeyReferenceMinutes(journeyOf(journeyById.get(text(doc.get('journeyResolution.journeyId')) ?? '')), String(doc.get('date'))),
+      // Política de jornada de cobertura congelada na escrita do turno; nunca relida do cadastro atual.
+      ...(doc.get('journeyResolution.coverage.applies') === true ? { coverage: true } : {}),
     };
   });
-  const automaticDates = new Set(automaticAbsences?.docs.filter((doc) => doc.get('status') === 'active').map((doc) => String(doc.get('workDate'))) ?? []);
+  const participation = timeParticipation();
+  const automaticDates = new Set(automaticAbsences?.docs.filter((doc) => doc.get('status') === 'active'
+    && participatesOn(participation, options.automaticAbsence!.uid, String(doc.get('workDate')))).map((doc) => String(doc.get('workDate'))) ?? []);
   let effectiveAutomaticDates = [...automaticDates];
   if (options.automaticAbsence && automaticDates.size) {
     const [approvedAbsences, approvedAdjustments] = await Promise.all([
@@ -223,11 +327,12 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
         .where('employeeUid', '==', options.automaticAbsence.uid).where('workDate', '>=', start).where('workDate', '<=', end).limit(100).get(),
     ]);
     const periods = approvedAbsences.docs.filter((doc) => doc.get('status') === 'approved')
-      .map((doc) => ({ startDate: String(doc.get('startDate')), endDate: String(doc.get('endDate')) }));
-    const adjustmentDates = new Set(approvedAdjustments.docs.filter((doc) => doc.get('status') === 'approved').map((doc) => String(doc.get('workDate'))));
+      .map((doc) => ({ startDate: String(doc.get('startDate')), endDate: String(doc.get('endDate')), typeId: String(doc.get('typeId')) }));
+    const adjustmentDates = new Set(approvedAdjustments.docs.filter((doc) => adjustmentRestoresAutomaticAbsence(doc.data()))
+      .map((doc) => String(doc.get('workDate'))));
     effectiveAutomaticDates = effectiveAutomaticDates.filter((date) => !automaticAbsenceSuperseded(date, adjustmentDates, periods));
   }
-  return { month: competence, shifts: result, holidays,
+  return { month: competence, shifts: result, holidays, ...(nightShiftEnabled() ? { nightShift: true as const } : {}),
     automaticAbsences: effectiveAutomaticDates.sort(),
     truncated: (shifts?.size ?? 0) >= MAX_OWN_SHIFTS || ownShifts.length >= MAX_OWN_SHIFTS };
 }

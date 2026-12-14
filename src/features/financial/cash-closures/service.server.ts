@@ -3,17 +3,16 @@ import "server-only";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { resolvePdvFilialId } from "@/lib/kiosk-identifiers";
 import {
-  fetchAllCouponsForDay,
-  fetchPdvLegalCashMovementSources,
-  fetchPdvLegalUsers,
+  fetchPdvLegalCashConferences,
   getAccessToken,
 } from "@/lib/integrations/pdv-legal-admin";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { buildCashClosureFromPdv } from "./build-cash-closure";
 import { autoLinkAppPreLinks } from "./withdrawal-classification.server";
-import { parsePdvCashMovements } from "./pdv-cash-movements";
-import { recordCashClosureSyncError, upsertClosureFromPdv } from "./repository.server";
+import { getCashClosure, importNativeCashConference, recordCashClosureSyncError, upsertClosureFromPdv } from "./repository.server";
+import { assertCashClosureAccess } from "./access.server";
 import type { CashClosureActor } from "./types";
+import { createCashConferenceCollector } from "./daily-conference.server";
 
 async function resolveKiosk(kioskId: string) {
   const [kioskSnapshot, unitSnapshot] = await Promise.all([
@@ -35,43 +34,51 @@ async function resolveKiosk(kioskId: string) {
   };
 }
 
+export async function hydrateNativeCashConference(closureId: string, operatorId: string, context: ServerUserContext) {
+  const current = await getCashClosure(closureId);
+  if (!current) throw new Error("Fechamento não encontrado.");
+  if (current.closure.workspaceId !== context.workspace_id) throw new Error("Fechamento fora do workspace.");
+  assertCashClosureAccess(context, "resync", current.closure.kioskId);
+  if (!current.lines.some(line => line.operatorId === operatorId)) throw new Error("Operador não pertence ao fechamento.");
+  if (current.closure.status === "approved" || current.operators.some(operator => operator.operatorId === operatorId && operator.status === "approved")) throw new Error("Operador finalizado; reabra antes de atualizar a origem.");
+  const kiosk = await resolveKiosk(current.closure.kioskId);
+  if (kiosk.pdvFilialId !== current.closure.pdvFilialId) throw new Error("A filial do fechamento mudou.");
+  const token = await getAccessToken();
+  const raw = await fetchPdvLegalCashConferences(token, current.closure.date, kiosk.pdvFilialId);
+  return importNativeCashConference({ id: closureId, operatorId, raw, context,
+    scope: { kioskId: kiosk.id, date: current.closure.date, pdvFilialId: kiosk.pdvFilialId } });
+}
+
 export async function syncCashClosure(input: {
   workspaceId: string;
   kioskId: string;
   date: string;
+  createOnly?: boolean;
   actor: CashClosureActor;
   /** Quando presente, as notas vinculadas no aplicativo são conciliadas assim que o dia é sincronizado. */
   context?: ServerUserContext;
 }) {
   const kiosk = await resolveKiosk(input.kioskId);
   try {
-    const token = await getAccessToken();
-    const [coupons, users, movementSources] = await Promise.all([
-      fetchAllCouponsForDay(token, input.date, kiosk.pdvFilialId),
-      fetchPdvLegalUsers(),
-      fetchPdvLegalCashMovementSources(token, input.date),
-    ]);
-    const operatorNameById = Object.fromEntries(users.map((user) => [user.id, user.name]));
-    const cashMovements = parsePdvCashMovements({
-      ...movementSources,
-      date: input.date,
-      filialId: kiosk.pdvFilialId,
-    });
-    const built = buildCashClosureFromPdv(coupons, {
+    const deadlineAt = Date.now() + 150_000, signal = AbortSignal.timeout(150_000);
+    const collector = createCashConferenceCollector();
+    const source = await collector.collect(kiosk.pdvFilialId, input.date, signal, deadlineAt, { requireNative: false });
+    const operatorNameById = await collector.names(signal, deadlineAt);
+    const built = buildCashClosureFromPdv(source.coupons, {
       workspaceId: input.workspaceId,
       kioskId: kiosk.id,
       kioskName: kiosk.name,
       pdvFilialId: kiosk.pdvFilialId,
       date: input.date,
       operatorNameById,
-      cashMovements,
+      cashMovements: source.cashMovements, collectedDates: source.collectedDates, movementDates: source.movementDates, nativeConferences: source.officialRaw,
     });
-    const result = await upsertClosureFromPdv(built, input.actor);
+    const result = await upsertClosureFromPdv(built, input.actor, { nativeConferences: source.officialRaw, createOnly: input.createOnly });
     // Best effort: a sangria that cannot be reconciled automatically stays open for the finance panel.
-    if (input.context) await autoLinkAppPreLinks(result.closure.id, input.context).catch(() => undefined);
-    return result;
+    if (!input.createOnly && input.context) await autoLinkAppPreLinks(result.closure.id, input.context).catch(() => undefined);
+    return { ...result, nativeSourceStatus: source.nativeStatus };
   } catch (error) {
-    await recordCashClosureSyncError({
+    if (!input.createOnly) await recordCashClosureSyncError({
       workspaceId: input.workspaceId,
       kioskId: kiosk.id,
       kioskName: kiosk.name,

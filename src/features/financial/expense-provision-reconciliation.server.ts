@@ -8,6 +8,7 @@ import {
 } from "@/features/financial/lib/expense-provisions";
 import { financialExpenseAccountingFields } from "@/features/financial/lib/expense-accounting-contract";
 import { inheritExpenseReferenceCenter } from "@/features/financial/lib/expense-reference-center";
+import { matchesPayrollOperation } from "@/features/dp/payroll-cycle/finance-operation";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { AppError } from "@/lib/observability";
 
@@ -49,6 +50,11 @@ export async function reconcileExpenseProvisionOnServer(
     identity?: { provisionSeriesKey: string; provisionCompetence: string; provisionType: "actual" };
     expensePatch?: RawRecord;
     createIfMissing?: RawRecord;
+    requiredProvisionId?: string;
+    /** Salary handoff may replace an estimated forecast with the approved net amount. */
+    allowApprovedPayrollVariance?: boolean;
+    approvedPayrollIdentity?: { employeeUid: string; hrEmployeeId: string };
+    assertRequiredProvisionAccess?: (provision: RawRecord) => void;
   } = {},
 ) {
   const expenseRef = financialDbAdmin.collection("expenses").doc(expenseId);
@@ -60,6 +66,17 @@ export async function reconcileExpenseProvisionOnServer(
         kind: "NOT_FOUND",
         safeMessage: "Despesa não encontrada.",
       });
+    }
+    const payrollOperation = options.createIfMissing?.payrollFinanceOperation;
+    if (payrollOperation && expenseSnapshot.exists) {
+      // A racing retry can observe the same completed conversion. Never patch an existing obligation here.
+      if (matchesPayrollOperation(expenseSnapshot.get('payrollFinanceOperation'), payrollOperation)
+        && expenseSnapshot.get('reconciledProvisionId') === options.requiredProvisionId) {
+        return { status: "already_reconciled" as const, provisionId: options.requiredProvisionId!,
+          obligationId: String(expenseSnapshot.get('obligationId') ?? ''), variance: null };
+      }
+      throw new AppError({ code: "DP_PAYROLL_FINANCE_ACTUAL_CONFLICT", kind: "CONFLICT",
+        safeMessage: "Já há despesa salarial diferente para a pessoa e competência." });
     }
     const initialExpensePatch = expenseSnapshot.exists ? {} : options.createIfMissing ?? {};
     const actual = {
@@ -107,6 +124,30 @@ export async function reconcileExpenseProvisionOnServer(
       });
     }
     const consultation = consultExpenseProvision({ ...actual, ...identity }, related);
+    if (options.requiredProvisionId) {
+      if (!("provision" in consultation) || consultation.provision.id !== options.requiredProvisionId) {
+        return { status: "missing" as const };
+      }
+      const provision = asRecord(consultation.provision);
+      options.assertRequiredProvisionAccess?.(provision);
+      const [payments, requests] = await Promise.all([
+        transaction.get(financialDbAdmin.collection("payments").where("expenseId", "==", options.requiredProvisionId).limit(1)),
+        transaction.get(financialDbAdmin.collection("bankPaymentRequests").where("expenseId", "==", options.requiredProvisionId).limit(1)),
+      ]);
+      const identity = options.approvedPayrollIdentity;
+      const provenSalaryAlias = identity && actual.employeeId === identity.hrEmployeeId
+        && actual.employeeUserId === identity.employeeUid
+        && [identity.employeeUid, identity.hrEmployeeId].includes(String(provision.employeeId ?? ''))
+        && (!provision.employeeUserId || provision.employeeUserId === identity.employeeUid);
+      const salaryVariance = options.allowApprovedPayrollVariance === true && actual.payrollEarningType === 'salary'
+        && actual.provisionType === 'actual' && (actual.employeeId === provision.employeeId || provenSalaryAlias)
+        && actual.provisionCompetence === provision.provisionCompetence;
+      if (!payments.empty || !requests.empty || provision.paymentRequestId || provision.linkedBankTransactionId
+        || !salaryVariance && moneyToCents(provision.totalValue) !== moneyToCents(actual.totalValue)) {
+        throw new AppError({ code: "EXPENSE_PROVISION_NOT_AVAILABLE", kind: "CONFLICT",
+          safeMessage: "A previsão possui pagamento, ordem bancária ou valor divergente." });
+      }
+    }
     const accountingFields = financialExpenseAccountingFields({ ...actual, ...identity });
     const referenceCenterFields = inheritExpenseReferenceCenter(
       actual,
@@ -116,6 +157,7 @@ export async function reconcileExpenseProvisionOnServer(
 
     if (consultation.status === "ambiguous") return { status: "ambiguous" as const };
     if (consultation.status === "missing") {
+      if (payrollOperation) return { status: "missing" as const };
       transaction.set(expenseRef, {
         ...initialExpensePatch,
         ...options.expensePatch,

@@ -42,6 +42,8 @@ Em telas menores, o stepper lateral reaparece em versão horizontal no cabeçalh
 - `sidebar`: título 21/800, descrição 13px, ações opcionais e botão × de 34px.
 - `top`: stepper e × compartilham a primeira linha.
 - Só o corpo rola; cabeçalho e rodapé permanecem fixos.
+- Trocar de etapa reinicia a rolagem do corpo; a etapa atual é trazida para a área
+  visível da navegação horizontal. O rodapé não encolhe com conteúdo extenso.
 - Erro fica junto do campo, ligado por `aria-describedby` e anunciado com `role="alert"`.
 - Seleção dentro do formulário usa os tokens `--ds-modal-accent*`; foco continua rosa.
 

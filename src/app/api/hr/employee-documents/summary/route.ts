@@ -1,12 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { assertHrAccess } from "@/features/hr/lib/server-access";
+import { assertHrAccess, type HrAccess } from "@/features/hr/lib/server-access";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import { canAccessDocument } from "@/lib/hr/employee-document-access";
 import { buildEmployeeDocumentAccessSubject, loadEmployeeDocumentAccessSettings, loadVisibleEmployeeIds } from "@/features/hr/lib/employee-document-access-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+import { AppError } from "@/lib/observability/app-error";
+import { defineSecurityContract } from "@/lib/security/route-contract";
+import { defineSecurityEnforcer } from "@/lib/security/enforcer";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { rethrowServerAuthenticationFailure } from "@/lib/server-authentication-failure";
+const contract = defineSecurityContract({ schemaVersion: 1, id: "hr.employee-documents.summary", version: 1,
+  surface: { method: "GET", path: "/api/hr/employee-documents/summary" }, exposure: "authenticated",
+  identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "hr-view-and-unit" },
+  resourceScope: { kind: "unit" }, input: { kind: "none" }, effects: { mode: "read", audit: "none" }, errorExposure: "sanitized" });
+const enforcer = defineSecurityEnforcer<NextRequest, unknown, unknown, HrAccess, undefined, { workspaceId: string }>({
+  id: "hr-document-summary-v1", guarantees: ["authenticated-user", "active-user", "authorization:hr-view-and-unit", "unit-scoped"],
+  async enforce({ request }) {
+    if (request.nextUrl.searchParams.size) throw new AppError({ code: "EMPLOYEE_DOCUMENT_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Parâmetro inválido." });
+    let actor: HrAccess;
+    try { actor = await assertHrAccess(request, "view"); }
+    catch (cause) {
+      if (cause instanceof Error && cause.message.startsWith("Sem permissão")) throw new AppError({ code: "EMPLOYEE_DOCUMENT_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Sem permissão para documentos de colaboradores." });
+      rethrowServerAuthenticationFailure(cause);
+    }
+    return { actor, input: undefined, resource: { workspaceId: actor.workspaceId } };
+  },
+});
+const summaryLimit = () => new AppError({ code: "EMPLOYEE_DOCUMENT_SUMMARY_LIMIT", kind: "CONFLICT", safeMessage: "O resumo excede o limite. Consulte os documentos por colaborador." });
+async function scopedRows(collection: string, ids: string[], maximum: number, statuses: string[] = []) {
+  const docs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+  for (let offset = 0; offset < ids.length; offset += 20) {
+    for (const status of statuses.length ? statuses : [null]) {
+      let query = hrDbAdmin.collection(collection).where("employeeId", "in", ids.slice(offset, offset + 20));
+      if (status) query = query.where("status", "==", status);
+      const page = await query.limit(maximum - docs.length + 1).get();
+      if (docs.length + page.size > maximum) throw summaryLimit();
+      docs.push(...page.docs);
+    }
+  }
+  return { docs };
+}
+
 
 const COLLECTION = "employeeDocuments";
 const BATCHES = "documentUploadBatches";
@@ -71,15 +109,15 @@ function timestampToIso(value: unknown): string | null {
   return null;
 }
 
-export async function GET(request: NextRequest) {
-  try {
-    const access = await assertHrAccess(request, "view");
+export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
+    const access = security.actor;
     const ownProfileOnly = access.permissions.dp?.collaborators?.ownProfileOnly === true;
     const ownEmployeeId = access.userDoc.id;
     const accessSettings = await loadEmployeeDocumentAccessSettings(access);
-    const visibleEmployeeIds = await loadVisibleEmployeeIds(access);
+    const visibleEmployeeIds = await loadVisibleEmployeeIds(access, 500);
+    const ids = ownProfileOnly ? [...visibleEmployeeIds].filter((id) => id === ownEmployeeId) : [...visibleEmployeeIds];
 
-    const snap = await hrDbAdmin.collection(COLLECTION).get();
+    const snap = await scopedRows(COLLECTION, ids, 2000);
     const summaries = new Map<string, EmployeeDocumentSummary>();
 
     for (const doc of snap.docs) {
@@ -92,7 +130,7 @@ export async function GET(request: NextRequest) {
       if (ownProfileOnly && employeeId !== ownEmployeeId) continue;
       const subject = buildEmployeeDocumentAccessSubject(access, accessSettings, employeeId);
       if (!canAccessDocument(
-        { documentTypeCode: data.documentTypeCode, category: data.category, accessLevel: data.accessLevel },
+        { accessPolicyId: data.accessPolicyId, documentTypeCode: data.documentTypeCode, category: data.category, accessLevel: data.accessLevel },
         subject,
         accessSettings.visibilityConfig,
       ).allowed) continue;
@@ -115,7 +153,8 @@ export async function GET(request: NextRequest) {
       summaries.set(employeeId, summary);
     }
 
-    const batchSnap = await hrDbAdmin.collection(BATCHES).get();
+    const batchSnap = await scopedRows(BATCHES, ids, 100, [...REVIEW_BATCH_STATUSES]);
+    let itemReads = 0;
     for (const batch of batchSnap.docs) {
       if (!REVIEW_BATCH_STATUSES.has(String(batch.get("status") ?? ""))) continue;
       const employeeId = String(batch.get("employeeId") ?? "").trim();
@@ -124,11 +163,13 @@ export async function GET(request: NextRequest) {
 
       const summary = summaries.get(employeeId) ?? emptySummary(employeeId);
       const subject = buildEmployeeDocumentAccessSubject(access, accessSettings, employeeId);
-      const itemSnap = await hrDbAdmin.collection(BATCH_ITEMS).where("batchId", "==", batch.id).get();
+      const itemSnap = await hrDbAdmin.collection(BATCH_ITEMS).where("batchId", "==", batch.id).limit(2001 - itemReads).get();
+      itemReads += itemSnap.size;
+      if (itemReads > 2000) throw summaryLimit();
       const unresolvedFiles = itemSnap.docs.filter((item) => {
         if (!UNRESOLVED_ITEM_STATUSES.has(String(item.get("status") ?? ""))) return false;
         return canAccessDocument(
-          { documentTypeCode: item.get("documentTypeCode"), category: item.get("category"), accessLevel: item.get("accessLevel") },
+          { accessPolicyId: item.get("accessPolicyId"), documentTypeCode: item.get("documentTypeCode"), category: item.get("category"), accessLevel: item.get("accessLevel") },
           subject,
           accessSettings.visibilityConfig,
         ).allowed;
@@ -141,10 +182,4 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({ summaries: Array.from(summaries.values()) });
-  } catch (cause) {
-    return NextResponse.json(
-      { error: cause instanceof Error ? cause.message : "Falha ao carregar resumo de documentos." },
-      { status: 403 }
-    );
-  }
-}
+});

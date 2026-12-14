@@ -1,4 +1,5 @@
 import "server-only";
+import { PdvSourceStageError, pdvSourceBoundary, pdvHttpFailureCode } from "./pdv-source-diagnostics";
 
 import { dbAdmin } from '@/lib/firebase-admin';
 import { syncDayAdmin as syncPdvDay } from '../../../functions/src/pdv-sync';
@@ -85,9 +86,44 @@ async function pdvGet(path: string): Promise<unknown> {
   return pdvGetWithAccessToken(path, accessToken);
 }
 
-async function pdvGetWithAccessToken(path: string, accessToken: string): Promise<unknown> {
+export type PdvReadLimits = { timeoutMs: number; maxBytes: number; maxRows: number; signal?: AbortSignal; deadlineAt?: number; onBytes?: (bytes: number) => void };
+function pdvReadSignal(limits: PdvReadLimits) {
+  limits.signal?.throwIfAborted();
+  const remaining = limits.deadlineAt === undefined ? limits.timeoutMs : limits.deadlineAt - Date.now();
+  if (remaining <= 0) throw new PdvApiError("Prazo da coleta PDV encerrado.", "EVIDENCE_DEADLINE");
+  return AbortSignal.any([AbortSignal.timeout(Math.min(limits.timeoutMs, remaining)), ...(limits.signal ? [limits.signal] : [])]);
+}
+async function boundedPdvJson(response: Response, limits: PdvReadLimits): Promise<unknown> {
+  if (Number(response.headers.get("content-length")) > limits.maxBytes) throw new PdvApiError("Resposta PDV excede o limite de bytes.", "EVIDENCE_LIMIT");
+  const reader = response.body?.getReader();
+  if (!reader) throw new PdvApiError("Resposta PDV sem corpo.", "BAD_JSON");
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    while (true) {
+      limits.signal?.throwIfAborted();
+      const part = await reader.read(); if (part.done) break;
+      limits.signal?.throwIfAborted();
+      limits.onBytes?.(part.value.byteLength);
+      size += part.value.byteLength;
+      if (size > limits.maxBytes) throw new PdvApiError("Resposta PDV excede o limite de bytes.", "EVIDENCE_LIMIT");
+      chunks.push(part.value);
+    }
+    let value: unknown;
+    try { value = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+    catch { throw new PdvApiError("JSON PDV inválido.", "BAD_JSON"); }
+    const arrays = Array.isArray(value) ? [value] : value && typeof value === "object" ? Object.values(value).filter(Array.isArray) : [];
+    if (arrays.some(rows => rows.length >= limits.maxRows)) throw new PdvApiError("Quantidade de registros PDV excedida.", "EVIDENCE_LIMIT");
+    return value;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
+async function pdvGetWithAccessToken(path: string, accessToken: string, limits?: PdvReadLimits): Promise<unknown> {
   const { COD_EMPRESA, API_TOKEN } = getEnv();
   const response = await fetch(`${BASE_URL}${path}`, {
+    ...(limits ? { signal: pdvReadSignal(limits) } : {}),
     headers: {
       Authorization: `Bearer ${accessToken}`,
       CodEmpresa: COD_EMPRESA,
@@ -97,20 +133,26 @@ async function pdvGetWithAccessToken(path: string, accessToken: string): Promise
     cache: 'no-store',
   });
   if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new PdvApiError(`Falha ao consultar o PDV Legal (HTTP ${response.status}).`, 'FETCH_FAILED', detail.slice(0, 300));
+    const detail = limits ? "" : await response.text().catch(() => '');
+    throw new PdvApiError(`Falha ao consultar o PDV Legal (HTTP ${response.status}).`, limits ? pdvHttpFailureCode(response.status) : 'FETCH_FAILED', detail.slice(0, 300));
   }
-  return response.json().catch(() => null);
+  return limits ? boundedPdvJson(response, limits) : response.json().catch(() => null);
 }
 
-export async function fetchPdvLegalCashMovementSources(accessToken: string, date: string) {
+export async function fetchPdvLegalCashMovementSources(accessToken: string, date: string, limits?: PdvReadLimits) {
   const encodedDate = encodeURIComponent(date);
   const [withdrawals, supplies, paymentMethods] = await Promise.all([
-    pdvGetWithAccessToken(`/sangriasuprimento/getSangria/${encodedDate}`, accessToken),
-    pdvGetWithAccessToken(`/sangriasuprimento/getSuprimento/${encodedDate}`, accessToken),
-    pdvGetWithAccessToken("/formapagamentopdv/get", accessToken),
+    limits ? pdvSourceBoundary("withdrawals_fetch", () => pdvGetWithAccessToken(`/sangriasuprimento/getSangria/${encodedDate}`, accessToken, limits), limits) : pdvGetWithAccessToken(`/sangriasuprimento/getSangria/${encodedDate}`, accessToken),
+    limits ? pdvSourceBoundary("supplies_fetch", () => pdvGetWithAccessToken(`/sangriasuprimento/getSuprimento/${encodedDate}`, accessToken, limits), limits) : pdvGetWithAccessToken(`/sangriasuprimento/getSuprimento/${encodedDate}`, accessToken),
+    limits ? pdvSourceBoundary("payment_methods_fetch", () => pdvGetWithAccessToken("/formapagamentopdv/get", accessToken, limits), limits) : pdvGetWithAccessToken("/formapagamentopdv/get", accessToken),
   ]);
   return { withdrawals, supplies, paymentMethods };
+}
+
+/** Native operator closings, scoped by closing day and filial. No coupon/sales writes. */
+export async function fetchPdvLegalCashConferences(accessToken: string, date: string, filialId: string, limits?: PdvReadLimits): Promise<unknown> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d+$/.test(filialId)) throw new PdvApiError("Escopo da conferência inválido.", "INVALID_SCOPE");
+  return pdvGetWithAccessToken(`/conferenciacaixa/get/${date}/${date}/${filialId}`, accessToken, limits);
 }
 
 /** Leitura leve para listas ao vivo: só as sangrias do dia, sem suprimentos. */
@@ -134,8 +176,8 @@ export async function fetchPdvLegalProfiles(): Promise<PdvLegalProfile[]> {
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }
 
-export async function fetchPdvLegalUsers(): Promise<PdvLegalUser[]> {
-  const rows = responseRows(await pdvGet('/usuariopdv/get'));
+export async function fetchPdvLegalUsers(accessToken?: string, limits?: PdvReadLimits): Promise<PdvLegalUser[]> {
+  const rows = responseRows(await (accessToken ? pdvGetWithAccessToken('/usuariopdv/get', accessToken, limits) : pdvGet('/usuariopdv/get')));
   return rows.flatMap(value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
     const row = value as Record<string, unknown>;
@@ -272,10 +314,14 @@ export async function updatePdvLegalUserAccess(params: {
   userId: string;
   filialId: string;
   profileId?: string | null;
+  newPassword?: string;
 }): Promise<PdvLegalUser> {
   const cleanId = params.userId.trim();
   if (!/^\d+$/.test(cleanId)) throw new PdvApiError('Código de usuário do PDV inválido.', 'USER_ID_INVALID');
   const requestedProfileId = params.profileId?.trim() || null;
+  if (params.newPassword !== undefined && !/^[1-9]\d{3}$/.test(params.newPassword)) {
+    throw new PdvApiError('A senha do PDV deve ter 4 números e não pode começar com zero.', 'USER_PASSWORD_INVALID');
+  }
   if (!/^\d+$/.test(params.filialId) || (requestedProfileId !== null && !/^\d+$/.test(requestedProfileId))) {
     throw new PdvApiError('Filial ou perfil do PDV inválido.', 'USER_ACCESS_INVALID');
   }
@@ -289,7 +335,7 @@ export async function updatePdvLegalUserAccess(params: {
   const password = current.senha;
   const currentProfileId = String(current.codperfil ?? current.codPerfil ?? current.codigoPerfil ?? '').trim();
   const targetProfileId = requestedProfileId ?? currentProfileId;
-  if (!name || (typeof password !== 'number' && typeof password !== 'string')) {
+  if (!name || (params.newPassword === undefined && typeof password !== 'number' && typeof password !== 'string')) {
     throw new PdvApiError('O PDV não retornou os dados necessários para preservar usuário e senha.', 'USER_UPDATE_DATA_MISSING');
   }
   if (!/^\d+$/.test(targetProfileId)) {
@@ -312,7 +358,7 @@ export async function updatePdvLegalUserAccess(params: {
       nome: name,
       codFilial: Number(params.filialId),
       codperfil: Number(targetProfileId),
-      senha: Number(password),
+      senha: Number(params.newPassword ?? password),
       isEntregador: current.isEntregador === true,
       codRefExterna: typeof current.codRefExterna === 'number' ? current.codRefExterna : 0,
       ativo: current.ativo !== false,
@@ -327,6 +373,14 @@ export async function updatePdvLegalUserAccess(params: {
   const updated = await findPdvLegalUser({ name, filialId: params.filialId, id: cleanId });
   if (!updated || updated.filialId !== params.filialId || updated.profileId !== targetProfileId) {
     throw new PdvApiError('O PDV Legal não confirmou a nova filial e o novo perfil.', 'USER_UPDATE_NOT_CONFIRMED');
+  }
+  if (params.newPassword !== undefined) {
+    const confirmed = await pdvGet(`/usuariopdv/get/${encodeURIComponent(cleanId)}`);
+    const savedPassword = confirmed && typeof confirmed === 'object' && !Array.isArray(confirmed)
+      ? (confirmed as Record<string, unknown>).senha : undefined;
+    if (String(savedPassword) !== String(Number(params.newPassword))) {
+      throw new PdvApiError('O PDV Legal não confirmou a nova senha.', 'USER_PASSWORD_NOT_CONFIRMED');
+    }
   }
   return updated;
 }
@@ -463,7 +517,7 @@ function parseCouponsResponse(raw: unknown): { coupons: any[]; format: string } 
   throw new PdvApiError('Resposta de cupons em formato não reconhecido.', 'UNEXPECTED_TYPE', String(raw).slice(0, 100));
 }
 
-export async function getAccessToken() {
+export async function getAccessToken(limits?: PdvReadLimits) {
   const { COD_EMPRESA, API_TOKEN, USERNAME, PASSWORD } = getEnv();
 
   const params = new URLSearchParams();
@@ -474,6 +528,7 @@ export async function getAccessToken() {
   const authString = Buffer.from(`${COD_EMPRESA}:${API_TOKEN}`).toString('base64');
 
   const response = await fetch(`${BASE_URL}/token`, {
+    ...(limits ? { signal: pdvReadSignal(limits) } : {}),
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -484,14 +539,15 @@ export async function getAccessToken() {
   });
 
   if (!response.ok) {
-    const error = await response.text().catch(() => '');
-    throw new PdvApiError(`Falha na autenticação com o PDV Legal (HTTP ${response.status}).`, 'AUTH_FAILED', error.slice(0, 300));
+    const error = limits ? "" : await response.text().catch(() => '');
+    throw new PdvApiError(`Falha na autenticação com o PDV Legal (HTTP ${response.status}).`, limits ? pdvHttpFailureCode(response.status) : 'AUTH_FAILED', error.slice(0, 300));
   }
 
   let data: any;
   try {
-    data = await response.json();
-  } catch {
+    data = limits ? await boundedPdvJson(response, limits) : await response.json();
+  } catch (error) {
+    if (limits && (error instanceof PdvSourceStageError || error instanceof DOMException || error instanceof PdvApiError && ["EVIDENCE_LIMIT", "EVIDENCE_DEADLINE"].includes(error.code))) throw error;
     throw new PdvApiError('Resposta de autenticação do PDV Legal não é JSON válido.', 'AUTH_BAD_JSON');
   }
   if (!data?.access_token) {
@@ -503,13 +559,14 @@ export async function getAccessToken() {
 /**
  * Busca cupons exaustivamente (Paginado) no servidor.
  */
-export async function fetchAllCouponsForDay(accessToken: string, date: string, filialId: string) {
+export async function fetchAllCouponsForDay(accessToken: string, date: string, filialId: string, limits?: PdvReadLimits) {
   const { COD_EMPRESA, API_TOKEN } = getEnv();
   console.log(`[PDV Legal] Iniciando coleta: ${date} (Filial: ${filialId})`);
 
   const url = `${BASE_URL}/cupom/get/${date}/${date}/${filialId}`;
 
   const response = await fetch(url, {
+    ...(limits ? { signal: pdvReadSignal(limits) } : {}),
     headers: {
       'Authorization': `Bearer ${accessToken}`,
       'CodEmpresa': COD_EMPRESA,
@@ -518,19 +575,29 @@ export async function fetchAllCouponsForDay(accessToken: string, date: string, f
   });
 
   if (!response.ok) {
-    const errorText = await response.text().catch(() => '');
-    console.error(`[PDV Legal] Erro na API: ${response.status} - ${errorText}`);
+    const errorText = limits ? "" : await response.text().catch(() => '');
+    console.error(`[PDV Legal] Erro na API: ${response.status}`);
     // Antes retornava [] silenciosamente → erro de API virava "0 cupons".
-    throw new PdvApiError(`Falha ao buscar cupons da filial ${filialId} (HTTP ${response.status}).`, 'FETCH_FAILED', errorText.slice(0, 300));
+    throw new PdvApiError(`Falha ao buscar cupons da filial ${filialId} (HTTP ${response.status}).`, limits ? pdvHttpFailureCode(response.status) : 'FETCH_FAILED', errorText.slice(0, 300));
   }
 
   let raw: unknown;
   try {
-    raw = await response.json();
-  } catch {
+    raw = limits ? await boundedPdvJson(response, limits) : await response.json();
+  } catch (error) {
+    if (limits && (error instanceof PdvSourceStageError || error instanceof DOMException || error instanceof PdvApiError && ["EVIDENCE_LIMIT", "EVIDENCE_DEADLINE"].includes(error.code))) throw error;
     throw new PdvApiError(`Resposta de cupons (${date}) não é JSON válido.`, 'COUPONS_BAD_JSON');
   }
-  const { coupons, format } = parseCouponsResponse(raw);
+  let parsed: ReturnType<typeof parseCouponsResponse>;
+  try { parsed = parseCouponsResponse(raw); }
+  catch (error) { if (!limits) throw error; throw new PdvApiError("Formato de cupons PDV inválido.", "COUPONS_INVALID"); }
+  const { coupons, format } = parsed;
+  if (limits) {
+    const envelope = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    if (format === "empty-object" || (format === "paginated" && !Array.isArray(envelope.data))
+      || coupons.length >= limits.maxRows || [envelope.totalCount, envelope.totalRecords].some(value => (typeof value === "number" || typeof value === "string") && Number(value) > coupons.length)
+      || envelope.hasMore === true || envelope.hasNextPage === true || envelope.nextPage != null) throw new PdvApiError("Coleta de cupons limitada ou incompleta.", "COUPONS_INCOMPLETE");
+  }
   console.log(`[PDV Legal] ${date}: Recebidos ${coupons.length} cupons (formato: ${format}).`);
   return coupons;
 }

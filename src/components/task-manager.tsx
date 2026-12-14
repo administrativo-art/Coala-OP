@@ -116,7 +116,7 @@ function isTaskDueToday(task: Task) {
 
 export function TaskManager() {
     const { allTasks, legacyTasks, loading } = useAllTasks();
-    const { users } = useAuth();
+    const { users } = useAuth({ directory: true });
     const { kiosks } = useKiosks();
     const { profiles } = useProfiles();
     const {

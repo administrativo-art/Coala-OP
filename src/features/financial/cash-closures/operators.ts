@@ -6,6 +6,7 @@ import type {
   CashClosureStatus,
 } from "./types";
 import { isCents, linePdvSalesSource, pdvSalesCents, sumCashDifferences, sumPdvSales } from "./dre-contract";
+import { financeExpectedCentsForLine } from "./supply-classification";
 
 function documentIdPart(value: string) {
   return value.trim().replaceAll("/", "%2F");
@@ -31,9 +32,15 @@ export function emptyCashClosureDepositState(): CashClosureDepositState {
 }
 
 function aggregateOperatorLines(lines: CashClosureLine[]) {
+  const pdvCashDifferences = sumCashDifferences(lines.filter(line => line.channel === "cash").map(line => {
+    const difference = line.reportedDifferenceCents;
+    return { version: 1 as const,
+      shortageCents: isCents(difference) ? Math.max(0, -difference) : null,
+      surplusCents: isCents(difference) ? Math.max(0, difference) : null };
+  }));
   const cashDifferences = sumCashDifferences(lines.filter(line => line.channel === "cash").map(line => {
-    const difference = isCents(line.countedCents) && isCents(line.expectedCents)
-      ? line.countedCents - line.expectedCents : null;
+    const difference = !line.nativeConferenceMissing && isCents(line.countedCents) && isCents(line.expectedCents)
+      ? line.countedCents - financeExpectedCentsForLine(line) : null;
     return { version: 1 as const,
       shortageCents: difference === null ? null : Math.max(0, -difference),
       surplusCents: difference === null ? null : Math.max(0, difference) };
@@ -70,6 +77,7 @@ function aggregateOperatorLines(lines: CashClosureLine[]) {
 
   return {
     pdvSales: sumPdvSales(lines.map(linePdvSalesSource)),
+    pdvCashDifferences,
     cashDifferences,
     expectedTotalCents,
     reportedTotalCents,
@@ -98,7 +106,16 @@ export function buildCashClosureOperators(input: {
 
   const operators = [...grouped.entries()].map(([operatorId, lines]): CashClosureOperator => {
     const existing = existingByOperator.get(operatorId);
-    const aggregates = aggregateOperatorLines(lines);
+    const currentAggregates = aggregateOperatorLines(lines);
+    // An approved independent source is a financial snapshot, not a recalculation from imported lines.
+    const frozen = existing?.status === "approved" && existing.approvedDepositCountReference;
+    const aggregates = frozen ? Object.fromEntries(Object.entries(currentAggregates).map(([key, value]) =>
+      [key, existing[key as keyof CashClosureOperator] ?? value])) as typeof currentAggregates : currentAggregates;
+    const currentReference = lines.find(line => line.channel === "cash")?.independentCountReference;
+    const depositCountAuditState = existing?.approvedDepositCountReference
+      ? !currentReference ? "unknown" as const
+        : currentReference.key === existing.approvedDepositCountReference.key && currentReference.version === existing.approvedDepositCountReference.version ? "current" as const : "stale" as const
+      : undefined;
     const approved = existing?.status === "approved" || (!existing && legacyApproved);
     const status = existing?.status ?? (approved ? "approved" : input.closure.status === "reopened" ? "reopened" : "draft");
     const cashDeposit = existing?.cashDeposit ?? (approved
@@ -122,6 +139,8 @@ export function buildCashClosureOperators(input: {
       countingSessionId: existing?.countingSessionId ?? null,
       countingSessionFinalizedAt: existing?.countingSessionFinalizedAt ?? null,
       approvedSourceHash: existing?.approvedSourceHash ?? null,
+      ...(depositCountAuditState ? { depositCountAuditState } : {}),
+      ...(existing?.approvedDepositCountReference ? { approvedDepositCountReference: existing.approvedDepositCountReference } : {}),
       approvedWithDivergence: approved
         ? aggregates.divergentLineCount > 0 || aggregates.reportedDivergentLineCount > 0
         : existing?.approvedWithDivergence ?? false,
@@ -207,8 +226,13 @@ export function withCashClosureOperatorAggregate(
   now = closure.updatedAt,
 ): CashClosure {
   if (operators.length === 0) {
+    const knownEmpty = closure.operatorCount === 0 && pdvSalesCents(closure.pdvSales) !== null;
+    const approvedLegacy = closure.status === "approved";
     return {
       ...closure,
+      dreSelectedCashDifferences: knownEmpty ? sumCashDifferences([])
+        : approvedLegacy ? closure.finalizedCashDifferences ?? null : null,
+      drePdvFallbackOperatorCount: knownEmpty || approvedLegacy ? 0 : null,
       finalizedCashDifferences: closure.finalizedCashDifferences
         ?? (closure.operatorCount === 0 && pdvSalesCents(closure.pdvSales) !== null
           ? sumCashDifferences([])
@@ -222,10 +246,14 @@ export function withCashClosureOperatorAggregate(
   }
   const approved = operators.filter((operator) => operator.status === "approved");
   const cashDeposit = aggregateDeposit(operators);
-  const status = closureStatusFromOperators(closure.status, operators);
+  const hasStaleCountAudit = operators.some(operator => operator.depositCountAuditState === "stale");
+  const status = hasStaleCountAudit ? "pending_review" : closureStatusFromOperators(closure.status, operators);
   return {
     ...closure,
     finalizedCashDifferences: sumCashDifferences(approved.map(operator => operator.cashDifferences)),
+    dreSelectedCashDifferences: sumCashDifferences(operators.map(operator =>
+      operator.status === "approved" ? operator.cashDifferences : operator.pdvCashDifferences)),
+    drePdvFallbackOperatorCount: operators.length - approved.length,
     status,
     operatorCount: operators.length,
     finalizedOperatorCount: approved.length,

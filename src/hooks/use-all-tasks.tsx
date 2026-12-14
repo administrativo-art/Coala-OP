@@ -13,6 +13,7 @@ import { type Task, type RepositionActivity } from '@/types';
 import { canAccessUnit, resolveUnitAccess } from '@/lib/unit-access';
 
 export interface LegacyTask {
+  hasMore?: boolean;
   id: string;
   type: string;
   title: string;
@@ -69,7 +70,7 @@ export const AllTasksProvider = ({ children }: { children: React.ReactNode }) =>
   const { user, permissions, isDefaultAdmin, loading: authLoading } = useAuth();
   const { tasks, loading: tasksLoading } = useTasks();
   const { activities: repositionActivities, loading: repositionLoading } = useReposition();
-  const { requests: returnRequests, loading: returnsLoading } = useReturnRequests();
+  const { requests: returnRequests, loading: returnsLoading, notificationsHasMore } = useReturnRequests({ mode: 'notifications' });
   const { auditSessions, loading: auditLoading } = useStockAudit();
 
   const shouldLoadTasks = !!user;
@@ -156,6 +157,10 @@ export const AllTasksProvider = ({ children }: { children: React.ReactNode }) =>
     });
 
     if (permissions.stock.returns.updateStatus) {
+        if (notificationsHasMore) {
+            allLegacyTasks.push({ id: 'return-more', hasMore: true, type: 'Avaria', title: 'Outros chamados em andamento',
+                description: 'Abra a gestão de avarias para consultar todos os chamados.', link: '/dashboard/stock/returns', icon: ShieldAlert });
+        }
         returnRequests.forEach(request => {
             if (coveredLegacyOrigins.has(`return_request:${request.id}`)) {
                 return;
@@ -174,7 +179,7 @@ export const AllTasksProvider = ({ children }: { children: React.ReactNode }) =>
     }
     
     return allLegacyTasks;
-  }, [user, permissions, repositionActivities, returnRequests, tasks, loading]);
+  }, [user, permissions, repositionActivities, returnRequests, notificationsHasMore, tasks, loading]);
 
   const taskNotifications: LegacyTask[] = useMemo(() => {
     const newTaskNotifications = allTasks

@@ -1,15 +1,37 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 
 import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
 
 assertFirestoreEmulatorSafety({ projectId: 'demo-coala-repository' });
 const { dbAdmin } = await import('../../src/lib/firebase-admin.ts');
-const { defaultGuestPermissions } = await import('../../src/types/index.ts');
-const { createShiftSwap, decideShiftSwap, listOwnShiftSwaps, listShiftSwapOptions } = await import('../../src/features/dp/shift-swaps/contract.server.ts');
+const { defaultGuestPermissions, defaultAdminPermissions } = await import('../../src/types/index.ts');
+const { createShiftSwap, decideShiftSwap, listOwnShiftSwaps, listShiftSwapOptions, listDpShiftSwaps } = await import('../../src/features/dp/shift-swaps/contract.server.ts');
 
 const plusDays = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+async function setupTimeCoverage(workspaceId, unitId, dpUid) {
+  const profileId = `${dpUid}-profile`;
+  const coverageId = createHash('sha256').update(`${workspaceId}:time:unit:${unitId}`).digest('hex');
+  const permissions = structuredClone(defaultGuestPermissions);
+  permissions.dp.view = true;
+  permissions.dp.requests.review = true;
+  await Promise.all([
+    dbAdmin.collection('users').doc(dpUid).set({ isActive: true, username: 'DP', profileId,
+      unitAccessScope: 'selected', unitAccessUnitIds: [unitId] }),
+    dbAdmin.collection('profiles').doc(profileId).set({ permissions: { dp: { view: true, requests: { view: true, review: true } } }, isDefaultAdmin: false }),
+    dbAdmin.collection('dp_responsibilityCoverages').doc(coverageId).set({ workspaceId, activity: 'time',
+      scope: { kind: 'unit', id: unitId }, levels: [{ kind: 'people', personIds: [dpUid] }], state: 'active', version: 1 }),
+  ]);
+  return { actor: { decoded: { uid: dpUid, email: `${dpUid}@example.test` },
+    userDoc: { id: dpUid, username: 'DP', unitAccessScope: 'selected', unitAccessUnitIds: [unitId] },
+    profileId, permissions, isDefaultAdmin: false, workspace_id: workspaceId },
+  cleanup: () => Promise.all([
+    dbAdmin.collection('users').doc(dpUid).delete(), dbAdmin.collection('profiles').doc(profileId).delete(),
+    dbAdmin.collection('dp_responsibilityCoverages').doc(coverageId).delete(),
+  ]) };
+}
 
 test('troca de turno usa contrato central, exige o aceite da outra pessoa e preserva a escala na recusa', async () => {
   const prefix = `shift-swap-${randomUUID().slice(0, 8)}`;
@@ -17,6 +39,7 @@ test('troca de turno usa contrato central, exige o aceite da outra pessoa e pres
   const requesterUid = `${prefix}-requester`;
   const targetUid = `${prefix}-target`;
   const outsiderUid = `${prefix}-outsider`;
+  const dpUid = `${prefix}-dp`;
   const unitId = `${prefix}-unit`;
   const journeyId = `${prefix}-journey`;
   const morningId = `${prefix}-morning`;
@@ -40,6 +63,7 @@ test('troca de turno usa contrato central, exige o aceite da outra pessoa e pres
   const requester = actor(requesterUid, 'Ana');
   const target = actor(targetUid, 'Bia');
   const outsider = actor(outsiderUid, 'Clara');
+  let dpCoverage;
   const evidence = (context, operationId) => ({ authenticatedUid: context.decoded.uid, authenticatedEmail: context.decoded.email,
     actorName: context.userDoc.username, authTime: '2026-10-21T12:00:00.000Z', signInProvider: 'password',
     ipAddress: '127.0.0.1', userAgent: 'integration-test', operationId });
@@ -63,6 +87,7 @@ test('troca de turno usa contrato central, exige o aceite da outra pessoa e pres
       shifts.rejectOffered.set(shift(secondDate, requesterUid, 'Ana', '08:00', '16:00', morningId)),
       shifts.rejectRequested.set(shift(secondDate, targetUid, 'Bia', '14:00', '22:00', afternoonId)),
     ]);
+    dpCoverage = await setupTimeCoverage(workspaceId, unitId, dpUid);
 
     const options = await listShiftSwapOptions(requester);
     assert.ok(options.ownShifts.some((item) => item.shiftId === shifts.offered.id));
@@ -90,7 +115,30 @@ test('troca de turno usa contrato central, exige o aceite da outra pessoa e pres
 
     const acceptOperation = randomUUID();
     const accepted = await decideShiftSwap(target, created.request.id, { action: 'accept', expectedVersion: 1, operationId: acceptOperation }, evidence(target, acceptOperation));
-    assert.equal(accepted.request.status, 'accepted');
+    assert.equal(accepted.request.status, 'awaiting_dp');
+    assert.deepEqual([(await shifts.offered.get()).get('userId'), (await shifts.requested.get()).get('userId')], [requesterUid, targetUid]);
+    await dbAdmin.collection('dp_shiftSwapRequests').doc(`${prefix}-outside`).set({ workspaceId, status: 'awaiting_dp',
+      createdAt: new Date(Date.now() + 60_000), offeredShift: { unitId: `${prefix}-outside-unit` } });
+    const firstPage = await listDpShiftSwaps(dpCoverage.actor, { limit: 1 });
+    assert.equal(firstPage.requests.length, 0);
+    assert.ok(firstPage.nextCursor);
+    const secondPage = await listDpShiftSwaps(dpCoverage.actor, { limit: 1, cursor: firstPage.nextCursor });
+    assert.equal(secondPage.requests.some((item) => item.id === created.request.id && item.viewerActions.approveDp), true);
+    await dpCoverage.cleanup();
+    await assert.rejects(decideShiftSwap(dpCoverage.actor, created.request.id,
+      { action: 'approve_dp', expectedVersion: 2, operationId: randomUUID() }, evidence(dpCoverage.actor, randomUUID())),
+    { code: 'DP_TIME_COVERAGE_NOT_CONFIGURED' });
+    dpCoverage = await setupTimeCoverage(workspaceId, unitId, dpUid);
+    const adminOutsideCoverage = { ...dpCoverage.actor, decoded: { uid: outsiderUid },
+      userDoc: { id: outsiderUid, unitAccessScope: 'all' }, permissions: structuredClone(defaultAdminPermissions), isDefaultAdmin: true };
+    await assert.rejects(decideShiftSwap(adminOutsideCoverage, created.request.id,
+      { action: 'approve_dp', expectedVersion: 2, operationId: randomUUID() }, evidence(outsider, randomUUID())),
+    { code: 'DP_TIME_COVERAGE_FORBIDDEN' });
+    const dpApproveOperation = randomUUID();
+    const dpApproved = await decideShiftSwap(dpCoverage.actor, created.request.id,
+      { action: 'approve_dp', expectedVersion: 2, operationId: dpApproveOperation }, evidence(dpCoverage.actor, dpApproveOperation));
+    assert.equal(dpApproved.request.status, 'accepted');
+    assert.deepEqual(dpApproved.request.events.slice(-2).map((item) => item.action), ['colleague_accepted', 'accepted']);
     assert.equal(accepted.request.events.at(-1).evidence.authenticatedUid, targetUid);
     assert.equal((await decideShiftSwap(target, created.request.id, { action: 'accept', expectedVersion: 1, operationId: acceptOperation },
       evidence(target, acceptOperation))).request.status, 'accepted');
@@ -114,6 +162,7 @@ test('troca de turno usa contrato central, exige o aceite da outra pessoa e pres
     const [rejectedOffered, rejectedRequested] = await Promise.all([shifts.rejectOffered.get(), shifts.rejectRequested.get()]);
     assert.deepEqual([rejectedOffered.get('userId'), rejectedRequested.get('userId')], [requesterUid, targetUid]);
   } finally {
+    if (dpCoverage) await dpCoverage.cleanup();
     const requestDocs = await dbAdmin.collection('dp_shiftSwapRequests').where('workspaceId', '==', workspaceId).limit(20).get();
     const historyDocs = await dbAdmin.collection('dp_shiftReferenceHistory').where('scheduleId', '==', scheduleId).limit(20).get();
     const notificationDocs = await dbAdmin.collection('userNotifications').where('workspaceId', '==', workspaceId).limit(20).get();
@@ -127,13 +176,13 @@ test('troca de turno usa contrato central, exige o aceite da outra pessoa e pres
 });
 
 test('troca em revisão ativa aplica overlay atômico e torna edição de rascunho conflitante', async () => {
-  const { createHash } = await import('node:crypto');
   const { readOfficialScheduleShifts } = await import('../../src/features/dp/schedules/official-revision.server.ts');
   const { scheduleShiftFingerprint, mergeScheduleDraft } = await import('../../src/lib/dp-schedule-publication.ts');
   const prefix = `shift-swap-revision-${randomUUID().slice(0, 8)}`;
   const workspaceId = `${prefix}-workspace`;
   const requesterUid = `${prefix}-requester`;
   const targetUid = `${prefix}-target`;
+  const dpUid = `${prefix}-dp`;
   const unitId = `${prefix}-unit`;
   const journeyId = `${prefix}-journey`;
   const schedule = dbAdmin.collection('dp_schedules').doc(`${prefix}-schedule`);
@@ -153,6 +202,7 @@ test('troca em revisão ativa aplica overlay atômico e torna edição de rascun
     permissions, isDefaultAdmin: false, workspace_id: workspaceId });
   const requester = actor(requesterUid, 'Ana');
   const target = actor(targetUid, 'Bia');
+  let dpCoverage;
   const evidence = (context, operationId) => ({ authenticatedUid: context.decoded.uid,
     authenticatedEmail: context.decoded.email, actorName: context.userDoc.username,
     authTime: '2026-10-21T12:00:00.000Z', signInProvider: 'password', ipAddress: '127.0.0.1',
@@ -180,6 +230,7 @@ test('troca em revisão ativa aplica overlay atômico e torna edição de rascun
       schedule.collection('shifts').doc('offered').set({ ...offered, startTime: '06:00' }),
       schedule.collection('shifts').doc('requested').set({ ...requested, startTime: '12:00' }),
     ]);
+    dpCoverage = await setupTimeCoverage(workspaceId, unitId, dpUid);
     const options = await listShiftSwapOptions(requester);
     assert.ok(options.ownShifts.some((item) => item.shiftId === offered.id && item.startTime === '08:00'));
     assert.ok(options.candidateShifts.some((item) => item.shiftId === requested.id && item.startTime === '14:00'));
@@ -189,7 +240,12 @@ test('troca em revisão ativa aplica overlay atômico e torna edição de rascun
     const acceptId = randomUUID();
     const accepted = await decideShiftSwap(target, created.request.id,
       { action: 'accept', expectedVersion: 1, operationId: acceptId }, evidence(target, acceptId));
-    assert.equal(accepted.request.status, 'accepted');
+    assert.equal(accepted.request.status, 'awaiting_dp');
+    assert.equal((await schedule.get()).get('operationalVersion'), 0);
+    const dpApproveId = randomUUID();
+    const approved = await decideShiftSwap(dpCoverage.actor, created.request.id,
+      { action: 'approve_dp', expectedVersion: 2, operationId: dpApproveId }, evidence(dpCoverage.actor, dpApproveId));
+    assert.equal(approved.request.status, 'accepted');
     const official = await readOfficialScheduleShifts({ scheduleId: schedule.id });
     const byId = new Map(official.shifts.map((shift) => [shift.id, shift]));
     assert.equal(byId.get('offered').userId, targetUid);
@@ -218,8 +274,12 @@ test('troca em revisão ativa aplica overlay atômico e torna edição de rascun
         changes: [{ shiftId: 'requested', previous, next: { ...previous, startTime: '15:00' } }] });
     });
     const staleDecisionId = randomUUID();
-    const stale = await decideShiftSwap(target, staleProposal.request.id,
+    const awaitingStale = await decideShiftSwap(target, staleProposal.request.id,
       { action: 'accept', expectedVersion: 1, operationId: staleDecisionId }, evidence(target, staleDecisionId));
+    assert.equal(awaitingStale.request.status, 'awaiting_dp');
+    const staleDpId = randomUUID();
+    const stale = await decideShiftSwap(dpCoverage.actor, staleProposal.request.id,
+      { action: 'approve_dp', expectedVersion: 2, operationId: staleDpId }, evidence(dpCoverage.actor, staleDpId));
     assert.equal(stale.request.status, 'stale');
     assert.equal((await schedule.get()).get('operationalVersion'), 2);
     const extraShift = { id: 'extra', scheduleId: otherSchedule.id, unitId, date, userId: requesterUid,
@@ -236,10 +296,15 @@ test('troca em revisão ativa aplica overlay atômico e torna edição de rascun
     const occupiedProposal = await createShiftSwap(requester, { scheduleId: schedule.id, offeredShiftId: requested.id,
       requestedShiftId: offered.id, operationId: occupiedId }, evidence(requester, occupiedId));
     const occupiedDecisionId = randomUUID();
-    await assert.rejects(decideShiftSwap(target, occupiedProposal.request.id,
-      { action: 'accept', expectedVersion: 1, operationId: occupiedDecisionId }, evidence(target, occupiedDecisionId)),
+    const occupiedAwaiting = await decideShiftSwap(target, occupiedProposal.request.id,
+      { action: 'accept', expectedVersion: 1, operationId: occupiedDecisionId }, evidence(target, occupiedDecisionId));
+    assert.equal(occupiedAwaiting.request.status, 'awaiting_dp');
+    const occupiedDpId = randomUUID();
+    await assert.rejects(decideShiftSwap(dpCoverage.actor, occupiedProposal.request.id,
+      { action: 'approve_dp', expectedVersion: 2, operationId: occupiedDpId }, evidence(dpCoverage.actor, occupiedDpId)),
     { code: 'SHIFT_SWAP_OTHER_OCCUPANCY' });
   } finally {
+    if (dpCoverage) await dpCoverage.cleanup();
     const requestDocs = await dbAdmin.collection('dp_shiftSwapRequests').where('workspaceId', '==', workspaceId).limit(20).get();
     const historyDocs = await dbAdmin.collection('dp_shiftReferenceHistory').where('scheduleId', '==', schedule.id).limit(20).get();
     const notificationDocs = await dbAdmin.collection('userNotifications').where('workspaceId', '==', workspaceId).limit(20).get();

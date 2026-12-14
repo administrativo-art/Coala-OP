@@ -16,7 +16,7 @@ const BRT  = 'America/Sao_Paulo';
 // Semanal: verifica se os bizneo_ids do field_map ainda existem na API.
 
 export const checkFieldMapConsistency = onSchedule(
-  { schedule: '0 4 * * 0', timeZone: BRT },  // domingo às 4h
+  { schedule: '0 4 * * 0', timeZone: BRT, secrets: ['BIZNEO_TOKEN'] },  // domingo às 4h
   async () => {
     const fieldMapSnap = await hrDb.collection('schema').doc('field_map').get();
     if (!fieldMapSnap.exists) {

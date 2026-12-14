@@ -13,12 +13,14 @@ import { repPDbAdmin } from '@/lib/firebase-rep-p-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { canAccessUserByUnit } from '@/lib/unit-access';
 
+import type { ClosingHours } from './closing-hours';
 import { competenceRange, normalizeClosurePerson, type ClosurePerson } from './closure-core';
 import { assertClosureAccess, type ClosureRecord } from './closure.server';
 import { buildMirrorSnapshot, MIRROR_RENDERER_VERSION, mirrorSnapshotHash, type MirrorAgreement, type MirrorSnapshot } from './mirror-core';
 import { mirrorFileName, renderMirrorPdf } from './mirror-pdf';
 import type { MirrorActionInput } from './schemas';
 import { actInstant, CLOSURES, closureKey } from './service.server';
+import { personClosureView } from './closure-view';
 
 type Clock = { read(): Promise<{ instant: Date }> };
 type Dependencies = { mainDb: Firestore; hrDb: Firestore; repDb: Firestore; clock: Clock };
@@ -56,7 +58,7 @@ async function packageStatus(hrDb: Firestore, pack: { status: string; signatureR
 export async function readMirrorStatus(context: ServerUserContext, competence: string, employeeUid?: string, injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   const uid = await subject(deps, context, employeeUid);
-  const closure = (await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined;
+  const closure = personClosureView((await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') return { competence, closure: closure ? { status: closure.status, version: closure.version } : null, mirror: null };
   const target = refs(deps, context.workspace_id, competence, closure.version, uid);
   const [mirror, pack] = await Promise.all([target.mirror.get(), target.closure.collection('versions').doc(String(closure.version)).collection('packages').doc(uid).get()]);
@@ -71,8 +73,9 @@ async function buildSnapshot(deps: Dependencies, workspaceId: string, competence
   const { start, end } = competenceRange(competence);
   const user = await deps.mainDb.collection('users').doc(uid).get();
   const [arp, month, reference] = await Promise.all([
-    readRepPMarkingsForMirror(workspaceId, uid, start, end, { repDb: deps.repDb }),
-    readRepPMonthOfPerson([uid, text(user.get('hrEmployeeId'))], competence, { db: deps.mainDb }),
+    readRepPMarkingsForMirror(workspaceId, uid, start, end, { repDb: deps.repDb, mainDb: deps.mainDb, hrDb: deps.hrDb }),
+    readRepPMonthOfPerson([uid, text(user.get('hrEmployeeId'))], competence, { db: deps.mainDb, hrDb: deps.hrDb },
+      { contractShifts: { workspaceId, uid } }),
     resolveEmploymentReferenceForSystem({ workspaceId, userId: uid, date: end, database: deps.mainDb }),
   ]);
   const actorIds = [...new Set((declaration?.adjustments ?? []).flatMap((item) => [item.requestedBy, item.decidedBy])
@@ -86,7 +89,7 @@ async function buildSnapshot(deps: Dependencies, workspaceId: string, competence
     workspaceId, competence, closureVersion: closure.version, manifestHash: closure.manifestHash ?? '', generatedAt: at, clockSource,
     employee: { uid, name: arp.identity?.employeeName ?? declaration?.name ?? text(user.get('username')) ?? 'Colaborador', cpf: arp.identity?.employeeCpf ?? null },
     employer: { legalName: arp.identity?.employerLegalName ?? employer?.unitName ?? null, cnpj: arp.identity?.employerCnpj ?? employer?.cnpj ?? null },
-    markings: arp.markings, shifts: month.shifts.map((shift) => ({ date: shift.date, type: shift.type as 'work' | 'day_off', startTime: shift.startTime, endTime: shift.endTime, shiftName: shift.shiftName })),
+    markings: arp.markings, shifts: month.shifts,
     declaration, truncated: arp.truncated || month.truncated,
     actors: Object.fromEntries(actors.filter((doc) => doc.exists && text(doc.get('username'))).map((doc) => [doc.id, String(doc.get('username')).slice(0, 120)])),
   });
@@ -100,7 +103,7 @@ export async function generateMirror(context: ServerUserContext, input: MirrorAc
   const deps = { ...defaults, ...injected };
   const uid = await subject(deps, context, input.employeeUid, 'close');
   const closureRef = deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, input.competence));
-  const closure = (await closureRef.get()).data() as ClosureRecord | undefined;
+  const closure = personClosureView((await closureRef.get()).data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') throw fail('PTRP_MIRROR_NOT_CLOSED', 'O espelho sai depois do fechamento do mês.', 'CONFLICT');
   if (closure.version !== input.expectedVersion) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou desde a sua leitura. Atualize e confira.', 'CONFLICT');
   const target = refs(deps, context.workspace_id, input.competence, closure.version, uid);
@@ -117,19 +120,21 @@ export async function generateMirror(context: ServerUserContext, input: MirrorAc
   return deps.hrDb.runTransaction(async (tx) => {
     const [again, current] = await Promise.all([tx.get(target.mirror), tx.get(closureRef)]);
     if (again.exists) return again.data() as MirrorRecord;
-    if (current.get('status') !== 'closed' || current.get('version') !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante a geração. Atualize e confira.', 'CONFLICT');
+    const fresh = personClosureView(current.data() as ClosureRecord | undefined, uid);
+    if (fresh?.status !== 'closed' || fresh.version !== closure.version) throw fail('PTRP_CLOSURE_VERSION_CONFLICT', 'O fechamento mudou durante a geração. Atualize e confira.', 'CONFLICT');
     tx.create(target.mirror, record);
     return record;
   });
 }
 
 /** PDF do espelho já gerado, sem gravar nada; o arquivo é sempre derivado do instantâneo. */
-export async function mirrorPdf(context: ServerUserContext, competence: string, employeeUid?: string, injected: Partial<Dependencies> = {}) {
+export async function mirrorPdf(context: ServerUserContext, competence: string, employeeUid?: string, injected: Partial<Dependencies> = {},
+  options: { hours?: ClosingHours | null } = {}) {
   const deps = { ...defaults, ...injected };
   const uid = await subject(deps, context, employeeUid);
-  const closure = (await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined;
+  const closure = personClosureView((await deps.hrDb.collection(CLOSURES).doc(closureKey(context.workspace_id, competence)).get()).data() as ClosureRecord | undefined, uid);
   if (closure?.status !== 'closed') throw fail('PTRP_MIRROR_NOT_CLOSED', 'O espelho sai depois do fechamento do mês.', 'NOT_FOUND');
   const record = (await refs(deps, context.workspace_id, competence, closure.version, uid).mirror.get()).data() as MirrorRecord | undefined;
   if (!record) throw fail('PTRP_MIRROR_NOT_FOUND', 'Espelho ainda não gerado.', 'NOT_FOUND');
-  return { filename: mirrorFileName(record.snapshot), bytes: await renderMirrorPdf(record.snapshot, record.snapshotHash, record.agreement) };
+  return { filename: mirrorFileName(record.snapshot), bytes: await renderMirrorPdf(record.snapshot, record.snapshotHash, record.agreement, options) };
 }

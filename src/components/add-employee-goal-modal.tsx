@@ -26,7 +26,7 @@ interface AddEmployeeGoalModalProps {
 
 export function AddEmployeeGoalModal({ open, onOpenChange, period }: AddEmployeeGoalModalProps) {
   const { employeeGoals, addEmployeeGoal, deleteEmployeeGoal, rebalancePeriodEmployeeGoals } = useGoals();
-  const { users } = useAuth();
+  const { users } = useAuth({ directory: true });
   const { kiosks } = useKiosks();
   const { schedules, units } = useDP();
   const { toast } = useToast();

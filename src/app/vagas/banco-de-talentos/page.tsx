@@ -1,36 +1,23 @@
 "use client";
 
+import { Logo, formatUnitName, FALLBACK_PUBLIC_UNITS } from "../recruitment-brand";
+import { RelevantPeriodsField } from "@/components/hr/recruitment/relevant-periods-field";
+import { hasKioskRubric, type RelevantPeriod } from "@/lib/kiosk-experience";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Instagram, Loader2, Mail, Paperclip, Send, X } from "lucide-react";
 import type { HrFormQuestion, RecruitmentFormConfig } from "@/types";
 import {
   buildRecruitmentQuestionTree,
+  getConditionallyVisibleRecruitmentQuestions,
   DEFAULT_TALENT_POOL_FORM,
   getRecruitmentQuestionOptions,
   groupRecruitmentQuestionsBySection,
   type RecruitmentQuestionTreeNode,
 } from "@/lib/recruitment-forms";
 
-const FALLBACK_PUBLIC_UNITS = [
-  "Tirirical",
-  "João Paulo",
-  "Tirimai",
-  "Centro de distribuição - Matriz",
-];
 
-function formatUnitName(name: string) {
-  return name.replace(/^\s*(qui[oa]?sque|loja|unidade)\s+/i, "").trim() || name;
-}
 
-function Logo({ size = 26 }: { size?: number }) {
-  return (
-    <span className="inline-flex items-baseline gap-[0.3em] leading-none">
-      <span className="fd text-[#EE6FA8]" style={{ fontSize: size, letterSpacing: "-0.04em" }}>coala</span>
-      <span className="fd text-[#3FBCD9]" style={{ fontSize: size * 0.62 }}>shakes</span>
-    </span>
-  );
-}
 
 function WhatsAppIcon({ className }: { className?: string }) {
   return (
@@ -305,15 +292,19 @@ function TalentQuestionNode({
 
 export default function BancoDeTalentosPage() {
   const [form, setForm] = useState({ name: "", email: "", phone: "" });
+  const [roleId,setRoleId]=useState("");
+  const [roles,setRoles]=useState<{id:string;name:string}[]>([]);
+  const [formReady,setFormReady]=useState(false);
   const [formConfig, setFormConfig] = useState<RecruitmentFormConfig>(DEFAULT_TALENT_POOL_FORM);
   const [formAnswers, setFormAnswers] = useState<Record<string, unknown>>({});
   const [consent, setConsent] = useState(false);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
+  const [relevantPeriods, setRelevantPeriods] = useState<RelevantPeriod[]>();
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [units, setUnits] = useState<string[]>(FALLBACK_PUBLIC_UNITS);
-  const questionSections = groupRecruitmentQuestionsBySection(formConfig.questions, "Perfil e preferências");
+  const questionSections = groupRecruitmentQuestionsBySection(getConditionallyVisibleRecruitmentQuestions(formConfig.questions,formAnswers), "Perfil e preferências");
   const handleQuestionAnswer = (questionId: string, value: unknown) => {
     setFormAnswers((current) => ({ ...current, [questionId]: value }));
   };
@@ -323,7 +314,7 @@ export default function BancoDeTalentosPage() {
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
         const fetchedUnits = data && Array.isArray(data.units)
-          ? data.units.map(formatUnitName).filter(Boolean)
+          ? Array.from(new Set<string>(data.units.map(formatUnitName).filter(Boolean)))
           : [];
         setUnits(fetchedUnits.length > 0 ? fetchedUnits : FALLBACK_PUBLIC_UNITS);
       })
@@ -331,13 +322,14 @@ export default function BancoDeTalentosPage() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/hr/recruitment/forms/talent-pool/public")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
-        if (data && typeof data === "object") setFormConfig(data as RecruitmentFormConfig);
-      })
-      .catch(() => undefined);
-  }, []);
+    let active=true;
+    setFormReady(false);
+    fetch("/api/hr/recruitment/forms/talent-pool/public"+(roleId?"?role="+encodeURIComponent(roleId):""))
+      .then(async response=>{if(!response.ok)throw Error();return response.json()})
+      .then(data=>{if(active){setFormConfig(data);setRoles(data.roles);setFormReady(true)}})
+      .catch(()=>{if(active)setError("Não foi possível carregar o formulário. Atualize a página para tentar novamente.")});
+    return ()=>{active=false};
+  }, [roleId]);
 
   const set = (field: keyof typeof form) =>
     (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
@@ -352,6 +344,7 @@ export default function BancoDeTalentosPage() {
     try {
       const payload: Record<string, unknown> = {
         ...form,
+        roleId:roleId||undefined,
         name: form.name.trim(),
         email: form.email.trim(),
         phone: form.phone.trim(),
@@ -363,6 +356,7 @@ export default function BancoDeTalentosPage() {
         unitPreference: typeof formAnswers.preferred_unit === "string" ? formAnswers.preferred_unit.trim() : "",
         message: typeof formAnswers.message === "string" ? formAnswers.message.trim() : "",
         formAnswers,
+        relevantPeriods,
         consentAccepted: consent,
         website: "",
       };
@@ -453,6 +447,10 @@ export default function BancoDeTalentosPage() {
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-6">
+                {roles.length>0&&<label className="block font-bold">Cargo de interesse *
+                  <select required className="fld" value={roleId} onChange={e=>{setRoleId(e.target.value);setFormReady(false);setFormAnswers({});setRelevantPeriods(undefined);setError(null)}}>
+                  <option value="">Escolha o cargo</option>{roles.map(role=><option key={role.id} value={role.id}>{role.name}</option>)}</select>
+                </label>}
                 <div>
                   <h2 className="fd mb-1 text-[24px]">Seus dados</h2>
                   <p className="text-[13px] text-[#5B4C5B]">{formConfig.description || "Rápido — só o essencial."}</p>
@@ -474,6 +472,7 @@ export default function BancoDeTalentosPage() {
                   <input required type="email" value={form.email} onChange={set("email")} placeholder="email@exemplo.com" className="fld" />
                 </div>
 
+                {hasKioskRubric(formConfig.questions) && <RelevantPeriodsField value={relevantPeriods} onChange={setRelevantPeriods} />}
                 {questionSections.length > 0 ? (
                   <div className="border-t border-[#2A1F2A]/10 pt-5">
                     <h3 className="fd mb-4 text-[18px]">Perfil e preferências</h3>
@@ -566,7 +565,7 @@ export default function BancoDeTalentosPage() {
           <div>
             <Logo />
             <p className="mt-6 max-w-[420px] text-[14px] leading-relaxed text-white/50">
-              Shakes únicos, rotina dinâmica e um ambiente bom para trabalhar. Estamos em São Luís desde 2019.
+              Shakes únicos, rotina dinâmica e um ambiente bom para trabalhar. Estamos em São Luís/MA desde 2019.
             </p>
             <div className="mt-6 flex gap-2">
               <a href="https://www.instagram.com/coalashakes/" target="_blank" className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white/70 transition hover:-translate-y-0.5" rel="noreferrer">
@@ -588,8 +587,8 @@ export default function BancoDeTalentosPage() {
                   <li key={location} className="grid grid-cols-[6px_1fr] items-start gap-3">
                     <span className="mt-[0.45rem] h-1.5 w-1.5 shrink-0 rounded-full bg-[#EE6FA8]" />
                     <span className="min-w-0 leading-snug">
-                      <span className="block text-white/58">Coala {location}</span>
-                      <span className="mt-0.5 block text-[12px] text-white/30">São Luís · MA</span>
+                      <span className="block text-white/58">{location}</span>
+                      <span className="mt-0.5 block text-[12px] text-white/30">São Luís/MA</span>
                     </span>
                   </li>
                 ))}

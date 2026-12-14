@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { normalizeChannel } from "./channel-normalization";
+import { toCents } from "./money";
 import {
   hasExplicitPdvItemCancellation,
   isPdvCouponMarkedCancelled,
@@ -29,6 +31,8 @@ export type ParsedFormaPagamento = {
 export type ParsedCoupon = {
   couponId: string;
   operatorId: string | null;
+  terminalId: string | null;
+  identitySource: "provider" | "synthetic";
   /** Timestamp bruto do PDV, usado para bucket de dia (ver date.ts). */
   timestamp: string;
   isCancelled: boolean;
@@ -38,6 +42,15 @@ export type ParsedCoupon = {
   totalAmount: number;
   paymentRows: ParsedFormaPagamento[];
 };
+
+/** Same signed payment calculation for the daily bucket and every closing window. */
+export function couponPaymentNetCents(coupon: ParsedCoupon) {
+  return coupon.paymentRows.reduce((sum, row) => sum + toCents(row.amount) * normalizeChannel(row.rawName).sign, 0);
+}
+export function hasCompleteCouponPayments(coupon: ParsedCoupon) {
+  const net = couponPaymentNetCents(coupon);
+  return coupon.paymentRows.length > 0 && Number.isSafeInteger(net) && net === toCents(coupon.totalAmount);
+}
 
 export type ParsePdvCouponsResult = {
   coupons: ParsedCoupon[];
@@ -147,6 +160,8 @@ export function parsePdvCoupons(raw: unknown): ParsePdvCouponsResult {
     coupons.push({
       couponId,
       operatorId,
+      terminalId: pickString(row, "terminal_id", "Terminal_Id", "terminalId"),
+      identitySource: pickString(row, "codcupom", "CodCupom", "codCupom") ? "provider" : "synthetic",
       timestamp,
       isCancelled,
       isStorned,
@@ -157,5 +172,11 @@ export function parsePdvCoupons(raw: unknown): ParsePdvCouponsResult {
     });
   });
 
-  return { coupons, parseWarnings };
+  const unique = new Map<string, ParsedCoupon>();
+  for (const coupon of coupons) {
+    const previous = unique.get(coupon.couponId);
+    if (previous && JSON.stringify(previous) !== JSON.stringify(coupon)) throw new Error("Cupons repetidos com fatos divergentes.");
+    unique.set(coupon.couponId, coupon);
+  }
+  return { coupons: [...unique.values()], parseWarnings };
 }

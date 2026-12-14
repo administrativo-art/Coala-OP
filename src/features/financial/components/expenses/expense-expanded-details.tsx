@@ -25,6 +25,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ExpenseFinancialSummary } from "@/features/financial/components/expenses/expense-financial-summary";
 import { expensePersonCenterTotals } from "./expense-person-center-totals";
 import { ExpenseBoletoPanel } from "@/features/financial/components/expenses/expense-boleto-panel";
+import { ExpenseInvoiceFiles } from "@/features/financial/components/expenses/expense-invoice-files";
 import { UberRecognitionStatus } from "@/features/financial/components/expenses/uber-recognition-status";
 import { FINANCIAL_ROUTES } from "@/features/financial/lib/constants";
 import { expenseAccountAllocations } from "@/features/financial/lib/expense-account-allocations";
@@ -281,11 +282,6 @@ export function ExpenseExpandedDetails({
       : { text: "Origem do lançamento registrada", ok: true },
     { text: "Classificação no plano de contas", ok: planName !== "—" },
     { text: "Centro de referência definido", ok: referenceCenter !== "—" },
-    expense.linkedBankTransactionId
-      ? { text: "Conciliação no extrato", ok: true }
-      : dueDate && dueDate < startOfDay(new Date()) && !["paid", "reconciled", "cancelled"].includes(expense.status)
-        ? { text: "Liquidação em atraso", ok: false }
-        : { text: "Conciliação no extrato", ok: ["reconciled"].includes(expense.status) },
   ];
   const canFinalizeAudit = canEdit && expense.originModule === "purchasing" && expense.originStatus === "pending_audit";
   const canRegisterPayment = canPay && ["pending", "partially_paid"].includes(expense.status);
@@ -490,7 +486,9 @@ export function ExpenseExpandedDetails({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className={KICKER_CLASS}>
-                  {expense.purchaseExpenseRole === "freight" ? "Mercadoria relacionada" : "Frete pago separadamente"}
+                  {expense.purchaseExpenseRole === "freight" || expense.purchaseExpenseRole === "service_fee"
+                    ? "Mercadoria relacionada"
+                    : relatedPurchaseExpense.purchaseExpenseRole === "service_fee" ? "Taxa de serviço paga separadamente" : "Frete pago separadamente"}
                 </p>
                 <p className="mt-1 truncate text-[12.5px] font-semibold">{relatedPurchaseExpense.description || "Despesa vinculada à compra"}</p>
                 <p className="mt-0.5 text-[11px] text-[#9a9ba1]">{relatedPurchaseExpense.supplier || "Favorecido não informado"}</p>
@@ -510,6 +508,7 @@ export function ExpenseExpandedDetails({
         <section>
           <SectionHeading>Documentos</SectionHeading>
           {canViewExpenses && <ExpenseBoletoPanel expense={expense} canEdit={canEdit} />}
+          {canViewExpenses && <ExpenseInvoiceFiles key={expense.id} expenseId={expense.id} showEmpty={!documentUrl && !invoiceAccessKey && !expense.financialInboxMessageId && !expense.boletoAttachment} />}
           <div className="flex flex-wrap gap-2">
             {documentUrl ? (
               <a href={documentUrl} target="_blank" rel="noreferrer" className="inline-flex h-[34px] items-center gap-2 rounded-[10px] border border-[#e6e2d9] bg-[#faf9f6] px-3 text-xs font-semibold text-[#2c2f36] dark:border-border dark:bg-muted/20 dark:text-foreground">
@@ -525,9 +524,6 @@ export function ExpenseExpandedDetails({
               <span className="inline-flex h-[34px] items-center gap-2 rounded-[10px] border border-[#e6e2d9] bg-[#faf9f6] px-3 text-xs font-semibold text-[#2c2f36] dark:border-border dark:bg-muted/20 dark:text-foreground">
                 <FileText className="h-3.5 w-3.5" /> Cobrança recebida
               </span>
-            ) : null}
-            {!documentUrl && !invoiceAccessKey && !expense.financialInboxMessageId && !expense.boletoAttachment ? (
-              <p className="text-xs text-[#8a8f99]">Nenhum documento vinculado.</p>
             ) : null}
           </div>
         </section>

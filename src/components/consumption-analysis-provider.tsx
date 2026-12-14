@@ -1,14 +1,22 @@
 
 "use client";
 
+import { useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
+import { observeDemandedData, reportReadDenied, type DemandedDataState } from '@/lib/demanded-data-load';
+
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { type ConsumptionReport } from '@/types';
+import { useAuth } from '@/hooks/use-auth';
 import { db } from '@/lib/firebase';
-import { collection, onSnapshot, addDoc, deleteDoc, doc, query, getDocs, where } from 'firebase/firestore';
+import { collection, addDoc, deleteDoc, doc, query, getDocs, where } from 'firebase/firestore';
 
 export interface ConsumptionAnalysisContextType {
+  dataDemand: DataDemand;
   history: ConsumptionReport[];
   loading: boolean;
+  error: string | null;
   addReport: (report: Omit<ConsumptionReport, 'id'>) => Promise<string | null>;
   deleteReport: (reportId: string) => Promise<void>;
 }
@@ -16,22 +24,23 @@ export interface ConsumptionAnalysisContextType {
 export const ConsumptionAnalysisContext = createContext<ConsumptionAnalysisContextType | undefined>(undefined);
 
 export function ConsumptionAnalysisProvider({ children }: { children: React.ReactNode }) {
-  const [history, setHistory] = useState<ConsumptionReport[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
+  const { firebaseUser, permissions, isDefaultAdmin } = useAuth();
+  const canRead = isDefaultAdmin || permissions.stock.analysis.consumption === true;
+  const [state, setState] = useState<DemandedDataState<ConsumptionReport[]>>({ status: 'idle', data: [], error: null });
+  const history = state.data;
 
   useEffect(() => {
-    const q = query(collection(db, "consumptionReports"));
-    const unsubscribe = onSnapshot(q, async (querySnapshot) => {
-      const historyData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ConsumptionReport));
-      setHistory(historyData.sort((a,b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
-      setLoading(false);
-    }, (error) => {
-        console.error("Error fetching consumption reports from Firestore: ", error);
-        setLoading(false);
+    return observeDemandedData<ConsumptionReport[]>({
+      enabled: dataActive && !!firebaseUser, canRead, empty: [], change: setState,
+      subscribe(next, fail) {
+        return subscribePagedCollection(query(collection(db, "consumptionReports")), (snapshot) => {
+          const rows = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ConsumptionReport));
+          next(rows.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+        }, fail);
+      },
     });
-
-    return () => unsubscribe();
-  }, []);
+  }, [dataActive, firebaseUser, canRead]);
   
   const addReport = useCallback(async (report: Omit<ConsumptionReport, 'id'>) => {
     try {
@@ -65,11 +74,13 @@ export function ConsumptionAnalysisProvider({ children }: { children: React.Reac
   }, []);
   
   const value: ConsumptionAnalysisContextType = useMemo(() => ({
+      dataDemand,
       history,
-      loading,
+      loading: dataActive && !!firebaseUser && canRead && (state.status === 'idle' || state.status === 'loading'),
+      error: dataActive && firebaseUser && !canRead ? reportReadDenied : state.error,
       addReport,
       deleteReport
-  }), [history, loading, addReport, deleteReport]);
+  }), [dataDemand, dataActive, firebaseUser, canRead, state, history, addReport, deleteReport]);
 
   return <ConsumptionAnalysisContext.Provider value={value}>{children}</ConsumptionAnalysisContext.Provider>;
 }

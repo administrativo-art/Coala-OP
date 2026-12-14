@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { mobileReleaseForPackage, mobileReleaseQuerySchema } from '../../src/lib/mobile-app-release';
 import { COALA_GO_RELEASE } from '../../src/lib/mobile-app-release';
 import { COALA_APP_INSTALLERS } from '../../src/lib/signage';
@@ -9,7 +11,19 @@ test('default version and download now select the only mobile app, Coala Go', ()
   assert.deepEqual(mobileReleaseForPackage(), expected);
   assert.deepEqual(mobileReleaseForPackage('coalaone.go'), expected);
   assert.equal(expected.packagePath, '/app/CoalaGo.apk');
-  assert.equal(expected.minVersionCode, expected.versionCode);
+  assert.equal(expected.minVersionCode, 49);
+});
+
+test('published Coala Go APK stays within the download size budget', () => {
+  const apk = resolve('public/app/CoalaGo.apk');
+  const size = statSync(apk).size;
+  const descriptor = openSync(apk, 'r');
+  const signature = Buffer.alloc(4);
+  try { assert.equal(readSync(descriptor, signature, 0, 4, 0), 4); }
+  finally { closeSync(descriptor); }
+  assert.deepEqual([...signature], [0x50, 0x4b, 0x03, 0x04], 'installer must be an APK/ZIP file');
+  assert.ok(size >= 1024 * 1024, 'installer must be a built APK');
+  assert.ok(size <= 32 * 1024 * 1024, `installer exceeds 32 MiB: ${size} bytes`);
 });
 
 test('withdrawn legacy package never receives the Go installer', () => {

@@ -28,7 +28,7 @@ class HomeOfflineFallbackTest {
         compose.setContent { CoalaTheme { Column {
             HomeModuleContent(profile.modulesForHome("owner", viewingAnotherUser = false),
                 HomeToday(contextKey = "owner", loaded = true, timeMarkingsAvailable = false,
-                    timeWorkDate = "2026-10-27", timeShift = OwnShift("2026-10-27", "work", "09:00", "18:00")), 0) {}
+                    timeWorkDate = "2026-10-27", timeShift = OwnShift("2026-10-27", "work", "09:00", "18:00")), 0, {}) {}
         } } }
 
         compose.onNodeWithText("Ponto").assertExists()
@@ -46,10 +46,29 @@ class HomeOfflineFallbackTest {
             Modules(timeRecording = true)), unavailable = true)
         compose.setContent { CoalaTheme { Column {
             HomeModuleContent(profile.modulesForHome("target", viewingAnotherUser = true),
-                HomeToday(contextKey = "target", loaded = true), 0) {}
+                HomeToday(contextKey = "target", loaded = true), 0, {}) {}
         } } }
 
         compose.onNodeWithText("Ponto").assertDoesNotExist()
+    }
+
+    @Test fun payrollTileDoesNotDependOnModules() {
+        compose.setContent { CoalaTheme { Column {
+            HomeModuleContent(Modules(), HomeToday(contextKey = "owner", loaded = true), 0, {}, showPayroll = true) {}
+        } } }
+
+        compose.onNodeWithText("Contracheques").assertExists()
+        compose.onNodeWithText("Recibos e pagamentos").assertExists()
+        compose.onNodeWithText("Nenhum módulo liberado").assertDoesNotExist()
+    }
+
+    @Test fun viewAsHidesThePersonalPayrollTile() {
+        compose.setContent { CoalaTheme { Column {
+            HomeModuleContent(Modules(timeRecording = true), HomeToday(contextKey = "target", loaded = true),
+                0, {}, readOnly = true) {}
+        } } }
+
+        compose.onNodeWithText("Contracheques").assertDoesNotExist()
     }
 
     @Test fun viewAsPointSummaryHasNoRecordAction() {

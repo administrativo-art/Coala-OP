@@ -2,14 +2,19 @@
 
 "use client";
 
+import { useDataConsumer, useDataDemand } from '@/hooks/use-data-demand';
+import { type DataDemand } from '@/lib/data-demand';
+import { subscribePagedCollection } from '@/lib/paged-firestore.client';
+
 import React, { createContext, useState, useEffect, useCallback, useMemo, useContext } from 'react';
 import { type LotEntry, type MovementRecord, type MovementType, type User, type StockAuditSession, type StockAuditAdjustment } from '@/types';
 import { db } from '@/lib/firebase';
-import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, query, where, getDocs, writeBatch, setDoc, runTransaction, increment, serverTimestamp, getDoc } from 'firebase/firestore';
+import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, getDocs, writeBatch, setDoc, runTransaction, increment, serverTimestamp, getDoc } from 'firebase/firestore';
 import { useAuth } from '@/hooks/use-auth';
 import { fetchClientBootstrap } from '@/lib/client-bootstrap';
 import { pruneUndefined } from '@/lib/utils';
 import { convertValue } from '@/lib/conversion';
+import { canReceiveUntrackedStock, incompatibleUntrackedStockMessage, missingDatedStockLotNumberMessage, stockLotNumber, untrackedStockLotId } from '@/lib/stock-lot-identity';
 
 // --- TYPE DEFINITIONS ---
 export type MoveLotParams = {
@@ -38,6 +43,7 @@ export type ConsumeLotParams = {
 };
 
 export interface ExpiryProductsContextType {
+  dataDemand: DataDemand;
   lots: LotEntry[];
   loading: boolean;
   addLot: (lot: Omit<LotEntry, 'id'>, user: User) => Promise<void>;
@@ -64,6 +70,8 @@ const destLotIdKey = (params: {
   expiryDate?: string | null;
   lotNumber: string;
 }) => {
+  const untrackedId = untrackedStockLotId(params);
+  if (untrackedId) return untrackedId;
   const { productId, kioskId, lotNumber, expiryDate = 'null' } = params;
   const cleanLotNumber = lotNumber.replace(/[\/\s]/g, '_');
   return `prod_${productId}__kiosk_${kioskId}__lot_${cleanLotNumber}__exp_${expiryDate}`;
@@ -71,11 +79,20 @@ const destLotIdKey = (params: {
 
 // --- PROVIDER COMPONENT ---
 export function ExpiryProductsProvider({ children }: { children: React.ReactNode }) {
+  const { demand: dataDemand, active: dataActive } = useDataDemand();
   const { user, firebaseUser, loading: authLoading } = useAuth();
   const [lots, setLots] = useState<LotEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dataReady, setDataReady] = useState(false);
 
   useEffect(() => {
+    if (!dataActive) {
+      setDataReady(false);
+      setLots([]);
+      setLoading(false);
+      return;
+    }
+
     if (authLoading) {
       setLoading(true);
       return;
@@ -99,7 +116,7 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
       try {
         const payload = await fetchClientBootstrap(firebaseUser, ["lots"]);
         if (!active) return;
-        setLots(payload.lots ?? []);
+        setLots(payload.lots ?? []); setDataReady(true);
       } catch (fallbackError) {
         console.error("[ExpiryProductsProvider] API fallback failed:", fallbackError);
       } finally {
@@ -108,10 +125,10 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
     };
 
     const q = query(collection(db, "lots"));
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+    const unsubscribe = subscribePagedCollection(q, (querySnapshot) => {
       if (!active) return;
       const lotsData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as LotEntry));
-      setLots(lotsData);
+      setLots(lotsData); setDataReady(true);
       setLoading(false);
     }, (error) => {
         console.error("Error fetching lots from Firestore: ", error);
@@ -121,7 +138,7 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
       active = false;
       unsubscribe();
     };
-  }, [authLoading, firebaseUser, user]);
+  }, [authLoading, firebaseUser, user, dataActive]);
 
   const addMovementRecord = (batchOrTx: any, record: Omit<MovementRecord, 'id'>) => {
     const movementHistoryRef = doc(collection(db, "movementHistory"));
@@ -133,6 +150,8 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
 
   const addLot = useCallback(async (lot: Omit<LotEntry, 'id'>, user: User) => {
     if (!user) throw new Error("Usuário não autenticado");
+    if (lot.expiryDate && !lot.lotNumber.trim()) throw new Error(missingDatedStockLotNumberMessage);
+    lot = { ...lot, lotNumber: stockLotNumber(lot) };
 
     try {
         await runTransaction(db, async (transaction) => {
@@ -147,6 +166,9 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
             const existingDoc = await transaction.get(lotRef);
 
             if (existingDoc.exists()) {
+                if (untrackedStockLotId(lot) && !canReceiveUntrackedStock(existingDoc.data() as LotEntry, lot)) {
+                    throw new Error(incompatibleUntrackedStockMessage);
+                }
                 transaction.update(lotRef, {
                     quantity: increment(lot.quantity),
                     imageUrl: lot.imageUrl || existingDoc.data().imageUrl || null,
@@ -188,6 +210,9 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
   const updateLot = useCallback(async (updatedLot: Partial<LotEntry> & { id: string }) => {
     const lotRef = doc(db, "lots", updatedLot.id);
     const { id, ...dataToUpdate } = updatedLot;
+    if (dataToUpdate.lotNumber !== undefined && dataToUpdate.expiryDate !== undefined) {
+      dataToUpdate.lotNumber = stockLotNumber({ lotNumber: dataToUpdate.lotNumber, expiryDate: dataToUpdate.expiryDate });
+    }
     try {
       await setDoc(lotRef, dataToUpdate, { merge: true });
     } catch (error) {
@@ -244,7 +269,7 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
             const destId = destLotIdKey({
                 productId: it.productId,
                 kioskId: it.toKioskId,
-                lotNumber: it.lotNumber,
+                lotNumber: source.lotNumber,
                 expiryDate: source.expiryDate,
             });
             if (!destRefsMap.has(destId)) {
@@ -255,7 +280,7 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
         const destSnapMap = new Map(destSnaps.map(snap => [snap.id, snap]));
 
         for (const [index, it] of paramsArray.entries()) {
-            const { lotId, quantityToMove, toKioskId, productId, lotNumber } = it;
+            const { lotId, quantityToMove, toKioskId, productId } = it;
 
             if (!lotId || !Number.isFinite(quantityToMove) || quantityToMove <= 0) {
                 results.push({ lotId, requested: quantityToMove, moved: 0, pending: quantityToMove - 0 });
@@ -305,27 +330,26 @@ export function ExpiryProductsProvider({ children }: { children: React.ReactNode
                 reservedQuantity: newReserved,
             });
 
-            const destId = destLotIdKey({
-                productId: productId,
-                kioskId: toKioskId,
-                lotNumber: lotNumber,
-                expiryDate: source.expiryDate,
-            });
+            const destination = { productId, kioskId: toKioskId, lotNumber: source.lotNumber, expiryDate: source.expiryDate };
+            const destId = destLotIdKey(destination);
             const destRef = destRefsMap.get(destId)!;
             const destSnap = destSnapMap.get(destId);
 
             if (destSnap?.exists()) {
+                if (untrackedStockLotId(destination) && !canReceiveUntrackedStock(destSnap.data() as LotEntry, destination)) {
+                    throw new Error(incompatibleUntrackedStockMessage);
+                }
                 transaction.update(destRef, { quantity: increment(movable) });
             } else {
-                const newLotData = { ...source, kioskId: toKioskId, quantity: movable, reservedQuantity: 0, locationId: null, locationName: null, locationCode: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
+                const newLotData = { ...source, lotNumber: stockLotNumber(source), kioskId: toKioskId, quantity: increment(movable), reservedQuantity: 0, locationId: null, locationName: null, locationCode: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
                 delete (newLotData as any).id;
-                transaction.set(destRef, newLotData);
+                transaction.set(destRef, newLotData, { merge: true });
             }
             
             const now = new Date().toISOString();
-            const commonData = { productId: source.productId, productName: it.productName, lotNumber: it.lotNumber, quantityChange: movable, userId: user.id, username: user.username, timestamp: now, activityId };
+            const commonData = { productId: source.productId, productName: it.productName, lotNumber: source.lotNumber, quantityChange: movable, userId: user.id, username: user.username, timestamp: now, activityId };
             
-            addMovementRecord(transaction, { ...commonData, lotId: source.id, type: 'TRANSFERENCIA_SAIDA', fromKioskId: it.fromKioskId, toKioskId: it.toKioskId, fromKioskName: it.fromKioskName, toKioskName: it.toKioskName });
+            addMovementRecord(transaction, { ...commonData, lotId, type: 'TRANSFERENCIA_SAIDA', fromKioskId: it.fromKioskId, toKioskId: it.toKioskId, fromKioskName: it.fromKioskName, toKioskName: it.toKioskName });
             addMovementRecord(transaction, { ...commonData, lotId: destRef.id, type: 'TRANSFERENCIA_ENTRADA', fromKioskId: it.fromKioskId, toKioskId: it.toKioskId, fromKioskName: it.fromKioskName, toKioskName: it.toKioskName });
 
             results.push({ lotId, requested: quantityToMove, moved: movable, pending: quantityToMove - movable });
@@ -500,8 +524,9 @@ const revertMovement = useCallback(async (movement: MovementRecord) => {
   }, []);
 
   const value = useMemo(() => ({
+      dataDemand,
       lots,
-      loading,
+      loading: loading || (dataActive && !dataReady),
       addLot,
       updateLot,
       deleteLotsByIds,
@@ -511,16 +536,17 @@ const revertMovement = useCallback(async (movement: MovementRecord) => {
       adjustLotQuantity,
       revertMovement,
       optimisticallyUpdateLots,
-  }), [lots, loading, addLot, updateLot, deleteLotsByIds, forceDeleteLotById, moveMultipleLots, consumeFromLot, adjustLotQuantity, revertMovement, optimisticallyUpdateLots]);
+  }), [dataDemand, dataActive, dataReady, lots, loading, addLot, updateLot, deleteLotsByIds, forceDeleteLotById, moveMultipleLots, consumeFromLot, adjustLotQuantity, revertMovement, optimisticallyUpdateLots]);
 
   return <ExpiryProductsContext.Provider value={value}>{children}</ExpiryProductsContext.Provider>;
 }
 
 // --- HOOK ---
-export const useExpiryProducts = (): ExpiryProductsContextType => {
+export const useExpiryProducts = (options: { enabled?: boolean } = {}): ExpiryProductsContextType => {
   const context = useContext(ExpiryProductsContext);
   if (context === undefined) {
     throw new Error('useExpiryProducts must be used within an ExpiryProductsProvider');
   }
+  useDataConsumer(context!.dataDemand, options.enabled !== false);
   return context;
 };

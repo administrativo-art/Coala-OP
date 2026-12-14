@@ -1,14 +1,23 @@
+import { hasKioskRubric, periodKey, readRelevantPeriods } from "@/lib/kiosk-experience";
 import { NextRequest, NextResponse } from 'next/server';
-import { FieldValue } from 'firebase-admin/firestore';
+import { addDecision, decisionFor } from '@/lib/recruitment-role-bank';
+import { calculateRecruitmentScore,applyRecruitmentScoring } from '@/lib/recruitment-scoring';
+import type { Candidate } from '@/types';
+import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
-import { getFeatureFlags } from '@/lib/feature-flags';
+import { z } from 'zod';
+import { publicRegistrationSchema, readPublicRegistration } from '@/lib/recruitment-public-input.server';
+import { defineSecurityContract } from '@/lib/security/route-contract';
+import { createStandardSecurityEnforcer } from '@/lib/security/enforcer';
+import { secureRoute } from '@/lib/security/secure-route.server';
 import type { HrFormQuestion } from '@/types';
 import { createCandidateStageHistoryEntry, isCandidateStatus } from '@/lib/recruitment-pipeline';
 import {
   DEFAULT_TALENT_POOL_FORM,
   TALENT_POOL_FORM_ID,
   getPublicRecruitmentQuestions,
+  getConditionallyVisibleRecruitmentQuestions,
   getRecruitmentQuestionOptions,
   hasRecruitmentAnswer,
   hydrateRecruitmentQuestionDynamicOptions,
@@ -227,18 +236,24 @@ function createQuestionSnapshot(questions: HrFormQuestion[]) {
   }));
 }
 
-export async function POST(request: NextRequest) {
-  const flags = await getFeatureFlags();
-  if (flags.kill_recruitment_public_landing) {
-    return jsonError('Cadastro temporariamente indisponível.', 503);
-  }
+const schema = publicRegistrationSchema.extend({
+  roleId:z.string().regex(/^[\w-]{1,160}$/).optional(),
+  rolePreference: z.string().nullish(), unitPreference: z.string().nullish(),
+  departmentPreference: z.string().nullish(), cityPreference: z.string().nullish(),
+});
+const contract = defineSecurityContract({
+  schemaVersion: 1, id: 'hr.public.talent', version: 1,
+  surface: { method: 'POST', path: '/api/hr/talent' }, exposure: 'public',
+  identity: { kind: 'none' }, authorization: { kind: 'none' }, resourceScope: { kind: 'none' },
+  input: { kind: 'schema', schema: 'hr.public.talent', unknownFields: 'strip' },
+  effects: { mode: 'write', audit: 'none' }, errorExposure: 'sanitized',
+});
+const enforcer = createStandardSecurityEnforcer<NextRequest, unknown, unknown, undefined, z.infer<typeof schema>, undefined>(contract, {
+  parseInput: ({ request }) => readPublicRegistration(request, schema, () => isRateLimited(getClientKey(request))),
+});
 
-  if (isRateLimited(getClientKey(request))) {
-    return jsonError('Muitas tentativas. Tente novamente em alguns minutos.', 429);
-  }
-
-  const body = await request.json().catch(() => null);
-  if (!body) return jsonError('Payload inválido.');
+export const POST = secureRoute({ contract, enforcer }, async ({ request, security }) => {
+  const body = security.input;
 
   const name = trimText(body.name, 120);
   const email = trimText(body.email, 180).toLowerCase();
@@ -297,9 +312,18 @@ export async function POST(request: NextRequest) {
         ),
       }
     : fallbackPublicForm;
+  const role=body.roleId?await hrDbAdmin.collection('jobRoles').doc(body.roleId).get():null;
+  if(role&&(!role.exists||!isActiveRecord(role.data()!)))return jsonError('Cargo indisponível.');
+  const roleQuestions=role?.get('formQuestions');
+  if(Array.isArray(roleQuestions)&&roleQuestions.length)publicForm.questions=hydrateRecruitmentQuestionDynamicOptions(getPublicRecruitmentQuestions(roleQuestions),{rolesFunctions,cities,departments:departments.names,departmentDescriptions:departments.descriptions});
+  publicForm.questions=getConditionallyVisibleRecruitmentQuestions(publicForm.questions,rawFormAnswers??{});
   let formAnswers: Record<string, unknown>;
   try {
     formAnswers = normalizeTalentFormAnswers(rawFormAnswers, publicForm.questions);
+    if (hasKioskRubric(publicForm.questions)) {
+      const periods = readRelevantPeriods(body.relevantPeriods, new Date().toISOString());
+      if (periods !== undefined) formAnswers[periodKey] = periods;
+    }
   } catch (error) {
     return jsonError(error instanceof Error ? error.message : 'Respostas do formulário inválidas.');
   }
@@ -311,16 +335,12 @@ export async function POST(request: NextRequest) {
   const resolvedUnitPreference = unitPreference || resolvedCityPreference || formatTalentPreferenceAnswer(formAnswers.preferred_unit, 120);
   const resolvedNotes = notes || trimText(formAnswers.message, 1500);
 
-  const existing = await hrDbAdmin
-    .collection('candidates')
-    .where('email', '==', email)
-    .limit(1)
-    .get();
-
   const now = new Date().toISOString();
-  const candidateRef = existing.empty ? hrDbAdmin.collection('candidates').doc() : existing.docs[0].ref;
+  const result=await hrDbAdmin.runTransaction(async tx=>{
+  const existing=await tx.get(hrDbAdmin.collection('candidates').where('email','==',email).limit(1));
+  const candidateRef=existing.docs[0]?.ref??hrDbAdmin.collection('candidates').doc();
   const existingData = existing.empty ? null : existing.docs[0].data();
-  const jobRoleName = resolvedRolePreference || 'Banco de talentos';
+  const jobRoleName = role?.get("publicTitle") || role?.get("name") || resolvedRolePreference || 'Banco de talentos';
   const existingStatus = isCandidateStatus(existingData?.status) ? existingData.status : null;
   const status = existingStatus && existingStatus !== 'withdrawn' ? existingStatus : 'talent_pool';
   const historyEntry = createCandidateStageHistoryEntry({
@@ -333,11 +353,11 @@ export async function POST(request: NextRequest) {
     createdAt: now,
   });
 
-  await candidateRef.set({
+  const payload={
     name,
     email,
     phone: phone || null,
-    jobRoleId: existingData?.jobRoleId ?? 'talent_pool',
+    jobRoleId: role?.id ?? existingData?.jobRoleId ?? 'talent_pool',
     jobRoleName,
     status,
     notes: resolvedNotes || null,
@@ -371,7 +391,21 @@ export async function POST(request: NextRequest) {
     updatedAt: now,
     createdBy: existingData?.createdBy ?? 'public',
     firstAppliedAt: existingData?.firstAppliedAt ?? existingData?.appliedAt ?? now,
-  }, { merge: true });
-
-  return NextResponse.json({ ok: true, id: candidateRef.id, reused: !existing.empty }, { status: existing.empty ? 201 : 200 });
-}
+  };
+  const scored=calculateRecruitmentScore({questions:publicForm.questions,answers:formAnswers,snapshot:applyRecruitmentScoring(publicForm.questions).snapshot,calculatedAt:now});
+    const current=existingData;
+    const common=current?.jobOpeningId?{talentPool:payload.talentPool,recruitmentHistory:payload.recruitmentHistory,updatedAt:now}:payload;
+    tx.set(candidateRef,common,{merge:true});
+    if(role){
+      const prior=decisionFor((current??{}) as Candidate,role.id);
+      const submission={submittedAt:now,formAnswers,formQuestionSnapshot,recruitmentScore:scored,unitPreference:resolvedUnitPreference||null};
+      const oldAnswers=current?.bankSubmissions?.[role.id]?.formAnswers;
+      const changed=oldAnswers?publicForm.questions.filter(q=>JSON.stringify(oldAnswers[q.id])!==JSON.stringify(formAnswers[q.id])).map(q=>q.text):[];
+      const reapplicationNote="Nova inscrição após descarte"+(changed.length?" · Respostas alteradas: "+changed.join("; ").slice(0,650):"");
+      const decision=addDecision(prior,{stage:prior.stage==="discarded"?"pending":prior.stage,at:now,actor:"public",openingId:prior.stage==="discarded"?null:prior.openingId,note:prior.stage==="discarded"?reapplicationNote:"Inscrição no banco de talentos"});
+      tx.set(candidateRef,{bankSubmissions:{[role.id]:submission},bankDecisions:{[role.id]:decision}},{mergeFields:[new FieldPath("bankSubmissions",role.id),new FieldPath("bankDecisions",role.id)]});
+    }
+    return {ok:true,id:candidateRef.id,reused:!existing.empty};
+  });
+  return NextResponse.json(result,{status:result.reused?200:201});
+});

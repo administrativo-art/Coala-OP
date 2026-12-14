@@ -140,6 +140,26 @@ test("só aceita encargos do extrato após o vencimento e confirmados pelo Inter
   }).divergence, null);
 });
 
+test("a baixa automática exige igualdade de centavos e encargos que fechem o valor", () => {
+  const evidence = {
+    principalAmount: 128,
+    cashAmount: 128,
+    expectedAmount: 128,
+    dueDate: "2026-10-05",
+    paidOn: "2026-10-06",
+  };
+  assert.equal(observeBarcodeStatementSettlement({ ...evidence, cashAmount: 127.99 }).divergence, "below_principal");
+  assert.equal(observeBarcodeStatementSettlement({ ...evidence, cashAmount: 128.01 }).divergence, "expected_amount");
+  assert.equal(observeBarcodeStatementSettlement({ ...evidence, bankSettlementAmount: 128.01 }).divergence, "bank_settlement");
+  assert.deepEqual(observeBarcodeStatementSettlement({
+    ...evidence, cashAmount: 128.01, expectedAmount: 128.01, bankSettlementAmount: 128.01,
+  }), { differenceCents: 1, divergence: null });
+  assert.deepEqual(planLateChargeBreakdown({ difference: 0.03, bankInterest: 0.01, bankFine: 0.02 }),
+    { interest: 0.01, fine: 0.02, otherCharge: 0 });
+  assert.deepEqual(planLateChargeBreakdown({ difference: 0.03, bankInterest: 0.01, bankFine: 0.01 }),
+    { interest: 0, fine: 0, otherCharge: 0.03 });
+});
+
 test("prioriza a liquidação do Inter e usa o valor documental confirmado antes do principal", () => {
   assert.equal(expectedBarcodeDebitAmountCents({
     requestedAmount: 1467.98,

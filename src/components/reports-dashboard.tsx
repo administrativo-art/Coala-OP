@@ -18,7 +18,7 @@ const truncateLabel = (label: string, maxLength = 25) => {
 
 export function ReportsDashboard() {
     const { tasks, loading: loadingTasks } = useTasks();
-    const { users, loading: loadingUsers } = useAuth();
+    const { users, loading: loadingUsers } = useAuth({ directory: true });
     
     const loading = loadingTasks || loadingUsers;
 

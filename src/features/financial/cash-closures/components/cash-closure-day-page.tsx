@@ -1,5 +1,7 @@
 "use client";
 
+import { DepositCountAuditSource } from "./deposit-count-audit-source";
+import { currentDepositAuditReference, depositAuditFinalizeInput, editableAuditDraftLines, isIndependentAuditOperator } from "../../cash-counting-sessions/deposit-count-presentation";
 import { CashWithdrawalsPanel } from "./cash-withdrawals-panel";
 
 import Link from "next/link";
@@ -52,9 +54,21 @@ import {
   todayInClosureTimezone,
 } from "../date";
 import type { CashClosure, CashClosureLine, CashClosureWithLines } from "../types";
+import { financeExpectedCentsForLine, financeReportedCentsForLine } from "../supply-classification";
 import { isPdvAutoCountedChannel } from "../channel-normalization";
 import { cashDepositBatchReferenceFromId } from "../../cash-deposits/references";
 import { isCurrentDraftRevision, persistLatestDraft } from "../latest-draft-save";
+import { cashClosureLineDisplay, summarizeCashClosureLines } from "../line-summary";
+import { cashCountOrigin } from "../stone-count-origin";
+import { acknowledgeStoneManualDraft, captureStoneManualDraft, cashCountDraftInput, stoneCountEditState, stoneManualDraftKey } from "../stone-count-draft";
+import { StoneCountSource } from "./stone-count-source";
+import { isElectronicAuditChannel, legacyMissingCounts } from "../import-repair-presentation";
+import { CashImportRepair } from "./cash-import-repair";
+import { ElectronicAuditRow } from "./electronic-audit-row";
+import { CashConferenceSheet, CashConferenceToolbar } from "./cash-conference-sheet";
+import { useCashConference } from "../use-cash-conference";
+import { conferenceViewSourceKey } from "../conference-presentation";
+import conferenceLayout from "./cash-conference-layout.module.css";
 import { CentsInput } from "./cents-input";
 import { CashControlNavigation } from "./cash-control-navigation";
 import { CashFlowStepper } from "./cash-flow-stepper";
@@ -147,9 +161,15 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
   const [expectedReason, setExpectedReason] = useState("");
   const latestData = useRef<CashClosureWithLines | null>(null);
   const draftRevision = useRef(0);
+  const readSequence = useRef(0);
+  const repairLock = useRef<symbol | null>(null);
   const saveInFlight = useRef<Promise<void> | null>(null);
-  const intervalBackfillAttempted = useRef(false);
+  const nativeHydrationAttempted = useRef(new Set<string>());
+  const manualCountIntents = useRef(new Map<string, number>());
+  const manualIntentSequence = useRef(0);
+  const [manualCountKeys, setManualCountKeys] = useState<Set<string>>(() => new Set());
   const closureId = `${kioskId}_${date}`;
+  const conference = useCashConference(data?.closure.id ?? null, conferenceViewSourceKey(data));
   const [dateYear, dateMonth] = date.split("-").map(Number);
   const monthLabel = formatClosureMonthLabel(dateYear, dateMonth);
   const countingSessionId = sessionId ?? activeCountingSessionId;
@@ -164,32 +184,38 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     latestData.current = data;
   }, [data]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     if (!firebaseUser) return;
+    const requestView = ++readSequence.current;
     const requestRevision = draftRevision.current;
-    setLoading(true);
+    if (!background) setLoading(true);
     try {
       const payload = await api<CashClosureApiPayload>(`/api/financial/cash-closures/${encodeURIComponent(closureId)}`);
+      if (requestView !== readSequence.current) return;
       if (!isCurrentDraftRevision(requestRevision, draftRevision.current)) {
         setSaveState("dirty");
         return;
       }
-      const nextData = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
+      const nextData = { closure: payload.closure, lines: payload.lines, operators: payload.operators, depositCountEvidence: payload.depositCountEvidence, electronicChannels: payload.electronicChannels };
+      manualCountIntents.current.clear();
+      setManualCountKeys(new Set());
       latestData.current = nextData;
       setData(nextData);
       setOperatorAvatars(payload.operatorAvatars ?? {});
       setActiveCountingSessionId(payload.activeCountingSessionId ?? null);
       setSeniorDivergenceCents(payload.settings?.seniorDivergenceCents ?? 1_000);
       setSaveState("idle");
+      return true;
     } catch (error) {
+      if (requestView !== readSequence.current) return;
       if (error instanceof Error && error.message.includes("não encontrado")) setData(null);
       else toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar." });
     } finally {
-      setLoading(false);
+      if (requestView === readSequence.current && !background) setLoading(false);
     }
   }, [api, closureId, firebaseUser, toast]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { readSequence.current++; }; }, [load]);
 
   const cashierEditable = !!data
     && ["draft", "reopened", "pending_review"].includes(data.closure.status)
@@ -201,8 +227,8 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
   const expectedEditable = !!data
     && ["draft", "reopened", "pending_review"].includes(data.closure.status)
     && permissions.financial?.cashClosures?.adjustExpected;
-  const editable = cashierEditable || financeEditable;
-  const requiresSeniorApproval = !!data && data.lines.some(
+  const editable = (cashierEditable || financeEditable) && !!data && editableAuditDraftLines(data).some(line => !isElectronicAuditChannel(line.channel));
+  const requiresSeniorApproval = !!data && data.lines.filter(line => line.channel === "cash").some(
     (line) => Math.max(
       Math.abs(line.reportedDifferenceCents ?? 0),
       Math.abs(line.differenceCents ?? 0),
@@ -222,24 +248,24 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
         const didCommit = await persistLatestDraft({
           read: () => {
             const draft = latestData.current;
-            if (!draft || !["draft", "reopened", "pending_review"].includes(draft.closure.status)) return null;
-            return { revision: draftRevision.current, value: draft };
+            if (!draft || !editableAuditDraftLines(draft).filter(line => !isElectronicAuditChannel(line.channel)).length || !["draft", "reopened", "pending_review"].includes(draft.closure.status)) return null;
+            return { revision: draftRevision.current, value: { draft, manual: captureStoneManualDraft(manualCountIntents.current, draft.closure.id, draft.lines) } };
           },
-          persist: (draft) => api<CashClosureApiPayload>(`/api/financial/cash-closures/${encodeURIComponent(closureId)}`, {
+          persist: async ({ draft, manual }) => {
+            const payload = await api<CashClosureApiPayload>(`/api/financial/cash-closures/${encodeURIComponent(closureId)}`, {
             method: "PATCH",
             json: {
               ...(countingSessionId ? { countingSessionId } : {}),
-              lines: draft.lines.map((line) => ({
-                id: line.id,
-                reportedCents: line.reportedCents,
-                reportedNote: line.reportedNote,
-                countedCents: line.countedCents,
-                note: line.note,
-              })),
+              lines: editableAuditDraftLines(draft).filter(line => !isElectronicAuditChannel(line.channel)).map((line) => cashCountDraftInput(line, manual.has(stoneManualDraftKey(draft.closure.id, line.id)))),
             },
-          }),
+            });
+            acknowledgeStoneManualDraft(manualCountIntents.current, manual, draft.closure.id, payload.lines);
+            return payload;
+          },
           commit: (payload) => {
-            const nextData = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
+            const nextData = { closure: payload.closure, lines: payload.lines, operators: payload.operators, depositCountEvidence: payload.depositCountEvidence, electronicChannels: payload.electronicChannels };
+            manualCountIntents.current.clear();
+            setManualCountKeys(new Set());
             latestData.current = nextData;
             setData(nextData);
             setSaveState("saved");
@@ -276,17 +302,16 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [saveState]);
 
-  function updateLine(id: string, patch: Partial<Pick<CashClosureLine, "reportedCents" | "reportedNote" | "countedCents" | "note">>) {
+  function updateLine(id: string, patch: Partial<Pick<CashClosureLine, "reportedCents" | "countedCents">>) {
     const current = latestData.current;
-    if (!current) return;
+    if (!current || repairLock.current) return;
     const lines = current.lines.map((line) => {
-      if (line.id !== id) return line;
+      if (line.id !== id || isIndependentAuditOperator(current, line.operatorId)) return line;
       const next = { ...line, ...patch };
       next.reportedDifferenceCents = next.reportedCents === null ? null : next.reportedCents - next.expectedCents;
-      next.conferenceDifferenceCents = next.countedCents === null || next.reportedCents === null
-        ? null
-        : next.countedCents - next.reportedCents;
-      next.differenceCents = next.countedCents === null ? null : next.countedCents - next.expectedCents;
+      const financeReported = financeReportedCentsForLine(next);
+      next.conferenceDifferenceCents = next.countedCents === null || financeReported === null ? null : next.countedCents - financeReported;
+      next.differenceCents = next.nativeConferenceMissing || next.countedCents === null ? null : next.countedCents - financeExpectedCentsForLine(next);
       next.status = next.differenceCents === null ? "pending" : next.differenceCents === 0 ? "matched" : "divergent";
       return next;
     });
@@ -297,8 +322,19 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     setSaveState("dirty");
   }
 
+  function beginManualCount(id: string) {
+    const current = latestData.current;
+    const line = current?.lines.find(item => item.id === id);
+    if (!current || !line || !financeEditable || working || !["draft", "reopened", "pending_review"].includes(current.closure.status) || current.operators.some(operator => operator.operatorId === line.operatorId && operator.status === "approved")) return;
+    if (!["stone", "stone_stale"].includes(cashCountOrigin(line).kind)) return;
+    const key = stoneManualDraftKey(current.closure.id, id);
+    manualCountIntents.current.set(key, ++manualIntentSequence.current);
+    setManualCountKeys(keys => new Set(keys).add(key));
+    updateLine(id, { countedCents: line.countedCents });
+  }
+
   async function goToNextDay() {
-    if (nextDayIsFuture || working) return;
+    if (nextDayIsFuture || working || repairLock.current) return;
     setWorking("next-day");
     try {
       if (["dirty", "saving", "error"].includes(saveState)) await save();
@@ -309,56 +345,85 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     }
   }
 
+  const hydrateNativeOperator = useCallback(async (operatorId: string) => api<CashClosureApiPayload>(
+    `/api/financial/cash-closures/${encodeURIComponent(closureId)}/native-conference`,
+    { method: "POST", json: { operatorId } },
+  ), [api, closureId]);
+
+  useEffect(() => {
+    if (!data || loading || working || saveState !== "idle" || !permissions.financial?.cashClosures?.resync || data.closure.status === "approved") return;
+    const candidate = data.operators.find(operator => operator.status !== "approved"
+      && !nativeHydrationAttempted.current.has(`${closureId}:${operator.operatorId}`)
+      && data.lines.some(line => line.operatorId === operator.operatorId && !line.nativeConference));
+    if (!candidate) return;
+    nativeHydrationAttempted.current.add(`${closureId}:${candidate.operatorId}`);
+    const revision = draftRevision.current;
+    const requestView = readSequence.current;
+    setWorking("native");
+    void hydrateNativeOperator(candidate.operatorId).then(payload => {
+      if (requestView !== readSequence.current || !isCurrentDraftRevision(revision, draftRevision.current)) return;
+      const next = { closure: payload.closure, lines: payload.lines, operators: payload.operators, depositCountEvidence: payload.depositCountEvidence, electronicChannels: payload.electronicChannels };
+      latestData.current = next;
+      setData(next);
+    }).catch(error => toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao consultar o encerramento do PDV." }))
+      .finally(() => { if (requestView === readSequence.current) setWorking(null); });
+  }, [data, loading, working, saveState, permissions.financial?.cashClosures?.resync, closureId, hydrateNativeOperator, toast]);
+
   const sync = useCallback(async () => {
     setWorking("sync");
     try {
       if (["dirty", "saving", "error"].includes(saveState)) await save();
       const requestRevision = draftRevision.current;
-      const payload = await api<CashClosureApiPayload>("/api/financial/cash-closures/sync", {
-        method: "POST",
-        json: { kioskId, date },
-      });
-      if (!isCurrentDraftRevision(requestRevision, draftRevision.current)) {
-        setSaveState("dirty");
-        toast({ title: "PDV ressincronizado; alterações locais mantidas para salvar." });
+      const requestView = readSequence.current;
+      const accept = (payload: CashClosureApiPayload) => {
+        if (requestView !== readSequence.current) return false;
+        if (!isCurrentDraftRevision(requestRevision, draftRevision.current)) {
+          setSaveState("dirty");
+          toast({ title: "PDV ressincronizado; alterações locais mantidas para salvar." });
+          return false;
+        }
+        const nextData = { closure: payload.closure, lines: payload.lines, operators: payload.operators, depositCountEvidence: payload.depositCountEvidence, electronicChannels: payload.electronicChannels };
+        latestData.current = nextData;
+        setData(nextData);
+        setSaveState("idle");
+        return true;
+      };
+      let created = false;
+      const current = latestData.current;
+      if (current && current.operators.some(operator => operator.status !== "approved")) {
+        for (const operator of current.operators.filter(item => item.status !== "approved")) {
+          nativeHydrationAttempted.current.add(`${closureId}:${operator.operatorId}`);
+          const payload = await hydrateNativeOperator(operator.operatorId);
+          if (!accept(payload)) return;
+        }
+      } else if (current) {
         return;
+      } else {
+        const payload = await api<CashClosureApiPayload>("/api/financial/cash-closures/sync", { method: "POST", json: { kioskId, date } });
+        if (!accept(payload)) return;
+        created = !!payload.created;
       }
-      const nextData = { closure: payload.closure, lines: payload.lines, operators: payload.operators };
-      latestData.current = nextData;
-      setData(nextData);
-      setSaveState("idle");
-      toast({ title: payload.created ? "Fechamento criado a partir do PDV." : "Fechamento ressincronizado." });
+      toast({ title: created ? "Fechamento criado a partir do PDV." : "Fechamento ressincronizado." });
     } catch (error) {
       toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha na sincronização." });
     } finally {
       setWorking(null);
     }
-  }, [api, date, kioskId, save, saveState, toast]);
+  }, [api, date, kioskId, closureId, save, saveState, toast, hydrateNativeOperator]);
 
-  useEffect(() => {
-    const needsIntervalBackfill =
-      !!data &&
-      ["draft", "reopened"].includes(data.closure.status) &&
-      data.lines.length > 0 &&
-      data.lines.some((line) => !line.metadata.firstCouponAt || !line.metadata.lastCouponAt);
-    if (
-      !needsIntervalBackfill ||
-      !permissions.financial?.cashClosures?.resync ||
-      intervalBackfillAttempted.current
-    ) return;
-    intervalBackfillAttempted.current = true;
-    void sync();
-  }, [data, permissions.financial?.cashClosures?.resync, sync]);
 
   async function finalizeCount(operatorId: string, operatorName: string) {
+    if (!data) return;
+    const finalizeInput = depositAuditFinalizeInput(data, operatorId, countingSessionId);
     setWorking(`finalize:${operatorId}`);
     try {
       if (["dirty", "saving", "error"].includes(saveState)) await save();
+      if (!finalizeInput.depositCountReference && legacyMissingCounts(latestData.current?.lines.filter(line => line.operatorId === operatorId) ?? []).length) throw new Error("A auditoria legada ainda possui registros pendentes; a contagem para depósito permanece independente.");
       const payload = await api<CashClosureApiPayload>(`/api/financial/cash-closures/${encodeURIComponent(closureId)}/finalize`, {
         method: "POST",
-        json: { operatorId, countingSessionId },
+        json: finalizeInput,
       });
-      toast({ title: `Contagem de ${operatorName} finalizada na sessão.` });
+      toast({ title: finalizeInput.depositCountReference ? `Auditoria de ${operatorName} conferida.` : `Contagem de ${operatorName} finalizada na sessão.` });
       if (payload.allocationError) {
         toast({ variant: "destructive", title: "Contagem finalizada, mas a alocação ficou pendente.", description: payload.allocationError });
       }
@@ -496,18 +561,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     [data?.lines, expectedLineId],
   );
 
-  const liveSummary = useMemo(() => {
-    const lines = data?.lines ?? [];
-    return {
-      expected: lines.reduce((total, line) => total + line.expectedCents, 0),
-      reported: lines.reduce((total, line) => total + (line.reportedCents ?? 0), 0),
-      reportedDifference: lines.reduce((total, line) => total + (line.reportedDifferenceCents ?? 0), 0),
-      counted: lines.reduce((total, line) => total + (line.countedCents ?? 0), 0),
-      difference: lines.reduce((total, line) => total + (line.differenceCents ?? 0), 0),
-      unreported: lines.filter((line) => line.reportedCents === null).length,
-      pending: lines.filter((line) => line.countedCents === null).length,
-    };
-  }, [data?.lines]);
+  const liveSummary = useMemo(() => summarizeCashClosureLines((data?.lines ?? []).filter(line => line.channel === "cash")), [data?.lines]);
 
   const depositBatchIds = useMemo(() => {
     const deposit = data?.closure.cashDeposit;
@@ -580,8 +634,9 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
 
     <div className="flex items-center gap-2.5 rounded-xl border border-ds-border bg-white px-4 py-2.5 text-[12.5px] text-ds-ink-muted">
       <LockKeyhole className="h-4 w-4 shrink-0 text-ds-ink-faint" />
-      <span><strong className="text-ds-ink-2">Pix e cartões são conferidos automaticamente pelo PDV</strong> e ficam travados. No <strong className="text-ds-ink-2">dinheiro</strong>, Caixa e Financeiro informam contagens independentes.</span>
+      <span><strong className="text-ds-ink-2">PDV e Caixa vêm do encerramento oficial do PDV</strong> e ficam travados após a importação. O <strong className="text-ds-ink-2">Financeiro</strong> registra a conferência física separadamente.</span>
     </div>
+    {data.lines.some(line => line.nativeConferenceMissing) && <p className="text-xs text-ds-ink-muted">Há canais ausentes do encerramento do PDV. Totais de origem e diferenças são parciais; a contagem humana permanece disponível para finalizar.</p>}
     {!countingSessionId && data.closure.status !== "approved" && <div className="flex items-center justify-between gap-3 rounded-xl border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-[12.5px] text-ds-alert-ink"><span>O acesso direto permite informar os valores do Caixa, mas a conferência do Financeiro e a finalização só ficam disponíveis dentro de uma sessão de contagem.</span><Button asChild size="sm" variant="outline" className="shrink-0 border-ds-alert-border bg-white"><Link href="/dashboard/financial/cash-closures/sessions/new">Abrir sessão</Link></Button></div>}
 
     {data.closure.source.unknownPaymentNames.length > 0 && <div className="rounded-[14px] border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-[13px] text-ds-alert-ink"><strong>Formas não mapeadas:</strong> {data.closure.source.unknownPaymentNames.join(", ")}</div>}
@@ -591,7 +646,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
       <CardContent className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold">{DEPOSIT_STATUS_LABEL[data.closure.cashDeposit.status]}</p>
-          <p className="text-xs text-muted-foreground">Dinheiro elegível: {formatBRL(data.closure.cashDeposit.eligibleCents)}</p>
+          <p className="text-xs text-muted-foreground">{data.depositCountEvidence?.length ? "Referência da auditoria anterior (não altera a contagem registrada): " : "Dinheiro elegível: "}{formatBRL(data.closure.cashDeposit.eligibleCents)}</p>
         </div>
         {countingSessionIds.length > 0
           ? <div className="flex flex-wrap gap-2">{countingSessionIds.map((id) => <Button key={id} asChild size="sm" variant="outline"><Link href={`/dashboard/financial/cash-closures/sessions/${id}`}>Sessão {id.slice(0, 8)}</Link></Button>)}</div>
@@ -601,48 +656,79 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
       </CardContent>
     </Card>}
 
+    <CashConferenceToolbar resource={conference} canObserve={!!permissions.financial?.cashClosures?.resync}>
+      {permissions.financial?.cashClosures?.resync && <CashImportRepair key={closureId} closureId={closureId} operatorNames={Object.fromEntries(groups.map(group => [group.lines[0].operatorId, group.name]))} draftPending={["dirty", "saving", "error"].includes(saveState)} disabled={!!working || loading || data.closure.id !== closureId} getScope={() => JSON.stringify([latestData.current?.closure.id, draftRevision.current, conferenceViewSourceKey(latestData.current)])} beginApply={() => {
+        if (repairLock.current || working || saveInFlight.current || ["dirty", "saving", "error"].includes(saveState) || latestData.current?.closure.id !== closureId) return null;
+        const token = Symbol("repair"); repairLock.current = token; setWorking("repair");
+        return () => { if (repairLock.current === token) { repairLock.current = null; setWorking(current => current === "repair" ? null : current); } };
+      }} onRepaired={async () => { const view = readSequence.current + 1; const refreshed = await load(true); const accepted = !!refreshed && view === readSequence.current; if (accepted) conference.reload(); return accepted; }} />}
+    </CashConferenceToolbar>
+
     {groups.length === 0 ? <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">Dia sem movimento. O fechamento zerado pode ser finalizado diretamente.</CardContent></Card> : groups.map((group) => {
       const operatorId = group.lines[0].operatorId;
-      const expected = group.lines.reduce((total, line) => total + line.expectedCents, 0);
-      const financePending = group.lines.some((line) => line.countedCents === null);
-      const difference = group.lines.reduce((total, line) => total + (line.differenceCents ?? 0), 0);
+      const independentRecord = data.depositCountEvidence?.find(record => record.operatorId === operatorId);
+      const independentReference = currentDepositAuditReference(data, operatorId);
+      const independent = !!independentRecord || group.lines.some(line => !!line.independentCountReference) || !!group.operator?.approvedDepositCountReference;
+      const legacyPending = independent ? [] : legacyMissingCounts(group.lines);
+      const manualLines = group.lines.filter(line => line.channel === "cash");
+      const summary = summarizeCashClosureLines(manualLines);
+      const missingNativeSource = summary.partial;
+      const expected = summary.financeExpected;
+      const financePending = summary.pending > 0;
+      const difference = summary.difference;
       const initials = group.name.split(" ").slice(0, 2).map((part) => part[0]).join("");
       const interval = operatorInterval(group.lines);
-      const groupResult = financePending ? null : resultText(difference);
-      const operatorFinalized = group.operator?.status === "approved";
-      const groupCashierEditable = cashierEditable && !operatorFinalized;
-      const groupFinanceEditable = financeEditable && !operatorFinalized;
+      const groupResult = financePending ? null : resultText(missingNativeSource ? null : difference);
+      const operatorFinalized = group.operator?.status === "approved" && (!independent || group.operator.depositCountAuditState === "current");
+      const groupCashierEditable = !independent && cashierEditable && !operatorFinalized && working !== "native" && working !== "sync";
+      const groupFinanceEditable = !independent && financeEditable && !operatorFinalized && working !== "native" && working !== "sync";
       return <Card key={group.key} className="overflow-hidden rounded-[18px] border-ds-border shadow-[0_2px_10px_rgba(15,23,42,.05)]">
         <CardHeader className="border-b border-ds-border px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3"><Avatar className="h-[38px] w-[38px]"><AvatarImage src={operatorAvatars[group.lines[0].operatorId]} alt={group.name} className="object-cover" /><AvatarFallback className="bg-ds-accent-soft text-xs font-black text-ds-accent-ink">{initials}</AvatarFallback></Avatar><div><CardTitle className="text-[15px] font-bold">{group.name}</CardTitle>{interval && <p className="mt-0.5 text-[11.5px] font-semibold text-ds-ink-faint">{interval}</p>}</div></div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <span className="inline-flex h-7 items-center rounded-full bg-ds-muted px-3 font-mono text-[11.5px] font-bold text-ds-ink-muted"><span className="mr-1.5 font-sans font-semibold text-ds-ink-faint">PDV</span>{formatBRL(expected)}</span>
-              <span className={cn("inline-flex h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", operatorFinalized ? "bg-ds-ok-bg text-ds-ok" : groupResult?.className ?? "text-ds-ink-muted", !operatorFinalized && (!groupResult ? "bg-ds-muted" : difference === 0 ? "bg-ds-ok-bg" : difference > 0 ? "bg-ds-info-bg" : "bg-ds-danger-bg"))}>{operatorFinalized ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Contagem finalizada</> : !groupResult ? "Aguardando Financeiro" : difference === 0 ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Tudo confere</> : groupResult.label}</span>
-              {groupFinanceEditable && countingSessionId && <Button size="sm" className="h-8 rounded-lg bg-ds-ok font-bold hover:bg-ds-ok" data-operator-id={operatorId} data-operator-name={group.name} onClick={handleFinalizeOperator} disabled={!!working}>{working === `finalize:${operatorId}` ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />}Finalizar operador</Button>}
+              <span className="inline-flex h-7 items-center rounded-full bg-ds-muted px-3 font-mono text-[11.5px] font-bold text-ds-ink-muted"><span className="mr-1.5 font-sans font-semibold text-ds-ink-faint">Dinheiro · PDV{missingNativeSource ? " parcial" : ""}</span>{summary.knownSourceCount ? formatBRL(expected) : "—"}</span>
+              <span className={cn("inline-flex h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", operatorFinalized ? "bg-ds-ok-bg text-ds-ok" : groupResult?.className ?? "text-ds-ink-muted", !operatorFinalized && (!groupResult || missingNativeSource ? "bg-ds-muted" : difference === 0 ? "bg-ds-ok-bg" : (difference ?? 0) > 0 ? "bg-ds-info-bg" : "bg-ds-danger-bg"))}>{group.operator?.depositCountAuditState === "stale" ? "Auditoria desatualizada" : independent && !operatorFinalized ? "Auditoria pendente" : operatorFinalized ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Contagem finalizada</> : manualLines.length === 0 ? "Conciliação eletrônica em consulta" : !groupResult ? "Aguardando Financeiro" : missingNativeSource ? "Origem incompleta" : difference === 0 ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Tudo confere</> : groupResult.label}</span>
+              {independent && independentReference && (group.operator?.status !== "approved" || group.operator?.depositCountAuditState === "stale") && !operatorFinalized && permissions.financial?.cashClosures?.approve && <Button size="sm" data-operator-id={operatorId} data-operator-name={group.name} onClick={handleFinalizeOperator} disabled={!!working}>{group.operator?.depositCountAuditState === "stale" ? "Reconferir auditoria" : "Conferir auditoria"}</Button>}
+              {!independent && groupFinanceEditable && countingSessionId && <Button size="sm" className="h-8 rounded-lg bg-ds-ok font-bold hover:bg-ds-ok" data-operator-id={operatorId} data-operator-name={group.name} onClick={handleFinalizeOperator} disabled={!!working || legacyPending.length > 0}>{working === `finalize:${operatorId}` ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />}Finalizar operador</Button>}
+              {!independent && groupFinanceEditable && countingSessionId && legacyPending.length > 0 && <p role="status" className="max-w-sm text-xs text-ds-alert-ink">Auditoria legada pendente em {legacyPending.map(line => channelName(line)).join(", ")}. Os registros exigidos devem estar completos no fluxo próprio. A contagem para depósito continua independente.</p>}
               {operatorFinalized && !legacySharedBatchItemIds.has(group.operator?.cashDeposit.batchItemId ?? "") && permissions.financial.cashClosures.reopen && <Button size="sm" variant="outline" className="h-8 rounded-lg font-bold" onClick={() => setReasonAction({ operatorId, operatorName: group.name })} disabled={!!working}><RotateCcw className="mr-1.5 h-3.5 w-3.5" />Reabrir operador</Button>}
               {group.operator?.cashDeposit.manualSplitRequired && permissions.financial?.cashDeposits?.adjust && <Button size="sm" variant="outline" className="h-8 rounded-lg border-ds-alert-border bg-ds-warn-bg font-bold text-ds-alert-ink" onClick={() => void splitOversizedDeposit(group.operator!.operatorId, group.operator!.cashDeposit.eligibleCents)} disabled={!!working}>{working === "split-deposit" && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}Dividir depósito</Button>}
             </div>
           </div>
         </CardHeader>
-        <CardContent className="space-y-0 p-0!">
-          <div className="hidden grid-cols-[14px_minmax(170px,1.5fr)_150px_150px_150px_minmax(150px,190px)] gap-3 border-b border-ds-border bg-ds-muted px-5 py-2.5 text-[9.5px] font-extrabold uppercase tracking-[.06em] text-ds-ink-faint lg:grid"><span /><span className="pl-[29px]">Canal</span><span className="text-right">PDV · esperado</span><span className="text-center">Caixa · contado</span><span className="text-center">Financeiro · conferido</span><span>Resultado</span></div>
-          {group.lines.map((line) => {
+        <CardContent className="p-0!">
+          <div className={cn(conferenceLayout.split, "p-4 sm:p-5")} data-testid="cash-conference-split">
+            <div className={conferenceLayout.paper}><CashConferenceSheet resource={conference} operatorId={operatorId} operatorName={group.name} lines={group.lines} draftPending={["dirty", "saving", "error"].includes(saveState)} /></div>
+            <div className={cn(conferenceLayout.finance, "overflow-hidden rounded-xl border border-ds-border bg-white")} data-testid="cash-financial-panel">
+          {independent && <DepositCountAuditSource record={independentRecord} operator={group.operator} currentUid={firebaseUser?.uid} />}
+          <div className={cn(conferenceLayout.header, "gap-3 border-b border-ds-border bg-ds-muted px-5 py-2.5 text-[9.5px] font-extrabold uppercase tracking-[.06em] text-ds-ink-faint")}><span /><span className="pl-[29px]">Canal</span><span className="text-right">PDV · esperado</span><span className="text-center">Caixa · informado</span><span className="text-center">Financeiro · conferido</span><span>Resultado</span></div>
+          {group.lines.filter(line => !independent || line.channel === "cash" || isElectronicAuditChannel(line.channel)).map((line) => {
+            if (isElectronicAuditChannel(line.channel)) return <ElectronicAuditRow key={line.id} channel={line.channel} audit={data.electronicChannels?.find(row => row.lineId === line.id && row.operatorId === line.operatorId && row.channel === line.channel)} />;
             const result = resultText(line.differenceCents);
             const hasReportedDifference = (line.reportedDifferenceCents ?? 0) < 0;
             const hasFinanceDifference = line.countedCents !== null && (line.differenceCents ?? 0) < 0;
-            const automatic = isPdvAutoCountedChannel(line.channel);
+            const native = !!line.nativeConference || !!line.nativeConferenceMissing;
+            const automatic = isPdvAutoCountedChannel(line.channel) && !native;
+            const display = cashClosureLineDisplay(line, { rawEditable: groupCashierEditable && !automatic && !native });
+            const origin = cashCountOrigin(line);
+            const manualPending = manualCountKeys.has(stoneManualDraftKey(data.closure.id, line.id));
+            const stoneLocked = (origin.kind === "stone" || origin.kind === "stone_stale") && !manualPending;
+            const countedState = stoneCountEditState(line, !!groupFinanceEditable && !automatic && !line.independentCountReference, manualPending);
+            const countedLocked = countedState.locked;
             const complete = line.reportedCents !== null && line.countedCents !== null;
-            return <div key={line.id} className={cn("grid gap-3 border-b border-ds-border px-5 py-3.5 last:border-b-0 lg:grid-cols-[14px_minmax(170px,1.5fr)_150px_150px_150px_minmax(150px,190px)] lg:items-center", (hasReportedDifference || hasFinanceDifference || line.expectedAdjustmentNeedsReview) && "bg-ds-danger-bg")}>
-              <span className={cn("hidden h-[34px] w-[5px] rounded-full lg:block", complete && line.differenceCents === 0 ? "bg-ds-ok" : complete ? "bg-ds-danger" : "bg-ds-warn")} />
-              <div className="flex items-center gap-2.5 font-semibold"><ChannelIcon line={line} /><span>{channelName(line)}{line.channel === "cash" && <span className="mt-0.5 block text-[10.5px] font-medium text-ds-ink-faint">{formatBRL(line.metadata.grossCashCents ?? line.calculatedExpectedCents)} recebido − {formatBRL(line.metadata.changeCents ?? 0)} troco + {formatBRL(line.metadata.supplyCents ?? 0)} suprimentos − {formatBRL(line.metadata.withdrawalCents ?? 0)} sangrias</span>}</span>{line.channel === "cash" && <Popover><PopoverTrigger asChild><Button size="icon" variant="ghost" className="h-7 w-7"><Info className="h-4 w-4" /><span className="sr-only">Ver composição do dinheiro</span></Button></PopoverTrigger><PopoverContent align="start" className="w-80 space-y-2 text-sm"><p className="font-semibold">Composição do dinheiro</p><div className="flex justify-between"><span>Recebido</span><strong>{formatBRL(line.metadata.grossCashCents ?? line.calculatedExpectedCents)}</strong></div><div className="flex justify-between"><span>Troco</span><strong>- {formatBRL(line.metadata.changeCents ?? 0)}</strong></div><div className="flex justify-between"><span>Suprimentos</span><strong>+ {formatBRL(line.metadata.supplyCents ?? 0)}</strong></div><div className="flex justify-between"><span>Sangrias</span><strong>- {formatBRL(line.metadata.withdrawalCents ?? 0)}</strong></div><div className="flex justify-between border-t pt-2"><span>Calculado pelo sistema</span><strong>{formatBRL(line.calculatedExpectedCents)}</strong></div>{line.expectedAdjustedAt && <><div className="flex justify-between"><span>Ajuste manual</span><strong>{formatBRL(line.expectedAdjustmentCents)}</strong></div><p className="rounded-md bg-ds-warn-bg p-2 text-xs text-ds-alert-ink">{line.expectedAdjustmentReason}</p></>}<div className="flex justify-between border-t pt-2"><span>Esperado efetivo</span><strong>{formatBRL(line.expectedCents)}</strong></div></PopoverContent></Popover>}</div>
-              <div className="flex items-center justify-end gap-1.5"><div className="text-right font-mono text-sm">{formatBRL(line.expectedCents)}</div>{line.expectedAdjustedAt && <Badge variant="outline" className={cn("h-5 rounded-full px-1.5 text-[9px]", line.expectedAdjustmentNeedsReview ? "border-ds-confirm-border bg-ds-danger-bg text-ds-danger" : "border-ds-alert-border bg-ds-warn-bg text-ds-alert-ink")}>{line.expectedAdjustmentNeedsReview ? "Revisar" : "Ajustado"}</Badge>}{expectedEditable && !operatorFinalized && <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openExpectedAdjustment(line)}><Pencil className="h-3.5 w-3.5" /><span className="sr-only">Corrigir esperado de {channelName(line)}</span></Button>}</div>
-              <div className="relative"><CentsInput value={line.reportedCents} onChange={(value) => updateLine(line.id, { reportedCents: value })} disabled={!groupCashierEditable || automatic} ariaLabel={`Valor informado pelo Caixa em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", automatic && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", groupCashierEditable && !automatic && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{automatic && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}</div>
-              <div className="relative"><CentsInput value={line.countedCents} onChange={(value) => updateLine(line.id, { countedCents: value })} disabled={!groupFinanceEditable || automatic} ariaLabel={`Valor conferido pelo Financeiro em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", automatic && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", groupFinanceEditable && !automatic && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{automatic && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}</div>
-              <div><strong className={cn("inline-flex min-h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", line.reportedCents === null || line.countedCents === null ? "bg-ds-muted text-ds-ink-muted" : line.differenceCents === 0 ? "bg-ds-ok-bg text-ds-ok" : (line.differenceCents ?? 0) > 0 ? "bg-ds-info-bg text-ds-info" : "bg-ds-danger-bg text-ds-danger")}>{line.reportedCents === null ? "Caixa não informou" : line.countedCents === null ? "Aguardando Financeiro" : automatic ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Conferido</> : result.label}</strong>{hasReportedDifference && <p className="mt-1 text-[10.5px] text-ds-ink-muted">Caixa × PDV: {differenceLabel(line.reportedDifferenceCents)}</p>}{line.conferenceDifferenceCents !== null && line.conferenceDifferenceCents !== 0 && <p className="text-[10.5px] text-ds-ink-muted">Financeiro × Caixa: {differenceLabel(line.conferenceDifferenceCents)}</p>}</div>
-              {hasFinanceDifference && <div className="lg:col-span-6 lg:pl-[29px]"><Textarea value={line.note ?? ""} onChange={(event) => updateLine(line.id, { note: event.target.value })} disabled={!groupFinanceEditable} placeholder="Parecer obrigatório do Financeiro sobre a falta apurada" className="min-h-[52px] border-ds-confirm-border bg-ds-danger-bg text-[12.5px]" /></div>}
+            return <div key={line.id} className={cn(conferenceLayout.row, "gap-3 border-b border-ds-border px-4 py-3.5 last:border-b-0", (hasReportedDifference || hasFinanceDifference || line.expectedAdjustmentNeedsReview) && "bg-ds-danger-bg")}>
+              <span className={cn(conferenceLayout.marker, "h-[34px] w-[5px] rounded-full", complete && line.differenceCents === 0 ? "bg-ds-ok" : complete ? "bg-ds-danger" : "bg-ds-warn")} />
+              <div className={cn(conferenceLayout.channel, "flex items-center gap-2.5 font-semibold")}><ChannelIcon line={line} /><span>{channelName(line)}{native && <span className="mt-0.5 block text-[10.5px] font-medium text-ds-ink-faint">Conferência de encerramento do PDV</span>}{line.channel === "cash" && !native && <span className="mt-0.5 block text-[10.5px] font-medium text-ds-ink-faint">{formatBRL(line.metadata.grossCashCents ?? line.calculatedExpectedCents)} recebido − {formatBRL(line.metadata.changeCents ?? 0)} troco + {formatBRL(line.metadata.supplyCents ?? 0)} suprimentos − {formatBRL(line.metadata.withdrawalCents ?? 0)} sangrias</span>}</span>{line.channel === "cash" && display.fundCents > 0 && !line.nativeConferenceMissing && <span className="text-[10.5px] font-medium text-ds-ink-muted">Fundo {formatBRL(display.fundCents)} permanece no caixa. Origem PDV {formatBRL(line.expectedCents)}; declarado {line.reportedCents === null ? "—" : formatBRL(line.reportedCents)}.</span>}{line.channel === "cash" && !native && <Popover><PopoverTrigger asChild><Button size="icon" variant="ghost" className="h-7 w-7"><Info className="h-4 w-4" /><span className="sr-only">Ver composição do dinheiro</span></Button></PopoverTrigger><PopoverContent align="start" className="w-80 space-y-2 text-sm"><p className="font-semibold">Composição do dinheiro</p><div className="flex justify-between"><span>Recebido</span><strong>{formatBRL(line.metadata.grossCashCents ?? line.calculatedExpectedCents)}</strong></div><div className="flex justify-between"><span>Troco</span><strong>- {formatBRL(line.metadata.changeCents ?? 0)}</strong></div><div className="flex justify-between"><span>Suprimentos</span><strong>+ {formatBRL(line.metadata.supplyCents ?? 0)}</strong></div><div className="flex justify-between"><span>Sangrias</span><strong>- {formatBRL(line.metadata.withdrawalCents ?? 0)}</strong></div><div className="flex justify-between border-t pt-2"><span>Calculado pelo sistema</span><strong>{formatBRL(line.calculatedExpectedCents)}</strong></div>{line.expectedAdjustedAt && <><div className="flex justify-between"><span>Ajuste manual</span><strong>{formatBRL(line.expectedAdjustmentCents)}</strong></div><p className="rounded-md bg-ds-warn-bg p-2 text-xs text-ds-alert-ink">{line.expectedAdjustmentReason}</p></>}<div className="flex justify-between border-t pt-2"><span>Esperado efetivo</span><strong>{formatBRL(line.expectedCents)}</strong></div></PopoverContent></Popover>}</div>
+              <div><span className={conferenceLayout.fieldLabel}>PDV · esperado</span><div className="flex items-center justify-end gap-1.5"><div className="text-right font-mono text-sm">{display.expected === null ? "—" : formatBRL(display.expected)}</div>{line.expectedAdjustedAt && <Badge variant="outline" className={cn("h-5 rounded-full px-1.5 text-[9px]", line.expectedAdjustmentNeedsReview ? "border-ds-confirm-border bg-ds-danger-bg text-ds-danger" : "border-ds-alert-border bg-ds-warn-bg text-ds-alert-ink")}>{line.expectedAdjustmentNeedsReview ? "Revisar" : "Ajustado"}</Badge>}{expectedEditable && !operatorFinalized && !native && <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openExpectedAdjustment(line)}><Pencil className="h-3.5 w-3.5" /><span className="sr-only">Corrigir esperado de {channelName(line)}</span></Button>}</div></div>
+              <div><span className={conferenceLayout.fieldLabel}>Caixa · informado</span><div className="relative"><CentsInput value={display.reported} onChange={(value) => updateLine(line.id, { reportedCents: value })} disabled={!display.reportedEditable} ariaLabel={`Valor informado pelo Caixa em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", (automatic || native) && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", groupCashierEditable && !automatic && !native && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{(automatic || native) && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}{display.fundCents > 0 && !line.nativeConferenceMissing && <p className="mt-1 text-[10px] text-ds-ink-muted">{!display.reportedEditable ? "Declarado sem fundo · cálculo Coala" : `Valor editável inclui fundo; sem fundo: ${display.financeReported === null ? "—" : formatBRL(display.financeReported)} (cálculo Coala)`}</p>}</div></div>
+              <div><span className={conferenceLayout.fieldLabel}>{line.independentCountReference ? "Contagem física · registrada" : "Financeiro · conferido"}</span><div className="relative"><CentsInput value={line.countedCents} onChange={(value) => updateLine(line.id, { countedCents: value })} disabled={countedLocked} ariaLabel={`Valor conferido pelo Financeiro em ${channelName(line)} para ${group.name}`} className={cn("h-9 rounded-[10px] border-ds-border bg-ds-muted font-mono text-[13px]", (automatic || stoneLocked) && "border-dashed bg-ds-muted pr-8 text-ds-ink-muted", !countedLocked && "border-ds-accent-soft bg-white ring-2 ring-ds-accent")} />{(automatic || stoneLocked) && <LockKeyhole className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-ds-ink-faint" />}</div><StoneCountSource line={line} manualPending={manualPending} canOverride={!line.independentCountReference && countedState.canAssume && !working} onManualOverride={() => beginManualCount(line.id)} /></div>
+              <div className={conferenceLayout.result}><strong className={cn("inline-flex min-h-7 items-center rounded-full px-3 text-[11.5px] font-extrabold", line.reportedCents === null || line.countedCents === null ? "bg-ds-muted text-ds-ink-muted" : line.differenceCents === 0 ? "bg-ds-ok-bg text-ds-ok" : (line.differenceCents ?? 0) > 0 ? "bg-ds-info-bg text-ds-info" : "bg-ds-danger-bg text-ds-danger")}>{line.nativeConferenceMissing ? "Origem ausente no PDV" : line.reportedCents === null ? "Caixa não informou" : line.countedCents === null ? "Aguardando Financeiro" : automatic ? <><CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />Conferido</> : result.label}</strong>{hasReportedDifference && <p className="mt-1 text-[10.5px] text-ds-ink-muted">Caixa × PDV: {differenceLabel(line.reportedDifferenceCents)}</p>}{line.conferenceDifferenceCents !== null && line.conferenceDifferenceCents !== 0 && <p className="text-[10.5px] text-ds-ink-muted">Financeiro × Caixa: {differenceLabel(line.conferenceDifferenceCents)}</p>}</div>
+              {line.note && <p className={cn(conferenceLayout.note, "text-xs text-ds-ink-muted")}>Justificativa registrada: {line.note}</p>}
             </div>;
           })}
+            </div>
+          </div>
         </CardContent>
       </Card>;
     })}
@@ -650,11 +736,11 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     {requiresSeniorApproval && <div className="flex items-start gap-3 rounded-[14px] border border-ds-confirm-border bg-ds-danger-bg px-4 py-3 text-[13px] leading-5 text-ds-confirm-ink"><AlertTriangle className="mt-0.5 h-[18px] w-[18px] shrink-0" /><span><strong>Finalização sênior necessária.</strong> Uma diferença entre PDV, Caixa e Financeiro ultrapassa {formatBRL(seniorDivergenceCents)}; a finalização exige também permissão de reabertura.</span></div>}
 
     <Card className="overflow-hidden border-0 bg-ds-neutral text-white shadow-[0_14px_34px_-12px_rgba(0,0,0,.5)]"><CardContent className="grid items-stretch p-0! sm:grid-cols-3 lg:grid-cols-[1.3fr_1fr_1fr_1fr_.9fr_.9fr]">
-      <SummaryMetric label="Total PDV" value={formatBRL(liveSummary.expected)} prominent />
-      <SummaryMetric label="Informado Caixa" value={liveSummary.unreported > 0 ? "—" : formatBRL(liveSummary.reported)} />
-      <SummaryMetric label="Conferido Financeiro" value={liveSummary.pending > 0 ? "—" : formatBRL(liveSummary.counted)} />
-      <SummaryMetric label="Diferença final" value={liveSummary.pending ? "—" : differenceLabel(liveSummary.difference)} valueClass={liveSummary.pending ? "text-ds-ink-muted" : resultText(liveSummary.difference).className} />
-      <SummaryMetric label="A informar Caixa" value={String(liveSummary.unreported)} valueClass={liveSummary.unreported ? "text-ds-warn" : "text-ds-ok"} />
+      <SummaryMetric label={liveSummary.partial ? "Dinheiro · PDV parcial" : "Dinheiro · PDV"} value={liveSummary.partial && !liveSummary.knownSourceCount ? "—" : formatBRL(liveSummary.financeExpected)} note={liveSummary.fundCents ? `Origem bruta: ${formatBRL(liveSummary.expected)}` : undefined} prominent />
+      <SummaryMetric label={liveSummary.partial ? "Informado Caixa parcial" : "Informado Caixa"} value={liveSummary.unreported > 0 || (liveSummary.partial && !liveSummary.knownSourceCount) ? "—" : formatBRL(liveSummary.financeReported)} note={liveSummary.fundCents ? `Declarado sem fundo · cálculo Coala. Origem: ${liveSummary.unreported ? "—" : formatBRL(liveSummary.reported)}` : undefined} />
+      <SummaryMetric label="Dinheiro · Financeiro" value={liveSummary.pending > 0 ? "—" : formatBRL(liveSummary.counted)} />
+      <SummaryMetric label="Diferença final" value={liveSummary.partial ? "Comparação parcial" : liveSummary.pending ? "—" : differenceLabel(liveSummary.difference)} valueClass={liveSummary.difference === null ? "text-ds-ink-muted" : resultText(liveSummary.difference).className} />
+      <SummaryMetric label="A informar Caixa" value={String(liveSummary.unreported)} note={liveSummary.sourceMissing ? `${liveSummary.sourceMissing} sem declaração na origem` : undefined} valueClass={liveSummary.unreported ? "text-ds-warn" : "text-ds-ok"} />
       <SummaryMetric label="A conferir Financeiro" value={String(liveSummary.pending)} valueClass={liveSummary.pending ? "text-ds-warn" : "text-ds-ok"} />
     </CardContent></Card>
 
@@ -689,6 +775,6 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
   </PageContainer>;
 }
 
-function SummaryMetric({ label, value, valueClass, prominent = false }: { label: string; value: string; valueClass?: string; prominent?: boolean }) {
-  return <div className="flex min-w-0 flex-col justify-center border-ds-border px-5 py-4 text-left sm:border-l sm:first:border-l-0"><p className="text-[9.5px] font-extrabold uppercase tracking-[.06em] text-ds-ink-muted">{label}</p><p className={cn("mt-1 whitespace-nowrap font-mono text-[16px] font-extrabold", prominent && "text-xl", valueClass)}>{value}</p></div>;
+function SummaryMetric({ label, value, note, valueClass, prominent = false }: { label: string; value: string; note?: string; valueClass?: string; prominent?: boolean }) {
+  return <div className="flex min-w-0 flex-col justify-center border-ds-border px-5 py-4 text-left sm:border-l sm:first:border-l-0"><p className="text-[9.5px] font-extrabold uppercase tracking-[.06em] text-ds-ink-muted">{label}</p><p className={cn("mt-1 whitespace-nowrap font-mono text-[16px] font-extrabold", prominent && "text-xl", valueClass)}>{value}</p>{note && <p className="mt-1 text-[10px] text-ds-ink-muted">{note}</p>}</div>;
 }

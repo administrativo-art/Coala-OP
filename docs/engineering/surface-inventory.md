@@ -1,8 +1,8 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **563 rotas de API** e **22 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **650 rotas de API** e **24 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
-Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
+Inclui **72 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
 ## Páginas fora do dashboard
 
@@ -24,6 +24,8 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/login` | [src/app/login/page.tsx](../../src/app/login/page.tsx) | [access-and-privacy](access-and-privacy.md) |
 | `/patrimonio/[code]` | [src/app/patrimonio/[code]/page.tsx](../../src/app/patrimonio/%5Bcode%5D/page.tsx) | [assets](flows/assets.md) |
 | `/player` | [src/app/player/page.tsx](../../src/app/player/page.tsx) | [signage](flows/signage.md) |
+| `/prestadores` | [src/app/prestadores/page.tsx](../../src/app/prestadores/page.tsx) | [access-and-privacy](access-and-privacy.md) |
+| `/prestadores/ativar` | [src/app/prestadores/ativar/page.tsx](../../src/app/prestadores/ativar/page.tsx) | [access-and-privacy](access-and-privacy.md) |
 | `/primeiro-acesso/[token]` | [src/app/primeiro-acesso/[token]/page.tsx](../../src/app/primeiro-acesso/%5Btoken%5D/page.tsx) | [onboarding-activation](flows/onboarding-activation.md) |
 | `/tv/[kioskId]` | [src/app/tv/[kioskId]/page.tsx](../../src/app/tv/%5BkioskId%5D/page.tsx) | [signage](flows/signage.md) |
 | `/vagas` | [src/app/vagas/page.tsx](../../src/app/vagas/page.tsx) | [recruitment](flows/recruitment.md) |
@@ -50,6 +52,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/assets/[assetId]/custody-transfers/[transferId]/term/file` | GET | [src/app/api/assets/[assetId]/custody-transfers/[transferId]/term/file/route.ts](../../src/app/api/assets/%5BassetId%5D/custody-transfers/%5BtransferId%5D/term/file/route.ts) | [assets](flows/assets.md) |
 | `/api/assets/[assetId]/custody-transfers/list` | GET | [src/app/api/assets/[assetId]/custody-transfers/list/route.ts](../../src/app/api/assets/%5BassetId%5D/custody-transfers/list/route.ts) | [assets](flows/assets.md) |
 | `/api/assets/[assetId]/history` | GET | [src/app/api/assets/[assetId]/history/route.ts](../../src/app/api/assets/%5BassetId%5D/history/route.ts) | [assets](flows/assets.md) |
+| `/api/assets/[assetId]/history/corrections` | GET, POST | [src/app/api/assets/[assetId]/history/corrections/route.ts](../../src/app/api/assets/%5BassetId%5D/history/corrections/route.ts) | [assets](flows/assets.md) |
 | `/api/assets/[assetId]/inbox-invoices/[messageId]/[fileId]` | GET | [src/app/api/assets/[assetId]/inbox-invoices/[messageId]/[fileId]/route.ts](../../src/app/api/assets/%5BassetId%5D/inbox-invoices/%5BmessageId%5D/%5BfileId%5D/route.ts) | [assets](flows/assets.md) |
 | `/api/assets/[assetId]/maintenance-occurrences` | POST | [src/app/api/assets/[assetId]/maintenance-occurrences/route.ts](../../src/app/api/assets/%5BassetId%5D/maintenance-occurrences/route.ts) | [assets](flows/assets.md) |
 | `/api/assets/[assetId]/maintenance-occurrences/[occurrenceId]` | POST | [src/app/api/assets/[assetId]/maintenance-occurrences/[occurrenceId]/route.ts](../../src/app/api/assets/%5BassetId%5D/maintenance-occurrences/%5BoccurrenceId%5D/route.ts) | [assets](flows/assets.md) |
@@ -64,10 +67,12 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/assets/upload` | POST | [src/app/api/assets/upload/route.ts](../../src/app/api/assets/upload/route.ts) | [assets](flows/assets.md) |
 | `/api/audit/log` | POST | [src/app/api/audit/log/route.ts](../../src/app/api/audit/log/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/audit/logs` | GET | [src/app/api/audit/logs/route.ts](../../src/app/api/audit/logs/route.ts) | [access-and-privacy](access-and-privacy.md) |
+| `/api/auth/cli-read` | POST, DELETE | [src/app/api/auth/cli-read/route.ts](../../src/app/api/auth/cli-read/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/auth/first-access/[token]` | GET, POST | [src/app/api/auth/first-access/[token]/route.ts](../../src/app/api/auth/first-access/%5Btoken%5D/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/auth/forgot-password` | POST | [src/app/api/auth/forgot-password/route.ts](../../src/app/api/auth/forgot-password/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/auth/last-login` | POST | [src/app/api/auth/last-login/route.ts](../../src/app/api/auth/last-login/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/auth/password-changed` | POST | [src/app/api/auth/password-changed/route.ts](../../src/app/api/auth/password-changed/route.ts) | [access-and-privacy](access-and-privacy.md) |
+| `/api/auth/pdv-password` | POST | [src/app/api/auth/pdv-password/route.ts](../../src/app/api/auth/pdv-password/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/auth/view-as` | GET, POST, DELETE | [src/app/api/auth/view-as/route.ts](../../src/app/api/auth/view-as/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/catalogo` | GET | [src/app/api/catalogo/route.ts](../../src/app/api/catalogo/route.ts) | [catalog](flows/catalog.md) |
 | `/api/client/bootstrap` | GET | [src/app/api/client/bootstrap/route.ts](../../src/app/api/client/bootstrap/route.ts) | [access-and-privacy](access-and-privacy.md) |
@@ -81,6 +86,10 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/collaborator/dashboard` | GET | [src/app/api/collaborator/dashboard/route.ts](../../src/app/api/collaborator/dashboard/route.ts) | [collaborator-dashboard](flows/collaborator-dashboard.md) |
 | `/api/collaborator/documents` | GET | [src/app/api/collaborator/documents/route.ts](../../src/app/api/collaborator/documents/route.ts) | [employee-documents](flows/employee-documents.md) |
 | `/api/collaborator/documents/access` | POST | [src/app/api/collaborator/documents/access/route.ts](../../src/app/api/collaborator/documents/access/route.ts) | [employee-documents](flows/employee-documents.md) |
+| `/api/collaborator/payroll/conversations` | GET, POST | [src/app/api/collaborator/payroll/conversations/route.ts](../../src/app/api/collaborator/payroll/conversations/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/collaborator/payroll/payments` | GET | [src/app/api/collaborator/payroll/payments/route.ts](../../src/app/api/collaborator/payroll/payments/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/collaborator/payroll/previews` | GET | [src/app/api/collaborator/payroll/previews/route.ts](../../src/app/api/collaborator/payroll/previews/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/collaborator/payroll/signature` | GET, POST | [src/app/api/collaborator/payroll/signature/route.ts](../../src/app/api/collaborator/payroll/signature/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/collaborator/requests` | GET, POST | [src/app/api/collaborator/requests/route.ts](../../src/app/api/collaborator/requests/route.ts) | [collaborator-requests](flows/collaborator-requests.md) |
 | `/api/collaborator/requests/[requestId]` | PATCH | [src/app/api/collaborator/requests/[requestId]/route.ts](../../src/app/api/collaborator/requests/%5BrequestId%5D/route.ts) | [collaborator-requests](flows/collaborator-requests.md) |
 | `/api/collaborator/requests/[requestId]/document` | GET | [src/app/api/collaborator/requests/[requestId]/document/route.ts](../../src/app/api/collaborator/requests/%5BrequestId%5D/document/route.ts) | [collaborator-requests](flows/collaborator-requests.md) |
@@ -97,6 +106,9 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/companies/document-signatories` | GET | [src/app/api/companies/document-signatories/route.ts](../../src/app/api/companies/document-signatories/route.ts) | [document-generation](flows/document-generation.md) |
 | `/api/dashboard/layouts` | GET, PUT, PATCH, DELETE | [src/app/api/dashboard/layouts/route.ts](../../src/app/api/dashboard/layouts/route.ts) | [platform-home](flows/platform-home.md) |
 | `/api/dev/transport-voucher-templates/[kind]` | GET | [src/app/api/dev/transport-voucher-templates/[kind]/route.ts](../../src/app/api/dev/transport-voucher-templates/%5Bkind%5D/route.ts) | [collaborator-requests](flows/collaborator-requests.md) |
+| `/api/documents/archive/generated` | GET | [src/app/api/documents/archive/generated/route.ts](../../src/app/api/documents/archive/generated/route.ts) | [document-central](flows/document-central.md) |
+| `/api/documents/archive/sources/[source]` | GET | [src/app/api/documents/archive/sources/[source]/route.ts](../../src/app/api/documents/archive/sources/%5Bsource%5D/route.ts) | [document-central](flows/document-central.md) |
+| `/api/documents/archive/sources/[source]/file` | GET | [src/app/api/documents/archive/sources/[source]/file/route.ts](../../src/app/api/documents/archive/sources/%5Bsource%5D/file/route.ts) | [document-central](flows/document-central.md) |
 | `/api/documents/collective-agreements` | GET, POST | [src/app/api/documents/collective-agreements/route.ts](../../src/app/api/documents/collective-agreements/route.ts) | [company-documents](flows/company-documents.md) |
 | `/api/documents/collective-agreements/[id]` | PATCH | [src/app/api/documents/collective-agreements/[id]/route.ts](../../src/app/api/documents/collective-agreements/%5Bid%5D/route.ts) | [company-documents](flows/company-documents.md) |
 | `/api/documents/company` | GET, POST, DELETE | [src/app/api/documents/company/route.ts](../../src/app/api/documents/company/route.ts) | [company-documents](flows/company-documents.md) |
@@ -123,6 +135,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/documents/generated/[id]` | POST, PATCH, DELETE | [src/app/api/documents/generated/[id]/route.ts](../../src/app/api/documents/generated/%5Bid%5D/route.ts) | [document-generation](flows/document-generation.md) |
 | `/api/documents/generated/[id]/audit` | GET | [src/app/api/documents/generated/[id]/audit/route.ts](../../src/app/api/documents/generated/%5Bid%5D/audit/route.ts) | [document-generation](flows/document-generation.md) |
 | `/api/documents/generated/[id]/file` | GET | [src/app/api/documents/generated/[id]/file/route.ts](../../src/app/api/documents/generated/%5Bid%5D/file/route.ts) | [document-generation](flows/document-generation.md) |
+| `/api/documents/generated/[id]/payment` | POST, GET | [src/app/api/documents/generated/[id]/payment/route.ts](../../src/app/api/documents/generated/%5Bid%5D/payment/route.ts) | [document-generation](flows/document-generation.md) |
 | `/api/documents/generated/[id]/signature` | GET, POST | [src/app/api/documents/generated/[id]/signature/route.ts](../../src/app/api/documents/generated/%5Bid%5D/signature/route.ts) | [document-generation](flows/document-generation.md) |
 | `/api/documents/generator/parties` | GET | [src/app/api/documents/generator/parties/route.ts](../../src/app/api/documents/generator/parties/route.ts) | [document-generation](flows/document-generation.md) |
 | `/api/documents/generator/templates` | GET | [src/app/api/documents/generator/templates/route.ts](../../src/app/api/documents/generator/templates/route.ts) | [document-generation](flows/document-generation.md) |
@@ -153,14 +166,36 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/dp/natasha/journeys` | GET | [src/app/api/dp/natasha/journeys/route.ts](../../src/app/api/dp/natasha/journeys/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/natasha/shift-definitions` | GET | [src/app/api/dp/natasha/shift-definitions/route.ts](../../src/app/api/dp/natasha/shift-definitions/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/natasha/team` | GET | [src/app/api/dp/natasha/team/route.ts](../../src/app/api/dp/natasha/team/route.ts) | [dp-schedules](flows/dp-schedules.md) |
+| `/api/dp/payroll-contacts` | GET, PUT | [src/app/api/dp/payroll-contacts/route.ts](../../src/app/api/dp/payroll-contacts/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-contacts/options` | GET | [src/app/api/dp/payroll-contacts/options/route.ts](../../src/app/api/dp/payroll-contacts/options/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles` | GET, POST | [src/app/api/dp/payroll-cycles/route.ts](../../src/app/api/dp/payroll-cycles/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/context` | GET | [src/app/api/dp/payroll-cycles/context/route.ts](../../src/app/api/dp/payroll-cycles/context/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/conversations` | GET, POST | [src/app/api/dp/payroll-cycles/conversations/route.ts](../../src/app/api/dp/payroll-cycles/conversations/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/corrections` | POST | [src/app/api/dp/payroll-cycles/corrections/route.ts](../../src/app/api/dp/payroll-cycles/corrections/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/finance` | GET, POST | [src/app/api/dp/payroll-cycles/finance/route.ts](../../src/app/api/dp/payroll-cycles/finance/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/finance/release` | POST | [src/app/api/dp/payroll-cycles/finance/release/route.ts](../../src/app/api/dp/payroll-cycles/finance/release/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/portal` | GET, POST | [src/app/api/dp/payroll-cycles/portal/route.ts](../../src/app/api/dp/payroll-cycles/portal/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/previews` | GET, POST | [src/app/api/dp/payroll-cycles/previews/route.ts](../../src/app/api/dp/payroll-cycles/previews/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/receipt-request` | GET, POST | [src/app/api/dp/payroll-cycles/receipt-request/route.ts](../../src/app/api/dp/payroll-cycles/receipt-request/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/receipts` | GET, POST | [src/app/api/dp/payroll-cycles/receipts/route.ts](../../src/app/api/dp/payroll-cycles/receipts/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/receipts/corrections` | GET, POST | [src/app/api/dp/payroll-cycles/receipts/corrections/route.ts](../../src/app/api/dp/payroll-cycles/receipts/corrections/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/rubrics` | GET, POST | [src/app/api/dp/payroll-cycles/rubrics/route.ts](../../src/app/api/dp/payroll-cycles/rubrics/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/send` | POST, GET | [src/app/api/dp/payroll-cycles/send/route.ts](../../src/app/api/dp/payroll-cycles/send/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/statement` | GET, POST | [src/app/api/dp/payroll-cycles/statement/route.ts](../../src/app/api/dp/payroll-cycles/statement/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/statement/analysis` | GET | [src/app/api/dp/payroll-cycles/statement/analysis/route.ts](../../src/app/api/dp/payroll-cycles/statement/analysis/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/statement/candidates` | GET | [src/app/api/dp/payroll-cycles/statement/candidates/route.ts](../../src/app/api/dp/payroll-cycles/statement/candidates/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/dp/payroll-cycles/statement/sources` | GET, POST | [src/app/api/dp/payroll-cycles/statement/sources/route.ts](../../src/app/api/dp/payroll-cycles/statement/sources/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/dp/responsibility-coverages` | GET, PUT | [src/app/api/dp/responsibility-coverages/route.ts](../../src/app/api/dp/responsibility-coverages/route.ts) | [dp-absences](flows/dp-absences.md) |
+| `/api/dp/responsibility-coverages/candidates` | GET | [src/app/api/dp/responsibility-coverages/candidates/route.ts](../../src/app/api/dp/responsibility-coverages/candidates/route.ts) | [dp-absences](flows/dp-absences.md) |
 | `/api/dp/responsibility-tasks` | GET | [src/app/api/dp/responsibility-tasks/route.ts](../../src/app/api/dp/responsibility-tasks/route.ts) | [dp-absences](flows/dp-absences.md) |
 | `/api/dp/responsibility-tasks/[taskId]` | PATCH | [src/app/api/dp/responsibility-tasks/[taskId]/route.ts](../../src/app/api/dp/responsibility-tasks/%5BtaskId%5D/route.ts) | [dp-absences](flows/dp-absences.md) |
 | `/api/dp/schedules/[scheduleId]` | GET, DELETE | [src/app/api/dp/schedules/[scheduleId]/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/schedules/[scheduleId]/absences` | GET | [src/app/api/dp/schedules/[scheduleId]/absences/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/absences/route.ts) | [dp-absences](flows/dp-absences.md) |
-| `/api/dp/schedules/[scheduleId]/coverage-demands/[date]` | PUT | [src/app/api/dp/schedules/[scheduleId]/coverage-demands/[date]/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/coverage-demands/%5Bdate%5D/route.ts) | [dp-schedules](flows/dp-schedules.md) |
+| `/api/dp/schedules/[scheduleId]/coverage-demands/[date]` | PUT, PATCH | [src/app/api/dp/schedules/[scheduleId]/coverage-demands/[date]/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/coverage-demands/%5Bdate%5D/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/schedules/[scheduleId]/day-offs` | POST, DELETE | [src/app/api/dp/schedules/[scheduleId]/day-offs/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/day-offs/route.ts) | [dp-schedules](flows/dp-schedules.md) |
+| `/api/dp/schedules/[scheduleId]/day-offs/local` | DELETE | [src/app/api/dp/schedules/[scheduleId]/day-offs/local/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/day-offs/local/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/schedules/[scheduleId]/draft-shifts` | GET, POST | [src/app/api/dp/schedules/[scheduleId]/draft-shifts/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/draft-shifts/route.ts) | [dp-schedules](flows/dp-schedules.md) |
+| `/api/dp/schedules/[scheduleId]/draft-shifts/day-off` | PATCH | [src/app/api/dp/schedules/[scheduleId]/draft-shifts/day-off/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/draft-shifts/day-off/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/schedules/[scheduleId]/external-candidates` | GET | [src/app/api/dp/schedules/[scheduleId]/external-candidates/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/external-candidates/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/schedules/[scheduleId]/journey-validation` | GET | [src/app/api/dp/schedules/[scheduleId]/journey-validation/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/journey-validation/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/schedules/[scheduleId]/publish` | POST | [src/app/api/dp/schedules/[scheduleId]/publish/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/publish/route.ts) | [dp-schedules](flows/dp-schedules.md) |
@@ -168,6 +203,10 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/dp/schedules/[scheduleId]/shifts/[shiftId]` | PUT, PATCH, DELETE | [src/app/api/dp/schedules/[scheduleId]/shifts/[shiftId]/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/shifts/%5BshiftId%5D/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/schedules/[scheduleId]/shifts/bulk` | POST | [src/app/api/dp/schedules/[scheduleId]/shifts/bulk/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/shifts/bulk/route.ts) | [dp-schedules](flows/dp-schedules.md) |
 | `/api/dp/schedules/[scheduleId]/vacations` | GET | [src/app/api/dp/schedules/[scheduleId]/vacations/route.ts](../../src/app/api/dp/schedules/%5BscheduleId%5D/vacations/route.ts) | [dp-schedules](flows/dp-schedules.md) |
+| `/api/dp/schedules/manual-journey` | POST | [src/app/api/dp/schedules/manual-journey/route.ts](../../src/app/api/dp/schedules/manual-journey/route.ts) | [dp-schedules](flows/dp-schedules.md) |
+| `/api/dp/service-providers` | GET, POST | [src/app/api/dp/service-providers/route.ts](../../src/app/api/dp/service-providers/route.ts) | [access-and-privacy](access-and-privacy.md) |
+| `/api/dp/service-providers/closures` | GET, POST | [src/app/api/dp/service-providers/closures/route.ts](../../src/app/api/dp/service-providers/closures/route.ts) | [service-provider-access](service-provider-access.md) |
+| `/api/dp/shift-swaps` | GET | [src/app/api/dp/shift-swaps/route.ts](../../src/app/api/dp/shift-swaps/route.ts) | [collaborator-requests](flows/collaborator-requests.md) |
 | `/api/dp/time-recording/adjustments` | GET, POST | [src/app/api/dp/time-recording/adjustments/route.ts](../../src/app/api/dp/time-recording/adjustments/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/adjustments/[adjustmentId]` | PATCH | [src/app/api/dp/time-recording/adjustments/[adjustmentId]/route.ts](../../src/app/api/dp/time-recording/adjustments/%5BadjustmentId%5D/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/adjustments/[adjustmentId]/day` | GET | [src/app/api/dp/time-recording/adjustments/[adjustmentId]/day/route.ts](../../src/app/api/dp/time-recording/adjustments/%5BadjustmentId%5D/day/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
@@ -176,9 +215,14 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/dp/time-recording/afd` | POST | [src/app/api/dp/time-recording/afd/route.ts](../../src/app/api/dp/time-recording/afd/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/availability` | GET | [src/app/api/dp/time-recording/availability/route.ts](../../src/app/api/dp/time-recording/availability/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/closing-packages` | GET, POST | [src/app/api/dp/time-recording/closing-packages/route.ts](../../src/app/api/dp/time-recording/closing-packages/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/closing-packages/accountant` | GET | [src/app/api/dp/time-recording/closing-packages/accountant/route.ts](../../src/app/api/dp/time-recording/closing-packages/accountant/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/closing-packages/files` | GET | [src/app/api/dp/time-recording/closing-packages/files/route.ts](../../src/app/api/dp/time-recording/closing-packages/files/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/closing-progress` | GET | [src/app/api/dp/time-recording/closing-progress/route.ts](../../src/app/api/dp/time-recording/closing-progress/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/closures` | GET, POST | [src/app/api/dp/time-recording/closures/route.ts](../../src/app/api/dp/time-recording/closures/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/closures/[competence]` | PATCH | [src/app/api/dp/time-recording/closures/[competence]/route.ts](../../src/app/api/dp/time-recording/closures/%5Bcompetence%5D/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/day-corrections` | GET, POST | [src/app/api/dp/time-recording/day-corrections/route.ts](../../src/app/api/dp/time-recording/day-corrections/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/employees/[employeeUid]` | POST | [src/app/api/dp/time-recording/employees/[employeeUid]/route.ts](../../src/app/api/dp/time-recording/employees/%5BemployeeUid%5D/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/employees/[employeeUid]/review-requests` | POST | [src/app/api/dp/time-recording/employees/[employeeUid]/review-requests/route.ts](../../src/app/api/dp/time-recording/employees/%5BemployeeUid%5D/review-requests/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/fiscal-options` | GET | [src/app/api/dp/time-recording/fiscal-options/route.ts](../../src/app/api/dp/time-recording/fiscal-options/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/journey-location` | POST | [src/app/api/dp/time-recording/journey-location/route.ts](../../src/app/api/dp/time-recording/journey-location/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/journey-location/lease` | POST | [src/app/api/dp/time-recording/journey-location/lease/route.ts](../../src/app/api/dp/time-recording/journey-location/lease/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
@@ -189,12 +233,17 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/dp/time-recording/mirrors` | GET, POST | [src/app/api/dp/time-recording/mirrors/route.ts](../../src/app/api/dp/time-recording/mirrors/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/mirrors/pdf` | GET | [src/app/api/dp/time-recording/mirrors/pdf/route.ts](../../src/app/api/dp/time-recording/mirrors/pdf/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/month` | GET | [src/app/api/dp/time-recording/month/route.ts](../../src/app/api/dp/time-recording/month/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/month-view` | GET | [src/app/api/dp/time-recording/month-view/route.ts](../../src/app/api/dp/time-recording/month-view/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/offline-cycles` | POST | [src/app/api/dp/time-recording/offline-cycles/route.ts](../../src/app/api/dp/time-recording/offline-cycles/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/offline-permits` | POST | [src/app/api/dp/time-recording/offline-permits/route.ts](../../src/app/api/dp/time-recording/offline-permits/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/options` | GET | [src/app/api/dp/time-recording/options/route.ts](../../src/app/api/dp/time-recording/options/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/payroll-finance` | GET, POST | [src/app/api/dp/time-recording/payroll-finance/route.ts](../../src/app/api/dp/time-recording/payroll-finance/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/payslip-reconciliation` | GET, POST | [src/app/api/dp/time-recording/payslip-reconciliation/route.ts](../../src/app/api/dp/time-recording/payslip-reconciliation/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/pending-days` | GET | [src/app/api/dp/time-recording/pending-days/route.ts](../../src/app/api/dp/time-recording/pending-days/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/pending-receipts` | GET | [src/app/api/dp/time-recording/pending-receipts/route.ts](../../src/app/api/dp/time-recording/pending-receipts/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/receipts/[receiptId]` | GET, POST | [src/app/api/dp/time-recording/receipts/[receiptId]/route.ts](../../src/app/api/dp/time-recording/receipts/%5BreceiptId%5D/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/receipts/export` | GET | [src/app/api/dp/time-recording/receipts/export/route.ts](../../src/app/api/dp/time-recording/receipts/export/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/dp/time-recording/review-requests/[requestId]` | POST | [src/app/api/dp/time-recording/review-requests/[requestId]/route.ts](../../src/app/api/dp/time-recording/review-requests/%5BrequestId%5D/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/signer-status` | GET | [src/app/api/dp/time-recording/signer-status/route.ts](../../src/app/api/dp/time-recording/signer-status/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time-recording/time-bank` | GET, POST | [src/app/api/dp/time-recording/time-bank/route.ts](../../src/app/api/dp/time-recording/time-bank/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/dp/time/absence-types` | GET, POST | [src/app/api/dp/time/absence-types/route.ts](../../src/app/api/dp/time/absence-types/route.ts) | [dp-absences](flows/dp-absences.md) |
@@ -219,7 +268,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/dp/vacations/[vacationId]/notice` | GET | [src/app/api/dp/vacations/[vacationId]/notice/route.ts](../../src/app/api/dp/vacations/%5BvacationId%5D/notice/route.ts) | [vacation-notice](flows/vacation-notice.md) |
 | `/api/dp/vacations/[vacationId]/receipt-documents/[documentId]` | GET | [src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts](../../src/app/api/dp/vacations/%5BvacationId%5D/receipt-documents/%5BdocumentId%5D/route.ts) | [vacation-receipts](flows/vacation-receipts.md) |
 | `/api/financial/accounts` | POST, PATCH, DELETE | [src/app/api/financial/accounts/route.ts](../../src/app/api/financial/accounts/route.ts) | [expenses](flows/expenses.md) |
-| `/api/financial/acquirer-fees` | POST, GET | [src/app/api/financial/acquirer-fees/route.ts](../../src/app/api/financial/acquirer-fees/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
+| `/api/financial/acquirer-fees` | GET, POST | [src/app/api/financial/acquirer-fees/route.ts](../../src/app/api/financial/acquirer-fees/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `/api/financial/agent` | POST | [src/app/api/financial/agent/route.ts](../../src/app/api/financial/agent/route.ts) | [financial-overview](flows/financial-overview.md) |
 | `/api/financial/analysis-routines` | GET, POST | [src/app/api/financial/analysis-routines/route.ts](../../src/app/api/financial/analysis-routines/route.ts) | [financial-overview](flows/financial-overview.md) |
 | `/api/financial/analysis-routines/scheduler` | POST | [src/app/api/financial/analysis-routines/scheduler/route.ts](../../src/app/api/financial/analysis-routines/scheduler/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
@@ -249,14 +298,18 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/cash-closures` | GET | [src/app/api/financial/cash-closures/route.ts](../../src/app/api/financial/cash-closures/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]` | GET, PATCH | [src/app/api/financial/cash-closures/[closureId]/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/audit` | GET | [src/app/api/financial/cash-closures/[closureId]/audit/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/audit/route.ts) | [cash-closures](flows/cash-closures.md) |
+| `/api/financial/cash-closures/[closureId]/daily-conference` | GET, POST | [src/app/api/financial/cash-closures/[closureId]/daily-conference/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/daily-conference/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/expected-adjustment` | POST, DELETE | [src/app/api/financial/cash-closures/[closureId]/expected-adjustment/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/expected-adjustment/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/finalize` | POST | [src/app/api/financial/cash-closures/[closureId]/finalize/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/finalize/route.ts) | [cash-closures](flows/cash-closures.md) |
+| `/api/financial/cash-closures/[closureId]/native-conference` | POST | [src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/native-conference/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/reopen` | POST | [src/app/api/financial/cash-closures/[closureId]/reopen/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/reopen/route.ts) | [cash-closures](flows/cash-closures.md) |
+| `/api/financial/cash-closures/[closureId]/repair-import` | POST | [src/app/api/financial/cash-closures/[closureId]/repair-import/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/repair-import/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/split-deposit` | POST | [src/app/api/financial/cash-closures/[closureId]/split-deposit/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/split-deposit/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/supplies` | PATCH | [src/app/api/financial/cash-closures/[closureId]/supplies/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/supplies/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/[closureId]/withdrawals` | GET, PATCH | [src/app/api/financial/cash-closures/[closureId]/withdrawals/route.ts](../../src/app/api/financial/cash-closures/%5BclosureId%5D/withdrawals/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/months` | GET | [src/app/api/financial/cash-closures/months/route.ts](../../src/app/api/financial/cash-closures/months/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/overview` | GET | [src/app/api/financial/cash-closures/overview/route.ts](../../src/app/api/financial/cash-closures/overview/route.ts) | [cash-closures](flows/cash-closures.md) |
+| `/api/financial/cash-closures/stone-counts` | POST | [src/app/api/financial/cash-closures/stone-counts/route.ts](../../src/app/api/financial/cash-closures/stone-counts/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-closures/sync` | POST | [src/app/api/financial/cash-closures/sync/route.ts](../../src/app/api/financial/cash-closures/sync/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-counting-sessions` | GET, POST | [src/app/api/financial/cash-counting-sessions/route.ts](../../src/app/api/financial/cash-counting-sessions/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-counting-sessions/[sessionId]` | GET | [src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/route.ts) | [cash-closures](flows/cash-closures.md) |
@@ -265,8 +318,11 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/cash-counting-sessions/[sessionId]/denominations` | POST | [src/app/api/financial/cash-counting-sessions/[sessionId]/denominations/route.ts](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/denominations/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-counting-sessions/[sessionId]/draft-position` | PATCH | [src/app/api/financial/cash-counting-sessions/[sessionId]/draft-position/route.ts](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/draft-position/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/financial/cash-counting-sessions/[sessionId]/finish` | POST | [src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/finish/route.ts) | [cash-closures](flows/cash-closures.md) |
+| `/api/financial/cash-counting-sessions/[sessionId]/operators` | GET, POST | [src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/operators/route.ts) | [count-for-deposit](flows/count-for-deposit.md) |
+| `/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction` | POST | [src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/operators/%5Bid%5D/correction/route.ts) | [count-for-deposit](flows/count-for-deposit.md) |
 | `/api/financial/cash-deposits` | GET | [src/app/api/financial/cash-deposits/route.ts](../../src/app/api/financial/cash-deposits/route.ts) | [cash-deposits](flows/cash-deposits.md) |
 | `/api/financial/cash-deposits/[batchId]` | GET | [src/app/api/financial/cash-deposits/[batchId]/route.ts](../../src/app/api/financial/cash-deposits/%5BbatchId%5D/route.ts) | [cash-deposits](flows/cash-deposits.md) |
+| `/api/financial/cash-deposits/[batchId]/assemble` | POST | [src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts](../../src/app/api/financial/cash-deposits/%5BbatchId%5D/assemble/route.ts) | [cash-deposits](flows/cash-deposits.md) |
 | `/api/financial/cash-deposits/[batchId]/cancel` | POST | [src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts](../../src/app/api/financial/cash-deposits/%5BbatchId%5D/cancel/route.ts) | [cash-deposits](flows/cash-deposits.md) |
 | `/api/financial/cash-deposits/[batchId]/coins` | POST | [src/app/api/financial/cash-deposits/[batchId]/coins/route.ts](../../src/app/api/financial/cash-deposits/%5BbatchId%5D/coins/route.ts) | [cash-deposits](flows/cash-deposits.md) |
 | `/api/financial/cash-deposits/[batchId]/issue` | POST | [src/app/api/financial/cash-deposits/[batchId]/issue/route.ts](../../src/app/api/financial/cash-deposits/%5BbatchId%5D/issue/route.ts) | [cash-deposits](flows/cash-deposits.md) |
@@ -277,22 +333,32 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/cash-deposits/inter/webhook` | GET, POST | [src/app/api/financial/cash-deposits/inter/webhook/route.ts](../../src/app/api/financial/cash-deposits/inter/webhook/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/financial/cash-deposits/reports` | GET | [src/app/api/financial/cash-deposits/reports/route.ts](../../src/app/api/financial/cash-deposits/reports/route.ts) | [cash-deposits](flows/cash-deposits.md) |
 | `/api/financial/cash-deposits/reports/export` | GET | [src/app/api/financial/cash-deposits/reports/export/route.ts](../../src/app/api/financial/cash-deposits/reports/export/route.ts) | [cash-deposits](flows/cash-deposits.md) |
+| `/api/financial/cash-flow-study` | GET | [src/app/api/financial/cash-flow-study/route.ts](../../src/app/api/financial/cash-flow-study/route.ts) | [cash-flow](flows/cash-flow.md) |
+| `/api/financial/cli-provisions` | GET | [src/app/api/financial/cli-provisions/route.ts](../../src/app/api/financial/cli-provisions/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/financial/data` | GET | [src/app/api/financial/data/route.ts](../../src/app/api/financial/data/route.ts) | [cash-flow](flows/cash-flow.md) |
 | `/api/financial/document-counterparties` | GET | [src/app/api/financial/document-counterparties/route.ts](../../src/app/api/financial/document-counterparties/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/dre/cmv-closure` | POST | [src/app/api/financial/dre/cmv-closure/route.ts](../../src/app/api/financial/dre/cmv-closure/route.ts) | [dre](flows/dre.md) |
+| `/api/financial/dre/export` | POST | [src/app/api/financial/dre/export/route.ts](../../src/app/api/financial/dre/export/route.ts) | [dre](flows/dre.md) |
 | `/api/financial/dre/source-data` | GET | [src/app/api/financial/dre/source-data/route.ts](../../src/app/api/financial/dre/source-data/route.ts) | [dre](flows/dre.md) |
 | `/api/financial/dre/stock-cmv` | GET | [src/app/api/financial/dre/stock-cmv/route.ts](../../src/app/api/financial/dre/stock-cmv/route.ts) | [dre](flows/dre.md) |
 | `/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]` | PATCH | [src/app/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/adjustments/%5BadjustmentId%5D/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/expenses/[expenseId]/boleto` | POST, GET | [src/app/api/financial/expenses/[expenseId]/boleto/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/boleto/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/financial/expenses/[expenseId]/boleto/payment` | POST | [src/app/api/financial/expenses/[expenseId]/boleto/payment/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/boleto/payment/route.ts) | [payment-requests](flows/payment-requests.md) |
+| `/api/financial/expenses/[expenseId]/consultancy-pix` | POST | [src/app/api/financial/expenses/[expenseId]/consultancy-pix/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/consultancy-pix/route.ts) | [payment-requests](flows/payment-requests.md) |
+| `/api/financial/expenses/[expenseId]/invoice-files` | GET, POST | [src/app/api/financial/expenses/[expenseId]/invoice-files/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/invoice-files/route.ts) | [financial-inbox](flows/financial-inbox.md) |
+| `/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]` | GET | [src/app/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/invoice-files/%5BmessageId%5D/%5BfileId%5D/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/expenses/[expenseId]/payments` | POST | [src/app/api/financial/expenses/[expenseId]/payments/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/payments/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/expenses/[expenseId]/reconcile-provision` | POST | [src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/reconcile-provision/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/expenses/[expenseId]/settlement` | GET | [src/app/api/financial/expenses/[expenseId]/settlement/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/settlement/route.ts) | [expenses](flows/expenses.md) |
+| `/api/financial/expenses/[expenseId]/supplier-pix` | POST | [src/app/api/financial/expenses/[expenseId]/supplier-pix/route.ts](../../src/app/api/financial/expenses/%5BexpenseId%5D/supplier-pix/route.ts) | [payment-requests](flows/payment-requests.md) |
+| `/api/financial/expenses/cli-create` | POST, PATCH | [src/app/api/financial/expenses/cli-create/route.ts](../../src/app/api/financial/expenses/cli-create/route.ts) | [expenses](flows/expenses.md) |
+| `/api/financial/expenses/provision-series` | PATCH | [src/app/api/financial/expenses/provision-series/route.ts](../../src/app/api/financial/expenses/provision-series/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/import-sessions/[sessionId]` | PATCH | [src/app/api/financial/import-sessions/[sessionId]/route.ts](../../src/app/api/financial/import-sessions/%5BsessionId%5D/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/inbox` | GET | [src/app/api/financial/inbox/route.ts](../../src/app/api/financial/inbox/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/inbox/[id]` | GET, PATCH | [src/app/api/financial/inbox/[id]/route.ts](../../src/app/api/financial/inbox/%5Bid%5D/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/inbox/[id]/analyze` | POST | [src/app/api/financial/inbox/[id]/analyze/route.ts](../../src/app/api/financial/inbox/%5Bid%5D/analyze/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/inbox/[id]/case` | GET, PATCH | [src/app/api/financial/inbox/[id]/case/route.ts](../../src/app/api/financial/inbox/%5Bid%5D/case/route.ts) | [financial-inbox](flows/financial-inbox.md) |
+| `/api/financial/inbox/[id]/expense` | POST | [src/app/api/financial/inbox/[id]/expense/route.ts](../../src/app/api/financial/inbox/%5Bid%5D/expense/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/inbox/[id]/files/[fileId]` | GET | [src/app/api/financial/inbox/[id]/files/[fileId]/route.ts](../../src/app/api/financial/inbox/%5Bid%5D/files/%5BfileId%5D/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/inbox/[id]/files/[fileId]/destination` | POST, DELETE | [src/app/api/financial/inbox/[id]/files/[fileId]/destination/route.ts](../../src/app/api/financial/inbox/%5Bid%5D/files/%5BfileId%5D/destination/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/inbox/[id]/files/[fileId]/naming` | POST | [src/app/api/financial/inbox/[id]/files/[fileId]/naming/route.ts](../../src/app/api/financial/inbox/%5Bid%5D/files/%5BfileId%5D/naming/route.ts) | [financial-inbox](flows/financial-inbox.md) |
@@ -303,8 +369,11 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/inbox/bulk-review` | POST | [src/app/api/financial/inbox/bulk-review/route.ts](../../src/app/api/financial/inbox/bulk-review/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/inbox/mobile-upload` | POST | [src/app/api/financial/inbox/mobile-upload/route.ts](../../src/app/api/financial/inbox/mobile-upload/route.ts) | [purchasing-order-receipt](flows/purchasing-order-receipt.md) |
 | `/api/financial/inbox/mobile-upload/cancel` | POST | [src/app/api/financial/inbox/mobile-upload/cancel/route.ts](../../src/app/api/financial/inbox/mobile-upload/cancel/route.ts) | [purchasing-order-receipt](flows/purchasing-order-receipt.md) |
+| `/api/financial/inbox/mobile-upload/reanalyze` | POST | [src/app/api/financial/inbox/mobile-upload/reanalyze/route.ts](../../src/app/api/financial/inbox/mobile-upload/reanalyze/route.ts) | [purchasing-order-receipt](flows/purchasing-order-receipt.md) |
+| `/api/financial/inbox/mobile-upload/status` | GET | [src/app/api/financial/inbox/mobile-upload/status/route.ts](../../src/app/api/financial/inbox/mobile-upload/status/route.ts) | [purchasing-order-receipt](flows/purchasing-order-receipt.md) |
 | `/api/financial/inbox/settings` | GET, PUT | [src/app/api/financial/inbox/settings/route.ts](../../src/app/api/financial/inbox/settings/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/financial/management-analysis` | POST | [src/app/api/financial/management-analysis/route.ts](../../src/app/api/financial/management-analysis/route.ts) | [financial-overview](flows/financial-overview.md) |
+| `/api/financial/month-closing` | GET | [src/app/api/financial/month-closing/route.ts](../../src/app/api/financial/month-closing/route.ts) | [month-closing](flows/month-closing.md) |
 | `/api/financial/payment-requests` | GET, POST | [src/app/api/financial/payment-requests/route.ts](../../src/app/api/financial/payment-requests/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/financial/payment-requests/[id]/authorize` | POST | [src/app/api/financial/payment-requests/[id]/authorize/route.ts](../../src/app/api/financial/payment-requests/%5Bid%5D/authorize/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/financial/payment-requests/[id]/cancel-and-replace` | POST | [src/app/api/financial/payment-requests/[id]/cancel-and-replace/route.ts](../../src/app/api/financial/payment-requests/%5Bid%5D/cancel-and-replace/route.ts) | [payment-requests](flows/payment-requests.md) |
@@ -314,8 +383,11 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/financial/payment-requests/[id]/submit` | POST | [src/app/api/financial/payment-requests/[id]/submit/route.ts](../../src/app/api/financial/payment-requests/%5Bid%5D/submit/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/financial/payment-requests/adopt-inter` | POST | [src/app/api/financial/payment-requests/adopt-inter/route.ts](../../src/app/api/financial/payment-requests/adopt-inter/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/financial/pdv-stone-review` | GET, POST | [src/app/api/financial/pdv-stone-review/route.ts](../../src/app/api/financial/pdv-stone-review/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
+| `/api/financial/pdv-stone-review/unlinked-resolution` | POST | [src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts](../../src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `/api/financial/stone-agenda` | GET | [src/app/api/financial/stone-agenda/route.ts](../../src/app/api/financial/stone-agenda/route.ts) | [receivables-stone](flows/receivables-stone.md) |
 | `/api/financial/stone-anticipations` | GET | [src/app/api/financial/stone-anticipations/route.ts](../../src/app/api/financial/stone-anticipations/route.ts) | [receivables-stone](flows/receivables-stone.md) |
+| `/api/financial/stone-fee-expenses` | GET, POST | [src/app/api/financial/stone-fee-expenses/route.ts](../../src/app/api/financial/stone-fee-expenses/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
+| `/api/financial/stone-fees` | GET, POST | [src/app/api/financial/stone-fees/route.ts](../../src/app/api/financial/stone-fees/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `/api/financial/stone-future-receivables` | POST | [src/app/api/financial/stone-future-receivables/route.ts](../../src/app/api/financial/stone-future-receivables/route.ts) | [receivables-stone](flows/receivables-stone.md) |
 | `/api/financial/stone-mappings` | GET, POST | [src/app/api/financial/stone-mappings/route.ts](../../src/app/api/financial/stone-mappings/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `/api/financial/stone-portfolio` | GET, POST | [src/app/api/financial/stone-portfolio/route.ts](../../src/app/api/financial/stone-portfolio/route.ts) | [receivables-stone](flows/receivables-stone.md) |
@@ -331,8 +403,8 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/forms/analytics/criteria/[criterionId]` | PATCH, DELETE | [src/app/api/forms/analytics/criteria/[criterionId]/route.ts](../../src/app/api/forms/analytics/criteria/%5BcriterionId%5D/route.ts) | [forms](flows/forms.md) |
 | `/api/forms/analytics/domains` | GET, POST | [src/app/api/forms/analytics/domains/route.ts](../../src/app/api/forms/analytics/domains/route.ts) | [forms](flows/forms.md) |
 | `/api/forms/analytics/domains/[domainId]` | PATCH, DELETE | [src/app/api/forms/analytics/domains/[domainId]/route.ts](../../src/app/api/forms/analytics/domains/%5BdomainId%5D/route.ts) | [forms](flows/forms.md) |
-| `/api/forms/analytics/jobs/anonymize-due` | GET | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
-| `/api/forms/analytics/jobs/recompute-daily` | GET | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/forms/analytics/jobs/anonymize-due` | POST | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/forms/analytics/jobs/recompute-daily` | POST | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/forms/analytics/occurrences` | GET | [src/app/api/forms/analytics/occurrences/route.ts](../../src/app/api/forms/analytics/occurrences/route.ts) | [forms](flows/forms.md) |
 | `/api/forms/analytics/occurrences/[occurrenceId]` | GET, PATCH | [src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts](../../src/app/api/forms/analytics/occurrences/%5BoccurrenceId%5D/route.ts) | [forms](flows/forms.md) |
 | `/api/forms/analytics/occurrences/[occurrenceId]/cancel` | POST | [src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts](../../src/app/api/forms/analytics/occurrences/%5BoccurrenceId%5D/cancel/route.ts) | [forms](flows/forms.md) |
@@ -373,6 +445,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/goals/periods/[periodId]/status` | POST | [src/app/api/goals/periods/[periodId]/status/route.ts](../../src/app/api/goals/periods/%5BperiodId%5D/status/route.ts) | [goals](flows/goals.md) |
 | `/api/goals/schedule-shifts` | GET | [src/app/api/goals/schedule-shifts/route.ts](../../src/app/api/goals/schedule-shifts/route.ts) | [goals](flows/goals.md) |
 | `/api/hr/accountant/[token]` | GET, POST | [src/app/api/hr/accountant/[token]/route.ts](../../src/app/api/hr/accountant/%5Btoken%5D/route.ts) | [onboarding-accountant](flows/onboarding-accountant.md) |
+| `/api/hr/applications/[applicationId]/soft-sales-review` | PATCH | [src/app/api/hr/applications/[applicationId]/soft-sales-review/route.ts](../../src/app/api/hr/applications/%5BapplicationId%5D/soft-sales-review/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/apply` | POST | [src/app/api/hr/apply/route.ts](../../src/app/api/hr/apply/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/aso-clinics` | GET, POST | [src/app/api/hr/aso-clinics/route.ts](../../src/app/api/hr/aso-clinics/route.ts) | [onboarding-aso](flows/onboarding-aso.md) |
 | `/api/hr/aso/candidate/[token]` | GET, POST | [src/app/api/hr/aso/candidate/[token]/route.ts](../../src/app/api/hr/aso/candidate/%5Btoken%5D/route.ts) | [onboarding-aso](flows/onboarding-aso.md) |
@@ -403,6 +476,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/hr/employee-documents/visibility` | GET, PUT | [src/app/api/hr/employee-documents/visibility/route.ts](../../src/app/api/hr/employee-documents/visibility/route.ts) | [employee-documents](flows/employee-documents.md) |
 | `/api/hr/functions` | GET, POST | [src/app/api/hr/functions/route.ts](../../src/app/api/hr/functions/route.ts) | [organization](flows/organization.md) |
 | `/api/hr/functions/[functionId]` | PATCH | [src/app/api/hr/functions/[functionId]/route.ts](../../src/app/api/hr/functions/%5BfunctionId%5D/route.ts) | [organization](flows/organization.md) |
+| `/api/hr/functions/[functionId]/salary-history` | GET, POST | [src/app/api/hr/functions/[functionId]/salary-history/route.ts](../../src/app/api/hr/functions/%5BfunctionId%5D/salary-history/route.ts) | [function-remuneration](flows/function-remuneration.md) |
 | `/api/hr/integration-templates` | GET, POST | [src/app/api/hr/integration-templates/route.ts](../../src/app/api/hr/integration-templates/route.ts) | [onboarding-training](flows/onboarding-training.md) |
 | `/api/hr/integration-templates/[templateId]` | GET, PATCH, DELETE | [src/app/api/hr/integration-templates/[templateId]/route.ts](../../src/app/api/hr/integration-templates/%5BtemplateId%5D/route.ts) | [onboarding-training](flows/onboarding-training.md) |
 | `/api/hr/integration-templates/[templateId]/publish` | POST | [src/app/api/hr/integration-templates/[templateId]/publish/route.ts](../../src/app/api/hr/integration-templates/%5BtemplateId%5D/publish/route.ts) | [onboarding-training](flows/onboarding-training.md) |
@@ -429,6 +503,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/hr/openings/public` | GET | [src/app/api/hr/openings/public/route.ts](../../src/app/api/hr/openings/public/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/probation/alerts` | POST | [src/app/api/hr/probation/alerts/route.ts](../../src/app/api/hr/probation/alerts/route.ts) | [onboarding-training](flows/onboarding-training.md) |
 | `/api/hr/public-stats` | GET | [src/app/api/hr/public-stats/route.ts](../../src/app/api/hr/public-stats/route.ts) | [recruitment](flows/recruitment.md) |
+| `/api/hr/recruitment/bank-decision` | POST | [src/app/api/hr/recruitment/bank-decision/route.ts](../../src/app/api/hr/recruitment/bank-decision/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/recruitment/forms/talent-pool` | GET, PATCH | [src/app/api/hr/recruitment/forms/talent-pool/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/recruitment/forms/talent-pool/public` | GET | [src/app/api/hr/recruitment/forms/talent-pool/public/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/public/route.ts) | [recruitment](flows/recruitment.md) |
 | `/api/hr/roles` | GET, POST | [src/app/api/hr/roles/route.ts](../../src/app/api/hr/roles/route.ts) | [organization](flows/organization.md) |
@@ -466,15 +541,20 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/integrations/pdvlegal/filiais` | GET | [src/app/api/integrations/pdvlegal/filiais/route.ts](../../src/app/api/integrations/pdvlegal/filiais/route.ts) | [pdv-sync](flows/pdv-sync.md) |
 | `/api/integrations/pdvlegal/inspect` | GET | [src/app/api/integrations/pdvlegal/inspect/route.ts](../../src/app/api/integrations/pdvlegal/inspect/route.ts) | [pdv-sync](flows/pdv-sync.md) |
 | `/api/integrations/pdvlegal/sync` | GET | [src/app/api/integrations/pdvlegal/sync/route.ts](../../src/app/api/integrations/pdvlegal/sync/route.ts) | [pdv-sync](flows/pdv-sync.md) |
+| `/api/jobs/acquirer-fees/auto` | POST | [src/app/api/jobs/acquirer-fees/auto/route.ts](../../src/app/api/jobs/acquirer-fees/auto/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `/api/jobs/assets/maintenance-materialize` | POST | [src/app/api/jobs/assets/maintenance-materialize/route.ts](../../src/app/api/jobs/assets/maintenance-materialize/route.ts) | [assets](flows/assets.md) |
-| `/api/jobs/cash-closures/daily-sync` | POST | [src/app/api/jobs/cash-closures/daily-sync/route.ts](../../src/app/api/jobs/cash-closures/daily-sync/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/jobs/cash-closures/daily-sync` | POST | [src/app/api/jobs/cash-closures/daily-sync/route.ts](../../src/app/api/jobs/cash-closures/daily-sync/route.ts) | [cash-closures](flows/cash-closures.md) |
 | `/api/jobs/cash-deposits/reconcile` | POST | [src/app/api/jobs/cash-deposits/reconcile/route.ts](../../src/app/api/jobs/cash-deposits/reconcile/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/jobs/documents/retention-reconcile` | POST | [src/app/api/jobs/documents/retention-reconcile/route.ts](../../src/app/api/jobs/documents/retention-reconcile/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/jobs/dp-payroll/conversations` | POST | [src/app/api/jobs/dp-payroll/conversations/route.ts](../../src/app/api/jobs/dp-payroll/conversations/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/jobs/dp-payroll/reminders` | POST | [src/app/api/jobs/dp-payroll/reminders/route.ts](../../src/app/api/jobs/dp-payroll/reminders/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/jobs/dp/absences/tacit-approval` | POST | [src/app/api/jobs/dp/absences/tacit-approval/route.ts](../../src/app/api/jobs/dp/absences/tacit-approval/route.ts) | [dp-absences](flows/dp-absences.md) |
 | `/api/jobs/dp/time-closing/overdue` | POST | [src/app/api/jobs/dp/time-closing/overdue/route.ts](../../src/app/api/jobs/dp/time-closing/overdue/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/jobs/dp/time-recording/automatic-absences` | POST | [src/app/api/jobs/dp/time-recording/automatic-absences/route.ts](../../src/app/api/jobs/dp/time-recording/automatic-absences/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `/api/jobs/dp/time-recording/review-requests` | POST | [src/app/api/jobs/dp/time-recording/review-requests/route.ts](../../src/app/api/jobs/dp/time-recording/review-requests/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/jobs/financial-budgets/generate` | POST | [src/app/api/jobs/financial-budgets/generate/route.ts](../../src/app/api/jobs/financial-budgets/generate/route.ts) | [financial-budgets](flows/financial-budgets.md) |
 | `/api/jobs/financial-inbox/maintenance` | POST | [src/app/api/jobs/financial-inbox/maintenance/route.ts](../../src/app/api/jobs/financial-inbox/maintenance/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/jobs/hr/onboarding-document-discard` | POST | [src/app/api/jobs/hr/onboarding-document-discard/route.ts](../../src/app/api/jobs/hr/onboarding-document-discard/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/jobs/inter/cobrancas/reconcile` | POST | [src/app/api/jobs/inter/cobrancas/reconcile/route.ts](../../src/app/api/jobs/inter/cobrancas/reconcile/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/jobs/inter/reconcile` | POST | [src/app/api/jobs/inter/reconcile/route.ts](../../src/app/api/jobs/inter/reconcile/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/jobs/inter/statements/sync` | POST | [src/app/api/jobs/inter/statements/sync/route.ts](../../src/app/api/jobs/inter/statements/sync/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
@@ -519,10 +599,19 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/purchasing/pending-by-destination/ignore` | POST | [src/app/api/purchasing/pending-by-destination/ignore/route.ts](../../src/app/api/purchasing/pending-by-destination/ignore/route.ts) | [purchasing-order-receipt](flows/purchasing-order-receipt.md) |
 | `/api/registry/[...path]` | GET, POST, PATCH, DELETE | [src/app/api/registry/[...path]/route.ts](../../src/app/api/registry/%5B...path%5D/route.ts) | [registry](flows/registry.md) |
 | `/api/registry/cnpj/[cnpj]` | GET | [src/app/api/registry/cnpj/[cnpj]/route.ts](../../src/app/api/registry/cnpj/%5Bcnpj%5D/route.ts) | [registry](flows/registry.md) |
+| `/api/registry/supplier-groups` | GET, POST | [src/app/api/registry/supplier-groups/route.ts](../../src/app/api/registry/supplier-groups/route.ts) | [registry](flows/registry.md) |
 | `/api/rh/employee-profile/[employeeId]` | GET | [src/app/api/rh/employee-profile/[employeeId]/route.ts](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts) | [rh-bizneo](flows/rh-bizneo.md) |
 | `/api/rh/employee-profile/[employeeId]/image-voice-consent` | POST | [src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/image-voice-consent/route.ts) | [rh-bizneo](flows/rh-bizneo.md) |
+| `/api/rh/employee-profile/[employeeId]/salary-history` | GET | [src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/salary-history/route.ts) | [function-remuneration](flows/function-remuneration.md) |
 | `/api/rh/field-map` | GET, PUT | [src/app/api/rh/field-map/route.ts](../../src/app/api/rh/field-map/route.ts) | [rh-bizneo](flows/rh-bizneo.md) |
 | `/api/rh/field-visibility` | GET, PATCH | [src/app/api/rh/field-visibility/route.ts](../../src/app/api/rh/field-visibility/route.ts) | [people-access](flows/people-access.md) |
+| `/api/service-portal/activate` | POST | [src/app/api/service-portal/activate/route.ts](../../src/app/api/service-portal/activate/route.ts) | [access-and-privacy](access-and-privacy.md) |
+| `/api/service-portal/closures` | GET, POST | [src/app/api/service-portal/closures/route.ts](../../src/app/api/service-portal/closures/route.ts) | [service-provider-access](service-provider-access.md) |
+| `/api/service-portal/login` | POST | [src/app/api/service-portal/login/route.ts](../../src/app/api/service-portal/login/route.ts) | [access-and-privacy](access-and-privacy.md) |
+| `/api/service-portal/logout` | POST | [src/app/api/service-portal/logout/route.ts](../../src/app/api/service-portal/logout/route.ts) | [access-and-privacy](access-and-privacy.md) |
+| `/api/service-portal/payroll` | GET, POST | [src/app/api/service-portal/payroll/route.ts](../../src/app/api/service-portal/payroll/route.ts) | [service-provider-access](service-provider-access.md) |
+| `/api/service-portal/payroll/upload` | POST | [src/app/api/service-portal/payroll/upload/route.ts](../../src/app/api/service-portal/payroll/upload/route.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `/api/service-portal/session` | GET | [src/app/api/service-portal/session/route.ts](../../src/app/api/service-portal/session/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/settings/ai-management` | GET | [src/app/api/settings/ai-management/route.ts](../../src/app/api/settings/ai-management/route.ts) | [settings](flows/settings.md) |
 | `/api/settings/public-bio` | GET, PUT | [src/app/api/settings/public-bio/route.ts](../../src/app/api/settings/public-bio/route.ts) | [settings](flows/settings.md) |
 | `/api/settings/public-bio/media` | POST | [src/app/api/settings/public-bio/media/route.ts](../../src/app/api/settings/public-bio/media/route.ts) | [settings](flows/settings.md) |
@@ -596,7 +685,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/webhooks/autentique` | POST | [src/app/api/webhooks/autentique/route.ts](../../src/app/api/webhooks/autentique/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/webhooks/inter/banking` | POST | [src/app/api/webhooks/inter/banking/route.ts](../../src/app/api/webhooks/inter/banking/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/webhooks/inter/cobranca` | POST | [src/app/api/webhooks/inter/cobranca/route.ts](../../src/app/api/webhooks/inter/cobranca/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
-| `/api/webhooks/resend` | POST | [src/app/api/webhooks/resend/route.ts](../../src/app/api/webhooks/resend/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/webhooks/resend` | POST | [src/app/api/webhooks/resend/route.ts](../../src/app/api/webhooks/resend/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/webhooks/stone/conciliation` | POST, GET | [src/app/api/webhooks/stone/conciliation/route.ts](../../src/app/api/webhooks/stone/conciliation/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 
 ## Cloud Functions exportadas
@@ -608,6 +697,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `absenceRetentionReconciliation` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [dp-absences](flows/dp-absences.md) |
 | `absenceTacitApprovalJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [dp-absences](flows/dp-absences.md) |
 | `absenceTerminationEffectsResume` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [dp-absences](flows/dp-absences.md) |
+| `acquirerFeeAutoRecognition` | `onSchedule` | [functions/src/acquirer-fee-auto-jobs.ts](../../functions/src/acquirer-fee-auto-jobs.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `activateCollaboratorPeriods` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [people-access](flows/people-access.md) |
 | `assetMaintenanceDailyMaterialize` | `onSchedule` | [functions/src/asset-maintenance-jobs.ts](../../functions/src/asset-maintenance-jobs.ts) | [assets](flows/assets.md) |
 | `automaticAbsenceJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [dp-time-recording](flows/dp-time-recording.md) |
@@ -623,6 +713,10 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `cleanupExpiredEmployeeDocumentBatches` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `createUser` | `onCall` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `deleteUser` | `onCall` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `discardLateOnboardingEmployeeDocument` | `onDocumentWritten` | [functions/src/onboarding-document-discard.ts](../../functions/src/onboarding-document-discard.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `discardLateOnboardingObject` | `onObjectFinalized` | [functions/src/onboarding-document-discard.ts](../../functions/src/onboarding-document-discard.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `dpPayrollConversationInactivityJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [dp-payroll](flows/dp-payroll.md) |
+| `dpPayrollResponseReminderJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `expireQuotations` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `financialBudgetGeneration` | `onSchedule` | [functions/src/financial-budget-jobs.ts](../../functions/src/financial-budget-jobs.ts) | [financial-budgets](flows/financial-budgets.md) |
 | `financialInboxMaintenance` | `onSchedule` | [functions/src/financial-inbox-jobs.ts](../../functions/src/financial-inbox-jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |
@@ -643,6 +737,7 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `onScheduleGoalEligibilityChange` | `onDocumentWritten` | [functions/src/schedule-goals.ts](../../functions/src/schedule-goals.ts) | [goals](flows/goals.md) |
 | `onTermination` | `onDocumentWritten` | [functions/src/rh/termination.ts](../../functions/src/rh/termination.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `onUserProfileChange` | `onDocumentWritten` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `onboardingDocumentDiscardRequested` | `onDocumentWritten` | [functions/src/onboarding-document-discard.ts](../../functions/src/onboarding-document-discard.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `operationalFollowUpJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [people-access](flows/people-access.md) |
 | `reactivateUser` | `onCall` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `recalculateMinimumStock` | `onSchedule` | [functions/src/stock-min-recalc-schedule.ts](../../functions/src/stock-min-recalc-schedule.ts) | [runtime-surfaces](runtime-surfaces.md) |
@@ -650,19 +745,19 @@ Inclui **66 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `reconcilePdvSalesHistory` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `repPAvailabilityAlertRelay` | `onMessagePublished` | [functions/src/rep-p-availability.ts](../../functions/src/rep-p-availability.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `repPReceiptRetryJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `retryOnboardingDocumentDiscard` | `onSchedule` | [functions/src/onboarding-document-discard.ts](../../functions/src/onboarding-document-discard.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `reviewFieldChangeRequest` | `onCall` | [functions/src/rh/field-update.ts](../../functions/src/rh/field-update.ts) | [dp-configuration](flows/dp-configuration.md) |
 | `scheduledDateAlerts` | `onSchedule` | [functions/src/rh/automations.ts](../../functions/src/rh/automations.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `scheduledProfileCompletion` | `onSchedule` | [functions/src/rh/automations.ts](../../functions/src/rh/automations.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `stonePixDailyRequest` | `onSchedule` | [functions/src/stone-pix-job.ts](../../functions/src/stone-pix-job.ts) | [stone-sales-review](flows/stone-sales-review.md) |
 | `stonePortfolioDailySync` | `onSchedule` | [functions/src/stone-portfolio-job.ts](../../functions/src/stone-portfolio-job.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `stoneSalesReviewScheduler` | `onSchedule` | [functions/src/stone-sales-review-job.ts](../../functions/src/stone-sales-review-job.ts) | [stone-sales-review](flows/stone-sales-review.md) |
-| `syncBizneoUsersMonthly` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
-| `syncFromBizneo` | `onSchedule` | [functions/src/rh/sync.ts](../../functions/src/rh/sync.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `syncGoalsForRange` | `onCall` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `syncRhAccessCache` | `onDocumentWritten` | [functions/src/rh/sync.ts](../../functions/src/rh/sync.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `systemNoticesDailyMonitor` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [system-notices](flows/system-notices.md) |
 | `terminateUser` | `onCall` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `timeClosingOverdueJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [dp-time-recording](flows/dp-time-recording.md) |
+| `timeReviewDailyJob` | `onSchedule` | [functions/src/system-notice-jobs.ts](../../functions/src/system-notice-jobs.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `uberExpenseCandidateWritten` | `onDocumentWritten` | [functions/src/uber-sftp/jobs.ts](../../functions/src/uber-sftp/jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `uberSftpDailySync` | `onSchedule` | [functions/src/uber-sftp/jobs.ts](../../functions/src/uber-sftp/jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `uberTransactionCandidateWritten` | `onDocumentWritten` | [functions/src/uber-sftp/jobs.ts](../../functions/src/uber-sftp/jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |

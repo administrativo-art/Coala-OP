@@ -39,6 +39,8 @@ Branch `feat/signage-editor-ux`; comportamento implementado e verificado por typ
 
 ## Dados, dependências e verificação
 
+Em 10/12/2026, o player web mantém um heartbeat imediato e depois a cada 60s por sessão de tela, lendo slide/versão atuais por referência; trocar slide não dispara outro POST e pedidos não se sobrepõem. O watchdog só usa HTTP quando a conexão não está saudável e a sincronização está vencida; falta de publicação não equivale a queda. Snapshot do cache não confirma conexão. A versão retornada pelo heartbeat pode solicitar publicação nova. Alteração restrita ao player web; WGT não foi modificado. Limites e teste `signage-player-runtime.test.ts` estão na [política de custo](../client-data-cost.md).
+
 O banco de sinalização contém `slides`, `publishedPlayers` e `playerHeartbeats`; quiosques vêm do banco principal e mídia do Storage. Publicação cruza bancos apenas para leitura e escreve no banco de sinalização; exclusão de slide pode envolver Storage. `npm run check` passou na verificação anterior do mapa (2026-09-25). Antes de mudar, conferir autorização por quiosque, MIME/tamanho, remoção de mídia compartilhada, validade da publicação/cache, credencial do player e custo de consultas completas. Player físico e publicação ainda exigem verificação integrada nesta base.
 
 ## Player, cache e recuperação rastreados

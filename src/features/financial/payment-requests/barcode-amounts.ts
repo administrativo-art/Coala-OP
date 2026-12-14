@@ -105,19 +105,19 @@ export function observeBarcodeStatementSettlement(input: {
   const bankSettlementAmountCents = cents(input.bankSettlementAmount);
   const differenceCents = cashAmountCents - principalAmountCents;
 
-  if (differenceCents < -MONEY_TOLERANCE_CENTS) {
+  if (differenceCents < 0) {
     return { differenceCents, divergence: "below_principal" };
   }
   if (
     bankSettlementAmountCents != null
-    && Math.abs(bankSettlementAmountCents - cashAmountCents) > MONEY_TOLERANCE_CENTS
+    && bankSettlementAmountCents !== cashAmountCents
   ) {
     return { differenceCents, divergence: "bank_settlement" };
   }
-  if (Math.abs(expectedAmountCents - cashAmountCents) > MONEY_TOLERANCE_CENTS) {
+  if (expectedAmountCents !== cashAmountCents) {
     return { differenceCents, divergence: "expected_amount" };
   }
-  if (differenceCents > MONEY_TOLERANCE_CENTS) {
+  if (differenceCents > 0) {
     if (input.paidOn <= input.dueDate) {
       return { differenceCents, divergence: "surcharge_before_due" };
     }
@@ -149,7 +149,7 @@ export function planLateChargeBreakdown(input: {
   const difference = Math.max(0, Number(input.difference.toFixed(2)));
   const bankInterest = Math.max(0, Number(input.bankInterest.toFixed(2)));
   const bankFine = Math.max(0, Number(input.bankFine.toFixed(2)));
-  if (difference > 0 && Math.abs(bankInterest + bankFine - difference) <= 0.05) {
+  if (difference > 0 && (cents(bankInterest) ?? 0) + (cents(bankFine) ?? 0) === cents(difference)) {
     return { interest: bankInterest, fine: bankFine, otherCharge: 0 };
   }
   return { interest: 0, fine: 0, otherCharge: difference };

@@ -12,11 +12,25 @@ const documentPdfRuntimeAssets = [
   './node_modules/@fontsource/caladea/files/caladea-latin-400-normal.woff',
   './node_modules/@fontsource/caladea/files/caladea-latin-700-normal.woff',
 ];
+// Logotipo e timbrado lidos do disco pelos PDFs do fechamento do ponto; sem isto a geração falha em produção.
+const timeClosingPdfAssets = [
+  './src/features/hr/documents/assets/coala-shakes-letterhead-overlay-a4-v2.png',
+  './src/features/hr/documents/assets/coala-shakes-letterhead-mark-v1.png',
+];
 const systemDocumentTemplateAssets = [
+  ...timeClosingPdfAssets,
   './docs/modelos-documentos/**/*.docx',
   './src/features/hr/documents/assets/coala-shakes-letterhead-a4-v2.png',
   ...documentPdfRuntimeAssets,
 ];
+const pdfAnalysisRuntimeAssets = [
+  './node_modules/pdfjs-dist/package.json',
+  './node_modules/pdfjs-dist/legacy/build/pdf.mjs',
+  './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+  './node_modules/@napi-rs/canvas/*.{js,json}',
+  './node_modules/@napi-rs/canvas-*/{package.json,*.node}',
+];
+
 const nextConfig = {
   // O E2E usa um diretório separado para não disputar o lock/cache com o
   // servidor de desenvolvimento que o time pode manter aberto na porta 3000.
@@ -41,6 +55,13 @@ const nextConfig = {
     webpackBuildWorker: useWebpackBuildWorker,
   },
   outputFileTracingIncludes: {
+    '/api/financial/inbox/*/analyze': pdfAnalysisRuntimeAssets,
+    '/api/financial/inbox/mobile-upload': pdfAnalysisRuntimeAssets,
+    '/api/jobs/inter/reconcile': pdfAnalysisRuntimeAssets,
+    '/api/webhooks/resend': pdfAnalysisRuntimeAssets,
+    '/api/dp/payroll-cycles/statement': pdfAnalysisRuntimeAssets,
+    '/api/dp/payroll-cycles/statement/analysis': pdfAnalysisRuntimeAssets,
+    '/api/dp/payroll-cycles/receipts': pdfAnalysisRuntimeAssets,
     '/api/hr/onboarding/*/aso-workflow': [
       './public/coala-email-logo.jpg',
       './public/email/icons/file-text-pink.png',
@@ -60,7 +81,10 @@ const nextConfig = {
     '/api/hr/onboarding/*/signature-documents': systemDocumentTemplateAssets,
     '/api/documents/generate': systemDocumentTemplateAssets,
     '/api/documents/generated/*': documentPdfRuntimeAssets,
-    '/api/documents/templates/**': systemDocumentTemplateAssets,
+    '/api/documents/templates/**': [...systemDocumentTemplateAssets, ...pdfAnalysisRuntimeAssets],
+    '/api/dp/time-recording/mirrors/pdf': timeClosingPdfAssets,
+    '/api/dp/time-recording/closing-packages': timeClosingPdfAssets,
+    '/api/dp/time-recording/closing-packages/accountant': timeClosingPdfAssets,
   },
   async headers() {
     return [
@@ -96,6 +120,9 @@ const nextConfig = {
     ];
   },
   serverExternalPackages: [
+    // PDF rasterization loads a platform-specific native binary through Node.
+    // Webpack cannot parse the .node bindings as JavaScript modules.
+    '@napi-rs/canvas',
     // Server-side PDF routes use this isolated package alias so the renderer
     // resolves the application's React 18 runtime instead of Next's vendored
     // React reconciler. The browser renderer remains transpiled normally.

@@ -6,6 +6,8 @@ export type InboxArchiveEvidence = {
   paymentWorkspaceId?: string | null;
   paymentInterRequestId?: string | null;
   paymentStatementStatus: string | null;
+  reciprocalStatementMatch?: boolean;
+  inboxOrigin?: boolean;
   paymentSourceType?: string | null;
   paymentSourceId?: string | null;
   paymentExpenseId?: string | null;
@@ -44,6 +46,30 @@ export function financialInboxArchiveEligibility(
     && evidence.expenseWorkspaceId === message.workspaceId
     && (evidence.expenseInboxMessageId === message.id || reminder);
   const paymentId = message.paymentRequestId || evidence.expensePaymentRequestId || null;
+  if (evidence.paymentSourceType === "expense_boleto") {
+    if (message.paymentRequestSourceType !== "expense_boleto") {
+      return { eligible: false, reasonCode: "DIRECT_BOLETO_PROOF_REQUIRED" };
+    }
+    if (evidence.paymentStatementStatus === "divergent") {
+      return { eligible: false, reasonCode: "PAYMENT_IN_PROGRESS" };
+    }
+    if (evidence.paymentRequestStatus === "paid") {
+      return expenseLinkMatches && reminder && evidence.paymentSourceId === expenseId
+        && evidence.paymentExpenseId === expenseId && evidence.paymentWorkspaceId === message.workspaceId
+        && Boolean(paymentId) && evidence.paymentRequestId === paymentId
+        && evidence.expensePaymentRequestId === paymentId && evidence.reciprocalStatementMatch
+        && resolution?.financialState === "reconciled" && message.bankState === "reconciled"
+        ? { eligible: true, reasonCode: "FINANCIAL_TREATMENT_COMPLETE" }
+        : { eligible: false, reasonCode: "STATEMENT_PROOF_REQUIRED" };
+    }
+  }
+  if (evidence.inboxOrigin && (evidence.paymentSourceType !== "financial_inbox" || !evidence.paymentRequestId)) {
+    return { eligible: false, reasonCode: "STATEMENT_PROOF_REQUIRED" };
+  }
+  if (evidence.paymentSourceType === "financial_inbox" && evidence.paymentRequestStatus === "paid"
+    && (evidence.paymentStatementStatus !== "matched" || !evidence.reciprocalStatementMatch)) {
+    return { eligible: false, reasonCode: "STATEMENT_PROOF_REQUIRED" };
+  }
   const confirmedHandoff = resolution?.status === "identified"
     && ["scheduled", "reconciled"].includes(resolution.financialState ?? "")
     && ["identified", "scheduled", "awaiting_statement", "reconciled"].includes(message.status)
@@ -86,11 +112,12 @@ export function financialInboxArchiveEligibility(
   if (message.obligationId && evidence.expenseObligationId !== message.obligationId) {
     return { eligible: false, reasonCode: "EXPENSE_LINK_CONFLICT" };
   }
-  if (message.paymentRequestId && (evidence.paymentRequestStatus !== "paid"
-    || evidence.paymentStatementStatus !== "matched"
-    || evidence.paymentSourceType !== "financial_inbox"
-    || evidence.paymentSourceId !== message.id
-    || evidence.paymentExpenseId !== message.linkedExpenseId)) {
+  if ((message.paymentRequestId || evidence.paymentSourceType === "financial_inbox" && evidence.paymentRequestId)
+    && (evidence.paymentRequestStatus !== "paid"
+      || evidence.paymentStatementStatus !== "matched"
+      || evidence.paymentSourceType !== "financial_inbox"
+      || (evidence.paymentSourceId !== message.id && !(reminder && evidence.reciprocalStatementMatch))
+      || evidence.paymentExpenseId !== expenseId)) {
     return { eligible: false, reasonCode: "PAYMENT_IN_PROGRESS" };
   }
   if (message.obligationId && (evidence.obligationStatus !== "PAID"

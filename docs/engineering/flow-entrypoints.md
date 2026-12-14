@@ -2,13 +2,13 @@
 
 Índice gerado de `flow-matrix.csv` e das importações locais alcançáveis a partir das páginas ativas. Ajuda a escolher onde investigar; uma string `/api/` encontrada no código **não prova** que a chamada ocorre nem que seja a única entrada do fluxo. Chamadas montadas dinamicamente, jobs, webhooks e importações além de cinco níveis podem não aparecer. Coleções e permissões abaixo são apenas literais encontrados nos arquivos percorridos; podem pertencer a outro ramo, faltar chamadas indiretas e não comprovam autorização efetiva. Confirme cada candidato na interface, na rota, no serviço e nos testes antes de marcar um grupo como traçado.
 
-Grupos com página ativa: **58**. Atualize com `python3 scripts/generate-flow-entrypoints.py` e confira com `--check`.
+Grupos com página ativa: **60**. Atualize com `python3 scripts/generate-flow-entrypoints.py` e confira com `--check`.
 
 ## `assets`
 
 Páginas: [`src/app/dashboard/assets/page.tsx`](../../src/app/dashboard/assets/page.tsx).
 
-Arquivos locais percorridos: 35.
+Arquivos locais percorridos: 38.
 
 Chamadas candidatas encontradas:
 
@@ -54,9 +54,9 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 ## `cash-closures`
 
-Páginas: [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/%5Bday%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/page.tsx`](../../src/app/dashboard/financial/cash-closures/page.tsx), [`src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx`](../../src/app/dashboard/financial/cash-closures/sessions/%5BsessionId%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/sessions/new/page.tsx`](../../src/app/dashboard/financial/cash-closures/sessions/new/page.tsx).
+Páginas: [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/%5Bday%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/page.tsx`](../../src/app/dashboard/financial/cash-closures/page.tsx).
 
-Arquivos locais percorridos: 64.
+Arquivos locais percorridos: 105.
 
 Chamadas candidatas encontradas:
 
@@ -65,8 +65,6 @@ Chamadas candidatas encontradas:
 - `/api/financial/cash-closures/months` — interface [`src/features/financial/cash-closures/components/cash-closure-months-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-months-page.tsx); rota candidata [`src/app/api/financial/cash-closures/months/route.ts`](../../src/app/api/financial/cash-closures/months/route.ts)
 - `/api/financial/cash-closures/overview` — interface [`src/features/financial/cash-closures/components/cash-closures-overview-page.tsx`](../../src/features/financial/cash-closures/components/cash-closures-overview-page.tsx); rota candidata [`src/app/api/financial/cash-closures/overview/route.ts`](../../src/app/api/financial/cash-closures/overview/route.ts)
 - `/api/financial/cash-closures/sync` — interface [`src/features/financial/cash-closures/components/cash-closure-day-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx); rota candidata [`src/app/api/financial/cash-closures/sync/route.ts`](../../src/app/api/financial/cash-closures/sync/route.ts)
-- `/api/financial/cash-counting-sessions` — interface [`src/features/financial/cash-closures/components/cash-closures-overview-page.tsx`](../../src/features/financial/cash-closures/components/cash-closures-overview-page.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/route.ts`](../../src/app/api/financial/cash-counting-sessions/route.ts)
-- `/api/financial/cash-counting-sessions/` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-dialog.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-dialog.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts`](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/route.ts)
 - `/api/financial/data` — interface [`src/features/financial/hooks/use-financial-collection.tsx`](../../src/features/financial/hooks/use-financial-collection.tsx); rota candidata [`src/app/api/financial/data/route.ts`](../../src/app/api/financial/data/route.ts)
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
@@ -84,21 +82,20 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `financial.cashClosures.view` — [`src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx)
 - `financial.cashDeposits` — [`src/features/financial/cash-closures/access.server.ts`](../../src/features/financial/cash-closures/access.server.ts)
 - `financial.cashDeposits.adjust` — [`src/features/financial/cash-closures/components/cash-closure-day-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx)
-- `financial.cashDeposits.issue` — [`src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx)
-- `financial.cashDeposits.view` — [`src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx)
 - `financial.expenses` — [`src/features/financial/cash-closures/components/cash-withdrawals-panel.tsx`](../../src/features/financial/cash-closures/components/cash-withdrawals-panel.tsx)
 - `financial.view` — [`src/features/financial/cash-closures/access.server.ts`](../../src/features/financial/cash-closures/access.server.ts)
 
 ## `cash-deposits`
 
-Páginas: [`src/app/dashboard/financial/cash-deposits/page.tsx`](../../src/app/dashboard/financial/cash-deposits/page.tsx).
+Páginas: [`src/app/dashboard/financial/cash-counting-sessions/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/page.tsx).
 
-Arquivos locais percorridos: 25.
+Arquivos locais percorridos: 35.
 
 Chamadas candidatas encontradas:
 
+- `/api/financial/cash-counting-sessions` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/route.ts`](../../src/app/api/financial/cash-counting-sessions/route.ts)
 - `/api/financial/cash-counting-sessions/` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts`](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/route.ts)
-- `/api/financial/cash-deposits` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/route.ts`](../../src/app/api/financial/cash-deposits/route.ts)
+- `/api/financial/cash-deposits` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-deposits/route.ts`](../../src/app/api/financial/cash-deposits/route.ts)
 - `/api/financial/cash-deposits/` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/[batchId]/route.ts`](../../src/app/api/financial/cash-deposits/%5BbatchId%5D/route.ts)
 - `/api/financial/cash-deposits/adjustments/allocate` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/adjustments/allocate/route.ts`](../../src/app/api/financial/cash-deposits/adjustments/allocate/route.ts)
 - `/api/financial/cash-deposits/coins/exchange` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/coins/exchange/route.ts`](../../src/app/api/financial/cash-deposits/coins/exchange/route.ts)
@@ -107,70 +104,37 @@ Chamadas candidatas encontradas:
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
+- `financial.cashClosures.approve` — [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx)
+- `financial.cashClosures.view` — [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx)
 - `financial.cashDeposits.adjust` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
 - `financial.cashDeposits.cancel` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
 - `financial.cashDeposits.issue` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
-- `financial.cashDeposits.view` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
+- `financial.cashDeposits.view` — [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx)
 
 ## `cash-flow`
 
-Páginas: [`src/app/dashboard/financial/budget-comparison/page.tsx`](../../src/app/dashboard/financial/budget-comparison/page.tsx), [`src/app/dashboard/financial/cash-flow/agent/page.tsx`](../../src/app/dashboard/financial/cash-flow/agent/page.tsx), [`src/app/dashboard/financial/cash-flow/page.tsx`](../../src/app/dashboard/financial/cash-flow/page.tsx).
+Páginas: [`src/app/dashboard/financial/budget-comparison/page.tsx`](../../src/app/dashboard/financial/budget-comparison/page.tsx), [`src/app/dashboard/financial/cash-flow/page.tsx`](../../src/app/dashboard/financial/cash-flow/page.tsx).
 
-Arquivos locais percorridos: 102.
+Arquivos locais percorridos: 72.
 
 Chamadas candidatas encontradas:
 
-- `/api/financial/agent` — interface [`src/features/financial/agent/anticipation-workspace.tsx`](../../src/features/financial/agent/anticipation-workspace.tsx); rota candidata [`src/app/api/financial/agent/route.ts`](../../src/app/api/financial/agent/route.ts)
-- `/api/financial/analysis-routines` — interface [`src/features/financial/agent/management-page.tsx`](../../src/features/financial/agent/management-page.tsx); rota candidata [`src/app/api/financial/analysis-routines/route.ts`](../../src/app/api/financial/analysis-routines/route.ts)
 - `/api/financial/budgets` — interface [`src/features/financial/pages/budget-comparison-page.tsx`](../../src/features/financial/pages/budget-comparison-page.tsx); rota candidata [`src/app/api/financial/budgets/route.ts`](../../src/app/api/financial/budgets/route.ts)
 - `/api/financial/budgets/` — interface [`src/features/financial/components/settings/budget-coverage-editor.tsx`](../../src/features/financial/components/settings/budget-coverage-editor.tsx); rota candidata [`src/app/api/financial/budgets/[id]/route.ts`](../../src/app/api/financial/budgets/%5Bid%5D/route.ts)
-- `/api/financial/budgets/cash-projections` — interface [`src/features/financial/pages/cash-flow-page.tsx`](../../src/features/financial/pages/cash-flow-page.tsx); rota candidata [`src/app/api/financial/budgets/cash-projections/route.ts`](../../src/app/api/financial/budgets/cash-projections/route.ts)
 - `/api/financial/budgets/centers` — interface [`src/features/financial/pages/budget-comparison-page.tsx`](../../src/features/financial/pages/budget-comparison-page.tsx); rota candidata [`src/app/api/financial/budgets/centers/route.ts`](../../src/app/api/financial/budgets/centers/route.ts)
 - `/api/financial/budgets/person-references` — interface [`src/features/financial/components/settings/budget-api.ts`](../../src/features/financial/components/settings/budget-api.ts); rota candidata [`src/app/api/financial/budgets/person-references/route.ts`](../../src/app/api/financial/budgets/person-references/route.ts)
+- `/api/financial/cash-flow-study` — interface [`src/features/financial/cash-flow-study/cash-flow-study-view.tsx`](../../src/features/financial/cash-flow-study/cash-flow-study-view.tsx); rota candidata [`src/app/api/financial/cash-flow-study/route.ts`](../../src/app/api/financial/cash-flow-study/route.ts)
 - `/api/financial/data` — interface [`src/features/financial/hooks/use-financial-collection.tsx`](../../src/features/financial/hooks/use-financial-collection.tsx); rota candidata [`src/app/api/financial/data/route.ts`](../../src/app/api/financial/data/route.ts)
-- `/api/financial/management-analysis` — interface [`src/features/financial/agent/management-page.tsx`](../../src/features/financial/agent/management-page.tsx); rota candidata [`src/app/api/financial/management-analysis/route.ts`](../../src/app/api/financial/management-analysis/route.ts)
-- `/api/financial/stone-future-receivables` — interface [`src/features/financial/receivables/receivables-page.tsx`](../../src/features/financial/receivables/receivables-page.tsx); rota candidata [`src/app/api/financial/stone-future-receivables/route.ts`](../../src/app/api/financial/stone-future-receivables/route.ts)
-- `/api/financial/stone-mappings` — interface [`src/features/financial/agent/anticipation-workspace.tsx`](../../src/features/financial/agent/anticipation-workspace.tsx); rota candidata [`src/app/api/financial/stone-mappings/route.ts`](../../src/app/api/financial/stone-mappings/route.ts)
-- `/api/financial/stone-portfolio` — interface [`src/features/financial/receivables/portfolio-panel.tsx`](../../src/features/financial/receivables/portfolio-panel.tsx); rota candidata [`src/app/api/financial/stone-portfolio/route.ts`](../../src/app/api/financial/stone-portfolio/route.ts)
-- `/api/financial/stone-wallet-position` — interface [`src/features/financial/receivables/wallet-position-panel.tsx`](../../src/features/financial/receivables/wallet-position-panel.tsx); rota candidata [`src/app/api/financial/stone-wallet-position/route.ts`](../../src/app/api/financial/stone-wallet-position/route.ts)
-
-Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
-
-- `baseProducts` — [`src/features/financial/dre/cmv-closure.server.ts`](../../src/features/financial/dre/cmv-closure.server.ts)
-- `kiosks` — [`src/features/financial/agent/management.server.ts`](../../src/features/financial/agent/management.server.ts)
-- `productSimulationItems` — [`src/features/financial/dre/cmv-closure.server.ts`](../../src/features/financial/dre/cmv-closure.server.ts)
-- `productSimulations` — [`src/features/financial/dre/cmv-closure.server.ts`](../../src/features/financial/dre/cmv-closure.server.ts)
-- `profiles` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `salesReports` — [`src/features/financial/dre/cmv-closure.server.ts`](../../src/features/financial/dre/cmv-closure.server.ts)
-- `users` — [`src/features/financial/budgets/references.server.ts`](../../src/features/financial/budgets/references.server.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
-- `audits.edit` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `audits.import` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `audits.view` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `cardStatements.reconcile` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `cardStatements.view` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `cashClosures.view` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `cashDeposits.view` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `cashFlow.view` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `expenses.create` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `expenses.edit` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `expenses.view` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `financial.cashClosures.approve` — [`src/features/financial/dre/cmv-closure.server.ts`](../../src/features/financial/dre/cmv-closure.server.ts)
-- `financial.cashClosures.reopen` — [`src/features/financial/dre/cmv-closure.server.ts`](../../src/features/financial/dre/cmv-closure.server.ts)
 - `financial.cashFlow.create` — [`src/features/financial/pages/cash-flow-page.tsx`](../../src/features/financial/pages/cash-flow-page.tsx)
 - `financial.cashFlow.view` — [`src/features/financial/budgets/comparison.ts`](../../src/features/financial/budgets/comparison.ts)
-- `financial.dre` — [`src/features/financial/dre/cmv-closure.server.ts`](../../src/features/financial/dre/cmv-closure.server.ts)
 - `financial.expenses.view` — [`src/features/financial/pages/budget-comparison-page.tsx`](../../src/features/financial/pages/budget-comparison-page.tsx)
 - `financial.financialFlow` — [`src/features/financial/pages/cash-flow-page.tsx`](../../src/features/financial/pages/cash-flow-page.tsx)
-- `financial.personnelCosts.view` — [`src/features/financial/budgets/personnel-access.ts`](../../src/features/financial/budgets/personnel-access.ts)
+- `financial.personnelCosts.view` — [`src/features/financial/pages/budget-comparison-page.tsx`](../../src/features/financial/pages/budget-comparison-page.tsx)
 - `financial.settings.view` — [`src/features/financial/budgets/comparison.ts`](../../src/features/financial/budgets/comparison.ts)
 - `financial.view` — [`src/features/financial/budgets/comparison.ts`](../../src/features/financial/budgets/comparison.ts)
-- `paymentRequests.view` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `personnelCosts.view` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `settings.manageExpenseDescriptions` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
-- `settings.manageImportAliases` — [`src/features/financial/lib/server-access.ts`](../../src/features/financial/lib/server-access.ts)
 
 ## `catalog`
 
@@ -189,16 +153,20 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 ## `collaborator-dashboard`
 
-Páginas: [`src/app/dashboard/collaborator/page.tsx`](../../src/app/dashboard/collaborator/page.tsx).
+Páginas: [`src/app/dashboard/collaborator/page.tsx`](../../src/app/dashboard/collaborator/page.tsx), [`src/app/dashboard/collaborator/payroll/page.tsx`](../../src/app/dashboard/collaborator/payroll/page.tsx).
 
-Arquivos locais percorridos: 53.
+Arquivos locais percorridos: 81.
 
 Chamadas candidatas encontradas:
 
 - `/api/collaborator/dashboard` — interface [`src/components/collaborator-dashboard-panel.tsx`](../../src/components/collaborator-dashboard-panel.tsx); rota candidata [`src/app/api/collaborator/dashboard/route.ts`](../../src/app/api/collaborator/dashboard/route.ts)
+- `/api/collaborator/payroll/conversations` — interface [`src/features/dp/payroll-cycle/own-payroll-chat.tsx`](../../src/features/dp/payroll-cycle/own-payroll-chat.tsx); rota candidata [`src/app/api/collaborator/payroll/conversations/route.ts`](../../src/app/api/collaborator/payroll/conversations/route.ts)
+- `/api/collaborator/payroll/previews` — interface [`src/features/dp/payroll-cycle/own-payroll-page.tsx`](../../src/features/dp/payroll-cycle/own-payroll-page.tsx); rota candidata [`src/app/api/collaborator/payroll/previews/route.ts`](../../src/app/api/collaborator/payroll/previews/route.ts)
+- `/api/collaborator/payroll/signature` — interface [`src/features/dp/payroll-cycle/own-payroll-page.tsx`](../../src/features/dp/payroll-cycle/own-payroll-page.tsx); rota candidata [`src/app/api/collaborator/payroll/signature/route.ts`](../../src/app/api/collaborator/payroll/signature/route.ts)
 - `/api/dp/time-recording/markings` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/markings/route.ts`](../../src/app/api/dp/time-recording/markings/route.ts)
 - `/api/dp/time-recording/month` — interface [`src/features/dp/rep-p/use-today-journey.ts`](../../src/features/dp/rep-p/use-today-journey.ts); rota candidata [`src/app/api/dp/time-recording/month/route.ts`](../../src/app/api/dp/time-recording/month/route.ts)
 - `/api/dp/time-recording/options` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/options/route.ts`](../../src/app/api/dp/time-recording/options/route.ts)
+- `/api/dp/time-recording/pending-days` — interface [`src/features/dp/time-review/use-pending-days.ts`](../../src/features/dp/time-review/use-pending-days.ts); rota candidata [`src/app/api/dp/time-recording/pending-days/route.ts`](../../src/app/api/dp/time-recording/pending-days/route.ts)
 - `/api/dp/time-recording/receipts/` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/receipts/[receiptId]/route.ts`](../../src/app/api/dp/time-recording/receipts/%5BreceiptId%5D/route.ts)
 - `/api/forms/analytics/` — interface [`src/features/forms/lib/client.ts`](../../src/features/forms/lib/client.ts)
 - `/api/forms/analytics/admin/aggregates/recompute` — interface [`src/features/forms/lib/client.ts`](../../src/features/forms/lib/client.ts); rota candidata [`src/app/api/forms/analytics/admin/aggregates/recompute/route.ts`](../../src/app/api/forms/analytics/admin/aggregates/recompute/route.ts)
@@ -248,6 +216,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `kiosks` — [`src/components/kiosks-provider.tsx`](../../src/components/kiosks-provider.tsx)
 - `lots` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 - `stockAuditSessions` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
@@ -268,7 +237,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/requests/page.tsx`](../../src/app/dashboard/collaborator/requests/page.tsx), [`src/app/dashboard/dp/requests/page.tsx`](../../src/app/dashboard/dp/requests/page.tsx).
 
-Arquivos locais percorridos: 83.
+Arquivos locais percorridos: 92.
 
 Chamadas candidatas encontradas:
 
@@ -285,9 +254,12 @@ Chamadas candidatas encontradas:
 - `/api/dp/absence-operational/` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts)
 - `/api/dp/absence-retention` — interface [`src/features/dp/absences/requests/retention-client.ts`](../../src/features/dp/absences/requests/retention-client.ts); rota candidata [`src/app/api/dp/absence-retention/route.ts`](../../src/app/api/dp/absence-retention/route.ts)
 - `/api/dp/absence-retention/` — interface [`src/features/dp/absences/requests/retention-client.ts`](../../src/features/dp/absences/requests/retention-client.ts); rota candidata [`src/app/api/dp/absence-retention/route.ts`](../../src/app/api/dp/absence-retention/route.ts)
+- `/api/dp/payroll-cycles/conversations` — interface [`src/features/dp/payroll-cycle/payroll-conversation-queue.tsx`](../../src/features/dp/payroll-cycle/payroll-conversation-queue.tsx); rota candidata [`src/app/api/dp/payroll-cycles/conversations/route.ts`](../../src/app/api/dp/payroll-cycles/conversations/route.ts)
 - `/api/dp/responsibility-coverages` — interface [`src/features/dp/responsibility-coverage/client.ts`](../../src/features/dp/responsibility-coverage/client.ts); rota candidata [`src/app/api/dp/responsibility-coverages/route.ts`](../../src/app/api/dp/responsibility-coverages/route.ts)
+- `/api/dp/responsibility-coverages/candidates` — interface [`src/features/dp/responsibility-coverage/client.ts`](../../src/features/dp/responsibility-coverage/client.ts); rota candidata [`src/app/api/dp/responsibility-coverages/candidates/route.ts`](../../src/app/api/dp/responsibility-coverages/candidates/route.ts)
 - `/api/dp/responsibility-tasks` — interface [`src/features/dp/responsibility-coverage/client.ts`](../../src/features/dp/responsibility-coverage/client.ts); rota candidata [`src/app/api/dp/responsibility-tasks/route.ts`](../../src/app/api/dp/responsibility-tasks/route.ts)
 - `/api/dp/responsibility-tasks/` — interface [`src/features/dp/responsibility-coverage/client.ts`](../../src/features/dp/responsibility-coverage/client.ts); rota candidata [`src/app/api/dp/responsibility-tasks/[taskId]/route.ts`](../../src/app/api/dp/responsibility-tasks/%5BtaskId%5D/route.ts)
+- `/api/dp/shift-swaps` — interface [`src/features/dp/shift-swaps/client.ts`](../../src/features/dp/shift-swaps/client.ts); rota candidata [`src/app/api/dp/shift-swaps/route.ts`](../../src/app/api/dp/shift-swaps/route.ts)
 - `/api/dp/time-recording/adjustments` — interface [`src/features/dp/time-adjustments/adjustment-panel.tsx`](../../src/features/dp/time-adjustments/adjustment-panel.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/route.ts`](../../src/app/api/dp/time-recording/adjustments/route.ts)
 - `/api/dp/time-recording/adjustments/` — interface [`src/features/dp/time-adjustments/review-section.tsx`](../../src/features/dp/time-adjustments/review-section.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/[adjustmentId]/route.ts`](../../src/app/api/dp/time-recording/adjustments/%5BadjustmentId%5D/route.ts)
 - `/api/dp/time-recording/adjustments/review` — interface [`src/features/dp/time-adjustments/review-section.tsx`](../../src/features/dp/time-adjustments/review-section.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/review/route.ts`](../../src/app/api/dp/time-recording/adjustments/review/route.ts)
@@ -307,11 +279,13 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dashboard.view` — [`src/app/dashboard/collaborator/requests/page.tsx`](../../src/app/dashboard/collaborator/requests/page.tsx)
 - `dp.collaborators.edit` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.collaborators.ownProfileOnly` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
+- `dp.payslips.respond` — [`src/app/dashboard/dp/requests/page.tsx`](../../src/app/dashboard/dp/requests/page.tsx)
 - `dp.requests.review` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.requests.view` — [`src/app/dashboard/dp/requests/page.tsx`](../../src/app/dashboard/dp/requests/page.tsx)
 - `dp.responsibilities.manage` — [`src/features/hr/requests/hr-requests-page.tsx`](../../src/features/hr/requests/hr-requests-page.tsx)
 - `dp.responsibilities.receiveUnassignedAlerts` — [`src/features/hr/requests/hr-requests-page.tsx`](../../src/features/hr/requests/hr-requests-page.tsx)
 - `dp.schedules.edit` — [`src/features/hr/requests/hr-requests-page.tsx`](../../src/features/hr/requests/hr-requests-page.tsx)
+- `dp.view` — [`src/app/dashboard/dp/requests/page.tsx`](../../src/app/dashboard/dp/requests/page.tsx)
 
 ## `collaborator-schedule`
 
@@ -338,6 +312,37 @@ Chamadas candidatas encontradas:
 
 - `/api/hr/consents/image-voice/` — interface [`src/app/dashboard/documents/consents/[employeeId]/page.tsx`](../../src/app/dashboard/documents/consents/%5BemployeeId%5D/page.tsx); rota candidata [`src/app/api/hr/consents/image-voice/[employeeId]/route.ts`](../../src/app/api/hr/consents/image-voice/%5BemployeeId%5D/route.ts)
 
+## `count-for-deposit`
+
+Páginas: [`src/app/dashboard/financial/cash-counting-sessions/[sessionId]/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/%5BsessionId%5D/page.tsx), [`src/app/dashboard/financial/cash-counting-sessions/new/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/new/page.tsx), [`src/app/dashboard/financial/cash-counting-sessions/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/page.tsx).
+
+Arquivos locais percorridos: 66.
+
+Chamadas candidatas encontradas:
+
+- `/api/financial/cash-closures/overview` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx); rota candidata [`src/app/api/financial/cash-closures/overview/route.ts`](../../src/app/api/financial/cash-closures/overview/route.ts)
+- `/api/financial/cash-counting-sessions` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/route.ts`](../../src/app/api/financial/cash-counting-sessions/route.ts)
+- `/api/financial/cash-counting-sessions/` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx); rota candidata [`src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts`](../../src/app/api/financial/cash-counting-sessions/%5BsessionId%5D/route.ts)
+- `/api/financial/cash-deposits` — interface [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx); rota candidata [`src/app/api/financial/cash-deposits/route.ts`](../../src/app/api/financial/cash-deposits/route.ts)
+- `/api/financial/cash-deposits/` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/[batchId]/route.ts`](../../src/app/api/financial/cash-deposits/%5BbatchId%5D/route.ts)
+- `/api/financial/cash-deposits/adjustments/allocate` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/adjustments/allocate/route.ts`](../../src/app/api/financial/cash-deposits/adjustments/allocate/route.ts)
+- `/api/financial/cash-deposits/coins/exchange` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/coins/exchange/route.ts`](../../src/app/api/financial/cash-deposits/coins/exchange/route.ts)
+- `/api/financial/cash-deposits/reports` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/reports/route.ts`](../../src/app/api/financial/cash-deposits/reports/route.ts)
+- `/api/financial/cash-deposits/reports/export` — interface [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx); rota candidata [`src/app/api/financial/cash-deposits/reports/export/route.ts`](../../src/app/api/financial/cash-deposits/reports/export/route.ts)
+
+Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
+
+- `financial.cashClosures` — [`src/features/financial/cash-closures/access.server.ts`](../../src/features/financial/cash-closures/access.server.ts)
+- `financial.cashClosures.approve` — [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx)
+- `financial.cashClosures.reopen` — [`src/features/financial/cash-counting-sessions/access.server.ts`](../../src/features/financial/cash-counting-sessions/access.server.ts)
+- `financial.cashClosures.view` — [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx)
+- `financial.cashDeposits` — [`src/features/financial/cash-closures/access.server.ts`](../../src/features/financial/cash-closures/access.server.ts)
+- `financial.cashDeposits.adjust` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
+- `financial.cashDeposits.cancel` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
+- `financial.cashDeposits.issue` — [`src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx)
+- `financial.cashDeposits.view` — [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx)
+- `financial.view` — [`src/features/financial/cash-closures/access.server.ts`](../../src/features/financial/cash-closures/access.server.ts)
+
 ## `design-guide`
 
 Páginas: [`src/app/dashboard/design/page.tsx`](../../src/app/dashboard/design/page.tsx).
@@ -348,14 +353,18 @@ Nenhuma string de API encontrada no percurso estático; investigar chamadas indi
 
 ## `document-central`
 
-Páginas: [`src/app/dashboard/documents/collaborators/page.tsx`](../../src/app/dashboard/documents/collaborators/page.tsx), [`src/app/dashboard/documents/financial/page.tsx`](../../src/app/dashboard/documents/financial/page.tsx), [`src/app/dashboard/documents/generated/page.tsx`](../../src/app/dashboard/documents/generated/page.tsx), [`src/app/dashboard/documents/history/page.tsx`](../../src/app/dashboard/documents/history/page.tsx), [`src/app/dashboard/documents/models/page.tsx`](../../src/app/dashboard/documents/models/page.tsx).
+Páginas: [`src/app/dashboard/documents/archive/page.tsx`](../../src/app/dashboard/documents/archive/page.tsx), [`src/app/dashboard/documents/collaborators/page.tsx`](../../src/app/dashboard/documents/collaborators/page.tsx), [`src/app/dashboard/documents/financial/page.tsx`](../../src/app/dashboard/documents/financial/page.tsx), [`src/app/dashboard/documents/generated/page.tsx`](../../src/app/dashboard/documents/generated/page.tsx), [`src/app/dashboard/documents/history/page.tsx`](../../src/app/dashboard/documents/history/page.tsx), [`src/app/dashboard/documents/models/page.tsx`](../../src/app/dashboard/documents/models/page.tsx).
 
-Arquivos locais percorridos: 44.
+Arquivos locais percorridos: 49.
 
 Chamadas candidatas encontradas:
 
 - `/api/collaborator/documents` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/collaborator/documents/route.ts`](../../src/app/api/collaborator/documents/route.ts)
 - `/api/collaborator/documents/access` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/collaborator/documents/access/route.ts`](../../src/app/api/collaborator/documents/access/route.ts)
+- `/api/documents/` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx)
+- `/api/documents/archive/generated` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx); rota candidata [`src/app/api/documents/archive/generated/route.ts`](../../src/app/api/documents/archive/generated/route.ts)
+- `/api/documents/archive/sources/` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx); rota candidata [`src/app/api/documents/archive/sources/[source]/route.ts`](../../src/app/api/documents/archive/sources/%5Bsource%5D/route.ts)
+- `/api/documents/editor` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx); rota candidata [`src/app/api/documents/editor/route.ts`](../../src/app/api/documents/editor/route.ts)
 - `/api/documents/generated` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/documents/generated/route.ts`](../../src/app/api/documents/generated/route.ts)
 - `/api/documents/generated/` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/documents/generated/[id]/route.ts`](../../src/app/api/documents/generated/%5Bid%5D/route.ts)
 - `/api/documents/history` — interface [`src/features/documents/central/history-workspace.tsx`](../../src/features/documents/central/history-workspace.tsx); rota candidata [`src/app/api/documents/history/route.ts`](../../src/app/api/documents/history/route.ts)
@@ -377,37 +386,63 @@ Chamadas candidatas encontradas:
 - `/api/hr/employee-documents/status` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/hr/employee-documents/status/route.ts`](../../src/app/api/hr/employee-documents/status/route.ts)
 - `/api/hr/employee-documents/summary` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/hr/employee-documents/summary/route.ts`](../../src/app/api/hr/employee-documents/summary/route.ts)
 - `/api/hr/employee-documents/visibility` — interface [`src/features/hr/documents/employee-document-visibility-dialog.tsx`](../../src/features/hr/documents/employee-document-visibility-dialog.tsx); rota candidata [`src/app/api/hr/employee-documents/visibility/route.ts`](../../src/app/api/hr/employee-documents/visibility/route.ts)
-- `/api/hr/onboarding/` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/hr/onboarding/[id]/route.ts`](../../src/app/api/hr/onboarding/%5Bid%5D/route.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
 - `dp.collaborators.edit` — [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx)
 - `dp.collaborators.ownProfileOnly` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `dp.collaborators.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.payroll.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.settings.manageTime` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.inbox.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `financial.paymentRequests.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `financial.paymentRequests.viewProof` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `settings.manageUsers` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `stock.uniforms.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 
 ## `document-generation`
 
-Páginas: [`src/app/dashboard/documents/editor/[id]/page.tsx`](../../src/app/dashboard/documents/editor/%5Bid%5D/page.tsx), [`src/app/dashboard/documents/editor/documents/page.tsx`](../../src/app/dashboard/documents/editor/documents/page.tsx), [`src/app/dashboard/documents/editor/page.tsx`](../../src/app/dashboard/documents/editor/page.tsx), [`src/app/dashboard/documents/editor/templates/[tid]/page.tsx`](../../src/app/dashboard/documents/editor/templates/%5Btid%5D/page.tsx), [`src/app/dashboard/documents/editor/templates/page.tsx`](../../src/app/dashboard/documents/editor/templates/page.tsx), [`src/app/dashboard/documents/generated/manage/page.tsx`](../../src/app/dashboard/documents/generated/manage/page.tsx), [`src/app/dashboard/documents/generator/page.tsx`](../../src/app/dashboard/documents/generator/page.tsx).
+Páginas: [`src/app/dashboard/documents/archive/page.tsx`](../../src/app/dashboard/documents/archive/page.tsx), [`src/app/dashboard/documents/editor/[id]/page.tsx`](../../src/app/dashboard/documents/editor/%5Bid%5D/page.tsx), [`src/app/dashboard/documents/editor/documents/page.tsx`](../../src/app/dashboard/documents/editor/documents/page.tsx), [`src/app/dashboard/documents/editor/page.tsx`](../../src/app/dashboard/documents/editor/page.tsx), [`src/app/dashboard/documents/editor/templates/[tid]/page.tsx`](../../src/app/dashboard/documents/editor/templates/%5Btid%5D/page.tsx), [`src/app/dashboard/documents/editor/templates/page.tsx`](../../src/app/dashboard/documents/editor/templates/page.tsx), [`src/app/dashboard/documents/generated/manage/page.tsx`](../../src/app/dashboard/documents/generated/manage/page.tsx), [`src/app/dashboard/documents/generator/page.tsx`](../../src/app/dashboard/documents/generator/page.tsx).
 
-Arquivos locais percorridos: 51.
+Arquivos locais percorridos: 62.
 
 Chamadas candidatas encontradas:
 
-- `/api/documents/editor` — interface [`src/features/documents/editor/ui/editor-client.ts`](../../src/features/documents/editor/ui/editor-client.ts); rota candidata [`src/app/api/documents/editor/route.ts`](../../src/app/api/documents/editor/route.ts)
+- `/api/documents/` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx)
+- `/api/documents/archive/generated` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx); rota candidata [`src/app/api/documents/archive/generated/route.ts`](../../src/app/api/documents/archive/generated/route.ts)
+- `/api/documents/archive/sources/` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx); rota candidata [`src/app/api/documents/archive/sources/[source]/route.ts`](../../src/app/api/documents/archive/sources/%5Bsource%5D/route.ts)
+- `/api/documents/editor` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx); rota candidata [`src/app/api/documents/editor/route.ts`](../../src/app/api/documents/editor/route.ts)
 - `/api/documents/generate` — interface [`src/components/documents/document-generator-workspace.tsx`](../../src/components/documents/document-generator-workspace.tsx); rota candidata [`src/app/api/documents/generate/route.ts`](../../src/app/api/documents/generate/route.ts)
 - `/api/documents/generated` — interface [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx); rota candidata [`src/app/api/documents/generated/route.ts`](../../src/app/api/documents/generated/route.ts)
 - `/api/documents/generated/` — interface [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx); rota candidata [`src/app/api/documents/generated/[id]/route.ts`](../../src/app/api/documents/generated/%5Bid%5D/route.ts)
 - `/api/documents/generator/parties` — interface [`src/components/documents/document-generator-workspace.tsx`](../../src/components/documents/document-generator-workspace.tsx); rota candidata [`src/app/api/documents/generator/parties/route.ts`](../../src/app/api/documents/generator/parties/route.ts)
 - `/api/documents/generator/templates` — interface [`src/components/documents/document-generator-workspace.tsx`](../../src/components/documents/document-generator-workspace.tsx); rota candidata [`src/app/api/documents/generator/templates/route.ts`](../../src/app/api/documents/generator/templates/route.ts)
+- `/api/documents/work-items` — interface [`src/features/documents/central/source-archive.tsx`](../../src/features/documents/central/source-archive.tsx); rota candidata [`src/app/api/documents/work-items/route.ts`](../../src/app/api/documents/work-items/route.ts)
+
+Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
+
+- `dp.collaborators.ownProfileOnly` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.collaborators.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.payroll.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.settings.manageTime` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `financial.inbox.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `financial.paymentRequests.authorize` — [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx)
+- `financial.paymentRequests.create` — [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx)
+- `financial.paymentRequests.submit` — [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx)
+- `financial.paymentRequests.view` — [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx)
+- `financial.paymentRequests.viewProof` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `financial.view` — [`src/app/dashboard/documents/generated/workspace.tsx`](../../src/app/dashboard/documents/generated/workspace.tsx)
+- `settings.manageUsers` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `stock.uniforms.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 
 ## `document-templates`
 
 Páginas: [`src/app/dashboard/documents/generator/models/[id]/page.tsx`](../../src/app/dashboard/documents/generator/models/%5Bid%5D/page.tsx), [`src/app/dashboard/documents/generator/models/page.tsx`](../../src/app/dashboard/documents/generator/models/page.tsx), [`src/app/dashboard/documents/models/page.tsx`](../../src/app/dashboard/documents/models/page.tsx).
 
-Arquivos locais percorridos: 35.
+Arquivos locais percorridos: 37.
 
 Chamadas candidatas encontradas:
 
@@ -423,19 +458,26 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 - `dp.collaborators.ownProfileOnly` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `dp.collaborators.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.payroll.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.settings.manageTime` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.inbox.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `financial.paymentRequests.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `financial.paymentRequests.viewProof` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `settings.manageUsers` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `stock.uniforms.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 
 ## `dp-overview`
 
 Páginas: [`src/app/dashboard/dp/page.tsx`](../../src/app/dashboard/dp/page.tsx).
 
-Arquivos locais percorridos: 16.
+Arquivos locais percorridos: 17.
 
 Chamadas candidatas encontradas:
 
 - `/api/dp/schedules/` — interface [`src/features/dp/schedules/client.ts`](../../src/features/dp/schedules/client.ts); rota candidata [`src/app/api/dp/schedules/[scheduleId]/route.ts`](../../src/app/api/dp/schedules/%5BscheduleId%5D/route.ts)
+- `/api/dp/schedules/manual-journey` — interface [`src/features/dp/schedules/client.ts`](../../src/features/dp/schedules/client.ts); rota candidata [`src/app/api/dp/schedules/manual-journey/route.ts`](../../src/app/api/dp/schedules/manual-journey/route.ts)
 - `/api/hr/terminations` — interface [`src/features/hr/termination/active-terminations-card.tsx`](../../src/features/hr/termination/active-terminations-card.tsx); rota candidata [`src/app/api/hr/terminations/route.ts`](../../src/app/api/hr/terminations/route.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
@@ -446,7 +488,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/dp/schedules/[id]/page.tsx`](../../src/app/dashboard/dp/schedules/%5Bid%5D/page.tsx), [`src/app/dashboard/dp/schedules/month/[period]/page.tsx`](../../src/app/dashboard/dp/schedules/month/%5Bperiod%5D/page.tsx), [`src/app/dashboard/dp/schedules/page.tsx`](../../src/app/dashboard/dp/schedules/page.tsx).
 
-Arquivos locais percorridos: 60.
+Arquivos locais percorridos: 63.
 
 Chamadas candidatas encontradas:
 
@@ -459,6 +501,7 @@ Chamadas candidatas encontradas:
 - `/api/collaborator/absence-requests/preview` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts); rota candidata [`src/app/api/collaborator/absence-requests/preview/route.ts`](../../src/app/api/collaborator/absence-requests/preview/route.ts)
 - `/api/dp/absence-operational/` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts)
 - `/api/dp/schedules/` — interface [`src/components/dp/dp-schedule-editor.tsx`](../../src/components/dp/dp-schedule-editor.tsx); rota candidata [`src/app/api/dp/schedules/[scheduleId]/route.ts`](../../src/app/api/dp/schedules/%5BscheduleId%5D/route.ts)
+- `/api/dp/schedules/manual-journey` — interface [`src/features/dp/schedules/client.ts`](../../src/features/dp/schedules/client.ts); rota candidata [`src/app/api/dp/schedules/manual-journey/route.ts`](../../src/app/api/dp/schedules/manual-journey/route.ts)
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
 
@@ -520,7 +563,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/time-recording/page.tsx`](../../src/app/dashboard/collaborator/time-recording/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/time-recording/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/time-recording/page.tsx), [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx).
 
-Arquivos locais percorridos: 66.
+Arquivos locais percorridos: 235.
 
 Chamadas candidatas encontradas:
 
@@ -530,49 +573,107 @@ Chamadas candidatas encontradas:
 - `/api/collaborator/absence-requests/preparations` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts); rota candidata [`src/app/api/collaborator/absence-requests/preparations/route.ts`](../../src/app/api/collaborator/absence-requests/preparations/route.ts)
 - `/api/collaborator/absence-requests/preview` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts); rota candidata [`src/app/api/collaborator/absence-requests/preview/route.ts`](../../src/app/api/collaborator/absence-requests/preview/route.ts)
 - `/api/dp/absence-operational/` — interface [`src/features/dp/absences/requests/client.ts`](../../src/features/dp/absences/requests/client.ts)
-- `/api/dp/time-recording/adjustments` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/route.ts`](../../src/app/api/dp/time-recording/adjustments/route.ts)
+- `/api/dp/payroll-contacts` — interface [`src/features/dp/payroll-cycle/payroll-accountant-card.tsx`](../../src/features/dp/payroll-cycle/payroll-accountant-card.tsx); rota candidata [`src/app/api/dp/payroll-contacts/route.ts`](../../src/app/api/dp/payroll-contacts/route.ts)
+- `/api/dp/payroll-contacts/options` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-contacts/options/route.ts`](../../src/app/api/dp/payroll-contacts/options/route.ts)
+- `/api/dp/payroll-cycles` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/route.ts`](../../src/app/api/dp/payroll-cycles/route.ts)
+- `/api/dp/payroll-cycles/context` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/context/route.ts`](../../src/app/api/dp/payroll-cycles/context/route.ts)
+- `/api/dp/payroll-cycles/conversations` — interface [`src/features/dp/payroll-cycle/payroll-conversation-queue.tsx`](../../src/features/dp/payroll-cycle/payroll-conversation-queue.tsx); rota candidata [`src/app/api/dp/payroll-cycles/conversations/route.ts`](../../src/app/api/dp/payroll-cycles/conversations/route.ts)
+- `/api/dp/payroll-cycles/corrections` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/corrections/route.ts`](../../src/app/api/dp/payroll-cycles/corrections/route.ts)
+- `/api/dp/payroll-cycles/finance` — interface [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx); rota candidata [`src/app/api/dp/payroll-cycles/finance/route.ts`](../../src/app/api/dp/payroll-cycles/finance/route.ts)
+- `/api/dp/payroll-cycles/finance/release` — interface [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx); rota candidata [`src/app/api/dp/payroll-cycles/finance/release/route.ts`](../../src/app/api/dp/payroll-cycles/finance/release/route.ts)
+- `/api/dp/payroll-cycles/portal` — interface [`src/features/service-portal/payroll-portal-client.ts`](../../src/features/service-portal/payroll-portal-client.ts); rota candidata [`src/app/api/dp/payroll-cycles/portal/route.ts`](../../src/app/api/dp/payroll-cycles/portal/route.ts)
+- `/api/dp/payroll-cycles/previews` — interface [`src/features/dp/payroll-cycle/payroll-release-panel.tsx`](../../src/features/dp/payroll-cycle/payroll-release-panel.tsx); rota candidata [`src/app/api/dp/payroll-cycles/previews/route.ts`](../../src/app/api/dp/payroll-cycles/previews/route.ts)
+- `/api/dp/payroll-cycles/receipt-request` — interface [`src/features/dp/payroll-cycle/payroll-receipt-request.tsx`](../../src/features/dp/payroll-cycle/payroll-receipt-request.tsx); rota candidata [`src/app/api/dp/payroll-cycles/receipt-request/route.ts`](../../src/app/api/dp/payroll-cycles/receipt-request/route.ts)
+- `/api/dp/payroll-cycles/receipts` — interface [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx); rota candidata [`src/app/api/dp/payroll-cycles/receipts/route.ts`](../../src/app/api/dp/payroll-cycles/receipts/route.ts)
+- `/api/dp/payroll-cycles/receipts/corrections` — interface [`src/features/dp/payroll-cycle/payroll-receipts-finance.tsx`](../../src/features/dp/payroll-cycle/payroll-receipts-finance.tsx); rota candidata [`src/app/api/dp/payroll-cycles/receipts/corrections/route.ts`](../../src/app/api/dp/payroll-cycles/receipts/corrections/route.ts)
+- `/api/dp/payroll-cycles/rubrics` — interface [`src/features/dp/payroll-cycle/payroll-rubric-panel.tsx`](../../src/features/dp/payroll-cycle/payroll-rubric-panel.tsx); rota candidata [`src/app/api/dp/payroll-cycles/rubrics/route.ts`](../../src/app/api/dp/payroll-cycles/rubrics/route.ts)
+- `/api/dp/payroll-cycles/send` — interface [`src/features/dp/payroll-cycle/payroll-accountant-card.tsx`](../../src/features/dp/payroll-cycle/payroll-accountant-card.tsx); rota candidata [`src/app/api/dp/payroll-cycles/send/route.ts`](../../src/app/api/dp/payroll-cycles/send/route.ts)
+- `/api/dp/payroll-cycles/statement` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/route.ts`](../../src/app/api/dp/payroll-cycles/statement/route.ts)
+- `/api/dp/payroll-cycles/statement/analysis` — interface [`src/features/dp/payroll-cycle/regional-payroll-section.tsx`](../../src/features/dp/payroll-cycle/regional-payroll-section.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/analysis/route.ts`](../../src/app/api/dp/payroll-cycles/statement/analysis/route.ts)
+- `/api/dp/payroll-cycles/statement/candidates` — interface [`src/features/dp/payroll-cycle/payroll-delivery-review.tsx`](../../src/features/dp/payroll-cycle/payroll-delivery-review.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/candidates/route.ts`](../../src/app/api/dp/payroll-cycles/statement/candidates/route.ts)
+- `/api/dp/payroll-cycles/statement/sources` — interface [`src/features/dp/payroll-cycle/payroll-statement-sources.tsx`](../../src/features/dp/payroll-cycle/payroll-statement-sources.tsx); rota candidata [`src/app/api/dp/payroll-cycles/statement/sources/route.ts`](../../src/app/api/dp/payroll-cycles/statement/sources/route.ts)
+- `/api/dp/time-recording/adjustments` — interface [`src/features/dp/time-adjustments/adjustment-panel.tsx`](../../src/features/dp/time-adjustments/adjustment-panel.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/route.ts`](../../src/app/api/dp/time-recording/adjustments/route.ts)
 - `/api/dp/time-recording/adjustments/` — interface [`src/features/dp/time-adjustments/closure-focus-mode.tsx`](../../src/features/dp/time-adjustments/closure-focus-mode.tsx); rota candidata [`src/app/api/dp/time-recording/adjustments/[adjustmentId]/route.ts`](../../src/app/api/dp/time-recording/adjustments/%5BadjustmentId%5D/route.ts)
 - `/api/dp/time-recording/closing-packages` — interface [`src/features/dp/time-adjustments/closing-package-card.tsx`](../../src/features/dp/time-adjustments/closing-package-card.tsx); rota candidata [`src/app/api/dp/time-recording/closing-packages/route.ts`](../../src/app/api/dp/time-recording/closing-packages/route.ts)
-- `/api/dp/time-recording/closures` — interface [`src/features/dp/time-adjustments/closure-section.tsx`](../../src/features/dp/time-adjustments/closure-section.tsx); rota candidata [`src/app/api/dp/time-recording/closures/route.ts`](../../src/app/api/dp/time-recording/closures/route.ts)
+- `/api/dp/time-recording/closing-packages/accountant` — interface [`src/features/dp/time-adjustments/closure-section.tsx`](../../src/features/dp/time-adjustments/closure-section.tsx); rota candidata [`src/app/api/dp/time-recording/closing-packages/accountant/route.ts`](../../src/app/api/dp/time-recording/closing-packages/accountant/route.ts)
+- `/api/dp/time-recording/closing-packages/files` — interface [`src/features/dp/time-adjustments/closing-package-files.tsx`](../../src/features/dp/time-adjustments/closing-package-files.tsx); rota candidata [`src/app/api/dp/time-recording/closing-packages/files/route.ts`](../../src/app/api/dp/time-recording/closing-packages/files/route.ts)
+- `/api/dp/time-recording/closing-progress` — interface [`src/features/dp/time-adjustments/closure-section.tsx`](../../src/features/dp/time-adjustments/closure-section.tsx); rota candidata [`src/app/api/dp/time-recording/closing-progress/route.ts`](../../src/app/api/dp/time-recording/closing-progress/route.ts)
+- `/api/dp/time-recording/closures` — interface [`src/features/dp/time-adjustments/bank-review-step.tsx`](../../src/features/dp/time-adjustments/bank-review-step.tsx); rota candidata [`src/app/api/dp/time-recording/closures/route.ts`](../../src/app/api/dp/time-recording/closures/route.ts)
 - `/api/dp/time-recording/closures/` — interface [`src/features/dp/time-adjustments/closure-section.tsx`](../../src/features/dp/time-adjustments/closure-section.tsx); rota candidata [`src/app/api/dp/time-recording/closures/[competence]/route.ts`](../../src/app/api/dp/time-recording/closures/%5Bcompetence%5D/route.ts)
+- `/api/dp/time-recording/day-corrections` — interface [`src/features/dp/time-adjustments/closure-organization-check.tsx`](../../src/features/dp/time-adjustments/closure-organization-check.tsx); rota candidata [`src/app/api/dp/time-recording/day-corrections/route.ts`](../../src/app/api/dp/time-recording/day-corrections/route.ts)
 - `/api/dp/time-recording/employees/` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/employees/[employeeUid]/route.ts`](../../src/app/api/dp/time-recording/employees/%5BemployeeUid%5D/route.ts)
 - `/api/dp/time-recording/location-access` — interface [`src/features/dp/rep-p/day-detail.tsx`](../../src/features/dp/rep-p/day-detail.tsx); rota candidata [`src/app/api/dp/time-recording/location-access/route.ts`](../../src/app/api/dp/time-recording/location-access/route.ts)
-- `/api/dp/time-recording/markings` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/markings/route.ts`](../../src/app/api/dp/time-recording/markings/route.ts)
+- `/api/dp/time-recording/markings` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/markings/route.ts`](../../src/app/api/dp/time-recording/markings/route.ts)
 - `/api/dp/time-recording/markings/` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/markings/route.ts`](../../src/app/api/dp/time-recording/markings/route.ts)
 - `/api/dp/time-recording/mirrors` — interface [`src/features/dp/rep-p/time-recording-views.tsx`](../../src/features/dp/rep-p/time-recording-views.tsx); rota candidata [`src/app/api/dp/time-recording/mirrors/route.ts`](../../src/app/api/dp/time-recording/mirrors/route.ts)
 - `/api/dp/time-recording/mirrors/pdf` — interface [`src/features/dp/time-adjustments/mirror-card.tsx`](../../src/features/dp/time-adjustments/mirror-card.tsx); rota candidata [`src/app/api/dp/time-recording/mirrors/pdf/route.ts`](../../src/app/api/dp/time-recording/mirrors/pdf/route.ts)
-- `/api/dp/time-recording/month` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/month/route.ts`](../../src/app/api/dp/time-recording/month/route.ts)
+- `/api/dp/time-recording/month-view` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/month-view/route.ts`](../../src/app/api/dp/time-recording/month-view/route.ts)
 - `/api/dp/time-recording/options` — interface [`src/features/dp/rep-p/use-rep-p-marking.ts`](../../src/features/dp/rep-p/use-rep-p-marking.ts); rota candidata [`src/app/api/dp/time-recording/options/route.ts`](../../src/app/api/dp/time-recording/options/route.ts)
+- `/api/dp/time-recording/payroll-finance` — interface [`src/features/dp/time-adjustments/payroll-finance-panel.tsx`](../../src/features/dp/time-adjustments/payroll-finance-panel.tsx); rota candidata [`src/app/api/dp/time-recording/payroll-finance/route.ts`](../../src/app/api/dp/time-recording/payroll-finance/route.ts)
+- `/api/dp/time-recording/payslip-reconciliation` — interface [`src/features/dp/time-adjustments/payroll-finance-panel.tsx`](../../src/features/dp/time-adjustments/payroll-finance-panel.tsx); rota candidata [`src/app/api/dp/time-recording/payslip-reconciliation/route.ts`](../../src/app/api/dp/time-recording/payslip-reconciliation/route.ts)
+- `/api/dp/time-recording/pending-days` — interface [`src/features/dp/time-review/use-pending-days.ts`](../../src/features/dp/time-review/use-pending-days.ts); rota candidata [`src/app/api/dp/time-recording/pending-days/route.ts`](../../src/app/api/dp/time-recording/pending-days/route.ts)
 - `/api/dp/time-recording/receipts/` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/receipts/[receiptId]/route.ts`](../../src/app/api/dp/time-recording/receipts/%5BreceiptId%5D/route.ts)
+- `/api/dp/time-recording/review-requests/` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/review-requests/[requestId]/route.ts`](../../src/app/api/dp/time-recording/review-requests/%5BrequestId%5D/route.ts)
 - `/api/dp/time-recording/time-bank` — interface [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx); rota candidata [`src/app/api/dp/time-recording/time-bank/route.ts`](../../src/app/api/dp/time-recording/time-bank/route.ts)
+- `/api/financial/inbox/` — interface [`src/features/dp/time-adjustments/payroll-finance-panel.tsx`](../../src/features/dp/time-adjustments/payroll-finance-panel.tsx); rota candidata [`src/app/api/financial/inbox/[id]/route.ts`](../../src/app/api/financial/inbox/%5Bid%5D/route.ts)
+- `/api/service-portal/payroll` — interface [`src/features/service-portal/payroll-portal-client.ts`](../../src/features/service-portal/payroll-portal-client.ts); rota candidata [`src/app/api/service-portal/payroll/route.ts`](../../src/app/api/service-portal/payroll/route.ts)
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
 
+- `actionLogs` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
+- `dp_journeys` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
+- `dp_responsibilityCoverageAudit` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
+- `dp_responsibilityCoverages` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
+- `dp_responsibilityTasks` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
+- `dp_schedules` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
+- `dp_shiftDefinitions` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
+- `dp_shiftReferenceHistory` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
+- `dp_shiftSwapRequests` — [`src/features/dp/shift-swaps/contract.server.ts`](../../src/features/dp/shift-swaps/contract.server.ts)
 - `dp_unitGroups` — [`src/features/dp/absences/requests/target.server.ts`](../../src/features/dp/absences/requests/target.server.ts)
 - `dp_units` — [`src/features/dp/absences/requests/target.server.ts`](../../src/features/dp/absences/requests/target.server.ts)
+- `profiles` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
+- `userNotifications` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
 - `users` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
+- `app.timeRecording.mark` — [`src/features/dp/rep-p/service.server.ts`](../../src/features/dp/rep-p/service.server.ts)
 - `dashboard.collaborator` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dashboard.view` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.collaborators.edit` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
 - `dp.collaborators.ownProfileOnly` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
+- `dp.collaborators.view` — [`src/features/dp/employment-reference/service.server.ts`](../../src/features/dp/employment-reference/service.server.ts)
+- `dp.payroll` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
+- `dp.payroll.sendToAccountant` — [`src/features/dp/time-bank/service.server.ts`](../../src/features/dp/time-bank/service.server.ts)
+- `dp.payroll.view` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
+- `dp.payslips.respond` — [`src/features/dp/payroll-cycle/payroll-conversation-queue.tsx`](../../src/features/dp/payroll-cycle/payroll-conversation-queue.tsx)
 - `dp.requests.review` — [`src/features/dp/absences/requests/beneficiary.server.ts`](../../src/features/dp/absences/requests/beneficiary.server.ts)
+- `dp.responsibilities.manage` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
+- `dp.responsibilities.receiveUnassignedAlerts` — [`src/features/dp/responsibility-coverage/service.server.ts`](../../src/features/dp/responsibility-coverage/service.server.ts)
+- `dp.rh_role` — [`src/features/hr/lib/employee-document-access-server.ts`](../../src/features/hr/lib/employee-document-access-server.ts)
+- `dp.settings.manageTime` — [`src/features/dp/rep-p/location-policy.server.ts`](../../src/features/dp/rep-p/location-policy.server.ts)
+- `dp.timeClosure` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
 - `dp.timeClosure.close` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
 - `dp.timeClosure.reopen` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
-- `dp.timeRecording.view` — [`src/features/dp/rep-p/my-time-recording-page.tsx`](../../src/features/dp/rep-p/my-time-recording-page.tsx)
+- `dp.timeRecording.view` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
+- `dp.view` — [`src/app/dashboard/dp/fechamento/page.tsx`](../../src/app/dashboard/dp/fechamento/page.tsx)
+- `financial.expenses.edit` — [`src/features/dp/time-adjustments/payroll-finance.server.ts`](../../src/features/dp/time-adjustments/payroll-finance.server.ts)
+- `financial.inbox.view` — [`src/features/dp/time-adjustments/payroll-finance.server.ts`](../../src/features/dp/time-adjustments/payroll-finance.server.ts)
+- `settings.manageUsers` — [`src/features/dp/employment-reference/service.server.ts`](../../src/features/dp/employment-reference/service.server.ts)
+- `settings.view` — [`src/features/system-notices/core.ts`](../../src/features/system-notices/core.ts)
+- `settings.viewSystemNotices` — [`src/features/system-notices/core.ts`](../../src/features/system-notices/core.ts)
 
 ## `dre`
 
 Páginas: [`src/app/dashboard/financial/dre/page.tsx`](../../src/app/dashboard/financial/dre/page.tsx).
 
-Arquivos locais percorridos: 42.
+Arquivos locais percorridos: 62.
 
 Chamadas candidatas encontradas:
 
 - `/api/financial/data` — interface [`src/features/financial/hooks/use-financial-collection.tsx`](../../src/features/financial/hooks/use-financial-collection.tsx); rota candidata [`src/app/api/financial/data/route.ts`](../../src/app/api/financial/data/route.ts)
 - `/api/financial/dre/cmv-closure` — interface [`src/features/financial/components/dre/cmv-closing-panel.tsx`](../../src/features/financial/components/dre/cmv-closing-panel.tsx); rota candidata [`src/app/api/financial/dre/cmv-closure/route.ts`](../../src/app/api/financial/dre/cmv-closure/route.ts)
+- `/api/financial/dre/export` — interface [`src/features/financial/components/dre/dre-export-menu.tsx`](../../src/features/financial/components/dre/dre-export-menu.tsx); rota candidata [`src/app/api/financial/dre/export/route.ts`](../../src/app/api/financial/dre/export/route.ts)
 - `/api/financial/dre/source-data` — interface [`src/features/financial/pages/dre-page.tsx`](../../src/features/financial/pages/dre-page.tsx); rota candidata [`src/app/api/financial/dre/source-data/route.ts`](../../src/app/api/financial/dre/source-data/route.ts)
 - `/api/financial/dre/stock-cmv` — interface [`src/features/financial/pages/dre-page.tsx`](../../src/features/financial/pages/dre-page.tsx); rota candidata [`src/app/api/financial/dre/stock-cmv/route.ts`](../../src/app/api/financial/dre/stock-cmv/route.ts)
 
@@ -593,7 +694,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/documents/page.tsx`](../../src/app/dashboard/collaborator/documents/page.tsx), [`src/app/dashboard/documents/collaborators/page.tsx`](../../src/app/dashboard/documents/collaborators/page.tsx).
 
-Arquivos locais percorridos: 48.
+Arquivos locais percorridos: 50.
 
 Chamadas candidatas encontradas:
 
@@ -619,7 +720,6 @@ Chamadas candidatas encontradas:
 - `/api/hr/employee-documents/status` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/hr/employee-documents/status/route.ts`](../../src/app/api/hr/employee-documents/status/route.ts)
 - `/api/hr/employee-documents/summary` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/hr/employee-documents/summary/route.ts`](../../src/app/api/hr/employee-documents/summary/route.ts)
 - `/api/hr/employee-documents/visibility` — interface [`src/features/hr/documents/employee-document-visibility-dialog.tsx`](../../src/features/hr/documents/employee-document-visibility-dialog.tsx); rota candidata [`src/app/api/hr/employee-documents/visibility/route.ts`](../../src/app/api/hr/employee-documents/visibility/route.ts)
-- `/api/hr/onboarding/` — interface [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx); rota candidata [`src/app/api/hr/onboarding/[id]/route.ts`](../../src/app/api/hr/onboarding/%5Bid%5D/route.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
@@ -628,15 +728,21 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.collaborators.edit` — [`src/features/documents/central/collaborator-archive.tsx`](../../src/features/documents/central/collaborator-archive.tsx)
 - `dp.collaborators.ownProfileOnly` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `dp.collaborators.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `dp.payroll.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.settings.manageTime` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `dp.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.inbox.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `financial.paymentRequests.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
+- `financial.paymentRequests.viewProof` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 - `financial.view` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
 - `settings.manageUsers` — [`src/features/documents/central/archive-explorer.tsx`](../../src/features/documents/central/archive-explorer.tsx)
+- `stock.uniforms.view` — [`src/features/documents/central/context-archive-access.ts`](../../src/features/documents/central/context-archive-access.ts)
 
 ## `expenses`
 
 Páginas: [`src/app/dashboard/financial/expenses/new/page.tsx`](../../src/app/dashboard/financial/expenses/new/page.tsx), [`src/app/dashboard/financial/expenses/page.tsx`](../../src/app/dashboard/financial/expenses/page.tsx), [`src/app/dashboard/financial/reconciliation/bank-statements/page.tsx`](../../src/app/dashboard/financial/reconciliation/bank-statements/page.tsx).
 
-Arquivos locais percorridos: 114.
+Arquivos locais percorridos: 122.
 
 Chamadas candidatas encontradas:
 
@@ -678,23 +784,25 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `financial.expenses.create` — [`src/features/financial/components/expenses/expense-form.tsx`](../../src/features/financial/components/expenses/expense-form.tsx)
 - `financial.expenses.delete` — [`src/features/financial/pages/expenses-page.tsx`](../../src/features/financial/pages/expenses-page.tsx)
 - `financial.expenses.edit` — [`src/features/financial/components/expenses/expense-form.tsx`](../../src/features/financial/components/expenses/expense-form.tsx)
-- `financial.expenses.pay` — [`src/features/financial/pages/expenses-page.tsx`](../../src/features/financial/pages/expenses-page.tsx)
-- `financial.expenses.view` — [`src/features/financial/pages/expenses-page.tsx`](../../src/features/financial/pages/expenses-page.tsx)
-- `financial.inbox.view` — [`src/features/financial/pages/expenses-page.tsx`](../../src/features/financial/pages/expenses-page.tsx)
+- `financial.expenses.pay` — [`src/features/financial/components/pay-expense-dialog.tsx`](../../src/features/financial/components/pay-expense-dialog.tsx)
+- `financial.expenses.view` — [`src/features/financial/components/expenses/expense-invoice-files.tsx`](../../src/features/financial/components/expenses/expense-invoice-files.tsx)
+- `financial.inbox.view` — [`src/features/financial/components/expenses/expense-invoice-files.tsx`](../../src/features/financial/components/expenses/expense-invoice-files.tsx)
 - `financial.paymentRequests.create` — [`src/features/financial/components/pay-expense-dialog.tsx`](../../src/features/financial/components/pay-expense-dialog.tsx)
-- `financial.paymentRequests.view` — [`src/features/financial/pages/expenses-page.tsx`](../../src/features/financial/pages/expenses-page.tsx)
+- `financial.paymentRequests.view` — [`src/features/financial/components/pay-expense-dialog.tsx`](../../src/features/financial/components/pay-expense-dialog.tsx)
 - `financial.personnelCosts.edit` — [`src/features/financial/components/expenses/expense-form.tsx`](../../src/features/financial/components/expenses/expense-form.tsx)
 - `financial.personnelCosts.view` — [`src/features/financial/components/expenses/expense-form.tsx`](../../src/features/financial/components/expenses/expense-form.tsx)
 - `financial.reconciliation.classifyAdjustments` — [`src/features/financial/components/expenses/expense-financial-summary.tsx`](../../src/features/financial/components/expenses/expense-financial-summary.tsx)
 - `financial.settings.manageExpenseDescriptions` — [`src/features/financial/components/expenses/expense-form.tsx`](../../src/features/financial/components/expenses/expense-form.tsx)
 - `financial.settings.view` — [`src/features/financial/budgets/comparison.ts`](../../src/features/financial/budgets/comparison.ts)
 - `financial.view` — [`src/features/financial/budgets/comparison.ts`](../../src/features/financial/budgets/comparison.ts)
+- `registration.entities.edit` — [`src/features/financial/components/pay-expense-dialog.tsx`](../../src/features/financial/components/pay-expense-dialog.tsx)
+- `registration.view` — [`src/features/financial/components/pay-expense-dialog.tsx`](../../src/features/financial/components/pay-expense-dialog.tsx)
 
 ## `financial-assets`
 
 Páginas: [`src/app/dashboard/financial/assets/page.tsx`](../../src/app/dashboard/financial/assets/page.tsx).
 
-Arquivos locais percorridos: 36.
+Arquivos locais percorridos: 39.
 
 Chamadas candidatas encontradas:
 
@@ -808,15 +916,16 @@ Chamadas candidatas encontradas:
 
 ## `goals`
 
-Páginas: [`src/app/dashboard/goals/analysis/page.tsx`](../../src/app/dashboard/goals/analysis/page.tsx), [`src/app/dashboard/goals/registration/page.tsx`](../../src/app/dashboard/goals/registration/page.tsx), [`src/app/dashboard/goals/tracking/page.tsx`](../../src/app/dashboard/goals/tracking/page.tsx).
+Páginas: [`src/app/dashboard/goals/analysis/page.tsx`](../../src/app/dashboard/goals/analysis/page.tsx), [`src/app/dashboard/goals/guide/page.tsx`](../../src/app/dashboard/goals/guide/page.tsx), [`src/app/dashboard/goals/registration/page.tsx`](../../src/app/dashboard/goals/registration/page.tsx), [`src/app/dashboard/goals/tracking/page.tsx`](../../src/app/dashboard/goals/tracking/page.tsx).
 
-Arquivos locais percorridos: 60.
+Arquivos locais percorridos: 66.
 
 Chamadas candidatas encontradas:
 
 - `/api/ai/analyze-goals` — interface [`src/components/goals-tracking-dashboard.tsx`](../../src/components/goals-tracking-dashboard.tsx); rota candidata [`src/app/api/ai/analyze-goals/route.ts`](../../src/app/api/ai/analyze-goals/route.ts)
 - `/api/catalogo` — interface [`src/components/product-simulation-category-provider.tsx`](../../src/components/product-simulation-category-provider.tsx); rota candidata [`src/app/api/catalogo/route.ts`](../../src/app/api/catalogo/route.ts)
 - `/api/dp/schedules/` — interface [`src/features/dp/schedules/client.ts`](../../src/features/dp/schedules/client.ts); rota candidata [`src/app/api/dp/schedules/[scheduleId]/route.ts`](../../src/app/api/dp/schedules/%5BscheduleId%5D/route.ts)
+- `/api/dp/schedules/manual-journey` — interface [`src/features/dp/schedules/client.ts`](../../src/features/dp/schedules/client.ts); rota candidata [`src/app/api/dp/schedules/manual-journey/route.ts`](../../src/app/api/dp/schedules/manual-journey/route.ts)
 - `/api/registry/base-products` — interface [`src/components/base-products-provider.tsx`](../../src/components/base-products-provider.tsx)
 - `/api/registry/base-products/` — interface [`src/components/base-products-provider.tsx`](../../src/components/base-products-provider.tsx)
 
@@ -837,6 +946,8 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
+- `dashboard.collaborator` — [`src/app/dashboard/goals/guide/page.tsx`](../../src/app/dashboard/goals/guide/page.tsx)
+- `dashboard.view` — [`src/app/dashboard/goals/guide/page.tsx`](../../src/app/dashboard/goals/guide/page.tsx)
 - `goals.manage` — [`src/app/dashboard/goals/registration/page.tsx`](../../src/app/dashboard/goals/registration/page.tsx)
 - `goals.view` — [`src/app/dashboard/goals/analysis/page.tsx`](../../src/app/dashboard/goals/analysis/page.tsx)
 - `settings.manageUsers` — [`src/components/goals-history-view.tsx`](../../src/components/goals-history-view.tsx)
@@ -853,11 +964,12 @@ Nenhuma string de API encontrada no percurso estático; investigar chamadas indi
 
 Páginas: [`src/app/dashboard/hr/recruitment/integration/page.tsx`](../../src/app/dashboard/hr/recruitment/integration/page.tsx).
 
-Arquivos locais percorridos: 40.
+Arquivos locais percorridos: 41.
 
 Chamadas candidatas encontradas:
 
 - `/api/documents/generate` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/documents/generate/route.ts`](../../src/app/api/documents/generate/route.ts)
+- `/api/hr/applications/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx)
 - `/api/hr/aso-clinics` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/aso-clinics/route.ts`](../../src/app/api/hr/aso-clinics/route.ts)
 - `/api/hr/bootstrap` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/bootstrap/route.ts`](../../src/app/api/hr/bootstrap/route.ts)
 - `/api/hr/candidates` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/candidates/route.ts`](../../src/app/api/hr/candidates/route.ts)
@@ -876,6 +988,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)
+- `/api/hr/recruitment/bank-decision` — interface [`src/components/hr/recruitment/role-bank.tsx`](../../src/components/hr/recruitment/role-bank.tsx); rota candidata [`src/app/api/hr/recruitment/bank-decision/route.ts`](../../src/app/api/hr/recruitment/bank-decision/route.ts)
 - `/api/hr/recruitment/forms/talent-pool` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/recruitment/forms/talent-pool/route.ts`](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts)
 - `/api/hr/roles` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/roles/route.ts`](../../src/app/api/hr/roles/route.ts)
 - `/api/hr/roles/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/roles/[roleId]/route.ts`](../../src/app/api/hr/roles/%5BroleId%5D/route.ts)
@@ -896,7 +1009,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/inventory/page.tsx`](../../src/app/dashboard/inventory/page.tsx).
 
-Arquivos locais percorridos: 10.
+Arquivos locais percorridos: 11.
 
 Chamadas candidatas encontradas:
 
@@ -915,11 +1028,26 @@ Arquivos locais percorridos: 7.
 
 Nenhuma string de API encontrada no percurso estático; investigar chamadas indiretas, ações de servidor e SDKs.
 
+## `month-closing`
+
+Páginas: [`src/app/dashboard/financial/month-closing/expenses/page.tsx`](../../src/app/dashboard/financial/month-closing/expenses/page.tsx), [`src/app/dashboard/financial/month-closing/page.tsx`](../../src/app/dashboard/financial/month-closing/page.tsx).
+
+Arquivos locais percorridos: 22.
+
+Chamadas candidatas encontradas:
+
+- `/api/financial/month-closing` — interface [`src/features/financial/month-closing/use-month-closing.ts`](../../src/features/financial/month-closing/use-month-closing.ts); rota candidata [`src/app/api/financial/month-closing/route.ts`](../../src/app/api/financial/month-closing/route.ts)
+
+Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
+
+- `financial.monthClosings.view` — [`src/features/financial/month-closing/use-month-closing.ts`](../../src/features/financial/month-closing/use-month-closing.ts)
+- `financial.view` — [`src/features/financial/month-closing/use-month-closing.ts`](../../src/features/financial/month-closing/use-month-closing.ts)
+
 ## `operations`
 
 Páginas: [`src/app/dashboard/operations/page.tsx`](../../src/app/dashboard/operations/page.tsx).
 
-Arquivos locais percorridos: 68.
+Arquivos locais percorridos: 71.
 
 Chamadas candidatas encontradas:
 
@@ -955,6 +1083,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `products` — [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
 - `profiles` — [`src/components/profiles-provider.tsx`](../../src/components/profiles-provider.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 - `salesReports` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stockAuditSessions` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 
@@ -964,6 +1093,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `reposition.prepareDispatch` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `reposition.receive` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `reposition.view` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
+- `stock.analysis.consumption` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stock.audit.view` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 - `stock.returns.updateStatus` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `stock.stockCount.approve` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
@@ -1003,13 +1133,18 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/financial/expenses/authorizations/page.tsx`](../../src/app/dashboard/financial/expenses/authorizations/page.tsx).
 
-Arquivos locais percorridos: 26.
+Arquivos locais percorridos: 38.
 
 Chamadas candidatas encontradas:
 
 - `/api/financial/inbox/` — interface [`src/features/financial/payment-requests/payment-requests-page.tsx`](../../src/features/financial/payment-requests/payment-requests-page.tsx); rota candidata [`src/app/api/financial/inbox/[id]/route.ts`](../../src/app/api/financial/inbox/%5Bid%5D/route.ts)
 - `/api/financial/payment-requests` — interface [`src/features/financial/payment-requests/payment-requests-page.tsx`](../../src/features/financial/payment-requests/payment-requests-page.tsx); rota candidata [`src/app/api/financial/payment-requests/route.ts`](../../src/app/api/financial/payment-requests/route.ts)
 - `/api/financial/payment-requests/` — interface [`src/features/financial/payment-requests/payment-requests-page.tsx`](../../src/features/financial/payment-requests/payment-requests-page.tsx); rota candidata [`src/app/api/financial/payment-requests/route.ts`](../../src/app/api/financial/payment-requests/route.ts)
+
+Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
+
+- `entities` — [`src/features/financial/payment-requests/purchase-supplier-pix.server.ts`](../../src/features/financial/payment-requests/purchase-supplier-pix.server.ts)
+- `purchase_orders` — [`src/features/financial/payment-requests/purchase-supplier-pix.server.ts`](../../src/features/financial/payment-requests/purchase-supplier-pix.server.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
@@ -1036,27 +1171,29 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 ## `people-access`
 
-Páginas: [`src/app/dashboard/dp/collaborators/[userId]/edit/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/edit/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx), [`src/app/dashboard/dp/collaborators/page.tsx`](../../src/app/dashboard/dp/collaborators/page.tsx), [`src/app/dashboard/users/inactive/page.tsx`](../../src/app/dashboard/users/inactive/page.tsx).
+Páginas: [`src/app/dashboard/dp/collaborators/[userId]/edit/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/edit/page.tsx), [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx), [`src/app/dashboard/dp/collaborators/page.tsx`](../../src/app/dashboard/dp/collaborators/page.tsx), [`src/app/dashboard/dp/prestadores/page.tsx`](../../src/app/dashboard/dp/prestadores/page.tsx), [`src/app/dashboard/users/inactive/page.tsx`](../../src/app/dashboard/users/inactive/page.tsx).
 
-Arquivos locais percorridos: 90.
+Arquivos locais percorridos: 131.
 
 Chamadas candidatas encontradas:
 
 - `/api/audit/log` — interface [`src/features/audit/client.ts`](../../src/features/audit/client.ts); rota candidata [`src/app/api/audit/log/route.ts`](../../src/app/api/audit/log/route.ts)
 - `/api/audit/logs` — interface [`src/features/audit/client.ts`](../../src/features/audit/client.ts); rota candidata [`src/app/api/audit/logs/route.ts`](../../src/app/api/audit/logs/route.ts)
+- `/api/dp/service-providers` — interface [`src/features/service-portal/admin-panel.tsx`](../../src/features/service-portal/admin-panel.tsx); rota candidata [`src/app/api/dp/service-providers/route.ts`](../../src/app/api/dp/service-providers/route.ts)
+- `/api/dp/service-providers/closures` — interface [`src/features/service-portal/closure-release-panel.tsx`](../../src/features/service-portal/closure-release-panel.tsx); rota candidata [`src/app/api/dp/service-providers/closures/route.ts`](../../src/app/api/dp/service-providers/closures/route.ts)
 - `/api/hr/bootstrap` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/bootstrap/route.ts`](../../src/app/api/hr/bootstrap/route.ts)
 - `/api/hr/collaborators/` — interface [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx)
 - `/api/hr/departments` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/departments/route.ts`](../../src/app/api/hr/departments/route.ts)
 - `/api/hr/departments/` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/departments/[departmentId]/route.ts`](../../src/app/api/hr/departments/%5BdepartmentId%5D/route.ts)
 - `/api/hr/functions` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/functions/route.ts`](../../src/app/api/hr/functions/route.ts)
-- `/api/hr/functions/` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/functions/[functionId]/route.ts`](../../src/app/api/hr/functions/%5BfunctionId%5D/route.ts)
+- `/api/hr/functions/` — interface [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx); rota candidata [`src/app/api/hr/functions/[functionId]/route.ts`](../../src/app/api/hr/functions/%5BfunctionId%5D/route.ts)
 - `/api/hr/integrations/pdvlegal/catalog` — interface [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx); rota candidata [`src/app/api/hr/integrations/pdvlegal/catalog/route.ts`](../../src/app/api/hr/integrations/pdvlegal/catalog/route.ts)
 - `/api/hr/login-access` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/login-access/route.ts`](../../src/app/api/hr/login-access/route.ts)
 - `/api/hr/login-access/audit` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/login-access/audit/route.ts`](../../src/app/api/hr/login-access/audit/route.ts)
 - `/api/hr/roles` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/roles/route.ts`](../../src/app/api/hr/roles/route.ts)
 - `/api/hr/roles/` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/roles/[roleId]/route.ts`](../../src/app/api/hr/roles/%5BroleId%5D/route.ts)
 - `/api/hr/terminations` — interface [`src/features/hr/termination/client.ts`](../../src/features/hr/termination/client.ts); rota candidata [`src/app/api/hr/terminations/route.ts`](../../src/app/api/hr/terminations/route.ts)
-- `/api/rh/employee-profile/` — interface [`src/features/rh/hooks/useEmployeeProfile.ts`](../../src/features/rh/hooks/useEmployeeProfile.ts); rota candidata [`src/app/api/rh/employee-profile/[employeeId]/route.ts`](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts)
+- `/api/rh/employee-profile/` — interface [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx); rota candidata [`src/app/api/rh/employee-profile/[employeeId]/route.ts`](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts)
 - `/api/rh/field-map` — interface [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx); rota candidata [`src/app/api/rh/field-map/route.ts`](../../src/app/api/rh/field-map/route.ts)
 - `/api/rh/field-visibility` — interface [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx); rota candidata [`src/app/api/rh/field-visibility/route.ts`](../../src/app/api/rh/field-visibility/route.ts)
 - `/api/uniforms` — interface [`src/features/uniforms/client.ts`](../../src/features/uniforms/client.ts); rota candidata [`src/app/api/uniforms/route.ts`](../../src/app/api/uniforms/route.ts)
@@ -1068,6 +1205,7 @@ Chamadas candidatas encontradas:
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
 
+- `dp_units` — [`src/features/dp/responsibility-coverage/time-access.server.ts`](../../src/features/dp/responsibility-coverage/time-access.server.ts)
 - `kiosks` — [`src/components/kiosks-provider.tsx`](../../src/components/kiosks-provider.tsx)
 - `profiles` — [`src/components/profiles-provider.tsx`](../../src/components/profiles-provider.tsx)
 
@@ -1106,10 +1244,22 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.collaborators.syncProfile` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.collaborators.terminate` — [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx)
 - `dp.collaborators.view` — [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx)
-- `dp.requests.review` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.approveStatement` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.bindIdentity` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.confirmRubrics` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.handoffFinance` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.manageContacts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.releaseReceipts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.reviewReceipts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.sendCorrections` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.sendToAccountant` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payslips.respond` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.requests.review` — [`src/app/dashboard/dp/prestadores/page.tsx`](../../src/app/dashboard/dp/prestadores/page.tsx)
 - `dp.requests.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.responsibilities.manage` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.responsibilities.receiveUnassignedAlerts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.rh.can_view_salary` — [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx)
 - `dp.schedules.assignExternal` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.schedules.create` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.schedules.delete` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -1124,6 +1274,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.settings.manageShifts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.settings.manageTime` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.settings.manageUnits` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.timeClosure` — [`src/features/dp/rep-p/employee-time-access.server.ts`](../../src/features/dp/rep-p/employee-time-access.server.ts)
 - `dp.timeClosure.close` — [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx)
 - `dp.timeClosure.reopen` — [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx)
 - `dp.timeRecording.readLocation` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -1169,6 +1320,9 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `financial.inbox.link` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.inbox.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.interIntegration.manage` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `financial.monthClosings.close` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `financial.monthClosings.reopen` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `financial.monthClosings.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.paymentRequests.authorize` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.paymentRequests.create` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.paymentRequests.refresh` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -1223,6 +1377,8 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `purchasing.receivePurchase` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `purchasing.revertPurchaseStage` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `purchasing.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `recruitment.manage` — [`src/features/hr/compensation/salary-history.ts`](../../src/features/hr/compensation/salary-history.ts)
+- `recruitment.pipeline.manage` — [`src/features/hr/compensation/salary-history.ts`](../../src/features/hr/compensation/salary-history.ts)
 - `registration.baseProducts.add` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `registration.baseProducts.delete` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `registration.baseProducts.edit` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -1286,12 +1442,13 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/page.tsx`](../../src/app/dashboard/page.tsx).
 
-Arquivos locais percorridos: 67.
+Arquivos locais percorridos: 70.
 
 Chamadas candidatas encontradas:
 
 - `/api/dashboard/layouts` — interface [`src/features/management-dashboard/use-layouts.ts`](../../src/features/management-dashboard/use-layouts.ts); rota candidata [`src/app/api/dashboard/layouts/route.ts`](../../src/app/api/dashboard/layouts/route.ts)
 - `/api/dp/schedules/` — interface [`src/features/dp/schedules/client.ts`](../../src/features/dp/schedules/client.ts); rota candidata [`src/app/api/dp/schedules/[scheduleId]/route.ts`](../../src/app/api/dp/schedules/%5BscheduleId%5D/route.ts)
+- `/api/dp/schedules/manual-journey` — interface [`src/features/dp/schedules/client.ts`](../../src/features/dp/schedules/client.ts); rota candidata [`src/app/api/dp/schedules/manual-journey/route.ts`](../../src/app/api/dp/schedules/manual-journey/route.ts)
 - `/api/financial/data` — interface [`src/features/financial/hooks/use-financial-collection.tsx`](../../src/features/financial/hooks/use-financial-collection.tsx); rota candidata [`src/app/api/financial/data/route.ts`](../../src/app/api/financial/data/route.ts)
 - `/api/goals/employee-goals` — interface [`src/components/goals-provider.tsx`](../../src/components/goals-provider.tsx); rota candidata [`src/app/api/goals/employee-goals/route.ts`](../../src/app/api/goals/employee-goals/route.ts)
 - `/api/goals/periods/` — interface [`src/components/goals-provider.tsx`](../../src/components/goals-provider.tsx)
@@ -1328,6 +1485,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `lots` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `products` — [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 - `salesReports` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stockAuditSessions` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 
@@ -1340,6 +1498,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `reposition.prepareDispatch` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `reposition.receive` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
 - `reposition.view` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
+- `stock.analysis.consumption` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stock.analysis.restock` — [`src/app/dashboard/page.tsx`](../../src/app/dashboard/page.tsx)
 - `stock.audit.view` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 - `stock.returns.updateStatus` — [`src/hooks/use-all-tasks.tsx`](../../src/hooks/use-all-tasks.tsx)
@@ -1351,7 +1510,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/pricing/cost-analysis/page.tsx`](../../src/app/dashboard/pricing/cost-analysis/page.tsx), [`src/app/dashboard/pricing/price-comparison/page.tsx`](../../src/app/dashboard/pricing/price-comparison/page.tsx).
 
-Arquivos locais percorridos: 81.
+Arquivos locais percorridos: 83.
 
 Chamadas candidatas encontradas:
 
@@ -1390,7 +1549,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/purchasing/costs/page.tsx`](../../src/app/dashboard/purchasing/costs/page.tsx), [`src/app/dashboard/purchasing/orders/[orderId]/page.tsx`](../../src/app/dashboard/purchasing/orders/%5BorderId%5D/page.tsx), [`src/app/dashboard/purchasing/orders/[orderId]/receipt/page.tsx`](../../src/app/dashboard/purchasing/orders/%5BorderId%5D/receipt/page.tsx), [`src/app/dashboard/purchasing/orders/page.tsx`](../../src/app/dashboard/purchasing/orders/page.tsx), [`src/app/dashboard/purchasing/quotations/[quotationId]/confirm-purchase/page.tsx`](../../src/app/dashboard/purchasing/quotations/%5BquotationId%5D/confirm-purchase/page.tsx), [`src/app/dashboard/purchasing/quotations/[quotationId]/page.tsx`](../../src/app/dashboard/purchasing/quotations/%5BquotationId%5D/page.tsx), [`src/app/dashboard/purchasing/quotations/compare/page.tsx`](../../src/app/dashboard/purchasing/quotations/compare/page.tsx), [`src/app/dashboard/purchasing/quotations/page.tsx`](../../src/app/dashboard/purchasing/quotations/page.tsx), [`src/app/dashboard/purchasing/receipts/page.tsx`](../../src/app/dashboard/purchasing/receipts/page.tsx), [`src/app/dashboard/stock/purchasing/history/page.tsx`](../../src/app/dashboard/stock/purchasing/history/page.tsx), [`src/app/dashboard/stock/purchasing/sessions/[sessionId]/page.tsx`](../../src/app/dashboard/stock/purchasing/sessions/%5BsessionId%5D/page.tsx).
 
-Arquivos locais percorridos: 101.
+Arquivos locais percorridos: 103.
 
 Chamadas candidatas encontradas:
 
@@ -1445,10 +1604,11 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/financial/cash-flow/receivables/page.tsx`](../../src/app/dashboard/financial/cash-flow/receivables/page.tsx).
 
-Arquivos locais percorridos: 27.
+Arquivos locais percorridos: 39.
 
 Chamadas candidatas encontradas:
 
+- `/api/financial/stone-fees` — interface [`src/features/financial/receipts-reconciliation/use-fee-pending.ts`](../../src/features/financial/receipts-reconciliation/use-fee-pending.ts); rota candidata [`src/app/api/financial/stone-fees/route.ts`](../../src/app/api/financial/stone-fees/route.ts)
 - `/api/financial/stone-future-receivables` — interface [`src/features/financial/receivables/receivables-page.tsx`](../../src/features/financial/receivables/receivables-page.tsx); rota candidata [`src/app/api/financial/stone-future-receivables/route.ts`](../../src/app/api/financial/stone-future-receivables/route.ts)
 - `/api/financial/stone-mappings` — interface [`src/features/financial/receivables/receivables-page.tsx`](../../src/features/financial/receivables/receivables-page.tsx); rota candidata [`src/app/api/financial/stone-mappings/route.ts`](../../src/app/api/financial/stone-mappings/route.ts)
 - `/api/financial/stone-portfolio` — interface [`src/features/financial/receivables/portfolio-panel.tsx`](../../src/features/financial/receivables/portfolio-panel.tsx); rota candidata [`src/app/api/financial/stone-portfolio/route.ts`](../../src/app/api/financial/stone-portfolio/route.ts)
@@ -1458,11 +1618,12 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/hr/recruitment/page.tsx`](../../src/app/dashboard/hr/recruitment/page.tsx), [`src/app/dashboard/hr/recruitment/talents/page.tsx`](../../src/app/dashboard/hr/recruitment/talents/page.tsx).
 
-Arquivos locais percorridos: 42.
+Arquivos locais percorridos: 43.
 
 Chamadas candidatas encontradas:
 
 - `/api/documents/generate` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/documents/generate/route.ts`](../../src/app/api/documents/generate/route.ts)
+- `/api/hr/applications/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx)
 - `/api/hr/aso-clinics` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/aso-clinics/route.ts`](../../src/app/api/hr/aso-clinics/route.ts)
 - `/api/hr/bootstrap` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/bootstrap/route.ts`](../../src/app/api/hr/bootstrap/route.ts)
 - `/api/hr/candidates` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/candidates/route.ts`](../../src/app/api/hr/candidates/route.ts)
@@ -1481,6 +1642,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)
+- `/api/hr/recruitment/bank-decision` — interface [`src/components/hr/recruitment/role-bank.tsx`](../../src/components/hr/recruitment/role-bank.tsx); rota candidata [`src/app/api/hr/recruitment/bank-decision/route.ts`](../../src/app/api/hr/recruitment/bank-decision/route.ts)
 - `/api/hr/recruitment/forms/talent-pool` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/recruitment/forms/talent-pool/route.ts`](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts)
 - `/api/hr/roles` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/roles/route.ts`](../../src/app/api/hr/roles/route.ts)
 - `/api/hr/roles/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/roles/[roleId]/route.ts`](../../src/app/api/hr/roles/%5BroleId%5D/route.ts)
@@ -1501,7 +1663,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/registration/base-products/page.tsx`](../../src/app/dashboard/registration/base-products/page.tsx), [`src/app/dashboard/registration/entities/page.tsx`](../../src/app/dashboard/registration/entities/page.tsx), [`src/app/dashboard/registration/items/page.tsx`](../../src/app/dashboard/registration/items/page.tsx).
 
-Arquivos locais percorridos: 73.
+Arquivos locais percorridos: 78.
 
 Chamadas candidatas encontradas:
 
@@ -1514,6 +1676,7 @@ Chamadas candidatas encontradas:
 - `/api/products` — interface [`src/components/add-edit-product-modal.tsx`](../../src/components/add-edit-product-modal.tsx); rota candidata [`src/app/api/products/route.ts`](../../src/app/api/products/route.ts)
 - `/api/products/` — interface [`src/components/add-edit-product-modal.tsx`](../../src/components/add-edit-product-modal.tsx); rota candidata [`src/app/api/products/[id]/route.ts`](../../src/app/api/products/%5Bid%5D/route.ts)
 - `/api/products/barcode/` — interface [`src/components/add-edit-product-modal.tsx`](../../src/components/add-edit-product-modal.tsx); rota candidata [`src/app/api/products/barcode/[codigo]/route.ts`](../../src/app/api/products/barcode/%5Bcodigo%5D/route.ts)
+- `/api/purchasing/local-purchases/list` — interface [`src/components/cadastros/supplier-group-client.ts`](../../src/components/cadastros/supplier-group-client.ts); rota candidata [`src/app/api/purchasing/local-purchases/list/route.ts`](../../src/app/api/purchasing/local-purchases/list/route.ts)
 - `/api/registry/base-products` — interface [`src/components/base-products-provider.tsx`](../../src/components/base-products-provider.tsx)
 - `/api/registry/base-products/` — interface [`src/components/add-edit-base-product-modal.tsx`](../../src/components/add-edit-base-product-modal.tsx)
 - `/api/registry/entities` — interface [`src/components/entities-provider.tsx`](../../src/components/entities-provider.tsx)
@@ -1522,6 +1685,7 @@ Chamadas candidatas encontradas:
 - `/api/registry/operational-categories/` — interface [`src/components/operational-item-categories-provider.tsx`](../../src/components/operational-item-categories-provider.tsx)
 - `/api/registry/products` — interface [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
 - `/api/registry/products/` — interface [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
+- `/api/registry/supplier-groups` — interface [`src/components/cadastros/supplier-group-client.ts`](../../src/components/cadastros/supplier-group-client.ts); rota candidata [`src/app/api/registry/supplier-groups/route.ts`](../../src/app/api/registry/supplier-groups/route.ts)
 - `/api/stock/replenishment-policy` — interface [`src/hooks/use-replenishment-policy.ts`](../../src/hooks/use-replenishment-policy.ts); rota candidata [`src/app/api/stock/replenishment-policy/route.ts`](../../src/app/api/stock/replenishment-policy/route.ts)
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
@@ -1541,37 +1705,49 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 - `registration.entities.add` — [`src/components/entity-management.tsx`](../../src/components/entity-management.tsx)
 - `registration.entities.edit` — [`src/components/entity-ficha-modal.tsx`](../../src/components/entity-ficha-modal.tsx)
-- `registration.view` — [`src/components/registration/registration-catalog.tsx`](../../src/components/registration/registration-catalog.tsx)
+- `registration.view` — [`src/components/entity-management.tsx`](../../src/components/entity-management.tsx)
 
 ## `rh-bizneo`
 
 Páginas: [`src/app/dashboard/rh/config/fields/page.tsx`](../../src/app/dashboard/rh/config/fields/page.tsx), [`src/app/dashboard/rh/config/roles/page.tsx`](../../src/app/dashboard/rh/config/roles/page.tsx), [`src/app/dashboard/rh/employees/[bizneo_employee_id]/page.tsx`](../../src/app/dashboard/rh/employees/%5Bbizneo_employee_id%5D/page.tsx), [`src/app/dashboard/rh/employees/page.tsx`](../../src/app/dashboard/rh/employees/page.tsx), [`src/app/dashboard/rh/me/page.tsx`](../../src/app/dashboard/rh/me/page.tsx), [`src/app/dashboard/rh/sync/page.tsx`](../../src/app/dashboard/rh/sync/page.tsx).
 
-Arquivos locais percorridos: 41.
+Arquivos locais percorridos: 48.
 
 Chamadas candidatas encontradas:
 
 - `/api/hr/functions` — interface [`src/features/rh/components/FieldConfigPage.tsx`](../../src/features/rh/components/FieldConfigPage.tsx); rota candidata [`src/app/api/hr/functions/route.ts`](../../src/app/api/hr/functions/route.ts)
+- `/api/hr/functions/` — interface [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx); rota candidata [`src/app/api/hr/functions/[functionId]/route.ts`](../../src/app/api/hr/functions/%5BfunctionId%5D/route.ts)
 - `/api/hr/roles` — interface [`src/features/rh/components/FieldConfigPage.tsx`](../../src/features/rh/components/FieldConfigPage.tsx); rota candidata [`src/app/api/hr/roles/route.ts`](../../src/app/api/hr/roles/route.ts)
-- `/api/rh/employee-profile/` — interface [`src/features/rh/components/ImageVoiceConsentCard.tsx`](../../src/features/rh/components/ImageVoiceConsentCard.tsx); rota candidata [`src/app/api/rh/employee-profile/[employeeId]/route.ts`](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts)
+- `/api/rh/employee-profile/` — interface [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx); rota candidata [`src/app/api/rh/employee-profile/[employeeId]/route.ts`](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts)
 - `/api/rh/field-map` — interface [`src/features/rh/components/FieldConfigPage.tsx`](../../src/features/rh/components/FieldConfigPage.tsx); rota candidata [`src/app/api/rh/field-map/route.ts`](../../src/app/api/rh/field-map/route.ts)
+
+Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
+
+- `dp.collaborators.edit` — [`src/features/hr/compensation/salary-history.ts`](../../src/features/hr/compensation/salary-history.ts)
+- `dp.collaborators.ownProfileOnly` — [`src/features/hr/compensation/salary-history.ts`](../../src/features/hr/compensation/salary-history.ts)
+- `dp.collaborators.view` — [`src/features/hr/compensation/salary-history.ts`](../../src/features/hr/compensation/salary-history.ts)
+- `dp.rh.can_view_salary` — [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx)
+- `recruitment.manage` — [`src/features/hr/compensation/salary-history.ts`](../../src/features/hr/compensation/salary-history.ts)
+- `recruitment.pipeline.manage` — [`src/features/hr/compensation/salary-history.ts`](../../src/features/hr/compensation/salary-history.ts)
+- `settings.manageUsers` — [`src/features/hr/compensation/salary-history.ts`](../../src/features/hr/compensation/salary-history.ts)
 
 ## `sales-reconciliation`
 
 Páginas: [`src/app/dashboard/financial/sales-reconciliation/page.tsx`](../../src/app/dashboard/financial/sales-reconciliation/page.tsx).
 
-Arquivos locais percorridos: 31.
+Arquivos locais percorridos: 37.
 
 Chamadas candidatas encontradas:
 
 - `/api/financial/pdv-stone-review` — interface [`src/features/financial/sales-reconciliation/review-page.tsx`](../../src/features/financial/sales-reconciliation/review-page.tsx); rota candidata [`src/app/api/financial/pdv-stone-review/route.ts`](../../src/app/api/financial/pdv-stone-review/route.ts)
+- `/api/financial/pdv-stone-review/unlinked-resolution` — interface [`src/features/financial/sales-reconciliation/review-page.tsx`](../../src/features/financial/sales-reconciliation/review-page.tsx); rota candidata [`src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts`](../../src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts)
 - `/api/financial/stone-mappings` — interface [`src/features/financial/sales-reconciliation/review-page.tsx`](../../src/features/financial/sales-reconciliation/review-page.tsx); rota candidata [`src/app/api/financial/stone-mappings/route.ts`](../../src/app/api/financial/stone-mappings/route.ts)
 
 ## `settings`
 
 Páginas: [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx), [`src/app/dashboard/settings/units/page.tsx`](../../src/app/dashboard/settings/units/page.tsx).
 
-Arquivos locais percorridos: 249.
+Arquivos locais percorridos: 266.
 
 Chamadas candidatas encontradas:
 
@@ -1589,7 +1765,13 @@ Chamadas candidatas encontradas:
 - `/api/documents/templates/` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts); rota candidata [`src/app/api/documents/templates/[id]/route.ts`](../../src/app/api/documents/templates/%5Bid%5D/route.ts)
 - `/api/documents/templates/system-asset-custody-term/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-asset-maintenance-order/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
+- `/api/documents/templates/system-dp-combined-payroll-statement/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
+- `/api/documents/templates/system-dp-isolated-payroll-receipt/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
+- `/api/documents/templates/system-dp-person-payroll-bundle/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
+- `/api/documents/templates/system-dp-person-payroll-refusal/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
+- `/api/documents/templates/system-dp-regional-payroll-closing/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-editor-document/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
+- `/api/documents/templates/system-financial-dre-report/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-letterhead-blank/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-ptrp-time-mirror/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-receipt-standard/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
@@ -1597,6 +1779,7 @@ Chamadas candidatas encontradas:
 - `/api/documents/templates/system-rep-p-marking-receipt/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/documents/templates/system-rep-p-pilot-receipt/preview` — interface [`src/features/hr/documents/system-template-catalog.ts`](../../src/features/hr/documents/system-template-catalog.ts)
 - `/api/dp/responsibility-coverages` — interface [`src/features/dp/responsibility-coverage/client.ts`](../../src/features/dp/responsibility-coverage/client.ts); rota candidata [`src/app/api/dp/responsibility-coverages/route.ts`](../../src/app/api/dp/responsibility-coverages/route.ts)
+- `/api/dp/responsibility-coverages/candidates` — interface [`src/features/dp/responsibility-coverage/client.ts`](../../src/features/dp/responsibility-coverage/client.ts); rota candidata [`src/app/api/dp/responsibility-coverages/candidates/route.ts`](../../src/app/api/dp/responsibility-coverages/candidates/route.ts)
 - `/api/dp/responsibility-tasks` — interface [`src/features/dp/responsibility-coverage/client.ts`](../../src/features/dp/responsibility-coverage/client.ts); rota candidata [`src/app/api/dp/responsibility-tasks/route.ts`](../../src/app/api/dp/responsibility-tasks/route.ts)
 - `/api/dp/responsibility-tasks/` — interface [`src/features/dp/responsibility-coverage/client.ts`](../../src/features/dp/responsibility-coverage/client.ts); rota candidata [`src/app/api/dp/responsibility-tasks/[taskId]/route.ts`](../../src/app/api/dp/responsibility-tasks/%5BtaskId%5D/route.ts)
 - `/api/dp/time-recording/` — interface [`src/features/dp/time-adjustments/fiscal-exports-card.tsx`](../../src/features/dp/time-adjustments/fiscal-exports-card.tsx)
@@ -1617,6 +1800,7 @@ Chamadas candidatas encontradas:
 - `/api/financial/budgets/forecast-conversion` — interface [`src/features/financial/components/settings/budget-forecast-conversion.tsx`](../../src/features/financial/components/settings/budget-forecast-conversion.tsx); rota candidata [`src/app/api/financial/budgets/forecast-conversion/route.ts`](../../src/app/api/financial/budgets/forecast-conversion/route.ts)
 - `/api/financial/budgets/person-references` — interface [`src/features/financial/components/settings/budget-api.ts`](../../src/features/financial/components/settings/budget-api.ts); rota candidata [`src/app/api/financial/budgets/person-references/route.ts`](../../src/app/api/financial/budgets/person-references/route.ts)
 - `/api/financial/data` — interface [`src/features/financial/components/settings/account-plans-management.tsx`](../../src/features/financial/components/settings/account-plans-management.tsx); rota candidata [`src/app/api/financial/data/route.ts`](../../src/app/api/financial/data/route.ts)
+- `/api/hr/applications/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx)
 - `/api/hr/aso-clinics` — interface [`src/components/entity-management.tsx`](../../src/components/entity-management.tsx); rota candidata [`src/app/api/hr/aso-clinics/route.ts`](../../src/app/api/hr/aso-clinics/route.ts)
 - `/api/hr/bootstrap` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/bootstrap/route.ts`](../../src/app/api/hr/bootstrap/route.ts)
 - `/api/hr/candidates` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/candidates/route.ts`](../../src/app/api/hr/candidates/route.ts)
@@ -1635,6 +1819,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)
+- `/api/hr/recruitment/bank-decision` — interface [`src/components/hr/recruitment/role-bank.tsx`](../../src/components/hr/recruitment/role-bank.tsx); rota candidata [`src/app/api/hr/recruitment/bank-decision/route.ts`](../../src/app/api/hr/recruitment/bank-decision/route.ts)
 - `/api/hr/recruitment/forms/talent-pool` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/recruitment/forms/talent-pool/route.ts`](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts)
 - `/api/hr/roles` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/roles/route.ts`](../../src/app/api/hr/roles/route.ts)
 - `/api/hr/roles/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/roles/[roleId]/route.ts`](../../src/app/api/hr/roles/%5BroleId%5D/route.ts)
@@ -1649,6 +1834,7 @@ Chamadas candidatas encontradas:
 - `/api/products/barcode/` — interface [`src/components/add-edit-product-modal.tsx`](../../src/components/add-edit-product-modal.tsx); rota candidata [`src/app/api/products/barcode/[codigo]/route.ts`](../../src/app/api/products/barcode/%5Bcodigo%5D/route.ts)
 - `/api/profile-compliance/overview` — interface [`src/components/dp/profile-compliance-overview.tsx`](../../src/components/dp/profile-compliance-overview.tsx); rota candidata [`src/app/api/profile-compliance/overview/route.ts`](../../src/app/api/profile-compliance/overview/route.ts)
 - `/api/purchasing/classification-options` — interface [`src/hooks/use-purchasing-financial-options.ts`](../../src/hooks/use-purchasing-financial-options.ts)
+- `/api/purchasing/local-purchases/list` — interface [`src/components/cadastros/supplier-group-client.ts`](../../src/components/cadastros/supplier-group-client.ts); rota candidata [`src/app/api/purchasing/local-purchases/list/route.ts`](../../src/app/api/purchasing/local-purchases/list/route.ts)
 - `/api/registry/base-products` — interface [`src/components/base-products-provider.tsx`](../../src/components/base-products-provider.tsx)
 - `/api/registry/base-products/` — interface [`src/components/add-edit-base-product-modal.tsx`](../../src/components/add-edit-base-product-modal.tsx)
 - `/api/registry/entities` — interface [`src/components/entities-provider.tsx`](../../src/components/entities-provider.tsx)
@@ -1657,6 +1843,8 @@ Chamadas candidatas encontradas:
 - `/api/registry/operational-categories/` — interface [`src/components/operational-item-categories-provider.tsx`](../../src/components/operational-item-categories-provider.tsx)
 - `/api/registry/products` — interface [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
 - `/api/registry/products/` — interface [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
+- `/api/registry/supplier-groups` — interface [`src/components/cadastros/supplier-group-client.ts`](../../src/components/cadastros/supplier-group-client.ts); rota candidata [`src/app/api/registry/supplier-groups/route.ts`](../../src/app/api/registry/supplier-groups/route.ts)
+- `/api/rh/employee-profile/` — interface [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx); rota candidata [`src/app/api/rh/employee-profile/[employeeId]/route.ts`](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts)
 - `/api/rh/field-map` — interface [`src/features/rh/components/FieldConfigPage.tsx`](../../src/features/rh/components/FieldConfigPage.tsx); rota candidata [`src/app/api/rh/field-map/route.ts`](../../src/app/api/rh/field-map/route.ts)
 - `/api/rh/field-visibility` — interface [`src/features/rh/components/FieldVisibilityList.tsx`](../../src/features/rh/components/FieldVisibilityList.tsx); rota candidata [`src/app/api/rh/field-visibility/route.ts`](../../src/app/api/rh/field-visibility/route.ts)
 - `/api/settings/ai-management` — interface [`src/components/ai-management/ai-billing-settings.tsx`](../../src/components/ai-management/ai-billing-settings.tsx); rota candidata [`src/app/api/settings/ai-management/route.ts`](../../src/app/api/settings/ai-management/route.ts)
@@ -1724,10 +1912,22 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `dp.collaborators.syncProfile` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.collaborators.terminate` — [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx)
 - `dp.collaborators.view` — [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx)
+- `dp.payroll.approveStatement` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.bindIdentity` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.confirmRubrics` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.handoffFinance` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.manageContacts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.releaseReceipts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.reviewReceipts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.sendCorrections` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.sendToAccountant` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payroll.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.payslips.respond` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.requests.review` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.requests.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.responsibilities.manage` — [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx)
 - `dp.responsibilities.receiveUnassignedAlerts` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `dp.rh.can_view_salary` — [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx)
 - `dp.schedules.assignExternal` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.schedules.create` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `dp.schedules.delete` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -1787,6 +1987,9 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `financial.inbox.link` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.inbox.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.interIntegration.manage` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `financial.monthClosings.close` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `financial.monthClosings.reopen` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `financial.monthClosings.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.paymentRequests.authorize` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.paymentRequests.create` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `financial.paymentRequests.refresh` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -1938,7 +2141,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/stock/analysis/consumption/page.tsx`](../../src/app/dashboard/stock/analysis/consumption/page.tsx), [`src/app/dashboard/stock/analysis/movement-analysis/page.tsx`](../../src/app/dashboard/stock/analysis/movement-analysis/page.tsx), [`src/app/dashboard/stock/analysis/projection/page.tsx`](../../src/app/dashboard/stock/analysis/projection/page.tsx), [`src/app/dashboard/stock/analysis/restock/page.tsx`](../../src/app/dashboard/stock/analysis/restock/page.tsx), [`src/app/dashboard/stock/analysis/sales/page.tsx`](../../src/app/dashboard/stock/analysis/sales/page.tsx), [`src/app/dashboard/stock/analysis/valuation/page.tsx`](../../src/app/dashboard/stock/analysis/valuation/page.tsx).
 
-Arquivos locais percorridos: 88.
+Arquivos locais percorridos: 89.
 
 Chamadas candidatas encontradas:
 
@@ -1993,7 +2196,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/expiry/page.tsx`](../../src/app/dashboard/expiry/page.tsx), [`src/app/dashboard/inventory-control/page.tsx`](../../src/app/dashboard/inventory-control/page.tsx), [`src/app/dashboard/stock/inventory-control/page.tsx`](../../src/app/dashboard/stock/inventory-control/page.tsx), [`src/app/dashboard/stock/transfer/page.tsx`](../../src/app/dashboard/stock/transfer/page.tsx), [`src/app/dashboard/stock/write-down/page.tsx`](../../src/app/dashboard/stock/write-down/page.tsx).
 
-Arquivos locais percorridos: 58.
+Arquivos locais percorridos: 61.
 
 Chamadas candidatas encontradas:
 
@@ -2023,6 +2226,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
 - `settings.manageLabels` — [`src/app/dashboard/stock/inventory-control/page.tsx`](../../src/app/dashboard/stock/inventory-control/page.tsx)
+- `stock.analysis.consumption` — [`src/components/consumption-analysis-provider.tsx`](../../src/components/consumption-analysis-provider.tsx)
 - `stock.inventoryControl` — [`src/components/stock/lot-detail-panel.tsx`](../../src/components/stock/lot-detail-panel.tsx)
 - `stock.inventoryControl.addLot` — [`src/components/expiry-control.tsx`](../../src/components/expiry-control.tsx)
 
@@ -2030,7 +2234,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/audit/page.tsx`](../../src/app/dashboard/audit/page.tsx), [`src/app/dashboard/stock/count/page.tsx`](../../src/app/dashboard/stock/count/page.tsx).
 
-Arquivos locais percorridos: 43.
+Arquivos locais percorridos: 44.
 
 Chamadas candidatas encontradas:
 
@@ -2064,7 +2268,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/stock/reposition/page.tsx`](../../src/app/dashboard/stock/reposition/page.tsx).
 
-Arquivos locais percorridos: 30.
+Arquivos locais percorridos: 31.
 
 Chamadas candidatas encontradas:
 
@@ -2108,7 +2312,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 
 Páginas: [`src/app/dashboard/stock/returns/page.tsx`](../../src/app/dashboard/stock/returns/page.tsx).
 
-Arquivos locais percorridos: 33.
+Arquivos locais percorridos: 36.
 
 Chamadas candidatas encontradas:
 
@@ -2122,6 +2326,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `lots` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `products` — [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
@@ -2133,25 +2338,37 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/financial/stone-anticipations/page.tsx`](../../src/app/dashboard/financial/stone-anticipations/page.tsx).
 
-Arquivos locais percorridos: 23.
+Arquivos locais percorridos: 41.
 
 Chamadas candidatas encontradas:
 
 - `/api/financial/agent` — interface [`src/features/financial/agent/anticipation-workspace.tsx`](../../src/features/financial/agent/anticipation-workspace.tsx); rota candidata [`src/app/api/financial/agent/route.ts`](../../src/app/api/financial/agent/route.ts)
 - `/api/financial/stone-mappings` — interface [`src/features/financial/agent/anticipation-workspace.tsx`](../../src/features/financial/agent/anticipation-workspace.tsx); rota candidata [`src/app/api/financial/stone-mappings/route.ts`](../../src/app/api/financial/stone-mappings/route.ts)
+- `/api/financial/stone-receipts/reconcile` — interface [`src/features/financial/receipts-reconciliation/anticipations-panel.tsx`](../../src/features/financial/receipts-reconciliation/anticipations-panel.tsx); rota candidata [`src/app/api/financial/stone-receipts/reconcile/route.ts`](../../src/app/api/financial/stone-receipts/reconcile/route.ts)
+
+Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
+
+- `kiosks` — [`src/features/financial/receivables/mapping.server.ts`](../../src/features/financial/receivables/mapping.server.ts)
 
 ## `stone-receipts`
 
 Páginas: [`src/app/dashboard/financial/stone-receipts/page.tsx`](../../src/app/dashboard/financial/stone-receipts/page.tsx).
 
-Arquivos locais percorridos: 39.
+Arquivos locais percorridos: 81.
 
 Chamadas candidatas encontradas:
 
-- `/api/financial/acquirer-fees` — interface [`src/features/financial/acquirer-fees/fees-panel.tsx`](../../src/features/financial/acquirer-fees/fees-panel.tsx); rota candidata [`src/app/api/financial/acquirer-fees/route.ts`](../../src/app/api/financial/acquirer-fees/route.ts)
-- `/api/financial/data` — interface [`src/features/financial/hooks/use-financial-collection.tsx`](../../src/features/financial/hooks/use-financial-collection.tsx); rota candidata [`src/app/api/financial/data/route.ts`](../../src/app/api/financial/data/route.ts)
+- `/api/financial/acquirer-fees` — interface [`src/features/financial/acquirer-fees/auto-recognition-card.tsx`](../../src/features/financial/acquirer-fees/auto-recognition-card.tsx); rota candidata [`src/app/api/financial/acquirer-fees/route.ts`](../../src/app/api/financial/acquirer-fees/route.ts)
+- `/api/financial/stone-fee-expenses` — interface [`src/features/financial/receipts-reconciliation/fee-month-expense-panel.tsx`](../../src/features/financial/receipts-reconciliation/fee-month-expense-panel.tsx); rota candidata [`src/app/api/financial/stone-fee-expenses/route.ts`](../../src/app/api/financial/stone-fee-expenses/route.ts)
+- `/api/financial/stone-fees` — interface [`src/features/financial/receipts-reconciliation/fee-reference-comparison-panel.tsx`](../../src/features/financial/receipts-reconciliation/fee-reference-comparison-panel.tsx); rota candidata [`src/app/api/financial/stone-fees/route.ts`](../../src/app/api/financial/stone-fees/route.ts)
 - `/api/financial/stone-mappings` — interface [`src/features/financial/receipts-reconciliation/receipts-page.tsx`](../../src/features/financial/receipts-reconciliation/receipts-page.tsx); rota candidata [`src/app/api/financial/stone-mappings/route.ts`](../../src/app/api/financial/stone-mappings/route.ts)
-- `/api/financial/stone-receipts/reconcile` — interface [`src/features/financial/receipts-reconciliation/reconciliation-panel.tsx`](../../src/features/financial/receipts-reconciliation/reconciliation-panel.tsx); rota candidata [`src/app/api/financial/stone-receipts/reconcile/route.ts`](../../src/app/api/financial/stone-receipts/reconcile/route.ts)
+- `/api/financial/stone-portfolio` — interface [`src/features/financial/receivables/position-bar.tsx`](../../src/features/financial/receivables/position-bar.tsx); rota candidata [`src/app/api/financial/stone-portfolio/route.ts`](../../src/app/api/financial/stone-portfolio/route.ts)
+- `/api/financial/stone-portfolio-cron` — interface [`src/features/financial/receipts-reconciliation/stone-account-daily.server.ts`](../../src/features/financial/receipts-reconciliation/stone-account-daily.server.ts); rota candidata [`src/app/api/financial/stone-portfolio-cron/route.ts`](../../src/app/api/financial/stone-portfolio-cron/route.ts)
+- `/api/financial/stone-receipts/reconcile` — interface [`src/features/financial/receipts-reconciliation/stone-account-panel.tsx`](../../src/features/financial/receipts-reconciliation/stone-account-panel.tsx); rota candidata [`src/app/api/financial/stone-receipts/reconcile/route.ts`](../../src/app/api/financial/stone-receipts/reconcile/route.ts)
+
+Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
+
+- `kiosks` — [`src/features/financial/receivables/mapping.server.ts`](../../src/features/financial/receivables/mapping.server.ts)
 
 ## `system-notices`
 
@@ -2172,7 +2389,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/tasks/page.tsx`](../../src/app/dashboard/tasks/page.tsx).
 
-Arquivos locais percorridos: 39.
+Arquivos locais percorridos: 42.
 
 Chamadas candidatas encontradas:
 
@@ -2201,6 +2418,7 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 - `lots` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `movementHistory` — [`src/hooks/use-expiry-products.tsx`](../../src/hooks/use-expiry-products.tsx)
 - `profiles` — [`src/components/profiles-provider.tsx`](../../src/components/profiles-provider.tsx)
+- `returnRequests` — [`src/components/return-request-provider.tsx`](../../src/components/return-request-provider.tsx)
 - `stockAuditSessions` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
@@ -2244,7 +2462,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/stock/uniforms/page.tsx`](../../src/app/dashboard/stock/uniforms/page.tsx).
 
-Arquivos locais percorridos: 35.
+Arquivos locais percorridos: 36.
 
 Chamadas candidatas encontradas:
 

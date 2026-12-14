@@ -6,6 +6,7 @@ const server = readFileSync('src/features/hr/vacations/server.ts', 'utf8');
 const schema = readFileSync('src/features/hr/vacations/schemas.ts', 'utf8');
 const route = readFileSync('src/app/api/dp/vacations/[vacationId]/route.ts', 'utf8');
 const webhook = readFileSync('src/app/api/webhooks/autentique/route.ts', 'utf8');
+const webhookHandler = readFileSync('src/features/hr/documents/autentique-webhook.server.ts', 'utf8');
 const rules = readFileSync('firestore.rules', 'utf8');
 
 test('aviso exige geração, validação e envio em ações separadas', () => {
@@ -46,7 +47,8 @@ test('envio reconfere o hash e solicita somente a assinatura da colaboradora', (
 });
 
 test('webhook projeta participantes e arquiva o PDF assinado na trilha', () => {
-  assert.match(webhook, /syncVacationNoticeSignatureRequest/);
+  assert.match(webhook, /processAutentiqueWebhookRequest/);
+  assert.match(webhookHandler, /syncVacationNoticeSignatureRequest/);
   assert.match(server, /participantsFromRequest/);
   assert.match(server, /signedHashSha256/);
   assert.match(server, /'ready_to_send'/);

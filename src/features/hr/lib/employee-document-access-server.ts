@@ -3,11 +3,25 @@ import { dbAdmin } from "@/lib/firebase-admin";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import { canAccessUserByUnit } from "@/lib/unit-access";
 import { isOwnHrEmployeeId } from "@/lib/hr/person-link";
+import { AppError } from "@/lib/observability/app-error";
 import {
   normalizeDocumentVisibilityConfig,
+  canAccessUnderPolicy,
   subjectFromPermissions,
   type DocumentAccessSubject,
 } from "@/lib/hr/employee-document-access";
+
+/** Persisted system restrictions also bind generic mutations and catalog changes. */
+export function assertEmployeeDocumentStoredPolicy(
+  access: Pick<HrAccess, "permissions" | "isDefaultAdmin">,
+  document: { accessPolicyId?: unknown },
+) {
+  if (document.accessPolicyId === "ADMIN_ONLY" && !canAccessUnderPolicy("ADMIN_ONLY",
+    subjectFromPermissions(access.permissions, { isDefaultAdmin: access.isDefaultAdmin, isOwner: false }))) {
+    throw new AppError({ code: "EMPLOYEE_DOCUMENT_ADMIN_ONLY", kind: "AUTHORIZATION",
+      safeMessage: "Documento restrito à administração." });
+  }
+}
 import {
   normalizeProfileAccessMatrix,
   type DocumentVisibilityConfig,
@@ -69,8 +83,12 @@ export async function assertEmployeeUnitAccess(access: UnitScopedAccess, employe
   }
 }
 
-export async function loadVisibleEmployeeIds(access: HrAccess) {
-  const directorySnap = await dbAdmin.collection("users").get();
+export async function loadVisibleEmployeeIds(access: HrAccess, maximum?: number) {
+  // Legacy directory IDs have no uniform workspace field. Summary callers cap
+  // discovery and fail explicitly instead of scanning an ever-growing directory.
+  const query = dbAdmin.collection("users");
+  const directorySnap = await (maximum ? query.limit(maximum + 1) : query).get();
+  if (maximum && directorySnap.size > maximum) throw new AppError({ code: "EMPLOYEE_DOCUMENT_SUMMARY_LIMIT", kind: "CONFLICT", safeMessage: "O resumo excede o limite. Consulte os documentos por colaborador." });
   return new Set(directorySnap.docs
     .filter((employeeSnap) =>
       employeeSnap.id === access.userDoc.id ||

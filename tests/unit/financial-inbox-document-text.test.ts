@@ -46,3 +46,50 @@ test("decodifica somente uma camada de entidades XML", async () => {
   assert.match(extracted.text, /descricao: <fatura> & &lt;segura&gt;/);
   assert.doesNotMatch(extracted.text, /<segura>/);
 });
+
+test("não fornece prova de completude quando o limite de páginas omite parte do PDF", async () => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("Primeira página");
+  for (let page = 2; page <= 40; page += 1) pdf.addPage();
+  pdf.addPage().drawText("Última página");
+  const result = await extractDeterministicFinancialDocumentText({
+    buffer: Buffer.from(await pdf.save()), filename: "extenso.pdf", contentType: "application/pdf",
+  });
+  assert.equal(result.pageCount, 41);
+  assert.equal(result.complete, false);
+  assert.doesNotMatch(result.text, /Última/);
+});
+
+test("não fornece prova de completude ao atingir o limite de caracteres", async () => {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Courier);
+  for (let pageIndex = 0; pageIndex < 12; pageIndex += 1) {
+    const page = pdf.addPage();
+    for (let line = 0; line < 80; line += 1) {
+      page.drawText("A".repeat(90), { x: 10, y: 800 - line * 8, size: 4, font });
+    }
+  }
+  const result = await extractDeterministicFinancialDocumentText({
+    buffer: Buffer.from(await pdf.save()), filename: "extenso.pdf", contentType: "application/pdf",
+  });
+  assert.equal(result.pageCount, 12);
+  assert.equal(result.complete, false);
+  assert.equal(result.text.length, 80_000);
+});
+
+test("a extração continua disponível em PDFs que contêm texto e imagens", async () => {
+  const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS1cAAAAASUVORK5CYII=", "base64");
+  for (const includeRaster of ["none", "other-page", "same-page"]) {
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage();
+    page.drawText("Linha digitavel: 34191790010104351004791020150008895190000003999");
+    if (includeRaster !== "none") {
+      const rasterPage = includeRaster === "other-page" ? pdf.addPage() : page;
+      rasterPage.drawText("Documento de teste", { x: 20, y: 600 });
+      rasterPage.drawImage(await pdf.embedPng(image), { x: 20, y: 540, width: 60, height: 35 });
+    }
+    const input = { buffer: Buffer.from(await pdf.save()), filename: "arquivo.pdf", contentType: "application/pdf" };
+    const ordinaryExtraction = await extractDeterministicFinancialDocumentText(input);
+    assert.match(ordinaryExtraction.text, /Linha digitavel/);
+  }
+});

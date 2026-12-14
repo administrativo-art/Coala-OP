@@ -1,13 +1,18 @@
+import { paymentRequestError } from "../payment-requests/business-error";
 import { createHash } from "node:crypto";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { matchesPersonWorkspace } from "@/features/privacy/person-workspace";
 import { decryptPaymentDestination } from "./security.server";
 import {
   inferPixKeyType,
   maskBrazilianDocument,
   maskPaymentDestination,
   normalizeBrazilianDocument,
+  normalizeValidatedPixKey,
+  validBrazilianTaxId,
   pixDocumentKeyMatchesHolder,
   resolvePixKeyType,
   toIsoString,
@@ -31,15 +36,15 @@ async function resolveEmployee(sourceId: string): Promise<ResolvedPaymentBenefic
     employeeRef.collection("field_values").doc("employee.pix_key").get(),
     employeeRef.collection("field_values").doc("employee.pix_key_type").get(),
   ]);
-  if (!employee.exists) throw new Error("Colaborador favorecido não encontrado.");
-  if (employee.get("status") !== "active") throw new Error("O colaborador favorecido está inativo.");
+  if (!employee.exists) throw paymentRequestError("Colaborador favorecido não encontrado.");
+  if (employee.get("status") !== "active") throw paymentRequestError("O colaborador favorecido está inativo.");
   const document = normalizeBrazilianDocument(fieldText(cpf.data()));
   const pixKey = fieldText(pix.data());
-  if (document.length !== 11) throw new Error("O CPF do colaborador está incompleto.");
-  if (!pixKey) throw new Error("O colaborador não possui chave Pix cadastrada.");
+  if (document.length !== 11) throw paymentRequestError("O CPF do colaborador está incompleto.");
+  if (!pixKey) throw paymentRequestError("O colaborador não possui chave Pix cadastrada.");
   const pixKeyType = resolvePixKeyType(pixKey, fieldText(pixType.data()));
   if (!pixDocumentKeyMatchesHolder({ pixKey, pixKeyType, holderDocument: document })) {
-    throw new Error("A chave Pix documental não pertence ao CPF do colaborador.");
+    throw paymentRequestError("A chave Pix documental não pertence ao CPF do colaborador.");
   }
   const sourceUpdatedAt = [
     toIsoString(pix.get("updated_at")),
@@ -59,22 +64,39 @@ async function resolveEmployee(sourceId: string): Promise<ResolvedPaymentBenefic
   };
 }
 
-async function resolveEntity(sourceId: string): Promise<ResolvedPaymentBeneficiary> {
+async function resolveEntity(sourceId: string, requireValidated = false): Promise<ResolvedPaymentBeneficiary> {
   const [entity, profile] = await Promise.all([
     dbAdmin.collection("entities").doc(sourceId).get(),
     financialDbAdmin.collection("supplierPaymentProfiles").doc(sourceId).get(),
   ]);
-  if (!entity.exists) throw new Error("Pessoa ou empresa favorecida não encontrada.");
-  if (entity.get("status") === "inactive") throw new Error("A pessoa ou empresa favorecida está inativa.");
-  if (!profile.exists) throw new Error("A pessoa ou empresa não possui chave Pix cadastrada.");
+  if (!entity.exists) throw paymentRequestError("Pessoa ou empresa favorecida não encontrada.");
+  if (entity.get("status") === "inactive") throw paymentRequestError("A pessoa ou empresa favorecida está inativa.");
+  if (!profile.exists) throw paymentRequestError("A pessoa ou empresa não possui chave Pix cadastrada.");
   const entityDocument = normalizeBrazilianDocument(entity.get("document") ?? entity.get("cnpj"));
+  const isPerson = entityDocument.length === 11;
+  const isCompany = entityDocument.length === 14;
+  if (requireValidated && (profile.get("active") !== true || !profile.get("validatedAt")
+    || profile.get("paymentMethod") !== "pix_key"
+    || !validBrazilianTaxId(entityDocument)
+    || (isPerson && entity.get("type") !== "pessoa_fisica")
+    || (isCompany && entity.get("type") != null && entity.get("type") !== "pessoa_juridica")
+    || !matchesPersonWorkspace(entity.data(), WORKSPACE_ID, isCompany)
+    || !matchesPersonWorkspace(profile.data(), WORKSPACE_ID, true)
+    || (isPerson ? profile.get("entityId") !== sourceId : profile.get("entityId") != null && profile.get("entityId") !== sourceId)
+    || normalizeBrazilianDocument(profile.get("holderDocument")) !== entityDocument)) {
+    throw paymentRequestError("O perfil de pagamento precisa estar ativo e validado para o CPF/CNPJ cadastrado.");
+  }
   const paymentData = decryptPaymentDestination(String(profile.get("encryptedPaymentData") ?? ""));
   if (!paymentData.pixKey) {
-    throw new Error("A pessoa ou empresa não possui chave Pix cadastrada.");
+    throw paymentRequestError("A pessoa ou empresa não possui chave Pix cadastrada.");
   }
   const pixKeyType = profile.get("pixKeyType") ?? inferPixKeyType(paymentData.pixKey);
+  if (requireValidated && (!profile.get("pixKeyType")
+    || !normalizeValidatedPixKey(paymentData.pixKey, pixKeyType, entityDocument))) {
+    throw paymentRequestError("O tipo ou o valor da chave Pix validada é incompatível com o favorecido.");
+  }
   if (!pixDocumentKeyMatchesHolder({ pixKey: paymentData.pixKey, pixKeyType, holderDocument: entityDocument })) {
-    throw new Error("A chave Pix documental não pertence ao CPF/CNPJ do favorecido.");
+    throw paymentRequestError("A chave Pix documental não pertence ao CPF/CNPJ do favorecido.");
   }
   return {
     sourceType: "entity",
@@ -87,6 +109,10 @@ async function resolveEntity(sourceId: string): Promise<ResolvedPaymentBeneficia
     validated: true,
     sourceUpdatedAt: String(profile.get("updatedAt") ?? new Date(0).toISOString()),
   };
+}
+
+export function resolveValidatedEntityPixBeneficiary(sourceId: string) {
+  return resolveEntity(sourceId, true);
 }
 
 export async function resolvePaymentBeneficiary(
@@ -115,6 +141,9 @@ export function createBeneficiarySnapshot(
     name: resolved.name,
     document: maskBrazilianDocument(resolved.document),
     documentHash: createHash("sha256").update(normalizeBrazilianDocument(resolved.document)).digest("hex"),
+    ...(resolved.paymentMethod === "pix_key" && resolved.pixKey && resolved.pixKeyType
+      ? { destinationHash: createHash("sha256").update(`${resolved.pixKeyType}:${normalizeValidatedPixKey(resolved.pixKey, resolved.pixKeyType, resolved.document) ?? resolved.pixKey}`).digest("hex") }
+      : {}),
     paymentMethod: resolved.paymentMethod,
     pixKeyType: resolved.pixKeyType,
     maskedPaymentDestination: destination,

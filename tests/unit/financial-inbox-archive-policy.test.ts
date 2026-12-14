@@ -31,17 +31,22 @@ test("cobrança válida exige estado terminal e evidência financeira concluída
   } as FinancialInboxMessage;
   assert.equal(financialInboxArchiveEligibility(treated, {
     ...settledExpense,
-    paymentRequestStatus: "paid", paymentStatementStatus: "matched", obligationStatus: "PAID",
+    paymentRequestStatus: "paid", paymentStatementStatus: "matched", obligationStatus: "PAID", reciprocalStatementMatch: true,
     paymentSourceType: "financial_inbox", paymentSourceId: treated.id, paymentExpenseId: "expense-1",
     obligationSourceId: "expense-1",
   }).eligible, true);
+  assert.equal(financialInboxArchiveEligibility(treated, {
+    ...settledExpense, paymentRequestStatus: "paid", paymentStatementStatus: "matched", obligationStatus: "PAID",
+    paymentSourceType: "financial_inbox", paymentSourceId: treated.id, paymentExpenseId: "expense-1",
+    obligationSourceId: "expense-1",
+  }).reasonCode, "STATEMENT_PROOF_REQUIRED");
   assert.equal(financialInboxArchiveEligibility(treated, { ...noEvidence, ...settledExpense, paymentRequestStatus: "scheduled" }).reasonCode, "PAYMENT_IN_PROGRESS");
   assert.equal(financialInboxArchiveEligibility({ ...treated, status: "scheduled" }, noEvidence).reasonCode, "NOT_TERMINAL");
   assert.equal(financialInboxArchiveEligibility({ ...treated, status: "linked" }, noEvidence).reasonCode, "NOT_TERMINAL");
   assert.equal(financialInboxArchiveEligibility({ ...treated, bankState: "awaiting_statement" }, noEvidence).reasonCode, "BANK_IN_PROGRESS");
   assert.equal(financialInboxArchiveEligibility(treated, {
     ...settledExpense,
-    paymentRequestStatus: "paid", paymentStatementStatus: "matched", obligationStatus: "OPEN",
+    paymentRequestStatus: "paid", paymentStatementStatus: "matched", obligationStatus: "OPEN", reciprocalStatementMatch: true,
     paymentSourceType: "financial_inbox", paymentSourceId: treated.id, paymentExpenseId: "expense-1",
     obligationSourceId: "expense-1",
   }).reasonCode, "OBLIGATION_IN_PROGRESS");
@@ -65,6 +70,9 @@ test("identificada só é terminal se a resolução registrar reconciliação", 
     status: "identified", financialState: "reconciled", targetType: "expense", targetId: "expense-1", kind: "reminder",
   } } as FinancialInboxMessage;
   assert.equal(financialInboxArchiveEligibility(resolved, { ...noEvidence, ...settledExpense, expenseObligationId: null }).eligible, true);
+  assert.equal(financialInboxArchiveEligibility(resolved, {
+    ...noEvidence, ...settledExpense, expenseObligationId: null, inboxOrigin: true,
+  }).reasonCode, "STATEMENT_PROOF_REQUIRED");
   assert.equal(financialInboxArchiveEligibility(resolved, noEvidence).reasonCode, "EXPENSE_LINK_CONFLICT");
 });
 
@@ -129,5 +137,26 @@ test("lembrete usa o pedido da despesa sem exigir que seja a mensagem principal"
     paymentSourceType: "financial_inbox",
     paymentSourceId: "primary-message",
     paymentExpenseId: "expense-1",
+  }).eligible, true);
+});
+
+test("arquivamento manual de boleto direto pago exige prova de extrato e reconhecimento prévio", () => {
+  const direct = {
+    ...base, status: "reconciled", paymentRequestSourceType: "expense_boleto", paymentRequestId: "request-1",
+    bankState: "reconciled",
+    resolution: { status: "identified", kind: "reminder", targetType: "expense", targetId: "expense-1", financialState: "reconciled" },
+  } as FinancialInboxMessage;
+  const evidence = {
+    ...noEvidence, ...settledExpense,
+    expensePaymentRequestId: "request-1", paymentRequestId: "request-1", paymentWorkspaceId: "workspace-1",
+    paymentSourceType: "expense_boleto", paymentSourceId: "expense-1", paymentExpenseId: "expense-1",
+    paymentRequestStatus: "paid", paymentStatementStatus: "matched", paymentInterRequestId: "inter-1",
+  };
+  assert.equal(financialInboxArchiveEligibility(direct, evidence).reasonCode, "STATEMENT_PROOF_REQUIRED");
+  assert.equal(financialInboxArchiveEligibility({ ...direct, paymentRequestSourceType: undefined }, {
+    ...evidence, reciprocalStatementMatch: true,
+  }).reasonCode, "DIRECT_BOLETO_PROOF_REQUIRED");
+  assert.equal(financialInboxArchiveEligibility(direct, {
+    ...evidence, reciprocalStatementMatch: true, paymentInterRequestId: null,
   }).eligible, true);
 });

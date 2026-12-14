@@ -54,27 +54,29 @@ async function authedFetch(
   });
 }
 
-export async function fetchReturnRequests(firebaseUser: FirebaseUserLike) {
-  let response = await authedFetch(firebaseUser, "/api/stock/return-requests", {
+export async function fetchReturnRequests(firebaseUser: FirebaseUserLike, cursor?: string) {
+  const url = `/api/stock/return-requests${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`;
+  let response = await authedFetch(firebaseUser, url, {
     method: "GET",
   });
   if (TRANSIENT_STATUSES.has(response.status)) {
     await sleep(600);
-    response = await authedFetch(firebaseUser, "/api/stock/return-requests", {
+    response = await authedFetch(firebaseUser, url, {
       method: "GET",
     });
   }
 
-  return parseJson<{ requests: ReturnRequest[] }>(response);
+  return parseJson<{ requests: ReturnRequest[]; nextCursor: string | null }>(response);
 }
 
 export async function createReturnRequest(
   firebaseUser: FirebaseUserLike,
-  input: ReturnRequestCreateInput
+  input: ReturnRequestCreateInput,
+  idempotencyKey: string
 ) {
   const response = await authedFetch(firebaseUser, "/api/stock/return-requests", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
     body: JSON.stringify(input),
   });
 

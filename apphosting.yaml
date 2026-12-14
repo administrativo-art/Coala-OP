@@ -10,6 +10,54 @@ runConfig:
   maxInstances: 1
 
 env:
+  # Regras da política (tolerâncias e intervalo) e revisão antecipada: ligadas por decisão de 30/11/2026.
+  # A revisão também precisa da mesma chave no ambiente da Function timeReviewDailyJob.
+  - variable: DP_TIME_POLICY_RULES_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: DP_TIME_REVIEW_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  # Fechamento por organização: ligado, competência nova só fecha por organização.
+  - variable: DP_TIME_ORGANIZATION_CLOSURE_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: DP_TIME_NIGHT_SHIFT_ENABLED
+    value: "false"
+    availability:
+      - RUNTIME
+  - variable: DP_TIME_NIGHT_TOLERANCE_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: DP_TIME_OVERTIME_DECISION_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: DP_TIME_BANK_REVIEW_CONFIRM_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  # Descanso de 11h entre jornadas: primeiro dia pago (AAAA-MM-DD, sempre entre aspas). Vazio ou removido = desligado.
+  # Mês já apurado não é recalculado.
+  - variable: DP_TIME_INTERJORNADA_FROM
+    value: "2026-11-01"
+    availability:
+      - RUNTIME
+  # Hora noturna reduzida (52min30s): primeiro dia convertido (AAAA-MM-DD, sempre entre aspas). Vazio = desligada.
+  - variable: DP_TIME_NIGHT_REDUCED_FROM
+    value: "2026-11-01"
+    availability:
+      - RUNTIME
+  # Quem participa do ponto (conta de main.users@início). Para incluir todos, acrescente "*@AAAA-MM-DD" com data futura e
+  # publique antes dela, mantendo as contas atuais. NUNCA esvazie: as faltas antigas de quem estava fora voltariam a valer.
+  - variable: DP_TIME_PARTICIPANTS
+    value: "fvrLOh1JOIOtU5QhZQZydN3UBf22@2026-11-01"
+    availability:
+      - RUNTIME
   - variable: NODE_OPTIONS
     value: "--max-old-space-size=4096"
     availability:
@@ -79,6 +127,10 @@ env:
     value: "gpt-5.6-terra"
   - variable: FINANCIAL_INBOUND_ADDRESS
     value: "cobrancas@entrada.coalashakes.com"
+  - variable: PAYROLL_INBOUND_ADDRESS
+    value: "folha@entrada.coalashakes.com"
+    availability:
+      - RUNTIME
   - variable: ASO_INBOUND_DOMAIN
     value: "entrada.coalashakes.com"
   - variable: PAYMENT_DATA_ENCRYPTION_KEY
@@ -158,6 +210,12 @@ env:
     secret: ASSET_MAINTENANCE_JOB_SECRET
   - variable: INTER_SERVICE_PAYMENT_APPROVAL_ENABLED
     value: "true"
+  # CT Sorvetes LTDA: titular da conta Pix confirmado em 26/11/2026.
+  # A API ainda pode retornar PROCESSAR; a resposta real prevalece na UI.
+  - variable: INTER_DOCUMENT_RECEIPT_BANK_APPROVAL_CONFIRMED
+    value: "true"
+  - variable: INTER_DOCUMENT_RECEIPT_PAYER_CNPJ
+    value: "14276603000125"
   - variable: INTER_SERVICE_PAYMENT_APPROVAL_SOURCE_IDS
     value: "7c1c9815-0167-4132-a1c4-116c0ea8c20d,dd5b24aa-19f4-4550-a94a-83ab4e735232"
   - variable: INTER_ACCOUNT_NUMBER
@@ -194,6 +252,10 @@ env:
     secret: CASH_CLOSURE_JOB_SECRET
   - variable: CASH_CLOSURE_SENIOR_DIVERGENCE_CENTS
     value: "1000"
+  - variable: COUNT_FOR_DEPOSIT_WRITES_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
   - variable: CASH_DEPOSIT_RECONCILIATION_SECRET
     secret: CASH_DEPOSIT_RECONCILIATION_SECRET
   - variable: FINANCIAL_BUDGET_SCHEDULER_SECRET
@@ -233,3 +295,10 @@ env:
     secret: GOOGLE_MAPS_GEOCODING_API_KEY
   - variable: GOOGLE_MAPS_GEOCODING_DAILY_LIMIT
     value: "100"
+
+  # Exclusão admissional autorizada: API e funções compartilham somente este segredo de serviço.
+  - variable: ONBOARDING_DOCUMENT_DISCARD_SECRET
+    secret: ONBOARDING_DOCUMENT_DISCARD_SECRET
+  # Política do bucket confirmada em 26/11/2026; proteção global preservada.
+  - variable: ONBOARDING_STORAGE_SOFT_DELETE_SECONDS
+    value: "604800"

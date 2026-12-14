@@ -114,7 +114,7 @@ function personPriority(concessive: VacationCycle | undefined, acquisitive: Vaca
 
 export function DPFeriasManager() {
   const router = useRouter();
-  const { activeUsers } = useAuth();
+  const { activeUsers } = useAuth({ directory: true });
   const { vacations, units, vacationsLoading, vacationsError, unitsError } = useDPBootstrap();
   const [search, setSearch] = useState('');
   const [unitFilter, setUnitFilter] = useState<string>('__all__');

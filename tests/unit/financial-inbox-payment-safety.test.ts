@@ -73,9 +73,15 @@ test("lembrete identificado não recebe vínculo financeiro principal", () => {
   assert.match(workflow, /analysisCanResolve/);
   assert.match(workflow, /triage\.kind !== "candidate" \|\| !analysisCanResolve/);
   assert.match(workflow, /: resolutionForDisplay\(message\)/);
-  assert.match(workflow, /automaticReminderArchive \? "archived" : automaticReminder\.status/);
+  assert.match(workflow, /reminderPlan = payment\?\.kind === "matched" \? planInboxReminderPayment/);
+  assert.match(workflow, /reminderPlan\?\.transition === "archive"/);
   assert.doesNotMatch(workflow, /automaticReminder[\s\S]{0,240}linkedExpenseId/);
-  assert.match(workflow, /resolutionOnly \? \{\} : \{\s*linkedExpenseId: expenseId/);
+  const reminderLane = workflow.slice(
+    workflow.indexOf("async function resolveInboxExpenseReminder"),
+    workflow.indexOf("export async function linkInboxChargeToExistingExpense"),
+  );
+  assert.match(reminderLane, /transaction\.update\(messageRef, patch\)/);
+  assert.doesNotMatch(reminderLane, /linkedExpenseId:|collection\("expenses"\)|collection\("financialObligations"\)/);
 });
 
 test("análise usa documentos arquivados e persiste identidade antes do cruzamento", () => {
@@ -93,7 +99,7 @@ test("análise isola candidatos por workspace e revalida a despesa na transaçã
   assert.match(workflow, /collection\("bankPaymentRequests"\)\s*\.where\("workspaceId", "==", message\.workspaceId\)/);
   assert.match(workflow, /targetExpenseSnapshot\.get\("workspaceId"\) !== message\.workspaceId/);
   assert.match(workflow, /expense\.workspaceId !== expectedWorkspaceId/);
-  assert.match(workflow, /provision\.workspaceId !== expectedWorkspaceId/);
+  assert.match(workflow, /forecastWorkspaceMatches\(provision, expectedWorkspaceId, verifiedTelecomIdentity, classification\.fiscalIdentity\?\.documentKind\)/);
   assert.match(workflow, /workspaceId: expectedWorkspaceId/);
   assert.match(paymentService, /linkedExpenseSnapshot\.get\("workspaceId"\) !== input\.workspaceId/);
   assert.match(paymentRepository, /where\("workspaceId", "==", workspaceId\)/);
@@ -171,11 +177,13 @@ test("fila bancária evita starvation e mantém transição correlata atômica",
 });
 
 test("débito esperado órfão é bloqueado e exige revisão", () => {
-  assert.match(statementSync, /if \(!paymentRequestSnapshot\.exists\) \{\s*throw new ExpectedBankDebitReviewError/);
+  assert.match(statementSync, /if \(!paymentRequestSnapshot\.updateTime\) \{\s*throw new ExpectedBankDebitReviewError/);
   assert.match(statementSync, /paymentRequest\.expenseId !== params\.expected\.expenseId/);
   assert.match(statementSync, /statement:\$\{params\.transactionId\}:\$\{randomUUID\(\)\}/);
   assert.match(statementSync, /status: "review"/);
   assert.match(statementSync, /lastUpdateTime: expectedDebitSnapshot\.updateTime/);
+  assert.match(statementSync, /lastUpdateTime: paymentRequestSnapshot\.updateTime/);
+  assert.match(statementSync, /lastUpdateTime: statementSnapshot\.updateTime/);
   assert.match(statementSync, /reconciliationError: FieldValue\.delete\(\)/);
   assert.match(statementSync, /statement-payment-\$\{params\.transactionId\}/);
 });

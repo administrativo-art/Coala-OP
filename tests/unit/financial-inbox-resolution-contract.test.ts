@@ -155,6 +155,26 @@ test("normaliza resolução parcial criada por transições de registros legados
   assert.equal(resolution.kind, "reminder");
 });
 
+test("sugestão antiga não preenche parcela nula de um alvo já confirmado", () => {
+  const confirmedTarget = { status: "identified", targetType: "expense", targetId: "expense-1" } as const;
+  const message = {
+    status: "identified",
+    linkedExpenseId: "expense-1",
+    linkedProvisionId: "provision-1",
+    existingExpenseSuggestion: suggestion({ installmentNumber: 2 }),
+    reviewedAt: null,
+    reviewedBy: null,
+  } as const;
+  assert.equal(resolutionForDisplay({
+    ...message,
+    resolution: { ...confirmedTarget, installmentNumber: null } as FinancialInboxMessage["resolution"],
+  }).installmentNumber, null);
+  assert.equal(resolutionForDisplay({
+    ...message,
+    resolution: confirmedTarget as FinancialInboxMessage["resolution"],
+  }).installmentNumber, 2);
+});
+
 test("backfill distingue autorização pendente de pagamento agendado", () => {
   const resolution = resolutionForDisplay({
     status: "awaiting_authorization",

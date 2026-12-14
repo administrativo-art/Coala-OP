@@ -4,6 +4,7 @@ import type {
   CashClosureOperatorStatus,
   CashSupplyClassification,
 } from "./types";
+import { compareClosureTimestamps } from "./date";
 
 type CashSupplyLine = Pick<CashClosureLine, "date" | "metadata">;
 type CashFinanceLine = CashSupplyLine & Pick<CashClosureLine, "expectedCents" | "reportedCents">;
@@ -108,4 +109,43 @@ export function preserveCashSupplyClassifications(
   return existing.filter((classification) =>
     fingerprints.get(classification.movementId) === classification.movementFingerprint,
   );
+}
+
+/** One rule-derived fund per canonical operator/day; no human identity or terminal/window inference. */
+export function classifyAutomaticCashFund(input: {
+  workspaceId: string; date: string; operatorId: string; now: string;
+  existing?: CashSupplyClassification[]; movements?: CashClosureCashMovement[];
+  reservations?: CashSupplyReservations;
+}): CashSupplyClassification[] {
+  const valid = preserveCashSupplyClassifications(input.existing, input.movements);
+  const manual = valid.filter(row => row.source !== "automatic_fund");
+  if (input.workspaceId !== "coala" || input.date < "2026-10-01" || manual.some(row => row.kind === "cash_fund")
+    || input.reservations?.blockedOperators.has(input.operatorId) || input.reservations?.blockedOperators.has("*")) return manual;
+  const classified = new Set(manual.map(row => row.movementId));
+  const candidate = (input.movements ?? []).filter(movement => movement.kind === "supply" && !movement.cancelled
+    && movement.identitySource === "provider" && movement.date === input.date && movement.operatorId === input.operatorId
+    && /[T ]\d{2}:\d{2}/.test(movement.occurredAt) && Number.isFinite(Date.parse(movement.occurredAt))
+    && movement.amountCents === 4000 && !classified.has(movement.id) && !input.reservations?.fingerprints.has(cashSupplyMovementFingerprint(movement)))
+    .sort((left, right) => compareClosureTimestamps(left.occurredAt, right.occurredAt) || left.id.localeCompare(right.id))[0];
+  if (!candidate) return manual;
+  const fingerprint = cashSupplyMovementFingerprint(candidate);
+  const previous = valid.find(row => row.source === "automatic_fund" && row.ruleVersion === "pdv-fund-40-v1"
+    && row.movementId === candidate.id && row.movementFingerprint === fingerprint);
+  return [...manual, previous ?? { movementId: candidate.id, movementFingerprint: fingerprint, kind: "cash_fund",
+    source: "automatic_fund", ruleVersion: "pdv-fund-40-v1", classifiedAt: input.now, classifiedBy: null, classifiedByName: null }];
+}
+
+export type CashSupplyReservations = { fingerprints: ReadonlySet<string>; blockedOperators: ReadonlySet<string> };
+/** A legacy change without movement identity must remain conservative, never silently become a fund. */
+export function cashSupplyReservations(classifications: readonly {
+  active?: boolean; source?: { operatorId?: string }; changeReturnedCents?: number;
+  changeSupplyEvidence?: { movementId: string; movementFingerprint: string }[];
+}[]): CashSupplyReservations {
+  const fingerprints = new Set<string>(), blockedOperators = new Set<string>();
+  for (const row of classifications) {
+    if (!row.active || !row.changeReturnedCents) continue;
+    if (!row.changeSupplyEvidence?.length) blockedOperators.add(row.source?.operatorId || "*");
+    else for (const evidence of row.changeSupplyEvidence) fingerprints.add(evidence.movementFingerprint);
+  }
+  return { fingerprints, blockedOperators };
 }

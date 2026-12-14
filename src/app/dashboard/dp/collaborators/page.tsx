@@ -190,7 +190,7 @@ function CollaboratorCard({
 }
 
 export default function DPCollaboratorsPage() {
-  const { permissions, activeUsers, terminatedUsers, user: currentUser, isDefaultAdmin } = useAuth();
+  const { permissions, activeUsers, terminatedUsers, user: currentUser, isDefaultAdmin } = useAuth({ directory: true });
   const { shiftDefinitions, shiftDefsLoading, units } = useDPBootstrap();
   const router = useRouter();
   const ownProfileOnly = permissions.dp?.collaborators?.ownProfileOnly === true;

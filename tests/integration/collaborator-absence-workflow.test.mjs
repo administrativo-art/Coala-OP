@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { NextRequest } from 'next/server';
 import { assertFirestoreEmulatorSafety } from '../helpers/firestore-emulator-safety.mjs';
@@ -9,6 +9,7 @@ const projectId = 'demo-coala-repository';
 assertFirestoreEmulatorSafety({ projectId });
 enableServerOnlyTestImports(projectId);
 const { authAdmin, dbAdmin } = await import('../../src/lib/firebase-admin.ts');
+const { WORKSPACE_ID } = await import('../../src/lib/workspace.ts');
 const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
 const { belemCivilDate } = await import('../../src/features/dp/absences/requests/core.ts');
 const collectionRoute = await import('../../src/app/api/collaborator/absence-requests/route.ts');
@@ -27,6 +28,8 @@ const personUid = `absence-flow-person-${suffix}`;
 const reviewerUid = `absence-flow-reviewer-${suffix}`;
 const adminUid = `absence-flow-admin-${suffix}`;
 const unitId = `absence-flow-unit-${suffix}`;
+const coverageRef = dbAdmin.collection('dp_responsibilityCoverages').doc(
+  createHash('sha256').update(`${WORKSPACE_ID}:time:unit:${unitId}`).digest('hex'));
 const typeId = `absence-flow-type-${suffix}`;
 const password = 'absence-flow-123';
 const addDays = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -59,14 +62,17 @@ async function seed() {
   }
   const batch = dbAdmin.batch();
   batch.set(dbAdmin.collection('profiles').doc('absence-flow-person-profile'), { permissions: { dashboard: { collaborator: true } } });
-  batch.set(dbAdmin.collection('profiles').doc('absence-flow-review-profile'), { permissions: { dashboard: { collaborator: false }, dp: { requests: { review: true, view: true } } } });
+  batch.set(dbAdmin.collection('profiles').doc('absence-flow-review-profile'), { permissions: { dashboard: { collaborator: false }, dp: { view: true, requests: { review: true, view: true } } } });
   batch.set(dbAdmin.collection('profiles').doc('absence-flow-admin-profile'), { isDefaultAdmin: true, permissions: {} });
   for (const [uid, profileId] of [[personUid, 'absence-flow-person-profile'], [reviewerUid, 'absence-flow-review-profile'], [adminUid, 'absence-flow-admin-profile']]) {
     batch.set(dbAdmin.collection('users').doc(uid), { username: uid, email: `${uid}@example.test`, profileId, isActive: true,
-      sessionVersion: 0, employmentRelationshipType: 'clt', unitId, unitIds: [unitId], profileCompliance: { status: 'complete', policyVersion: 1 } });
+      sessionVersion: 0, employmentRelationshipType: 'clt', unitId, unitIds: [unitId],
+      unitAccessScope: 'selected', unitAccessUnitIds: [unitId], profileCompliance: { status: 'complete', policyVersion: 1 } });
   }
   batch.set(dbAdmin.collection('dp_units').doc(unitId), { name: 'Unidade teste ausência' });
   await batch.commit();
+  await coverageRef.set({ workspaceId: WORKSPACE_ID, activity: 'time', scope: { kind: 'unit', id: unitId },
+    levels: [{ kind: 'people', personIds: [reviewerUid] }], state: 'active', version: 1 });
   await hrDbAdmin.collection('dp_absenceTypes').doc(typeId).set({ lineageId: typeId, version: 1, status: 'published',
     publishedAt: new Date(), name: 'Ausência teste', color: 'blue', requestUnits: ['day'], initiatedBy: ['collaborator'],
     validFrom: '1900-01-01', validTo: '9999-12-31', workdayEffect: 'excused_absence', blocksSchedule: true, includeInAbsenteeism: true,
@@ -89,6 +95,7 @@ test('gate RH, criação própria, revisão atribuída, CAS, sobreposição e oc
       dbAdmin.collection('profiles').doc('absence-flow-review-profile').delete(),
       dbAdmin.collection('profiles').doc('absence-flow-admin-profile').delete(),
       dbAdmin.collection('dp_units').doc(unitId).delete(), hrDbAdmin.collection('dp_absenceTypes').doc(typeId).delete(),
+      coverageRef.delete(),
       hrDbAdmin.collection('dp_absenceCatalogMigrations').doc('active').delete(),
     ]);
   });

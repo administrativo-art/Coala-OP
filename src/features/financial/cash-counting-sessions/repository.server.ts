@@ -1,4 +1,15 @@
 import "server-only";
+import { AppError } from "@/lib/observability/app-error";
+import type { ServerUserContext } from "@/lib/auth-server";
+import { assertCashClosureAccess, cashClosureActor } from "../cash-closures/access.server";
+import { todayInClosureTimezone } from "../cash-closures/date";
+import { cashDepositPeriodPolicyId, cashDepositPolicyFromDocument } from "../cash-closures/deposit-policy";
+import { assertCashCountingSessionClosureAccess, canManageCashCountingSessionsOfOthers } from "./access.server";
+import { countKey, countingFailure, inspectLegacyDepositSource, readIndependentCount, readCountingClaim, PDV_OPERATOR_NAMESPACE, prepareLegacyCountingClaim, authorizeCountingSourceSession } from "./deposit-source.server";
+import type { CountingClaim } from "./deposit-source.server";
+import { loadCountingOperatorCatalog, depositCountCapabilities } from "./operator-catalog.server";
+import { addManualCountToSession } from "./manual-count-totals";
+import { registerDepositCountSchema, correctDepositCountSchema } from "./schemas";
 
 import { randomUUID } from "node:crypto";
 import { FieldPath } from "firebase-admin/firestore";
@@ -446,6 +457,7 @@ export async function prepareCashCountingSessionOperatorAttachment(
     closure: CashClosure;
     operator: CashClosureOperator;
     actor: CashClosureActor;
+    authorizationContext: ServerUserContext | undefined;
     canManageOthers?: boolean;
     now: string;
   },
@@ -460,7 +472,10 @@ export async function prepareCashCountingSessionOperatorAttachment(
     canManageOthers: input.canManageOthers,
   });
 
+  authorizeCountingSourceSession(session, input.authorizationContext, "approve", true);
   const id = `${input.closure.id}_${input.operator.operatorId}`;
+  const legacyClaim = await prepareLegacyCountingClaim(transaction, { workspaceId: input.closure.workspaceId,
+    kioskId: input.closure.kioskId, refDate: input.closure.date, operatorId: input.operator.operatorId }, { sessionId: session.id, sessionOperatorId: id });
   const operatorRef = sessionRef.collection(SESSION_OPERATORS).doc(id);
   const existingOperatorSnapshot = await transaction.get(operatorRef);
   if (existingOperatorSnapshot.exists) {
@@ -482,6 +497,7 @@ export async function prepareCashCountingSessionOperatorAttachment(
     countedCashCents: input.operator.countedCashCents,
     depositEligibleCents: depositPolicy === "dre_only" ? 0 : input.operator.countedCashCents,
     depositPolicy,
+    source: "legacy_approval", version: 1, refDate: input.closure.date, operatorNamespace: PDV_OPERATOR_NAMESPACE,
     finalizedAt: input.now,
     finalizedBy: input.actor.userId,
   };
@@ -542,17 +558,19 @@ export async function prepareCashCountingSessionOperatorAttachment(
       + (sessionOperator.depositPolicy === "dre_only" ? sessionOperator.countedCashCents : 0),
     updatedAt: input.now,
   };
-  return { session, sessionRef, sessionUpdate, operatorRef, sessionOperator, audit };
+  return { session, sessionRef, sessionUpdate, operatorRef, sessionOperator, audit, legacyClaim };
 }
 
 export async function prepareCashCountingSessionOperatorDetachment(
   transaction: FirebaseFirestore.Transaction,
   input: {
     sessionId: string;
-    closureId: string;
+    closureId?: string | null;
+    sessionOperatorId?: string;
     operatorId: string;
     workspaceId: string;
     actor: CashClosureActor;
+    authorizationContext: ServerUserContext | undefined;
     now: string;
   },
 ) {
@@ -561,6 +579,7 @@ export async function prepareCashCountingSessionOperatorDetachment(
   if (!sessionSnapshot.exists) throw new Error("Sessão de contagem não encontrada.");
   const session = normalizeSession(snapshotValue<CashCountingSession>(sessionSnapshot));
   if (session.workspaceId !== input.workspaceId) throw new Error("Sessão de contagem não encontrada.");
+  authorizeCountingSourceSession(session, input.authorizationContext, "reopen", true);
   const canReturnToCounting = ["counted", "deposit_ready", "completed"].includes(session.status);
   if (session.status !== "open" && !canReturnToCounting) {
     throw new Error("A sessão de contagem não pode ser reaberta neste estado.");
@@ -616,7 +635,7 @@ export async function prepareCashCountingSessionOperatorDetachment(
   if (lockSnapshots.some((snapshot) => snapshot.exists && snapshot.data()?.sessionId !== session.id)) {
     throw new Error("Outra sessão já usa uma das unidades e competências; não é possível reabrir esta contagem.");
   }
-  const operatorRef = sessionRef.collection(SESSION_OPERATORS).doc(`${input.closureId}_${input.operatorId}`);
+  const operatorRef = sessionRef.collection(SESSION_OPERATORS).doc(input.sessionOperatorId ?? `${input.closureId}_${input.operatorId}`);
   const operatorSnapshot = await transaction.get(operatorRef);
   if (!operatorSnapshot.exists) throw new Error("A contagem do operador não está vinculada à sessão informada.");
   const sessionOperator = snapshotValue<CashCountingSessionOperator>(operatorSnapshot);
@@ -644,7 +663,7 @@ export async function prepareCashCountingSessionOperatorDetachment(
     action: "operator_detached",
     actor: input.actor,
     metadata: {
-      closureId: input.closureId,
+      ...(input.closureId ? { closureId: input.closureId } : {}),
       operatorId: input.operatorId,
       discardedCompositionBatchIds: compositionBatches.map((batch) => batch.id),
     },
@@ -1117,5 +1136,154 @@ export async function cancelCashCountingSession(input: {
     });
     transaction.set(financialDbAdmin.collection(SESSION_AUDIT).doc(audit.id), audit);
     return next;
+  });
+}
+
+/** Authorize every unit before catalog/operator details, and recheck in the write transaction. */
+export function assertDepositCountSessionAccess(context: ServerUserContext, session: CashCountingSession, permission: "view" | "approve" = "approve") {
+  if (session.workspaceId !== context.workspace_id) countingFailure("SESSION_FORBIDDEN", "Sessão fora do workspace.", "AUTHORIZATION");
+  assertCashCountingSessionClosureAccess(context, permission, session);
+  if (permission === "approve") assertSessionOwner(session, cashClosureActor(context), canManageCashCountingSessionsOfOthers(context));
+}
+function requireDepositCountWrites() {
+  if (!depositCountCapabilities().registrationEnabled) throw new AppError({ code: "DEPOSIT_COUNT_NOT_ENABLED", kind: "CONFLICT",
+    safeMessage: "A entrada de contagens ainda não está habilitada. Guardas e índices estão em preparação." });
+}
+
+export async function registerManualDepositCount(sessionId: string, body: unknown, context: ServerUserContext, signal?: AbortSignal) {
+  requireDepositCountWrites();
+  const parsed = registerDepositCountSchema.safeParse(body);
+  if (!parsed.success) countingFailure("INPUT_INVALID", "Informe data, operador e valor físico explícito.", "VALIDATION");
+  const input = parsed.data!;
+  if (input.refDate > todayInClosureTimezone()) countingFailure("DATE_FUTURE", "A data do malote não pode ser futura.", "VALIDATION");
+  const summary = await getCashCountingSessionSummary(sessionId);
+  if (!summary) countingFailure("SESSION_NOT_FOUND", "Sessão não encontrada.", "NOT_FOUND");
+  assertDepositCountSessionAccess(context, summary!);
+  if (!summary!.kioskIds.includes(input.kioskId)) countingFailure("UNIT_FORBIDDEN", "Unidade fora da sessão.", "AUTHORIZATION");
+  const scope = { workspaceId: context.workspace_id, kioskId: input.kioskId, refDate: input.refDate, operatorId: input.operatorId };
+  const key = countKey(scope), keyProbe = await financialDbAdmin.collection("cashCountingOperatorKeys").doc(key).get();
+  // An authorized retry never depends on the provider being available again.
+  const catalog = keyProbe.get("source") === "manual_deposit" ? null : await loadCountingOperatorCatalog(context.workspace_id, input.kioskId, signal, input.refDate);
+  const identity = catalog?.operators.find(operator => operator.operatorId === input.operatorId);
+  if (catalog && !identity) countingFailure("OPERATOR_SCOPE", "Operador sem identidade inequívoca que tenha fechado caixa nesta unidade na data informada.", "VALIDATION");
+  const actor = cashClosureActor(context);
+  return financialDbAdmin.runTransaction(async transaction => {
+    const sessionRef = financialDbAdmin.collection(SESSIONS).doc(sessionId), snapshot = await transaction.get(sessionRef);
+    if (!snapshot.exists) countingFailure("SESSION_NOT_FOUND", "Sessão não encontrada.", "NOT_FOUND");
+    const session = normalizeSession(snapshotValue<CashCountingSession>(snapshot));
+    assertDepositCountSessionAccess(context, session);
+    const existing = await readIndependentCount(transaction, scope, context, "approve", true);
+    if (existing.record) {
+      const original = await transaction.get(financialDbAdmin.collection(SESSIONS).doc(existing.record.sessionId));
+      if (!original.exists) countingFailure("CLAIM_INVALID", "Sessão original ausente.");
+      assertDepositCountSessionAccess(context, normalizeSession(snapshotValue<CashCountingSession>(original)));
+      if (existing.record.countedCashCents !== input.countedCashCents) countingFailure("CORRECTION_REQUIRED", "Já existe contagem com outro valor; use a correção versionada.");
+      return { outcome: "existing" as const, record: existing.record, session: original.data() as CashCountingSession, capabilities: depositCountCapabilities() };
+    }
+    if (existing.claim) countingFailure("LEGACY_BOUND", "Esta chave já está reservada por um vínculo financeiro legado.");
+    if (!identity || !catalog) countingFailure("SOURCE_CHANGED", "A origem mudou durante o registro. Atualize a consulta.");
+    const legacy = await inspectLegacyDepositSource(transaction, scope, context);
+    if (legacy.financiallyBound) {
+      if (!legacy.legacyRecord || legacy.legacyRecord.countedCashCents !== input.countedCashCents) countingFailure("LEGACY_BOUND", "Há vínculo financeiro legado nesta chave. Recupere e confira a contagem anterior.");
+      const original = await transaction.get(financialDbAdmin.collection(SESSIONS).doc(legacy.legacyRecord!.sessionId));
+      if (!original.exists) countingFailure("LEGACY_REFERENCE", "Sessão legada ausente.");
+      const originalSession = normalizeSession(snapshotValue<CashCountingSession>(original));
+      assertDepositCountSessionAccess(context, originalSession);
+      return { outcome: "existing_legacy" as const, record: legacy.legacyRecord!, session: originalSession, capabilities: depositCountCapabilities() };
+    }
+    if (legacy.draft && (!input.adoptDraft || input.adoptDraft.closureId !== legacy.draft.closureId
+      || input.adoptDraft.lineId !== legacy.draft.lineId || input.adoptDraft.fingerprint !== legacy.draft.fingerprint
+      || input.countedCashCents !== legacy.draft.countedCashCents || !legacy.draft.countedAt)) {
+      countingFailure("DRAFT_ADOPTION_REQUIRED", "Há rascunho humano anterior. Confirme sua adoção explícita sem alterar autoria.");
+    }
+    if (input.adoptDraft && !legacy.draft) countingFailure("DRAFT_CHANGED", "O rascunho informado não é uma contagem humana atual.");
+    const year = Number(input.refDate.slice(0, 4)), month = Number(input.refDate.slice(5, 7));
+    await assertOpenCashCountingSessionScope(transaction, { sessionId, workspaceId: context.workspace_id, kioskId: input.kioskId, year, month,
+      actor, canManageOthers: canManageCashCountingSessionsOfOthers(context) });
+    const policyDoc = await transaction.get(financialDbAdmin.collection("cashDepositPeriodPolicies").doc(cashDepositPeriodPolicyId(context.workspace_id, year, month)));
+    const policy = cashDepositPolicyFromDocument(policyDoc.data()), now = new Date().toISOString();
+    const record: CashCountingSessionOperator = { id: key, countKey: key, ...scope, sessionId, source: "manual_deposit", version: 1,
+      operatorNamespace: PDV_OPERATOR_NAMESPACE, operatorName: identity.name, kioskName: catalog.unit.name,
+      closureId: legacy.closureId, closureDate: input.refDate, year, month, countedCashCents: input.countedCashCents,
+      countedBy: legacy.draft?.countedBy ?? actor.userId, countedAt: legacy.draft?.countedAt ?? now,
+      depositEligibleCents: policy === "dre_only" ? 0 : input.countedCashCents, depositPolicy: policy,
+      finalizedAt: now, finalizedBy: actor.userId, ...(input.adoptDraft ? { adoptedDraft: input.adoptDraft } : {}) };
+    const claim: CountingClaim = { ...scope, operatorNamespace: PDV_OPERATOR_NAMESPACE, sessionId, sessionOperatorId: key, source: "manual_deposit", version: 1, state: "active" };
+    const next = addManualCountToSession(session, record, now);
+    const audit = sessionAudit({ workspaceId: context.workspace_id, sessionId, action: "manual_count_registered", actor, now,
+      metadata: { recordId: key, version: 1, countedCashCents: input.countedCashCents, adoptedDraft: !!legacy.draft } });
+    transaction.create(existing.ref, claim);
+    transaction.create(sessionRef.collection(SESSION_OPERATORS).doc(key), record);
+    transaction.set(sessionRef, next);
+    transaction.set(financialDbAdmin.collection(SESSION_AUDIT).doc(audit.id), audit);
+    return { outcome: "registered" as const, record, session: next, capabilities: depositCountCapabilities() };
+  });
+}
+
+export async function correctManualDepositCount(sessionId: string, id: string, body: unknown, context: ServerUserContext) {
+  requireDepositCountWrites();
+  const parsed = correctDepositCountSchema.safeParse(body);
+  if (!parsed.success) countingFailure("INPUT_INVALID", "Informe versão, valor e motivo da correção.", "VALIDATION");
+  const input = parsed.data!, actor = cashClosureActor(context);
+  return financialDbAdmin.runTransaction(async transaction => {
+    const sessionRef = financialDbAdmin.collection(SESSIONS).doc(sessionId), sessionSnapshot = await transaction.get(sessionRef);
+    if (!sessionSnapshot.exists) countingFailure("SESSION_NOT_FOUND", "Sessão não encontrada.", "NOT_FOUND");
+    const session = normalizeSession(snapshotValue<CashCountingSession>(sessionSnapshot));
+    assertDepositCountSessionAccess(context, session);
+    for (const kioskId of session.kioskIds) assertCashClosureAccess(context, "reopen", kioskId);
+    const ref = sessionRef.collection(SESSION_OPERATORS).doc(id), snapshot = await transaction.get(ref), row = snapshot.data() as CashCountingSessionOperator | undefined;
+    if (!row || row.source !== "manual_deposit" || !row.refDate || !row.countKey) countingFailure("SOURCE_INVALID", "A correção exige uma contagem independente identificada.");
+    const source = await readIndependentCount(transaction, { workspaceId: context.workspace_id, kioskId: row!.kioskId, refDate: row!.refDate!, operatorId: row!.operatorId }, context, "approve", true);
+    if (!source.record || source.record.id !== id || source.record.sessionId !== sessionId || source.claim!.version !== input.expectedVersion) countingFailure("VERSION_CONFLICT", "A versão da contagem mudou. Atualize antes de corrigir.");
+    const historical = await transaction.get(financialDbAdmin.collection(DEPOSIT_BATCHES).where("workspaceId", "==", context.workspace_id).where("countingSessionId", "==", sessionId).limit(101));
+    if (historical.size > 100 || historical.docs.some(doc => !session.batchIds.includes(doc.id))) countingFailure("FINANCIAL_HISTORY", "Histórico de composição incompleto ou fora do limite; confira antes de corrigir.");
+    for (const batch of historical.docs) {
+      const bills = await transaction.get(financialDbAdmin.collection("interCobrancas").where("workspaceId", "==", context.workspace_id).where("batchId", "==", batch.id).limit(1));
+      if (!bills.empty) countingFailure("ISSUED_HISTORY", "Já houve emissão para esta composição. A correção financeira exige tratamento próprio.");
+    }
+    const now = new Date().toISOString();
+    const detached = await prepareCashCountingSessionOperatorDetachment(transaction, { sessionId, sessionOperatorId: id, closureId: row!.closureId,
+      operatorId: row!.operatorId, workspaceId: context.workspace_id, actor, authorizationContext: context, now });
+    const policyDoc = await transaction.get(financialDbAdmin.collection("cashDepositPeriodPolicies").doc(cashDepositPeriodPolicyId(context.workspace_id, row!.year, row!.month)));
+    const policy = cashDepositPolicyFromDocument(policyDoc.data(), row!.depositPolicy);
+    const revised: CashCountingSessionOperator = { ...row!, version: input.expectedVersion + 1, countedCashCents: input.countedCashCents,
+      countedBy: actor.userId, countedAt: now, depositPolicy: policy, depositEligibleCents: policy === "dre_only" ? 0 : input.countedCashCents };
+    const uncomposed = { ...session, ...detached.sessionUpdate, denominations: [], denominationTotalCents: 0, noteTotalCents: 0, coinTotalCents: 0,
+      coinPendingExchangeCents: 0, coinExchangedCents: 0, coinReturnedToTillCents: 0, denominationsConfirmedAt: null, denominationsConfirmedBy: null };
+    const next = addManualCountToSession(uncomposed, revised, now);
+    const audit = sessionAudit({ workspaceId: context.workspace_id, sessionId, action: "manual_count_corrected", actor, now,
+      metadata: { recordId: id, expectedVersion: input.expectedVersion, version: revised.version, reason: input.reason,
+        previous: { countedCashCents: row!.countedCashCents, countedBy: row!.countedBy, countedAt: row!.countedAt }, countedCashCents: revised.countedCashCents } });
+    for (const item of detached.compositionItemRefs) transaction.delete(item);
+    for (const batch of detached.compositionBatchRefs) transaction.delete(batch);
+    for (const lock of detached.locks) transaction.set(lock.ref, lock.value);
+    transaction.set(ref, revised); transaction.set(source.ref, { ...source.claim!, version: revised.version });
+    transaction.set(sessionRef, next); transaction.set(financialDbAdmin.collection(SESSION_AUDIT).doc(audit.id), audit);
+    return { record: revised, session: next, capabilities: depositCountCapabilities() };
+  });
+}
+
+export async function lookupDepositCount(scope: { workspaceId: string; kioskId: string; refDate: string; operatorId: string }, context: ServerUserContext) {
+  assertCashClosureAccess(context, "approve", scope.kioskId);
+  if (scope.workspaceId !== context.workspace_id) countingFailure("SCOPE", "Consulta fora do workspace.", "AUTHORIZATION");
+  return financialDbAdmin.runTransaction(async transaction => {
+    const key = await readCountingClaim(transaction, scope);
+    if (key.claim?.source === "manual_deposit") {
+      const session = await transaction.get(financialDbAdmin.collection(SESSIONS).doc(key.claim.sessionId!));
+      if (!session.exists) countingFailure("CLAIM_INVALID", "Sessão original ausente.");
+      assertDepositCountSessionAccess(context, normalizeSession(snapshotValue<CashCountingSession>(session)), "view");
+      const value = await readIndependentCount(transaction, scope, context);
+      return { state: "counted" as const, record: value.record, key: key.ref.id };
+    }
+    const legacy = await inspectLegacyDepositSource(transaction, scope, context, "view");
+    if (legacy.legacyRecord) {
+      const session = await transaction.get(financialDbAdmin.collection(SESSIONS).doc(legacy.legacyRecord.sessionId));
+      if (!session.exists) countingFailure("LEGACY_REFERENCE", "Sessão original ausente.");
+      assertDepositCountSessionAccess(context, normalizeSession(snapshotValue<CashCountingSession>(session)), "view");
+      return { state: "legacy_approval" as const, record: legacy.legacyRecord };
+    }
+    if (key.claim || legacy.financiallyBound) return { state: "legacy_bound" as const, reasonCode: "REVIEW_EXISTING_FINANCIAL_LINK" as const };
+    if (legacy.draft) return { state: "human_draft" as const, draft: legacy.draft };
+    return { state: "available" as const };
   });
 }

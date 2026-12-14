@@ -155,7 +155,7 @@ function batchHint(batch: CashDepositBatch, cobranca: InterCobrancaDocument | nu
   return { text: batch.paidAt ? `Pago em ${new Date(batch.paidAt).toLocaleDateString("pt-BR")}` : "Pago", tone: "muted" };
 }
 
-type InterReadiness = {
+export type InterReadiness = {
   ready: boolean;
   environment: "sandbox" | "production";
   reason: string | null;
@@ -175,20 +175,20 @@ function formatCnpj(value: string) {
     : value;
 }
 
-function formatShortDate(value: string | undefined) {
+export function formatShortDate(value: string | undefined) {
   if (!value) return "—";
   const [, month, day] = value.split("-");
   return `${day}/${month}`;
 }
 
-function calendarDateFromKey(value: string | undefined) {
+export function calendarDateFromKey(value: string | undefined) {
   const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return undefined;
   const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
-function calendarDateKey(value: Date) {
+export function calendarDateKey(value: Date) {
   const year = value.getFullYear();
   const month = String(value.getMonth() + 1).padStart(2, "0");
   const day = String(value.getDate()).padStart(2, "0");
@@ -219,11 +219,11 @@ type DepositReport = {
   openOrLockedBatches: unknown[];
 };
 
-function quantityRecord(values: readonly number[]) {
+export function quantityRecord(values: readonly number[]) {
   return Object.fromEntries(values.map((value) => [value, 0])) as Record<number, number>;
 }
 
-function sessionQuantityRecord(session: CashCountingSession) {
+export function sessionQuantityRecord(session: CashCountingSession) {
   const quantities = quantityRecord(CASH_COUNTING_DENOMINATION_VALUES_CENTS);
   for (const denomination of session.denominations) {
     quantities[denomination.valueCents] = denomination.quantity;
@@ -231,7 +231,7 @@ function sessionQuantityRecord(session: CashCountingSession) {
   return quantities;
 }
 
-function DenominationGrid({
+export function DenominationGrid({
   values,
   quantities,
   setQuantities,
@@ -276,7 +276,7 @@ function DenominationBreakdown({
   </div>;
 }
 
-export function CashDepositsPage({ focusSessionId }: { focusSessionId?: string } = {}) {
+export function CashDepositsPage({ focusSessionId, embedded = false }: { focusSessionId?: string; embedded?: boolean } = {}) {
   const { firebaseUser, permissions } = useAuth();
   const { toast } = useToast();
   const [batches, setBatches] = useState<CashDepositBatch[]>([]);
@@ -602,8 +602,9 @@ export function CashDepositsPage({ focusSessionId }: { focusSessionId?: string }
     return <PageContainer variant="compact" surface><div className="rounded-xl border p-8 text-sm text-muted-foreground">Seu perfil não possui acesso aos depósitos em dinheiro.</div></PageContainer>;
   }
 
-  return <PageContainer variant="wide" surface className="space-y-6 pb-10">
-    <PageHero
+  const Frame = embedded ? "div" : PageContainer;
+  return <Frame {...(embedded ? {} : { variant: "wide" as const, surface: true })} className="space-y-6 pb-10">
+    {!embedded && <PageHero
       kicker="Financeiro · Controle de caixa"
       title="Depósitos em dinheiro"
       subtitle="Composição física, emissão de boletos e troca de moedas."
@@ -620,7 +621,8 @@ export function CashDepositsPage({ focusSessionId }: { focusSessionId?: string }
         </Button>
         <Button variant="on-dark-secondary" size="md" onClick={() => void load()} disabled={loading}><RefreshCw className={cn("mr-2 h-4 w-4", loading && "animate-spin")} />Atualizar</Button>
       </>}
-    />
+    />}
+    {embedded && <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => void loadReport()} disabled={reportLoading}>Relatórios</Button><Button variant="outline" onClick={() => void load()} disabled={loading}>Atualizar depósitos</Button></div>}
 
     {!inter.ready && <div className="flex w-full items-start gap-3 rounded-xl border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-sm text-ds-alert-ink">
       <Info className="h-4 w-4 shrink-0" />
@@ -767,7 +769,7 @@ export function CashDepositsPage({ focusSessionId }: { focusSessionId?: string }
             {cobranca.codigoSolicitacao && ["requested", "issued", "marked_received"].includes(cobranca.status) && permissions.financial.cashDeposits.cancel && <Button variant="danger-link" size="xs" className="self-start px-0" onClick={() => setCancelBatch(detail)}>Cancelar boleto</Button>}
           </PanelSection>}
 
-          {detail.countingSessionId && <Link href={`/dashboard/financial/cash-closures/sessions/${detail.countingSessionId}`} className="text-xs font-bold text-ds-accent-ink hover:underline">Abrir sessão de contagem {detail.countingSessionId.slice(0, 8)} ›</Link>}
+          {permissions.financial.cashClosures.view && detail.countingSessionId && <Link href={`/dashboard/financial/cash-counting-sessions/${detail.countingSessionId}`} className="text-xs font-bold text-ds-accent-ink hover:underline">Abrir sessão de contagem {detail.countingSessionId.slice(0, 8)} ›</Link>}
 
           {canIssue && <div className="sticky bottom-0 -mx-6 -mb-5 mt-auto flex justify-end gap-2 border-t border-ds-divider bg-ds-warm px-6 py-4"><Button variant="ds-ghost" size="md" className="mr-auto" onClick={() => setDetailId(null)}>Fechar</Button><Button variant="primary-modal" size="md" disabled={!permissions.financial.cashDeposits.issue} onClick={() => { setDetailId(null); void prepareIssue(detail); }}><Barcode className="h-4 w-4" />{["failed", "cancelled"].includes(detail.status) ? "Reemitir boleto" : "Emitir boleto"}</Button></div>}
         </>;
@@ -846,7 +848,7 @@ export function CashDepositsPage({ focusSessionId }: { focusSessionId?: string }
         <DialogFooter><Button variant="outline" onClick={() => setCancelBatch(null)}>Voltar</Button><Button variant="destructive" onClick={() => void cancelSelected()} disabled={!cancelReason.trim() || submitting}>{submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Cancelar boleto</Button></DialogFooter>
       </DialogContent>
     </Dialog>
-  </PageContainer>;
+  </Frame>;
 }
 
 function Metric({ label, value }: { label: string; value: string }) {

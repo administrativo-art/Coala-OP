@@ -187,7 +187,7 @@ function EditorSession({
 }) {
   const router = useRouter();
   const request = useAuthenticatedApi();
-  const { activeUsers, loading: usersLoading } = useAuth();
+  const { activeUsers, loading: usersLoading } = useAuth({ directory: true });
   const kind = opened.kind;
   const isTemplate = kind === "template";
   const sourceId = opened.kind === "template" ? opened.template.id : opened.document.id;

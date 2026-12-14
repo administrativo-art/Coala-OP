@@ -21,18 +21,17 @@ export async function readAbsenceAttachment(actor: ServerUserContext, requestId:
   const attachment = request.attachments.find((file) => file.id === fileId);
   if (!attachment || attachment.deletion) throw deny();
   const owner = request.beneficiaryUid === actor.decoded.uid;
-  const custodian = request.custodianDpUid === actor.decoded.uid && actor.decoded.uid !== request.beneficiaryUid
+  const scopedReviewer = actor.decoded.uid !== request.beneficiaryUid && actor.decoded.uid !== request.requesterUid
     && (actor.isDefaultAdmin || actor.permissions.dp.requests.review === true)
     && canAccessUnit(actor.userDoc, request.unitId, { isDefaultAdmin: actor.isDefaultAdmin });
   let reviewer = false;
-  if (!owner && !custodian && request.status === 'in_review' && request.stage
-    && request.assignedReviewerIds.includes(actor.decoded.uid)
-    && (actor.isDefaultAdmin || actor.permissions.dp.requests.review === true)
-    && canAccessUnit(actor.userDoc, request.unitId, { isDefaultAdmin: actor.isDefaultAdmin })) {
-    const live = await resolveAbsenceApprovers(request.policySnapshot, request.stage, request.beneficiaryUid, request.unitId);
+  if (!owner && scopedReviewer) {
+    const stage = request.status === 'in_review' && request.stage ? request.stage : 'dp';
+    const live = await resolveAbsenceApprovers(request.policySnapshot, stage, request.beneficiaryUid,
+      request.unitId, request.workspaceId, request.requesterUid);
     reviewer = live.reviewerIds.includes(actor.decoded.uid);
   }
-  if (!owner && !custodian && !reviewer) throw deny();
+  if (!owner && !reviewer) throw deny();
   if (!await store.verify(attachment.storagePath, attachment.generation, attachment.sha256)) throw deny();
   const bytes = await store.read(attachment.storagePath, attachment.generation);
   if (bytes.length !== attachment.size || createHash('sha256').update(bytes).digest('hex') !== attachment.sha256) throw deny();

@@ -8,7 +8,7 @@ export type EffectiveMarking<T> = T & { treatment: 'original' | 'discarded' | 'i
  */
 export function applyTreatments<T extends { receiptId: string; markedAt: string }>(
   originals: T[],
-  treatments: { type: 'discard' | 'inclusion'; originalReceiptId?: string | null; markedAt?: string | null; adjustmentId: string; executionUnitId?: string | null }[],
+  treatments: { id?: string; type: 'discard' | 'inclusion'; originalReceiptId?: string | null; markedAt?: string | null; adjustmentId: string; executionUnitId?: string | null }[],
   makeIncluded: (treatment: { markedAt: string; adjustmentId: string; executionUnitId?: string | null }) => T,
 ) {
   const discarded = new Map(treatments.filter((item) => item.type === 'discard' && item.originalReceiptId)
@@ -19,7 +19,7 @@ export function applyTreatments<T extends { receiptId: string; markedAt: string 
       : { ...marking, treatment: 'original' as const }),
     ...treatments.filter((item) => item.type === 'inclusion' && item.markedAt).map((item) => ({
       ...makeIncluded({ markedAt: item.markedAt as string, adjustmentId: item.adjustmentId, executionUnitId: item.executionUnitId }),
-      treatment: 'included' as const, adjustmentId: item.adjustmentId,
+      ...(item.id ? { receiptId: item.id } : {}), treatment: 'included' as const, adjustmentId: item.adjustmentId,
     })),
   ];
   return all;

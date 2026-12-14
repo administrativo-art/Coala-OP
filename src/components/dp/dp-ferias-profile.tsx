@@ -349,7 +349,7 @@ export function DPFeriasProfile({
   userId,
   initialWorkflowVacationId,
 }: DPFeriasProfileProps) {
-  const { users, permissions } = useAuth();
+  const { users, permissions } = useAuth({ directory: true });
   const { deleteVacation } = useDP();
   const { vacations, calendars, vacationsLoading, vacationsError } = useDPBootstrap();
   const { toast } = useToast();

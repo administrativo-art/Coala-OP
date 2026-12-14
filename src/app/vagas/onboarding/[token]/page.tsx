@@ -1,5 +1,6 @@
 "use client";
 
+import { apiErrorMessage } from "@/lib/api-error-message";
 import React, { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Clock3, FileUp, Loader2, Paperclip, Send, X } from "lucide-react";
@@ -87,7 +88,7 @@ type PublicOnboarding = {
   } | null;
 };
 
-type ChildAnswer = { birthDate: string; name: string; cpf: string };
+type ChildAnswer = { birthDate: string; name: string; cpf: string; incomeTaxDependent: boolean };
 
 type FormalizationAnswers = {
   fullName: string;
@@ -210,6 +211,7 @@ function asChildren(value: unknown, count: number): ChildAnswer[] {
       birthDate: /^\d{4}-\d{2}-\d{2}$/.test(birthDate) ? birthDate : "",
       name: asString(data.name),
       cpf: asString(data.cpf),
+      incomeTaxDependent: data.incomeTaxDependent === true,
     };
   });
 }
@@ -362,7 +364,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
     fetch(`/api/hr/onboarding/public/${token}`, { cache: "no-store" })
       .then(async response => {
         const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Link de onboarding não encontrado.");
+        if (!response.ok) throw new Error(apiErrorMessage(payload, "Link de onboarding não encontrado."));
         return payload;
       })
       .then((payload: PublicOnboarding) => {
@@ -456,7 +458,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
     setAnswers(current => ({
       ...current,
       childrenCount: count,
-      children: Array.from({ length: count }, (_, index) => current.children[index] ?? { birthDate: "", name: "", cpf: "" }),
+      children: Array.from({ length: count }, (_, index) => current.children[index] ?? { birthDate: "", name: "", cpf: "", incomeTaxDependent: false }),
     }));
   }
 
@@ -478,7 +480,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
     }));
   }
 
-  function setChildField(index: number, field: keyof ChildAnswer, value: string) {
+  function setChildField(index: number, field: keyof ChildAnswer, value: string | boolean) {
     setAnswers(current => ({
       ...current,
       children: current.children.map((child, childIndex) => childIndex === index ? { ...child, [field]: value } : child),
@@ -590,7 +592,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
-        throw new Error(payload?.error ?? "Falha ao enviar onboarding.");
+        throw new Error(apiErrorMessage(payload, "Falha ao enviar onboarding."));
       }
       const updated = await response.json();
       setData(updated);
@@ -1003,6 +1005,10 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
                               ? "A documentação exigida será listada no bloco de salário-família abaixo."
                               : "Nenhuma documentação de salário-família exigida pela idade informada."}
                           </p>
+                          <label className="flex items-center gap-2 text-xs font-semibold md:col-span-2">
+                            <input type="checkbox" checked={child.incomeTaxDependent} onChange={event => setChildField(index, "incomeTaxDependent", event.target.checked)} />
+                            Declaro este filho como dependente para o imposto de renda na folha
+                          </label>
                         </div>
                       ) : (
                         <p className="mt-1 text-[11px] font-semibold text-[#5B4C5B]">

@@ -72,7 +72,7 @@ interface Props {
 }
 
 export function DPFeriasDrawer({ userId, canEdit, canApprove, onOpenChange }: Props) {
-  const { users } = useAuth();
+  const { users } = useAuth({ directory: true });
   const { vacations, units, calendars } = useDPBootstrap();
 
   const user = userId ? users.find(u => u.id === userId) : undefined;

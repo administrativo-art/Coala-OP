@@ -7,7 +7,7 @@ import { validateConsumptionReports, validateBaseProducts, generateDataIntegrity
 import { type ConsumptionReport, type BaseProduct } from '@/types';
 
 export function useValidatedConsumptionData() {
-  const { history: rawReports, loading: loadingReports, addReport: rawAddReport, deleteReport } = useConsumptionAnalysis();
+  const { history: rawReports, loading: loadingReports, error, addReport: rawAddReport, deleteReport } = useConsumptionAnalysis();
   const { baseProducts: rawBaseProducts, loading: loadingBases } = useBaseProducts();
   const { kiosks, loading: loadingKiosks } = useKiosks();
 
@@ -52,8 +52,8 @@ export function useValidatedConsumptionData() {
     baseProducts,
     integrityReport,
     isLoading: loadingReports || loadingBases || loadingKiosks,
-    error: null,
-    hasValidData: reports.length > 0,
+    error,
+    hasValidData: !error && reports.length > 0,
     addReport,
     deleteReport,
   };

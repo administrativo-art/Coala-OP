@@ -129,6 +129,12 @@ class TimeRulesTest {
         assertEquals("credit", TimeRules.bankGroup("bank_credit"))
         assertEquals("payroll", TimeRules.bankGroup("payroll_discount"))
         assertEquals("review", TimeRules.bankGroup("review_required"))
+        assertEquals("payroll", TimeRules.bankGroup("payroll_indemnity"))
+        assertEquals("Intervalo ou descanso para a folha", TimeRules.bankNatureText("payroll_indemnity"))
+        assertEquals("Descanso de 11 horas entre jornadas não concedido", TimeRules.bankReasonText("rest_suppressed"))
+        assertEquals("Intervalo de descanso e refeição não concedido", TimeRules.bankReasonText("break_suppressed"))
+        assertEquals(true, TimeRules.nightNotice(60, true).contains("entra no cálculo"))
+        assertEquals(true, TimeRules.nightNotice(60, false).contains("seguem para conferência"))
     }
     @Test fun localPreservationOnlyCoversAnExplicitHlbOutage() {
         val hlbOutage = options.copy(officialClock = OfficialClock(false, issue = "REP_P_TIME_UNAVAILABLE"), mode = "pilot")
@@ -244,7 +250,12 @@ class TimeRulesTest {
         val treatments = listOf(Treatment("t1", "a", "2026-10-18", "discard", "r2"), Treatment("t2", "b", "2026-10-18", "inclusion", null, "2026-10-18T16:00:00-03:00", "slz"))
         val day = TimeRules.day("2026-10-18", markings, treatments)
         assertEquals(listOf("08:00", "08:01", "16:00"), day.map { it.time })
-        assertTrue(day[1].discarded); assertTrue(day[2].included); assertNull(day[2].receiptId)
+        assertEquals(listOf<String?>("r1", "r2", "t2"), day.map { it.receiptId })
+        assertEquals(listOf<Long?>(1L, 2L, null), day.map { it.nsr })
+        assertEquals(listOf(false, true, false), day.map { it.discarded })
+        assertEquals(listOf(false, false, true), day.map { it.included })
+        // A original desconsiderada mantém o comprovante. Na inclusão, o id do tratamento só serve de alvo de ajuste.
+        assertEquals(listOf<String?>("available", "available", null), day.map { it.receiptStatus })
         assertEquals("comprovante-ponto-2026-10-18-nsr-2.pdf", TimeRules.receiptFileName(markings[1].markedAt, 2))
         assertEquals("comprovante-ponto-2026-10-18-ensaio-sequencia-2.pdf", TimeRules.receiptFileName(markings[1].markedAt, 2, true))
     }
@@ -464,5 +475,30 @@ class TimeRulesTest {
         val additional = listOf(TimeBankStatementLine("2026-11-03", "2026-11", 0, TimeBankLineValue("bank_credit", 40, "worked_more", "domingo", 100.0)))
         assertFalse(TimeRules.dayEquationExplainsLines(additional))
         assertFalse(TimeRules.dayEquationExplainsLines(credit + credit))
+    }
+
+    @Test fun breakStatusHasNoToleranceAndCoverageAllowsOneHour() {
+        fun marking(id: String, time: String, purpose: String) = OwnMarking(id, "2026-12-01", id.drop(1).toLong(),
+            "2026-12-01T$time:00-03:00", "slz", "01", "available", classification = MarkingClassification(purpose))
+        fun now(time: String) = java.time.OffsetDateTime.parse("2026-12-01T$time:00-03:00").toInstant().toEpochMilli()
+        val zone = ZoneId.of("America/Fortaleza")
+        val fixed = OwnShift("2026-12-01", "work", "09:00", "15:15", breakType = "fixed", breakStart = "12:00", breakEnd = "12:15",
+            breakDurationMinutes = 15, toleranceMinutes = 5)
+        val over = listOf(marking("r1", "09:00", "journey_start"), marking("r2", "12:00", "break_start"), marking("r3", "12:18", "break_end"))
+        val noTolerance = TimeRules.breakStatus(fixed, over, now("12:20"), zone)
+        assertEquals(com.coalaone.go.domain.BreakLevel.DANGER, noTolerance?.level)
+        assertEquals("O intervalo não tem tolerância.", noTolerance?.detail)
+
+        val coverage = fixed.copy(coverage = true, referenceMinutes = 480)
+        val during = TimeRules.breakStatus(coverage, over.take(2), now("12:20"), zone)
+        assertFalse(during?.level == com.coalaone.go.domain.BreakLevel.DANGER)
+        assertTrue(during?.detail.orEmpty().contains("Vai estender além de 6h? Faça 1h de intervalo numa pausa só."))
+        assertEquals(com.coalaone.go.domain.BreakLevel.DANGER, TimeRules.breakStatus(coverage,
+            listOf(marking("r1", "09:00", "journey_start"), marking("r2", "12:00", "break_start"), marking("r3", "13:05", "break_end")), now("13:06"), zone)?.level)
+        // Mesma condição da web: sem carga maior que o turno, noturno ou manual, não é cobertura.
+        assertFalse(TimeRules.coverageDay(coverage.copy(referenceMinutes = 360)))
+        assertFalse(TimeRules.coverageDay(coverage.copy(overnight = true)))
+        assertFalse(TimeRules.coverageDay(coverage.copy(manualOrder = 1)))
+        assertTrue(TimeRules.coverageDay(coverage))
     }
 }

@@ -31,6 +31,17 @@ import javax.inject.Inject
 data class TimeState(val options: TimeOptions? = null, val clockOffset: Long? = null, val clockSource: ClockSource = ClockSource.NONE, val unitId: String? = null,
     val today: LocalDate = LocalDate.now(), val month: YearMonth = YearMonth.now(), val markings: List<OwnMarking> = emptyList(), val shifts: List<OwnShift> = emptyList(),
     val automaticAbsences: Set<String> = emptySet(),
+    val dayCorrections: List<DayCorrection> = emptyList(),
+    /** Tela Pendências do ponto: respostas do RH e pedidos recusados dos meses com pendência. */
+    val pendingCorrections: List<DayCorrection> = emptyList(),
+    val rejectedAdjustments: List<Adjustment> = emptyList(),
+    /** Falso até a lista de dias ser lida ao menos uma vez: sem leitura a tela não afirma que está tudo em dia. */
+    val pendingRead: Boolean = false,
+    val pendingDetailsFailed: Boolean = false,
+    val pendingDetailsRead: Boolean = false,
+    /** Pedidos dos meses com pendência, para vincular à resposta ao RH. */
+    val pendingAdjustments: List<Adjustment> = emptyList(),
+    val pendingDays: List<PendingDayItem> = emptyList(),
     val adjustments: List<Adjustment> = emptyList(), val treatments: List<Treatment> = emptyList(), val truncated: Boolean = false, val last: MarkingResponse? = null, val sentAdjustment: Adjustment? = null,
     val bank: TimeBankResponse? = null, val bankDate: String? = null, val mirror: MirrorStatus? = null, val mirrorCompetence: String? = null,
     val mirrorYear: Int? = null, val mirrors: Map<String, MirrorStatus> = emptyMap(),
@@ -38,7 +49,11 @@ data class TimeState(val options: TimeOptions? = null, val clockOffset: Long? = 
     val offlineIssue: String? = null, val offlineReady: Boolean = false,
     val monthDataAvailable: Boolean = false,
     val journeyTrackingActive: Boolean = false, val journeyClosurePromptDate: String? = null,
-    val closedJourneyDate: String? = null, val dayLoad: DayLoad = DayLoad.PENDING)
+    val closedJourneyDate: String? = null, val dayLoad: DayLoad = DayLoad.PENDING,
+    /** Dias calculados no servidor (contrato central) e pedidos de revisão do mês; vazios se a leitura falhar. */
+    val serverDays: Map<String, ServerDay> = emptyMap(), val reviewRequests: List<ReviewRequest> = emptyList(),
+    /** "Hoje" do servidor (fuso do negócio), a mesma referência dos dias calculados. */
+    val serverToday: String? = null)
 /** Whether today's punches and shift are known: a punch is never suggested or confirmed over an unread day. */
 enum class DayLoad { PENDING, READ, UNREAD }
 /** The attempt the screen resends as is: its purpose and unit cannot change, and the time is when it was first tried. */
@@ -199,6 +214,27 @@ data class PendingAttempt(val purpose: String?, val unitId: String?, val firstTr
         mutable.update { it.copy(bank = bank, bankDate = workDate) }
     }
     fun month(month: YearMonth) = serverRun { readMonth(month) }
+    /** Leitura de apoio, fora do `run`: não disputa com as ações da tela e a falha só avisa. */
+    private var pendingDetailsJob: kotlinx.coroutines.Job? = null
+    fun loadPendingDetails() {
+        // Só a leitura mais nova vale: uma antiga não pode reabrir uma resposta já enviada.
+        pendingDetailsJob?.cancel()
+        pendingDetailsJob = viewModelScope.launch {
+            val current = YearMonth.from(mutable.value.today)
+            val months = (mutable.value.pendingDays.map { YearMonth.from(LocalDate.parse(it.date)) } + current + current.minusMonths(1)).distinct()
+            try {
+                val corrections = months.flatMap { api.dayCorrections(it.toString()).items }
+                val adjustments = months.flatMap { api.adjustments(it.toString()).adjustments }
+                mutable.update { it.copy(pendingCorrections = corrections, rejectedAdjustments = TimeRules.rejectedWithoutNewer(adjustments), pendingAdjustments = adjustments, pendingDetailsFailed = false, pendingDetailsRead = true) }
+            } catch (cause: CancellationException) { throw cause } catch (_: Exception) { mutable.update { it.copy(pendingDetailsFailed = true) } }
+        }
+    }
+    /** "Revisei este dia": confirmação organizacional; não altera batidas nem o espelho. */
+    fun markReviewed(requestId: String) = serverRun("Revisão registrada.") {
+        val result = api.markReviewed(requestId, ReviewAction())
+        mutable.update { current -> current.copy(reviewRequests = current.reviewRequests.map {
+            if (it.id == requestId) it.copy(status = result.status, reviewedAt = result.reviewedAt) else it }) }
+    }
     fun selectAuxiliaryMonth(month: YearMonth) { mutable.update { it.copy(month = month) } }
     /** Back from the background: only the options and the official reading, so the clock and the block are current. */
     fun retryOfflineAuthorization() { appAttestation?.retry(); refreshClock() }
@@ -221,14 +257,28 @@ data class PendingAttempt(val purpose: String?, val unitId: String?, val firstTr
         val (start, end) = TimeRules.monthRange(month)
         val key = month.toString()
         val markings = api.markings(start, end); val shifts = api.timeMonth(key); val adjustments = api.adjustments(key)
+        val dayCorrections = api.dayCorrections(key)
+        // Contrato central: a falha não impede o mês; o app volta ao cálculo local até a próxima leitura.
+        val view = try { api.monthView(key) } catch (cause: CancellationException) { throw cause } catch (_: Exception) { null }
+        // A lista junta vários meses; falha nela não impede o mês.
+        val pending = try { api.pendingDays() } catch (cause: CancellationException) { throw cause } catch (_: Exception) { null }
         mutable.update { current ->
-            val scheduledUnit = shifts.shifts.firstOrNull { it.date == current.today.toString() && it.type == "work" }?.unitId
+            val date = current.today.toString()
+            val segments = TimeRules.manualSegments(shifts.shifts, date)
+            val scheduledUnit = if (segments.isNotEmpty())
+                TimeRules.currentManualSegment(segments, markings.markings, date)?.unitId
+            else shifts.shifts.firstOrNull { it.date == date && it.type == "work" }?.unitId
             current.copy(month = month, monthDataAvailable = true, markings = markings.markings, truncated = markings.truncated || shifts.truncated, shifts = shifts.shifts,
                 automaticAbsences = shifts.automaticAbsences.toSet(),
-                adjustments = adjustments.adjustments, treatments = adjustments.treatments,
+                serverDays = view?.monthDays?.takeIf { it.month == key }?.days?.associateBy { it.date } ?: emptyMap(),
+                reviewRequests = view?.reviewRequests ?: emptyList(),
+                serverToday = view?.monthDays?.takeIf { it.month == key }?.today,
+                adjustments = adjustments.adjustments, treatments = adjustments.treatments, dayCorrections = dayCorrections.items,
+                pendingDays = pending?.items ?: current.pendingDays,
+                pendingRead = pending != null || current.pendingRead,
                 dayLoad = if (month == YearMonth.from(current.today)) DayLoad.READ else DayLoad.PENDING,
                 // The unit is never chosen by hand: the shift's unit when it is released, otherwise the person's first unit.
-                unitId = scheduledUnit?.takeIf { id -> current.options?.executionUnits?.any { it.id == id } == true }
+                unitId = if (attempt != null) current.unitId else scheduledUnit?.takeIf { id -> current.options?.executionUnits?.any { it.id == id } == true }
                     ?: current.options?.executionUnits?.firstOrNull()?.id ?: current.unitId)
         }
     }
@@ -497,6 +547,12 @@ data class PendingAttempt(val purpose: String?, val unitId: String?, val firstTr
         val competence = mutable.value.month.toString()
         then(cacheFile(directory, "time-documents", "espelho-ponto-$competence.pdf", api.mirrorPdf(competence)))
     }
+    fun respondToDayCorrection(item: DayCorrection, reason: String, adjustmentId: String?) = serverRun("Resposta enviada ao RH.") {
+        val updated = api.respondToDayCorrection(DayCorrectionResponse(id = item.id, expectedVersion = item.version, reason = reason.trim(), adjustmentId = adjustmentId))
+        mutable.update { current -> current.copy(pendingCorrections = current.pendingCorrections.map { if (it.id == updated.id) updated else it }) }
+        readMonth(mutable.value.month)
+    }
+
     fun requestAdjustment(attemptId: String, workDate: String, operations: List<AdjustmentRequestOperation>, reason: String) = serverRun {
         val state = mutable.value
         val unitToday = LocalDate.parse(TimeRules.workDate(officialNow(state), TimeRules.unitZone(state.options, state.unitId)))
@@ -558,7 +614,7 @@ private data class AbsenceAttempt(val idempotencyKey: String = UUID.randomUUID()
         mutable.update { it.copy(sentShiftSwap = created, shiftSwaps = api.shiftSwaps().requests, shiftSwapOptions = api.shiftSwapOptions()) }
     }
     fun decideShiftSwap(request: ShiftSwapRequest, action: String, reason: String? = null) = serverRun(
-        if (action == "accept") "Troca aceita e escala atualizada." else if (action == "reject") "Troca recusada." else "Proposta cancelada.") {
+        if (action == "accept") "Aceite registrado. A troca aguarda aprovação do DP." else if (action == "reject") "Troca recusada." else "Proposta cancelada.") {
         api.decideShiftSwap(request.id, ShiftSwapDecision(action, request.version, UUID.randomUUID().toString(), reason))
         mutable.update { it.copy(shiftSwaps = api.shiftSwaps().requests, shiftSwapOptions = api.shiftSwapOptions()) }
     }

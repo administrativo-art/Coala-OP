@@ -2,14 +2,12 @@
  * sync.ts — CFs de sincronização do módulo RH.
  *
  * syncRhAccessCache: espelha PermissionSet.dp.rh_role → coala-rh/rh_access_cache
- * syncFromBizneo:    sync diário Bizneo → coala-rh/employees (substitui syncBizneoUsersMonthly na Fase 3A)
  * manualSyncFromBizneo: trigger manual via onCall (admin only)
  */
 
 import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
-import { onSchedule } from 'firebase-functions/v2/scheduler';
 import {
   listUsers,
   getUserDetail,
@@ -320,18 +318,6 @@ async function runSync(source: 'scheduled' | 'manual'): Promise<{
 
   return { employee_count: users.length, updated_count: updated, error_count: errors.length, errors };
 }
-
-export const syncFromBizneo = onSchedule(
-  { schedule: '0 3 * * *', timeZone: BRT, secrets: ['BIZNEO_TOKEN'] },
-  async () => {
-    if (!BIZNEO_COLLABORATOR_IMPORT_ENABLED) {
-      console.log('[syncFromBizneo] Importação de colaboradores do Bizneo desativada por política operacional.');
-      return;
-    }
-    const result = await runSync('scheduled');
-    console.log(`[syncFromBizneo] ${result.employee_count} usuários · ${result.updated_count} atualizados · ${result.error_count} erros`);
-  }
-);
 
 export const manualSyncFromBizneo = onCall(
   { cors: internalAppCors, secrets: ['BIZNEO_TOKEN'] },

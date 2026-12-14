@@ -32,7 +32,7 @@ const formatCurrency = (value: number) => {
 };
 
 export function PriceHistoryModal({ open, onOpenChange, history, simulations }: PriceHistoryModalProps) {
-  const { users } = useAuth();
+  const { users } = useAuth({ directory: true });
 
   const simulationMap = React.useMemo(() => {
     return new Map(simulations.map(s => [s.id, s.name]));

@@ -1,4 +1,7 @@
 import "server-only";
+import type { ServerUserContext } from "@/lib/auth-server";
+import { assertCashClosureAccess } from "../cash-closures/access.server";
+import { readCountingClaim, prepareLegacyCountingClaim, prepareLegacyClosureClaims, countingFailure } from "../cash-counting-sessions/deposit-source.server";
 
 import { randomUUID } from "node:crypto";
 
@@ -144,6 +147,7 @@ async function allocateNextPendingClosure(workspaceId: string, kioskId: string, 
     if (!closureSnapshot.exists) throw new Error("Fechamento do operador não encontrado.");
     const closure = snapshotValue<CashClosure>(closureSnapshot);
     const siblingOperators = siblingSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document));
+    const claim = await prepareLegacyCountingClaim(transaction, { workspaceId, kioskId, refDate: closure.date, operatorId: operator.operatorId });
     const amountCents = operator.cashDeposit.eligibleCents;
     const existingItemSnapshot = await transaction.get(
       financialDbAdmin.collectionGroup("items")
@@ -168,6 +172,7 @@ async function allocateNextPendingClosure(workspaceId: string, kioskId: string, 
       const nextOperator = { ...operator, cashDeposit, updatedAt: now };
       const operators = siblingOperators.map((item) => item.operatorId === operator.operatorId ? nextOperator : item);
       const nextClosure = withCashClosureOperatorAggregate(closure, operators, now);
+      if (claim.value) transaction.set(claim.ref, claim.value);
       transaction.set(operatorDocument.ref, nextOperator);
       transaction.set(closureRef, nextClosure);
       return { closure: nextClosure, allocated: true, repairedIdempotency: true };
@@ -201,6 +206,7 @@ async function allocateNextPendingClosure(workspaceId: string, kioskId: string, 
       };
       const operators = siblingOperators.map((item) => item.operatorId === operator.operatorId ? nextOperator : item);
       const nextClosure = withCashClosureOperatorAggregate(closure, operators, now);
+      if (claim.value) transaction.set(claim.ref, claim.value);
       transaction.set(operatorDocument.ref, nextOperator);
       transaction.set(closureRef, nextClosure);
       return { closure: nextClosure, allocated: false };
@@ -305,6 +311,7 @@ async function allocateNextPendingClosure(workspaceId: string, kioskId: string, 
       now,
     });
 
+    if (claim.value) transaction.set(claim.ref, claim.value);
     transaction.set(targetRef, updatedBatch);
     transaction.set(targetRef.collection("items").doc(itemId), item);
     transaction.set(operatorDocument.ref, nextOperator);
@@ -367,6 +374,7 @@ export async function splitOversizedCashClosure(input: {
       throw new Error("A soma das partes precisa ser igual ao dinheiro elegível do operador.");
     }
 
+    const claim = await prepareLegacyCountingClaim(transaction, { workspaceId: input.workspaceId, kioskId: closure.kioskId, refDate: closure.date, operatorId: operator.operatorId });
     const queueRef = financialDbAdmin.collection(QUEUES).doc(queueId(input.workspaceId, closure.kioskId));
     const queueSnapshot = await transaction.get(queueRef);
     const queue = queueSnapshot.data() ?? {};
@@ -476,6 +484,7 @@ export async function splitOversizedCashClosure(input: {
       now,
     });
     transaction.set(closureRef, nextClosure);
+    if (claim.value) transaction.set(claim.ref, claim.value);
     transaction.set(closureRef.collection(CLOSURE_OPERATORS).doc(nextOperator.id), nextOperator);
     transaction.set(financialDbAdmin.collection("cashClosureAuditLogs").doc(log.id), {
       ...log,
@@ -534,6 +543,24 @@ export async function listCashCoinBalances(workspaceId: string, limit = 100) {
   return snapshot.docs
     .map((document) => snapshotValue<CashCoinBalance>(document))
     .sort((left, right) => left.kioskName.localeCompare(right.kioskName, "pt-BR"));
+}
+
+/** Records, once, who confirmed the physical malote is assembled. Idempotent; only before the boleto exists. */
+export async function assembleCashDepositBatch(input: { workspaceId: string; batchId: string; actor: CashClosureActor }) {
+  const batchRef = financialDbAdmin.collection(BATCHES).doc(input.batchId);
+  return financialDbAdmin.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(batchRef);
+    if (!snapshot.exists) throw new Error("Bloco de depósito não encontrado.");
+    const batch = normalizeCashDepositBatch(snapshotValue<CashDepositBatch>(snapshot));
+    if (batch.workspaceId !== input.workspaceId) throw new Error("Bloco de depósito não encontrado.");
+    if (!batch.countingSessionId) throw new Error("A montagem só se aplica a malotes de sessão de contagem.");
+    if (batch.assembledAt) return batch;
+    if (!["open", "locked", "failed", "cancelled"].includes(batch.status)) throw new Error("O malote não está disponível para montagem.");
+    const now = new Date().toISOString();
+    const next = { ...batch, assembledAt: now, assembledBy: input.actor.userId, updatedAt: now };
+    transaction.set(batchRef, { assembledAt: now, assembledBy: input.actor.userId, updatedAt: now }, { merge: true });
+    return next;
+  });
 }
 
 export async function prepareCashDepositCoinHold(input: {
@@ -775,7 +802,9 @@ export async function reopenCashClosureWithDepositHandling(input: {
   operatorId?: string;
   reason: string;
   actor: CashClosureActor;
+  authorizationContext: ServerUserContext;
 }) {
+  if (!input.authorizationContext || input.authorizationContext.workspace_id !== input.workspaceId) countingFailure("SESSION_FORBIDDEN", "Contexto autorizado obrigatório para reabrir a auditoria.", "AUTHORIZATION");
   const reason = input.reason.trim();
   if (!reason) throw new Error("Informe o motivo da reabertura.");
   const closureRef = financialDbAdmin.collection("cashClosures").doc(input.closureId);
@@ -788,30 +817,38 @@ export async function reopenCashClosureWithDepositHandling(input: {
     const closure = snapshotValue<CashClosure>(closureSnapshot);
     const operators = operatorSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document));
     if (closure.workspaceId !== input.workspaceId) throw new Error("Fechamento não encontrado.");
+    try { assertCashClosureAccess(input.authorizationContext, "reopen", closure.kioskId); }
+    catch { countingFailure("SESSION_FORBIDDEN", "Sem autorização para reabrir esta unidade.", "AUTHORIZATION"); }
     assertCashClosureTransition(closure.status, "reopened");
     const targetOperators = operators.filter((operator) =>
       operator.status === "approved" && (!input.operatorId || operator.operatorId === input.operatorId)
     );
     if (targetOperators.length === 0) throw new Error("Operador finalizado não encontrado.");
-    const sessionBoundTargetCount = targetOperators.filter((operator) => !!operator.countingSessionId).length;
+    const manualIds = new Set<string>();
+    for (const operator of targetOperators) {
+      const source = await readCountingClaim(transaction, { workspaceId: input.workspaceId, kioskId: closure.kioskId, refDate: closure.date, operatorId: operator.operatorId });
+      if (source.claim?.source === "manual_deposit") manualIds.add(operator.operatorId);
+    }
+    const sessionBoundTargetCount = targetOperators.filter((operator) => !manualIds.has(operator.operatorId) && !!operator.countingSessionId).length;
     if (sessionBoundTargetCount > 1) {
       throw new Error("Operadores vinculados a uma sessão de contagem precisam ser reabertos individualmente.");
     }
     const targetOperatorIds = new Set(targetOperators.map((operator) => operator.operatorId));
     const now = new Date().toISOString();
     const sessionDetachments = await Promise.all(targetOperators
-      .filter((operator) => !!operator.countingSessionId)
+      .filter((operator) => !manualIds.has(operator.operatorId) && !!operator.countingSessionId)
       .map((operator) => prepareCashCountingSessionOperatorDetachment(transaction, {
         sessionId: operator.countingSessionId!,
         closureId: closure.id,
         operatorId: operator.operatorId,
         workspaceId: input.workspaceId,
         actor: input.actor,
+        authorizationContext: input.authorizationContext,
         now,
       })));
 
     const batchIds = Array.from(new Set(
-      targetOperators.flatMap((operator) => operator.cashDeposit.manualSplitBatchIds?.length
+      targetOperators.filter(operator => !manualIds.has(operator.operatorId)).flatMap((operator) => operator.cashDeposit.manualSplitBatchIds?.length
         ? operator.cashDeposit.manualSplitBatchIds
         : operator.cashDeposit.batchId
           ? [operator.cashDeposit.batchId]
@@ -917,14 +954,14 @@ export async function reopenCashClosureWithDepositHandling(input: {
       ? {
           ...operator,
           status: "reopened",
-          cashDeposit: hasIssuedHistory
+          cashDeposit: manualIds.has(operator.operatorId) ? operator.cashDeposit : hasIssuedHistory
             ? { ...operator.cashDeposit, status: "adjusted", adjustmentId: adjustment?.id ?? null, pendingSince: now }
             : {
                 ...emptyCashClosureDepositState(),
                 eligibleCents: operator.cashDeposit.eligibleCents,
               },
-          countingSessionId: null,
-          countingSessionFinalizedAt: null,
+          countingSessionId: manualIds.has(operator.operatorId) ? operator.countingSessionId : null,
+          countingSessionFinalizedAt: manualIds.has(operator.operatorId) ? operator.countingSessionFinalizedAt : null,
           reopenedAt: now,
           reopenedBy: input.actor.userId,
           reopenedReason: reason,
@@ -1001,6 +1038,7 @@ export async function finalizeCashDepositAdjustmentForClosure(closureId: string)
     const adjustmentSnapshot = await transaction.get(adjustmentRef);
     if (!adjustmentSnapshot.exists) throw new Error("Ajuste de depósito não encontrado.");
     const adjustment = snapshotValue<CashDepositAdjustment>(adjustmentSnapshot);
+    const claims = await prepareLegacyClosureClaims(transaction, closure.id);
     const deltaCents = closure.cashDeposit.eligibleCents - adjustment.originalCents;
     const now = new Date().toISOString();
     const next: CashDepositAdjustment = {
@@ -1012,6 +1050,7 @@ export async function finalizeCashDepositAdjustmentForClosure(closureId: string)
       status: deltaCents === 0 ? "resolved" : "pending_allocation",
       updatedAt: now,
     };
+    for (const claim of claims) if (claim.value) transaction.set(claim.ref, claim.value);
     transaction.set(adjustmentRef, next);
     transaction.set(closureRef, {
       cashDeposit: {
@@ -1042,7 +1081,9 @@ async function allocateNextPendingCashDepositAdjustment(
     if (pendingSnapshot.empty) return null;
     const adjustmentDocument = pendingSnapshot.docs[0];
     const adjustment = snapshotValue<CashDepositAdjustment>(adjustmentDocument);
+    const claims = await prepareLegacyClosureClaims(transaction, adjustment.closureId);
     if (adjustment.pendingAllocationCents === 0) {
+      for (const claim of claims) if (claim.value) transaction.set(claim.ref, claim.value);
       transaction.set(adjustmentDocument.ref, {
         status: "resolved",
         updatedAt: new Date().toISOString(),
@@ -1162,6 +1203,7 @@ async function allocateNextPendingCashDepositAdjustment(
     };
     const auditId = randomUUID();
 
+    for (const claim of claims) if (claim.value) transaction.set(claim.ref, claim.value);
     if (batchToLock) {
       transaction.set(financialDbAdmin.collection(BATCHES).doc(batchToLock.id), {
         status: "locked",

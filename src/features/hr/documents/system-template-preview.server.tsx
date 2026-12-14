@@ -1,4 +1,6 @@
 /** @jsxImportSource react-pdf-react-server */
+import { renderDreReportPdf } from "@/features/financial/dre/report-pdf";
+import { createDreReportPreview } from "@/features/financial/dre/report-preview";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import React from "react-pdf-react-server";
@@ -112,6 +114,65 @@ async function renderEditorPreview() {
 }
 
 export async function renderSystemDocumentTemplatePreview(template: SystemDocumentTemplate) {
+  if (template.renderer === "payroll_person_bundle") {
+    const { PDFDocument, StandardFonts } = await import("pdf-lib");
+    const { composeClosingPackage } = await import("@/features/dp/time-adjustments/closing-package");
+    const makePage = async (label: string) => {
+      const pdf = await PDFDocument.create({ updateMetadata: false });
+      const font = await pdf.embedFont(StandardFonts.Helvetica);
+      pdf.addPage([595, 842]).drawText(label, { x: 55, y: 760, size: 15, font });
+      return Buffer.from(await pdf.save());
+    };
+    const composed = await composeClosingPackage({ mirror: await makePage("ESPELHO FICTICIO DO MES"),
+      payslip: await makePage("CONTRACHEQUE FICTICIO INDIVIDUAL"), title: "Exemplo de espelho e contracheque",
+      name: "Pessoa de demonstracao", month: "2026-11" });
+    return stampDocumentTemplateDemoPreview(composed.bytes);
+  }
+  if (template.renderer === "payroll_person_refusal") {
+    const { PDFDocument, StandardFonts } = await import("pdf-lib");
+    const { composeClosingPackage } = await import("@/features/dp/time-adjustments/closing-package");
+    const makePage = async (label: string) => {
+      const pdf = await PDFDocument.create({ updateMetadata: false });
+      const font = await pdf.embedFont(StandardFonts.Helvetica);
+      pdf.addPage([595, 842]).drawText(label, { x: 55, y: 760, size: 15, font });
+      return Buffer.from(await pdf.save());
+    };
+    const composed = await composeClosingPackage({ mirror: await makePage("ESPELHO FICTICIO DO MES"),
+      payslip: await makePage("CONTRACHEQUE FICTICIO INDIVIDUAL"), title: "Exemplo de recusa de assinatura",
+      name: "Pessoa de demonstracao", month: "2026-11",
+      refusal: { at: "2026-12-10T15:30:00.000Z", reason: "Motivo fictício informado pela pessoa de demonstração." } });
+    return stampDocumentTemplateDemoPreview(composed.bytes);
+  }
+  if (template.renderer === "payroll_regional_closing") {
+    const { renderAccountantPdf } = await import("@/features/dp/time-adjustments/closing-accountant-pdf");
+    return stampDocumentTemplateDemoPreview(await renderAccountantPdf({
+      competence: "2026-11", version: 2, generatedAt: "2026-12-01", scope: "organization",
+      delivery: { id: "DEMONSTRACAO", rectification: true },
+      companies: [{ legalName: "Empregador de demonstração", cnpj: "00000000000000",
+        people: [{ name: "Pessoa de demonstração", cpf: null, rubrics: [],
+          instruction: "Retificação do fechamento v1, remessa de demonstração. Ajustar o registro existente." }] }], review: [],
+    }));
+  }
+  if (template.renderer === "payroll_statement_composition") {
+    const { PDFDocument, StandardFonts } = await import("pdf-lib");
+    const pdf = await PDFDocument.create({ updateMetadata: false });
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    for (const label of ["ORIGEM CONTABIL FICTICIA A", "ORIGEM CONTABIL FICTICIA B"]) {
+      pdf.addPage([595, 842]).drawText(label, { x: 55, y: 760, size: 15, font });
+    }
+    return stampDocumentTemplateDemoPreview(Buffer.from(await pdf.save()));
+  }
+  if (template.renderer === "payroll_receipt_isolation") {
+    const { PDFDocument, StandardFonts } = await import("pdf-lib");
+    const { renderIsolatedReceiptPage } = await import("@/features/dp/payroll-cycle/receipts.server");
+    const source = await PDFDocument.create();
+    const page = source.addPage([595, 842]);
+    const font = await source.embedFont(StandardFonts.Helvetica);
+    page.drawText("EXEMPLO FICTICIO DE RECIBO INDIVIDUAL", { x: 55, y: 760, size: 15, font });
+    page.drawText("Sem dados pessoais ou valores reais", { x: 55, y: 725, size: 11, font });
+    return stampDocumentTemplateDemoPreview(await renderIsolatedReceiptPage(Buffer.from(await source.save()), 1));
+  }
+  if (template.renderer === "dre_report") return stampDocumentTemplateDemoPreview(await renderDreReportPdf(createDreReportPreview()));
   if (template.renderer === "editor_html") {
     return renderEditorPreview();
   }

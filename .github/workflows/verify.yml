@@ -65,13 +65,13 @@ jobs:
       - name: Verify Firebase rules
         if: github.event_name != 'pull_request' || github.base_ref != 'production'
         run: npm run check:rules
-      - name: Verify application
-        if: github.event_name != 'pull_request' || github.base_ref != 'production'
-        run: npm run verify
       - name: Install Functions dependencies
         if: github.event_name != 'pull_request' || github.base_ref != 'production'
         run: npm ci
         working-directory: functions
+      - name: Verify application
+        if: github.event_name != 'pull_request' || github.base_ref != 'production'
+        run: npm run verify
       - name: Build Functions
         if: github.event_name != 'pull_request' || github.base_ref != 'production'
         run: npm run build

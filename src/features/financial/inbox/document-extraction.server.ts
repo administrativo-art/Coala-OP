@@ -91,7 +91,7 @@ const EXTRACTION_SCHEMA = {
 } as const;
 
 export type FinancialDocumentExtraction = {
-  status: "extracted" | "ocr_extracted" | "needs_ocr" | "empty" | "unsupported" | "failed";
+  status: "extracted" | "ocr_extracted" | "password_required" | "needs_ocr" | "empty" | "unsupported" | "failed";
   method: "pdf_text" | "xml_text" | "plain_text" | "ai_document" | null;
   text: string;
   pageCount: number | null;
@@ -324,7 +324,9 @@ export async function extractFinancialDocument(params: {
     }
     if (!text) return { status: "empty", method: deterministicMethod, text: "", pageCount, hints: null };
     return { status: "extracted", method: deterministicMethod, text, pageCount, hints: null };
-  } catch {
-    return { status: "failed", method: null, text: "", pageCount: null, hints: null };
+  } catch (error) {
+    const passwordRequired = isPdfDocument(params.contentType, params.filename)
+      && (error as { name?: string } | null)?.name === "PasswordException";
+    return { status: passwordRequired ? "password_required" : "failed", method: null, text: "", pageCount: null, hints: null };
   }
 }

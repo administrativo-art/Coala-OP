@@ -49,3 +49,16 @@ describe("momento e travas da publicação", () => {
     assert.equal(isPublishedToEmployee({ documentTypeCode: "ASO_PERIODIC" }), false);
   });
 });
+
+
+test("pacote ADMIN_ONLY não publica nem é visível por flag legada de publicação", () => {
+  const doc = { employeeId: "owner", documentTypeCode: "TIME_CLOSING_PACKAGE", accessPolicyId: "ADMIN_ONLY",
+    publication: { status: "published" as const, at: "2026-12-11T12:00:00Z", by: "admin", source: "manual" as const } };
+  const policy = resolvePublicationPolicy(doc.documentTypeCode);
+  assert.equal(canPublishManually(policy, doc), false);
+  assert.equal(shouldAutoPublish(policy, "signed", { ...doc, signatureRequired: true, signatureStatus: "signed" }), false);
+  assert.equal(isPublishedToEmployee(doc), false);
+  assert.equal(isPublishedToEmployee({ ...doc, signatureRequired: true, signatureStatus: "signed" }), false);
+  assert.equal(isPublishedToEmployee({ ...doc, accessPolicyId: "HR_FINANCE", signatureRequired: true, signatureStatus: "sent" }), false);
+  assert.equal(isPublishedToEmployee({ ...doc, accessPolicyId: "HR_FINANCE", signatureRequired: true, signatureStatus: "signed" }), true);
+});

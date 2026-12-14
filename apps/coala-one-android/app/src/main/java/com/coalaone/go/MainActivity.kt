@@ -1,5 +1,7 @@
 package com.coalaone.go
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -109,11 +111,10 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
                 when {
                     Rules.updateRequired(release, BuildConfig.VERSION_CODE) -> Page("Atualização necessária", feedback, footer = { Action("Baixar atualização", feedback.busy) { update.download(::install) } }) { Text("Atualize o Coala Go para continuar."); LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()) }
                     identity.loading || identity.identity == null || identity.locked -> AuthScreen(session, ::biometric)
-                    !session.mode.simulation && !googleMigration.checked -> GoogleMigrationRequiredScreen(session, googleMigration, checking = true)
                     migrationPoint -> TimeScreen(hiltViewModel(), { migrationPoint = false }, startConfirming = true,
                         onInformAbsence = { migrationPoint = false })
                     !session.mode.simulation && googleMigration.required && !googleMigration.completed ->
-                        GoogleMigrationRequiredScreen(session, googleMigration, checking = false) { migrationPoint = true }
+                        GoogleMigrationRequiredScreen(session, googleMigration) { migrationPoint = true }
                     else -> AppNavigation(session, update, { biometric(enroll = true) }) { confirmDisableBiometric() }
                 }
             }
@@ -156,19 +157,18 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
     }
 }
 
-@Composable private fun GoogleMigrationRequiredScreen(session: SessionViewModel, state: GoogleMigrationState, checking: Boolean,
+@Composable private fun GoogleMigrationRequiredScreen(session: SessionViewModel, state: GoogleMigrationState,
     onRecordPoint: (() -> Unit)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     Page("Atualização do acesso", Feedback(busy = state.loading || state.busy, error = state.error), showConnectivityNotice = false) {
         CardBlock(selected = true) {
-            Text(if (checking) "Preparando seu acesso" else "Vincule sua conta empresarial", style = MaterialTheme.typography.titleLarge)
+            Text("Vincule sua conta empresarial", style = MaterialTheme.typography.titleLarge)
             Text(when {
-                checking -> "Estamos conferindo seu cadastro. Isso costuma levar poucos segundos."
                 state.busy -> state.step ?: "Concluindo a vinculação…"
                 else -> "Seu cadastro e todo o histórico serão mantidos. Toque em prosseguir e escolha ${state.targetEmail ?: "sua conta Google"}."
             }, color = Tokens.muted)
-            if (checking || state.busy) {
+            if (state.busy) {
                 LinearProgressIndicator(progress = { state.progress.coerceIn(.08f, .95f) }, modifier = Modifier.fillMaxWidth())
                 Text("Etapa ${when { state.progress < .3f -> "1 de 3"; state.progress < .7f -> "2 de 3"; else -> "3 de 3" }}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
             } else {
@@ -204,7 +204,7 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
         popExitTransition = { fadeOut(tween(if (motion) 160 else 0)) + slideOutVertically(tween(if (motion) 160 else 0)) { if (motion) 6 else 0 } }) {
         // Ponto's view model lives with the home entry: the home sheet and the Ponto screen share one pending attempt.
         val homeEntry: (androidx.navigation.NavBackStackEntry) -> androidx.navigation.NavBackStackEntry = { nav.getBackStackEntry("home") }
-        composable("home") { entry -> HomeScreen(hiltViewModel(), hiltViewModel(entry), session, update) { nav.navigate(it) } }
+        composable("home") { entry -> HomeScreen(hiltViewModel(), hiltViewModel(entry), hiltViewModel(entry), session, update) { nav.navigate(it) } }
         // Same HomeViewModel as the home entry, so a new photo shows up when the user goes back.
         composable("profile") { entry -> ProfileScreen(hiltViewModel(remember(entry) { nav.getBackStackEntry("home") }), session, update, corporateDevice, back, onPrepareBiometric, onDisableBiometric) }
         composable("count") { CountScreen(hiltViewModel(), back) }
@@ -219,10 +219,13 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
             onInformAbsence = { date -> nav.navigate("requests/absence/$date") }) }
         composable("time/register") { entry -> TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back, startConfirming = true,
             onInformAbsence = { date -> nav.navigate("requests/absence/$date") }) }
+        composable("time/pending") { entry -> TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back, startPending = true,
+            onInformAbsence = { date -> nav.navigate("requests/absence/$date") }) }
         composable("time/day/{date}", arguments = listOf(navArgument("date") { type = NavType.StringType })) { entry ->
             TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back, startDayDetail = entry.arguments?.getString("date"),
                 onInformAbsence = { date -> nav.navigate("requests/absence/$date") })
         }
+        composable("payroll") { entry -> PayrollScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back) }
         composable("requests") { RequestsScreen(hiltViewModel(), back) }
         composable("requests/{tab}/{date}", arguments = listOf(
             navArgument("tab") { type = NavType.StringType }, navArgument("date") { type = NavType.StringType }
@@ -354,7 +357,7 @@ private fun installUpdate(context: android.content.Context, file: File) {
         Text(label, color = Tokens.onDark3, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
-@Composable private fun HomeScreen(vm: HomeViewModel, timeVm: TimeViewModel, session: SessionViewModel, update: UpdateViewModel, navigate: (String) -> Unit) {
+@Composable private fun HomeScreen(vm: HomeViewModel, timeVm: TimeViewModel, payrollVm: PayrollViewModel, session: SessionViewModel, update: UpdateViewModel, navigate: (String) -> Unit) {
     val profileState by vm.profile.collectAsStateWithLifecycle(); val feedback by vm.feedback.collectAsStateWithLifecycle()
     val pending by vm.pending.collectAsStateWithLifecycle(); val release by update.release.collectAsStateWithLifecycle()
     val updateFeedback by update.feedback.collectAsStateWithLifecycle()
@@ -363,6 +366,14 @@ private fun installUpdate(context: android.content.Context, file: File) {
     val developerViewAs by session.developerViewAs.collectAsStateWithLifecycle()
     val owner = LocalOwner.current
     val dataOwner = developerViewAs.targetUserId ?: owner
+    val online = rememberOnline()
+    LaunchedEffect(owner, developerViewAs.targetUserId, online) {
+        payrollVm.bind(owner, developerViewAs.targetUserId != null)
+        payrollVm.refreshHomeNotices()
+    }
+    val noticeRaw by payrollVm.homeNotices.collectAsStateWithLifecycle()
+    val notices = noticeRaw.visibleFor(owner, developerViewAs.targetUserId != null)
+    var alertsExpanded by rememberSaveable(dataOwner) { mutableStateOf(false) }
     // A recomposição ocorre antes do LaunchedEffect: filtre perfil e resumo antigos de forma síncrona.
     val state = profileState.visibleFor(dataOwner)
     val visibleToday = today.visibleFor(dataOwner)
@@ -373,7 +384,6 @@ private fun installUpdate(context: android.content.Context, file: File) {
     val goalUnit = remember(owner) { context.getSharedPreferences("goals", android.content.Context.MODE_PRIVATE).getString("unit:$owner", null) }
     // A entrada e o retorno de qualquer módulo refazem o resumo; o contexto impede vazamento entre alvo DEV e ator real.
     LaunchedEffect(state?.modules, dataOwner) { state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) } }
-    val online = rememberOnline()
     LaunchedEffect(dataOwner, online) {
         vm.refresh(dataOwner)
         state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) }
@@ -389,6 +399,7 @@ private fun installUpdate(context: android.content.Context, file: File) {
                 paused = false
                 vm.refresh(currentDataOwner)
                 currentModules?.let { vm.loadToday(it, goalUnit, currentDataOwner, force = true) }
+                payrollVm.refreshHomeNotices()
             }
         }
         lifecycle.addObserver(observer)
@@ -396,7 +407,11 @@ private fun installUpdate(context: android.content.Context, file: File) {
     }
     var punching by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val greeting = when (java.time.LocalTime.now().hour) { in 5..11 -> "Bom dia"; in 12..17 -> "Boa tarde"; else -> "Boa noite" }
-    Page("Início", feedback.copy(error = feedback.error?.takeUnless { it.startsWith("Sem conexão.") }), onRefresh = { vm.refresh(dataOwner); state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) } }, showConnectivityNotice = false, header = {
+    Page("Início", feedback.copy(error = feedback.error?.takeUnless { it.startsWith("Sem conexão.") }), onRefresh = {
+        vm.refresh(dataOwner)
+        state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) }
+        payrollVm.refreshHomeNotices()
+    }, showConnectivityNotice = false, header = {
         // The greeting is the title; the small brand sits above it and the avatar, on the right, opens the profile.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -414,8 +429,28 @@ private fun installUpdate(context: android.content.Context, file: File) {
             Action("Baixar atualização", updateFeedback.busy) { update.download { file -> installUpdate(context, file) } }
             updateFeedback.error?.let { Text(it, color = Tokens.danger) }
         } }
+        val noticeRows = payrollNoticeRows(notices.items, java.time.LocalDate.now().year)
+        val pointDays = if (visibleModules?.timeRecording == true) visibleToday.pendingDays else emptyList()
+        val alertCount = pointDays.size + noticeRows.size
+        if (alertCount > 0 || notices.hasMore) NoticeBar(payrollNoticeBarTitle(alertCount, notices.hasMore), alertsExpanded,
+            { alertsExpanded = !alertsExpanded }) {
+            if (pointDays.isNotEmpty()) PendingDaysNotice(pointDays, developerViewAs.targetUserId != null) { navigate("time/pending") }
+            noticeRows.forEach { row ->
+                NoticeRow(row.title, row.support) {
+                    payrollVm.openMonth(row.competence, chat = row.opensChat)
+                    navigate("payroll")
+                }
+            }
+            if (notices.hasMore) {
+                Text("Há mais avisos de outros meses para consultar.", color = Tokens.muted)
+                Action("Carregar mais avisos", notices.busy, secondary = true) { payrollVm.refreshHomeNotices(more = true) }
+            }
+        }
+        if (notices.error != null) CardBlock { Text("Não foi possível atualizar avisos.", color = Tokens.danger)
+            Action("Tentar novamente", notices.busy, secondary = true) { payrollVm.refreshHomeNotices() } }
         HomeModuleContent(visibleModules, visibleToday, visiblePendingCount, navigate,
-            readOnly = developerViewAs.targetUserId != null) { punching = true }
+            readOnly = developerViewAs.targetUserId != null,
+            showPayroll = developerViewAs.targetUserId == null) { punching = true }
         state?.modules?.let { modules ->
             if (punching) PunchSheet(timeVm, onOpenTime = { navigate("time") }) {
                 punching = false
@@ -424,11 +459,49 @@ private fun installUpdate(context: android.content.Context, file: File) {
         }
     }
 }
+/** Uma barra só para todos os avisos: a linha inteira abre e recolhe. */
+@Composable private fun NoticeBar(title: String, open: Boolean, onToggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(Tokens.surface).border(1.dp, if (open) Tokens.accent else Tokens.border, shape)) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (open) "Recolher avisos" else "Ver avisos", onClick = onToggle)
+            .heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            DropdownChevron(open, Tokens.muted)
+        }
+        if (open) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+@Composable private fun NoticeRow(title: String, support: String, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Tokens.soft)
+        .clickable(role = Role.Button, onClick = onOpen).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(support, color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+        }
+        Text("›", color = Tokens.muted, style = MaterialTheme.typography.titleLarge)
+    }
+}
+/** Aviso fixo na tela inicial: fica enquanto houver dia com pendência de ponto, e os dias se acumulam. */
+@Composable private fun PendingDaysNotice(dates: List<String>, readOnly: Boolean, onOpen: () -> Unit) {
+    val label = dates.joinToString(", ") { it.substring(8, 10) + "/" + it.substring(5, 7) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Tokens.warningBg)
+        .clickable(role = Role.Button, onClickLabel = "Ver pendências do ponto") { onOpen() }
+        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(if (dates.size == 1) "1 dia com pendência no ponto" else "${dates.size} dias com pendência no ponto", color = Tokens.warning, style = MaterialTheme.typography.titleMedium)
+        Text(label, color = Tokens.ink, style = MaterialTheme.typography.bodyLarge)
+        // Em "Visualizar como" a tela abre para consulta; o servidor recusa qualquer envio.
+        Text(if (readOnly) "Toque para ver · somente consulta" else "Toque para resolver", color = Tokens.warning, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
+    }
+}
 @Composable internal fun HomeModuleContent(modules: Modules?, visibleToday: HomeToday, visiblePendingCount: Int,
-    navigate: (String) -> Unit, readOnly: Boolean = false, onRecord: () -> Unit = { navigate("time/register") }) {
-    modules ?: return
-    if (modules.timeRecording) HomeTimeSummary(visibleToday, if (readOnly) null else onRecord) { date -> navigate("time/day/$date") }
-    val journey = listOf(Triple(modules.timeRecording, "Ponto", "time"), Triple(modules.schedule, "Escala", "schedule")).filter { it.first }
+    navigate: (String) -> Unit, readOnly: Boolean = false, showPayroll: Boolean = false,
+    onRecord: () -> Unit = { navigate("time/register") }) {
+    // Contracheques é consulta pessoal e não depende dos módulos do perfil.
+    if (modules == null && !showPayroll) return
+    if (modules?.timeRecording == true) HomeTimeSummary(visibleToday, if (readOnly) null else onRecord) { date -> navigate("time/day/$date") }
+    val journey = listOf(Triple(modules?.timeRecording == true, "Ponto", "time"), Triple(modules?.schedule == true, "Escala", "schedule")).filter { it.first }
     if (journey.isNotEmpty()) {
         Text("JORNADA DE TRABALHO", color = Tokens.wine, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.2.sp), modifier = Modifier.padding(top = 4.dp))
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -445,7 +518,7 @@ private fun installUpdate(context: android.content.Context, file: File) {
             if (journey.size == 1) Spacer(Modifier.weight(1f))
         }
     }
-    val tiles = listOf(Triple(modules.requests, "Solicitações", "requests"), Triple(modules.localPurchase, "Compra local", "purchase"), Triple(modules.stockCount, "Contagem de estoque", "count"), Triple(modules.repositionReceipt, "Recebimento", "receive"), Triple(modules.goals, "Metas", "goals"), Triple(modules.signage, "Signage", "signage")).filter { it.first }
+    val tiles = listOf(Triple(showPayroll, "Contracheques", "payroll"), Triple(modules?.requests == true, "Solicitações", "requests"), Triple(modules?.localPurchase == true, "Compra local", "purchase"), Triple(modules?.stockCount == true, "Contagem de estoque", "count"), Triple(modules?.repositionReceipt == true, "Recebimento", "receive"), Triple(modules?.goals == true, "Metas", "goals"), Triple(modules?.signage == true, "Signage", "signage")).filter { it.first }
     if (tiles.isNotEmpty()) Text("OUTROS SERVIÇOS", color = Tokens.wine, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.2.sp), modifier = Modifier.padding(top = 4.dp))
     tiles.chunked(2).forEach { row ->
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -456,7 +529,7 @@ private fun installUpdate(context: android.content.Context, file: File) {
             if (row.size == 1) Spacer(Modifier.weight(1f))
         }
     }
-    if (!(modules.localPurchase || modules.stockCount || modules.repositionReceipt || modules.schedule || modules.goals || modules.signage || modules.timeRecording || modules.requests)) EmptyState("Nenhum módulo liberado", "Seu perfil não tem módulos liberados para o aplicativo.")
+    if (modules != null && !showPayroll && !(modules.localPurchase || modules.stockCount || modules.repositionReceipt || modules.schedule || modules.goals || modules.signage || modules.timeRecording || modules.requests)) EmptyState("Nenhum módulo liberado", "Seu perfil não tem módulos liberados para o aplicativo.")
 }
 /** Account chores live here, off the home screen: photo, refresh, update check and sign-out. */
 @Composable private fun ProfileScreen(vm: HomeViewModel, session: SessionViewModel, update: UpdateViewModel, corporateDevice: CorporateDeviceViewModel, onBack: () -> Unit, onPrepareBiometric: () -> Unit, onDisableBiometric: () -> Unit) {

@@ -44,10 +44,13 @@ function previewError(error: unknown, fallback: string) {
   return error instanceof Error ? formatBrazilianRequestText(error.message) : fallback;
 }
 
-export function AbsencePreviewPanel({ open, onOpenChange, firebaseUser, beneficiaryUid, beneficiaryName, editingRequest, onDraftCreated, initialDate }: {
+import { isFixedAllowance } from '../fixed-allowances';
+
+export function AbsencePreviewPanel({ open, onOpenChange, firebaseUser, beneficiaryUid, beneficiaryName, editingRequest, onDraftCreated, initialDate, allowancesOnly = false }: {
   open: boolean;
   /** Data já trazida de outra tela (ex.: dia "sem batidas" no Registro de ponto). */
   initialDate?: string;
+  allowancesOnly?: boolean;
   onOpenChange: (open: boolean) => void;
   firebaseUser: FirebaseUser | null;
   beneficiaryUid?: string;
@@ -83,14 +86,14 @@ export function AbsencePreviewPanel({ open, onOpenChange, firebaseUser, benefici
     try {
       const response = await fetchAbsenceRequestOptions(firebaseUser, beneficiaryUid);
       if (request !== sequence.current) return;
-      setOptions(response.absenceTypes);
+      setOptions(allowancesOnly ? response.absenceTypes.filter((item) => isFixedAllowance(item.id)) : response.absenceTypes);
       setCanCreate(response.capabilities?.canCreate === true && response.capabilities.catalogDatabase === 'coala-rh');
     } catch (error) {
       if (request === sequence.current) setOptionsError(previewError(error, 'Não foi possível carregar os tipos de ausência.'));
     } finally {
       if (request === sequence.current) setOptionsLoading(false);
     }
-  }, [firebaseUser, beneficiaryUid]);
+  }, [firebaseUser, beneficiaryUid, allowancesOnly]);
 
   useEffect(() => {
     sequence.current++;
@@ -261,8 +264,8 @@ export function AbsencePreviewPanel({ open, onOpenChange, firebaseUser, benefici
           </Select>
         </label> : null}
         {selected ? <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block space-y-1.5 text-[12px] font-extrabold text-ds-ink">Data de início<Input type="date" lang="pt-BR" value={form.startDate} disabled={saving} onChange={(event) => change({ startDate: event.target.value })} className="h-11 rounded-ds-btn" /></label>
-          <label className="block space-y-1.5 text-[12px] font-extrabold text-ds-ink">{selected.calculation === 'calendar_days_until_return' && form.unit === 'day' ? 'Data de retorno' : 'Data de término'}<Input type="date" lang="pt-BR" value={form.endDate} disabled={saving} onChange={(event) => change({ endDate: event.target.value })} className="h-11 rounded-ds-btn" /></label>
+          <label className="block space-y-1.5 text-[12px] font-extrabold text-ds-ink">Data de início<Input type="date" lang="pt-BR" value={form.startDate} disabled={saving || allowancesOnly} onChange={(event) => change({ startDate: event.target.value })} className="h-11 rounded-ds-btn" /></label>
+          <label className="block space-y-1.5 text-[12px] font-extrabold text-ds-ink">{selected.calculation === 'calendar_days_until_return' && form.unit === 'day' ? 'Data de retorno' : 'Data de término'}<Input type="date" lang="pt-BR" value={form.endDate} disabled={saving || (allowancesOnly && form.unit === 'day')} onChange={(event) => change({ endDate: event.target.value })} className="h-11 rounded-ds-btn" /></label>
           {form.unit === 'hour' ? <>
             <label className="block space-y-1.5 text-[12px] font-extrabold text-ds-ink">Hora de início<Input type="time" value={form.startTime ?? ''} disabled={saving} onChange={(event) => change({ startTime: event.target.value })} className="h-11 rounded-ds-btn" /></label>
             <label className="block space-y-1.5 text-[12px] font-extrabold text-ds-ink">Hora de término<Input type="time" value={form.endTime ?? ''} disabled={saving} onChange={(event) => change({ endTime: event.target.value })} className="h-11 rounded-ds-btn" /></label>

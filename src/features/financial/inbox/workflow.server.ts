@@ -1,20 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
+import { expenseBoletoAttachmentId } from "../payment-requests/expense-boleto";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { CnpjValidator } from "@/lib/company/cnpj-validator";
 import { calculateFinancialObligationSummary } from "@/features/financial/obligations/calculations";
 import { financialExpenseAccountingFields } from "@/features/financial/lib/expense-accounting-contract";
 import { inheritExpenseReferenceCenter } from "@/features/financial/lib/expense-reference-center";
+import { assertExpenseAllowsNewPayment } from "@/features/financial/lib/source-settlement";
 import type { PaymentActor } from "@/features/financial/payment-requests/types";
-import { classifyFinancialEmail, mergeBillingIdentities } from "./parser";
+import { classifyFinancialEmail, compareFiscalIdentities, extractBillingIdentity, mergeBillingIdentities } from "./parser";
 import { chooseExistingExpenseSuggestion, existingPayment, type InboxExpenseCandidate } from "./expense-suggestions";
 import { chooseProvisionSuggestion, scoreProvisionCandidate, type ProvisionCandidate } from "./provision-suggestions";
 import { chooseCreationSuggestion } from "./creation-suggestions";
 import { shouldAutomaticallyIdentifyInboxCharge } from "./automation-policy";
 import {
+  assertConfirmedExistingExpense,
   confirmFinancialInboxDocument,
   supplierNamesAreCompatible,
+  telecomBillingIdentitiesMatch,
   type ConfirmedInboxDocumentInput,
 } from "./confirmed-document";
 import {
@@ -24,6 +28,8 @@ import {
 } from "./automation-settings.server";
 import { shouldAttemptFinancialInboxDocumentAi, triageFinancialInboxMessage } from "./triage-policy";
 import { canCommitFinancialInboxAnalysis } from "./analysis-commit-policy";
+import { forecastAllocationsMatchConfirmedAmount } from "./account-allocation-confirmation";
+import { forecastWorkspaceMatches } from "./forecast-workspace";
 import {
   automaticReminderResolutionPatch,
   discardedFinancialInboxResolution,
@@ -38,11 +44,16 @@ import {
   mergeFinancialDocumentIdentities,
   paymentBarcodeHash,
 } from "./document-identity";
+import {
+  EXISTING_EXPENSE_BOLETO_DEFAULT_STATUS, storedInboxPdfHashes,
+} from "./existing-expense-boleto";
+import { recognizeExistingExpenseBoleto } from "./existing-expense-boleto.server";
 import { getFinancialInboxMessage } from "./repository.server";
 import {
   buildFinancialInboxSearchTerms,
   FINANCIAL_INBOX_SEARCH_INDEX_VERSION,
 } from "./search-index";
+import { isConfirmedSecondaryInboxReminder, planInboxReminderPayment, readInboxReminderPayment } from "./settled-reminder.server";
 import { classificationForFinancialInboxReanalysis } from "./reanalysis-classification";
 import type { FinancialInboxMessage } from "./types";
 import {
@@ -62,6 +73,34 @@ const MAX_MATCHED_BARCODE_PAYMENT_CANDIDATES = 10;
 // e reanálises manuais.
 // Um candidato documental forte acrescenta 1 leitura pontual da configuração
 // opt-in do workspace antes de qualquer identificação automática.
+
+function hasDirectBoletoAttachment(expense: Record<string, unknown>, installmentNumber: number | null) {
+  const installments = Array.isArray(expense.installments) ? expense.installments as Record<string, unknown>[] : [];
+  const target = installmentNumber == null
+    ? expense
+    : installments.find((item, index) => Number(item.number ?? index + 1) === installmentNumber);
+  return Boolean(target?.boletoAttachment || (installments.length <= 1 && expense.boletoAttachment)
+    || (installmentNumber == null && installments.some((item) => item.boletoAttachment)));
+}
+
+async function isDirectExpenseBoletoTarget(
+  transaction: FirebaseFirestore.Transaction,
+  expenseId: string,
+  expense: Record<string, unknown>,
+  installmentNumber: number | null,
+) {
+  if (hasDirectBoletoAttachment(expense, installmentNumber)) return true;
+  const installments = Array.isArray(expense.installments) ? expense.installments as Record<string, unknown>[] : [];
+  const single = installments.length <= 1 && expense.paymentMethod !== "installments";
+  const row = installments.find((item, index) => Number(item.number ?? index + 1) === (installmentNumber ?? (single ? 1 : null)));
+  const canonical = await transaction.get(financialDbAdmin.collection("expenseBoletoAttachments")
+    .doc(expenseBoletoAttachmentId(expenseId, single ? undefined : installmentNumber ?? undefined)));
+  if (canonical.exists) return true;
+  const currentIds = [...new Set([single || installmentNumber == null ? expense.paymentRequestId : null, row?.paymentRequestId])]
+    .filter((value): value is string => typeof value === "string" && Boolean(value));
+  const requests = await Promise.all(currentIds.map((id) => transaction.get(financialDbAdmin.collection("bankPaymentRequests").doc(id))));
+  return requests.some((request) => request.get("sourceType") === "expense_boleto");
+}
 
 function money(value: unknown) {
   return Math.round((Number(value) || 0) * 100) / 100;
@@ -173,12 +212,17 @@ async function validateInboxAccountAllocations(input: InboxAccountAllocationInpu
   });
 }
 
-export async function analyzeFinancialInboxMessage(id: string, expectedWorkspaceId?: string) {
+export async function analyzeFinancialInboxMessage(
+  id: string,
+  expectedWorkspaceId?: string,
+  testHooks?: { beforeCommit?: () => Promise<void> },
+) {
   const message = await getFinancialInboxMessage(id);
   if (expectedWorkspaceId && message.workspaceId !== expectedWorkspaceId) {
     throw new Error("Cobrança recebida não encontrada.");
   }
-  if (message.status === "ignored" || message.status === "archived") return message;
+  if (message.status === "ignored" || message.status === "archived"
+    || message.paymentRequestSourceType === "expense_boleto") return message;
   const messageRef = financialDbAdmin.collection("financialInboxMessages").doc(id);
   const analysisId = randomUUID();
   const acquired = await financialDbAdmin.runTransaction(async (transaction) => {
@@ -217,6 +261,27 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     attachments: deterministicDocuments.attachments, trustedSuppliers,
     senderAuthenticated: message.senderAuthentication?.status === "pass",
   });
+  const analysisCanResolve = !message.linkedProvisionId && EXISTING_EXPENSE_BOLETO_DEFAULT_STATUS.includes(message.status);
+  let expenseBoletoRequiresReview = false;
+  if (analysisCanResolve && storedInboxPdfHashes({ ...message, attachments: deterministicDocuments.attachments }).length) {
+    const result = await recognizeExistingExpenseBoleto({
+      messageId: id, workspaceId: message.workspaceId, actorId: "system:financial-inbox",
+      analysis: {
+        claimId: analysisId,
+        expected: message,
+        message: {
+          ...message,
+          classification: deterministicClassification,
+          attachments: deterministicDocuments.attachments,
+          archiveWarnings: [...new Set([...(message.archiveWarnings ?? []), ...deterministicDocuments.warnings])],
+          linkResolution: deterministicDocuments.linkResolution,
+        },
+      },
+    });
+    if (result.outcome === "matched" || result.outcome === "already_applied") return getFinancialInboxMessage(id);
+    if (result.outcome === "message_conflict" || result.outcome === "not_found") return getFinancialInboxMessage(id);
+    expenseBoletoRequiresReview = !["no_match", "manual_mode"].includes(result.outcome);
+  }
   // Documento genérico só deixa o parser local quando já há evidência financeira
   // ou o domínio cadastrado possui autenticação alinhada. Ruído não chama IA.
   const allowDocumentAi = shouldAttemptFinancialInboxDocumentAi({
@@ -249,6 +314,7 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
   });
 
   let expenseCandidates: InboxExpenseCandidate[] = [];
+  let protectedExpenseCandidates: InboxExpenseCandidate[] = [];
   let expenseScanTruncated = false;
   if (triage.kind === "candidate" && classification.financeLikely && (
     Boolean(classification.barcode)
@@ -344,25 +410,54 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
         .filter((expenseId) => !openById.has(expenseId))
         .map((expenseId) => financialDbAdmin.collection("expenses").doc(expenseId));
       const paidSnapshots = missingPaidRefs.length ? await financialDbAdmin.getAll(...missingPaidRefs) : [];
-      expenseCandidates = [...openSnapshot.docs, ...paidSnapshots.filter((document) => (
+      const candidateDocuments = [...openSnapshot.docs, ...paidSnapshots.filter((document) => (
         document.exists && document.get("workspaceId") === message.workspaceId
-      ))]
-        .map((document) => ({
-          id: document.id,
-          ...document.data(),
-          settlementEvidence: evidenceByExpenseId.get(document.id) ?? null,
-          bankPaymentEvidence: barcodeEvidenceByExpenseId.get(document.id) ?? null,
-        }));
+      ))];
+      const candidateFromDocument = (document: (typeof candidateDocuments)[number]): InboxExpenseCandidate => ({
+        id: document.id,
+        ...document.data(),
+        settlementEvidence: evidenceByExpenseId.get(document.id) ?? null,
+        bankPaymentEvidence: barcodeEvidenceByExpenseId.get(document.id) ?? null,
+      });
+      protectedExpenseCandidates = candidateDocuments
+        .filter((document) => Boolean(document.get("supplierPixInstallmentLock")))
+        .map(candidateFromDocument);
+      expenseCandidates = candidateDocuments
+        .filter((document) => !document.get("supplierPixInstallmentLock"))
+        .map(candidateFromDocument);
     }
   }
   const existingExpenseSuggestion = chooseExistingExpenseSuggestion(classification, expenseCandidates);
+  const suggestedExpense = expenseCandidates.find((item) => item.id === existingExpenseSuggestion.expenseId);
+  existingExpenseSuggestion.alternatives = (existingExpenseSuggestion.alternatives ?? []).filter((alternative) => {
+    const candidate = expenseCandidates.find((item) => item.id === alternative.expenseId);
+    return candidate && !hasDirectBoletoAttachment(candidate, alternative.installmentNumber ?? null);
+  });
+  existingExpenseSuggestion.manualLinkEligible = Boolean(suggestedExpense || existingExpenseSuggestion.alternatives.length);
+  const directBoletoSuggested = suggestedExpense
+    && hasDirectBoletoAttachment(suggestedExpense, existingExpenseSuggestion.installmentNumber ?? null);
+  if (directBoletoSuggested || expenseBoletoRequiresReview) {
+    existingExpenseSuggestion.automaticLinkEligible = false;
+    existingExpenseSuggestion.manualLinkEligible = false;
+    existingExpenseSuggestion.status = "ambiguous";
+    existingExpenseSuggestion.alternatives = [];
+    existingExpenseSuggestion.reasons = ["o boleto direto exige um PDF idêntico ao anexo canônico e a conferência do pedido atual"];
+  }
+  const protectedExpenseSuggestion = chooseExistingExpenseSuggestion(classification, protectedExpenseCandidates);
+  const protectedExpenseMatch = protectedExpenseSuggestion.status !== "not_found";
+  if (protectedExpenseMatch) {
+    existingExpenseSuggestion.status = "ambiguous";
+    existingExpenseSuggestion.automaticLinkEligible = false;
+    existingExpenseSuggestion.reasons = ["despesa com Pix parcelado exige revisão manual da cobrança recebida"];
+  }
   if (expenseScanTruncated) {
     existingExpenseSuggestion.status = "ambiguous";
     existingExpenseSuggestion.reasons = ["há mais despesas abertas do que o limite seguro da análise"];
   }
 
   let candidates: ProvisionCandidate[] = [];
-  if (existingExpenseSuggestion.status !== "suggested" && triage.kind === "candidate" && classification.financeLikely && classification.competence) {
+  if (!directBoletoSuggested && !expenseBoletoRequiresReview && existingExpenseSuggestion.status !== "suggested"
+    && triage.kind === "candidate" && classification.financeLikely && classification.competence) {
     const snapshot = await financialDbAdmin.collection("expenses")
       .where("workspaceId", "==", message.workspaceId)
       .where("provisionType", "==", "forecast")
@@ -379,7 +474,6 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     existingExpenseSuggestion,
     provisionSuggestion: suggestion,
   });
-  const analysisCanResolve = ["pending_review", "document_pending", "suggestion_available"].includes(message.status);
   const automationSettings = analysisCanResolve && existingExpenseSuggestion.automaticLinkEligible === true
     ? await getFinancialInboxAutomationSettings(message.workspaceId)
     : defaultFinancialInboxAutomationSettings();
@@ -387,21 +481,13 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     settings: automationSettings,
     suggestion: existingExpenseSuggestion,
   });
-  const automaticReminder = triage.kind !== "candidate" || !analysisCanResolve
+  const automaticReminder = triage.kind !== "candidate" || !analysisCanResolve || expenseBoletoRequiresReview
     ? null
     : automaticIdentificationAllowed
       ? automaticReminderResolutionPatch({ suggestion: existingExpenseSuggestion, at: checkedAt })
       : null;
-  const automaticReminderArchive = Boolean(automaticReminder
-    && ["scheduled", "reconciled"].includes(automaticReminder.resolution.financialState ?? "")
-    && ["scheduled", "awaiting_statement", "reconciled"].includes(automaticReminder.bankState)
-    && (existingExpenseSuggestion.existingBankPayment?.transactionId
-      || existingExpenseSuggestion.existingSettlement?.transactionId));
   const automaticReminderResolution = automaticReminder
-    ? {
-        ...automaticReminder.resolution,
-        status: automaticReminderArchive ? "archived" as const : automaticReminder.resolution.status,
-      }
+    ? { ...automaticReminder.resolution, financialState: "open" as const }
     : null;
   const nextResolution = automaticReminderResolution
     ?? (triage.kind === "noise" && analysisCanResolve
@@ -416,8 +502,9 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
         : resolutionForDisplay(message));
   const nextStatus = triage.kind === "noise"
     ? "ignored"
+    : protectedExpenseMatch ? "pending_review"
     : automaticReminder
-      ? automaticReminderArchive ? "archived" : automaticReminder.status
+      ? automaticReminder.status
     : triage.kind === "candidate" && (existingExpenseSuggestion.status === "suggested"
       || suggestion.status === "suggested"
       || creationSuggestion.status === "suggested")
@@ -432,12 +519,12 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
   const targetExpense = automaticReminder
     ? expenseCandidates.find((candidate) => candidate.id === automaticReminder.resolution.targetId)
     : null;
-  const primaryMessageId = targetExpense
-    ? String((targetExpense as Record<string, unknown>).financialInboxMessageId || id)
-    : id;
+  await testHooks?.beforeCommit?.();
+  let protectedAtCommitResult = false;
   const committed = await financialDbAdmin.runTransaction(async (transaction) => {
     const current = await transaction.get(messageRef);
-    if (!current.exists || current.get("documentAnalysisOperation")?.id !== analysisId || current.get("rawArchiveOperation") || !canCommitFinancialInboxAnalysis(message, {
+    if (!current.exists || current.get("documentAnalysisOperation")?.id !== analysisId || current.get("rawArchiveOperation")
+      || (current.get("linkedProvisionId") ?? null) !== (message.linkedProvisionId ?? null) || !canCommitFinancialInboxAnalysis(message, {
       workspaceId: current.get("workspaceId"), status: current.get("status"),
       updatedAt: current.get("updatedAt"), linkedExpenseId: current.get("linkedExpenseId"),
       paymentRequestId: current.get("paymentRequestId"),
@@ -445,21 +532,29 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     const targetExpenseSnapshot = targetExpense
       ? await transaction.get(financialDbAdmin.collection("expenses").doc(targetExpense.id))
       : null;
-    if (automaticReminder && !targetExpense) return false;
+    const protectedAtCommit = Boolean(targetExpenseSnapshot?.get("supplierPixInstallmentLock"));
+    protectedAtCommitResult = protectedAtCommit;
+    if (automaticReminder && (!targetExpense || (targetExpenseSnapshot?.exists
+      && await isDirectExpenseBoletoTarget(transaction, targetExpense.id, targetExpenseSnapshot.data()!,
+        automaticReminder.resolution.installmentNumber)))) return false;
     if (targetExpense && (!targetExpenseSnapshot?.exists
       || targetExpenseSnapshot.get("workspaceId") !== message.workspaceId
-      || String(targetExpenseSnapshot.get("updatedAt") ?? "") !== String((targetExpense as Record<string, unknown>).updatedAt ?? "")
-      || targetExpenseSnapshot.get("status") !== targetExpense.status
-      || String(targetExpenseSnapshot.get("financialInboxMessageId") ?? "")
-        !== String((targetExpense as Record<string, unknown>).financialInboxMessageId ?? ""))) return false;
-    const primaryMessageSnapshot = targetExpense && primaryMessageId !== id
-      ? await transaction.get(financialDbAdmin.collection("financialInboxMessages").doc(primaryMessageId))
+      || (!protectedAtCommit && (
+        String(targetExpenseSnapshot.get("updatedAt") ?? "") !== String((targetExpense as Record<string, unknown>).updatedAt ?? "")
+        || targetExpenseSnapshot.get("status") !== targetExpense.status
+        || String(targetExpenseSnapshot.get("financialInboxMessageId") ?? "")
+          !== String((targetExpense as Record<string, unknown>).financialInboxMessageId ?? "")
+      )))) return false;
+    const payment = targetExpense && targetExpenseSnapshot?.exists && automaticReminder && !protectedAtCommit
+      ? await readInboxReminderPayment({
+        transaction, workspaceId: message.workspaceId, expenseId: targetExpense.id, expense: targetExpenseSnapshot.data()!,
+        installmentNumber: automaticReminder.resolution.installmentNumber,
+      })
       : null;
-    if (primaryMessageSnapshot?.exists && (primaryMessageSnapshot.get("workspaceId") !== message.workspaceId
-      || primaryMessageSnapshot.get("status") === "ignored")) return false;
-    const automaticArchivePlan = automaticReminderArchive
-      ? financialInboxManualArchivePlan(message, new Date(checkedAt))
-      : null;
+    const reminderPlan = payment?.kind === "matched" ? planInboxReminderPayment({
+      ...message, classification, documentAnalysisOperation: null,
+      status: "identified", resolution: automaticReminderResolution,
+    }, payment, checkedAt) : null;
     transaction.set(messageRef, {
     classification,
     triage,
@@ -469,26 +564,20 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     attachments: documents.attachments,
     archiveWarnings: [...new Set([...(message.archiveWarnings ?? []), ...documents.warnings])],
     linkResolution: documents.linkResolution,
-    existingExpenseSuggestion,
+    existingExpenseSuggestion: protectedAtCommit ? {
+      ...existingExpenseSuggestion,
+      status: "ambiguous",
+      automaticLinkEligible: false,
+      manualLinkEligible: false,
+      reasons: ["despesa com Pix parcelado exige revisão manual da cobrança recebida"],
+    } : existingExpenseSuggestion,
     provisionSuggestion: suggestion,
     creationSuggestion,
-    status: persistedStatus,
-    resolution: nextResolution,
+    status: protectedAtCommit ? "pending_review" : persistedStatus,
+    resolution: protectedAtCommit ? pendingFinancialInboxResolution() : nextResolution,
     resolutionContractVersion: FINANCIAL_INBOX_RESOLUTION_VERSION,
-    ...(automaticReminder ? {
-      bankState: automaticReminder.bankState,
-      bankTransactionId: existingExpenseSuggestion.existingBankPayment?.transactionId
-        ?? existingExpenseSuggestion.existingSettlement?.transactionId
-        ?? null,
-    } : {}),
-    ...(automaticArchivePlan ? {
-      archivedAt: checkedAt,
-      archivedBy: "system:financial-inbox-handoff",
-      archivedFromStatus: "identified",
-      retentionClass: automaticArchivePlan.retentionClass,
-      purgeEligibleAt: automaticArchivePlan.purgeEligibleAt,
-      retentionPolicyVersion: FINANCIAL_INBOX_RETENTION_POLICY_VERSION,
-    } : {}),
+    ...(automaticReminder && !protectedAtCommit ? { bankState: "not_prepared", bankTransactionId: null } : {}),
+    ...reminderPlan?.patch,
     updatedAt: checkedAt,
     documentAnalysisOperation: null,
     }, { merge: true });
@@ -500,103 +589,25 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
       reasonCode: triage.reasonCode,
     }, { merge: true });
   }
-  if (automaticReminder) {
-    if (targetExpense) {
-      const obligationId = String((targetExpense as Record<string, unknown>).obligationId || `obl_${targetExpense.id}`);
-      const billingIdentity = mergeBillingIdentities(
-        targetExpense.billingIdentity ?? {
-          supplierTaxId: null,
-          customerAccount: null,
-          contractNumber: null,
-          serviceType: null,
-          serviceNumbers: [],
-        },
-        [classification.billingIdentity],
-      );
-      const documentIdentity = mergeFinancialDocumentIdentities(
-        targetExpense.documentIdentity,
-        financialDocumentIdentityFromClassification(classification, id),
-      );
-      const targetInstallmentNumber = automaticReminder.resolution.installmentNumber;
-      const targetInstallments = Array.isArray(targetExpense.installments)
-        ? targetExpense.installments as Array<Record<string, unknown>>
-        : [];
-      const enrichedInstallments = targetInstallmentNumber == null
-        ? targetInstallments
-        : targetInstallments.map((installment, index) => (
-          Number(installment.number ?? index + 1) === targetInstallmentNumber
-            ? {
-                ...installment,
-                documentIdentity: mergeFinancialDocumentIdentities(
-                  installment.documentIdentity,
-                  financialDocumentIdentityFromClassification(classification, id),
-                ),
-              }
-            : installment
-        ));
-      transaction.set(financialDbAdmin.collection("expenses").doc(targetExpense.id), {
-        aliases: mergeExpenseAliases((targetExpense as Record<string, unknown>).aliases, message.subject),
-        billingIdentity,
-        documentIdentity,
-        fiscalIdentity: classification.fiscalIdentity ?? targetExpense.fiscalIdentity ?? null,
-        ...(targetInstallmentNumber == null ? {} : { installments: enrichedInstallments }),
-        updatedAt: checkedAt,
-      }, { merge: true });
-      const primaryMessage = primaryMessageSnapshot?.exists
-        ? { id: primaryMessageSnapshot.id, ...primaryMessageSnapshot.data() } as FinancialInboxMessage
-        : null;
-      const currentThreadMessage = inboxThreadMessage({
-        ...message,
-        status: automaticReminderArchive ? "archived" : automaticReminder.status,
-        resolution: automaticReminderResolution,
-      });
-      const threadMessages = mergeInboxThreadMessages(
-        primaryMessage?.thread?.messages,
-        primaryMessage ? [inboxThreadMessage(primaryMessage)] : [],
-        [currentThreadMessage],
-      );
-      const thread = { primaryMessageId, messageCount: threadMessages.length, messages: threadMessages };
-      transaction.set(messageRef, {
-        obligationId,
-        thread,
-      }, { merge: true });
-      if (primaryMessageId !== id) {
-        transaction.set(financialDbAdmin.collection("financialInboxMessages").doc(primaryMessageId), {
-          thread,
-          updatedAt: checkedAt,
-        }, { merge: true });
-      }
-      transaction.set(financialDbAdmin.collection("financialObligations").doc(obligationId), {
-        id: obligationId,
-        billingIdentity,
-        documentIdentity,
-        fiscalIdentity: classification.fiscalIdentity ?? targetExpense.fiscalIdentity ?? null,
-        primaryInboxMessageId: primaryMessageId,
-        inboxMessageIds: FieldValue.arrayUnion(primaryMessageId, id),
-        inboxMessageSummaries: threadMessages,
-        updatedAt: checkedAt,
-      }, { merge: true });
-    }
+  if (automaticReminder && !protectedAtCommit) {
     transaction.set(messageRef.collection("events").doc("automatic-reminder-identification-v1"), {
       type: "CHARGE_IDENTIFIED_AS_EXISTING",
       at: checkedAt,
       actorId: "system:financial-inbox",
       expenseId: automaticReminder.resolution.targetId,
       installmentNumber: automaticReminder.resolution.installmentNumber,
-      financialState: automaticReminder.resolution.financialState,
+      financialState: reminderPlan?.patch.resolution?.financialState ?? "open",
       reasons: automaticReminder.resolution.reasons,
       automationMode: automationSettings.mode,
       automationPolicyVersion: automationSettings.policyVersion,
       resolutionOnly: true,
     }, { merge: true });
-    if (automaticReminderArchive) transaction.set(messageRef.collection("events").doc("automatic-reminder-archive-v1"), {
+    if (reminderPlan?.transition === "archive") transaction.set(messageRef.collection("events").doc("automatic-reminder-archive-v1"), {
       type: "MESSAGE_ARCHIVED_AFTER_FINANCIAL_HANDOFF",
       at: checkedAt,
       actorId: "system:financial-inbox-handoff",
-      paymentRequestId: null,
-      bankTransactionId: existingExpenseSuggestion.existingBankPayment?.transactionId
-        ?? existingExpenseSuggestion.existingSettlement?.transactionId
-        ?? null,
+      paymentRequestId: payment?.kind === "matched" ? payment.request.id : null,
+      bankTransactionId: payment?.kind === "matched" ? payment.request.interRequestId ?? null : null,
       previousStatus: message.status,
     }, { merge: true });
   }
@@ -608,6 +619,7 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     return true;
   });
   if (!committed) return getFinancialInboxMessage(id);
+  if (protectedAtCommitResult || automaticReminder) return getFinancialInboxMessage(id);
   return {
     ...message,
     classification,
@@ -620,17 +632,6 @@ export async function analyzeFinancialInboxMessage(id: string, expectedWorkspace
     creationSuggestion,
     status: persistedStatus,
     resolution: nextResolution,
-    ...(automaticReminder ? {
-      bankState: automaticReminder.bankState,
-      bankTransactionId: existingExpenseSuggestion.existingBankPayment?.transactionId
-        ?? existingExpenseSuggestion.existingSettlement?.transactionId
-        ?? null,
-    } : {}),
-    ...(automaticReminderArchive ? {
-      archivedAt: checkedAt,
-      archivedBy: "system:financial-inbox-handoff",
-      archivedFromStatus: "identified",
-    } : {}),
   } as FinancialInboxMessage;
   } finally {
     await financialDbAdmin.runTransaction(async (transaction) => {
@@ -703,14 +704,14 @@ export async function linkSuggestedInboxCharge(
     const provisionSnapshot = await transaction.get(provisionRef);
     if (!provisionSnapshot.exists) throw new Error("O provisionamento sugerido não existe mais.");
     const provision = provisionSnapshot.data() as Record<string, unknown>;
-    if (provision.workspaceId !== expectedWorkspaceId) {
-      throw new Error("O provisionamento informado não pertence ao espaço de trabalho da cobrança.");
-    }
     if (provision.provisionType !== "forecast" || provision.status !== "provisioned") {
       throw new Error("O provisionamento sugerido já foi tratado. Analise novamente a cobrança.");
     }
     if (provision.provisionCompetence !== classification.competence) {
       throw new Error("A competência da cobrança diverge do provisionamento.");
+    }
+    if (!validatedAccountAllocations && !forecastAllocationsMatchConfirmedAmount(provision, classification.amountCents)) {
+      throw new Error("A apropriação da previsão não soma o valor confirmado; informe os componentes reais da guia.");
     }
     if (["tax", "fgts", "inss_darf"].includes(classification.documentType)
       && !classification.fiscalIdentity) {
@@ -728,6 +729,18 @@ export async function linkSuggestedInboxCharge(
     if (documentConfirmation && provisionSupplierTaxId
       && CnpjValidator.clean(String(provisionSupplierTaxId)) !== CnpjValidator.clean(confirmedSupplierTaxId ?? "")) {
       throw new Error("O CNPJ confirmado não corresponde ao provisionamento informado.");
+    }
+    let verifiedTelecomIdentity = false;
+    if (documentConfirmation && ["mobile", "landline"].includes(classification.billingIdentity?.serviceType ?? "")) {
+      const forecastIdentity = (provision.billingIdentity as FinancialInboxMessage["classification"]["billingIdentity"] | null | undefined)
+        ?? extractBillingIdentity([provision.description, provision.supplier, provision.notes].filter(Boolean).join("\n"));
+      verifiedTelecomIdentity = telecomBillingIdentitiesMatch(classification.billingIdentity, forecastIdentity);
+      if (!verifiedTelecomIdentity) {
+        throw new Error("A conta e a linha telefônica confirmadas devem corresponder à previsão.");
+      }
+    }
+    if (!forecastWorkspaceMatches(provision, expectedWorkspaceId, verifiedTelecomIdentity, classification.fiscalIdentity?.documentKind)) {
+      throw new Error("O provisionamento informado não pertence ao espaço de trabalho da cobrança.");
     }
     const provisionMatch = scoreProvisionCandidate(classification, {
       id: provisionId,
@@ -910,6 +923,7 @@ export async function linkSuggestedInboxCharge(
         accountPlanName: allocation.accountPlanName,
         amount: allocation.amount,
       })) ?? null,
+      accountAllocationsReplaced: Boolean(validatedAccountAllocations),
     });
     return {
       message: { ...message, classification, linkedExpenseId: actualRef.id, linkedProvisionId: provisionId },
@@ -936,6 +950,83 @@ function inboxStateForExistingMatch(
   return { status: "linked" as const, bankState: "not_prepared" as const };
 }
 
+async function resolveInboxExpenseReminder(params: {
+  transaction: FirebaseFirestore.Transaction;
+  messageRef: FirebaseFirestore.DocumentReference;
+  message: FinancialInboxMessage;
+  expenseId: string;
+  expense: FirebaseFirestore.DocumentData;
+  installmentNumber: number | null;
+  actor: PaymentActor;
+  now: string;
+}) {
+  const { transaction, messageRef, message, expenseId, expense, installmentNumber, actor, now } = params;
+  const existing = message.resolution;
+  const hasTarget = existing?.targetId != null || existing?.targetType != null || existing?.installmentNumber != null;
+  if ((hasTarget && (existing?.targetType !== "expense" || existing.targetId !== expenseId
+      || (existing.installmentNumber ?? null) !== installmentNumber))
+    || (message.linkedExpenseId && (message.linkedExpenseId !== expenseId
+      || (message.linkedExpenseInstallmentNumber ?? null) !== installmentNumber))
+    || (message.linkedExpenseInstallmentNumber != null && message.linkedExpenseInstallmentNumber !== installmentNumber)
+    || (message.linkedProvisionId && !hasTarget) || (message.obligationId && message.obligationId !== expense.obligationId)) {
+    throw new Error("A cobrança já possui vínculo financeiro e não pode ser movida para outro lançamento.");
+  }
+  if (message.status === "ignored" || message.rawArchiveOperation || message.documentAnalysisOperation) {
+    throw new Error("A cobrança está indisponível para identificação.");
+  }
+  if (expense.provisionType === "forecast") throw new Error("A cobrança deve ser vinculada à despesa real, não à previsão.");
+  if (message.paymentRequestId && !hasTarget) {
+    throw new Error("A cobrança já possui pedido de pagamento; confira antes de vincular.");
+  }
+
+  let review: Partial<FinancialInboxMessage> = {};
+  if (!hasTarget) {
+    if (message.status === "archived") throw new Error("A cobrança está indisponível para identificação.");
+    if (["tax", "fgts", "inss_darf"].includes(message.classification.documentType) && !message.classification.fiscalIdentity) {
+      throw new Error("Reanalise o documento fiscal antes de vinculá-lo a uma despesa.");
+    }
+    const suggestion = chooseExistingExpenseSuggestion(message.classification, [{ id: expenseId, ...expense }]);
+    const selected = suggestion.alternatives?.find((alternative) => alternative.expenseId === expenseId
+      && alternative.installmentNumber === installmentNumber)
+      ?? (suggestion.status === "suggested" && suggestion.installmentNumber === installmentNumber ? suggestion : null);
+    if (!selected) throw new Error("A despesa selecionada não corresponde mais à cobrança. Analise novamente.");
+    review = {
+      status: "identified",
+      resolution: identifiedFinancialInboxResolution({
+        kind: "reminder", targetType: "expense", targetId: expenseId, installmentNumber,
+        financialState: "open", mode: "manual",
+        confidence: ["document", "identity"].includes(selected.matchStrength ?? "") ? "high" : "medium",
+        reasons: selected.reasons, at: now, by: actor.uid,
+      }),
+      resolutionContractVersion: FINANCIAL_INBOX_RESOLUTION_VERSION,
+      reviewedAt: now,
+      reviewedBy: actor.uid,
+      updatedAt: now,
+    };
+  }
+  const payment = await readInboxReminderPayment({
+    transaction, workspaceId: message.workspaceId, expenseId, expense, installmentNumber,
+    legacyReminders: hasTarget ? [message] : undefined,
+  });
+  if (message.linkedProvisionId && (payment?.kind !== "matched" || !isConfirmedSecondaryInboxReminder(
+    message, payment.sourceMessageId, expenseId, expense, installmentNumber, payment.single, payment.primaryProvisionId,
+  ))) {
+    throw new Error("A origem da provisão conciliada diverge do lembrete.");
+  }
+  const plan = payment?.kind === "matched" ? planInboxReminderPayment({ ...message, ...review }, payment, now) : null;
+  if (hasTarget && !plan) return { message, expenseId, duplicate: true };
+  const patch = { ...review, ...plan?.patch };
+  transaction.update(messageRef, patch);
+  transaction.create(messageRef.collection("events").doc(), {
+    type: !hasTarget ? "CHARGE_IDENTIFIED_AS_EXISTING" : plan?.transition === "archive"
+      ? "MESSAGE_ARCHIVED_AFTER_FINANCIAL_HANDOFF" : plan?.transition === "action_required"
+        ? "BANK_PAYMENT_ACTION_REQUIRED" : "EXISTING_INBOX_REMINDER_PROJECTED",
+    at: now, actorId: actor.uid, workspaceId: message.workspaceId,
+    expenseId, installmentNumber, paymentRequestId: plan?.patch.paymentRequestId ?? null, previousStatus: message.status,
+  });
+  return { message: { ...message, ...patch } as FinancialInboxMessage, expenseId, duplicate: false };
+}
+
 export async function linkInboxChargeToExistingExpense(
   id: string,
   expenseId: string,
@@ -943,6 +1034,8 @@ export async function linkInboxChargeToExistingExpense(
   expectedWorkspaceId: string,
   installmentNumber: number | null = null,
   resolutionOnly = false,
+  documentConfirmation?: ConfirmedInboxDocumentInput,
+  expenseAccountingConfirmation?: { accountPlanId: string; resultCenterId: string; apportionments?: Array<{ resultCenter: string; percentage: number }> },
 ) {
   const messageRef = financialDbAdmin.collection("financialInboxMessages").doc(id);
   const expenseRef = financialDbAdmin.collection("expenses").doc(expenseId);
@@ -958,29 +1051,47 @@ export async function linkInboxChargeToExistingExpense(
     if (message.workspaceId !== expectedWorkspaceId) throw new Error("Cobrança recebida não encontrada.");
     const expense = expenseSnapshot.data() || {};
     if (expense.workspaceId !== expectedWorkspaceId) throw new Error("Despesa não encontrada.");
+    if (await isDirectExpenseBoletoTarget(transaction, expenseId, expense, installmentNumber)) {
+      throw new Error("O boleto direto exige um PDF idêntico ao anexo canônico e a conferência do pedido atual.");
+    }
+    assertExpenseAllowsNewPayment(expense);
+    if (resolutionOnly) {
+      if (documentConfirmation || expenseAccountingConfirmation) {
+        throw new Error("A identificação do lembrete não recebe confirmação documental ou contábil.");
+      }
+      return resolveInboxExpenseReminder({ transaction, messageRef, message, expenseId, expense, installmentNumber, actor, now });
+    }
+    if (documentConfirmation && message.linkedExpenseId === expenseId
+      && message.linkedExpenseInstallmentNumber == null) {
+      confirmFinancialInboxDocument(message.classification, documentConfirmation);
+      if (!expenseAccountingConfirmation) throw new Error("Confirme a classificação contábil da despesa.");
+      assertConfirmedExistingExpense(expense, id, documentConfirmation, expenseAccountingConfirmation);
+      return { message, expenseId, duplicate: true };
+    }
+    if (documentConfirmation) {
+      if (!expenseAccountingConfirmation || installmentNumber != null) {
+        throw new Error("A confirmação documental exige despesa real única e classificação contábil confirmada.");
+      }
+      if (message.paymentRequestId) throw new Error("A cobrança já possui pedido de pagamento; confira antes de vincular.");
+      assertConfirmedExistingExpense(expense, id, documentConfirmation, expenseAccountingConfirmation);
+    }
     if (message.linkedExpenseId && message.linkedExpenseId !== expenseId) {
       throw new Error("A cobrança já está vinculada a outra despesa.");
     }
-    if (resolutionOnly
-      && message.resolution?.status === "identified"
-      && message.resolution.targetId
-      && message.resolution.targetId !== expenseId
-      && (message.linkedExpenseId || message.paymentRequestId
-        || !["reminder", "duplicate"].includes(message.resolution.kind ?? ""))) {
-      throw new Error("A cobrança já possui vínculo financeiro e não pode ser movida para outro lançamento.");
-    }
-    if (resolutionOnly
-      && message.resolution?.status === "identified"
-      && message.resolution.targetId === expenseId
-      && message.resolution.installmentNumber === installmentNumber) {
-      return { message, expenseId, duplicate: true };
-    }
     if (expense.provisionType === "forecast") throw new Error("A cobrança deve ser vinculada à despesa real, não à previsão.");
-    if (["tax", "fgts", "inss_darf"].includes(message.classification.documentType)
-      && !message.classification.fiscalIdentity) {
+    const confirmedClassification = documentConfirmation
+      ? confirmFinancialInboxDocument(message.classification, documentConfirmation)
+      : message.classification;
+    if (["tax", "fgts", "inss_darf"].includes(confirmedClassification.documentType)
+      && !confirmedClassification.fiscalIdentity) {
       throw new Error("Reanalise o documento fiscal antes de vinculá-lo a uma despesa.");
     }
-    const reevaluatedSuggestion = chooseExistingExpenseSuggestion(message.classification, [{ id: expenseId, ...expense }]);
+    if (documentConfirmation && expense.fiscalIdentity
+      && !compareFiscalIdentities(confirmedClassification.fiscalIdentity,
+        expense.fiscalIdentity as FinancialInboxMessage["classification"]["fiscalIdentity"]).compatible) {
+      throw new Error("A natureza fiscal da guia diverge da despesa.");
+    }
+    const reevaluatedSuggestion = chooseExistingExpenseSuggestion(confirmedClassification, [{ id: expenseId, ...expense }]);
     const selectedAlternative = reevaluatedSuggestion.alternatives?.find((alternative) => (
       alternative.expenseId === expenseId
       && alternative.installmentNumber === installmentNumber
@@ -992,9 +1103,6 @@ export async function linkInboxChargeToExistingExpense(
       && reevaluatedSuggestion.installmentNumber === installmentNumber
       ? reevaluatedSuggestion
       : null;
-    if (resolutionOnly && !exactSuggestion && !selectedAlternative) {
-      throw new Error("A despesa selecionada não corresponde mais à cobrança. Analise novamente.");
-    }
     const installments = Array.isArray(expense.installments)
       ? expense.installments as Array<Record<string, unknown>>
       : [];
@@ -1003,15 +1111,14 @@ export async function linkInboxChargeToExistingExpense(
       : installments.findIndex((installment, index) => Number(installment.number ?? index + 1) === installmentNumber);
     if (installmentNumber != null && installmentIndex < 0) throw new Error("A parcela sugerida não existe mais.");
     const targetInstallment = installmentIndex >= 0 ? installments[installmentIndex] : null;
-    if (!resolutionOnly
-      && message.linkedExpenseId === expenseId
+    if (message.linkedExpenseId === expenseId
       && (installmentNumber == null || message.linkedExpenseInstallmentNumber === installmentNumber)) {
       return { message, expenseId, duplicate: true };
     }
-    if (!resolutionOnly && targetInstallment?.financialInboxMessageId && targetInstallment.financialInboxMessageId !== id) {
+    if (targetInstallment?.financialInboxMessageId && targetInstallment.financialInboxMessageId !== id) {
       throw new Error("A parcela já está vinculada a outra cobrança recebida.");
     }
-    if (!resolutionOnly && installmentNumber == null && expense.financialInboxMessageId && expense.financialInboxMessageId !== id) {
+    if (installmentNumber == null && expense.financialInboxMessageId && expense.financialInboxMessageId !== id) {
       throw new Error("A despesa já está vinculada a outra cobrança recebida.");
     }
     const obligationId = String(expense.obligationId || `obl_${expenseId}`);
@@ -1027,6 +1134,15 @@ export async function linkInboxChargeToExistingExpense(
       previousObligationRef ? transaction.get(previousObligationRef) : Promise.resolve(null),
     ]);
     const obligation = obligationSnapshot.data() || {};
+    if (documentConfirmation) {
+      const barcodeHash = paymentBarcodeHash(confirmedClassification.barcode);
+      const expenseBarcodeHash = (expense.documentIdentity as { barcodeHash?: unknown } | null | undefined)?.barcodeHash;
+      const obligationBarcodeHash = (obligation.documentIdentity as { barcodeHash?: unknown } | null | undefined)?.barcodeHash;
+      if ((expenseBarcodeHash && expenseBarcodeHash !== barcodeHash)
+        || (obligationBarcodeHash && obligationBarcodeHash !== barcodeHash)) {
+        throw new Error("A guia diverge do código já registrado na despesa ou obrigação.");
+      }
+    }
     if (previousObligationSnapshot?.exists
       && String(previousObligationSnapshot.get("primaryInboxMessageId") ?? "") === id) {
       throw new Error("A cobrança principal não pode ser movida sem revisar toda a obrigação.");
@@ -1056,13 +1172,13 @@ export async function linkInboxChargeToExistingExpense(
     };
     const classificationSource = exactSuggestion?.status === "suggested" ? exactSuggestion : selectedAlternative;
     const classification = {
-      ...message.classification,
-      supplierName: message.classification.supplierName || String(expense.supplier || "") || null,
-      amountCents: message.classification.amountCents == null && Number(classificationSource?.amountCents ?? expense.totalValue) > 0
+      ...confirmedClassification,
+      supplierName: confirmedClassification.supplierName || String(expense.supplier || "") || null,
+      amountCents: confirmedClassification.amountCents == null && Number(classificationSource?.amountCents ?? expense.totalValue) > 0
         ? Math.round(Number(classificationSource?.amountCents ?? Number(expense.totalValue) * 100))
-        : message.classification.amountCents,
-      dueDate: message.classification.dueDate || classificationSource?.dueDate || expenseDateKey(expense.dueDate),
-      competence: message.classification.competence || expenseDateKey(expense.competenceDate, true),
+        : confirmedClassification.amountCents,
+      dueDate: confirmedClassification.dueDate || classificationSource?.dueDate || expenseDateKey(expense.dueDate),
+      competence: confirmedClassification.competence || expenseDateKey(expense.competenceDate, true),
     };
     const directSettlementId = String(targetInstallment?.linkedBankTransactionId ?? "").trim();
     const existingSettlement = exactSuggestion?.existingSettlement
@@ -1078,13 +1194,13 @@ export async function linkInboxChargeToExistingExpense(
         serviceType: null,
         serviceNumbers: [],
       },
-      [message.classification.billingIdentity],
+      [confirmedClassification.billingIdentity],
     );
     const documentIdentity = mergeFinancialDocumentIdentities(
       expense.documentIdentity ?? obligation.documentIdentity,
       financialDocumentIdentityFromClassification(classification, id),
     );
-    const fiscalIdentity = message.classification.fiscalIdentity
+    const fiscalIdentity = confirmedClassification.fiscalIdentity
       ?? expense.fiscalIdentity
       ?? obligation.fiscalIdentity
       ?? null;
@@ -1095,7 +1211,7 @@ export async function linkInboxChargeToExistingExpense(
       fiscalIdentity,
       updatedAt: Timestamp.now(),
     };
-    if (!resolutionOnly && installmentIndex >= 0) {
+    if (installmentIndex >= 0) {
       const nextInstallments = installments.map((installment, index) => index === installmentIndex
         ? {
             ...installment,
@@ -1112,16 +1228,15 @@ export async function linkInboxChargeToExistingExpense(
         ...identityPatch,
         installments: nextInstallments,
       }, { merge: true });
-    } else if (!resolutionOnly) {
+    } else {
       transaction.set(expenseRef, {
         ...identityPatch,
         financialInboxMessageId: id,
       }, { merge: true });
-    } else {
-      transaction.set(expenseRef, identityPatch, { merge: true });
     }
-    const isNewCharge = !resolutionOnly && (
-      expense.financialInboxMessageId === id
+    const isNewCharge = (
+      Boolean(documentConfirmation)
+      || expense.financialInboxMessageId === id
       || String(expense.originModule ?? "") === "financial_inbox"
       || Boolean(expense.reconciledProvisionId)
     );
@@ -1153,7 +1268,7 @@ export async function linkInboxChargeToExistingExpense(
       : resolution;
     const persistedMessageStatus = archiveAfterHandoff
       ? "archived" as const
-      : resolutionOnly ? "identified" as const : inboxState.status;
+      : inboxState.status;
     const archivePlan = archiveAfterHandoff
       ? financialInboxManualArchivePlan(message, new Date(now))
       : null;
@@ -1206,10 +1321,8 @@ export async function linkInboxChargeToExistingExpense(
       status: persistedMessageStatus,
       bankState: inboxState.bankState,
       bankTransactionId: existingBankPayment?.transactionId ?? existingSettlement?.transactionId ?? null,
-      ...(resolutionOnly ? {} : {
-        linkedExpenseId: expenseId,
-        linkedExpenseInstallmentNumber: installmentNumber,
-      }),
+      linkedExpenseId: expenseId,
+      linkedExpenseInstallmentNumber: installmentNumber,
       linkedProvisionId: expense.reconciledProvisionId || null,
       obligationId,
       thread,
@@ -1254,11 +1367,7 @@ export async function linkInboxChargeToExistingExpense(
       updatedAt: now,
     }, { merge: true });
     transaction.create(messageRef.collection("events").doc(), {
-      type: resolutionOnly
-        ? "CHARGE_IDENTIFIED_AS_EXISTING"
-        : installmentNumber == null
-          ? "CHARGE_LINKED_MANUALLY"
-          : "CHARGE_LINKED_TO_EXISTING_INSTALLMENT",
+      type: installmentNumber == null ? "CHARGE_LINKED_MANUALLY" : "CHARGE_LINKED_TO_EXISTING_INSTALLMENT",
       at: now,
       actorId: actor.uid,
       actorEmail: actor.email ?? null,
@@ -1267,7 +1376,17 @@ export async function linkInboxChargeToExistingExpense(
       bankPaymentTransactionId: existingBankPayment?.transactionId ?? null,
       statementTransactionId: existingSettlement?.transactionId ?? null,
       obligationId,
-      resolutionOnly,
+      resolutionOnly: false,
+      documentConfirmation: documentConfirmation ? {
+        amountCents: classification.amountCents,
+        dueDate: classification.dueDate,
+        competence: classification.competence,
+        barcodeHash: paymentBarcodeHash(classification.barcode),
+        taxpayerTaxId: classification.fiscalIdentity?.taxpayerTaxId ?? null,
+        accountPlanId: expenseAccountingConfirmation?.accountPlanId ?? null,
+        resultCenterId: expenseAccountingConfirmation?.resultCenterId ?? null,
+        apportionments: expenseAccountingConfirmation?.apportionments ?? null,
+      } : null,
     });
     if (archiveAfterHandoff) transaction.set(messageRef.collection("events").doc(), {
       type: "MESSAGE_ARCHIVED_AFTER_FINANCIAL_HANDOFF",
@@ -1284,7 +1403,8 @@ export async function linkInboxChargeToExistingExpense(
         bankState: inboxState.bankState,
         bankTransactionId: existingBankPayment?.transactionId ?? existingSettlement?.transactionId ?? null,
         resolution: persistedResolution,
-        ...(resolutionOnly ? {} : { linkedExpenseId: expenseId }),
+        classification: { ...classification, billingIdentity },
+        linkedExpenseId: expenseId,
         ...(archivePlan ? {
           archivedAt: now,
           archivedBy: "system:financial-inbox-handoff",
@@ -1292,9 +1412,7 @@ export async function linkInboxChargeToExistingExpense(
         } : {}),
       },
       expenseId,
-      duplicate: resolutionOnly
-        ? message.resolution?.targetId === expenseId
-        : message.linkedExpenseId === expenseId,
+      duplicate: message.linkedExpenseId === expenseId,
     };
   });
 }

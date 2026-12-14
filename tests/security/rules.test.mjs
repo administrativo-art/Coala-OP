@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -25,6 +26,7 @@ import {
   ref,
   uploadBytes,
 } from "firebase/storage";
+import { interStatementTransactionDocumentId } from "../../src/lib/integrations/inter/statements.server.ts";
 
 const root = new URL("../../", import.meta.url);
 const rules = {
@@ -34,6 +36,24 @@ const rules = {
   rep: await readFile(new URL("firestore.rep.rules", root), "utf8"),
   storage: await readFile(new URL("storage.rules", root), "utf8"),
 };
+
+test("histórico de remuneração só pode ser consultado ou criado pelo servidor", async () => {
+  const env = await initializeTestEnvironment({ projectId: "demo-security-salary-history", firestore: { rules: rules.rh } });
+  try {
+    await env.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), "jobFunctionSalaryHistory/private"), { functionId: "attendant", actorUserId: "owner", after: { amount: 1894.54 } });
+      await setDoc(doc(context.firestore(), "rh_access_cache/owner"), { rh_role: "admin", profile_compliance_status: "complete", profile_compliance_policy_version: 1 });
+    });
+    for (const context of [env.unauthenticatedContext(), env.authenticatedContext("owner", { isDefaultAdmin: true })]) {
+      const reference = doc(context.firestore(), "jobFunctionSalaryHistory/private");
+      await assertFails(getDoc(reference));
+      await assertFails(getDocs(collection(context.firestore(), "jobFunctionSalaryHistory")));
+      await assertFails(setDoc(reference, { forged: true }));
+      await assertFails(updateDoc(reference, { "after.amount": 1 }));
+      await assertFails(deleteDoc(reference));
+    }
+  } finally { await env.cleanup(); }
+});
 
 test("ARP do REP-P no banco dedicado não é acessível a nenhum cliente, nem administrador", async () => {
   const env = await initializeTestEnvironment({ projectId: "demo-security-rep-p-arp", firestore: { rules: rules.rep } });
@@ -652,6 +672,10 @@ test("Financeiro separa edição de despesa do registro de pagamento", async () 
             expenses: { ...permissions.expenses, create: true, pay: false },
           },
         }),
+        setDoc(doc(db, "users/deleter"), {
+          active: true, isDefaultAdmin: false,
+          permissions: { ...permissions, expenses: { ...permissions.expenses, delete: true } },
+        }),
         setDoc(doc(db, "users/card-importer"), {
           active: true,
           isDefaultAdmin: false,
@@ -733,9 +757,22 @@ test("Financeiro separa edição de despesa do registro de pagamento", async () 
     const payer = env.authenticatedContext("payer");
     const editor = env.authenticatedContext("editor");
     const creator = env.authenticatedContext("creator");
+    const deleter = env.authenticatedContext("deleter");
     const cardImporter = env.authenticatedContext("card-importer");
     const cardCloser = env.authenticatedContext("card-closer");
     const personnelEditor = env.authenticatedContext("personnel-editor");
+    await assertFails(setDoc(doc(payer.firestore(), "transactions/inter_expense_supplier_pix_forged"), {
+      description: "Lançamento forjado", amount: 265, type: "expense_payment",
+    }));
+    await assertFails(setDoc(doc(payer.firestore(), "transactions/inter_supplier_pix_retry_forged"), {
+      description: "Reenvio forjado", amount: 265, type: "expense_payment",
+    }));
+    await assertSucceeds(setDoc(doc(payer.firestore(), "transactions/manual-allowed"), {
+      description: "Pagamento manual", amount: 10, type: "expense_payment",
+    }));
+    await assertFails(setDoc(doc(creator.firestore(), "expenseCliBusinessClaims/forged"), {
+      workspaceId: "coala", expenseId: "forged",
+    }));
     const cardImportDraft = {
       description: "Compra no cartão",
       totalValue: 39.9,
@@ -863,6 +900,31 @@ test("Financeiro separa edição de despesa do registro de pagamento", async () 
       accountPlan: "active-leaf",
       accountId: "active-leaf",
     }));
+    await assertFails(setDoc(doc(creator.firestore(), "expenses/forged-pix-lock"), {
+      description: "Despesa com trava forjada", totalValue: 100, status: "pending",
+      accountPlan: "active-leaf", accountId: "active-leaf",
+      supplierPixInstallmentLock: { version: 1, sourceFingerprint: "forged" },
+    }));
+    await assertFails(updateDoc(doc(editor.firestore(), "expenses/expense-1"), {
+      supplierPixInstallmentLock: { version: 1, sourceFingerprint: "forged" },
+    }));
+    await env.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), "expenses/locked-pix-installments"), {
+        description: "Parcela Pix protegida", status: "pending", totalValue: 530,
+        paymentMethod: "installments", installments: [
+          { number: 1, value: 265, status: "paid", paymentRequestId: "pix-1", paidAt: new Date() },
+          { number: 2, value: 265, status: "pending" },
+        ],
+        supplierPixInstallmentLock: { version: 1, sourceFingerprint: "server-owned" },
+      });
+    });
+    await assertFails(updateDoc(doc(editor.firestore(), "expenses/locked-pix-installments"), {
+      installments: [{ number: 1, value: 265, status: "pending" }, { number: 2, value: 265, status: "pending" }],
+    }));
+    await assertFails(updateDoc(doc(editor.firestore(), "expenses/locked-pix-installments"), { totalValue: 1 }));
+    await assertFails(updateDoc(doc(editor.firestore(), "expenses/locked-pix-installments"), { supplierPixInstallmentLock: null }));
+    await assertFails(deleteDoc(doc(deleter.firestore(), "expenses/locked-pix-installments")));
+    await assertSucceeds(updateDoc(doc(editor.firestore(), "expenses/locked-pix-installments"), { notes: "Conferido" }));
     await assertSucceeds(setDoc(doc(cardImporter.firestore(), "expenses/card-import-pending"), cardImportDraft));
     await assertFails(setDoc(doc(cardImporter.firestore(), "expenses/card-import-paid"), {
       ...cardImportDraft,
@@ -939,6 +1001,8 @@ test("Financeiro separa edição de despesa do registro de pagamento", async () 
 });
 
 test("Financeiro permite auditar sincronização do Inter sem alterar a identidade bancária", async () => {
+  const importedTransactionId = interStatementTransactionDocumentId("account-a", "event-1");
+  assert.match(importedTransactionId, /^inter_[a-f0-9]{48}$/);
   const env = await initializeTestEnvironment({
     projectId: "demo-security-inter-statement",
     firestore: { rules: rules.financial },
@@ -975,7 +1039,7 @@ test("Financeiro permite auditar sincronização do Inter sem alterar a identida
           isDefaultAdmin: false,
           permissions: { ...permissions, audits: { ...permissions.audits, import: false, edit: false } },
         }),
-        setDoc(doc(db, "transactions/inter-event"), {
+        setDoc(doc(db, `transactions/${importedTransactionId}`), {
           importedFrom: "bank_statement",
           importSource: "inter_api",
           externalTransactionId: "event-1",
@@ -998,15 +1062,15 @@ test("Financeiro permite auditar sincronização do Inter sem alterar a identida
 
     const importer = env.authenticatedContext("importer");
     const viewer = env.authenticatedContext("viewer");
-    await assertSucceeds(updateDoc(doc(importer.firestore(), "transactions/inter-event"), {
+    await assertSucceeds(updateDoc(doc(importer.firestore(), `transactions/${importedTransactionId}`), {
       description: "Honorários advocatícios",
       auditStatus: "resolved",
       linkedExpenseId: "expense-1",
     }));
-    await assertFails(updateDoc(doc(importer.firestore(), "transactions/inter-event"), {
+    await assertFails(updateDoc(doc(importer.firestore(), `transactions/${importedTransactionId}`), {
       amount: 1,
     }));
-    await assertFails(updateDoc(doc(viewer.firestore(), "transactions/inter-event"), {
+    await assertFails(updateDoc(doc(viewer.firestore(), `transactions/${importedTransactionId}`), {
       auditStatus: "resolved",
     }));
     await assertSucceeds(getDoc(doc(importer.firestore(), "importDrafts/inter-2026-08")));
@@ -1113,6 +1177,9 @@ test("Fechamento restringe unidade, esperado, aprovação e depósitos ao backen
           kioskId: "tirirical",
           countedCashCents: 10000,
         }),
+        setDoc(doc(db, "cashCountingOperatorKeys/demo-claim"), {
+          workspaceId: "coala", kioskId: "tirirical", source: "manual_deposit", sessionId: "session-1",
+        }),
         setDoc(doc(db, "cashCountingSessionLocks/tirirical_2026-07"), {
           sessionId: "session-1",
         }),
@@ -1158,6 +1225,8 @@ test("Fechamento restringe unidade, esperado, aprovação e depósitos ao backen
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashDepositBatches/session-batch")));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingSessions/session-1")));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingSessions/session-1/operators/operator-1")));
+    await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingOperatorKeys/demo-claim")));
+    await assertFails(setDoc(doc(allSessionUnits.firestore(), "cashCountingOperatorKeys/forged"), { source: "manual_deposit" }));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingSessionLocks/tirirical_2026-07")));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashCountingSessionAuditLogs/audit-1")));
     await assertFails(getDoc(doc(allSessionUnits.firestore(), "cashDepositPeriodPolicies/coala_2026-07")));

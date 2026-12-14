@@ -1,14 +1,18 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 
 import { PageContainer } from "@/components/layout/page-container";
 import { useClientErrorReporter } from "@/hooks/use-client-error-reporter";
 import { generateEventId } from "@/lib/observability/ids";
+import { AuthContext } from "@/components/auth-provider";
+import { UsersDirectoryFailure } from "@/components/users-directory-boundary";
+import { IncompleteDirectoryError } from "@/lib/complete-data-resource";
 
 export default function AppErrorBoundary({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const [eventId] = useState(generateEventId);
   const reportClientError = useClientErrorReporter();
+  const auth = useContext(AuthContext);
 
   useEffect(() => {
     reportClientError({
@@ -19,6 +23,12 @@ export default function AppErrorBoundary({ error, reset }: { error: Error & { di
       routeOrJob: window.location.pathname,
     });
   }, [error, eventId, reportClientError]);
+
+  if (error instanceof IncompleteDirectoryError) {
+    return <PageContainer variant="compact" className="py-16">
+      <UsersDirectoryFailure onRetry={() => { auth?.retryUsersDirectory(); reset(); }} />
+    </PageContainer>;
+  }
 
   return (
     <PageContainer variant="compact" className="py-16">

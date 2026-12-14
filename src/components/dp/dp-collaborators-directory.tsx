@@ -123,7 +123,7 @@ function CollaboratorList({ users, emptyMessage, shiftDefinitions }: { users: Us
 }
 
 export function DPCollaboratorsDirectory() {
-  const { activeUsers, terminatedUsers } = useAuth();
+  const { activeUsers, terminatedUsers } = useAuth({ directory: true });
   const { shiftDefinitions, shiftDefsLoading, shiftDefsError } = useDP();
 
   if (shiftDefsLoading && shiftDefinitions.length === 0) return <p className="text-sm text-muted-foreground">Carregando...</p>;

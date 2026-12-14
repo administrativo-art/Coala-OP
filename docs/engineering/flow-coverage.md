@@ -1,8 +1,29 @@
+10/12/2026 — Complemento Firebase: avarias com pedido/tarefa/contador atômicos e replay por chave; dois jobs analíticos somente POST com contrato de serviço; retirada local dos dois exports Bizneo desativados. Integração demo passou em concorrência, replay, conflito, permissão, commit recusado e autenticação/query dos jobs; não amplia a cobertura global dos módulos. Publicação e alterações reais seguem o procedimento em [custo de dados](client-data-cost.md).
+
+10/12/2026 — Revisão complementar de custo somente leitura: configuração/logs de54agendamentos, referências de versões, tags/rollback e recuperação de seis bancos; [matriz e limites](client-data-cost.md#revisão-complementar-de-infraestrutura--10122026). Dois jobs Bizneo sem trabalho confirmados e seis versões sem referência encontrada são candidatos delimitados, sem exclusão. Atomicidade de avarias e GET com escrita permanecem correções pendentes; nenhuma publicação nesta etapa.
+
+10/12/2026 — [Consultas e custo](client-data-cost.md): implementação local reduz ativações e leituras recorrentes. Testes dirigidos de paginação, autorização, carga atômica e jobs em emulador; diretório validado em Chromium demo. E2E de avarias também passou. Revisão independente identificou e a correção local trata carregamento terminal após leitura negada em vendas/consumo; evidências no chamado. Índices e publicação pendentes; os grupos preservam seu estado anterior.
+
+2026-11-16: entrada do Coala Go consulta o estado da migração Google em segundo plano e exibe a tela obrigatória apenas para cadastro com `required && !completed`. O fluxo de pessoas/acesso permanece Traçado; a validação em aparelho real ainda é necessária.
+
+24/11/2026: kit LGPD v6, contrato v5, metas v4, termo patrimonial v2 e aviso de formalização 1.1 em validação de entrega. Decisões: acompanhamento apenas em aparelhos empresariais, retenção de até cinco anos e aviso vigente na publicação. Coleta continua desligada até controles e ensaios próprios; ver [modelos documentais](flows/document-templates.md), [patrimônio](flows/assets.md) e [formalização](flows/onboarding-public-documents.md).
 03/11/2026: [rastreabilidade por pessoa](document-person-traceability.md) ganhou inventário local por ID/papel, teste integrado em emulador e regra permanente para fontes novas. Privacidade ainda precisa da ação na interface e do censo/export legado; cobertura histórica não foi promovida a verificada.
 03/11/2026: destinação de anexos da caixa separa Cobranças de Fluxos/Histórico/Acervo, mantém Empresa → Financeiro institucional, acrescenta referência privada de NF patrimonial e exclusão por arquivo/EML saneado sob confirmação e guarda de soft delete. `document-central`, `assets` e `financial-inbox` permanecem Traçado até ensaio integrado e homologação externa.
 O ensaio local `tests/integration/document-central.test.mjs` cobre concorrência de análise/descarte, sidecars v1/v2, falhas parciais MIME/Storage e permissões; `tests/e2e/financial/inbox.spec.ts` cobre confirmação, cancelamento, erro/retry e visualização do vínculo no patrimônio. O E2E novo segue em observação no CI, e a homologação externa permanece pendente.
 
 # Cobertura dos grupos de fluxo
+
+24/11/2026: [Escalas DP](flows/dp-schedules.md) omite da exportação ao Bizneo os períodos manuais sem ID e informa a quantidade. Testes unitários conferem a classificação dessa omissão, os turnos com ID e o bloqueio para turno comum sem ID. O grupo permanece Traçado.
+
+24/11/2026: [Escalas DP](flows/dp-schedules.md) permite exportar os turnos oficiais em XLSX com DSR ainda sem confirmação do Bizneo. O teste unitário cobre os estados de sincronização e mantém a recusa de turno e folga concorrentes. O grupo permanece Traçado.
+
+10/11/2026: guia interativo de metas (Entenda a meta) no dashboard web, com entrada em Acompanhamento e no painel do colaborador. O exemplo usa o motor de bonificação existente e não publica o PDF. Testes de cálculo e o E2E dirigido cobrem o guia; não há equivalente no aplicativo Android.
+
+10/11/2026: correção de `goals`/`dp-schedules` para grupo mensal sem horário e contagem de dias/turnos da escala oficial em meta ativa e no fechamento, promovida pelo PR #797. O App Hosting concluiu rollout do SHA `46e49dc6`, e a função de metas ficou ACTIVE; o evento real após a publicação não foi ensaiado. Metas fechadas não recebem alteração retroativa.
+
+2026-11-28: criação manual por CLI e Pix de fornecedor por parcela foram traçados por API, serviço e conclusão. E2E HTTP em emulador demo cobre criação idempotente, escopo, conflito, concorrência, baixa parcial/final, replay, origem alterada, pedido global legado e boleto de outra parcela; autorização final e retorno real do Inter permanecem pendentes. `expenses` e `payment-requests` permanecem Traçado.
+
+2026-11-14: o match de débito esperado de boleto parcelado valida o principal da parcela identificada e preserva os vínculos das demais na baixa. Testes unitários cobrem parcela, pagamento único e última parcela; a execução integrada e o retorno real do Inter ainda exigem conferência. `payment-requests` permanece Traçado.
 
 05/11/2026: ajuste local do Acervo publicado acrescenta organização visual auditada para DP, simplifica férias até a parcela, estabiliza carregamento e remove metadados decorativos de pastas. Testes dirigidos cobrem projeção, permissão, concorrência e preservação do canônico; E2E local e publicação permanecem gates. `document-central` e `employee-documents` continuam Traçado.
 
@@ -58,46 +79,48 @@ Classificação atual: **174/174 páginas** — 126 ativas, 6 de navegação, 31
 
 | Grupo | Páginas associadas | Estado | Documento profundo |
 | --- | ---: | --- | --- |
-| `assets` | 1 | Traçado | [Cadastro e movimentação](flows/assets.md) — percurso complementado; verificação integrada pendente |
+| `assets` | 1 | Traçado | [Cadastro, manutenção e histórico](flows/assets.md) — linha do tempo, filtros e retificações com E2E funcional/visual e regras locais; homologação real pendente |
 | `card-statements` | 2 | Traçado | [Prévia, importação e fechamento](flows/card-statements.md) — projeção por compra/parcela coberta localmente; verificação integrada pendente |
-| `cash-closures` | 6 | Traçado | [Sincronização PDV e contagem](flows/cash-closures.md) — classificação/gate/UI implementados; integração e HTTP autenticado em emulador aprovados; não certifica todos os depósitos nem UI no navegador |
-| `cash-deposits` | 1 | Traçado | [Lote, cobrança Inter e conciliação](flows/cash-deposits.md) — percurso complementado; verificação integrada pendente |
+| `cash-closures` | 4 | Traçado | [Sincronização PDV e contagem](flows/cash-closures.md) — classificação/gate/UI implementados; integração e HTTP autenticado em emulador aprovados; não certifica todos os depósitos nem UI no navegador |
+| `count-for-deposit` | 5 | Traçado | [Contagem para depósito](flows/count-for-deposit.md) — UI mínima e aliases; unitários e E2E demo com banco simulado; CI e promoção pendentes. |
+| `cash-deposits` | 2 | Traçado | [Lote, cobrança Inter e conciliação](flows/cash-deposits.md) — percurso complementado; verificação integrada pendente |
 | `cash-flow` | 4 | Traçado | [Realizados, previsões e lançamento](flows/cash-flow.md) — cronograma de projetos e meses futuros atualizados em 2026-09-26; unitários/integração desse subfluxo executados, homologação global pendente |
 | `catalog` | 1 | Traçado | [Fichas técnicas](flows/catalog.md) — verificação de acesso e custo pendente |
-| `collaborator-dashboard` | 1 | Traçado | [Escala, metas e cartões](flows/collaborator-dashboard.md) — percurso complementado; verificação integrada pendente |
+| `collaborator-dashboard` | 2 | Traçado | [Escala, metas e cartões](flows/collaborator-dashboard.md) — percurso complementado; verificação integrada pendente |
 | `collaborator-requests` | 2 | Traçado | [Solicitações do colaborador](flows/collaborator-requests.md) — vale-transporte, análise, termos e assinatura mapeados; homologação integrada pendente |
 | `collaborator-schedule` | 1 | Traçado | [Escala própria e equipe](flows/collaborator-schedule.md) — seleção final de unidades `"all"`/restrita e contrato local da UI Android cobertos; privacidade/custo e teste integrado pendentes |
 | `dp-time-recording` | 3 | Traçado | [Registro REP-P](flows/dp-time-recording.md) — tela própria na barra lateral, fechamento do ponto em página própria, conferência individual pelo perfil e resumo diário preliminar na Home do Coala Go; [georreferenciamento](time-recording-geolocation.md) implementado localmente para web/Coala Go; validação oficial, gates fiscais/jurídicos e aparelho real pendentes |
 | `system-notices` | 1 | Traçado | [Avisos do sistema](flows/system-notices.md) — central por permissão e público, rotina diária do certificado/comprovantes/normas; publicação e E2E pendentes |
 | `company-documents` | 2 | Traçado | [Arquivo e acesso](flows/company-documents.md) — percurso complementado; verificação integrada pendente |
 | `consents` | 1 | Traçado | [Imagem e voz](flows/consents.md) — percurso complementado; verificação integrada pendente |
-| `document-generation` | 9 | Traçado | [Geração, leitura e auditoria](flows/document-generation.md), [revisão/finalização](flows/document-review-finalization.md), [assinatura avulsa](flows/document-standalone-signature.md) — verificação integrada pendente |
-| `document-central` | 8 | Traçado | [Acervo, fluxos e histórico](flows/document-central.md) — explorador compartilhado, pasta publicada e biblioteca de modelos; homologação externa pendente |
+| `document-generation` | 10 | Traçado | [Geração, leitura e auditoria](flows/document-generation.md), [revisão/finalização](flows/document-review-finalization.md), [assinatura avulsa](flows/document-standalone-signature.md) — verificação integrada pendente |
+| `document-central` | 9 | Traçado | [Acervo, fluxos e histórico](flows/document-central.md) — explorador compartilhado, pasta publicada e biblioteca de modelos; homologação externa pendente |
 | `document-templates` | 8 | Traçado | [Cadastro e publicação](flows/document-templates.md) — biblioteca acessível pelo Acervo; percurso complementado |
 | `design-guide` | 1 | Traçado | [Guia de design](flows/design-guide.md) — página interna de referência; verificação integrada pendente |
 | `dp-overview` | 1 | Traçado | [Painel DP](flows/dp-overview.md) — percurso complementado; verificação integrada pendente |
 | `dp-schedules` | 3 | Traçado | [Escalas DP](flows/dp-schedules.md) — piloto Natasha prepara demanda, equipe, férias, horários/posições, regras e alternativas; rotas ainda não implantadas e verificação real pendente |
 | `dp-settings` | 10 | Traçado | [Configurações DP](flows/dp-configuration.md) — [ausências](flows/dp-absences.md): Etapa 1 publicada; Etapas 2 e 3 fechadas localmente, inclusive SLA, escala e coberturas do DP; cutover, homologação e publicação pendentes |
-| `dre` | 1 | Traçado | [Fontes de receita, despesa e CMV](flows/dre.md) — receita integral e diferenças físicas versionadas; CMV atual e congelamento mensal manual com revisões; histórico real/validação visual não executados |
+| `dre` | 1 | Traçado | [Fontes de receita, despesa e CMV](flows/dre.md) — estoque sem fonte não vira zero; rateios conservam centavos e resultado provisório é explícito; card de receita líquida com explicação acessível da fórmula e competência; receita integral e diferenças físicas versionadas; fundo classificado abatido da diferença financeira, com recuperação idempotente de projeções e teste em emulador; CMV atual e congelamento mensal manual com revisões; histórico real/validação visual não executados |
+| `month-closing` | 2 | Traçado | [Fechamento financeiro mensal](flows/month-closing.md) — Despesas, Vendas (PDV × Stone) e Taxas em leitura. Despesas usa competência por parcela e conciliação compartilhada. Recebimento e DRE ainda sem cálculo. |
 | `employee-documents` | 6 | Traçado | [Resumo e visibilidade](flows/employee-documents.md) — aba Colaborador do Acervo (pasta completa para quem gerencia, publicada para o titular, envio com IA e visibilidade) e publicação com teste de integração |
-| `expenses` | 7 | Traçado | [Lançamento e auditoria](flows/expenses.md) — destino canônico de extratos; auditoria contextual, período e consistência entre KPIs e filtros cobertos por contratos locais; verificação integrada pendente |
+| `expenses` | 7 | Traçado | [Lançamento e auditoria](flows/expenses.md) — destino canônico de extratos; auditoria contextual, período e consistência entre KPIs e filtros cobertos por contratos locais; vínculo documental adicional de NF em despesa efetiva testado em emulador; publicação pendente |
 | `financial-assets` | 1 | Traçado | [Mesma implementação de patrimônio](flows/assets.md) — percurso complementado; verificação integrada pendente |
-| `financial-inbox` | 3 | Traçado | [Recebimento, análise, vínculo e retenção](flows/financial-inbox.md) — triagem determinística, separação de ruído/descarte, guarda de IA, arquivamento em lote e confirmação manual cobertos localmente; verificação integrada pendente |
+| `financial-inbox` | 3 | Traçado | [Recebimento, análise, vínculo e retenção](flows/financial-inbox.md) — triagem determinística, descarte, arquivamento, confirmação manual, vínculo documental adicional de NF e guarda local de primeiro dia útil após vencimento não útil; publicação e aceite bancário da nova regra pendentes |
 | `financial-overview` | 1 | Traçado | [Indicadores e atalhos](flows/financial-overview.md) — percurso complementado; verificação integrada pendente |
 | `forms` | 6 | Traçado | [Modelos, execução e tarefas](flows/forms.md) — percurso complementado; verificação integrada pendente |
-| `goals` | 5 | Traçado | [Metas](flows/goals.md) — percurso complementado; verificação integrada pendente |
+| `goals` | 6 | Traçado | [Metas](flows/goals.md) — percurso complementado; verificação integrada pendente |
 | `help` | 1 | Traçado | [Central de ajuda](flows/help.md) — revisão editorial pendente |
 | `hr-integration` | 1 | Traçado | [Criação não PJ](flows/onboarding-non-pj-creation.md), [criação PJ](flows/onboarding-pj-creation.md), [formulário e documentos](flows/onboarding-public-documents.md), [ASO](flows/onboarding-aso.md), [contador](flows/onboarding-accountant.md), [assinaturas](flows/onboarding-signatures.md), [treinamento](flows/onboarding-training.md), [fluxo PJ](flows/onboarding-pj-workflow.md), [controle de etapas](flows/onboarding-stage-control.md), [ativação](flows/onboarding-activation.md) — percurso complementado; verificação integrada pendente |
 | `inventory-conversion` | 1 | Traçado | [Conversão por produto](flows/conversions.md) — fonte e autorização conferidas; embalagem malformada, fallback e custo pendentes |
 | `measure-conversion` | 1 | Traçado | [Conversão local](flows/conversions.md) — cálculo, acesso e ausência de escrita conferidos; renderização visual não testada |
 | `operations` | 1 | Traçado | [Agregação do painel](flows/operations-dashboard.md) — percurso complementado; verificação integrada pendente |
 | `organization` | 1 | Traçado | [Organograma](flows/organization.md) — percurso complementado; verificação integrada pendente |
-| `payment-requests` | 2 | Traçado | [Solicitações e Banco Inter](flows/payment-requests.md) — `REALIZADO`, recuperação versionada, conciliação conservadora por conjunto e adoção de agendamento DDA possuem cobertura unitária; teste de gravação no emulador foi criado, mas sua execução local depende de Java; fronteiras bancárias reais permanecem pendentes |
+| `payment-requests` | 2 | Traçado | [Solicitações e Banco Inter](flows/payment-requests.md) — `REALIZADO`, recuperação versionada, conciliação conservadora por conjunto, adoção de agendamento DDA, cotação de boleto vencido e revalidação local da data da Caixa possuem cobertura unitária; teste de gravação no emulador foi criado, mas sua execução local depende de Java; fronteiras bancárias reais permanecem pendentes |
 | `pdv-sync` | 1 | Traçado | [Callable e reprocessamento](flows/pdv-sync.md) — percurso complementado; verificação integrada pendente |
-| `people-access` | 6 | Traçado | [Colaboradores e acesso](flows/people-access.md) — percurso complementado; verificação integrada pendente |
+| `people-access` | 7 | Traçado | [Colaboradores e acesso](flows/people-access.md) — percurso complementado; verificação integrada pendente |
 | `platform-home` | 1 | Traçado | [Página inicial](flows/platform-home.md) — percurso complementado; verificação integrada pendente |
-| `pricing` | 4 | Traçado | [Preços](flows/pricing.md) — percurso complementado; verificação integrada pendente |
-| `purchasing` | 15 | Traçado | [Cotação, pedido, recebimento e estoque](flows/purchasing-order-receipt.md) — destino e avisos de recebimento cobertos localmente em testes puros/emulador; prontidão e códigos de pedidos importados cobertos por teste unitário; compra local sem comprovante, sessão única/retomada de vínculo na própria sangria, filtros hierárquicos de unidade e classificação operacional de itens pela IA cobertos por contrato/teste de estado, sem OCR real ou HTTP autenticado; sem criação automática de cadastro/patrimônio pendente; homologação global pendente |
+| `pricing` | 4 | Traçado | [Preços](flows/pricing.md) — percurso complementado; arredondamento automático por canal coberto por teste dirigido; verificação integrada pendente |
+| `purchasing` | 15 | Traçado | [Cotação, pedido, recebimento e estoque](flows/purchasing-order-receipt.md) — destino e avisos de recebimento cobertos localmente em testes puros/emulador; prontidão e códigos de pedidos importados cobertos por teste unitário; taxa de serviço com classificação e liquidação próprias coberta em cálculo puro, sem homologação financeira integrada; compra por volume depende do multiplicador no cadastro e exibe quantidade e custo unitário no editor; compra local sem comprovante, sessão única/retomada de vínculo na própria sangria, filtros hierárquicos de unidade e classificação operacional de itens pela IA cobertos por contrato/teste de estado, sem OCR real ou HTTP autenticado; sem criação automática de cadastro/patrimônio pendente; homologação global pendente |
 | `receivables` | 1 | Traçado | [Período, carteira e posição Stone](flows/receivables-stone.md) — percurso complementado; verificação integrada pendente |
 | `recruitment` | 3 | Traçado | [Vagas e candidatos](flows/recruitment.md) — percurso complementado; verificação integrada pendente |
 | `registry` | 6 | Traçado | [Cadastros](flows/registry.md) — percurso complementado; verificação integrada pendente |
@@ -106,8 +129,8 @@ Classificação atual: **174/174 páginas** — 126 ativas, 6 de navegação, 31
 | `stone-receipts` | 1 | Traçado | [Conciliação de recebimentos](flows/stone-sales-review.md) — comparador local Stone × crédito importado na conta vinculada, com estados conservadores e sem escrita financeira; Stone/banco reais, scheduler e homologação visual pendentes |
 | `settings` | 4 | Traçado | [Configurações gerais](flows/settings.md) — custos de IA e Google Cloud mantêm escopo por projeto e cobertura conservadora; fatos rápidos de unidades e fluxo local de perfis cobertos por contratos; verificação integrada pendente |
 | `signage` | 1 | Traçado | [Slides, publicação e heartbeat](flows/signage.md) — percurso complementado; verificação integrada pendente |
-| `stock-analysis` | 9 | Traçado | [Análises de estoque](flows/stock-analysis.md) — política automática com 30%, compra direta por unidade e comparação local; motor/legado testados em emulador; E2E, piloto e ativação pendentes |
-| `stock-control` | 6 | Traçado | [Lotes, baixa e transferência](flows/stock-control.md) — percurso complementado; verificação integrada pendente |
+| `stock-analysis` | 9 | Traçado | [Análises de estoque](flows/stock-analysis.md) — margem padrão de 30%, exceção de 15% para AMENDOIM no CD, compra direta por unidade e comparação local; testes puro e de integração no emulador passaram; E2E, piloto e ativação pendentes |
+| `stock-control` | 6 | Traçado | [Lotes, baixa e transferência](flows/stock-control.md) — percurso complementado; saldo sem lote com IDs de origem preservados e regressão dirigida; verificação integrada pendente |
 | `stock-count` | 3 | Traçado | [Sessões e ajustes de lote](flows/stock-count.md) — percurso complementado; verificação integrada pendente |
 | `stock-reposition` | 2 | Traçado | [Reserva e transição](flows/stock-requests-reposition-returns.md) — percurso complementado; verificação integrada pendente |
 | `stock-requests` | 1 | Traçado | [Solicitação e tarefa](flows/stock-requests-reposition-returns.md) — percurso complementado; verificação integrada pendente |
@@ -150,3 +173,38 @@ Ajuste documental de férias (29/10/2026): histórico interno com decisões pres
 2026-11-03 — Correção após revisão do inventário pessoal: escopos nativos REP-P/financeiro, origem de jornada RH, participantes cadastrados e histórico congelado de assinatura; CI modular/aliases e workspace bruto coerente. Testemunhas dirigidas em emulador/provider fake, sem ampliar cobertura histórica. [Guia e limites](document-person-traceability.md); aguarda novo passe independente.
 
 2026-11-03 — Passe residual de rastreabilidade: paginação opaca persistente com TTL/cache/budget, fontes nativas sem unitId corrigidas, classificações comprovadas pelo recibo oficial pai, autorização de partes/seleção RH no servidor, patrimônio atual/legado/histórico e sentinel21 documental. Estado local, sem implantação/censo global; [guia](document-person-traceability.md).
+
+Exportação DRE mensal/12meses em17/11/2026: [fluxo](flows/dre.md#relatórios-mensal-e-de-12-meses--17112026); secureRoute, PDF/XLSX transitórios e núcleo compartilhado, QA sintética local; produção não executada.
+
+
+Atualização local de17/11/2026 — taxas por venda conciliada: [fluxo](flows/stone-sales-review.md#taxas-por-venda-conciliada--implementação-local-17112026), secureRoute e transações com claims/CAS, provisão antes do crédito, guarda de segundo pagamento e avisos comuns DRE. Runner dirigido no emulador demo; resultados e limites constam do registro da tarefa. Nenhuma homologação externa, publicação ou escrita real foi realizada. Não altera a contagem histórica de grupos.
+
+2026-11-23: devolução individual e em lote de dias no saneamento do ponto, resposta do titular no One/Go, histórico por versão e bloqueio transacional do fechamento. Código local com testes dirigidos; validação visual e publicação pendentes. O grupo permanece Traçado.
+
+2026-11-23 — People-access ganhou diretório próprio de prestadores e Portal do Contador, com convite, sessão e autorização por empresa/competência. O [contrato](service-provider-access.md) distingue o acesso da remessa de folha ainda pendente. Implementação local com validações dirigidas.
+
+2026-11-23 — Portal do contador ganhou consulta individual de fechamento e confirmação de liberação pelo RH, com projeção minimizada, extrato canônico, histórico versionado e contracheque protegido. Testes locais dirigidos e interface simulada; publicação pendente.
+
+
+Conferência local do retorno do contador: cartão de fechamento individual → API payslip-reconciliation → entrega imutável/documento ativo → comparação em minutos → revisão/ponteiro → gate transacional de assinatura. Sem OCR ou conciliação monetária. [Guia](flows/dp-time-recording.md).
+
+
+Itens 6/7 do fechamento implementados localmente: grade por situação e closing-progress readonly; seção financeira seleciona título/documento, compara centavos e grava revisão/ponteiro/reserva de exclusividade. Sem escrita em títulos ou pagamentos. Fontes e verificações no [fluxo REP-P](flows/dp-time-recording.md).
+01/12/2026: `payment-requests` cobre recuperação segura de Pix parcelado já pago quando o evento do extrato precedeu a baixa, com backup/censo transacionais, preservação de rascunhos e bloqueio de dupla liquidação. Testes dirigidos em emulador e revisão independente concluídos; cobertura global permanece Traçado, com publicação/operação conferidas por chamado. Ver [guia](flows/payment-requests.md).
+
+### Remuneração de referência por função — 01/12/2026
+
+[Fluxo](flows/function-remuneration.md): catálogo → API transacional → eventos imutáveis e referências atuais; leitura protegida na ficha DP e RH. Testes direcionados incluem base/líder, concorrência, replay, cursor, escopo e entrada BRL. Evidências de execução no chamado; implantação depende de CI e conferência do rollout.
+
+03/12/2026 — O [reconhecimento de boleto direto](flows/financial-inbox.md#reconhecimento-de-boleto-já-tratado) liga mensagens existentes ao pedido atual com prova documental. As projeções da Caixa acompanham observação do banco, substituição e conciliação. Aplicação local com publicação e conferência real pendentes.
+
+2026-12-10 — Folha regional no Portal do Contador traçada entre habilitação RH, prova vigente de toda a equipe, conversa individual, recepção, Acervo e revisão humana. A UI autenticada está ligada às APIs locais. O ensaio Playwright e a capacidade de upload no gateway publicado seguem pendentes. [Folha regional](flows/dp-payroll.md#portal-do-contador-integrado-ao-ciclo-regional).
+
+10/12/2026 — A [folha regional](flows/dp-payroll.md#premiação-de-metas-na-revisão-do-extrato) consome a premiação individual congelada de [Metas](flows/goals.md#origem-de-premiação-na-folha-regional) sob prova de identidade, unidade e workspace. A cobertura legada é delimitada no guia de Metas e segue pendente no inventário pessoal.
+
+
+10/12/2026 — Correção multirregional da equipe de lançamento traçada desde a conclusão canônica no RH até a prontidão, as listas, o portal e o Financeiro. A prova distingue a regional e a versão que completaram a pessoa e recusa uma parte reaberta. [Contrato, custo e limites](flows/dp-payroll.md#equipe-de-lançamento-em-fechamento-multirregional).
+
+10/12/2026 — Retificação contábil e edições do contracheque traçadas nas fontes locais. A instrução selada é comum aos canais, com projeção individual autorizada e edição pessoal selecionada por ponteiro. A validação em demo desta alteração e a integração visual estão pendentes. [Folha regional](flows/dp-payroll.md#retificação-contábil-e-versões-pessoais).
+
+10/12/2026 — Ajustes locais no caminho individual do contador, na retomada do job PTRP e no encaminhamento salarial foram registrados no [fluxo de retificação](flows/dp-payroll.md#retificação-contábil-e-versões-pessoais). Os cenários de integração para o novo delta aguardam execução em emulador. Os grupos mantêm sua classificação anterior.

@@ -85,7 +85,7 @@ interface InstantiateGoalPeriodModalProps {
 
 export function InstantiateGoalPeriodModal({ open, onOpenChange, template, onPeriodCreated }: InstantiateGoalPeriodModalProps) {
   const { addPeriod, addEmployeeGoal, rebalancePeriodEmployeeGoals } = useGoals();
-  const { users } = useAuth();
+  const { users } = useAuth({ directory: true });
   const { kiosks } = useKiosks();
   const { toast } = useToast();
 

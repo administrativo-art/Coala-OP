@@ -36,6 +36,7 @@ class OfflinePointInstrumentedTest {
         override val identities = MutableStateFlow<Identity?>(Identity(uid, null))
         override val current get() = identities.value
         override suspend fun login(email: String, password: String) = current!!
+        override suspend fun loginWithGoogle(idToken: String, expectedUid: String?) = current!!
         override suspend fun reauthenticate(password: String) {}
         override suspend fun token(forceRefresh: Boolean) = "demo-token"
         override fun signOut() { identities.value = null }

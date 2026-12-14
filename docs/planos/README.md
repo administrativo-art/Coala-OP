@@ -4,6 +4,18 @@
 
 | Plano | Área |
 | --- | --- |
+| [Compra local: leitura da nota e estabelecimentos do fornecedor](plano-compra-local-leitura-nota.md) | Coala Go, Compras e agrupamento comercial de fornecedores |
+| [Conferência diária da base e encerramento PDV](plano-fechamento-conferencia-pdv.md) | Atualizado14/12: núcleo/ficha publicados; backend C/fundo/bridge limitado/reparo coupon-only locais validados; UI revisão CI rollout e prova D−1 pendentes |
+| [Conferência Stone dos canais do caixa](plano-conferencia-stone-caixa.md) | Financeiro, caixa e conciliação de capturas |
+| [Redução de consultas e custo do Firebase](plano-reducao-custo-firebase.md) | Plataforma, estoque, dados por demanda e agendamentos |
+| [Reconhecimento de cobranças tratadas na Caixa Financeira](plano-caixa-tratamento-existente.md) | Financeiro, despesas e Caixa Financeira |
+| [Histórico de remuneração por função](plano-historico-remuneracao.md) | RH, referências salariais, vigência e auditoria |
+| [Linha do tempo do patrimônio](plano-linha-tempo-patrimonio.md) | Patrimônio, histórico, busca e retificações |
+| [Pix de fornecedor por parcela](plano-pix-fornecedor-parcelas.md) | Financeiro, despesas e Banco Inter |
+| [Resolução de Pix Stone sem vínculo](plano-resolucao-pix-stone-sem-vinculo.md) | Financeiro, Conciliação de vendas |
+| [Taxas de vendas conciliadas na DRE](plano-taxas-vendas-conciliadas-dre.md) | Financeiro, conciliação, competência e recebíveis |
+| [Exportação da DRE](plano-exportacao-dre.md) | Financeiro, PDF timbrado e Excel |
+| [Verificação de devoluções Pix na Stone](plano-verificacao-devolucoes-pix-stone.md) | Financeiro, Conciliação de vendas |
 | [Rastreabilidade por pessoa](plano-rastreabilidade-pessoa.md) | Privacidade, Pessoas, documentos e integrações |
 | [Destinação dos arquivos de Cobranças](plano-destinacao-documental-cobrancas.md) | Financeiro, Patrimônio e Documentos |
 | [Armazenamento documental único](plano-armazenamento-documental-unico.md) | PDF assinado compartilhado por Acervo/processo, integridade e limpeza histórica separada |
@@ -21,13 +33,31 @@
 | [Plano — Desligamento de todos os vínculos](plano-desligamento.md) | Pessoas e RH |
 | [Plano — Auditoria do módulo de Férias](plano-auditoria-ferias.md) | Pessoas e DP |
 | [Plano — Falta automática e declarada](plano-falta-automatica.md) | Ponto e DP |
+| [Plano — Revisão antecipada das batidas](plano-revisao-antecipada-ponto.md) | Ponto e DP |
+| [Plano — Turno de cobertura e cálculo único do dia de ponto](plano-turno-de-cobertura.md) | Ponto e DP |
+| [Plano — Fechamento do ponto por organização e política de hora extra completa](plano-fechamento-ponto-politica-hora-extra.md) | Ponto, DP e folha |
 | [Plano — Onboarding, integração, documentos e assinatura](plano-onboarding-integracao-documentos-assinatura.md) | Pessoas e RH |
 | [Plano de correção — Organizador Inteligente de Documentos de RH](plano-correcao-organizador-documentos.md) | Pessoas e RH |
 | [Plano — Implantação da API do Banco Inter para pagamentos](plano-integracao-api-banco-inter-pagamentos.md) | Financeiro |
 | [Plano — Favorecidos unificados para pagamentos](plano-favorecidos-pagamentos-unificados.md) | Financeiro |
 | [Plano completo do modulo de fechamento de caixa e depositos em dinheiro](plano-fechamento-caixa-depositos.md) | Financeiro |
 | [Plano de integração Stone e conciliação de receitas — v5](plano-integracao-stone-conciliacao.md) | Financeiro |
+| [Plano — Conciliação de recebimentos, 1ª parte (venda → conta Stone)](plano-conciliacao-recebimentos-conta-stone.md) | Financeiro |
+| [Plano — Estudo de fluxo de caixa (13 semanas)](plano-estudo-fluxo-caixa.md) | Financeiro |
+| [Plano — Fechamento financeiro mensal](plano-fechamento-financeiro-mensal.md) | Financeiro |
 | [Plano de provisões financeiras - rascunho para validação](plano-provisoes-financeiras-draft.md) | Financeiro |
 | [Retomada — conciliação e Coala Financeiro](plano-retomada-financeiro-2026-09-22.md) | Financeiro |
 | [Plano de Implementação: Analytics Operacional em Formulários](plano-implementacao-analytics-formularios.md) | Formulários |
 | [Documentos e histórico de férias](plano-ferias-documentos.md) | Pessoas e DP |
+- [Taxas confirmadas de Recebimentos → DRE](plano-taxas-confirmadas-recebimentos-dre.md)
+- [Recebimentos: pagamentos entre competências](plano-recebimentos-pagamentos-entre-competencias.md)
+
+- [Visão do caixa — estágios do numerário](plano-visao-caixa-estagios-especie.md)
+
+- [Visão do caixa por fatura de cartão](plano-visao-caixa-faturas-cartao.md).
+
+| [Garantia de pastas documentais](plano-garantia-pastas-documentais.md) | Acervo, gerados, editor e recebidos a classificar |
+| [Responsáveis do DP definidos uma vez (Coberturas)](plano-responsaveis-dp-coberturas.md) | Decisão registrada em 08/12/2026; sem código |
+| [Fechamento mensal da folha: pagamento, documento, conversa e retificação](plano-fechamento-mensal-folha.md) | DP, Financeiro, documentos e assinatura; P0 pronto, P1 em caracterização |
+
+- [Contagem para depósito](plano-contagem-para-deposito.md) — navegação mínima Contagens/Depósitos e Auditoria separada; corte histórico; backend e interface progressiva implementados; revisão/CI/habilitação da UI pendentes, sem operação financeira real na validação.

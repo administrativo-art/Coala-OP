@@ -1,6 +1,7 @@
 
 "use client"
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useState, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { AverageConsumptionChart } from "./average-consumption-chart";
@@ -31,7 +32,7 @@ const safeNumber = (n: number, fallback = 0): number =>
 export function ConsumptionAnalysisDashboard() {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const { reports, baseProducts, isLoading, addReport, deleteReport } = useValidatedConsumptionData();
+  const { reports, baseProducts, isLoading, error: reportsError, addReport, deleteReport } = useValidatedConsumptionData();
   const { kiosks } = useKiosks();
   const { permissions, firebaseUser } = useAuth();
   const { toast } = useToast();
@@ -132,6 +133,8 @@ export function ConsumptionAnalysisDashboard() {
         }
     };
 
+
+  if (reportsError) return <Alert variant="destructive"><AlertDescription>{reportsError}</AlertDescription></Alert>;
 
   return (
     <div className="space-y-6">

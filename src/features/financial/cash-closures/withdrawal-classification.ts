@@ -4,6 +4,8 @@ import { AppError } from "@/lib/observability/app-error";
 import { financialExpenseCompetenceMonth } from "../lib/expense-accounting-contract";
 import type { CashClosure, CashClosureCashMovement, CashClosureLine } from "./types";
 import type { SourceSettlement } from "../lib/source-settlement";
+import { cashSupplyClassificationForMovement, cashSupplyMovementFingerprint, cashSupplyReservations } from "./supply-classification";
+import { compareClosureTimestamps } from "./date";
 
 export const MAX_WITHDRAWALS = 100;
 export const withdrawalDocumentIdSchema = z.string().min(1).max(200).regex(/^[^/]+$/).refine(v => v !== "." && v !== "..");
@@ -36,6 +38,7 @@ export type WithdrawalClassification = {
   localPurchaseSupplierName?: string;
   /** Troco devolvido ao caixa por suprimento: a despesa quitada é a sangria menos este valor. */
   changeReturnedCents?: number;
+  changeSupplyEvidence?: { movementId: string; movementFingerprint: string }[];
   active: boolean;
   revision: number;
   updatedAt: string;
@@ -115,6 +118,24 @@ export function changeReturnIsProven(lines: CashClosureLine[], closureDate: stri
   const supplies = lines.flatMap(line => line.metadata.cashMovements ?? [])
     .filter(movement => movement.kind === "supply" && !movement.cancelled && movement.date === closureDate && movement.amountCents === changeCents);
   return supplies.length > alreadyAccepted;
+}
+
+/** Stronger service proof: same operator/day, provider identity, after the withdrawal, unused and not a manual fund. */
+export function selectChangeSupplyEvidence(lines: CashClosureLine[], source: WithdrawalSource, changeCents: number, classifications: WithdrawalClassification[], reservations = cashSupplyReservations(classifications.filter(row => row.source.sourceId !== source.sourceId))) {
+  if (changeCents === 0) return [];
+  if (reservations.blockedOperators.has(source.operatorId) || reservations.blockedOperators.has("*")) return null;
+  const candidates = lines.filter(line => line.channel === "cash" && line.operatorId === source.operatorId).flatMap(line =>
+    (line.metadata.cashMovements ?? []).filter(movement => {
+      const classified = cashSupplyClassificationForMovement(line, movement);
+      return movement.kind === "supply" && !movement.cancelled && movement.identitySource === "provider"
+        && movement.date === source.settledOn && movement.operatorId === source.operatorId && movement.amountCents === changeCents
+        && Number.isFinite(Date.parse(movement.occurredAt)) && compareClosureTimestamps(movement.occurredAt, source.occurredAt) >= 0
+        && !(classified?.kind === "cash_fund" && classified.source !== "automatic_fund")
+        && !reservations.fingerprints.has(cashSupplyMovementFingerprint(movement));
+    }));
+  const unique = new Map(candidates.map(movement => [cashSupplyMovementFingerprint(movement), movement]));
+  const movement = [...unique.values()].sort((left, right) => compareClosureTimestamps(left.occurredAt, right.occurredAt) || left.id.localeCompare(right.id))[0];
+  return movement ? [{ movementId: movement.id, movementFingerprint: cashSupplyMovementFingerprint(movement) }] : null;
 }
 
 export function assertEligibleWithdrawalExpense(expense: Record<string, any>, source: WithdrawalSource, configuredWorkspaceId?: string, changeReturnedCents = 0) {

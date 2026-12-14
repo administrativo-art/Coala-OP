@@ -14,12 +14,13 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | --- | --- | --- |
 | `dashboard/audit` | [page.tsx](../../src/app/dashboard/audit/page.tsx) | [stock-session-management.tsx](../../src/components/stock-session-management.tsx) |
 
-## collaborator (5)
+## collaborator (6)
 
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
 | `dashboard/collaborator/documents` | [page.tsx](../../src/app/dashboard/collaborator/documents/page.tsx) | [own-documents-page.tsx](../../src/features/hr/documents/own-documents-page.tsx) |
-| `dashboard/collaborator` | [page.tsx](../../src/app/dashboard/collaborator/page.tsx) | [collaborator-dashboard-panel.tsx](../../src/components/collaborator-dashboard-panel.tsx) |
+| `dashboard/collaborator` | [page.tsx](../../src/app/dashboard/collaborator/page.tsx) | [collaborator-dashboard-panel.tsx](../../src/components/collaborator-dashboard-panel.tsx), [returned-days-notice.tsx](../../src/features/dp/time-adjustments/returned-days-notice.tsx) |
+| `dashboard/collaborator/payroll` | [page.tsx](../../src/app/dashboard/collaborator/payroll/page.tsx) | [own-payroll-page.tsx](../../src/features/dp/payroll-cycle/own-payroll-page.tsx) |
 | `dashboard/collaborator/requests` | [page.tsx](../../src/app/dashboard/collaborator/requests/page.tsx) | [collaborator-requests-page.tsx](../../src/features/hr/requests/collaborator-requests-page.tsx) |
 | `dashboard/collaborator/schedule` | [page.tsx](../../src/app/dashboard/collaborator/schedule/page.tsx) | [collaborator-schedule-page.tsx](../../src/components/collaborator-schedule-page.tsx) |
 | `dashboard/collaborator/time-recording` | [page.tsx](../../src/app/dashboard/collaborator/time-recording/page.tsx) | [my-time-recording-page.tsx](../../src/features/dp/rep-p/my-time-recording-page.tsx) |
@@ -42,10 +43,11 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | --- | --- | --- |
 | `dashboard/design` | [page.tsx](../../src/app/dashboard/design/page.tsx) | [design-guide.tsx](../../src/components/design/design-guide.tsx) |
 
-## documents (21)
+## documents (22)
 
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
+| `dashboard/documents/archive` | [page.tsx](../../src/app/dashboard/documents/archive/page.tsx) | [source-archive.tsx](../../src/features/documents/central/source-archive.tsx), [archive-source-folders.ts](../../src/features/documents/central/archive-source-folders.ts) |
 | `dashboard/documents/collaborators` | [page.tsx](../../src/app/dashboard/documents/collaborators/page.tsx) | [collaborator-archive.tsx](../../src/features/documents/central/collaborator-archive.tsx) |
 | `dashboard/documents/company` | [page.tsx](../../src/app/dashboard/documents/company/page.tsx) | Ler a própria página |
 | `dashboard/documents/consents/[employeeId]` | [page.tsx](../../src/app/dashboard/documents/consents/[employeeId]/page.tsx) | [hr-formalization-permissions.ts](../../src/lib/hr-formalization-permissions.ts), [image-voice-consent.ts](../../src/features/hr/consents/image-voice-consent.ts) |
@@ -68,7 +70,7 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/documents/templates/[id]` | [page.tsx](../../src/app/dashboard/documents/templates/[id]/page.tsx) | Ler a própria página |
 | `dashboard/documents/templates` | [page.tsx](../../src/app/dashboard/documents/templates/page.tsx) | Redireciona para `/dashboard/documents/generator/models` |
 
-## dp (26)
+## dp (27)
 
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
@@ -82,7 +84,8 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/dp/ferias/[userId]` | [page.tsx](../../src/app/dashboard/dp/ferias/[userId]/page.tsx) | [dp-ferias-profile.tsx](../../src/components/dp/dp-ferias-profile.tsx) |
 | `dashboard/dp/ferias` | [page.tsx](../../src/app/dashboard/dp/ferias/page.tsx) | [dp-ferias-manager.tsx](../../src/components/dp/dp-ferias-manager.tsx) |
 | `dashboard/dp` | [page.tsx](../../src/app/dashboard/dp/page.tsx) | [use-dp-bootstrap.ts](../../src/hooks/use-dp-bootstrap.ts), [use-dp-schedules-shifts.ts](../../src/hooks/use-dp-schedules-shifts.ts) |
-| `dashboard/dp/requests` | [page.tsx](../../src/app/dashboard/dp/requests/page.tsx) | [hr-requests-page.tsx](../../src/features/hr/requests/hr-requests-page.tsx) |
+| `dashboard/dp/prestadores` | [page.tsx](../../src/app/dashboard/dp/prestadores/page.tsx) | [admin-panel.tsx](../../src/features/service-portal/admin-panel.tsx), [page-hero.tsx](../../src/components/patterns/page-hero.tsx) |
+| `dashboard/dp/requests` | [page.tsx](../../src/app/dashboard/dp/requests/page.tsx) | [hr-requests-page.tsx](../../src/features/hr/requests/hr-requests-page.tsx), [payroll-conversation-queue.tsx](../../src/features/dp/payroll-cycle/payroll-conversation-queue.tsx) |
 | `dashboard/dp/schedules/[id]` | [page.tsx](../../src/app/dashboard/dp/schedules/[id]/page.tsx) | [dp-context.tsx](../../src/components/dp-context.tsx), [dp-schedule-editor.tsx](../../src/components/dp/dp-schedule-editor.tsx) |
 | `dashboard/dp/schedules/month/[period]` | [page.tsx](../../src/app/dashboard/dp/schedules/month/[period]/page.tsx) | [dp-schedule-month-view.tsx](../../src/components/dp/dp-schedule-month-view.tsx), [dp-schedule-periods.ts](../../src/lib/dp-schedule-periods.ts) |
 | `dashboard/dp/schedules` | [page.tsx](../../src/app/dashboard/dp/schedules/page.tsx) | [dp-schedules-list.tsx](../../src/components/dp/dp-schedules-list.tsx) |
@@ -105,7 +108,7 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | --- | --- | --- |
 | `dashboard/expiry` | [page.tsx](../../src/app/dashboard/expiry/page.tsx) | [expiry-control.tsx](../../src/components/expiry-control.tsx) |
 
-## financial (32)
+## financial (37)
 
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
@@ -116,10 +119,13 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/financial/cash-closures/[kioskId]/[year]/[month]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx) | [cash-closure-calendar-page.tsx](../../src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx) |
 | `dashboard/financial/cash-closures/[kioskId]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx) | [cash-closure-months-page.tsx](../../src/features/financial/cash-closures/components/cash-closure-months-page.tsx) |
 | `dashboard/financial/cash-closures` | [page.tsx](../../src/app/dashboard/financial/cash-closures/page.tsx) | [cash-closures-overview-page.tsx](../../src/features/financial/cash-closures/components/cash-closures-overview-page.tsx) |
-| `dashboard/financial/cash-closures/sessions/[sessionId]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx) | [cash-counting-session-page.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx) |
-| `dashboard/financial/cash-closures/sessions/new` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/new/page.tsx) | [cash-counting-session-new-page.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx) |
-| `dashboard/financial/cash-deposits` | [page.tsx](../../src/app/dashboard/financial/cash-deposits/page.tsx) | [cash-deposits-page.tsx](../../src/features/financial/cash-deposits/cash-deposits-page.tsx) |
-| `dashboard/financial/cash-flow/agent` | [page.tsx](../../src/app/dashboard/financial/cash-flow/agent/page.tsx) | [stone-anticipations-page.tsx](../../src/features/financial/pages/stone-anticipations-page.tsx), [receivables-page.tsx](../../src/features/financial/receivables/receivables-page.tsx) |
+| `dashboard/financial/cash-closures/sessions/[sessionId]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx) | [legacy-cash-route.tsx](../../src/features/financial/cash-counting-sessions/components/legacy-cash-route.tsx) |
+| `dashboard/financial/cash-closures/sessions/new` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/new/page.tsx) | [legacy-cash-route.tsx](../../src/features/financial/cash-counting-sessions/components/legacy-cash-route.tsx) |
+| `dashboard/financial/cash-counting-sessions/[sessionId]` | [page.tsx](../../src/app/dashboard/financial/cash-counting-sessions/[sessionId]/page.tsx) | [cash-counting-session-page.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx) |
+| `dashboard/financial/cash-counting-sessions/new` | [page.tsx](../../src/app/dashboard/financial/cash-counting-sessions/new/page.tsx) | [cash-counting-session-new-page.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-new-page.tsx) |
+| `dashboard/financial/cash-counting-sessions` | [page.tsx](../../src/app/dashboard/financial/cash-counting-sessions/page.tsx) | [cash-counting-hub.tsx](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx) |
+| `dashboard/financial/cash-deposits` | [page.tsx](../../src/app/dashboard/financial/cash-deposits/page.tsx) | [legacy-cash-route.tsx](../../src/features/financial/cash-counting-sessions/components/legacy-cash-route.tsx) |
+| `dashboard/financial/cash-flow/agent` | [page.tsx](../../src/app/dashboard/financial/cash-flow/agent/page.tsx) | Redireciona para `/dashboard/financial/cash-flow` |
 | `dashboard/financial/cash-flow` | [page.tsx](../../src/app/dashboard/financial/cash-flow/page.tsx) | [cash-flow-page.tsx](../../src/features/financial/pages/cash-flow-page.tsx) |
 | `dashboard/financial/cash-flow/receivables` | [page.tsx](../../src/app/dashboard/financial/cash-flow/receivables/page.tsx) | [receivables-page.tsx](../../src/features/financial/receivables/receivables-page.tsx) |
 | `dashboard/financial/dre` | [page.tsx](../../src/app/dashboard/financial/dre/page.tsx) | [dre-page.tsx](../../src/features/financial/pages/dre-page.tsx) |
@@ -133,6 +139,8 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/financial/expenses/pending-audit` | [page.tsx](../../src/app/dashboard/financial/expenses/pending-audit/page.tsx) | [constants.ts](../../src/features/financial/lib/constants.ts) |
 | `dashboard/financial/financial-flow` | [page.tsx](../../src/app/dashboard/financial/financial-flow/page.tsx) | Redireciona para `/dashboard/financial/cash-flow` |
 | `dashboard/financial/inbox` | [page.tsx](../../src/app/dashboard/financial/inbox/page.tsx) | Redireciona para `/dashboard/financial/expenses/inbox` |
+| `dashboard/financial/month-closing/expenses` | [page.tsx](../../src/app/dashboard/financial/month-closing/expenses/page.tsx) | [expenses-flow-page.tsx](../../src/features/financial/month-closing/expenses-flow-page.tsx) |
+| `dashboard/financial/month-closing` | [page.tsx](../../src/app/dashboard/financial/month-closing/page.tsx) | [month-closing-page.tsx](../../src/features/financial/month-closing/month-closing-page.tsx) |
 | `dashboard/financial` | [page.tsx](../../src/app/dashboard/financial/page.tsx) | [financial-dashboard-page.tsx](../../src/features/financial/pages/financial-dashboard-page.tsx) |
 | `dashboard/financial/payment-requests` | [page.tsx](../../src/app/dashboard/financial/payment-requests/page.tsx) | Redireciona para `/dashboard/financial/expenses/authorizations` |
 | `dashboard/financial/reconciliation/bank-statements` | [page.tsx](../../src/app/dashboard/financial/reconciliation/bank-statements/page.tsx) | [bank-statements-page.tsx](../../src/features/financial/pages/bank-statements-page.tsx) |
@@ -153,11 +161,12 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/forms/models/new` | [page.tsx](../../src/app/dashboard/forms/models/new/page.tsx) | [form-model-page-shell.tsx](../../src/components/forms/form-model-page-shell.tsx) |
 | `dashboard/forms` | [page.tsx](../../src/app/dashboard/forms/page.tsx) | [forms-dashboard-shell.tsx](../../src/components/forms/forms-dashboard-shell.tsx) |
 
-## goals (5)
+## goals (6)
 
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
 | `dashboard/goals/analysis` | [page.tsx](../../src/app/dashboard/goals/analysis/page.tsx) | [goals-analysis-dashboard.tsx](../../src/components/goals-analysis-dashboard.tsx), [permission-guard.tsx](../../src/components/permission-guard.tsx) |
+| `dashboard/goals/guide` | [page.tsx](../../src/app/dashboard/goals/guide/page.tsx) | [GuiaMetas.tsx](../../src/components/goals/guide/GuiaMetas.tsx), [page-header.tsx](../../src/components/layout/page-header.tsx) |
 | `dashboard/goals/history` | [page.tsx](../../src/app/dashboard/goals/history/page.tsx) | Redireciona para `/dashboard/goals/analysis?tab=closures` |
 | `dashboard/goals` | [page.tsx](../../src/app/dashboard/goals/page.tsx) | Redireciona para `/dashboard/goals/tracking` |
 | `dashboard/goals/registration` | [page.tsx](../../src/app/dashboard/goals/registration/page.tsx) | [goals-registration-dashboard.tsx](../../src/components/goals-registration-dashboard.tsx), [permission-guard.tsx](../../src/components/permission-guard.tsx) |
@@ -177,8 +186,8 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/hr/recruitment/forms` | [page.tsx](../../src/app/dashboard/hr/recruitment/forms/page.tsx) | Redireciona para `/dashboard/settings?department=pessoal&tab=recruitment` |
 | `dashboard/hr/recruitment/integration/clinics` | [page.tsx](../../src/app/dashboard/hr/recruitment/integration/clinics/page.tsx) | Redireciona para `/dashboard/registration/entities` |
 | `dashboard/hr/recruitment/integration` | [page.tsx](../../src/app/dashboard/hr/recruitment/integration/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx) |
-| `dashboard/hr/recruitment` | [page.tsx](../../src/app/dashboard/hr/recruitment/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx), [recruitment-coming-soon.tsx](../../src/components/hr/recruitment/recruitment-coming-soon.tsx) |
-| `dashboard/hr/recruitment/talents` | [page.tsx](../../src/app/dashboard/hr/recruitment/talents/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx), [recruitment-coming-soon.tsx](../../src/components/hr/recruitment/recruitment-coming-soon.tsx) |
+| `dashboard/hr/recruitment` | [page.tsx](../../src/app/dashboard/hr/recruitment/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx), [recruitment-design-preview.tsx](../../src/components/hr/recruitment/recruitment-design-preview.tsx) |
+| `dashboard/hr/recruitment/talents` | [page.tsx](../../src/app/dashboard/hr/recruitment/talents/page.tsx) | [recruitment-shell.tsx](../../src/components/hr/recruitment/recruitment-shell.tsx) |
 
 ## import (1)
 
@@ -362,4 +371,4 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/users/inactive` | [page.tsx](../../src/app/dashboard/users/inactive/page.tsx) | [inactive-users-screen.tsx](../../src/components/inactive-users-screen.tsx) |
 | `dashboard/users` | [page.tsx](../../src/app/dashboard/users/page.tsx) | Redireciona para `/dashboard/dp/collaborators` |
 
-Total: **180 páginas** no checkout usado para a geração.
+Total: **189 páginas** no checkout usado para a geração.

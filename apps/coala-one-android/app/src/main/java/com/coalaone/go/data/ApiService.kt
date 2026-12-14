@@ -3,6 +3,7 @@ package com.coalaone.go.data
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
+import kotlinx.serialization.json.JsonObject
 import retrofit2.http.*
 
 interface ApiService {
@@ -28,6 +29,8 @@ interface ApiService {
     @GET("api/purchasing/local-purchases/withdrawals") suspend fun withdrawals(): Withdrawals
     @GET("api/purchasing/local-purchases/context") suspend fun purchaseContext(): PurchaseContext
     @Multipart @POST("api/financial/inbox/mobile-upload") suspend fun upload(@PartMap fields: Map<String, @JvmSuppressWildcards RequestBody>, @Part documents: List<MultipartBody.Part>, @Header("X-Coala-Local-Owner") expectedOwner: String? = null): UploadResponse
+    @GET("api/financial/inbox/mobile-upload/status") suspend fun uploadStatus(@Query("submissionId") submissionId: String): UploadStatusResponse
+    @GET("api/registry/supplier-groups") suspend fun supplierByCnpj(@Query("cnpj") cnpj: String): SupplierLookup
     @POST("api/purchasing/local-purchases/confirm") suspend fun confirm(@Body request: ConfirmPurchase): PurchaseResponse
     @POST("api/purchasing/local-purchases/link-withdrawal") suspend fun link(@Body request: LinkWithdrawal): PurchaseResponse
     @POST("api/financial/inbox/mobile-upload/cancel") suspend fun cancelUpload(@Body request: CancelUpload): CancelUploadResponse
@@ -45,10 +48,16 @@ interface ApiService {
     @PATCH("api/dp/time-recording/markings/{receiptId}/classification") suspend fun classifyMarking(@Path("receiptId") receiptId: String, @Body request: ClassificationUpdate): ClassificationResult
     @GET("api/dp/time-recording/markings") suspend fun markings(@Query("startDate") startDate: String, @Query("endDate") endDate: String): OwnMarkings
     @GET("api/dp/time-recording/month") suspend fun timeMonth(@Query("month") month: String): OwnMonth
+    /** Contrato central do dia: dias calculados no servidor e pedidos de revisão do mês. */
+    @GET("api/dp/time-recording/month-view") suspend fun monthView(@Query("month") month: String): OwnMonthView
+    @POST("api/dp/time-recording/review-requests/{requestId}") suspend fun markReviewed(@Path("requestId") requestId: String, @Body request: ReviewAction): ReviewResult
     @POST("api/dp/time-recording/journey-location") suspend fun journeyLocation(@Body request: JourneyLocationBatch): JourneyLocationAccepted
     @POST("api/dp/time-recording/journey-location/lease") suspend fun journeyLocationLease(@Body request: JourneyLocationLeaseRequest): JourneyLocationLease
     @Streaming @GET("api/dp/time-recording/receipts/{receiptId}") suspend fun receipt(@Path("receiptId") receiptId: String): ResponseBody
     @Streaming @GET("api/dp/time-recording/receipts/export") suspend fun receiptArchive(@Query("startDate") startDate: String, @Query("endDate") endDate: String): ResponseBody
+    @GET("api/dp/time-recording/pending-days") suspend fun pendingDays(): PendingDaysResponse
+    @GET("api/dp/time-recording/day-corrections") suspend fun dayCorrections(@Query("month") month: String): DayCorrections
+    @POST("api/dp/time-recording/day-corrections") suspend fun respondToDayCorrection(@Body request: DayCorrectionResponse): DayCorrection
     @GET("api/dp/time-recording/adjustments") suspend fun adjustments(@Query("month") month: String): OwnAdjustments
     @POST("api/dp/time-recording/adjustments") suspend fun requestAdjustment(@Body request: AdjustmentRequest): AdjustmentCreated
     @GET("api/dp/time-recording/time-bank") suspend fun timeBank(@Query("date") date: String): TimeBankResponse
@@ -67,4 +76,35 @@ interface ApiService {
     @GET("api/collaborator/requests/shift-swaps") suspend fun shiftSwaps(): ShiftSwapRequests
     @POST("api/collaborator/requests/shift-swaps") suspend fun requestShiftSwap(@Body request: ShiftSwapCreate): ShiftSwapCreated
     @PATCH("api/collaborator/requests/shift-swaps/{requestId}") suspend fun decideShiftSwap(@Path("requestId") requestId: String, @Body request: ShiftSwapDecision): ShiftSwapCreated
+    @GET("api/collaborator/payroll/previews") suspend fun payrollMonths(@Query("view") view: String = "list", @Query("year") year: Int,
+        @Query("limit") limit: Int = 20, @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollMonths
+    @GET("api/collaborator/payroll/previews") suspend fun payrollNotices(@Query("view") view: String = "notices",
+        @Query("limit") limit: Int = 20, @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollNotices
+    @GET("api/collaborator/payroll/previews") suspend fun payrollDetail(@Query("view") view: String = "detail", @Query("competence") competence: String,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollDetail
+    @GET("api/collaborator/payroll/signature") suspend fun payrollSignature(@Query("competence") competence: String, @Query("view") view: String = "status",
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollSignature
+    @POST("api/collaborator/payroll/signature") suspend fun payrollSignatureAction(@Body request: JsonObject,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollSignatureResult
+    @Streaming @GET("api/collaborator/payroll/signature") suspend fun payrollSignedPdf(@Query("competence") competence: String,
+        @Query("view") view: String = "signed", @Header("X-Coala-Local-Owner") expectedOwner: String): ResponseBody
+    @GET("api/collaborator/payroll/conversations") suspend fun payrollConversations(@Query("competence") competence: String,
+        @Query("limit") limit: Int = 30, @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollConversationList
+    @GET("api/collaborator/payroll/conversations") suspend fun payrollConversation(@Query("competence") competence: String,
+        @Query("conversationId") conversationId: String, @Query("limit") limit: Int = 30, @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollConversationDetail
+    @POST("api/collaborator/payroll/conversations") suspend fun payrollConversationAction(@Body request: JsonObject,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollConversationResult
+    @GET("api/collaborator/payroll/payments") suspend fun payrollPayments(@Query("competence") competence: String,
+        @Query("view") view: String = "list", @Query("cursor") cursor: String? = null,
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollPaymentList
+    @GET("api/collaborator/payroll/payments") suspend fun payrollPayment(@Query("competence") competence: String,
+        @Query("view") view: String = "status", @Query("cycleId") cycleId: String, @Query("source") source: String = "current",
+        @Header("X-Coala-Local-Owner") expectedOwner: String): PayrollPaymentStatus
+    @Streaming @GET("api/collaborator/payroll/payments") suspend fun payrollPaymentProof(@Query("competence") competence: String,
+        @Query("view") view: String = "proof", @Query("cycleId") cycleId: String, @Query("source") source: String = "current",
+        @Header("X-Coala-Local-Owner") expectedOwner: String): ResponseBody
 }

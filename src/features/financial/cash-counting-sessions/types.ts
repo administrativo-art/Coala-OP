@@ -88,8 +88,16 @@ export type CashCountingSessionOperator = {
   id: string;
   workspaceId: string;
   sessionId: string;
-  closureId: string;
+  closureId?: string | null;
   closureDate: string;
+  source?: "manual_deposit" | "legacy_approval";
+  version?: number;
+  refDate?: string;
+  operatorNamespace?: "pdvlegal.usuariopdv";
+  countedAt?: string | null;
+  countedBy?: string | null;
+  countKey?: string;
+  adoptedDraft?: { closureId: string; lineId: string; fingerprint: string };
   year: number;
   month: number;
   kioskId: string;
@@ -119,6 +127,8 @@ export type CashCountingSessionLock = {
 export type CashCountingSessionAuditAction =
   | "created"
   | "operator_attached"
+  | "manual_count_registered"
+  | "manual_count_corrected"
   | "operator_detached"
   | "counting_finished"
   | "denominations_confirmed"

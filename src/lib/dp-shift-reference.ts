@@ -1,5 +1,7 @@
 import { operationalUnitsOnDate, validateOperationalPeriods } from '@/lib/operational-unit-periods';
 import type { DPJourney, DPShiftDefinition } from '@/types';
+import { dpCoverageDecision } from './dp-coverage-policy';
+import { personFlexActiveOn } from './dp-person-flex';
 import type { DPJourneyResolvedBy } from './dp-journey-resolution';
 
 type ShiftDefinitionSource = Partial<DPShiftDefinition> & { id: string };
@@ -52,6 +54,8 @@ export function buildDPShiftReference(params: {
   const { user, journey, resolvedBy, definition } = params;
   const employerUnitId = stringOrNull(user.employerUnitId);
   const employerCnpj = stringOrNull(user.employerCnpj);
+  const coverage = dpCoverageDecision(journey, { coveragePeriod: user.coveragePeriod }, params.date);
+  const crossUnit = personFlexActiveOn(user.crossUnitPeriod, params.date);
   return {
     schemaVersion: 1 as const,
     source: 'dp_schedule_write' as const,
@@ -101,9 +105,21 @@ export function buildDPShiftReference(params: {
       expectedBreakMinutes: journey.expectedBreakMinutes ?? null,
       useDefinedShiftWhenShorter: journey.useDefinedShiftWhenShorter ?? null,
       toleranceMinutes: journey.toleranceMinutes ?? null,
+      // Só aparecem quando cadastradas, para não mudar a forma das referências já congeladas.
+      ...(journey.breakReductionToleranceMinutes !== undefined ? { breakReductionToleranceMinutes: journey.breakReductionToleranceMinutes } : {}),
+      ...(journey.shortBreakReductionToleranceMinutes !== undefined ? { shortBreakReductionToleranceMinutes: journey.shortBreakReductionToleranceMinutes } : {}),
+      ...(journey.breakExcessToleranceMinutes !== undefined ? { breakExcessToleranceMinutes: journey.breakExcessToleranceMinutes } : {}),
       allowedShiftDefinitionIds: [...(journey.allowedShiftDefinitionIds ?? [])],
+      // Só aparece quando cadastrada, para não mudar a forma das referências já congeladas.
+      ...(journey.coveragePolicy ? { coveragePolicy: { jobRoleIds: [...journey.coveragePolicy.jobRoleIds],
+        jobFunctionIds: [...journey.coveragePolicy.jobFunctionIds] } } : {}),
     },
     shiftDefinition: buildShiftDefinitionReference(definition),
+    // Política de jornada de cobertura decidida na escrita, pelo cargo e funções capturados acima; ausente quando
+    // não se aplica, para não mudar a forma das referências já congeladas.
+    ...(coverage ? { coverage } : {}),
+    // "Entre unidades" por pessoa, decidido na escrita pela vigência do cadastro.
+    ...(crossUnit ? { crossUnit: true as const } : {}),
   };
 }
 

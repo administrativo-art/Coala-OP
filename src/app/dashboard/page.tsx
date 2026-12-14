@@ -186,7 +186,7 @@ function getReportDateKey(report: { year: number; month: number; day?: number })
 }
 
 function ManagementDashboard() {
-  const { firebaseUser, user, users, permissions } = useAuth()
+  const { firebaseUser, user, users, permissions } = useAuth({ directory: true })
   const router = useRouter()
   const canViewManagementDashboard = permissions.dashboard.view
   const canViewCollaboratorDashboard = permissions.dashboard.collaborator ?? permissions.dashboard.view

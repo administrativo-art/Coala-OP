@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import {
@@ -19,16 +20,25 @@ import { queueMatchedBankPayment } from "@/features/financial/obligations/servic
 import {
   findExpectedBankDebitGroupMatches,
   findExpectedBankDebitMatch,
+  expectedDebitPrincipalForExpense,
+  settleExpectedDebitInstallments,
   type ExpectedBankDebitCandidate,
 } from "@/features/financial/payment-requests/expected-bank-debits";
 import { planPaymentRequestStatementSettlement } from "@/features/financial/payment-requests/statement-settlement";
 import type { BankPaymentRequest } from "@/features/financial/payment-requests/types";
+import { supplierPixSourceFingerprint } from "@/features/financial/payment-requests/expense-supplier-pix.server";
 import {
   observeBarcodeStatementSettlement,
   planLateChargeBreakdown,
 } from "@/features/financial/payment-requests/barcode-amounts";
 import { financialExpenseAccountingFields } from "@/features/financial/lib/expense-accounting-contract";
+import {
+  enqueueExpenseBoletoInboxProjection,
+  projectExpenseBoletoInboxAfterCommit,
+} from "@/features/financial/inbox/expense-boleto-projection.server";
+import { currentExpenseBoletoTarget } from "@/features/financial/inbox/existing-expense-boleto";
 import { planFinancialInboxPaymentProjection } from "@/features/financial/inbox/payment-projection";
+import { financialInboxExpensePaymentTarget, matchesFinancialInboxPaymentSource } from "@/features/financial/inbox/payment-evidence.server";
 import type { FinancialInboxMessage } from "@/features/financial/inbox/types";
 
 const TIME_ZONE = "America/Belem";
@@ -46,6 +56,8 @@ const MATCH_QUERY_LIMITS = {
   expectedBankDebits: 100,
 } as const;
 const IMPORT_ALIAS_LIMIT = 100;
+const PIX_RECOVERY_CENSUS_LIMIT = 2;
+const PIX_RECOVERY_SESSION_LIMIT = 100;
 
 type PendingExpenseMatch = StatementExpenseMatchCandidate;
 
@@ -270,7 +282,58 @@ function extractBankBeneficiaryIdentifiers(value: unknown) {
   return [...identifiers];
 }
 
-function buildSessionItem(params: {
+function cents(value: unknown) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.round(Math.abs(number) * 100) : NaN;
+}
+
+function documentHash(value: unknown) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  return digits.length === 11 || digits.length === 14
+    ? createHash("sha256").update(digits).digest("hex")
+    : null;
+}
+
+function bankReceiverDocumentHashes(value: unknown) {
+  const hashes = new Set<string>();
+  function visit(current: unknown, path = "", depth = 0) {
+    if (!current || typeof current !== "object" || depth > 5) return;
+    for (const [key, field] of Object.entries(current as Record<string, unknown>)) {
+      const fieldPath = normalizedText(`${path} ${key}`);
+      if (typeof field === "string" && /(CPF|CNPJ|DOCUMENTO)/.test(normalizedText(key))
+        && /(RECEBEDOR|FAVORECIDO|BENEFICIARIO|DESTINATARIO)/.test(fieldPath)) {
+        const hash = documentHash(field);
+        if (hash) hashes.add(hash);
+      } else if (field && typeof field === "object") visit(field, fieldPath, depth + 1);
+    }
+  }
+  visit(value);
+  return [...hashes];
+}
+
+function uniqueStrongPixReferences(entry: InterStatementEntry) {
+  const references = [...new Set(entry.references.map((value) => value.trim()))];
+  const requests = references.filter((value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value));
+  const endToEnd = references.filter((value) => /^E[A-Za-z0-9]{20,40}$/.test(value));
+  return requests.length <= 1 && endToEnd.length <= 1
+    ? { requestId: requests[0], endToEndId: endToEnd[0] }
+    : null;
+}
+
+function originalPixIdentity(entry: InterStatementEntry, source: Record<string, unknown>) {
+  const references = source.bankReferences;
+  if (!Array.isArray(references) || !references.every((value) => typeof value === "string")) return false;
+  const original = uniqueStrongPixReferences({ ...entry, references });
+  const current = uniqueStrongPixReferences(entry);
+  const originalDocuments = bankReceiverDocumentHashes(source.bankStatementData);
+  const currentDocuments = bankReceiverDocumentHashes(entry.raw);
+  return Boolean(original && current && (original.requestId || original.endToEndId)
+    && original.requestId === current.requestId && original.endToEndId === current.endToEndId
+    && originalDocuments.length === 1 && currentDocuments.length === 1
+    && originalDocuments[0] === currentDocuments[0]);
+}
+
+export function buildSessionItem(params: {
   entry: InterStatementEntry;
   transactionId: string;
   accountId: string;
@@ -618,7 +681,11 @@ async function loadExpectedBankDebits() {
   };
 }
 
-class ExpectedBankDebitReviewError extends Error {}
+class ExpectedBankDebitReviewError extends Error {
+  constructor(message: string, readonly divergentRequest?: BankPaymentRequest) {
+    super(message);
+  }
+}
 class ExpectedBankDebitPendingError extends Error {}
 
 async function loadLateChargesAccount() {
@@ -691,16 +758,18 @@ async function reconcileExpectedBankDebit(params: {
     const inboxMessageRef = params.expected.financialInboxMessageId
       ? financialDbAdmin.collection("financialInboxMessages").doc(params.expected.financialInboxMessageId)
       : null;
-    const [expenseSnapshot, paymentRequestSnapshot, expectedDebitSnapshot, inboxMessageSnapshot] = await Promise.all([
-      expenseRef.get(),
-      paymentRequestRef.get(),
-      expectedDebitRef.get(),
-      inboxMessageRef ? inboxMessageRef.get() : Promise.resolve(null),
-    ]);
-    if (!expenseSnapshot.exists) {
+    const statementRef = financialDbAdmin.collection("transactions").doc(params.transactionId);
+    const statementEventRef = financialDbAdmin.collection("bankStatementEvents").doc(params.transactionId);
+    // A seleção anterior é só candidata. Todos os documentos que sustentam a baixa
+    // são lidos na mesma versão e protegidos por precondição no commit.
+    const [expenseSnapshot, paymentRequestSnapshot, expectedDebitSnapshot, statementSnapshot, statementEventSnapshot, inboxMessageSnapshot] =
+      await financialDbAdmin.runTransaction((transaction) => transaction.getAll(
+        expenseRef, paymentRequestRef, expectedDebitRef, statementRef, statementEventRef, ...(inboxMessageRef ? [inboxMessageRef] : []),
+      ), { readOnly: true });
+    if (!expenseSnapshot.updateTime) {
       throw new ExpectedBankDebitReviewError("A despesa esperada para o débito bancário não foi encontrada.");
     }
-    if (!paymentRequestSnapshot.exists) {
+    if (!paymentRequestSnapshot.updateTime) {
       throw new ExpectedBankDebitReviewError("A solicitação bancária esperada para o débito não foi encontrada.");
     }
     if (
@@ -709,6 +778,39 @@ async function reconcileExpectedBankDebit(params: {
       || !expectedDebitSnapshot.updateTime
     ) {
       return { isDivergent: false, skipped: true };
+    }
+    const cash = Math.abs(params.entry.amount);
+    const workspaceId = expenseSnapshot.get("workspaceId");
+    if (!statementSnapshot.updateTime || !statementEventSnapshot.updateTime
+      || params.entry.amount >= 0 || statementSnapshot.get("auditStatus") !== "pending"
+      || statementSnapshot.get("expenseId") || statementSnapshot.get("linkedExpenseId") || statementSnapshot.get("paymentRequestId")
+      || statementSnapshot.get("type") !== "expense_payment" || statementSnapshot.get("direction") !== "out"
+      || statementSnapshot.get("externalTransactionId") !== params.entry.externalId
+      || statementSnapshot.get("importSource") !== "inter_api"
+      || !statementSnapshot.get("accountId") || statementSnapshot.get("accountId") !== statementEventSnapshot.get("accountId")
+      || (statementSnapshot.get("workspaceId") != null && statementSnapshot.get("workspaceId") !== workspaceId)
+      || (statementEventSnapshot.get("workspaceId") != null && statementEventSnapshot.get("workspaceId") !== workspaceId)
+      || asDate(statementSnapshot.get("date"))?.getTime() !== statementDate(params.entry.date).getTime()
+      || cents(statementSnapshot.get("amount")) !== cents(cash)
+      || statementEventSnapshot.get("linkedTransactionId") !== statementRef.id || statementEventSnapshot.get("linkedExpenseId")
+      || statementEventSnapshot.get("provider") !== "inter"
+      || statementEventSnapshot.get("externalTransactionId") !== params.entry.externalId) {
+      throw new ExpectedBankDebitPendingError("A movimentação mudou durante a conciliação.");
+    }
+    const principalCents = Number(expectedDebitSnapshot.get("principalAmountCents") ?? expectedDebitSnapshot.get("amountCents"));
+    const expectedAmountCents = Number(expectedDebitSnapshot.get("amountCents"));
+    const expectedDate = asDate(expectedDebitSnapshot.get("expectedDate"));
+    const references: string[] = [expectedDebitSnapshot.get("bankTransactionCode"), expectedDebitSnapshot.get("paymentRequestId")]
+      .filter((reference): reference is string => typeof reference === "string" && Boolean(reference.trim()));
+    if (!["active", "awaiting_statement"].includes(expectedDebitSnapshot.get("status"))
+      || expectedDebitSnapshot.get("expenseId") !== params.expected.expenseId
+      || expectedDebitSnapshot.get("paymentRequestId") !== params.expected.paymentRequestId
+      || (expectedDebitSnapshot.get("financialInboxMessageId") ?? "") !== params.expected.financialInboxMessageId
+      || !Number.isSafeInteger(expectedAmountCents) || expectedAmountCents !== cents(params.expected.amount)
+      || !Number.isSafeInteger(principalCents) || principalCents !== cents(params.expected.principalAmount)
+      || !expectedDate || expectedDate.getTime() !== params.expected.expectedDate.getTime()
+      || !isDeepStrictEqual(references, params.expected.references)) {
+      throw new ExpectedBankDebitPendingError("O débito esperado mudou durante a conciliação.");
     }
     const expense = expenseSnapshot.data() || {};
     const paymentRequest = {
@@ -730,28 +832,43 @@ async function reconcileExpectedBankDebit(params: {
       || (paymentRequest.sourceType === "financial_inbox"
         ? paymentRequest.sourceId !== params.expected.financialInboxMessageId
         : paymentRequest.sourceId !== params.expected.expenseId || Boolean(params.expected.financialInboxMessageId))
-      || Math.abs((Number(paymentRequest.amount) || 0) - params.expected.principalAmount) > 0.01
+      || !paymentRequest.workspaceId || paymentRequest.workspaceId !== workspaceId
+      || expectedDebitSnapshot.get("workspaceId") !== paymentRequest.workspaceId
+      || expectedDebitSnapshot.get("sourceType") !== paymentRequest.sourceType
+      || expectedDebitSnapshot.get("bankTransactionCode") !== paymentRequest.interRequestId
+      || paymentRequest.supersededByPaymentRequestId || paymentRequest.statementTransactionId
+      || cents(paymentRequest.amount) !== principalCents
       || !paymentRequestStatusAllowed
     ) {
       throw new ExpectedBankDebitReviewError(
         "A solicitação bancária diverge do débito esperado; a baixa automática foi bloqueada.",
       );
     }
-    if (paymentRequest.sourceType === "financial_inbox" && !inboxMessage) {
-      throw new ExpectedBankDebitReviewError("A cobrança de origem do pagamento não foi encontrada.");
-    }
-    const expensePrincipal = Number(expense.totalValue) || 0;
-    const principal = params.expected.principalAmount;
-    if (expensePrincipal > 0 && Math.abs(expensePrincipal - principal) > 0.01) {
+    const installmentNumber = paymentRequest.installmentNumber ?? null;
+    const expensePrincipal = expectedDebitPrincipalForExpense(expense, installmentNumber);
+    const principal = principalCents / 100;
+    if (expensePrincipal === null || cents(expensePrincipal) !== principalCents) {
       throw new ExpectedBankDebitReviewError(
         "O principal da despesa diverge da solicitação bancária; a baixa automática foi bloqueada.",
       );
     }
-    const cash = Math.abs(params.entry.amount);
+    const inboxTarget = paymentRequest.sourceType === "financial_inbox"
+      ? financialInboxExpensePaymentTarget(expense, installmentNumber) : null;
+    if (paymentRequest.sourceType === "financial_inbox") {
+      if (!inboxTarget || !inboxMessage || !matchesFinancialInboxPaymentSource({
+        expenseId: params.expected.expenseId, workspaceId: expense.workspaceId, source: inboxTarget,
+        request: paymentRequest, primary: inboxMessage, primaryId: inboxMessage.id,
+      })) {
+        throw new ExpectedBankDebitPendingError("A origem da cobrança mudou durante a conciliação.");
+      }
+      if (inboxMessage.documentAnalysisOperation || inboxMessage.rawArchiveOperation) {
+        throw new ExpectedBankDebitPendingError("A cobrança de origem está em processamento.");
+      }
+    }
     const settlementObservation = observeBarcodeStatementSettlement({
       principalAmount: principal,
       cashAmount: cash,
-      expectedAmount: params.expected.amount,
+      expectedAmount: expectedAmountCents / 100,
       bankSettlementAmount: paymentRequest.bankSettlementAmount,
       dueDate: paymentRequest.paymentRail === "pix_copy_paste"
         ? paymentRequest.pixCopyPasteSnapshot.dueDate
@@ -774,6 +891,7 @@ async function reconcileExpectedBankDebit(params: {
     if (settlementObservation.divergence) {
       throw new ExpectedBankDebitReviewError(
         "O débito do extrato diverge do valor e do vencimento confirmados pelo banco; a baixa automática foi bloqueada.",
+        paymentRequest,
       );
     }
     const difference = settlementObservation.differenceCents / 100;
@@ -797,6 +915,7 @@ async function reconcileExpectedBankDebit(params: {
       batch,
       expenseId: params.expected.expenseId,
       expense,
+      expenseUpdateTime: expenseSnapshot.updateTime,
       bankTransactionId: params.transactionId,
       principalAmount: principal,
       cashAmount: cash,
@@ -874,22 +993,23 @@ async function reconcileExpectedBankDebit(params: {
       throw new ExpectedBankDebitReviewError("A solicitação bancária não aceita a baixa pelo extrato.");
     }
     const installments = Array.isArray(expense.installments)
-      ? expense.installments.map((installment: Record<string, unknown>) => ({
-          ...installment,
-          ...(match.summary.obligationStatus === "PAID" && installment.status !== "cancelled"
-            ? { status: "paid", paidAt, linkedBankTransactionId: params.transactionId }
-            : {}),
-        }))
-      : expense.installments;
+      ? settleExpectedDebitInstallments(
+          expense.installments,
+          installmentNumber,
+          match.summary.obligationStatus === "PAID",
+          paidAt,
+          params.transactionId,
+        )
+      : null;
     batch.set(expenseRef, {
       ...match.expensePatch,
-      installments,
+      ...(installments ? { installments } : {}),
       linkedBankTransactionId: params.transactionId,
       paymentRequestId: params.expected.paymentRequestId,
       paidAt: match.summary.obligationStatus === "PAID" ? paidAt : expense.paidAt || null,
       ...(chargeExpenseId ? { bankChargesExpenseId: chargeExpenseId } : {}),
     }, { merge: true });
-    batch.set(financialDbAdmin.collection("transactions").doc(params.transactionId), {
+    batch.update(statementRef, {
       expenseId: params.expected.expenseId,
       linkedExpenseId: params.expected.expenseId,
       paymentRequestId: params.expected.paymentRequestId,
@@ -898,15 +1018,16 @@ async function reconcileExpectedBankDebit(params: {
       autoMatchConfidence: params.groupMatched ? "expected_bank_debit_group" : "expected_bank_debit",
       expectedBankDebitMatchMode: params.groupMatched ? "set" : "individual",
       bankReconciledAt: now,
-    }, { merge: true });
-    batch.set(financialDbAdmin.collection("bankStatementEvents").doc(params.transactionId), {
+    }, { lastUpdateTime: statementSnapshot.updateTime });
+    batch.update(statementEventRef, {
       linkedExpenseId: params.expected.expenseId,
       reconciliationMode: params.groupMatched ? "expected_bank_debit_group" : "expected_bank_debit",
       reconciliationError: FieldValue.delete(),
       updatedAt: now,
-    }, { merge: true });
+    }, { lastUpdateTime: statementEventSnapshot.updateTime });
     batch.update(expectedDebitRef, {
       status: isDivergent ? "divergent" : "matched",
+      ...(isDivergent ? {} : { principalAmountCents: principalCents }),
       statementTransactionId: params.transactionId,
       matchedAt: now,
       matchMode: params.groupMatched ? "set" : "individual",
@@ -915,7 +1036,7 @@ async function reconcileExpectedBankDebit(params: {
       reconciliationLeaseUntil: null,
       updatedAt: now,
     }, { lastUpdateTime: expectedDebitSnapshot.updateTime });
-    batch.set(paymentRequestRef, isDivergent ? {
+    batch.update(paymentRequestRef, isDivergent ? {
       status: "awaiting_statement",
       bankStatus: "STATEMENT_DIVERGENT",
       statementReconciliationStatus: "divergent",
@@ -927,8 +1048,8 @@ async function reconcileExpectedBankDebit(params: {
       ...statementSettlement!.patch,
       bankStatus: "STATEMENT_MATCHED",
       sourceCompletedAt: now.toDate().toISOString(),
-    }, { merge: true });
-    if (paymentRequest.sourceType === "financial_inbox" && inboxMessageRef && inboxMessage) {
+    }, { lastUpdateTime: paymentRequestSnapshot.updateTime });
+    if (paymentRequest.sourceType === "financial_inbox" && inboxMessageRef && inboxMessage && inboxMessageSnapshot?.updateTime) {
       const inboxPatch = isDivergent
         ? {
             status: "divergent",
@@ -943,14 +1064,16 @@ async function reconcileExpectedBankDebit(params: {
               message: inboxMessage,
               request: {
                 ...paymentRequest,
-                status: "paid",
-                statementReconciliationStatus: "matched",
+                ...statementSettlement!.patch,
               },
+              // Os vínculos do extrato, baixa, débito e pedido entram no mesmo batch.
+              reciprocalStatementMatch: match.summary.reconciliationStatus === "MATCHED"
+                && (inboxTarget?.single === false || match.summary.obligationStatus === "PAID"),
               observedAt: now.toDate().toISOString(),
             }).patch,
             statementTransactionId: params.transactionId,
           };
-      batch.set(inboxMessageRef, inboxPatch, { merge: true });
+      batch.update(inboxMessageRef, inboxPatch, { lastUpdateTime: inboxMessageSnapshot.updateTime });
     }
     batch.set(paymentRequestRef.collection("events").doc(`statement-payment-${params.transactionId}`), isDivergent ? {
       type: "STATEMENT_DIVERGENCE_FOUND",
@@ -965,26 +1088,120 @@ async function reconcileExpectedBankDebit(params: {
       ...statementSettlement!.event,
       principalAmount: principal,
     });
+    enqueueExpenseBoletoInboxProjection(batch, paymentRequest, now.toDate().toISOString());
     await batch.commit();
+    await projectExpenseBoletoInboxAfterCommit(paymentRequest);
     return { isDivergent, skipped: false };
   } catch (error) {
-    if (error instanceof ExpectedBankDebitPendingError) {
-      await releaseExpectedBankDebitLease(params.expected.id, leaseId).catch(() => undefined);
-      return { isDivergent: false, skipped: true };
-    }
     if (error instanceof ExpectedBankDebitReviewError) {
       const reviewAt = Timestamp.now();
-      await financialDbAdmin.runTransaction(async (transaction) => {
+      const divergence = error.divergentRequest;
+      const review = await financialDbAdmin.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(expectedDebitRef);
-        if (!snapshot.exists || snapshot.get("reconciliationLeaseId") !== leaseId) return;
-        transaction.set(expectedDebitRef, {
+        if (!snapshot.exists || snapshot.get("reconciliationLeaseId") !== leaseId) return { retry: true, request: null };
+        const release = { reconciliationLeaseId: null, reconciliationLeaseUntil: null, updatedAt: reviewAt };
+        let confirmed: BankPaymentRequest | null = null;
+        if (divergence) {
+          const requestRef = financialDbAdmin.collection("bankPaymentRequests").doc(divergence.id);
+          const primaryRef = divergence.sourceType === "financial_inbox" && params.expected.financialInboxMessageId
+            ? financialDbAdmin.collection("financialInboxMessages").doc(params.expected.financialInboxMessageId) : null;
+          const [requestSnapshot, expenseSnapshot, primarySnapshot] = await Promise.all([
+            transaction.get(requestRef),
+            transaction.get(financialDbAdmin.collection("expenses").doc(params.expected.expenseId)),
+            primaryRef ? transaction.get(primaryRef) : null,
+          ]);
+          const request = requestSnapshot.exists ? { ...requestSnapshot.data(), id: requestSnapshot.id } as BankPaymentRequest : null;
+          const expense = expenseSnapshot.data();
+          const source = request?.sourceType === "financial_inbox" ? request.sourceId : null;
+          const primary = primarySnapshot?.exists ? { ...primarySnapshot.data(), id: primarySnapshot.id } as FinancialInboxMessage : null;
+          const direct = request?.sourceType === "expense_boleto";
+          const target = direct && expense && currentExpenseBoletoTarget(expense,
+            expense.paymentMethod === "installments" ? request.installmentNumber ?? null : null);
+          const inboxTarget = !direct && expense && request
+            ? financialInboxExpensePaymentTarget(expense, request.installmentNumber ?? null) : null;
+          const principal = Number(snapshot.get("principalAmountCents") ?? snapshot.get("amountCents")) / 100;
+          const dueDate = request?.paymentRail === "barcode" ? request.barcodeSnapshot?.dueDate
+            : request?.paymentRail === "pix_copy_paste" ? request.pixCopyPasteSnapshot?.dueDate : null;
+          const samePayment = request && request.workspaceId && request.interRequestId && dueDate
+            && ["active", "awaiting_statement"].includes(snapshot.get("status"))
+            && request.sourceType === divergence.sourceType && (direct || request.sourceType === "financial_inbox")
+            && request.paymentRail === divergence.paymentRail
+            && (request.paymentRail === "barcode" && divergence.paymentRail === "barcode"
+              ? request.barcodeSnapshot?.code === divergence.barcodeSnapshot?.code
+                && request.barcodeSnapshot?.beneficiaryDocument === divergence.barcodeSnapshot?.beneficiaryDocument
+                && dueDate === divergence.barcodeSnapshot?.dueDate
+              : request.paymentRail === "pix_copy_paste" && divergence.paymentRail === "pix_copy_paste"
+                && request.pixCopyPasteSnapshot?.payloadHash === divergence.pixCopyPasteSnapshot?.payloadHash
+                && dueDate === divergence.pixCopyPasteSnapshot?.dueDate)
+            && (request.paymentRail === "barcode" || request.paymentRail === "pix_copy_paste" && !direct)
+            && request.sourceId === divergence.sourceId && request.expenseId === params.expected.expenseId
+            && request.installmentNumber === divergence.installmentNumber
+            && request.interRequestId === divergence.interRequestId
+            && snapshot.id === `request_${request.id}` && snapshot.get("paymentRequestId") === request.id
+            && snapshot.get("workspaceId") === request.workspaceId && snapshot.get("expenseId") === request.expenseId
+            && snapshot.get("sourceType") === request.sourceType
+            && (snapshot.get("financialInboxMessageId") ?? null) === source
+            && snapshot.get("bankTransactionCode") === request.interRequestId
+            && asDate(snapshot.get("expectedDate"))?.getTime() === params.expected.expectedDate.getTime()
+            && !request.supersededByPaymentRequestId && !request.statementTransactionId
+            && (["awaiting_bank_approval", "scheduled", "processing", "awaiting_statement"].includes(request.status)
+              || request.status === "failed" && request.lastError?.code === "BANK_RECONCILIATION_DIVERGENCE")
+            && expense?.workspaceId === request.workspaceId
+            && (direct ? request.sourceId === request.expenseId && target && target.paymentRequestId === request.id
+              : inboxTarget && primary && !primary.documentAnalysisOperation && !primary.rawArchiveOperation
+                && matchesFinancialInboxPaymentSource({
+                  expenseId: params.expected.expenseId, workspaceId: expense.workspaceId, source: inboxTarget,
+                  request, primary, primaryId: primary.id,
+                }))
+            && principal > 0 && Math.round(request.amount * 100) === Math.round(principal * 100)
+            && Math.round(Number(expectedDebitPrincipalForExpense(expense!, request.installmentNumber ?? null)) * 100) === Math.round(principal * 100);
+          const observed = samePayment ? observeBarcodeStatementSettlement({
+            principalAmount: principal,
+            cashAmount: Math.abs(params.entry.amount),
+            expectedAmount: Number(snapshot.get("amountCents")) / 100,
+            bankSettlementAmount: request.bankSettlementAmount,
+            dueDate,
+            paidOn: params.entry.date,
+          }) : null;
+          if (!request || !observed?.divergence || observed.divergence === "expected_amount"
+            || (observed.divergence === "bank_settlement" && request.bankSettlementAmount == null)) {
+            // Evidence changed during import. Keep the debit eligible for the next statement pass.
+            transaction.update(expectedDebitRef, release);
+            return { retry: true, request: null };
+          }
+          const at = reviewAt.toDate().toISOString();
+          const patch = {
+            statementReconciliationStatus: "divergent" as const,
+            bankReconciliationDivergenceField: "amount",
+            lastError: { code: "STATEMENT_BOLETO_DIVERGENCE", safeMessage: "O débito importado exige revisão.", occurredAt: at },
+            updatedAt: at,
+          };
+          transaction.update(requestRef, patch);
+          transaction.set(requestRef.collection("events").doc(`statement-review-${params.transactionId}`), {
+            type: "STATEMENT_DIVERGENCE_FOUND",
+            at, actorId: SYSTEM_ACTOR, statementTransactionId: params.transactionId,
+            reasonCode: patch.lastError.code,
+          }, { merge: true });
+          if (primaryRef && primary) {
+            const plan = planFinancialInboxPaymentProjection({ message: primary, request: { ...request, ...patch }, observedAt: at });
+            transaction.update(primaryRef, plan.patch);
+            transaction.set(primaryRef.collection("events").doc(`statement-review-${params.transactionId}`), {
+              type: "BANK_PAYMENT_ACTION_REQUIRED", at, actorId: SYSTEM_ACTOR, paymentRequestId: request.id,
+              previousStatus: primary.status, reasonCode: patch.lastError.code,
+            }, { merge: true });
+          }
+          enqueueExpenseBoletoInboxProjection(transaction, request, at);
+          confirmed = request;
+        }
+        transaction.update(expectedDebitRef, {
+          ...release,
           status: "review",
           reconciliationError: "A conciliação do débito esperado exige revisão.",
-          reconciliationLeaseId: null,
-          reconciliationLeaseUntil: null,
-          updatedAt: reviewAt,
-        }, { merge: true });
-      }).catch(() => undefined);
+        });
+        return { retry: false, request: confirmed };
+      });
+      if (review.request) await projectExpenseBoletoInboxAfterCommit(review.request);
+      if (review.retry) throw new ExpectedBankDebitPendingError("Os dados do débito esperado mudaram durante a conciliação.");
     } else {
       await releaseExpectedBankDebitLease(params.expected.id, leaseId).catch(() => undefined);
     }
@@ -992,14 +1209,45 @@ async function reconcileExpectedBankDebit(params: {
   }
 }
 
-async function registerEntry(params: {
+async function recordExpectedBankDebitDiagnostic(params: {
+  transactionId: string;
+  accountId: string;
+  externalTransactionId: string;
+  requiresReview: boolean;
+}) {
+  const { transactionId, accountId, externalTransactionId, requiresReview } = params;
+  const eventRef = financialDbAdmin.collection("bankStatementEvents").doc(transactionId);
+  const ledgerRef = financialDbAdmin.collection("transactions").doc(transactionId);
+  return financialDbAdmin.runTransaction(async (transaction) => {
+    const [event, ledger] = await transaction.getAll(eventRef, ledgerRef);
+    if (!event.exists || !ledger.exists || event.get("linkedTransactionId") !== ledger.id
+      || event.get("provider") !== "inter" || ledger.get("importSource") !== "inter_api"
+      || event.get("accountId") !== accountId || ledger.get("accountId") !== accountId
+      || event.get("externalTransactionId") !== externalTransactionId || ledger.get("externalTransactionId") !== externalTransactionId
+      || ledger.get("type") !== "expense_payment" || ledger.get("auditStatus") !== "pending"
+      || event.get("linkedExpenseId") || ledger.get("linkedExpenseId") || ledger.get("expenseId") || ledger.get("paymentRequestId")) return;
+    const mode = event.get("reconciliationMode");
+    if (!["statement_entry", "existing_statement_transaction", "expected_bank_debit_retry", "expected_bank_debit_review"].includes(mode)
+      || (!requiresReview && mode === "expected_bank_debit_review")) return;
+    transaction.update(eventRef, {
+      reconciliationMode: requiresReview ? "expected_bank_debit_review" : "expected_bank_debit_retry",
+      reconciliationError: requiresReview
+        ? "A conciliação do débito esperado exige revisão."
+        : "A conciliação automática será tentada novamente.",
+      updatedAt: Timestamp.now(),
+    });
+  });
+}
+
+export async function registerEntry(params: {
   entry: InterStatementEntry;
   accountId: string;
   accountName: string;
   alias?: ImportAliasData;
   existingLedger?: ExistingInterLedgerCandidate | null;
+  paymentMethods?: StatementPaymentMethod[];
 }) {
-  const { entry, accountId, accountName, alias, existingLedger } = params;
+  const { entry, accountId, accountName, alias, existingLedger, paymentMethods = [] } = params;
   const transactionId = interStatementTransactionDocumentId(accountId, entry.externalId);
   const transactionRef = financialDbAdmin.collection("transactions").doc(transactionId);
   const eventRef = financialDbAdmin.collection("bankStatementEvents").doc(transactionId);
@@ -1007,9 +1255,31 @@ async function registerEntry(params: {
   return financialDbAdmin.runTransaction(async (transaction) => {
     const existingEvent = await transaction.get(eventRef);
     if (existingEvent.exists) {
+      const recovered = await recoverPaidPixLedger({
+        transaction, entry, accountId, accountName, paymentMethods, eventRef, event: existingEvent.data() || {},
+        standaloneRef: transactionRef,
+      });
+      if (recovered) return recovered;
       const linkedTransactionId = String(existingEvent.get("linkedTransactionId") || transactionId);
       const linkedTransactionRef = financialDbAdmin.collection("transactions").doc(linkedTransactionId);
       const linkedTransaction = await transaction.get(linkedTransactionRef);
+      const mode = String(existingEvent.get("reconciliationMode") || "");
+      const eventData = existingEvent.data() || {};
+      const backup = eventData.reconciliationBackup && typeof eventData.reconciliationBackup === "object"
+        ? eventData.reconciliationBackup as Record<string, unknown> : null;
+      if (["statement_entry", "paid_pix_recovery_review", "paid_pix_ledger_recovered"].includes(mode)
+        && (entry.amount >= 0 || !normalizedText(entry.transactionType).includes("PIX")
+          || !/^(D|DEBITO|DEBIT|SAIDA|PAGAMENTO)$/.test(normalizedText(entry.operationType).trim())
+          || !linkedTransaction.exists
+          || !originalPixIdentity(entry, existingEvent.data() || {})
+          || !originalPixIdentity(entry, linkedTransaction.data() || {})
+          || (mode === "paid_pix_ledger_recovered"
+            && (!backup || !backup.event || !backup.standalone
+              || !originalPixIdentity(entry, backup.event as Record<string, unknown>)
+              || !originalPixIdentity(entry, backup.standalone as Record<string, unknown>))))) {
+        return { inserted: false, matched: false, reconciledExisting: false,
+          transactionId: linkedTransactionId, appliedLedger: null, skipped: true };
+      }
       const appliedLedger = linkedTransaction.exists
         ? resolvedLedgerCandidate(linkedTransactionId, linkedTransaction.data() || {})
         : null;
@@ -1137,8 +1407,222 @@ async function registerEntry(params: {
       createdBy: SYSTEM_ACTOR,
     });
 
-    return { inserted: true, matched: false, reconciledExisting: false, transactionId };
+    return { inserted: true, matched: false, reconciledExisting: false, transactionId, appliedLedger: null };
   });
+}
+
+// The bank event may precede completeSource's canonical Pix ledger. This path
+// never creates a payment: it only replaces an untouched imported duplicate.
+async function recoverPaidPixLedger(params: {
+  transaction: FirebaseFirestore.Transaction;
+  entry: InterStatementEntry;
+  accountId: string;
+  accountName: string;
+  paymentMethods: StatementPaymentMethod[];
+  eventRef: FirebaseFirestore.DocumentReference;
+  event: Record<string, unknown>;
+  standaloneRef: FirebaseFirestore.DocumentReference;
+}) {
+  const { transaction, entry, accountId, accountName, paymentMethods, eventRef, event, standaloneRef } = params;
+  if (entry.amount >= 0 || !normalizedText(entry.transactionType).includes("PIX")
+    || !/^(D|DEBITO|DEBIT|SAIDA|PAGAMENTO)$/.test(normalizedText(entry.operationType).trim())
+    || event.reconciliationMode !== "statement_entry" || event.linkedTransactionId !== standaloneRef.id
+    || event.accountId !== accountId || event.externalTransactionId !== entry.externalId
+    || event.direction !== "out" || cents(event.amount) !== cents(entry.amount)
+    || event.reconciliationBackup) return null;
+  const strong = uniqueStrongPixReferences(entry);
+  if (!strong || (!strong.requestId && !strong.endToEndId)) return null;
+  const requestCollection = financialDbAdmin.collection("bankPaymentRequests");
+  const requestQueries = [
+    ...(strong.requestId ? [requestCollection.where("interRequestId", "==", strong.requestId).limit(PIX_RECOVERY_CENSUS_LIMIT)] : []),
+    ...(strong.endToEndId ? [requestCollection.where("endToEndId", "==", strong.endToEndId).limit(PIX_RECOVERY_CENSUS_LIMIT)] : []),
+  ];
+  const matches = await Promise.all(requestQueries.map((query) => transaction.get(query)));
+  if (matches.some((snapshot) => snapshot.size >= PIX_RECOVERY_CENSUS_LIMIT)) return null;
+  const requests = new Map(matches.flatMap((snapshot) => snapshot.docs).map((document) => [document.id, document]));
+  if (requests.size !== 1) return null;
+  const request = [...requests.values()][0];
+  const requestData = request.data();
+  if (requestData.sourceType !== "expense_supplier_pix" || (requestData.paymentRail && requestData.paymentRail !== "pix")
+    || requestData.status !== "paid" || requestData.bankStatus !== "PAGO"
+    || !requestData.expenseId || requestData.sourceId !== requestData.expenseId
+    || !Number.isSafeInteger(requestData.installmentNumber) || requestData.installmentNumber < 1
+    || !(Number(requestData.amount) > 0) || cents(requestData.amount) !== cents(entry.amount)
+    || (strong.requestId && requestData.interRequestId !== strong.requestId)
+    || (strong.endToEndId && requestData.endToEndId !== strong.endToEndId)
+    || requestData.beneficiaryReference?.sourceType !== "entity"
+    || !requestData.beneficiaryReference.sourceId
+    || requestData.beneficiarySnapshot?.sourceType !== "entity"
+    || requestData.beneficiarySnapshot.sourceId !== requestData.beneficiaryReference.sourceId
+    || !requestData.beneficiarySnapshot.documentHash) return null;
+  const bankDocuments = bankReceiverDocumentHashes(entry.raw);
+  if (bankDocuments.length !== 1 || bankDocuments[0] !== requestData.beneficiarySnapshot.documentHash) return null;
+  const canonicalRef = financialDbAdmin.collection("transactions").doc(`inter_${request.id}`);
+  const paymentRef = financialDbAdmin.collection("payments").doc(`inter_${request.id}`);
+  const expenseRef = financialDbAdmin.collection("expenses").doc(requestData.expenseId);
+  const sessionRef = financialDbAdmin.collection("importDrafts")
+    .doc(interStatementSessionDocumentId(accountId, entry.date.slice(0, 7)));
+  const [standalone, canonical, payment, expense, session] = await Promise.all([
+    transaction.get(standaloneRef), transaction.get(canonicalRef), transaction.get(paymentRef),
+    transaction.get(expenseRef), transaction.get(sessionRef),
+  ]);
+  if (!standalone.exists || !canonical.exists || !payment.exists || !expense.exists || !session.exists) return null;
+  const imported = standalone.data() || {};
+  if (!originalPixIdentity(entry, event) || !originalPixIdentity(entry, imported)) return null;
+  const ledger = canonical.data() || {};
+  const paid = payment.data() || {};
+  const obligation = expense.data() || {};
+  const installment = Array.isArray(obligation.installments)
+    ? obligation.installments.filter((item: Record<string, unknown>) => item.number === requestData.installmentNumber)
+    : [];
+  const sameBeneficiary = obligation.supplierId === requestData.beneficiaryReference.sourceId;
+  const purchaseBeneficiary = requestData.purchasePixIndication?.beneficiaryEntityId === requestData.beneficiaryReference.sourceId
+    && Boolean(requestData.purchasePixIndication?.orderFingerprint);
+  if (imported.createdBy !== SYSTEM_ACTOR || imported.importSource !== "inter_api"
+    || imported.externalTransactionId !== entry.externalId || imported.accountId !== accountId
+    || imported.direction !== "out" || imported.auditStatus !== "pending"
+    || cents(imported.amount) !== cents(entry.amount)
+    || imported.expenseId || imported.linkedExpenseId || imported.paymentRequestId
+    || imported.effectuationId || imported.effectuationStatus || imported.reversed || imported.bankReconciledAt
+    || ledger.createdBy !== "bank-reconciliation" || ledger.type !== "expense"
+    || !(Number(ledger.amount) > 0) || ledger.expenseId !== requestData.expenseId
+    || ledger.paymentRequestId !== request.id || ledger.installmentNumber !== requestData.installmentNumber
+    || cents(ledger.amount) !== cents(entry.amount)
+    || (ledger.accountId && ledger.accountId !== accountId)
+    || (ledger.externalTransactionId && ledger.externalTransactionId !== entry.externalId)
+    || paid.createdBy !== "bank-reconciliation" || !(Number(paid.totalPaid) > 0)
+    || paid.expenseId !== requestData.expenseId
+    || paid.paymentRequestId !== request.id || paid.installmentNumber !== requestData.installmentNumber
+    || cents(paid.totalPaid) !== cents(entry.amount)
+    || !requestData.workspaceId || obligation.workspaceId !== requestData.workspaceId
+    || !requestData.supplierPixSourceFingerprint
+    || supplierPixSourceFingerprint(obligation) !== requestData.supplierPixSourceFingerprint
+    || (!sameBeneficiary && !purchaseBeneficiary)
+    || (sameBeneficiary && documentHash(obligation.billingIdentity?.supplierTaxId) !== requestData.beneficiarySnapshot.documentHash)
+    || obligation.paymentMethod !== "installments" || installment.length !== 1
+    || installment[0].status !== "paid" || installment[0].paymentRequestId !== request.id
+    || !installment[0].paidAt || cents(installment[0].value) !== cents(entry.amount)
+    || (installment[0].linkedBankTransactionId && installment[0].linkedBankTransactionId !== canonicalRef.id)) return null;
+  const sessionItems = session.get("items");
+  const items = Array.isArray(sessionItems) ? sessionItems as Record<string, unknown>[] : [];
+  const matchingItems = items.filter((item) => item.externalTransactionId === entry.externalId);
+  if (matchingItems.length !== 1) return null;
+  const item = matchingItems[0];
+  const defaultPaymentMethod = inferStatementPaymentMethodFromText<StatementPaymentMethod>(
+    `${entry.description} ${entry.operationType} ${entry.transactionType} ${JSON.stringify(entry.raw)}`,
+    paymentMethods,
+  );
+  const originalItem = sanitizeStatementSessionItemForFirestore(buildSessionItem({
+    entry, transactionId: standaloneRef.id, accountId,
+    accountName: String(imported.accountName || ""), paymentMethod: defaultPaymentMethod,
+  }));
+  if (item.linkedBankTransactionId !== standaloneRef.id || item.status !== "pending"
+    || item.effectuation || item.auditSnapshot || item.auditRevision
+    || (Array.isArray(item.auditHistory) && item.auditHistory.length > 0)
+    || item.matchedAliasId != null || item.suggestedExpenseId != null
+    || item.suggestedConfidence != null || item.suggestedReportedPaymentId != null
+    || !isDeepStrictEqual(item.expenseDraft, originalItem.expenseDraft)
+    || !isDeepStrictEqual(item.financialDraft, originalItem.financialDraft)
+    || !isDeepStrictEqual(item, originalItem)) return null;
+
+  // All known direct references are censused. A full limit is inconclusive.
+  const censusQueries = [
+    financialDbAdmin.collection("bankStatementEvents").where("linkedTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("payments").where("bankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("payments").where("linkedBankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("expenses").where("linkedBankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("expenses").where("linkedBankTransactionIds", "array-contains", standaloneRef.id),
+    financialDbAdmin.collection("transactions").where("linkedBankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("bankPaymentRequests").where("statementTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("financialInboxMessages").where("statementTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("financialInboxMessages").where("bankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("financialInboxMessages").where("existingSettlement.transactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("financialInboxMessages").where("existingBankPayment.transactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("financialInboxMessages").where("existingExpenseSuggestion.existingSettlement.transactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("financialInboxMessages").where("existingExpenseSuggestion.existingBankPayment.transactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("expenses").where("bankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("transactions").where("sourceBankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("expectedBankDebits").where("statementTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("obligationPaymentLinks").where("bankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("paymentAdjustments").where("bankTransactionId", "==", standaloneRef.id),
+    financialDbAdmin.collection("paymentAdjustments").where("supersededByBankTransactionId", "==", standaloneRef.id),
+  ];
+  const census = await Promise.all(censusQueries.map((query) => transaction.get(query.limit(PIX_RECOVERY_CENSUS_LIMIT))));
+  if (census.some((snapshot) => snapshot.size >= PIX_RECOVERY_CENSUS_LIMIT)
+    || census[0].size !== 1 || census[0].docs[0].id !== eventRef.id
+    || census.slice(1).some((snapshot) => !snapshot.empty)) {
+    transaction.set(eventRef, {
+      reconciliationMode: "paid_pix_recovery_review",
+      reconciliationError: "A transação importada exige revisão de vínculos antes da recuperação Pix.",
+      updatedAt: Timestamp.now(),
+    }, { merge: true });
+    return { inserted: false, matched: false, reconciledExisting: false, transactionId: standaloneRef.id, appliedLedger: null };
+  }
+  const sessionCensus = await transaction.get(financialDbAdmin.collection("importDrafts")
+    .where("origin", "==", "bank_statement").limit(PIX_RECOVERY_SESSION_LIMIT));
+  const itemPointsToStandalone = (candidate: Record<string, unknown>) =>
+    candidate.linkedBankTransactionId === standaloneRef.id || candidate.id === standaloneRef.id
+    || (candidate.effectuation && typeof candidate.effectuation === "object"
+      && Array.isArray((candidate.effectuation as Record<string, unknown>).transactionIds)
+      && ((candidate.effectuation as Record<string, unknown>).transactionIds as unknown[]).includes(standaloneRef.id));
+  if (sessionCensus.size >= PIX_RECOVERY_SESSION_LIMIT
+    || !sessionCensus.docs.some((document) => document.id === sessionRef.id)
+    || sessionCensus.docs.some((document) => !Array.isArray(document.get("items"))
+      || document.get("items").some((other: Record<string, unknown>) =>
+        (document.id !== sessionRef.id || other.externalTransactionId !== entry.externalId)
+        && itemPointsToStandalone(other)))) {
+    transaction.set(eventRef, {
+      reconciliationMode: "paid_pix_recovery_review",
+      reconciliationError: "A transação importada exige revisão de vínculos antes da recuperação Pix.",
+      updatedAt: Timestamp.now(),
+    }, { merge: true });
+    return { inserted: false, matched: false, reconciledExisting: false, transactionId: standaloneRef.id, appliedLedger: null };
+  }
+
+  const now = Timestamp.now();
+  const nextItem = sanitizeStatementSessionItemForFirestore({
+    ...item,
+    linkedBankTransactionId: canonicalRef.id,
+    suggestedExpenseId: requestData.expenseId,
+    suggestedInstallmentNumber: requestData.installmentNumber,
+    suggestedInstallmentValue: requestData.amount,
+    suggestedConfidence: "high",
+    expenseDraft: { ...(item.expenseDraft as Record<string, unknown> || {}), mode: "existing", linkedExpenseId: requestData.expenseId },
+    status: "completed",
+  });
+  const nextItems = items.map((current) => current === item ? nextItem : current);
+  transaction.set(eventRef, {
+    ...statementMetadata(entry),
+    linkedTransactionId: canonicalRef.id,
+    linkedExpenseId: requestData.expenseId,
+    reconciliationMode: "paid_pix_ledger_recovered",
+    reconciliationBackup: {
+      standaloneId: standaloneRef.id,
+      event,
+      standalone: imported,
+      sessionItem: item,
+      previousMode: event.reconciliationMode,
+      recoveredAt: now,
+      requestId: request.id,
+    },
+    updatedAt: now,
+  }, { merge: true });
+  transaction.set(canonicalRef, {
+    accountId, accountName,
+    importedFrom: "bank_statement", importSource: "inter_api",
+    externalTransactionId: entry.externalId,
+    externalTransactionIds: FieldValue.arrayUnion(entry.externalId),
+    rawBankDescription: entry.description,
+    ...statementMetadata(entry),
+    auditStatus: "resolved", bankReconciledAt: now,
+  }, { merge: true });
+  transaction.set(sessionRef, { items: nextItems, summary: buildSummary(nextItems), updatedAt: now }, { merge: true });
+  transaction.delete(standaloneRef);
+  return {
+    inserted: false, matched: false, reconciledExisting: true,
+    transactionId: canonicalRef.id,
+    appliedLedger: resolvedLedgerCandidate(canonicalRef.id, { ...ledger, auditStatus: "resolved", linkedExpenseId: requestData.expenseId }),
+  };
 }
 
 async function updateMonthlySession(params: {
@@ -1199,7 +1683,9 @@ async function updateMonthlySession(params: {
   });
 }
 
-export async function syncInterStatement(): Promise<SyncResult> {
+export async function syncInterStatement(
+  listEntries: typeof listInterStatementEntries = listInterStatementEntries,
+): Promise<SyncResult> {
   const accountId = requiredSetting("INTER_STATEMENT_BANK_ACCOUNT_ID", "INTER_COBRANCA_BANK_ACCOUNT_ID");
   const accountSnapshot = await financialDbAdmin.collection("bankAccounts").doc(accountId).get();
   if (!accountSnapshot.exists) throw new Error("A conta financeira vinculada ao extrato do Inter não foi encontrada.");
@@ -1234,7 +1720,7 @@ export async function syncInterStatement(): Promise<SyncResult> {
   const boundedStartDate = startDate < addDays(endDate, -89) ? addDays(endDate, -89) : startDate;
 
   const [entries, candidateLoad, aliases, existingLedgerLoad, expectedDebitLoad] = await Promise.all([
-    listInterStatementEntries(boundedStartDate, endDate),
+    listEntries(boundedStartDate, endDate),
     loadPendingExpenseMatches(),
     loadAliases(),
     loadExistingInterLedgerCandidates(),
@@ -1295,7 +1781,11 @@ export async function syncInterStatement(): Promise<SyncResult> {
           beneficiaryIdentifiers: extractBankBeneficiaryIdentifiers(entry.raw),
         }, candidates, claimed);
     const alias = aliases.find((candidate) => aliasMatches(entry.description, candidate));
-    const result = await registerEntry({ entry, accountId, accountName, alias, existingLedger });
+    const result = await registerEntry({ entry, accountId, accountName, alias, existingLedger, paymentMethods: accountPaymentMethods });
+    if ("skipped" in result && result.skipped) continue;
+    // A movimentação já tem ledger resolvido. Um débito esperado escolhido por
+    // valor/data pode pertencer a outra obrigação e jamais deve criar nova baixa.
+    if (result.appliedLedger) expectedDebit = null;
     if (expectedDebit) {
       const expectedDebitCandidate = expectedDebit;
       try {
@@ -1312,14 +1802,12 @@ export async function syncInterStatement(): Promise<SyncResult> {
           autoMatched += 1;
         }
       } catch (error) {
-        const requiresReview = error instanceof ExpectedBankDebitReviewError;
-        await financialDbAdmin.collection("bankStatementEvents").doc(result.transactionId).set({
-          reconciliationMode: requiresReview ? "expected_bank_debit_review" : "expected_bank_debit_retry",
-          reconciliationError: requiresReview
-            ? "A conciliação do débito esperado exige revisão."
-            : "A conciliação automática será tentada novamente.",
-          updatedAt: Timestamp.now(),
-        }, { merge: true }).catch(() => undefined);
+        await recordExpectedBankDebitDiagnostic({
+          transactionId: result.transactionId,
+          accountId,
+          externalTransactionId: entry.externalId,
+          requiresReview: error instanceof ExpectedBankDebitReviewError,
+        }).catch(() => undefined);
         expectedDebit = null;
       }
     }

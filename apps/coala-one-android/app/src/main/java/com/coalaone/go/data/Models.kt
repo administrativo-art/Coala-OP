@@ -61,12 +61,16 @@ import kotlinx.serialization.Serializable
 @Serializable data class AnalysisItem(val description: String, val quantity: Double? = null, val unit: String? = null, val unitPriceCents: Long? = null, val totalCents: Long? = null, val productId: String? = null, val packages: Double? = null, val aiTreatment: String = "needs_review", val aiConfidence: String = "low", val aiReason: String? = null)
 @Serializable data class PaymentAnalysis(val method: String, val amountCents: Long? = null, val paidAt: String? = null, val payeeName: String? = null, val transactionId: String? = null, val confidence: String, val amountMatchesReceipt: Boolean? = null, val payeeMatchesSupplier: Boolean? = null)
 @Serializable data class ReceiptAnalysis(val supplierName: String? = null, val supplierTaxId: String? = null, val purchaseDate: String? = null, val amountCents: Long? = null, val items: List<AnalysisItem> = emptyList(), val confidence: String = "low", val suggestedAccountId: String? = null, val payment: PaymentAnalysis? = null, val warnings: List<String> = emptyList())
-@Serializable data class Submission(val id: String, val duplicate: Boolean, val status: String, val analysis: ReceiptAnalysis? = null)
+@Serializable data class AnalysisResult(val version: Int = 1, val status: String = "empty", val missingFields: List<String> = emptyList(), val reason: String? = null)
+@Serializable data class Submission(val id: String, val duplicate: Boolean = false, val status: String, val analysis: ReceiptAnalysis? = null, val analysisResult: AnalysisResult? = null)
 @Serializable data class UploadResponse(val submission: Submission)
+@Serializable data class UploadStatusResponse(val submission: Submission)
+@Serializable data class SupplierMatch(val id: String, val name: String? = null, val document: String = "", val supplierGroupId: String? = null, val establishmentLabel: String? = null)
+@Serializable data class SupplierLookup(val status: String, val entities: List<SupplierMatch> = emptyList())
 @Serializable data class StockEntry(val productId: String, val quantity: Double, val expiryDate: String? = null)
 @Serializable data class PurchaseItem(val description: String, val quantity: Double, val unit: String, val unitPriceCents: Long, val totalCents: Long, val baseItemId: String? = null, val stock: StockEntry? = null, val aiTreatment: String = "needs_review", val aiConfidence: String = "low", val aiReason: String? = null, @kotlinx.serialization.Transient val localId: String = java.util.UUID.randomUUID().toString())
 @Serializable data class WithdrawalLink(val sourceId: String, val date: String)
-@Serializable data class ConfirmPurchase(val submissionId: String, val unitId: String, val supplierName: String, val supplierTaxId: String? = null, val purchaseDate: String, val totalCents: Long, val fundingSource: String, val companyPaymentMethod: String? = null, val accountPlanId: String, val resultCenterId: String, val note: String = "", val items: List<PurchaseItem>, val withdrawal: WithdrawalLink? = null)
+@Serializable data class ConfirmPurchase(val submissionId: String, val unitId: String, val supplierName: String, val supplierTaxId: String? = null, val purchaseDate: String, val totalCents: Long, val fundingSource: String, val companyPaymentMethod: String? = null, val accountPlanId: String, val resultCenterId: String, val note: String = "", val items: List<PurchaseItem>, val withdrawal: WithdrawalLink? = null, val supplierEntityId: String? = null)
 @Serializable data class PurchaseResult(val id: String, val status: String, val duplicate: Boolean = false, val stockEntry: String? = null, val stockItemCount: Int? = null, val changeCents: Long? = null, val operationalStatus: String? = null, val resolvedItemCount: Int? = null, val itemCount: Int? = null)
 @Serializable data class PurchaseResponse(val purchase: PurchaseResult)
 @Serializable data class LinkWithdrawal(val purchaseId: String, val withdrawal: WithdrawalLink)
@@ -102,3 +106,23 @@ import kotlinx.serialization.Serializable
 @Serializable data class PairScreen(val kioskId: String, @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val screenId: String? = null, val orientation: String, val code: String)
 @Serializable data class PairedScreen(val id: String, val name: String, val kioskName: String, val orientation: String)
 @Serializable data class PairResponse(val screen: PairedScreen, val created: Boolean)
+
+@Serializable data class DayCorrectionEvent(val action: String, val reason: String, val at: String, val adjustmentId: String? = null)
+@Serializable data class DayCorrection(
+    val id: String, val workDate: String, val status: String, val version: Int,
+    val reason: String, val response: String? = null, val history: List<DayCorrectionEvent> = emptyList()
+)
+@Serializable data class DayCorrections(val items: List<DayCorrection> = emptyList())
+/** Dia com pendência de ponto: erros (`odd`, `missing`, `misclassified`) ou devolvido pelo RH. */
+@Serializable data class PendingMarking(val markedAt: String)
+@Serializable data class PendingDayView(val markings: List<PendingMarking> = emptyList())
+@Serializable data class PendingDayItem(val date: String, val reasons: List<String> = emptyList(), val returned: Boolean = false, val day: PendingDayView? = null) {
+    fun labels() = reasons.map { when (it) { "odd" -> "Batidas ímpares"; "missing" -> "Escalado e sem batidas"; "misclassified" -> "Tipo de batida errado"; else -> "A conferir" } } +
+        if (returned) listOf("Devolvido pelo RH") else emptyList()
+}
+@Serializable data class PendingDaysResponse(val items: List<PendingDayItem> = emptyList())
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@Serializable data class DayCorrectionResponse(
+    val action: String = "respond", val id: String, val expectedVersion: Int,
+    val reason: String, @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER) val adjustmentId: String? = null
+)

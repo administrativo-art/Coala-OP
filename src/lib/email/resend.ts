@@ -21,6 +21,10 @@ export type SendEmailInput = {
   replyTo?: string;
   attachments?: EmailAttachmentInput[];
   tags?: Array<{ name: string; value: string }>;
+  /** RFC Message-ID of a received message, never the Resend email_id. */
+  thread?: { inReplyTo: string; references?: string[] };
+  /** Provider idempotency lasts 24h; callers must resolve uncertain sends before retrying later. */
+  idempotencyKey?: string;
 };
 
 export type SendEmailResult = {
@@ -55,11 +59,36 @@ function requireEmailConfiguration() {
   };
 }
 
+function messageId(value: string): string {
+  if (value.length > 254 || !/^<[^<>\s\r\n@]+@[^<>\s\r\n@]+>$/.test(value)) throw new Error("Identificador de conversa inválido.");
+  return value;
+}
+
+/** Only threading headers are accepted; user supplied arbitrary email headers are never forwarded. */
+export function resendThreadHeaders(thread: SendEmailInput['thread']): Record<string, string> | undefined {
+  if (!thread) return undefined;
+  const inReplyTo = messageId(thread.inReplyTo);
+  const references = thread.references ?? [];
+  if (references.length > 20) throw new Error("Histórico de conversa excedeu o limite.");
+  const ids = [...new Set([...references.map(messageId), inReplyTo])];
+  if (ids.join(' ').length > 4096) throw new Error("Histórico de conversa excedeu o limite.");
+  return { 'In-Reply-To': inReplyTo, References: ids.join(' ') };
+}
+
+function resendIdempotencyKey(value: string | undefined) {
+  if (value === undefined) return undefined;
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(value)) throw new Error("Chave de envio inválida.");
+  return value;
+}
+
 export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
   const recipients = normalizeRecipients(input.to);
   const subject = input.subject.trim();
   if (!subject) throw new Error("O assunto do e-mail é obrigatório.");
   if (!input.html.trim()) throw new Error("O conteúdo HTML do e-mail é obrigatório.");
+  const threadHeaders = resendThreadHeaders(input.thread);
+  const idempotencyKey = resendIdempotencyKey(input.idempotencyKey);
+  if (threadHeaders && !/^Re:\s/i.test(subject)) throw new Error("Resposta na conversa exige assunto iniciado por Re:.");
 
   const { apiKey } = requireEmailConfiguration();
   const from = input.from?.trim() || EMAIL_SENDERS.formalization;
@@ -69,6 +98,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
       "User-Agent": "Coala-One/1.0",
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
     body: JSON.stringify({
       from,
@@ -81,6 +111,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
         attachments: resendAttachments(input.attachments),
       } : {}),
       ...(input.tags?.length ? { tags: input.tags } : {}),
+      ...(threadHeaders ? { headers: threadHeaders } : {}),
     }),
     signal: AbortSignal.timeout(15_000),
   });

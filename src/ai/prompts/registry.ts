@@ -10,6 +10,7 @@ import { provisionDocumentExtractionPrompt } from "@/ai/prompts/financial/provis
 import { financialInboxDocumentExtractionPrompt } from "@/ai/prompts/financial/inbox-document-extraction";
 import { mobilePurchaseExtractionPrompt } from "@/ai/prompts/financial/mobile-purchase-extraction";
 import { employeeDocumentPrompt } from "@/ai/prompts/hr/employee-document";
+import { payrollStatementExtractionPrompt } from "@/ai/prompts/hr/payroll-statement-extraction";
 import { consumptionAnalysisPrompt } from "@/ai/prompts/operations/consumption-analysis";
 import {
   aiPromptMetadata,
@@ -32,6 +33,7 @@ const definitions = [
   financialInboxDocumentExtractionPrompt,
   mobilePurchaseExtractionPrompt,
   employeeDocumentPrompt,
+  payrollStatementExtractionPrompt,
   consumptionAnalysisPrompt,
 ] as const satisfies readonly AiPromptDefinition<any>[];
 

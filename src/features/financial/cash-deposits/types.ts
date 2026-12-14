@@ -42,6 +42,9 @@ export type CashDepositBatch = {
   coinHoldCents: number;
   coinPreparedAt: string | null;
   coinPreparedBy: string | null;
+  /** Confirmação humana de que o malote físico foi montado; exigida antes de emitir boleto de sessão de contagem. */
+  assembledAt?: string | null;
+  assembledBy?: string | null;
   remainingCapacityCents: number;
   periodStartDate: string;
   periodEndDate: string;
@@ -156,5 +159,7 @@ export function normalizeCashDepositBatch(batch: CashDepositBatch): CashDepositB
     coinHoldCents,
     coinPreparedAt: batch.coinPreparedAt ?? null,
     coinPreparedBy: batch.coinPreparedBy ?? null,
+    assembledAt: batch.assembledAt ?? null,
+    assembledBy: batch.assembledBy ?? null,
   };
 }
