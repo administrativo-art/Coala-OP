@@ -11,7 +11,8 @@ test('default version and download now select the only mobile app, Coala Go', ()
   assert.deepEqual(mobileReleaseForPackage(), expected);
   assert.deepEqual(mobileReleaseForPackage('coalaone.go'), expected);
   assert.equal(expected.packagePath, '/app/CoalaGo.apk');
-  assert.equal(expected.minVersionCode, 49);
+  assert.ok(expected.minVersionCode >= 63, 'withdrawal photo capture requires the release that sends the immutable source IDs');
+  assert.ok(expected.minVersionCode <= expected.versionCode);
 });
 
 test('published Coala Go APK stays within the download size budget', () => {

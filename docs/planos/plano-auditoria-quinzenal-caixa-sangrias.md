@@ -22,4 +22,4 @@ Uma política futura de tratamento diferido precisa ser explícita; não pode re
 
 ## Estado e evidências
 
-Backend e Android da fase 1 implementados e validados em testes sintéticos/API, JVM, instrumentados e verificadores locais. Revisões independentes concluídas sem bloqueios materiais; CI, APK de release e publicação pendentes. WIP da fase 2 preservado privadamente, com manifesto SHA-256 verificado, e retirado do patch publicável. Nenhum dado financeiro real, serviço de IA real ou credencial foi usado nos testes. A rotina quinzenal continua inexistente e não configurada.
+Backend e Android da fase 1 implementados e validados em testes sintéticos/API, JVM, instrumentados e verificadores locais. Revisões independentes concluídas sem bloqueios materiais. APK oficial 0.3.58/code 63 preparado e assinado localmente, com atualização mínima 63; CI e publicação pendentes. WIP da fase 2 preservado privadamente, com manifesto SHA-256 verificado, e retirado do patch publicável. Nenhum dado financeiro real, serviço de IA real ou credencial foi usado nos testes. A rotina quinzenal continua inexistente e não configurada.

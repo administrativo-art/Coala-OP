@@ -51,6 +51,8 @@ O build verifica o digest público SHA-256 fixado após comparação com o APK a
 
 Instalador preparado em `public/app/CoalaGo.apk`, usado pela página `/app` e pelo atualizador. Metadados em `src/lib/mobile-app-release.ts` devem acompanhar versão Gradle e hash SHA-256 do APK; testes impedem divergência. Preparação local não publica o link em produção. Consulte o [roteiro](../../docs/engineering/coala-go-device-migration.md) e a [matriz](../../docs/engineering/coala-go-parity.md).
 
+A captura documental de sangrias requer o release **0.3.58/code 63** ou superior; seu lançamento define `minVersionCode=63` porque versões anteriores não enviam a origem obrigatória. Atualização mantém a fila e os rascunhos. Notas já analisadas pelo fluxo anterior continuam com revisão e confirmação manuais, sem conversão automática em nova evidência.
+
 ## Fila e isolamento por conta
 
 Room guarda IDs, hash do UID, estado e confirmação cifrada. Documentos e metadados de compra ficam em arquivo AES-GCM no diretório privado `noBackupFilesDir`, com chave individual por UID no Android Keystore. AAD prende cada payload à conta e ao envio. Documentos grandes não atravessam o CursorWindow do SQLite. Arquivos atômicos são recuperados se o processo parar antes do insert; tombstones de confirmação impedem ressuscitar uma compra após apagar os documentos.
