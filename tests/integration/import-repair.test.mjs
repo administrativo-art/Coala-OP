@@ -37,6 +37,26 @@ const collect = value => createCashConferenceCollector({ token: async () => "dem
 const preview = value => repairCashImport({ id: value.id, context, action: "preview", collector: collect(value) });
 const apply = (value, hash, collector = collect(value)) => repairCashImport({ id: value.id, context, action: "apply", previewHash: hash, collector });
 async function financial(value) { return { parent: (await value.parent.get()).data(), line: (await value.line.get()).data(), operators: (await value.parent.collection("cashClosureOperators").get()).docs.map(row => row.data()) }; }
+function createPdvMockFetch(fallback) {
+  return async (input, init) => {
+    let parsed;
+    try { parsed = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input); }
+    catch { return new Response(null, { status: 400 }); }
+    if (parsed.origin !== "https://api.tabletcloud.com.br") return fallback(input, init);
+    const url = parsed.href; providerCalls++;
+    if (url.endsWith("/token")) return Response.json({ access_token: "demo" });
+    if (url.includes("/conferenciacaixa/")) return Response.json(active.native);
+    if (url.includes("/cupom/")) {
+      if(active.beforeCoupons){const callback=active.beforeCoupons;delete active.beforeCoupons;await callback();}
+      return active.failCoupons ? new Response("provider-body-must-not-leak",{status:503}) : Response.json(active.coupons);
+    }
+    if (url.includes("getSuprimento")) return Response.json(active.raw.supplies);
+    if (url.includes("getSangria")) return Response.json(active.raw.withdrawals);
+    if (url.includes("forma")) return Response.json(active.raw.paymentMethods);
+    if (url.includes("/usuariopdv/get")) return Response.json([]);
+    throw Error("Unexpected mock endpoint");
+  };
+}
 test.before(async () => {
   Object.assign(process.env, env);
   await authAdmin.createUser({ uid, email: "repair-demo@example.test", password: "demo-only-password" });
@@ -53,20 +73,7 @@ test.before(async () => {
     const signed=await originalFetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password:"demo-only-password",returnSecureToken:true})});
     assert.equal(signed.status,200); limitedTokens.push((await signed.json()).idToken);
   }
-  globalThis.fetch = async (input, init) => {
-    const url = String(input); if (!url.startsWith("https://api.tabletcloud.com.br")) return originalFetch(input,init); providerCalls++;
-    if (url.endsWith("/token")) return Response.json({ access_token: "demo" });
-    if (url.includes("/conferenciacaixa/")) return Response.json(active.native);
-    if (url.includes("/cupom/")) {
-      if(active.beforeCoupons){const callback=active.beforeCoupons;delete active.beforeCoupons;await callback();}
-      return active.failCoupons ? new Response("provider-body-must-not-leak",{status:503}) : Response.json(active.coupons);
-    }
-    if (url.includes("getSuprimento")) return Response.json(active.raw.supplies);
-    if (url.includes("getSangria")) return Response.json(active.raw.withdrawals);
-    if (url.includes("forma")) return Response.json(active.raw.paymentMethods);
-    if (url.includes("/usuariopdv/get")) return Response.json([]);
-    throw Error("Unexpected mock endpoint");
-  };
+  globalThis.fetch = createPdvMockFetch(originalFetch);
 });
 test.after(async () => {
   globalThis.fetch = originalFetch;
@@ -287,4 +294,15 @@ test("createOnly source failure writes neither a synthetic closure nor sync-erro
   const value=active=await fixture("create-only-fail");await syncKiosk(value);value.failCoupons=true;
   const before=await financial(value);let response=await syncRequest(value);assert.ok(response.status>=400);assert.deepEqual(await financial(value),before);
   await db.recursiveDelete(value.parent);response=await syncRequest(value);assert.ok(response.status>=400);assert.equal((await value.parent.get()).exists,false);
+});
+
+
+test("PDV mock uses exact parsed origin for string URL and Request, with intercepted fallback and no invalid-input network",async()=>{
+  const seen=[],mock=createPdvMockFetch(async input=>{seen.push(input);return new Response(null,{status:204});});
+  for(const input of ["https://api.tabletcloud.com.br/token",new URL("https://api.tabletcloud.com.br/token"),new Request("https://api.tabletcloud.com.br/token")]){
+    assert.equal((await mock(input)).status,200);assert.equal(seen.length,0);
+  }
+  const rejected=["https://api.tabletcloud.com.br.evil.invalid/token","https://api.tabletcloud.com.br@evil.invalid/token","http://api.tabletcloud.com.br/token",new Request("https://api.tabletcloud.com.br.evil.invalid/token")];
+  for(const input of rejected)assert.equal((await mock(input)).status,204);
+  assert.deepEqual(seen,rejected);const before=seen.length;assert.equal((await mock("not a URL")).status,400);assert.equal(seen.length,before);
 });
