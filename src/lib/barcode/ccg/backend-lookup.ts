@@ -19,7 +19,7 @@ type Resource = { scope: CcgIssuerScope; configuration: CcgDiscoveryConfiguratio
 export function createCcgLookupEnforcer(authenticate: (request: NextRequest) => Promise<ServerUserContext>, configuration: () => CcgDiscoveryConfiguration) {
   return defineSecurityEnforcer<NextRequest, unknown, unknown, ServerUserContext, { gtin: string }, Resource>({
     id: 'ccg-gtin-lookup-admin-v1',
-    guarantees: ['authenticated-user', 'active-user', 'authorization:ccg-managed-issuer-admin', 'workspace-scoped', 'input-validated'],
+    guarantees: ['authenticated-user', 'active-user', 'authorization:ccg-managed-issuer-admin', 'workspace-scoped', 'input-validated', 'fields-allowlisted'],
     async enforce({ request }) {
       let actor: ServerUserContext;
       try { actor = await authenticate(request); } catch { throw new AppError({ code: 'CCG_AUTH_REQUIRED', kind: 'AUTHENTICATION', safeMessage: 'Autenticação necessária.' }); }

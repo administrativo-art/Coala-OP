@@ -13,6 +13,12 @@ import type { RouteSecurityContract } from '../../src/lib/security/route-contrac
 import { createCcgLookupEnforcer, executeCcgLookup } from '../../src/lib/barcode/ccg/backend-lookup';
 import { parseCcgResponse } from '../../src/lib/barcode/ccg/response';
 import { CcgError } from '../../src/lib/barcode/ccg/contract';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import * as nextServer from 'next/server';
+import * as routeContract from '../../src/lib/security/route-contract';
+import { secureRoute } from '../../src/lib/security/secure-route.server';
 
 const config: CcgDiscoveryConfiguration = { enabled: true, identitySource: 'rep_p_existing_ecnpj', expectedCnpj: '12345678000195', workspaceId: 'synthetic_workspace' };
 const actor = { isDefaultAdmin: true, workspace_id: config.workspaceId, userDoc: { id: 'synthetic_admin', isActive: true } } as ServerUserContext;
@@ -132,4 +138,44 @@ test('erros lookup usam códigos públicos, sem detalhes remotos, causas ou retr
       return true;
     }); assert.equal(attempts, 1);
   }
+});
+
+test('módulo real da rota compõe secureRoute em runtime, rejeita enforcer incompleto e mantém allowlist efetiva', async () => {
+  // Evaluate the actual entrypoint with only auth/runtime/TLS effects injected;
+  // contract and secureRoute remain the real implementations used by page-data collection.
+  const source = readFileSync('src/app/api/integrations/ccg/gtin-lookup/route.ts', 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  let executed = 0, materialReads = 0;
+  const load = (incomplete = false) => {
+    const exports: { GET?: (request: NextRequest, context: unknown) => Promise<Response> } = {};
+    const modules: Record<string, unknown> = {
+      'next/server': nextServer,
+      '@/lib/auth-server': { requireUser: async () => actor },
+      '@/lib/security/route-contract': routeContract,
+      '@/lib/security/secure-route.server': { secureRoute },
+      '@/lib/barcode/ccg/backend-discovery.server': {
+        ccgLookupRuntimeConfiguration: () => config,
+        readExistingCcgManagedPem: () => { materialReads++; throw new Error('must not read real material'); },
+      },
+      '@/lib/barcode/ccg/backend-lookup': {
+        createCcgLookupEnforcer: (...args: Parameters<typeof createCcgLookupEnforcer>) => {
+          const enforcer = createCcgLookupEnforcer(...args);
+          return incomplete ? { ...enforcer, guarantees: enforcer.guarantees.filter(value => value !== 'fields-allowlisted') } : enforcer;
+        },
+        executeCcgLookup: async (resource: { scope: { workspaceId: string } }, code: string) => {
+          executed++; assert.equal(resource.scope.workspaceId, config.workspaceId); return { requestedGtin: code };
+        },
+      },
+    };
+    runInNewContext(compiled, { exports, require: (name: string) => {
+      assert.ok(Object.hasOwn(modules, name), `Unexpected module: ${name}`); return modules[name];
+    } });
+    assert.equal(typeof exports.GET, 'function'); return exports.GET;
+  };
+  assert.throws(() => load(true), /fields-allowlisted/);
+  const get = load(); assert.ok(get);
+  const response = await get(lookupRequest(), {});
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { requestedGtin: '7891234567895' });
+  const rejected = await get(lookupRequest('?gtin=7891234567895&host=evil'), {});
+  assert.equal(rejected.status, 400); assert.equal(executed, 1); assert.equal(materialReads, 0);
 });
