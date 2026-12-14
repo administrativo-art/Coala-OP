@@ -1,6 +1,8 @@
 package com.coalaone.go.data
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 
 @Serializable data class UnitRef(
     val id: String,
@@ -34,7 +36,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class CountContext(val units: List<UnitRef>, val openSessions: List<OpenSession>, val exitReasons: List<ExitReason>)
 @Serializable data class CountItem(val lotId: String, val productName: String, val lotNumber: String, val expiryDate: String? = null, val systemQuantity: Double, val displayUnit: String, val exitQuantity: Double = 0.0, val exitReason: String = "SAIDA_CONSUMO", val exitNotes: String = "", val entryQuantity: Double = 0.0, val entryNotes: String = "", val imageUrl: String? = null, val countingInstruction: String? = null)
 @Serializable data class CountSession(val id: String, val kioskId: String, val kioskName: String, val status: String, val startedAt: String, val updatedAt: String? = null, val items: List<CountItem>, val quantityContractVersion: Int? = null, val editable: Boolean = quantityContractVersion == 2, val reviewMessage: String? = null)
-@Serializable data class StartCountRequest(val kioskId: String, val restartSessionId: String? = null)
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable data class StartCountRequest(val kioskId: String, @EncodeDefault(EncodeDefault.Mode.NEVER) val restartSessionId: String? = null)
 @Serializable data class StartedCount(val session: CountSession, val resumed: Boolean)
 @Serializable data class SessionRequest(val sessionId: String)
 @Serializable data class CountEntry(val lotId: String, val exitQuantity: Double, val exitReason: String, val exitNotes: String, val entryQuantity: Double, val entryNotes: String)
