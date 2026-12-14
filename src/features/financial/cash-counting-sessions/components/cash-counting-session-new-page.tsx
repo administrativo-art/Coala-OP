@@ -76,7 +76,7 @@ export function CashCountingSessionNewPage() {
         method: "POST",
         json: { kioskIds: selectedUnits },
       });
-      router.push(`/dashboard/financial/cash-closures/sessions/${payload.session.id}`);
+      router.push(`/dashboard/financial/cash-counting-sessions/${payload.session.id}`);
     } catch (error) {
       toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao abrir sessão." });
     } finally {
@@ -87,7 +87,7 @@ export function CashCountingSessionNewPage() {
   if (!permissions.financial?.cashClosures?.approve) return null;
   return <PageContainer variant="compact" surface className="space-y-5 pb-10">
     <CashControlNavigation crumbs={[
-      { label: "Fechamento do caixa", href: "/dashboard/financial/cash-closures" },
+      { label: "Contagem para depósito", href: "/dashboard/financial/cash-counting-sessions" },
       { label: "Nova sessão" },
     ]} />
 <PageHero kicker="Financeiro · Fechamento do caixa" title="Abrir sessão de contagem" subtitle="Selecione as unidades. A data de cada malote será informada durante a contagem." />

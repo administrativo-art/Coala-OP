@@ -213,6 +213,8 @@ export type CashDepositPeriodPolicy = {
 };
 
 export type CashClosure = {
+  /** Read-only audit projection; never an approval, reconciliation or financial state. */
+  auditDisposition?: import("./audit-disposition").CashClosureAuditDisposition;
   importSnapshot?: CashImportSnapshot;
   nativeConferenceUpdatedAt?: string;
   pdvSales?: PdvSalesSource;
@@ -431,6 +433,8 @@ export type CashClosureWithLines = {
 };
 
 export type CashClosureMonthlySummary = Partial<Omit<CashClosureDreSummary, "dreRevenueTotalCents">> & {
+  /** Read-only audit counters, separate from the original financial and status totals. */
+  auditSummary?: import("./audit-disposition").CashClosureAuditSummary;
   id: string;
   workspaceId: string;
   kioskId: string;

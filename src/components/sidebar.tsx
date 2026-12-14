@@ -287,14 +287,14 @@ export function GlassSidebar({ open, onOpenChange }: SidebarProps) {
             icon: ClipboardCheck,
             show: isDefaultAdmin || (permissions.financial?.view && permissions.financial?.monthClosings?.view),
           },
+          { label: "Contagem para depósito", href: "/dashboard/financial/cash-counting-sessions", icon: Banknote, show: permissions.financial?.cashClosures?.view || permissions.financial?.cashDeposits?.view },
           {
             label: "Conciliação e fechamento",
             href: "__group:reconciliation",
             icon: ClipboardCheck,
             show: permissions.financial?.view || permissions.financial?.cashDeposits?.view || permissions.financial?.audits?.view || permissions.financial?.cardStatements?.view || isDefaultAdmin,
             children: [
-              { label: "Fechamento de caixa", href: "/dashboard/financial/cash-closures", icon: Wallet, show: permissions.financial?.view },
-              { label: "Depósitos", href: "/dashboard/financial/cash-deposits", icon: Banknote, show: permissions.financial?.cashDeposits?.view },
+              { label: "Auditoria de caixa", href: "/dashboard/financial/cash-closures", icon: Wallet, show: permissions.financial?.view },
               { label: "Conciliação de vendas", href: "/dashboard/financial/sales-reconciliation", icon: ClipboardCheck, show: isDefaultAdmin },
               { label: "Conciliação de recebimentos", href: "/dashboard/financial/stone-receipts", icon: DollarSign, show: isDefaultAdmin },
               { label: "Extratos bancários", href: "/dashboard/financial/reconciliation/bank-statements", icon: Landmark, show: permissions.financial?.audits?.view },

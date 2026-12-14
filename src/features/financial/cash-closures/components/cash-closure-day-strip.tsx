@@ -2,6 +2,7 @@ import type { ClosureDayStatus, MonthDayStatus } from "../analysis";
 import { cn } from "@/lib/utils";
 
 export const DAY_STATUS_META: Record<ClosureDayStatus, { label: string; cell: string; soft: string; ink: string }> = {
+  historical: { label: "Encerrado por corte histórico — sem documentação", cell: "bg-ds-neutral", soft: "bg-ds-muted", ink: "text-ds-ink-muted" },
   ok: { label: "Bateu", cell: "bg-ds-ok", soft: "bg-ds-ok-bg", ink: "text-ds-ok" },
   difference: { label: "Aprovado com diferença", cell: "bg-ds-caution", soft: "bg-ds-caution-bg", ink: "text-ds-caution" },
   pending: { label: "Contagem pendente", cell: "bg-ds-warn", soft: "bg-ds-warn-bg", ink: "text-ds-alert-ink" },
@@ -12,7 +13,7 @@ export const DAY_STATUS_META: Record<ClosureDayStatus, { label: string; cell: st
   future: { label: "Ainda não aconteceu", cell: "bg-ds-muted ring-1 ring-inset ring-ds-border", soft: "bg-ds-muted", ink: "text-ds-ink-faint" },
 };
 
-export const DAY_STATUS_LEGEND: ClosureDayStatus[] = ["ok", "difference", "pending", "draft", "error", "missing"];
+export const DAY_STATUS_LEGEND: ClosureDayStatus[] = ["historical", "ok", "difference", "pending", "draft", "error", "missing"];
 
 export function DayStatusLegend({ className }: { className?: string }) {
   return (

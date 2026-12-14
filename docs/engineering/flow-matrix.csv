@@ -62,9 +62,9 @@ src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.ts
 src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx,active,cash-closures,
 src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx,active,cash-closures,
 src/app/dashboard/financial/cash-closures/page.tsx,active,cash-closures,
-src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx,active,cash-closures,
-src/app/dashboard/financial/cash-closures/sessions/new/page.tsx,active,cash-closures,
-src/app/dashboard/financial/cash-deposits/page.tsx,active,cash-deposits,
+src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx,navigation,count-for-deposit,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.
+src/app/dashboard/financial/cash-closures/sessions/new/page.tsx,navigation,count-for-deposit,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.
+src/app/dashboard/financial/cash-deposits/page.tsx,navigation,cash-deposits,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.
 src/app/dashboard/financial/cash-flow/agent/page.tsx,redirect,cash-flow,Visao do caixa (management); A receber (receivables); Antecipacoes Stone (padrao).
 src/app/dashboard/financial/budget-comparison/page.tsx,active,cash-flow,Consulta de orçamento e despesas da competência
 src/app/dashboard/financial/cash-flow/page.tsx,active,cash-flow,
@@ -185,3 +185,6 @@ src/app/dashboard/documents/history/page.tsx,active,document-central,Histórico 
 src/app/dashboard/documents/generated/manage/page.tsx,active,document-generation,Gestão detalhada de revisão auditoria e assinatura dos documentos gerados.
 src/app/dashboard/dp/prestadores/page.tsx,active,people-access,Gestao de escritorios e contas individuais de prestadores com escopo empregador e competencia.
 src/app/dashboard/documents/archive/page.tsx,active,document-central;document-generation,Pastas paginadas das fontes gerados editor e recebidos a classificar com ACL da origem.
+src/app/dashboard/financial/cash-counting-sessions/[sessionId]/page.tsx,active,count-for-deposit,Hub Contagens/Depósitos e sessão original; sem modelo financeiro novo.
+src/app/dashboard/financial/cash-counting-sessions/new/page.tsx,active,count-for-deposit,Hub Contagens/Depósitos e sessão original; sem modelo financeiro novo.
+src/app/dashboard/financial/cash-counting-sessions/page.tsx,active,count-for-deposit;cash-deposits,Hub Contagens/Depósitos e sessão original; sem modelo financeiro novo.
