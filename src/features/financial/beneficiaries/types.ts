@@ -29,6 +29,12 @@ export type SupplierPaymentProfile = {
   maskedPaymentDestination: string;
   holderName: string;
   holderDocument: string;
+  identityKind?: "documented" | "operator_declared_person";
+  purpose?: "occasional_work";
+  declarationFingerprint?: string;
+  declarationAt?: string;
+  declarationBy?: string;
+  destinationHash?: string;
   validatedAt?: string | null;
   validatedBy?: string | null;
   createdAt: string;
@@ -41,6 +47,7 @@ export type BeneficiaryListItem = {
   reference: PaymentBeneficiaryReference;
   name: string;
   documentMasked: string;
+  identityKind?: "documented" | "operator_declared_person";
   active: boolean;
   paymentMethod?: PaymentMethod;
   pixKeyType?: PixKeyType;
@@ -55,6 +62,9 @@ export type ResolvedPaymentBeneficiary = {
   sourceId: string;
   name: string;
   document: string;
+  identityKind?: "documented" | "operator_declared_person";
+  personRef?: { namespace: "main.entities"; id: string };
+  declarationFingerprint?: string;
   paymentMethod: PaymentMethod;
   pixKeyType?: PixKeyType;
   pixKey?: string;
@@ -70,6 +80,9 @@ export type BeneficiarySnapshot = {
   name: string;
   document: string;
   documentHash?: string;
+  identityKind?: "documented" | "operator_declared_person";
+  personRef?: { namespace: "main.entities"; id: string };
+  declarationFingerprint?: string;
   destinationHash?: string;
   paymentMethod: PaymentMethod;
   pixKeyType?: PixKeyType;

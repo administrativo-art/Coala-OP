@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import { financialExpenseCompetenceMonth, financialCompetenceMonthSchema } from "../../src/features/financial/lib/expense-accounting-contract";
 import { cliExpenseCreateSchema, cliExpenseRateioSchema, type CliExpenseRateioInput } from "../../src/features/financial/expenses/cli-create-contract";
-import { validBrazilianTaxId, normalizeBrazilianDocument } from "../../src/features/financial/beneficiaries/normalization";
+import { validBrazilianTaxId, normalizeBrazilianDocument, normalizeDeclaredPixKey } from "../../src/features/financial/beneficiaries/normalization";
+import { entityPixProfileInputSchema } from "../../src/features/financial/beneficiaries/schemas";
 import { firebaseClientConfig } from "../../src/lib/firebase-client-config";
 import { interOverdueMinimumCents } from "../../src/features/financial/payment-requests/inter-overdue-quote";
 import { validateOverdueSettlementCliRevision, validatePaymentCliAction, validatePaymentCliCancellation, validatePaymentCliPixAction, validatePaymentCliPixPreparation, validatePaymentCliPreparation } from "./payment-cli-contract";
@@ -118,6 +119,10 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts purchase-units --email EMAIL
   npx tsx scripts/financial/coala-authenticated-payment.mts purchase-catalog-search --email EMAIL --query TEXTO
   npx tsx scripts/financial/coala-authenticated-payment.mts supplier-create --email EMAIL --manifest JSON --confirm-financial-actions
+  supplier-create sem CPF exige identityKind operator_declared_person no manifesto e --operator-declared-person; documento bruto inválido é rejeitado.
+  npx tsx scripts/financial/coala-authenticated-payment.mts supplier-pix-profile --email EMAIL --supplier-entity-id ID --manifest JSON --operator-declared-person --confirm-financial-actions
+  O manifesto do perfil inclui pixKey, pixKeyType phone|email|random, identityKind operator_declared_person, purpose occasional_work, declarationConfirmed true e expectedName. O CLI não imprime a chave.
+  expense-create com operatorDeclaredPerson no manifesto exige --operator-declared-person; use declarationFingerprint e destinationHash do perfil.
   npx tsx scripts/financial/coala-authenticated-payment.mts purchase-create --email EMAIL --manifest JSON --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts purchase-fiscal-link --email EMAIL --id ORDER_ID --manifest JSON --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts purchase-confirm --email EMAIL --id ORDER_ID --invoice-access-key CHAVE_OU_--commercial-order NUMERO --expected-total-cents MERCADORIA_CENTAVOS --confirm-financial-actions
@@ -126,6 +131,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts expense-boleto-attach --email EMAIL --expense-id EXPENSE_ID --installment-number N --file PDF --amount-cents CENTAVOS --due-date AAAA-MM-DD --competence-month AAAA-MM --beneficiary-document CNPJ --document-reference REFERENCIA --barcode CODIGO --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts expense-boleto-prepare --email EMAIL --expense-id EXPENSE_ID --installment-number N --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --barcode CODIGO --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts supplier-pix-prepare|supplier-pix-authorize|supplier-pix-send --email EMAIL --expense-id ID [--installment-number N] --supplier-entity-id ID --beneficiary-document CPF_OU_CNPJ --competence-month AAAA-MM --amount-cents CENTAVOS --confirm-financial-actions
+  Para PF declarada, substitua --beneficiary-document por --operator-declared-person --scheduled-for AAAA-MM-DD em cada etapa. Para Pix documental, --scheduled-for é opcional; pedidos legados sem data seguem imediatos.
   supplier-pix-prepare aceita --previous-paid-request-id ID e --preserve-boleto para cobrança histórica PJ; compra NF PJ/Pix PF exige --invoice-access-key CHAVE --indication-reason MOTIVO --indication-evidence EVIDENCIA.
   npx tsx scripts/financial/coala-authenticated-payment.mts requests --email EMAIL --amount-cents CENTAVOS
   npx tsx scripts/financial/coala-authenticated-payment.mts status --email EMAIL --id REQUEST_ID
@@ -499,16 +505,17 @@ async function mainLookupDocs(token: string, kind: string, value: string) {
 }
 
 async function createSupplier(token: string, input: ReturnType<typeof supplierEntitySchema.parse>) {
-  const existing = await mainLookupDocs(token, "entity-document", input.document);
+  const existing = input.document ? await mainLookupDocs(token, "entity-document", input.document) : [];
   if (existing.length) throw new PaymentCliError("Já existe cadastro com esse CPF/CNPJ. Use o cadastro encontrado; nenhuma criação foi feita.");
-  const formattedDocument = input.type === "pessoa_fisica"
+  const formattedDocument = !input.document ? "" : input.type === "pessoa_fisica"
     ? `${input.document.slice(0, 3)}.${input.document.slice(3, 6)}.${input.document.slice(6, 9)}-${input.document.slice(9)}`
     : `${input.document.slice(0, 2)}.${input.document.slice(2, 5)}.${input.document.slice(5, 8)}/${input.document.slice(8, 12)}-${input.document.slice(12)}`;
   const address = input.address
     ? { ...input.address, zipCode: `${input.address.zipCode.slice(0, 5)}-${input.address.zipCode.slice(5)}` }
     : undefined;
+  const { identityKind: _identityKind, ...registryInput } = input;
   const result = await coalaPurchaseWrite(token, "/api/registry/entities", "POST", {
-    ...input,
+    ...registryInput,
     document: formattedDocument,
     ...(input.type === "pessoa_juridica" ? { cnpj: input.document, razao_social: input.name, nome_fantasia: input.fantasyName } : {}),
     ...(address ? { address } : {}),
@@ -758,7 +765,7 @@ function printStatus(request: Record<string, unknown>) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (!["ccg-wsdl-discovery", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (!["ccg-wsdl-discovery", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -819,6 +826,9 @@ async function main() {
     const parsed = cliExpenseCreateSchema.safeParse(await jsonFile(requireOption("manifest")));
     if (!parsed.success) throw new PaymentCliError("Manifesto inválido: parcelas sequenciais, valores exatos e classificação obrigatórios.");
     const input = parsed.data;
+    if (Boolean(input.operatorDeclaredPerson) !== process.argv.includes("--operator-declared-person")) {
+      throw new PaymentCliError("Despesa de pessoa sem CPF exige manifesto e opção --operator-declared-person explícitos.");
+    }
     const expenseId = `expense_cli_${createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 40)}`;
     const token = await commandToken(email);
     const preview = await paymentCliFetch(`${COALA_URL}/api/financial/expenses/cli-create`, {
@@ -912,15 +922,33 @@ async function main() {
     const amountCents = Number(requireOption("amount-cents"));
     const installmentNumber = option("installment-number") ? Number(requireOption("installment-number")) : undefined;
     const competenceMonth = requireOption("competence-month");
-    const beneficiaryDocument = normalizeBrazilianDocument(requireOption("beneficiary-document"));
+    const declared = process.argv.includes("--operator-declared-person");
+    const beneficiaryDocument = declared ? "" : normalizeBrazilianDocument(requireOption("beneficiary-document"));
+    const scheduledFor = option("scheduled-for") || undefined;
+    if (declared && (option("beneficiary-document") || installmentNumber != null || !scheduledFor
+      || !/^\d{4}-\d{2}-\d{2}$/.test(scheduledFor))) {
+      throw new PaymentCliError("Pessoa declarada exige --operator-declared-person, --scheduled-for e Pix único sem CPF.");
+    }
     if (![expenseId, supplierEntityId].every((id) => idPattern.test(id))
       || !Number.isSafeInteger(amountCents) || amountCents <= 0 || amountCents > 100_000_000
       || (installmentNumber != null && (!Number.isSafeInteger(installmentNumber) || installmentNumber < 1 || installmentNumber > 1000))
-      || !financialCompetenceMonthSchema.safeParse(competenceMonth).success || !validBrazilianTaxId(beneficiaryDocument)) {
+      || !financialCompetenceMonthSchema.safeParse(competenceMonth).success || (!declared && !validBrazilianTaxId(beneficiaryDocument))) {
       throw new PaymentCliError("ID, valor, CPF/CNPJ ou competência inválidos.");
     }
     const token = await commandToken(email);
     const expense = (await coalaRead(token, paymentReadPath({ command: "document", collection: "expenses", id: expenseId }))).doc as Record<string, unknown> | undefined;
+    const supplierIdentity = expense?.supplierIdentity as Record<string, unknown> | undefined;
+    const declaredProfile = declared ? await coalaPurchaseGet(token,
+      `/api/financial/beneficiaries/entities/${encodeURIComponent(supplierEntityId)}`) : null;
+    const profile = declaredProfile?.profile as Record<string, unknown> | undefined;
+    if (declared && (supplierIdentity?.identityKind !== "operator_declared_person"
+      || (supplierIdentity?.personRef as Record<string, unknown> | undefined)?.namespace !== "main.entities"
+      || (supplierIdentity?.personRef as Record<string, unknown> | undefined)?.id !== supplierEntityId
+      || !profile || profile.identityKind !== "operator_declared_person"
+      || profile.declarationFingerprint !== supplierIdentity.declarationFingerprint
+      || profile.destinationHash !== supplierIdentity.destinationHash)) {
+      throw new PaymentCliError("A declaração ou o destino da pessoa divergem da despesa.");
+    }
     const billingIdentity = expense?.billingIdentity as Record<string, unknown> | undefined;
     const expenseInstallments = Array.isArray(expense?.installments) ? expense.installments as Array<Record<string, unknown>> : [];
     const installmentExpense = expense?.paymentMethod === "installments" && expenseInstallments.length > 1;
@@ -935,6 +963,11 @@ async function main() {
     const fiscalDocument = normalizeBrazilianDocument(String(purchaseFiscal?.issuerCnpj ?? purchaseFiscal?.supplierDocument ?? ""));
     if (!document && purchaseOrder && fiscalDocument) document = fiscalDocument;
     const indicated = Boolean(purchaseOrder && document && document !== beneficiaryDocument);
+    if (declared && (purchaseOrder || purchaseOrderId || expense?.originModule === "purchasing"
+      || expense?.paymentMethod !== "single" || expense?.provisionType !== "actual"
+      || expense?.supplierId !== supplierEntityId || document)) {
+      throw new PaymentCliError("Pessoa declarada só pode receber Pix de despesa manual efetiva e única.");
+    }
     const indication = indicated && command === "supplier-pix-prepare" ? {
       confirmed: true as const, reason: option("indication-reason"), evidence: option("indication-evidence"),
       invoiceAccessKey: option("invoice-access-key").replace(/\D/g, ""),
@@ -980,6 +1013,7 @@ async function main() {
       const response = await paymentCliFetch(`${COALA_URL}/api/financial/expenses/${expenseId}/supplier-pix`, {
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ supplierEntityId, amountCents, ...(installmentNumber == null ? {} : { installmentNumber }), ...(confirmation ? { confirmation } : {}),
+          ...(scheduledFor ? { scheduledFor } : {}), ...(declared ? { operatorDeclaredPerson: true } : {}),
           ...(indication ? { purchaseBeneficiaryIndication: indication } : {}), ...(replacementOf ? { replacementOf } : {}) }), cache: "no-store",
       });
       if (!response.ok) {
@@ -1004,7 +1038,11 @@ async function main() {
       || (installmentExpense ? targetInstallment?.paymentRequestId !== id : expense.paymentRequestId !== id)
       || (request.installmentNumber ?? undefined) !== installmentNumber
       || Math.round(Number(request.amount) * 100) !== amountCents || snapshot?.sourceId !== supplierEntityId
-      || snapshot.documentHash !== createHash("sha256").update(beneficiaryDocument).digest("hex")
+      || (request.scheduledFor ?? null) !== (scheduledFor ?? null)
+      || (declared ? (snapshot.identityKind !== "operator_declared_person" || snapshot.documentHash
+        || snapshot.declarationFingerprint !== supplierIdentity?.declarationFingerprint
+        || snapshot.destinationHash !== supplierIdentity?.destinationHash)
+        : snapshot.documentHash !== createHash("sha256").update(beneficiaryDocument).digest("hex"))
       || (indicated && (savedIndication?.supplierEntityId !== expense.supplierId
         || savedIndication?.beneficiaryEntityId !== supplierEntityId
         || savedIndication?.supplierTaxId !== document || savedIndication?.unitId !== expense.unitId
@@ -1114,7 +1152,36 @@ async function main() {
     if (!process.argv.includes("--confirm-financial-actions")) throw new PaymentCliError("Confirme explicitamente o cadastro do fornecedor com --confirm-financial-actions.");
     const parsed = supplierEntitySchema.safeParse(await jsonFile(requireOption("manifest")));
     if (!parsed.success) throw new PaymentCliError(`Manifesto do fornecedor inválido: ${parsed.error.issues[0]?.message ?? "revise os campos"}`);
+    if ((parsed.data.identityKind === "operator_declared_person") !== process.argv.includes("--operator-declared-person")) {
+      throw new PaymentCliError("Pessoa sem CPF exige manifesto e opção --operator-declared-person explícitos.");
+    }
     stdout.write(`${JSON.stringify(await createSupplier(await commandToken(email), parsed.data))}\n`);
+    return;
+  }
+  if (command === "supplier-pix-profile") {
+    if (!process.argv.includes("--confirm-financial-actions") || !process.argv.includes("--operator-declared-person")) {
+      throw new PaymentCliError("Confirme o perfil sem CPF com --operator-declared-person e --confirm-financial-actions.");
+    }
+    const entityId = requireOption("supplier-entity-id");
+    const parsedProfile = entityPixProfileInputSchema.safeParse(await jsonFile(requireOption("manifest")));
+    if (!/^[a-zA-Z0-9_-]{1,150}$/.test(entityId) || !parsedProfile.success
+      || parsedProfile.data.identityKind !== "operator_declared_person"
+      || !parsedProfile.data.pixKeyType || !["phone", "email", "random"].includes(parsedProfile.data.pixKeyType)
+      || !normalizeDeclaredPixKey(parsedProfile.data.pixKey, parsedProfile.data.pixKeyType)) {
+      throw new PaymentCliError("ID, tipo ou chave Pix declarada inválidos.");
+    }
+    const token = await commandToken(email);
+    const saved = await coalaPurchaseWrite(token,
+      `/api/financial/beneficiaries/entities/${encodeURIComponent(entityId)}`, "PATCH", parsedProfile.data);
+    const profile = saved.profile as Record<string, unknown> | undefined;
+    if (profile?.identityKind !== "operator_declared_person"
+      || !/^[a-f0-9]{64}$/.test(String(profile.declarationFingerprint ?? ""))
+      || !/^[a-f0-9]{64}$/.test(String(profile.destinationHash ?? ""))) {
+      throw new PaymentCliError("O Coala não confirmou a declaração Pix; confira o cadastro antes de repetir.");
+    }
+    stdout.write(`${JSON.stringify({ entityId, identityKind: profile.identityKind,
+      declarationFingerprint: profile.declarationFingerprint, destinationHash: profile.destinationHash,
+      maskedPaymentDestination: profile.maskedPaymentDestination })}\n`);
     return;
   }
   if (command === "purchase-create") {
