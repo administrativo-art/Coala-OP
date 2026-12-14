@@ -1,5 +1,6 @@
 import { financialSourceTransition } from "./financial-source";
 import "server-only";
+import { projectCashClosureAudit } from "./audit-disposition";
 import { readIndependentCount, prepareLegacyCountingClaim, countingFailure } from "../cash-counting-sessions/deposit-source.server";
 import { projectIndependentCashCount, loadIndependentCashCounts, readIndependentCashCountsForOperators } from "../cash-counting-sessions/audit-evidence.server";
 
@@ -419,7 +420,7 @@ export async function listCashClosures(input: {
   if (input.ordered !== false) query = query.orderBy("date", "desc");
   query = query.limit(Math.min(Math.max(input.limit ?? 400, 1), 1000));
   const snapshot = await query.get();
-  return snapshot.docs.map((document) => withPdvAutomaticClosureTotals(snapshotValue<CashClosure>(document)));
+  return snapshot.docs.map((document) => projectCashClosureAudit(withPdvAutomaticClosureTotals(snapshotValue<CashClosure>(document))));
 }
 
 export async function listCashClosureAuditLogs(workspaceId: string, closureId: string, limit = 200) {

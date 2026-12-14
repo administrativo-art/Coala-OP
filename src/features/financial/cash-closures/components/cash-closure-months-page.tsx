@@ -125,7 +125,7 @@ export function CashClosureMonthsPage({ kioskId }: { kioskId: string }) {
   const lastApproved = currentSummary?.lastApprovedDate ?? summaries.find((summary) => summary.lastApprovedDate)?.lastApprovedDate ?? null;
 
   return <PageContainer variant="wide" surface className="space-y-5 pb-10">
-    <CashControlNavigation crumbs={[{ label: "Fechamento do caixa", href: "/dashboard/financial/cash-closures?aba=analise" }, { label: kioskName }]} />
+    <CashControlNavigation crumbs={[{ label: "Auditoria de caixa", href: "/dashboard/financial/cash-closures" }, { label: kioskName }]} />
     <PageHero
       kicker="Financeiro · Análise do fechamento"
       title={kioskName}
@@ -158,9 +158,9 @@ export function CashClosureMonthsPage({ kioskId }: { kioskId: string }) {
             const done = aggregate.elapsedDays > 0 && aggregate.pendingDays === 0;
             const diff = summaries.find((item) => item.year === year && item.month === month)?.differenceTotalCents ?? 0;
             const content = <>
-              <span className="flex items-center justify-between gap-2"><strong className="text-[14px]">{new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, 1))).replace(". de ", "/").replace(" de ", "/")}</strong><span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold", done ? "bg-ds-ok-bg text-ds-ok" : isCurrent ? "bg-ds-warn-bg text-ds-alert-ink" : "bg-ds-danger-bg text-ds-confirm-ink")}>{done ? (isCurrent ? "Em dia" : "Fechado") : `Faltam ${aggregate.pendingDays}`}</span></span>
-              <span className="mt-2 block h-2 overflow-hidden rounded-full bg-ds-muted"><span className={cn("block h-full rounded-full", done ? "bg-ds-ok" : "bg-ds-warn")} style={{ width: `${aggregate.elapsedDays ? (aggregate.approvedDays / aggregate.elapsedDays) * 100 : 0}%` }} /></span>
-              <span className="mt-1.5 flex justify-between font-ds-mono text-[12px] text-ds-ink-muted"><span>{aggregate.approvedDays}/{aggregate.elapsedDays}</span><span className={cn(diff < 0 && "text-ds-danger", diff > 0 && "text-ds-ok")}>{signed(diff)}</span></span>
+              <span className="flex items-center justify-between gap-2"><strong className="text-[14px]">{new Intl.DateTimeFormat("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, 1))).replace(". de ", "/").replace(" de ", "/")}</strong><span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold", aggregate.historicalDays ? "bg-ds-muted text-ds-ink-muted" : done ? "bg-ds-ok-bg text-ds-ok" : isCurrent ? "bg-ds-warn-bg text-ds-alert-ink" : "bg-ds-danger-bg text-ds-confirm-ink")}>{aggregate.historicalDays ? "Corte histórico · sem documentação" : done ? (isCurrent ? "Em dia" : "Aprovado") : `Faltam ${aggregate.pendingDays}`}</span></span>
+              <span className="mt-2 block h-2 overflow-hidden rounded-full bg-ds-muted"><span className={cn("block h-full rounded-full", aggregate.historicalDays ? "bg-ds-neutral" : done ? "bg-ds-ok" : "bg-ds-warn")} style={{ width: `${aggregate.elapsedDays ? ((aggregate.historicalDays || aggregate.approvedDays) / aggregate.elapsedDays) * 100 : 0}%` }} /></span>
+              <span className="mt-1.5 flex justify-between font-ds-mono text-[12px] text-ds-ink-muted"><span>{aggregate.historicalDays || aggregate.approvedDays}/{aggregate.elapsedDays}</span><span className={cn(diff < 0 && "text-ds-danger", diff > 0 && "text-ds-ok")}>{signed(diff)}</span></span>
             </>;
             const className = cn("block rounded-ds-card border bg-ds-surface p-3.5", isCurrent ? "border-2 border-ds-accent" : "border-ds-border", canOpenCalendar && "hover:bg-ds-warm");
             return canOpenCalendar

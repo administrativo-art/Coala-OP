@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { useAuthenticatedApi } from "@/hooks/use-authenticated-api";
@@ -18,7 +18,6 @@ import { filterCashCountingSessions } from "@/features/financial/cash-counting-s
 import { formatClosureMonthLabel, todayInClosureTimezone } from "../date";
 import type { CashClosure, CashClosureMonthlySummary } from "../types";
 import { activeSessionScopeKeys } from "../analysis";
-import { CashClosuresSessionsTab } from "./cash-closures-sessions-tab";
 import { CashClosuresAnalysisTab } from "./cash-closures-analysis-tab";
 
 type UnitItem = {
@@ -27,9 +26,7 @@ type UnitItem = {
   pdvFilialId: string | null;
 };
 
-type Tab = "sessions" | "analysis";
 const ALL_UNITS = "__all__";
-const TAB_PARAM = "aba";
 
 /**
  * Fechamento do caixa em duas telas: Sessões de contagem (trabalho) e Análise (consulta).
@@ -38,16 +35,16 @@ const TAB_PARAM = "aba";
  */
 export function CashClosuresOverviewPage() {
   const { firebaseUser, permissions } = useAuth();
+  const router = useRouter();
   const api = useAuthenticatedApi();
   const { toast } = useToast();
   const { groups } = useKioskGroups();
   const canBrowseCatalog = permissions.financial?.view === true;
   const canViewClosures = permissions.financial?.cashClosures?.view === true;
-  const canOpenSession = canViewClosures && permissions.financial?.cashClosures?.approve === true;
 
   const today = todayInClosureTimezone();
   const [todayYear, todayMonth] = today.split("-").map(Number);
-  const [tab, setTab] = useState<Tab>("sessions");
+  const effectiveTab = "analysis";
   const [period, setPeriod] = useState({ year: todayYear, month: todayMonth });
   const [groupId, setGroupId] = useState<string | null>(null);
   const [kioskId, setKioskId] = useState<string>(ALL_UNITS);
@@ -60,20 +57,7 @@ export function CashClosuresOverviewPage() {
   const [closuresLoading, setClosuresLoading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
 
-  const effectiveTab: Tab = canViewClosures ? tab : "analysis";
 
-  useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get(TAB_PARAM);
-    if (requested === "analise") setTab("analysis");
-  }, []);
-
-  const changeTab = useCallback((next: Tab) => {
-    setTab(next);
-    const url = new URL(window.location.href);
-    if (next === "analysis") url.searchParams.set(TAB_PARAM, "analise");
-    else url.searchParams.delete(TAB_PARAM);
-    window.history.replaceState(null, "", url.toString());
-  }, []);
 
   const load = useCallback(async () => {
     if (!firebaseUser || !canBrowseCatalog) return;
@@ -82,9 +66,7 @@ export function CashClosuresOverviewPage() {
     try {
       const [unitPayload, sessionPayload] = await Promise.all([
         api<{ units?: UnitItem[] }>("/api/financial/cash-closures/overview", { fallbackError: "Falha ao carregar unidades." }),
-        canViewClosures
-          ? api<{ sessions?: CashCountingSession[] }>("/api/financial/cash-counting-sessions", { fallbackError: "Falha ao carregar sessões." })
-          : Promise.resolve({ sessions: [] }),
+        Promise.resolve({ sessions: [] as CashCountingSession[] }),
       ]);
       const loadedUnits = unitPayload.units ?? [];
       setUnits(loadedUnits);
@@ -104,7 +86,7 @@ export function CashClosuresOverviewPage() {
       setLoading(false);
       setSummariesLoading(false);
     }
-  }, [api, canBrowseCatalog, canViewClosures, firebaseUser, toast]);
+  }, [api, canBrowseCatalog, firebaseUser, toast]);
 
   useEffect(() => { void load(); }, [load, reloadToken]);
 
@@ -114,7 +96,7 @@ export function CashClosuresOverviewPage() {
       .map((group) => ({ ...group, kioskIds: group.kioskIds.filter((id) => unitIds.has(id)) }))
       .filter((group) => group.kioskIds.length > 0);
   }, [groups, units]);
-  const selectedGroupId = groupId ?? (unitGroups.length > 1 ? unitGroups[0].id : ALL_UNITS);
+  const selectedGroupId = groupId ?? ALL_UNITS;
   const groupUnits = useMemo(() => {
     if (selectedGroupId === ALL_UNITS) return units;
     const group = unitGroups.find((item) => item.id === selectedGroupId);
@@ -127,7 +109,6 @@ export function CashClosuresOverviewPage() {
     () => (selectedKioskId === ALL_UNITS ? groupUnits : groupUnits.filter((unit) => unit.id === selectedKioskId)),
     [groupUnits, selectedKioskId],
   );
-  const isScoped = selectedGroupId !== ALL_UNITS || selectedKioskId !== ALL_UNITS;
   const changeGroup = useCallback((next: string) => {
     setGroupId(next);
     setKioskId(ALL_UNITS);
@@ -137,10 +118,6 @@ export function CashClosuresOverviewPage() {
   const scopedSessions = useMemo(
     () => sessions.filter((session) => session.kioskIds.some((id) => scopedUnitIds.has(id))),
     [scopedUnitIds, sessions],
-  );
-  const scopedSummaries = useMemo(
-    () => summariesByUnit.filter((entry) => scopedUnitIds.has(entry.kioskId)),
-    [scopedUnitIds, summariesByUnit],
   );
 
   const scopedPdvIds = useMemo(() => scopedUnits.filter((unit) => unit.pdvFilialId).map((unit) => unit.id).join(","), [scopedUnits]);
@@ -175,43 +152,18 @@ export function CashClosuresOverviewPage() {
 
   if (!canBrowseCatalog) return <div className="rounded-xl border p-8 text-sm text-muted-foreground">Seu perfil não possui acesso ao módulo financeiro.</div>;
 
-  const tabs = (
-    <nav aria-label="Seções do fechamento" className="inline-flex rounded-ds-md bg-white/8 p-[3px]">
-      {(canViewClosures ? [["sessions", "Sessões de contagem"], ["analysis", "Análise"]] as const : [["analysis", "Análise"]] as const).map(([value, label]) => (
-        <button
-          key={value}
-          type="button"
-          aria-current={effectiveTab === value ? "page" : undefined}
-          onClick={() => changeTab(value)}
-          className={cn(
-            "h-9 whitespace-nowrap rounded-ds-sm px-4 text-[13.5px] font-bold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ds-accent-kicker",
-            effectiveTab === value ? "bg-ds-on-dark text-ds-ink" : "text-ds-on-dark-2 hover:text-ds-on-dark",
-          )}
-        >
-          {label}
-          {value === "sessions" && activeSessions.length > 0 ? <span className="ml-2 rounded-full bg-ds-accent px-1.5 text-[11px] text-white">{activeSessions.length}</span> : null}
-        </button>
-      ))}
-    </nav>
-  );
-
   return (
     <PageContainer variant="wide" surface className="space-y-5 pb-10">
       <PageHero
         kicker="Financeiro · Controle de caixa"
-        title="Fechamento do caixa"
+        title="Auditoria de caixa"
         leading={null}
-        subtitle={tabs}
+        subtitle="Resumo, calendário e pendências da auditoria."
         actions={(
           <>
             <Button variant="on-dark-icon" size="icon" aria-label="Atualizar" title="Atualizar" onClick={() => setReloadToken((value) => value + 1)} disabled={loading}>
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
             </Button>
-            {effectiveTab === "sessions" && canOpenSession ? (
-              <Button asChild variant="primary-page" size="md">
-                <Link href="/dashboard/financial/cash-closures/sessions/new"><Plus className="mr-2 h-4 w-4" />Nova sessão de contagem</Link>
-              </Button>
-            ) : null}
           </>
         )}
         chips={(
@@ -249,16 +201,6 @@ export function CashClosuresOverviewPage() {
         )}
       />
 
-      {effectiveTab === "sessions" ? (
-        <CashClosuresSessionsTab
-          sessions={scopedSessions}
-          units={scopedUnits}
-          summariesByUnit={scopedSummaries}
-          summariesLoading={summariesLoading}
-          today={today}
-          scopeKioskIds={isScoped ? scopedUnitIds : null}
-        />
-      ) : (
         <CashClosuresAnalysisTab
           units={scopedUnits}
           summariesByUnit={summariesByUnit}
@@ -270,9 +212,8 @@ export function CashClosuresOverviewPage() {
           year={period.year}
           month={period.month}
           today={today}
-          onOpenSessions={() => changeTab("sessions")}
+          onOpenSessions={() => { router.push("/dashboard/financial/cash-counting-sessions"); }}
         />
-      )}
     </PageContainer>
   );
 }

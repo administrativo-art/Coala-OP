@@ -136,8 +136,8 @@ export function CashClosuresAnalysisTab({
         />
         <Kpi label="Conferido" value={formatBRL(current.countedCents)} sub={current.salesMissingUnits === 0 && current.salesCents > 0 ? `${percent(current.countedCents, current.salesCents)} das vendas` : undefined} />
         <Kpi label="Diferença final" value={signedBRL(current.differenceCents)} tone={current.differenceCents < 0 ? "text-ds-danger" : current.differenceCents > 0 ? "text-ds-ok" : undefined} sub="faltas e sobras dos dias aprovados" />
-        <Kpi label="Dias fechados" value={`${current.approvedDays} de ${current.elapsedDays}`} sub={current.pendingDays > 0 ? <strong className="text-ds-alert-ink">{current.pendingDays} pendentes até ontem</strong> : "tudo fechado até ontem"}>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-ds-muted"><div className="h-full rounded-full bg-ds-ok" style={{ width: `${current.elapsedDays ? (current.approvedDays / current.elapsedDays) * 100 : 0}%` }} /></div>
+        <Kpi label={current.historicalDays ? "Encerrados por corte histórico" : "Dias aprovados"} value={`${current.historicalDays || current.approvedDays} de ${current.elapsedDays}`} sub={current.pendingDays > 0 ? <strong className="text-ds-alert-ink">{current.pendingDays} pendentes até ontem</strong> : current.historicalDays ? "Sem documentação; não significa aprovado ou pago" : "sem pendências até ontem"}>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-ds-muted"><div className={cn("h-full rounded-full", current.historicalDays ? "bg-ds-neutral" : "bg-ds-ok")} style={{ width: `${current.elapsedDays ? ((current.historicalDays || current.approvedDays) / current.elapsedDays) * 100 : 0}%` }} /></div>
         </Kpi>
         <Kpi label="Dinheiro até o banco" value={formatBRL(current.paidCashCents)} sub={`pago de ${formatBRL(current.countedCashCents)} conferidos`} />
       </div>
@@ -163,7 +163,7 @@ export function CashClosuresAnalysisTab({
               <tr className="bg-ds-muted text-[11px] font-semibold uppercase tracking-wider text-ds-ink-muted">
                 <th className="px-5 py-2 text-left">Unidade</th>
                 {canViewDays ? <th className="w-[34%] px-3 py-2 text-left">Dias do mês</th> : null}
-                <th className="px-3 py-2 text-right">Fechados</th>
+                <th className="px-3 py-2 text-right">Auditoria</th>
                 <th className="px-3 py-2 text-right">Vendas PDV</th>
                 <th className="px-3 py-2 text-right">Diferença</th>
                 <th className="px-3 py-2 text-left">Situação</th>
@@ -187,13 +187,13 @@ export function CashClosuresAnalysisTab({
                         {closuresLoading && !days?.some((day) => day.closure) ? <Skeleton className="h-4 w-full" /> : days ? <CashClosureDayStrip days={days} label={`${unit.name}: ${stats?.closed ?? 0} dias fechados, ${pending} pendentes`} /> : null}
                       </td>
                     ) : null}
-                    <td className="px-3 py-2.5 text-right font-ds-mono text-[13px]">{stats ? `${stats.closed}/${stats.elapsed}` : `${unitAggregate.approvedDays}/${unitAggregate.elapsedDays}`}</td>
+                    <td className="px-3 py-2.5 text-right font-ds-mono text-[13px]">{stats ? `${stats.historical || stats.closed}/${stats.elapsed}` : `${unitAggregate.historicalDays || unitAggregate.approvedDays}/${unitAggregate.elapsedDays}`}</td>
                     <td className="px-3 py-2.5 text-right font-ds-mono text-[13px]">{salesLabel(summary)}</td>
                     <td className={cn("px-3 py-2.5 text-right font-ds-mono text-[13px]", difference < 0 && "text-ds-danger", difference > 0 && "text-ds-ok")}>{signedBRL(difference)}</td>
                     <td className="px-3 py-2.5">
                       <span className={cn("whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold",
                         pending === 0 ? "bg-ds-ok-bg text-ds-ok" : inSession ? "bg-ds-accent-soft text-ds-accent-ink" : "bg-ds-warn-bg text-ds-alert-ink")}>
-                        {pending === 0 ? "Em dia" : inSession ? `${pending} ${pending === 1 ? "dia" : "dias"} · na sessão` : `Faltam ${pending} ${pending === 1 ? "dia" : "dias"}`}
+                        {unitAggregate.historicalDays ? "Encerrado por corte histórico — sem documentação" : pending === 0 ? "Em dia" : inSession ? `${pending} ${pending === 1 ? "dia" : "dias"} · na sessão` : `Faltam ${pending} ${pending === 1 ? "dia" : "dias"}`}
                       </span>
                     </td>
                     <td className="pr-4 text-right"><Link href={href} aria-label={`Abrir ${unit.name}`} className="text-ds-ink-faint group-hover:text-ds-accent-ink"><ArrowRight className="h-4 w-4" /></Link></td>
@@ -210,7 +210,7 @@ export function CashClosuresAnalysisTab({
         <section className="min-w-0 flex-[999_1_620px] overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface" aria-labelledby="months-title">
           <div className="px-5 pb-2 pt-4">
             <h2 id="months-title" className="text-[18px] font-extrabold">Como anda cada mês</h2>
-            <p className="text-[13px] text-ds-ink-muted">Unidades com PDV do recorte · um mês só está fechado quando todos os dias passados foram aprovados</p>
+            <p className="text-[13px] text-ds-ink-muted">Dias aprovados são aprovações reais. Meses históricos são encerrados pelo corte, sem documentação.</p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-[14px]">
@@ -242,8 +242,8 @@ export function CashClosuresAnalysisTab({
                       <td className="px-3 py-2.5 text-right font-ds-mono text-[13px]">{formatBRL(aggregate.countedCents)}</td>
                       <td className={cn("px-3 py-2.5 text-right font-ds-mono text-[13px]", aggregate.differenceCents < 0 && "text-ds-danger", aggregate.differenceCents > 0 && "text-ds-ok")}>{signedBRL(aggregate.differenceCents)}</td>
                       <td className="px-3 py-2.5">
-                        <span className={cn("whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold", done ? "bg-ds-ok-bg text-ds-ok" : running ? "bg-ds-warn-bg text-ds-alert-ink" : "bg-ds-danger-bg text-ds-confirm-ink")}>
-                          {aggregate.elapsedDays === 0 ? "Sem dias" : done ? (running ? "Em dia" : "Fechado") : `Faltam ${aggregate.pendingDays} ${aggregate.pendingDays === 1 ? "dia" : "dias"}`}
+                        <span className={cn("whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold", aggregate.historicalDays ? "bg-ds-muted text-ds-ink-muted" : done ? "bg-ds-ok-bg text-ds-ok" : running ? "bg-ds-warn-bg text-ds-alert-ink" : "bg-ds-danger-bg text-ds-confirm-ink")}>
+                          {aggregate.historicalDays ? "Encerrado por corte histórico — sem documentação" : aggregate.elapsedDays === 0 ? "Sem dias" : done ? (running ? "Em dia" : "Fechado") : `Faltam ${aggregate.pendingDays} ${aggregate.pendingDays === 1 ? "dia" : "dias"}`}
                         </span>
                       </td>
                     </tr>

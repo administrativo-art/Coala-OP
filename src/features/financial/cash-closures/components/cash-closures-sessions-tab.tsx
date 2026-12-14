@@ -41,7 +41,9 @@ export function CashClosuresSessionsTab({
   summariesLoading,
   today,
   scopeKioskIds = null,
+  showWaiting = true,
 }: {
+  showWaiting?: boolean;
   sessions: CashCountingSession[];
   units: Array<{ id: string; name: string }>;
   summariesByUnit: Array<{ kioskId: string; summaries: CashClosureMonthlySummary[] }>;
@@ -74,7 +76,7 @@ export function CashClosuresSessionsTab({
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-ds-mono text-[13px] text-ds-ink-2">{session.finalizedOperatorCount} operador(es) finalizado(s) · {formatBRL(session.countedCashCents)} contados</span>
-                <Link href={`/dashboard/financial/cash-closures/sessions/${session.id}`} className="text-[13px] font-bold text-ds-accent-ink underline-offset-2 hover:underline">Ver sessão completa</Link>
+                <Link href={`/dashboard/financial/cash-counting-sessions/${session.id}`} className="text-[13px] font-bold text-ds-accent-ink underline-offset-2 hover:underline">Ver sessão completa</Link>
               </div>
             </div>
             <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
@@ -82,13 +84,13 @@ export function CashClosuresSessionsTab({
                 <article key={card.kioskId} className="flex flex-col gap-3 rounded-ds-card border border-ds-border bg-ds-surface p-4">
                   <div>
                     <p className="text-[16px] font-extrabold">{card.kioskName}</p>
-                    <p className="text-[12.5px] text-ds-ink-muted">{periodsLabel(card.periods)}</p>
+                    <p className="text-[12.5px] text-ds-ink-muted">{card.periods.length ? periodsLabel(card.periods) : "Data do malote informada na contagem"}</p>
                   </div>
                   <div className="flex items-baseline justify-between text-[12.5px] text-ds-ink-2">
                     <span>Operadores finalizados</span>
-                    <strong className="font-ds-mono text-ds-ink">{card.finalizedOperators}</strong>
+                    <strong className="font-ds-mono text-ds-ink">{card.finalizedOperators ?? "—"}</strong>
                   </div>
-                  <Link href={`/dashboard/financial/cash-closures/sessions/${session.id}`} className="inline-flex min-h-10 items-center justify-center rounded-ds-btn bg-ds-accent px-4 text-[13px] font-bold text-white hover:bg-ds-accent-hover">
+                  <Link href={`/dashboard/financial/cash-counting-sessions/${session.id}`} className="inline-flex min-h-10 items-center justify-center rounded-ds-btn bg-ds-accent px-4 text-[13px] font-bold text-white hover:bg-ds-accent-hover">
                     Contar {card.kioskName}
                   </Link>
                 </article>
@@ -99,7 +101,7 @@ export function CashClosuresSessionsTab({
       })}
 
       <div className="flex flex-wrap items-start gap-4">
-        <section className="min-w-0 flex-[999_1_560px] rounded-ds-card border border-ds-border bg-ds-surface p-5" aria-labelledby="waiting-title">
+        {showWaiting && <section className="min-w-0 flex-[999_1_560px] rounded-ds-card border border-ds-border bg-ds-surface p-5" aria-labelledby="waiting-title">
           <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
             <div>
               <h2 id="waiting-title" className="text-[18px] font-extrabold">Dias aguardando contagem</h2>
@@ -132,7 +134,7 @@ export function CashClosuresSessionsTab({
             </ul>
           )}
           <p className="mt-3 text-[12.5px] text-ds-ink-muted">A contagem é feita numa sessão: use “Nova sessão de contagem” no topo e escolha os quiosques e meses.</p>
-        </section>
+        </section>}
 
         <aside className="flex-[1_1_320px] rounded-ds-card border border-ds-border bg-ds-surface p-5" aria-labelledby="history-title">
           <h2 id="history-title" className="text-[16px] font-extrabold">Histórico de sessões</h2>
@@ -141,7 +143,7 @@ export function CashClosuresSessionsTab({
             <ul className="divide-y divide-ds-divider">
               {history.slice(0, 8).map((session) => (
                 <li key={session.id}>
-                  <Link href={`/dashboard/financial/cash-closures/sessions/${session.id}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2.5 text-[13px] hover:bg-ds-warm">
+                  <Link href={`/dashboard/financial/cash-counting-sessions/${session.id}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 py-2.5 text-[13px] hover:bg-ds-warm">
                     <span className="truncate font-semibold">{session.kioskNames.join(" · ")}</span>
                     <span className={cn("text-right font-ds-mono", session.status === "cancelled" && "text-ds-ink-faint line-through")}>{formatBRL(session.countedCashCents)}</span>
                     <span className="text-[12px] text-ds-ink-muted">{dateTime(session.openedAt)} · {session.status === "cancelled" ? "Cancelada" : "Concluída"}</span>

@@ -1,4 +1,5 @@
 import "server-only";
+import { projectCashClosureAuditSummary } from "./audit-disposition";
 
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { CASH_CLOSURE_TIMEZONE } from "./date";
@@ -153,5 +154,5 @@ export async function listCashClosureMonthlySummaries(workspaceId: string, kiosk
     .orderBy("month", "desc")
     .limit(120)
     .get();
-  return snapshot.docs.map((document) => ({ id: document.id, ...document.data() } as CashClosureMonthlySummary));
+  return snapshot.docs.map((document) => projectCashClosureAuditSummary({ id: document.id, ...document.data() } as CashClosureMonthlySummary));
 }
