@@ -20,6 +20,7 @@ import { defaultAdminPermissions, defaultGuestPermissions, type Product, type St
 const item = (lotId: string, systemQuantity: number): StockAuditItem => ({
   productId: `product-${lotId}`, productName: `Produto ${lotId}`, lotId, lotNumber: "L1", expiryDate: "", systemQuantity,
   displayUnit: "un", finalQuantity: systemQuantity, divergences: [], adjustments: [],
+  measurement: { version: 2, mode: "package", category: "Unidade", unit: "un", factor: 1, productId: `product-${lotId}` }, physicalLots: [{ lotId, systemQuantity }],
 });
 const entry = (lotId: string, patch: Record<string, unknown> = {}) => ({
   lotId, exitQuantity: 0, exitReason: "SAIDA_CONSUMO" as const, exitNotes: "", entryQuantity: 0, entryNotes: "", ...patch,
@@ -99,8 +100,8 @@ test("count routes use the app permission, the owner check and the shared finali
   assert.equal(defaultGuestPermissions.app.stockCount.perform, false);
   assert.equal(defaultAdminPermissions.app.stockCount.perform, true);
   assert.match(server, /isStockCountOwner\(actor, session\)/);
-  assert.match(server, /completeStockCountSession\(\{ context: actor, sessionId: input\.sessionId, items: applied\.items \}\)/);
-  assert.match(server, /if \(existing\) return \{ session: await sessionPayload\(existing\), resumed: true \}/);
+  assert.match(server, /completeStockCountSession\(\{ context: actor, sessionId: input\.sessionId, items: applied\.items, basis: 'packages' \}\)/);
+  assert.match(server, /if \(existing && !parsed\.data\.restartSessionId\) return \{ session: await sessionPayload\(existing\), resumed: true \}/);
   // Product photo: only https links from the registration, as the web count shows.
   assert.match(server, /imageUrl: mobileCountPhotoUrl\(snapshot\.id, snapshot\.get\("imageUrl"\)\)/);
   for (const route of ["route.ts", "start/route.ts", "save/route.ts"]) {
@@ -133,9 +134,7 @@ test("cancelling a count is the owner's, only while open, and never touches stoc
   const rules = readFileSync("src/features/stock-count/mobile-count.server.ts", "utf8");
   const cancel = rules.slice(rules.indexOf("export async function cancelMobileCount"), rules.indexOf("/** Saves the draft"));
   assert.match(cancel, /assertCanPerformMobileCount\(actor\)/);
-  assert.match(cancel, /!isStockCountOwner\(actor, session\) \|\| !canAccessUnit\(/);
-  assert.match(cancel, /session\.status !== "pending_review"/);
-  assert.match(cancel, /transaction\.delete\(reference\)/);
+  assert.match(cancel, /cancelStockCountSession\(\{ context: actor, sessionId: parsed\.data\.sessionId \}\)/);
   assert.match(cancel, /cancelStockCountTaskSafely\(/);
   assert.doesNotMatch(cancel, /collection\("lots"\)|completeStockCountSession/);
   for (const name of ["cancel", "photo"]) {

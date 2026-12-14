@@ -27,7 +27,7 @@ data class CountState(val context: CountContext? = null, val session: CountSessi
         mutable.update { it.copy(session = session, drafts = Rules.merge(session, local), step = 0, completed = false) }
     }
     fun edit(lotId: String, draft: CountDraft) {
-        if (feedback.value.busy) return
+        if (feedback.value.busy || mutable.value.session?.editable != true) return
         mutable.update { it.copy(drafts = it.drafts + (lotId to draft)) }
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
@@ -40,7 +40,8 @@ data class CountState(val context: CountContext? = null, val session: CountSessi
         if (mode.simulation) return
         val snapshot = mutable.value
         val session = snapshot.session ?: return
-        store.save(mode.identity().uid, session.id, StoredCountDraft(System.currentTimeMillis(), snapshot.drafts))
+        if (!session.editable) return
+        store.save(mode.identity().uid, session.id, StoredCountDraft(System.currentTimeMillis(), snapshot.drafts, session.quantityContractVersion))
     }
     fun filters(search: String, changed: Boolean) { mutable.update { it.copy(search = search, onlyChanged = changed, step = 0) } }
     fun step(value: Int) { mutable.update { it.copy(step = value.coerceAtLeast(0)) } }
@@ -57,12 +58,18 @@ data class CountState(val context: CountContext? = null, val session: CountSessi
     fun leave(onSaved: () -> Unit) = run("Rascunho preservado.") {
         saveJob?.cancel(); saveLocal()
         val current = mutable.value
-        current.session?.let { session ->
+        current.session?.takeIf { it.editable }?.let { session ->
             try { repository.saveCount(Rules.countRequest(session, current.drafts, false)); if (!mode.simulation) store.clear(mode.identity().uid, session.id) }
             catch (cause: kotlinx.coroutines.CancellationException) { throw cause }
             catch (_: Exception) { /* Local encrypted draft remains authoritative until sync. */ }
         }
         onSaved()
+    }
+    fun restart() = run("Nova contagem iniciada; a anterior foi preservada.") {
+        saveJob?.cancel()
+        val previous = mutable.value.session ?: return@run
+        val session = repository.restartCount(previous.kioskId, previous.id)
+        mutable.update { it.copy(session = session, drafts = Rules.merge(session, null), step = 0, completed = false) }
     }
     fun cancel() = run("Contagem cancelada. O estoque não foi alterado.") {
         saveJob?.cancel()

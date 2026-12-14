@@ -451,6 +451,7 @@ api,src/app/api/integrations/instagram/schedule/route.ts,,docs/engineering/flows
 api,src/app/api/integrations/instagram/schedule/[id]/route.ts,,docs/engineering/flows/instagram-publishing.md,Reagendar trocar datas reordenar Stories cancelar pausar retomar ocultar da grade e excluir; workspace e estado conferidos em transacao no servidor.
 api,src/app/api/integrations/instagram/schedule/[id]/media/[index]/route.ts,,docs/engineering/flows/instagram-publishing.md,Previa protegida da imagem agendada; valida usuario workspace documento indice e caminho antes de ler o Storage.
 api,src/app/api/integrations/marketing/products/route.ts,,docs/engineering/flows/instagram-publishing.md,Projecao paginada e somente leitura de produtos para Marketing; autenticada e limitada a campos editoriais permitidos.
+api,src/app/api/integrations/ccg/wsdl-discovery/route.ts,,docs/engineering/ccg-gtin.md,Descoberta WSDL fixa com identidade gerida e flags fechadas; somente admin global; sem consulta GTIN.
 api,src/app/api/integrations/pdvlegal/filiais/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/integrations/pdvlegal/inspect/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/integrations/pdvlegal/sync/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.

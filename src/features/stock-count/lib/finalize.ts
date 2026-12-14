@@ -1,232 +1,130 @@
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import type { ServerUserContext } from '@/lib/auth-server';
+import { canAccessUnit } from '@/lib/unit-access';
+import type { StockAuditItem, StockAuditSession } from '@/types';
+import { allocateStockCountChange, countNumber, normalizeStockCountItems, packagesToCount, roundCount, StockCountContractError } from '../quantity-contract';
+import { stockCountWebUpdateSchema } from '../input-contract';
 
-import { type ServerUserContext } from "@/lib/auth-server";
-import { dbAdmin } from "@/lib/firebase-admin";
-import { type MovementType, type StockAuditItem, type StockAuditSession } from "@/types";
-
-const NEGATIVE_MOVEMENT_TYPES = new Set<MovementType>([
-  "SAIDA_CONSUMO",
-  "SAIDA_DESCARTE_VENCIMENTO",
-  "SAIDA_DESCARTE_AVARIA",
-  "SAIDA_DESCARTE_PERDA",
-  "SAIDA_DESCARTE_OUTROS",
-  "SAIDA_CORRECAO",
-  "Divergência na contagem do turno - decréscimo",
-]);
-
-type StockCountError = Error & { code?: number };
-
-function fail(message: string, code: number): never {
-  const error = new Error(message) as StockCountError;
-  error.code = code;
-  throw error;
+export function getStockCountOwnerId(session: Pick<StockAuditSession, 'auditedBy'>) {
+  return String(session.auditedBy?.userId ?? '').trim();
 }
 
-export function getStockCountOwnerId(session: Pick<StockAuditSession, "auditedBy">) {
-  return String(session.auditedBy?.userId ?? "").trim();
+export function isStockCountOwner(context: Pick<ServerUserContext, 'decoded' | 'userDoc'>, session: Pick<StockAuditSession, 'auditedBy'>) {
+  const owner = getStockCountOwnerId(session);
+  return owner.length > 0 && (owner === context.decoded.uid || owner === context.userDoc.id);
 }
 
-export function isStockCountOwner(
-  context: Pick<ServerUserContext, "decoded" | "userDoc">,
-  session: Pick<StockAuditSession, "auditedBy">,
-) {
-  const ownerId = getStockCountOwnerId(session);
-  return ownerId.length > 0 && (ownerId === context.decoded.uid || ownerId === context.userDoc.id);
-}
-
-function numberAtLeastZero(value: unknown, label: string) {
-  const number = Number(value);
-  if (!Number.isFinite(number) || number < 0) {
-    fail(`${label} deve ser um número maior ou igual a zero.`, 400);
+function assertSessionAccess(context: ServerUserContext, session: StockAuditSession) {
+  if (!isStockCountOwner(context, session)) throw new StockCountContractError('Somente a pessoa que iniciou a contagem pode alterá-la ou concluí-la.', 403);
+  if ((session.workspaceId && session.workspaceId !== context.workspace_id) || !canAccessUnit(context.userDoc, session.kioskId, { isDefaultAdmin: context.isDefaultAdmin })) {
+    throw new StockCountContractError('A unidade da contagem não está no escopo da sua conta.', 403);
   }
-  return number;
 }
 
-function sanitizeCompletionItems(existingItems: StockAuditItem[], proposedValue: unknown) {
-  if (!Array.isArray(proposedValue) || proposedValue.length !== existingItems.length) {
-    fail("A conclusão deve conter exatamente os itens da sessão iniciada.", 400);
-  }
+type SaveParams = { context: ServerUserContext; sessionId: string; items: unknown; basis?: 'counting' | 'packages'; database?: Firestore };
 
-  const proposedByLotId = new Map<string, Record<string, unknown>>();
-  for (const rawItem of proposedValue) {
-    if (!rawItem || typeof rawItem !== "object") fail("Item de contagem inválido.", 400);
-    const item = rawItem as Record<string, unknown>;
-    const lotId = String(item.lotId ?? "").trim();
-    if (!lotId || proposedByLotId.has(lotId)) fail("Lote ausente ou duplicado na contagem.", 400);
-    proposedByLotId.set(lotId, item);
-  }
+/** The HTTP route and tests share this strict boundary; GET items cannot be replayed as input. */
+export async function saveWebStockCount(params: Omit<SaveParams, 'items' | 'basis'> & { body: unknown }) {
+  const parsed = stockCountWebUpdateSchema.safeParse(params.body);
+  if (!parsed.success) throw new StockCountContractError('Atualize a tela e envie measuredItems com os valores na medida de contagem. O DTO de leitura e o payload antigo não são aceitos.', 409);
+  const input = { context: params.context, sessionId: params.sessionId, database: params.database, items: parsed.data.measuredItems };
+  if (parsed.data.status === 'completed') return completeStockCountSession(input);
+  return { session: await saveStockCountDraft(input), alreadyCompleted: false };
+}
 
-  return existingItems.map((existingItem) => {
-    const proposed = proposedByLotId.get(existingItem.lotId);
-    if (!proposed) fail(`O lote ${existingItem.lotNumber} não foi informado.`, 400);
-
-    const finalQuantity = numberAtLeastZero(
-      proposed.finalQuantity,
-      `A quantidade final de ${existingItem.productName}`,
-    );
-    const divergences = Array.isArray(proposed.divergences)
-      ? proposed.divergences.flatMap((raw, index) => {
-          if (!raw || typeof raw !== "object") fail("Divergência inválida.", 400);
-          const value = raw as Record<string, unknown>;
-          if (value.quantity === undefined || value.quantity === null || value.quantity === "") return [];
-          const reason = String(value.reason ?? "") as MovementType;
-          if (!NEGATIVE_MOVEMENT_TYPES.has(reason)) fail("Motivo de saída inválido.", 400);
-          return [{
-            id: String(value.id ?? `div-${index}`),
-            reason,
-            quantity: numberAtLeastZero(value.quantity, "A quantidade da saída"),
-            notes: typeof value.notes === "string" ? value.notes.trim() : "",
-          }];
-        })
-      : [];
-    const adjustments = Array.isArray(proposed.adjustments)
-      ? proposed.adjustments.flatMap((raw, index) => {
-          if (!raw || typeof raw !== "object") fail("Ajuste inválido.", 400);
-          const value = raw as Record<string, unknown>;
-          if (value.quantity === undefined || value.quantity === null || value.quantity === "") return [];
-          if (value.reason !== "ENTRADA_CORRECAO") fail("Motivo de entrada inválido.", 400);
-          return [{
-            id: String(value.id ?? `adj-${index}`),
-            reason: "ENTRADA_CORRECAO" as const,
-            quantity: numberAtLeastZero(value.quantity, "A quantidade da entrada"),
-            notes: typeof value.notes === "string" ? value.notes.trim() : "",
-          }];
-        })
-      : [];
-
-    const delta = finalQuantity - Number(existingItem.systemQuantity ?? 0);
-    const detailedDelta =
-      adjustments.reduce((sum, item) => sum + Number(item.quantity ?? 0), 0) -
-      divergences.reduce((sum, item) => sum + Number(item.quantity ?? 0), 0);
-    if ((divergences.length > 0 || adjustments.length > 0) && Math.abs(delta - detailedDelta) > 0.000001) {
-      fail(`As justificativas de ${existingItem.productName} não correspondem à quantidade final.`, 400);
-    }
-
-    return {
-      ...existingItem,
-      finalQuantity,
-      divergences,
-      adjustments,
-    } satisfies StockAuditItem;
+export async function cancelStockCountSession(params: { context: ServerUserContext; sessionId: string; database?: Firestore }) {
+  const database = params.database ?? (await import('@/lib/firebase-admin')).dbAdmin;
+  const reference = database.collection('stockAuditSessions').doc(params.sessionId);
+  return database.runTransaction(async transaction => {
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists) return { alreadyCancelled: true, taskId: undefined };
+    const session = { ...snapshot.data(), id: snapshot.id } as StockAuditSession;
+    assertSessionAccess(params.context, session);
+    if (session.status !== 'pending_review') throw new StockCountContractError('Somente uma contagem aberta pode ser cancelada; o histórico concluído ou substituído será preservado.', 409);
+    transaction.delete(reference);
+    return { alreadyCancelled: false, taskId: session.taskId };
   });
 }
 
-function movementBase(params: {
-  session: StockAuditSession;
-  item: StockAuditItem;
-  context: ServerUserContext;
-  now: string;
-}) {
-  return {
-    lotId: params.item.lotId,
-    productId: params.item.productId,
-    productName: params.item.productName,
-    lotNumber: params.item.lotNumber,
-    userId: params.context.userDoc.id,
-    username: params.context.userDoc.username,
-    timestamp: params.now,
-    sourceType: "stock_count",
-    sourceId: params.session.id,
-  };
+export async function saveStockCountDraft(params: SaveParams) {
+  const database = params.database ?? (await import('@/lib/firebase-admin')).dbAdmin;
+  const reference = database.collection('stockAuditSessions').doc(params.sessionId);
+  return database.runTransaction(async transaction => {
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists) throw new StockCountContractError('Sessão de contagem não encontrada.', 404);
+    const session = { ...snapshot.data(), id: snapshot.id } as StockAuditSession;
+    assertSessionAccess(params.context, session);
+    if (session.status !== 'pending_review') throw new StockCountContractError('Esta contagem não está aberta para edição.', 409);
+    const items = normalizeStockCountItems(session, params.items, params.basis);
+    const now = new Date().toISOString();
+    transaction.update(reference, { items, updatedAt: now, updatedBy: params.context.userDoc.id });
+    return { ...session, items, updatedAt: now };
+  });
 }
 
-export async function completeStockCountSession(params: {
-  context: ServerUserContext;
-  sessionId: string;
-  items: unknown;
-}) {
-  const sessionRef = dbAdmin.collection("stockAuditSessions").doc(params.sessionId);
-
-  return dbAdmin.runTransaction(async (transaction) => {
-    const sessionSnap = await transaction.get(sessionRef);
-    if (!sessionSnap.exists) fail("Sessão de contagem não encontrada.", 404);
-
-    const session = {
-      id: sessionSnap.id,
-      ...(sessionSnap.data() ?? {}),
-    } as StockAuditSession;
-    if (!isStockCountOwner(params.context, session)) {
-      fail("Somente a pessoa que iniciou a contagem pode concluí-la.", 403);
-    }
-    if (session.status === "completed") {
-      return { session, alreadyCompleted: true };
-    }
-
-    const items = sanitizeCompletionItems(session.items ?? [], params.items);
-    const lotRefs = items.map((item) => dbAdmin.collection("lots").doc(item.lotId));
-    const lotSnaps = [];
-    for (const lotRef of lotRefs) {
-      lotSnaps.push(await transaction.get(lotRef));
-    }
-    lotSnaps.forEach((lotSnap, index) => {
-      if (!lotSnap.exists) fail(`O lote ${items[index].lotNumber} não existe mais.`, 409);
-      const lotKioskId = String(lotSnap.get("kioskId") ?? "");
-      if (lotKioskId && lotKioskId !== session.kioskId) {
-        fail(`O lote ${items[index].lotNumber} não pertence mais à unidade da contagem.`, 409);
+export async function completeStockCountSession(params: SaveParams) {
+  const database = params.database ?? (await import('@/lib/firebase-admin')).dbAdmin;
+  const sessionRef = database.collection('stockAuditSessions').doc(params.sessionId);
+  return database.runTransaction(async transaction => {
+    const snapshot = await transaction.get(sessionRef);
+    if (!snapshot.exists) throw new StockCountContractError('Sessão de contagem não encontrada.', 404);
+    const session = { ...snapshot.data(), id: snapshot.id } as StockAuditSession;
+    assertSessionAccess(params.context, session);
+    if (session.status === 'completed') return { session, alreadyCompleted: true };
+    if (session.status !== 'pending_review') throw new StockCountContractError('Esta contagem foi substituída e não pode ser concluída.', 409);
+    const items = normalizeStockCountItems(session, params.items, params.basis);
+    const physical = new Map<string, { item: StockAuditItem; baseline: number }>();
+    for (const item of items) for (const lot of item.physicalLots!) physical.set(lot.lotId, { item, baseline: lot.systemQuantity });
+    const lots = new Map<string, { lotId: string; quantity: number; reservedQuantity: number; baseline: number }>();
+    for (const [lotId, { item, baseline }] of physical) {
+      const lot = await transaction.get(database.collection('lots').doc(lotId));
+      if (!lot.exists || lot.get('kioskId') !== session.kioskId || lot.get('productId') !== item.productId
+        || String(lot.get('lotNumber') ?? '') !== item.lotNumber || String(lot.get('expiryDate') ?? '') !== item.expiryDate) {
+        throw new StockCountContractError('Um lote físico foi removido ou mudou de produto, unidade, número ou validade. Revise a contagem.', 409);
       }
-    });
-
+      const quantity = countNumber(lot.get('quantity'), 'Saldo atual');
+      const reservedQuantity = countNumber(lot.get('reservedQuantity') ?? 0, 'Reserva');
+      if (reservedQuantity > quantity) throw new StockCountContractError('Um lote tem reserva maior que o saldo atual. Revise a reserva antes de concluir.', 409);
+      lots.set(lotId, { lotId, quantity, reservedQuantity, baseline });
+    }
+    const deltas = new Map<string, number>();
+    const movements: Record<string, unknown>[] = [];
     const now = new Date().toISOString();
-    items.forEach((item, index) => {
-      const delta = Number(item.finalQuantity) - Number(item.systemQuantity);
-      if (delta !== 0) {
-        transaction.update(lotRefs[index], {
-          quantity: FieldValue.increment(delta),
-          updatedAt: now,
-        });
-      }
-
-      const base = movementBase({ session, item, context: params.context, now });
-      const hasDetailedMovements = item.divergences.length > 0 || item.adjustments.length > 0;
-
-      if (hasDetailedMovements) {
-        item.divergences.forEach((divergence) => {
-          if (!divergence.quantity) return;
-          transaction.set(dbAdmin.collection("movementHistory").doc(), {
-            ...base,
-            type: divergence.reason,
-            quantityChange: Number(divergence.quantity),
-            fromKioskId: session.kioskId,
-            notes: `Ajuste de contagem: ${divergence.notes || ""}`.trim(),
-          });
-        });
-        item.adjustments.forEach((adjustment) => {
-          if (!adjustment.quantity) return;
-          transaction.set(dbAdmin.collection("movementHistory").doc(), {
-            ...base,
-            type: "ENTRADA_CORRECAO",
-            quantityChange: Number(adjustment.quantity),
-            toKioskId: session.kioskId,
-            notes: `Ajuste de contagem: ${adjustment.notes || ""}`.trim(),
-          });
-        });
+    for (const item of items) {
+      const delta = roundCount(item.finalQuantity - item.systemQuantity);
+      const group = item.physicalLots!.map(lot => lots.get(lot.lotId)!);
+      const apply = (quantity: number, incoming: boolean, reason: string, notes: string, entryId: string) => {
+        for (const part of allocateStockCountChange(quantity, incoming, group)) {
+          const lot = lots.get(part.lotId)!;
+          const change = incoming ? part.quantity : -part.quantity;
+          lot.quantity = roundCount(lot.quantity + change);
+          deltas.set(part.lotId, roundCount((deltas.get(part.lotId) ?? 0) + change));
+          movements.push({ lotId: part.lotId, productId: item.productId, productName: item.productName, lotNumber: item.lotNumber,
+            userId: params.context.userDoc.id, username: params.context.userDoc.username, timestamp: now,
+            sourceType: 'stock_count', sourceId: session.id, type: reason, quantityChange: part.quantity,
+            ...(incoming ? { toKioskId: session.kioskId } : { fromKioskId: session.kioskId }),
+            notes: `Ajuste de contagem: ${notes}`.trim(), countingMeasurement: item.measurement!,
+            countingQuantity: packagesToCount(part.quantity, item.measurement!), countingGroupEntryId: entryId,
+            countingGroupQuantity: packagesToCount(quantity, item.measurement!) });
+        }
+      };
+      const detailed = item.divergences.length > 0 || item.adjustments.length > 0;
+      if (detailed) {
+        for (const row of item.adjustments) if (row.quantity) apply(row.quantity, true, row.reason, row.notes ?? '', row.id);
+        for (const row of item.divergences) if (row.quantity) apply(row.quantity, false, row.reason, row.notes ?? '', row.id);
       } else if (delta !== 0) {
-        transaction.set(dbAdmin.collection("movementHistory").doc(), {
-          ...base,
-          type: delta > 0 ? "ENTRADA_CORRECAO" : "SAIDA_CORRECAO",
-          quantityChange: Math.abs(delta),
-          ...(delta > 0 ? { toKioskId: session.kioskId } : { fromKioskId: session.kioskId }),
-          notes: "Ajuste automático pela quantidade física informada na contagem.",
-        });
+        apply(Math.abs(delta), delta > 0, delta > 0 ? 'ENTRADA_CORRECAO' : 'SAIDA_CORRECAO', 'Quantidade física informada.', 'physical-count');
       }
-    });
-
-    const completedSession = {
-      ...session,
-      items,
-      status: "completed" as const,
-      completedAt: now,
-    };
-    transaction.update(sessionRef, {
-      items,
-      status: "completed",
-      completedAt: now,
-      completedBy: params.context.userDoc.id,
-      completedByUsername: params.context.userDoc.username,
-      updatedAt: now,
-      updatedBy: params.context.userDoc.id,
-    });
-
+    }
+    const writeCount = [...deltas.values()].filter(delta => delta !== 0).length + movements.length + 1;
+    if (writeCount > 450) throw new StockCountContractError('Esta conclusão excede o limite de 450 gravações atômicas. Revise o escopo da contagem antes de concluir.', 409);
+    for (const [lotId, delta] of deltas) if (delta !== 0) {
+      transaction.update(database.collection('lots').doc(lotId), { quantity: FieldValue.increment(delta), updatedAt: now });
+    }
+    for (const movement of movements) transaction.set(database.collection('movementHistory').doc(), movement);
+    const completedSession = { ...session, items, status: 'completed' as const, completedAt: now };
+    transaction.update(sessionRef, { items, status: 'completed', completedAt: now, completedBy: params.context.userDoc.id,
+      completedByUsername: params.context.userDoc.username, updatedAt: now, updatedBy: params.context.userDoc.id });
     return { session: completedSession, alreadyCompleted: false };
   });
 }

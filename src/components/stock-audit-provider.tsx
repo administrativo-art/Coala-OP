@@ -3,6 +3,7 @@
 
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { type StockAuditSession } from '@/types';
+import type { StockCountWebUpdate } from '@/features/stock-count/input-contract';
 import { db } from '@/lib/firebase';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '@/hooks/use-auth';
@@ -14,8 +15,8 @@ export interface StockAuditContextType {
   hasMoreOpenSessions: boolean;
   loading: boolean;
   setActiveSession: (session: StockAuditSession | null) => void;
-  addAuditSession: (session: Omit<StockAuditSession, 'id'>) => Promise<string | null>;
-  updateAuditSession: (sessionId: string, updates: Partial<StockAuditSession>) => Promise<void>;
+  addAuditSession: (session: { kioskId: string; quantityContractVersion: 2; restartSessionId?: string }) => Promise<StockAuditSession | null>;
+  updateAuditSession: (sessionId: string, updates: Omit<StockCountWebUpdate, 'quantityContractVersion'>) => Promise<void>;
   deleteAuditSession: (sessionId: string) => Promise<void>;
 }
 
@@ -81,7 +82,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
     return () => unsubscribe();
   }, [canReadStockAudit, firebaseUser]);
 
-  const addAuditSession = useCallback(async (session: Omit<StockAuditSession, 'id'>): Promise<string | null> => {
+  const addAuditSession = useCallback(async (session: { kioskId: string; quantityContractVersion: 2; restartSessionId?: string }): Promise<StockAuditSession | null> => {
     if (!firebaseUser) throw new Error('Usuário não autenticado.');
     try {
         const token = await firebaseUser.getIdToken();
@@ -93,16 +94,17 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
             },
             body: JSON.stringify(session),
         });
-        if (!response.ok) throw new Error('Falha ao criar sessão de auditoria.');
-        const { id } = await response.json();
-        return id;
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error ?? 'Falha ao criar sessão de contagem.');
+        if (!payload.session) throw new Error('O servidor não retornou a sessão protegida. Atualize a página.');
+        return payload.session;
     } catch(error) {
         console.error("Error adding audit session:", error);
-        return null;
+        throw error;
     }
   }, [firebaseUser]);
 
-  const updateAuditSession = useCallback(async (sessionId: string, updates: Partial<StockAuditSession>) => {
+  const updateAuditSession = useCallback(async (sessionId: string, updates: Omit<StockCountWebUpdate, 'quantityContractVersion'>) => {
     if (!firebaseUser) throw new Error('Usuário não autenticado.');
     try {
         const token = await firebaseUser.getIdToken();
@@ -112,7 +114,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${token}`,
             },
-            body: JSON.stringify(updates),
+            body: JSON.stringify({ ...updates, quantityContractVersion: 2 }),
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => null);
