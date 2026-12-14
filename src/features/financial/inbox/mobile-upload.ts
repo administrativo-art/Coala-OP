@@ -15,12 +15,150 @@ export const mobileInboxUploadMetadataSchema = z.object({
   capturedAt: z.string().datetime({ offset: true }).optional(),
   note: z.string().trim().max(240, "A observação deve ter no máximo 240 caracteres.").optional(),
   fundingSource: mobilePurchaseFundingSourceSchema,
-}).strict();
+  ocrText: z.string().max(16_000).optional(),
+  ocrEngine: z.literal("mlkit-text-recognition-v2").optional(),
+}).strict().refine((value) => !value.ocrText || value.ocrEngine === "mlkit-text-recognition-v2", { path: ["ocrEngine"], message: "Origem OCR inválida." });
 
 export type MobileInboxUploadMetadata = z.infer<typeof mobileInboxUploadMetadataSchema>;
 export const mobileInboxUploadCancelSchema = z.object({ submissionId: z.string().uuid("Identificador de envio inválido.") }).strict();
 export type MobileInboxUploadCancel = z.infer<typeof mobileInboxUploadCancelSchema>;
+export const mobileInboxReanalyzeSchema = z.object({ submissionId: z.string().uuid(), attemptKey: z.string().uuid() }).strict();
+export type MobileInboxReanalyze = z.infer<typeof mobileInboxReanalyzeSchema>;
 export type MobilePurchasePaymentMethod = z.infer<typeof mobilePurchasePaymentMethodSchema>;
+
+export type MobilePurchaseAnalysisResult = {
+  version: 1;
+  status: "success" | "partial" | "empty" | "failed";
+  missingFields: Array<"supplierName" | "supplierTaxId" | "purchaseDate" | "amountCents" | "items" | "suggestedAccountId">;
+  reason: "not_configured" | "timeout" | "service_unavailable" | "invalid_response" | null;
+  attempt: number;
+  completedAt: string;
+  automaticFallbackAttempted: boolean;
+  source: "ocr" | "ocr_plus_openai" | "openai" | "none";
+  openaiCalls: number;
+  usage?: Array<{ stage: "visual_fallback" | "account_fallback" | "fiscal_verification"; model: string; inputTokens: number; outputTokens: number; durationMs: number; usageKnown?: boolean }>;
+};
+
+export function mobilePurchaseAnalysisResult(analysis: MobilePurchaseAnalysis | null, reason: MobilePurchaseAnalysisResult["reason"], attempt: number, completedAt: string, automaticFallbackAttempted = false, requiresAccount = false, source: MobilePurchaseAnalysisResult["source"] = "none", openaiCalls = 0, usage: MobilePurchaseAnalysisResult["usage"] = []): MobilePurchaseAnalysisResult {
+  const missingFields: MobilePurchaseAnalysisResult["missingFields"] = [];
+  if (!analysis?.supplierName) missingFields.push("supplierName");
+  if (!analysis?.supplierTaxId) missingFields.push("supplierTaxId");
+  if (!analysis?.purchaseDate) missingFields.push("purchaseDate");
+  if (!analysis?.amountCents) missingFields.push("amountCents");
+  if (!analysis?.items.length) missingFields.push("items");
+  if (requiresAccount && !analysis?.suggestedAccountId) missingFields.push("suggestedAccountId");
+  const completeItemTotals = analysis?.items.length && analysis.items.every((item) => item.totalCents !== null);
+  const itemSum = analysis?.items.reduce((sum, item) => sum + (item.totalCents ?? 0), 0);
+  if (completeItemTotals && analysis?.amountCents && itemSum !== analysis.amountCents && !missingFields.includes("amountCents")) missingFields.push("amountCents");
+  return { version: 1, status: reason && !analysis ? "failed" : missingFields.length >= (requiresAccount ? 6 : 5) ? "empty" : missingFields.length ? "partial" : "success", missingFields, reason, attempt, completedAt, automaticFallbackAttempted, source, openaiCalls, usage };
+}
+
+type ReadingItem = MobilePurchaseAnalysis["items"][number];
+function itemCode(description: string) { return description.match(/\b(?:\d{14}|\d{13}|\d{12}|\d{8})\b/)?.[0] ?? null; }
+function descriptionTokens(description: string) {
+  return description.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/([a-z])(\d)|([0-9])([a-z])/g, "$1$3 $2$4").match(/[a-z]+|\d+/g) ?? [];
+}
+function similarToken(first: string, second: string) {
+  const [short, long] = first.length <= second.length ? [first, second] : [second, first];
+  if (short === long) return true;
+  if (short.length >= 4 && long.startsWith(short)) return true;
+  if (short.length < 3 || long.length > short.length * 2 || short[0] !== long[0]) return false;
+  let cursor = 0;
+  for (const character of long) if (character === short[cursor]) cursor++;
+  return cursor === short.length;
+}
+export function canonicalReceiptUnit(value: string) {
+  const unit = value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\./g, "");
+  const aliases: Record<string, string> = {
+    un: "un", und: "un", unid: "un", unidade: "un", unidades: "un",
+    kg: "kg", kilo: "kg", quilo: "kg", quilograma: "kg", quilogramas: "kg",
+    l: "l", lt: "l", litro: "l", litros: "l",
+    g: "g", gr: "g", grama: "g", gramas: "g",
+    ml: "ml", mililitro: "ml", mililitros: "ml",
+    pct: "pct", pacote: "pct", pacotes: "pct",
+  };
+  return aliases[unit] ?? unit;
+}
+function sameReceiptLine(ocr: ReadingItem, visual: ReadingItem) {
+  if (ocr.quantity !== visual.quantity || ocr.totalCents !== visual.totalCents
+    || (ocr.unitPriceCents !== null && visual.unitPriceCents !== null && ocr.unitPriceCents !== visual.unitPriceCents)
+    || (ocr.unit && visual.unit && canonicalReceiptUnit(ocr.unit) !== canonicalReceiptUnit(visual.unit))) return false;
+  const ocrCode = itemCode(ocr.description);
+  const visualCode = itemCode(visual.description);
+  if (ocrCode && visualCode) return ocrCode === visualCode;
+  const a = descriptionTokens(ocr.description).filter((token) => !/^\d+$/.test(token));
+  const b = descriptionTokens(visual.description).filter((token) => !/^\d+$/.test(token));
+  if (a.length === 1 && b.length === 1) return a[0] === b[0] && a[0]!.length >= 5;
+  if (a.length < 2 || b.length < 2) return false;
+  const shorter = a.length <= b.length ? a : b;
+  const longer = a.length <= b.length ? b : a;
+  return shorter.every((token, index) => index === 0 ? token === longer[index] : similarToken(token, longer[index]!));
+}
+function visualContainsOcrLines(ocr: ReadingItem[], visual: ReadingItem[]) {
+  const used = new Set<number>();
+  for (const item of ocr) {
+    const matches = visual.map((candidate, index) => ({ candidate, index }))
+      .filter(({ candidate, index }) => !used.has(index) && sameReceiptLine(item, candidate));
+    if (!matches.length) return false;
+    // Equal price alone never resolves competing variants with distinct labels.
+    const identities = new Set(matches.map(({ candidate }) => itemCode(candidate.description) ?? descriptionTokens(candidate.description).join(" ")));
+    if (identities.size > 1) return false;
+    used.add(matches[0]!.index);
+  }
+  return true;
+}
+
+export function mergeAutomaticMobileReading(primary: MobilePurchaseAnalysis | null, secondary: MobilePurchaseAnalysis | null): MobilePurchaseAnalysis | null {
+  if (!secondary) return primary;
+  if (!primary) return secondary;
+  const total = primary.amountCents ?? secondary.amountCents;
+  const complete = (items: MobilePurchaseAnalysis["items"]) => Boolean(total && items.length && items.every((item) => item.totalCents !== null)
+    && items.reduce((sum, item) => sum + (item.totalCents ?? 0), 0) === total);
+  const containsOcrItems = visualContainsOcrLines(primary.items, secondary.items);
+  const useVisualItems = !complete(primary.items) && complete(secondary.items) && containsOcrItems;
+  return {
+    ...primary,
+    // The visual result is the first fiscal reading; OCR is not a fiscal attestation.
+    purchaseDocumentKind: secondary.purchaseDocumentKind,
+    purchaseDocumentKindConfidence: secondary.purchaseDocumentKindConfidence,
+    fiscalAuthorizationStatus: secondary.fiscalAuthorizationStatus,
+    fiscalAuthorizationEvidence: secondary.fiscalAuthorizationEvidence,
+    supplierName: primary.supplierName || secondary.supplierName,
+    supplierTaxId: primary.supplierTaxId || secondary.supplierTaxId,
+    purchaseDate: primary.purchaseDate || secondary.purchaseDate,
+    amountCents: primary.amountCents || secondary.amountCents,
+    items: useVisualItems || !primary.items.length ? secondary.items : primary.items,
+    suggestedAccountId: primary.suggestedAccountId || secondary.suggestedAccountId,
+    warnings: [...new Set([...primary.warnings, ...secondary.warnings,
+      ...(!complete(primary.items) && complete(secondary.items) && !containsOcrItems ? ["Linhas lidas por OCR e imagem divergem; confira os itens antes de confirmar."] : [])])].slice(0, 10),
+  };
+}
+
+export function needsAutomaticMobileFallback(analysis: MobilePurchaseAnalysis | null, accountCount: number) {
+  return !analysis?.supplierName || !analysis.purchaseDate || !analysis.amountCents || !analysis.items.length
+    || (accountCount > 0 && !analysis.suggestedAccountId);
+}
+
+export function mobileReanalysisEligibility(source: { workspaceId?: string; provider?: string; submissionId?: string; ownerId?: string; status?: string; localPurchaseId?: string | null }, expected: { workspaceId: string; submissionId: string; ownerId: string }) {
+  if (source.workspaceId !== expected.workspaceId || source.provider !== "mobile" || source.submissionId !== expected.submissionId) return "not_found" as const;
+  if (source.ownerId !== expected.ownerId) return "forbidden" as const;
+  if (source.status !== "pending_review" || source.localPurchaseId) return "state" as const;
+  return "eligible" as const;
+}
+
+export function mobileReanalysisCompletionAllowed(source: { status?: string; localPurchaseId?: string | null; operation?: { key?: string; attempt?: number } | null }, expected: { key: string; attempt: number }) {
+  return source.status === "pending_review" && !source.localPurchaseId && source.operation?.key === expected.key && source.operation.attempt === expected.attempt;
+}
+
+export function initialMobileUploadReservationDecision(messageExists: boolean, held: { sameIdentity: boolean; status: string; expiresAt: string; generation: number } | null, now: number) {
+  if (messageExists) return "complete" as const;
+  if (!held) return "reserve" as const;
+  if (!held.sameIdentity) return "conflict" as const;
+  if (held.status === "cancelled") return "cancelled" as const;
+  if (held.status === "processing" && Date.parse(held.expiresAt) > now) return "processing" as const;
+  return "reserve" as const;
+}
 
 export type MobilePurchaseAnalysis = {
   /** Classificação fiscal das imagens da compra, independente do nome dado ao anexo. */

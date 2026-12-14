@@ -1,6 +1,12 @@
 
 {
   "indexes": [
+    {"collectionGroup":"supplierGroups","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"documentNormalized","order":"ASCENDING"}]},
+    {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"document","order":"ASCENDING"}]},
+    {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"supplierGroupId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
+    {"collectionGroup":"localPurchases","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"supplierGroupId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup":"localPurchases","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"supplierEntityId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
     {"collectionGroup": "providerPortalAudit", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "releaseId", "order": "ASCENDING"}, {"fieldPath": "event", "order": "ASCENDING"}, {"fieldPath": "at", "order": "ASCENDING"}]},
     {"collectionGroup": "providerPortalGrants", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "revokedAt", "order": "ASCENDING"}, {"fieldPath": "expiresAt", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
     {"collectionGroup": "providerPortalGrants", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "competence", "order": "ASCENDING"}, {"fieldPath": "revokedAt", "order": "ASCENDING"}, {"fieldPath": "memberId", "order": "ASCENDING"}, {"fieldPath": "officeId", "order": "ASCENDING"}, {"fieldPath": "expiresAt", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
@@ -911,6 +917,7 @@
     {"collectionGroup": "uniformTransactions","queryScope": "COLLECTION","fields": [{"fieldPath": "workspaceId","order": "ASCENDING"},{"fieldPath": "collaboratorUserId","order": "ASCENDING"},{"fieldPath": "__name__","order": "ASCENDING"}]}
   ],
   "fieldOverrides": [
+    { "collectionGroup": "mobileInboxUploadReservations", "fieldPath": "deleteAfter", "ttl": true, "indexes": [] },
     { "collectionGroup": "shifts", "fieldPath": "userId", "indexes": [
       { "order": "ASCENDING", "queryScope": "COLLECTION" },
       { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }

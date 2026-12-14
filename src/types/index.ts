@@ -2494,6 +2494,9 @@ export type Entity = {
   nickname?: string;
   document: string; // CPF ou CNPJ
   documentNormalized?: string;
+  /** Optional commercial grouping; fiscal identity, address and payment data stay on this entity. */
+  supplierGroupId?: string | null;
+  establishmentLabel?: string | null;
   address: {
     street: string;
     number: string;

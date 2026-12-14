@@ -19,6 +19,7 @@ import javax.inject.Singleton
                 val payload = queue.payload(uid, row.id)
                 if (auth.current?.uid != uid) return@withLock false
                 val response = repository.upload(payload, uid)
+                if (auth.current?.uid != uid) return@withLock false
                 // Never attach an acknowledgement to a different logged-in owner.
                 queue.markUploaded(uid, row.id, response)
             } catch (cause: kotlinx.coroutines.CancellationException) {

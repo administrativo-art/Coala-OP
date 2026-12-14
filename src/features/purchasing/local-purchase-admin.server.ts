@@ -11,6 +11,7 @@ import { canAccessUnit } from "@/lib/unit-access";
 import { LOCAL_PURCHASE_WITHDRAWAL_LINKS } from "@/features/financial/cash-closures/withdrawal-classification.server";
 import { localPurchaseLotId, type LocalPurchaseStockLine } from "./local-purchase-stock";
 import { localPurchaseItemResolutionStatus, summarizeLocalPurchaseItems, type LocalPurchaseItemTreatment } from "./local-purchase";
+import { purchaseMatchesSupplierHistory } from "./supplier-groups";
 import {
   localPurchaseReversalBlock,
   localPurchaseStockShortfalls,
@@ -51,6 +52,9 @@ function summary(snapshot: FirebaseFirestore.DocumentSnapshot): LocalPurchaseSum
     unitName: String(data.unitName ?? data.unitId ?? ""),
     supplierName: String(data.supplierName ?? ""),
     supplierTaxId: data.supplierTaxId ?? null,
+    supplierEntityId: data.supplierEntityId ?? null,
+    supplierGroupId: data.supplierGroupId ?? null,
+    supplierEstablishmentLabel: data.supplierEstablishmentLabel ?? null,
     purchaseDate: String(data.purchaseDate ?? ""),
     createdAt: String(data.createdAt ?? ""),
     totalCents: Number(data.totalCents ?? 0),
@@ -85,6 +89,22 @@ export async function listLocalPurchases(actor: ServerUserContext) {
     .filter((document) => document.get("workspaceId") === actor.workspace_id
       && canAccessUnit(actor.userDoc, String(document.get("unitId")), { isDefaultAdmin: actor.isDefaultAdmin }))
     .map(summary);
+}
+
+/** Snapshot history includes only purchases explicitly linked at confirmation; legacy text never gains a group retroactively. */
+export async function listLocalPurchaseSupplierHistory(actor: ServerUserContext, filter: { supplierGroupId?: string; supplierEntityId?: string; cursor?: string }) {
+  assertCanView(actor);
+  const field = filter.supplierEntityId ? "supplierEntityId" : "supplierGroupId";
+  const value = filter.supplierEntityId ?? filter.supplierGroupId;
+  if (!value || !/^[^/]{1,200}$/.test(value) || (filter.cursor && !/^[^/]{1,200}$/.test(filter.cursor))) failure("HISTORY_FILTER_INVALID", "Filtro de histórico inválido.", "VALIDATION");
+  let query = financialDbAdmin.collection("localPurchases").where("workspaceId", "==", actor.workspace_id).where(field, "==", value).orderBy("createdAt", "desc").limit(31);
+  if (filter.cursor) {
+    const previous = await financialDbAdmin.collection("localPurchases").doc(filter.cursor).get();
+    if (!previous.exists || previous.get("workspaceId") !== actor.workspace_id || !purchaseMatchesSupplierHistory({ supplierGroupId: previous.get("supplierGroupId"), supplierEntityId: previous.get("supplierEntityId") }, filter)) failure("HISTORY_CURSOR_INVALID", "Página de histórico inválida.", "VALIDATION");
+    query = query.startAfter(previous);
+  }
+  const page = await query.get();
+  return { purchases: page.docs.slice(0, 30).filter((doc) => canAccessUnit(actor.userDoc, String(doc.get("unitId")), { isDefaultAdmin: actor.isDefaultAdmin })).map(summary), nextCursor: page.size > 30 ? page.docs[29].id : null };
 }
 
 async function loadPurchase(purchaseId: string, actor: ServerUserContext) {

@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Compra local: leitura da nota e estabelecimentos do fornecedor](plano-compra-local-leitura-nota.md) | Coala Go, Compras e agrupamento comercial de fornecedores |
 | [Conferência diária da base e encerramento PDV](plano-fechamento-conferencia-pdv.md) | Financeiro, importação e diagnóstico; ficha implementada e validada localmente; revisão/CI/publicação pendentes |
 | [Conferência Stone dos canais do caixa](plano-conferencia-stone-caixa.md) | Financeiro, caixa e conciliação de capturas |
 | [Redução de consultas e custo do Firebase](plano-reducao-custo-firebase.md) | Plataforma, estoque, dados por demanda e agendamentos |

@@ -29,6 +29,8 @@ interface ApiService {
     @GET("api/purchasing/local-purchases/withdrawals") suspend fun withdrawals(): Withdrawals
     @GET("api/purchasing/local-purchases/context") suspend fun purchaseContext(): PurchaseContext
     @Multipart @POST("api/financial/inbox/mobile-upload") suspend fun upload(@PartMap fields: Map<String, @JvmSuppressWildcards RequestBody>, @Part documents: List<MultipartBody.Part>, @Header("X-Coala-Local-Owner") expectedOwner: String? = null): UploadResponse
+    @GET("api/financial/inbox/mobile-upload/status") suspend fun uploadStatus(@Query("submissionId") submissionId: String): UploadStatusResponse
+    @GET("api/registry/supplier-groups") suspend fun supplierByCnpj(@Query("cnpj") cnpj: String): SupplierLookup
     @POST("api/purchasing/local-purchases/confirm") suspend fun confirm(@Body request: ConfirmPurchase): PurchaseResponse
     @POST("api/purchasing/local-purchases/link-withdrawal") suspend fun link(@Body request: LinkWithdrawal): PurchaseResponse
     @POST("api/financial/inbox/mobile-upload/cancel") suspend fun cancelUpload(@Body request: CancelUpload): CancelUploadResponse

@@ -488,6 +488,7 @@ api,src/app/api/purchasing/pending-by-destination/ignore/route.ts,,docs/engineer
 api,src/app/api/registry/[...path]/route.ts,,docs/engineering/flows/registry.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/stock/replenishment-policy/route.ts,,docs/engineering/flows/stock-analysis.md,Estado autenticado da flag de politica; sem escrita.
 api,src/app/api/registry/cnpj/[cnpj]/route.ts,,docs/engineering/flows/registry.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/registry/supplier-groups/route.ts,,docs/engineering/flows/registry.md,Grupo comercial opcional com consulta CNPJ exata limitada e associacao explicita de estabelecimento fiscal.
 api,src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts,,docs/engineering/flows/rh-bizneo.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/rh/employee-profile/[employeeId]/route.ts,,docs/engineering/flows/rh-bizneo.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/rh/field-map/route.ts,,docs/engineering/flows/rh-bizneo.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -636,8 +637,10 @@ page,src/app/vagas/[slug]/page.tsx,,docs/engineering/flows/recruitment.md,Entrad
 page,src/app/vagas/banco-de-talentos/page.tsx,,docs/engineering/flows/recruitment.md,Entrada externa classificada no external-page-map; publicidade nao presumida.
 page,src/app/vagas/onboarding/[token]/page.tsx,,docs/engineering/flows/onboarding-public-documents.md,Entrada externa classificada no external-page-map; publicidade nao presumida.
 page,src/app/vagas/page.tsx,,docs/engineering/flows/recruitment.md,Entrada externa classificada no external-page-map; publicidade nao presumida.
-api,src/app/api/financial/inbox/mobile-upload/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Envio de nota e comprovante pelo aplicativo com analise unica de IA; idempotente por submissionId; nao registra compra.
+api,src/app/api/financial/inbox/mobile-upload/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Envio de nota e comprovante com OCR Android opcional e OpenAI apenas para dados ou conta inconclusivos; idempotente por submissionId; nao registra compra.
 api,src/app/api/financial/inbox/mobile-upload/cancel/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Cancelamento pelo aplicativo de nota enviada e nao confirmada; so quem enviou; descarta a entrada na caixa de entrada e libera a sangria.
+api,src/app/api/financial/inbox/mobile-upload/reanalyze/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Reanalise idempotente da mesma nota privada com reserva e conclusao transacionais; nao confirma compra.
+api,src/app/api/financial/inbox/mobile-upload/status/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Consulta pontual por submissionId e UID para retomar envio inicial em processamento sem nova chamada de IA.
 api,src/app/api/mobile/app-attestation/route.ts,,docs/engineering/android-direct-apk-attestation.md,GET emite desafio autenticado sem escrita; POST verifica prova Android de hardware para APK direto e emite passe HMAC do titular; prova Play antiga preservada para compatibilidade.
 api,src/app/api/purchasing/local-purchases/confirm/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Confirma compra local revisada; cria despesa e pre-vinculo de sangria e dispara entrada de estoque idempotente em outro banco.
 api,src/app/api/purchasing/local-purchases/context/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Cadastros para a revisao no aplicativo; unidades acessiveis incluem hierarquia explicita de organizacao e grupo; produtos de estoque so com permissao propria; GET sem escrita.

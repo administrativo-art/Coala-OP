@@ -46,6 +46,41 @@ function inboxSummary(value: unknown) {
   return result;
 }
 
+function nonnegativeInteger(value: unknown) {
+  return Number.isSafeInteger(value) && Number(value) >= 0 ? value as number : null;
+}
+
+function reviewSummary(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value as RecordValue;
+  const sourceFields = source.fields && typeof source.fields === "object" && !Array.isArray(source.fields)
+    ? source.fields as RecordValue : {};
+  const fields = Object.fromEntries(["supplierName", "supplierTaxId", "purchaseDate", "totalCents", "accountPlanId"]
+    .filter((name) => typeof sourceFields[name] === "string" && ["filled", "changed", "unchanged"].includes(sourceFields[name]))
+    .map((name) => [name, sourceFields[name]]));
+  return { fields, filledFieldCount: nonnegativeInteger(source.filledFieldCount),
+    changedFieldCount: nonnegativeInteger(source.changedFieldCount),
+    filledItemCount: nonnegativeInteger(source.filledItemCount),
+    editedItemCount: nonnegativeInteger(source.editedItemCount),
+    removedItemCount: nonnegativeInteger(source.removedItemCount),
+    itemCountChanged: typeof source.itemCountChanged === "boolean" ? source.itemCountChanged : null };
+}
+
+function inboxInspectSummary(value: unknown) {
+  const result = inboxSummary(value);
+  if (!result) return null;
+  const source = value as RecordValue;
+  result.localPurchaseId = source.localPurchaseId ?? null;
+  result.mobilePurchaseAnalysisResult = pick(source.mobilePurchaseAnalysisResult,
+    ["status", "missingFields", "reason", "attempt", "completedAt", "source", "openaiCalls"]);
+  const analysisResult = result.mobilePurchaseAnalysisResult as RecordValue | null;
+  const usage = (source.mobilePurchaseAnalysisResult as RecordValue | null)?.usage;
+  if (analysisResult && Array.isArray(usage)) analysisResult.usage = usage.map((entry) =>
+    pick(entry, ["stage", "model", "inputTokens", "outputTokens", "durationMs", "usageKnown"]));
+  result.reviewDifference = reviewSummary(source.reviewDifference);
+  return result;
+}
+
 export function summarizePaymentRead(command: string, body: RecordValue) {
   if (command === "find") return {
     messages: Array.isArray(body.messages) ? body.messages.map(inboxSummary) : [],
@@ -54,7 +89,7 @@ export function summarizePaymentRead(command: string, body: RecordValue) {
     searchIndexed: body.searchIndexed ?? null,
     coverage: "Somente a página e visão consultadas; resultado vazio não comprova inexistência de despesa, solicitação ou pagamento.",
   };
-  if (command === "inspect") return { message: inboxSummary(body.message) };
+  if (command === "inspect") return { message: inboxInspectSummary(body.message) };
   const doc = pick(body.doc, ["id", "status", "description", "supplier", "supplierId", "supplierName",
     "amount", "amountCents", "totalAmount", "totalValue", "dueDate", "competence", "competenceMonth", "competenceDate", "paymentDate",
     "workspaceId", "unitId", "unit", "accountPlan", "accountId", "resultCenter", "resultCenterId", "referenceResultCenterId", "isApportioned", "financialInboxMessageId", "sourceType", "sourceId", "expenseId",

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getLocalPurchase, listLocalPurchases } from "@/features/purchasing/local-purchase-admin.server";
+import { getLocalPurchase, listLocalPurchases, listLocalPurchaseSupplierHistory } from "@/features/purchasing/local-purchase-admin.server";
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { AppError } from "@/lib/observability/app-error";
 import { canViewPurchasing } from "@/lib/purchasing-permissions";
@@ -44,7 +44,13 @@ const enforcer = defineSecurityEnforcer<NextRequest, StaticRouteContext, unknown
 // Units are narrowed to the actor's scope inside the listing; `?id=` returns one purchase under the same rules.
 export const GET = secureRoute({ contract, enforcer }, async ({ request, security }) => {
   const id = request.nextUrl.searchParams.get("id");
-  const body = id && /^[^/]{1,200}$/.test(id)
+  const supplierGroupId = request.nextUrl.searchParams.get("supplierGroupId") ?? undefined;
+  const supplierEntityId = request.nextUrl.searchParams.get("supplierEntityId") ?? undefined;
+  const cursor = request.nextUrl.searchParams.get("cursor") ?? undefined;
+  if ((supplierGroupId && supplierEntityId) || (id && (supplierGroupId || supplierEntityId || cursor))) throw new AppError({ code: "LOCAL_PURCHASE_LIST_QUERY_INVALID", kind: "VALIDATION", safeMessage: "Filtro inválido." });
+  const body = supplierGroupId || supplierEntityId
+    ? await listLocalPurchaseSupplierHistory(security.actor, { supplierGroupId, supplierEntityId, cursor })
+    : id && /^[^/]{1,200}$/.test(id)
     ? { purchase: await getLocalPurchase(id, security.actor) }
     : { purchases: await listLocalPurchases(security.actor) };
   return NextResponse.json(body, { headers: { "Cache-Control": "private, no-store" } });

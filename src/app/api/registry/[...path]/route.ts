@@ -22,6 +22,7 @@ import { reportSystemError } from '@/lib/observability/reporter';
 import { replenishmentPolicyEnabled } from '@/lib/replenishment-feature';
 import { runMinimumStockRecalculation } from '@/lib/replenishment-recalculate';
 import { companyEmailPurposeIndex } from '@/lib/company/company-process-contact';
+import { entityPatchScopeAllowed } from '@/lib/registry/entity-patch-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -233,6 +234,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   if (!userContext) return jsonError('Não autorizado.', 401);
   if (!canUseRegistryResource(userContext, resource, 'create')) return permissionError();
   const rawBody = await request.json().catch(() => ({})) as Record<string, any>;
+  if (resource === 'entities' && ('supplierGroupId' in rawBody || 'establishmentLabel' in rawBody)) {
+    return jsonError('Vínculo comercial deve ser alterado pela rota de grupos.', 400);
+  }
   const normalizedBody = normalizeRegistryMeasurementUnit(resource,
     resource === 'base-products' ? writableBaseProductPayload(rawBody) : rawBody);
   const body = resource === 'entities'
@@ -349,6 +353,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
   if (!userContext) return jsonError('Não autorizado.', 401);
   if (!canUseRegistryResource(userContext, resource, 'update')) return permissionError();
   const rawBody = await request.json().catch(() => ({})) as Record<string, any>;
+  if (resource === 'entities' && ('supplierGroupId' in rawBody || 'establishmentLabel' in rawBody)) {
+    return jsonError('Vínculo comercial deve ser alterado pela rota de grupos.', 400);
+  }
   const body = normalizeRegistryMeasurementUnit(resource,
     resource === 'base-products' ? writableBaseProductPayload(rawBody) : rawBody);
 
@@ -420,6 +427,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
     try {
       const current = await dbAdmin.collection(collectionName).doc(id).get();
       if (!current.exists) return jsonError('Empresa não encontrada.', 404);
+      if (!entityPatchScopeAllowed(current.get('workspaceId'), userContext.workspace_id, body.workspaceId)) {
+        return jsonError('Empresa fora do workspace ou sem escopo confirmado.', 403);
+      }
       normalizedEntityDocument = await assertUniqueEntityDocument(
         body.document ?? body.cnpj ?? current.get('document') ?? current.get('cnpj'),
         id,
@@ -429,8 +439,10 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
     }
   }
 
+  const entityWritableBody = { ...body };
+  if (resource === 'entities') delete entityWritableBody.workspaceId;
   const updatePayload = {
-    ...body,
+    ...(resource === 'entities' ? entityWritableBody : body),
     ...(resource === 'entities' && normalizedEntityDocument
       ? { documentNormalized: normalizedEntityDocument }
       : {}),
@@ -450,14 +462,21 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
     );
   } else if (resource === 'entities') {
     const entityRef = dbAdmin.collection(collectionName).doc(id);
-    await dbAdmin.runTransaction(async (transaction) => {
-      const current = await transaction.get(entityRef);
-      if (!current.exists) throw new Error('Empresa não encontrada.');
-      transaction.update(entityRef, {
-        ...updatePayload,
-        departmentEmailPurposes: companyEmailPurposeIndex(body, current.data()),
+    try {
+      await dbAdmin.runTransaction(async (transaction) => {
+        const current = await transaction.get(entityRef);
+        if (!current.exists || !entityPatchScopeAllowed(current.get('workspaceId'), userContext.workspace_id, body.workspaceId)) {
+          throw new Error('ENTITY_PATCH_SCOPE_CHANGED');
+        }
+        transaction.update(entityRef, {
+          ...updatePayload,
+          departmentEmailPurposes: companyEmailPurposeIndex(body, current.data()),
+        });
       });
-    });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'ENTITY_PATCH_SCOPE_CHANGED') return jsonError('Empresa fora do workspace ou sem escopo confirmado.', 403);
+      throw error;
+    }
   } else if (resource === 'base-products') {
     const enabled = replenishmentPolicyEnabled();
     const shouldRecalculate = body.stockLevels !== undefined || body.minStockRecalcPeriod !== undefined
