@@ -148,6 +148,8 @@ const child = spawn(
       ? 'npm run test:e2e:playwright -- tests/e2e/stock/untracked-lots.spec.ts'
       : process.argv.includes("--cash-native")
       ? 'npm run test:e2e:playwright -- tests/e2e/financial/cash-counting.spec.ts --grep "PDV e Caixa nativos"'
+      : process.argv.includes("--count-for-deposit")
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/count-for-deposit.spec.ts'
       : "npm run test:e2e:playwright",
   ],
   { env, shell: process.platform === "win32", stdio: "inherit" },

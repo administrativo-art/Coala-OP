@@ -70,7 +70,7 @@ function mapIssueError(cause: unknown): never {
       cause,
     });
   }
-  if (message.includes("moedas") || message.includes("mínimo") || message.includes("vencimento")) {
+  if (message.includes("moedas") || message.includes("montagem") || message.includes("mínimo") || message.includes("vencimento")) {
     throw new AppError({
       code: "CASH_DEPOSIT_ISSUE_INVALID",
       kind: "VALIDATION",
