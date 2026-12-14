@@ -39,3 +39,6 @@ A [rota cancel](../../../src/app/api/financial/cash-deposits/[batchId]/cancel/ro
 ## Evidências da etapa 2
 
 A [verificação por grupo](../flow-verification.md) aponta testes disponíveis e lacunas na main. Execuções do worktree de correções não certificam esta base; funções ou regras isoladas não certificam o percurso completo.
+
+
+A rota [assemble](../../../src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts) registra a montagem do malote de sessão de contagem (`assembledAt`/`assembledBy`), com a permissão de emissão; a emissão de boleto desses malotes exige essa marca. A sessão de contagem conclui quando todos os malotes estão pagos, sem esperar a troca de moedas. Ver [count-for-deposit](count-for-deposit.md).

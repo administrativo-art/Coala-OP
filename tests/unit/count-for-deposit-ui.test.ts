@@ -156,3 +156,49 @@ test("paginated header uses the complete session count and labels only loaded da
   const source = readFileSync("src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx", "utf8");
   assert.match(source, /registeredCountSummary\(session\.finalizedOperatorCount, finalizedByDate\.length, !!data\.nextOperatorCursor\)/);
 });
+
+test("count-bag dialog keeps its accessible name and shows the dark header with the three steps", () => {
+  const source = readFileSync("src/features/financial/cash-counting-sessions/components/deposit-count-entry-dialog.tsx", "utf8");
+  assert.match(source, /bg-ds-dark[\s\S]*Contagem para depósito[\s\S]*Contar malote<span className="sr-only"> · \{unit\.name\}<\/span>/);
+  assert.match(source, /label: "Data"[\s\S]*label: "Operador"[\s\S]*label: "Valor contado"/);
+  assert.match(source, /aria-current=\{index === currentStep \? "step" : undefined\}/);
+  assert.match(source, /<DialogContent hideClose /);
+});
+
+test("kanban places one card per session by the real batch statuses", async () => {
+  const { kanbanPhase } = await import("@/features/financial/cash-counting-sessions/kanban-phase");
+  const base = { batchIds: ["a", "b"], paidBatchCount: 0 };
+  assert.equal(kanbanPhase({ ...base, status: "open" }, [])?.phase, "count");
+  assert.equal(kanbanPhase({ ...base, status: "counted" }, [])?.phase, "composition");
+  assert.equal(kanbanPhase({ ...base, status: "cancelled" }, []), null);
+  assert.equal(kanbanPhase({ ...base, status: "completed" }, [])?.phase, "done");
+  assert.equal(kanbanPhase({ ...base, status: "deposit_ready" }, [{ id: "a", status: "issued" }, { id: "b", status: "locked" }])?.phase, "assembly");
+  assert.equal(kanbanPhase({ ...base, status: "deposit_ready" }, [{ id: "a", status: "paid" }, { id: "b", status: "issued" }])?.phase, "payment");
+  assert.equal(kanbanPhase({ ...base, status: "deposit_ready" }, [{ id: "a", status: "paid" }, { id: "b", status: "issuing" }])?.phase, "payment");
+  const truncated = kanbanPhase({ ...base, status: "deposit_ready" }, [{ id: "a", status: "issued" }]);
+  assert.equal(truncated?.known, false);
+  assert.equal(kanbanPhase({ ...base, status: "deposit_ready" }, null)?.known, false);
+});
+
+test("deposit flow step follows the real batch states and the day-count helper handles overdue dates", async () => {
+  const { depositFlowStep, daysUntil, sessionBatchesOf } = await import("@/features/financial/cash-deposits/deposit-flow");
+  const session = (status: "open" | "counted" | "deposit_ready" | "completed", ids: string[]) => ({ status, batchIds: ids });
+  assert.equal(depositFlowStep(session("counted", []), []), 0);
+  assert.equal(depositFlowStep(session("deposit_ready", ["a", "b"]), [{ status: "issued" }, { status: "open" }]), 1);
+  assert.equal(depositFlowStep(session("deposit_ready", ["a", "b"]), [{ status: "issued" }]), 1, "missing batch never advances the step");
+  assert.equal(depositFlowStep(session("deposit_ready", ["a", "b"]), [{ status: "issued" }, { status: "paid" }]), 2);
+  assert.equal(depositFlowStep(session("completed", ["a"]), [{ status: "paid" }]), 2);
+  assert.equal(daysUntil("2026-12-20", "2026-12-14"), 6);
+  assert.equal(daysUntil("2026-12-13", "2026-12-14"), -1);
+  assert.deepEqual(sessionBatchesOf([{ countingSessionId: "x", sequence: 2 }, { countingSessionId: "y", sequence: 1 }, { countingSessionId: "x", sequence: 1 }] as never, "x").map(b => b.sequence), [1, 2]);
+});
+
+test("issue is gated by the assembly confirmation and sessions conclude without waiting for coins", () => {
+  const read = (file: string) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const service = read("src/features/financial/cash-deposits/inter-service.server.ts");
+  assert.match(service, /batch\.countingSessionId && !batch\.assembledAt/);
+  assert.match(service, /const completed = batchCount > 0 && paidBatchCount >= batchCount;/);
+  assert.doesNotMatch(service, /coinPendingExchangeCents/);
+  assert.match(read("src/app/api/financial/cash-deposits/[batchId]/issue/route.ts"), /message\.includes\("montagem"\)/);
+  assert.match(read("src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts"), /assertCashDepositBatchAccess\(actor, "issue"/);
+});

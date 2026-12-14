@@ -249,6 +249,7 @@ api,src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts,
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts,,docs/engineering/flows/count-for-deposit.md,Correção CAS explícita com motivo e reopen; bloqueia histórico de emissão sem alterar auditoria ou recebimento.
 api,src/app/api/financial/cash-counting-sessions/[sessionId]/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-counting-sessions/route.ts,,docs/engineering/flows/cash-closures.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts,,docs/engineering/flows/cash-deposits.md,Confirmacao humana de malote montado; exigida antes da emissao de boleto de sessao de contagem.
 api,src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-deposits/[batchId]/coins/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/cash-deposits/[batchId]/issue/route.ts,,docs/engineering/flows/cash-deposits.md,Destino de investigacao; conferir metodo e ramo no handler.

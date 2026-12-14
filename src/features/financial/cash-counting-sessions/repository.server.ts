@@ -1163,9 +1163,9 @@ export async function registerManualDepositCount(sessionId: string, body: unknow
   const scope = { workspaceId: context.workspace_id, kioskId: input.kioskId, refDate: input.refDate, operatorId: input.operatorId };
   const key = countKey(scope), keyProbe = await financialDbAdmin.collection("cashCountingOperatorKeys").doc(key).get();
   // An authorized retry never depends on the provider being available again.
-  const catalog = keyProbe.get("source") === "manual_deposit" ? null : await loadCountingOperatorCatalog(context.workspace_id, input.kioskId, signal);
+  const catalog = keyProbe.get("source") === "manual_deposit" ? null : await loadCountingOperatorCatalog(context.workspace_id, input.kioskId, signal, input.refDate);
   const identity = catalog?.operators.find(operator => operator.operatorId === input.operatorId);
-  if (catalog && !identity) countingFailure("OPERATOR_SCOPE", "Operador sem identidade inequívoca ativa nesta unidade.", "VALIDATION");
+  if (catalog && !identity) countingFailure("OPERATOR_SCOPE", "Operador sem identidade inequívoca que tenha fechado caixa nesta unidade na data informada.", "VALIDATION");
   const actor = cashClosureActor(context);
   return financialDbAdmin.runTransaction(async transaction => {
     const sessionRef = financialDbAdmin.collection(SESSIONS).doc(sessionId), snapshot = await transaction.get(sessionRef);
