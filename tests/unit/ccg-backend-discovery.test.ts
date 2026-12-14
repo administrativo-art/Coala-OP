@@ -10,6 +10,9 @@ import { AppError } from '../../src/lib/observability/app-error';
 import { configuredCcgScope, createCcgDiscoveryEnforcer, executeCcgDiscovery, existingManagedCcgResolver, type CcgDiscoveryConfiguration } from '../../src/lib/barcode/ccg/backend-discovery';
 import { CCG_WSDL_URL } from '../../src/lib/barcode/ccg/https-transport';
 import type { RouteSecurityContract } from '../../src/lib/security/route-contract';
+import { createCcgLookupEnforcer, executeCcgLookup } from '../../src/lib/barcode/ccg/backend-lookup';
+import { parseCcgResponse } from '../../src/lib/barcode/ccg/response';
+import { CcgError } from '../../src/lib/barcode/ccg/contract';
 
 const config: CcgDiscoveryConfiguration = { enabled: true, identitySource: 'rep_p_existing_ecnpj', expectedCnpj: '12345678000195', workspaceId: 'synthetic_workspace' };
 const actor = { isDefaultAdmin: true, workspace_id: config.workspaceId, userDoc: { id: 'synthetic_admin', isActive: true } } as ServerUserContext;
@@ -80,4 +83,53 @@ test('execução backend só projeta artefato público/metadados e nunca causa,P
   })));
   assert.equal(result.httpStatus, 403); assert.equal(result.artifactBase64, undefined); assert.doesNotMatch(JSON.stringify(result), /SECRET|PRIVATE KEY|CERTIFICATE/);
   await assert.rejects(executeCcgDiscovery(resource, () => pem, async () => { throw new Error('SECRET_RUNTIME'); }), error => error instanceof AppError && !error.message.includes('SECRET') && (error.cause === undefined));
+});
+
+const lookupRequest = (query = '?gtin=7891234567895') => new NextRequest(`https://example.invalid/api/integrations/ccg/gtin-lookup${query}`);
+test('lookup exige administrador ativo/global/workspace, flag própria e query GTIN estrita', async () => {
+  const guard = createCcgLookupEnforcer(async () => actor, () => config);
+  const result = await guard.enforce(execution(lookupRequest()));
+  assert.equal(result.input.gtin, '7891234567895'); assert.equal(result.resource.scope.workspaceId, config.workspaceId);
+  for (const value of [{ ...actor, isDefaultAdmin: false }, { ...actor, workspace_id: 'foreign' },
+    { ...actor, userDoc: { ...actor.userDoc, isActive: false } }]) {
+    await assert.rejects(createCcgLookupEnforcer(async () => value, () => config).enforce(execution(lookupRequest())), AppError);
+  }
+  for (const query of ['', '?gtin=7891234567895&gtin=7891234567895', '?gtin=7891234567895&host=SECRET',
+    '?gtin=7891234567890', '?gtin=07891234567895', '?gtin=12345670']) await assert.rejects(guard.enforce(execution(lookupRequest(query))), AppError);
+  const body = lookupRequest(); Object.defineProperty(body, 'body', { value: {} });
+  await assert.rejects(guard.enforce(execution(body)), AppError);
+  await assert.rejects(createCcgLookupEnforcer(async () => { throw new Error('SECRET'); }, () => config).enforce(execution(lookupRequest())), error => error instanceof AppError && !error.message.includes('SECRET'));
+  await assert.rejects(createCcgLookupEnforcer(async () => actor, () => ({ ...config, enabled: false })).enforce(execution(lookupRequest())), AppError);
+});
+
+test('lookup usa somente propósito autorizado, projeta resultado e limpa cópias de material sintético', async () => {
+  const scope = configuredCcgScope(config), resource = { configuration: config, scope };
+  let reads = 0; let key: Buffer | undefined; let cert: Buffer | undefined;
+  const result = await executeCcgLookup(resource, '7891234567895', () => { reads++; return pem; }, async (resolver, requested, code) =>
+    resolver.withCredential(requested, 'ccg_gtin_lookup', new AbortController().signal, async credential => {
+      key = credential.privateKeyPem; cert = credential.certificateChainPem;
+      return { ...parseCcgResponse(`<retConsGTIN xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><verAplic>OFFLINE1</verAplic><cStat>9490</cStat><xMotivo>Consulta sintética</xMotivo><dhResp>2026-12-14T13:00:00-03:00</dhResp><GTIN>${code}</GTIN><tpGTIN>13</tpGTIN><xProd>Produto sintético</xProd><NCM>00000000</NCM></retConsGTIN>`, code, '2026-12-14T16:00:00Z'), privateKey: 'SECRET', rawSoap: 'SECRET' };
+    }));
+  assert.equal(reads, 1); assert.equal(result.ncm, '00000000'); assert.deepEqual(result.cest, []);
+  assert.doesNotMatch(JSON.stringify(result), /SECRET|PRIVATE KEY|CERTIFICATE/);
+  assert.ok(key?.every(value => value === 0)); assert.ok(cert?.every(value => value === 0)); assert.match(pem, /BEGIN PRIVATE KEY/);
+  let deniedReads = 0;
+  await assert.rejects(existingManagedCcgResolver(config, () => { deniedReads++; return pem; }).withCredential(scope, 'ccg_gtin_lookup', new AbortController().signal, async () => 'never'));
+  assert.equal(deniedReads, 0);
+  for (const changed of [{ configuration: { ...config, enabled: false }, scope }, { configuration: config, scope: { ...scope, issuerId: 'foreign' } }]) {
+    await assert.rejects(executeCcgLookup(changed, '7891234567895', () => { deniedReads++; return pem; }, async () => { throw new Error('must not run'); }), AppError);
+  }
+  assert.equal(deniedReads, 0);
+});
+
+test('erros lookup usam códigos públicos, sem detalhes remotos, causas ou retry automático', async () => {
+  const resource = { configuration: config, scope: configuredCcgScope(config) };
+  for (const failure of [new Error('SECRET_RUNTIME'), new CcgError('HTTP_REFUSED', 403), new CcgError('HTTP_REFUSED', 429), new CcgError('SOAP_FAULT')]) {
+    let attempts = 0;
+    await assert.rejects(executeCcgLookup(resource, '7891234567895', () => pem, async () => { attempts++; throw failure; }), error => {
+      assert.ok(error instanceof AppError); assert.equal(error.cause, undefined); assert.doesNotMatch(error.message, /SECRET/);
+      if (failure instanceof CcgError && failure.httpStatus) assert.equal(error.code, `CCG_REMOTE_HTTP_${failure.httpStatus}`);
+      return true;
+    }); assert.equal(attempts, 1);
+  }
 });

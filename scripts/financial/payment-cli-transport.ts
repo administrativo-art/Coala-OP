@@ -24,7 +24,12 @@ export async function paymentCliFetch(url: string, init: RequestInit, fetcher: t
       || init.method !== 'GET' || init.body !== undefined) throw new PaymentCliError('A CLI permite somente GET exato de metadados do assinador REP-P.');
   }
   if (target.origin === 'https://op.coalashakes.com' && target.pathname.startsWith('/api/integrations/ccg/')) {
-    if (target.href !== 'https://op.coalashakes.com/api/integrations/ccg/wsdl-discovery' || init.method !== 'GET' || init.body !== undefined) throw new PaymentCliError('A CLI permite somente GET exato de descoberta WSDL CCG.');
+    const discovery = target.href === 'https://op.coalashakes.com/api/integrations/ccg/wsdl-discovery';
+    const lookup = target.pathname === '/api/integrations/ccg/gtin-lookup' && !target.hash
+      && [...target.searchParams.keys()].length === 1 && target.searchParams.getAll('gtin').length === 1
+      && /^\d{8,14}$/.test(target.searchParams.get('gtin') ?? '')
+      && target.search === `?gtin=${target.searchParams.get('gtin')}`;
+    if ((!discovery && !lookup) || init.method !== 'GET' || init.body !== undefined) throw new PaymentCliError('A CLI permite somente GET fixo de descoberta/GTIN CCG, com parâmetros limitados.');
   }
   try {
     // No retry: a failed or timed-out submission can already have reached the server.

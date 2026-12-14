@@ -33,4 +33,4 @@ Produtos/insumos são referenciados por ID nos consumidores de compras, estoque,
 A [verificação por grupo](../flow-verification.md) aponta testes disponíveis e lacunas na main. Execuções do worktree de correções não certificam esta base; funções ou regras isoladas não certificam o percurso completo.
 
 
-Preparação CCG e descoberta autenticada WSDL: [contrato fiscal separado](../ccg-gtin.md). A API nova de descoberta é admin/workspace/global e fechada por flags; não alimenta cadastro/lookup GS1 nem consulta GTIN, e depende de publicação/ativação futura.
+Consulta fiscal CCG: [contrato separado](../ccg-gtin.md). Descoberta WSDL publicada e binding oficial conferido; o incremento SOAP consulta um GTIN exato via API/CLI, com admin ativo/global/workspace e flag própria. Não alimenta cadastro/lookup GS1 nem grava NCM/CEST; resultado real depende de rollout e chamada autorizada.
