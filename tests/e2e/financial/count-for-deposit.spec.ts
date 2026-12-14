@@ -115,11 +115,11 @@ test("contagem progressiva repete sem fechar e segue para composição e boleto 
   await expect(page.getByRole("combobox", {name:"Unidade",exact:true})).toHaveText("Todas as unidades", {timeout:120_000});
   await expect(page.getByText("Dias aguardando contagem",{exact:true})).toHaveCount(0);
   expect(model.writes).toHaveLength(0);
-  await expect(page.getByRole("group",{name:"Contagem",exact:true}).getByRole("link",{name:new RegExp(countUnit.name)})).toBeVisible();
+  await expect(page.getByRole("group",{name:"Em contagem",exact:true}).getByRole("link",{name:new RegExp(countUnit.name)})).toBeVisible();
   await page.screenshot({path:`${evidence}/hub-desktop.png`});
   await page.setViewportSize({width:390,height:844}); await page.screenshot({path:`${evidence}/hub-mobile.png`});
   await page.setViewportSize({width:1280,height:720});
-  await page.getByRole("group",{name:"Contagem",exact:true}).getByRole("link",{name:new RegExp(countUnit.name)}).click();
+  await page.getByRole("group",{name:"Em contagem",exact:true}).getByRole("link",{name:new RegExp(countUnit.name)}).click();
   await expect(page).toHaveURL(new RegExp(model.session().id), { timeout: 120_000 });
   await page.screenshot({ path: `${evidence}/count-page-desktop.png` });
   const dialog = await openEntry(page), date = dialog.getByLabel("Data do malote");

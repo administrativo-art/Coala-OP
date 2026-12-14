@@ -1,6 +1,8 @@
 export const COUNTING_HUB = "/dashboard/financial/cash-counting-sessions";
 export function countingHubView(canCount: boolean, canBank: boolean, requested: string | null) {
-  return canBank && (!canCount || requested === "depositos") ? "deposits" : canCount ? "counts" : "denied";
+  // The global deposits list is kept only for profiles that cannot count (bank-only); everyone else works from the Kanban and the session flow.
+  void requested;
+  return canCount ? "counts" : canBank ? "deposits" : "denied";
 }
 export function legacyCountingHref(search: string, hash: string, options: { sessionId?: string; newSession?: boolean; deposits?: boolean }) {
   const params = new URLSearchParams(search);
