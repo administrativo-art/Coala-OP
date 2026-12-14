@@ -5,7 +5,7 @@
       "source": "src/app/api/registry/[...path]/route.ts",
       "methods": ["GET", "POST", "PATCH", "DELETE"],
       "owner": "development-technology",
-      "reason": "Rota curinga legada alterada para bloquear escrita direta dos campos de grupo comercial e restringir PATCH de entidades ao workspace explícito do ator, com workspaceId imutável; migração completa para secureRoute exige contrato por recurso e permanece dívida delimitada.",
+      "reason": "Rota curinga legada alterada para bloquear escrita direta dos campos de grupo comercial e restringir PATCH de entidades ao workspace explícito do ator, com workspaceId imutável; também protege criação/PATCH de contagem por contrato v2 e serviço autoritativo, com dono/unidade/snapshot imutáveis. Migração completa para secureRoute exige contrato por recurso e permanece dívida delimitada, sem alteração do prazo ou dos métodos da exceção.",
       "expiresAt": "2027-01-31"
     }
   ]

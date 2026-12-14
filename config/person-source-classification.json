@@ -70,7 +70,16 @@
     "task-history-actors-gap",
     "task-watchers-gap",
     "task-user-assignees-gap",
-    "stock-return-idempotency-actors-gap"
+    "stock-return-idempotency-actors-gap",
+    "stock-count-operators-gap",
+    "stock-count-creators-gap",
+    "stock-count-updaters-gap",
+    "stock-count-completers-gap",
+    "stock-count-reviewers-gap",
+    "catalog-product-creators-gap",
+    "catalog-product-updaters-gap",
+    "catalog-base-creators-gap",
+    "catalog-base-updaters-gap"
   ],
   "staticCollectionConstants": [
     { "file": "src/features/financial/beneficiaries/repository.server.ts", "name": "PROFILE_COLLECTION", "value": "supplierPaymentProfiles" },

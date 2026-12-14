@@ -7,10 +7,12 @@ import {
   syncStockCountTaskSafely,
 } from '@/features/stock-count/lib/task-sync';
 import {
-  completeStockCountSession,
-  isStockCountOwner,
+  saveWebStockCount,
+  cancelStockCountSession,
 } from '@/features/stock-count/lib/finalize';
 import { type StockAuditSession } from '@/types';
+import { startStockCountSession } from '@/features/stock-count/session-builder.server';
+import { stockCountPublicError } from '@/features/stock-count/quantity-contract';
 import { normalizeMeasurementUnit } from '@/lib/conversion';
 import { canAccessUnit } from '@/lib/unit-access';
 import { parseBaseProductStockLevels, BaseProductPolicyValidationError, writableBaseProductPayload } from '@/lib/base-product-stock-levels';
@@ -236,6 +238,23 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   if (!userContext) return jsonError('Não autorizado.', 401);
   if (!canUseRegistryResource(userContext, resource, 'create')) return permissionError();
   const rawBody = await request.json().catch(() => ({})) as Record<string, any>;
+  if (resource === 'stock-audit') {
+    if (rawBody.quantityContractVersion !== 2 || typeof rawBody.kioskId !== 'string'
+      || Object.keys(rawBody).some(key => !['kioskId', 'quantityContractVersion', 'restartSessionId'].includes(key))) {
+      return jsonError('Atualize a tela para iniciar uma contagem com medida protegida.', 409);
+    }
+    try {
+      const result = await startStockCountSession({ context: userContext, kioskId: rawBody.kioskId,
+        restartSessionId: typeof rawBody.restartSessionId === 'string' ? rawBody.restartSessionId : undefined, source: 'web' });
+      if (result.replaced) await cancelStockCountTaskSafely({ context: userContext, sessionId: result.replaced.id, taskId: result.replaced.taskId, label: 'restart' });
+      await syncStockCountTaskSafely({ context: userContext, session: result.session, label: 'create' });
+      return NextResponse.json({ id: result.session.id, session: result.session, resumed: result.resumed }, { status: result.resumed ? 200 : 201 });
+    } catch (error) {
+      const failure = stockCountPublicError(error, 'start');
+      return jsonError(failure.message, failure.status);
+    }
+  }
+
   if (resource === 'entities' && ('supplierGroupId' in rawBody || 'establishmentLabel' in rawBody)) {
     return jsonError('Vínculo comercial deve ser alterado pela rota de grupos.', 400);
   }
@@ -285,32 +304,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     }
   }
 
-  const stockAuditPayload = resource === 'stock-audit'
-    ? {
-        kioskId: String(body.kioskId ?? '').trim(),
-        kioskName: String(body.kioskName ?? '').trim(),
-        status: 'pending_review',
-        auditedBy: {
-          userId: userContext.userDoc.id,
-          username: userContext.userDoc.username,
-        },
-        startedAt: new Date().toISOString(),
-        items: Array.isArray(body.items) ? body.items : [],
-      }
-    : body;
-  if (resource === 'stock-audit' && (!stockAuditPayload.kioskId || !stockAuditPayload.kioskName || stockAuditPayload.items.length === 0)) {
-    return jsonError('Unidade e itens da contagem são obrigatórios.');
-  }
-  if (resource === 'stock-audit' && !canAccessUnit(
-    userContext.userDoc,
-    stockAuditPayload.kioskId,
-    { isDefaultAdmin: userContext.isDefaultAdmin },
-  )) {
-    return permissionError();
-  }
-
   const ref = await dbAdmin.collection(collectionName).add({
-    ...stockAuditPayload,
+    ...body,
     ...(resource === 'base-products' ? {
       stockLevels: replenishmentPolicyEnabled()
         ? Object.fromEntries(Object.entries(baseProductLevels ?? {}).map(([key, level]) =>
@@ -325,15 +320,6 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     createdAt: new Date().toISOString(),
     createdBy: userContext.decoded.uid,
   });
-
-  if (resource === 'stock-audit') {
-    const createdSnap = await ref.get();
-    await syncStockCountTaskSafely({
-      context: userContext,
-      session: { id: ref.id, ...(createdSnap.data() ?? {}) } as StockAuditSession,
-      label: 'create',
-    });
-  }
 
   if (resource === 'base-products') {
     try {
@@ -378,50 +364,12 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
   }
 
   if (resource === 'stock-audit') {
-    const existingSnap = await dbAdmin.collection(collectionName).doc(id).get();
-    if (!existingSnap.exists) return jsonError('Sessão de contagem não encontrada.', 404);
-    const existingSession = {
-      id: existingSnap.id,
-      ...(existingSnap.data() ?? {}),
-    } as StockAuditSession;
-    if (!isStockCountOwner(userContext, existingSession)) {
-      return jsonError('Somente a pessoa que iniciou a contagem pode alterá-la ou concluí-la.', 403);
-    }
-
-    if (body.status === 'completed') {
-      try {
-        const result = await completeStockCountSession({
-          context: userContext,
-          sessionId: id,
-          items: body.items,
-        });
-        await syncStockCountTaskSafely({
-          context: userContext,
-          session: result.session,
-          label: 'complete',
-        });
-        return NextResponse.json({ ok: true, alreadyCompleted: result.alreadyCompleted });
-      } catch (error) {
-        return jsonError(
-          error instanceof Error ? error.message : 'Não foi possível concluir a contagem.',
-          errorStatus(error),
-        );
-      }
-    }
-
-    if (!Array.isArray(body.items)) return jsonError('Os itens da contagem são obrigatórios.');
-    await dbAdmin.collection(collectionName).doc(id).update({
-      items: body.items,
-      updatedAt: new Date().toISOString(),
-      updatedBy: userContext.userDoc.id,
-    });
-    const updatedSnap = await dbAdmin.collection(collectionName).doc(id).get();
-    await syncStockCountTaskSafely({
-      context: userContext,
-      session: { id: updatedSnap.id, ...(updatedSnap.data() ?? {}) } as StockAuditSession,
-      label: 'update',
-    });
-    return NextResponse.json({ ok: true });
+    try {
+      const result = await saveWebStockCount({ context: userContext, sessionId: id, body });
+      await syncStockCountTaskSafely({ context: userContext, session: result.session,
+        label: result.session.status === 'completed' ? 'complete' : 'update' });
+      return NextResponse.json({ ok: true, session: result.session, alreadyCompleted: result.alreadyCompleted });
+    } catch (error) { return jsonError(error instanceof Error ? error.message : 'Não foi possível salvar a contagem.', errorStatus(error)); }
   }
 
   let normalizedEntityDocument = '';
@@ -552,19 +500,14 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   const collectionName = collectionMap[resource];
   if (!collectionName || !id) return jsonError('Recurso ou ID inválido.', 404);
 
-  const existingSnap =
-    resource === 'stock-audit'
-      ? await dbAdmin.collection(collectionName).doc(id).get()
-      : null;
-
   if (resource === 'stock-audit') {
-    if (!existingSnap?.exists) return jsonError('Sessão de contagem não encontrada.', 404);
-    const existingSession = {
-      id: existingSnap.id,
-      ...(existingSnap.data() ?? {}),
-    } as StockAuditSession;
-    if (!isStockCountOwner(userContext, existingSession)) {
-      return jsonError('Somente a pessoa que iniciou a contagem pode cancelá-la.', 403);
+    try {
+      const result = await cancelStockCountSession({ context: userContext, sessionId: id });
+      if (!result.alreadyCancelled) await cancelStockCountTaskSafely({ context: userContext, sessionId: id, taskId: result.taskId, label: 'delete' });
+      return NextResponse.json({ ok: true, cancelled: true, alreadyCancelled: result.alreadyCancelled });
+    } catch (error) {
+      const failure = stockCountPublicError(error, 'cancel');
+      return jsonError(failure.message, failure.status);
     }
   }
 
@@ -578,16 +521,6 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     }, { merge: true });
   } else {
     await dbAdmin.collection(collectionName).doc(id).delete();
-  }
-
-  if (resource === 'stock-audit') {
-    const existingData = existingSnap?.data() as Partial<StockAuditSession> | undefined;
-    await cancelStockCountTaskSafely({
-      context: userContext,
-      sessionId: id,
-      taskId: existingData?.taskId,
-      label: 'delete',
-    });
   }
 
   return NextResponse.json({ ok: true });

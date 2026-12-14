@@ -49,7 +49,7 @@ function toSession(
     id: document.id,
     kioskId: String(data.kioskId ?? ""),
     kioskName: String(data.kioskName ?? data.kioskId ?? ""),
-    status: data.status === "completed" ? "completed" : "pending_review",
+    status: data.status === "completed" ? "completed" : data.status === "superseded" ? "superseded" : "pending_review",
     auditedBy: {
       userId: String(data.auditedBy?.userId ?? ""),
       username: String(data.auditedBy?.username ?? ""),
@@ -63,6 +63,7 @@ function toSession(
   return {
     ...common,
     items: Array.isArray(data.items) ? data.items : [],
+    ...(data.quantityContractVersion === 2 ? { quantityContractVersion: 2 as const } : {}),
   };
 }
 

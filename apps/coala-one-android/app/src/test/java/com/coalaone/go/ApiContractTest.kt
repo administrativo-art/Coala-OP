@@ -28,7 +28,14 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.File
 
 class ApiContractTest {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = true }
+    @Test fun startCountOmitsNullRestartAndPreservesExplicitRestartId() {
+        val fresh = json.encodeToJsonElement(StartCountRequest("unit")).jsonObject
+        assertEquals(setOf("kioskId"), fresh.keys)
+        assertEquals("unit", fresh.getValue("kioskId").jsonPrimitive.content)
+        val restart = json.encodeToJsonElement(StartCountRequest("unit", "legacy-session")).jsonObject
+        assertEquals("legacy-session", restart.getValue("restartSessionId").jsonPrimitive.content)
+    }
     @Test fun allYearPayrollNoticesKeepNonfinalAndRepliesSeparate() = runTest {
         val hash = "a".repeat(64)
         val rows = listOf("not_started", "sent", "preparing", "creating", "uncertain", "storage_uncertain", "signed", "refused")
@@ -245,7 +252,7 @@ class ApiContractTest {
         assertTrue(json.encodeToString(restoredV1.copy(offline = restoredV1.offline?.copy(scope = "pilot"))).contains("\"scope\":\"pilot\""))
         val item = purchase().items.first()
         assertEquals(item.localId, item.copy(quantity = 2.0).localId)
-        val fixtures = buildJsonObject { put("count", json.encodeToJsonElement(count)); put("purchase", json.encodeToJsonElement(purchase())); put("receive", json.encodeToJsonElement(receive)); put("pair", json.encodeToJsonElement(pair)); put("cancel", json.encodeToJsonElement(SessionRequest("count"))); put("start", json.encodeToJsonElement(StartCountRequest("unit"))); put("link", json.encodeToJsonElement(LinkWithdrawal("purchase", WithdrawalLink("a".repeat(64), "2026-10-01"))))
+        val fixtures = buildJsonObject { put("count", json.encodeToJsonElement(count)); put("purchase", json.encodeToJsonElement(purchase())); put("receive", json.encodeToJsonElement(receive)); put("pair", json.encodeToJsonElement(pair)); put("cancel", json.encodeToJsonElement(SessionRequest("count"))); put("start", json.encodeToJsonElement(StartCountRequest("unit"))); put("startRestart", json.encodeToJsonElement(StartCountRequest("unit", "legacy-session"))); put("link", json.encodeToJsonElement(LinkWithdrawal("purchase", WithdrawalLink("a".repeat(64), "2026-10-01"))))
             // Ponto and Solicitações: built by the same rules the screens use, checked against the server schemas.
             val today = java.time.LocalDate.parse("2026-10-19"); val uuid = "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e"
             put("marking", json.encodeToJsonElement(MarkingRequest(uuid, "2026-10-19", "unit-1")))

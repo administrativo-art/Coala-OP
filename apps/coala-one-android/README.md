@@ -49,6 +49,8 @@ O teste Firebase instrumentado exige o Auth Emulator local na porta 9099, projet
 
 O build verifica o digest público SHA-256 fixado após comparação com o APK antigo: `be5954ed83849474315dab9f6ed08e49d0de7b2401dc2915cacbe81ad2695837`. Compara também com o instalador Go existente (ou `COALA_CURRENT_APK`) se disponível. Nome do certificado sozinho não comprova a mesma chave. Nunca inspeciona a chave privada.
 
+Entrega combinada: versão64/0.3.59, mínimo obrigatório63 preservado da captura documental já publicada. APK e hash de metadados são preparados juntos. No início normal de contagem, `restartSessionId` ausente não é serializado como null; reinício explícito preserva o ID string e o schema do servidor continua estrito.
+
 Instalador preparado em `public/app/CoalaGo.apk`, usado pela página `/app` e pelo atualizador. Metadados em `src/lib/mobile-app-release.ts` devem acompanhar versão Gradle e hash SHA-256 do APK; testes impedem divergência. Preparação local não publica o link em produção. Consulte o [roteiro](../../docs/engineering/coala-go-device-migration.md) e a [matriz](../../docs/engineering/coala-go-parity.md).
 
 A captura documental de sangrias requer o release **0.3.58/code 63** ou superior; seu lançamento define `minVersionCode=63` porque versões anteriores não enviam a origem obrigatória. Atualização mantém a fila e os rascunhos. Notas já analisadas pelo fluxo anterior continuam com revisão e confirmação manuais, sem conversão automática em nova evidência.

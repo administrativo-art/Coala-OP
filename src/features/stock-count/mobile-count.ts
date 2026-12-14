@@ -1,6 +1,8 @@
 import { z } from "zod";
 
-import type { MovementType, Product, StockAuditItem } from "@/types";
+import type { MovementType, Product, StockAuditItem, StockAuditSession } from "@/types";
+import { normalizeStockCountItems, roundCount, stockCountItemForDisplay } from './quantity-contract';
+import { measuredInputFromDisplay } from './input-contract';
 
 /** Reasons the app offers for a shortage; the first is the default, as in the web count. */
 export const MOBILE_COUNT_EXIT_REASONS = [
@@ -15,7 +17,7 @@ export const MOBILE_COUNT_EXIT_REASONS = [
 export type MobileCountExitReason = (typeof MOBILE_COUNT_EXIT_REASONS)[number]["value"];
 const exitReasonValues = MOBILE_COUNT_EXIT_REASONS.map((reason) => reason.value) as [MobileCountExitReason, ...MobileCountExitReason[]];
 
-const quantity = z.number().finite().min(0).max(1_000_000);
+const quantity = z.number().finite().min(0).max(1_000_000_000_000);
 const notes = z.string().trim().max(240);
 const documentId = z.string().trim().min(1).max(300).regex(/^[^/]+$/);
 
@@ -33,7 +35,7 @@ export const mobileCountEntrySchema = z.object({
   }
 });
 
-export const startMobileCountSchema = z.object({ kioskId: documentId }).strict();
+export const startMobileCountSchema = z.object({ kioskId: documentId, restartSessionId: documentId.optional() }).strict();
 
 export const saveMobileCountSchema = z.object({
   sessionId: documentId,
@@ -98,25 +100,29 @@ export function applyMobileCountEntries(sessionItems: StockAuditItem[], entries:
   const known = new Set(sessionItems.map((item) => item.lotId));
   if (entries.some((entry) => !known.has(entry.lotId))) return { ok: false as const, error: "A contagem contém um lote que não pertence a esta sessão." };
 
-  const items: StockAuditItem[] = [];
-  for (const item of sessionItems) {
-    const entry = byLot.get(item.lotId);
-    const exit = entry?.exitQuantity ?? 0;
-    const added = entry?.entryQuantity ?? 0;
-    const finalQuantity = Math.round((Number(item.systemQuantity) - exit + added) * 1_000_000) / 1_000_000;
-    if (finalQuantity < 0) return { ok: false as const, error: `A saída de ${item.productName} é maior que a quantidade em estoque.` };
-    items.push({
-      ...item,
-      finalQuantity,
-      divergences: entry && exit > 0 ? [{ id: "mobile-exit", reason: entry.exitReason, quantity: exit, notes: entry.exitNotes }] : [],
-      adjustments: entry && added > 0 ? [{ id: "mobile-entry", reason: "ENTRADA_CORRECAO", quantity: added, notes: entry.entryNotes }] : [],
+  try {
+    const proposed = sessionItems.map(item => {
+      const view = stockCountItemForDisplay(item);
+      const entry = byLot.get(item.lotId);
+      const exit = entry?.exitQuantity ?? 0;
+      const added = entry?.entryQuantity ?? 0;
+      const finalQuantity = roundCount(view.systemQuantity - exit + added);
+      const unchanged = entry && exit === view.divergences.reduce((sum, row) => sum + (row.quantity ?? 0), 0)
+        && added === view.adjustments.reduce((sum, row) => sum + (row.quantity ?? 0), 0)
+        && entry.exitReason === (view.divergences[0]?.reason ?? 'SAIDA_CONSUMO')
+        && entry.exitNotes === (view.divergences[0]?.notes ?? '') && entry.entryNotes === (view.adjustments[0]?.notes ?? '');
+      return { ...item, finalQuantity,
+        divergences: unchanged ? view.divergences : entry && exit > 0 ? [{ id: 'mobile-exit', reason: entry.exitReason, quantity: exit, notes: entry.exitNotes }] : [],
+        adjustments: unchanged ? view.adjustments : entry && added > 0 ? [{ id: 'mobile-entry', reason: 'ENTRADA_CORRECAO' as const, quantity: added, notes: entry.entryNotes }] : [] };
     });
-  }
-  return { ok: true as const, items };
+    const session = { items: sessionItems, quantityContractVersion: 2 } as StockAuditSession;
+    return { ok: true as const, items: normalizeStockCountItems(session, proposed.map(measuredInputFromDisplay)) };
+  } catch (error) { return { ok: false as const, error: error instanceof Error ? error.message : 'Medida da contagem inválida.' }; }
 }
 
 /** What the app shows for each lot; the stored divergences collapse back to one exit and one entry. */
 export function toMobileCountItem(item: StockAuditItem) {
+  item = stockCountItemForDisplay(item);
   const exit = item.divergences?.[0];
   const entry = item.adjustments?.[0];
   return {
