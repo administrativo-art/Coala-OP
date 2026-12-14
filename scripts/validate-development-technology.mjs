@@ -5,6 +5,7 @@ import { join } from 'node:path';
 const roles = ['doc', 'edna', 'gandalf', 'r2d2', 'rocket', 'shuri', 'trinity', 'velma'];
 const financialRoles = ['diana', 'hermione', 'leia', 'monica', 'pepper', 'sherlock', 'spock', 'tony'];
 const rhRoles = ['natasha', 'peggy'];
+const operationalRoles = ['c3po'];
 const departmentHeads = ['nick', 'tars'];
 const reviewers = new Set(['doc', 'gandalf', 'rocket', 'trinity', 'velma']);
 // Revisores que consultam fontes externas (requisitos e normas oficiais).
@@ -29,8 +30,8 @@ function projectFiles(directory, extension) {
 
 assert.deepEqual(
   projectFiles('.codex/agents', '.toml'),
-  [...roles, ...financialRoles, ...rhRoles, ...departmentHeads].sort(),
-  'Os perfis Codex de desenvolvimento, financeiro, marketing e RH devem coincidir',
+  [...roles, ...financialRoles, ...rhRoles, ...operationalRoles, ...departmentHeads].sort(),
+  'Os perfis Codex de desenvolvimento, financeiro, marketing, RH e Operacional devem coincidir',
 );
 assert.deepEqual(projectFiles('.claude/agents', '.md'), roles, 'Os oito perfis Claude devem coincidir');
 
@@ -125,4 +126,19 @@ for (const role of departmentHeads) {
   assert.doesNotMatch(codexAgent, /^model\s*=/m, `${role}: modelo deve ser escolhido por tarefa`);
 }
 
-console.log('Perfis Codex válidos: oito de desenvolvimento, oito financeiros, TARS, Nick, Natasha e Peggy.');
+for (const role of operationalRoles) {
+  const agent = read(join('.codex/agents', `${role}.toml`));
+  assert.equal(tomlValue(agent, 'name'), `"${role}"`);
+  assert.equal(tomlValue(agent, 'sandbox_mode'), '"read-only"');
+  assert.match(agent, /^developer_instructions\s*=\s*"""[\s\S]+"""/m);
+  assert.match(agent, /\[agents\]\s*enabled\s*=\s*false/m);
+  assert.match(agent, /Não delegue nem invoque outros agentes\./);
+  assert.doesNotMatch(agent, /^model(?:_reasoning_effort)?\s*=/m, `${role}: herdar modelo e esforço do projeto`);
+}
+const operationalGuide = 'docs/engineering/operational-department.md';
+read(operationalGuide);
+assert.ok(read('docs/engineering/agent-names.md').includes('C-3PO'));
+assert.ok(read('docs/engineering/nemo-routing.md').includes(`](${operationalGuide.replace('docs/engineering/', '')})`));
+assert.ok(read('workspace/AGENTS.md').includes(operationalGuide));
+
+console.log('Perfis Codex válidos: oito de desenvolvimento, oito financeiros, TARS, Nick, Natasha, Peggy e C-3PO. Validação estática; carregamento nativo não comprovado.');

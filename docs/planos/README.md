@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Setor Operacional — cadastro e curadoria de insumos](plano-setor-operacional-cadastro-insumos.md) | Operações e Estoque; inventário de campos base/derivado e roteiro do agente em especificação |
 | [Compra local: leitura da nota e estabelecimentos do fornecedor](plano-compra-local-leitura-nota.md) | Coala Go, Compras e agrupamento comercial de fornecedores |
 | [Conferência diária da base e encerramento PDV](plano-fechamento-conferencia-pdv.md) | Atualizado14/12: núcleo/ficha publicados; backend C/fundo/bridge limitado/reparo coupon-only locais validados; UI revisão CI rollout e prova D−1 pendentes |
 | [Conferência Stone dos canais do caixa](plano-conferencia-stone-caixa.md) | Financeiro, caixa e conciliação de capturas |
