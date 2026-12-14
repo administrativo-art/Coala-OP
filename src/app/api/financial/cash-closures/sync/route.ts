@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type StaticRouteContext = { params: Promise<Record<string, never>> };
-type SyncInput = { kioskId: string; date: string };
+type SyncInput = ReturnType<typeof syncCashClosureSchema.parse>;
 
 const contract = defineSecurityContract({
   schemaVersion: 1,
@@ -61,6 +61,7 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
     workspaceId: security.actor.workspace_id,
     kioskId: security.input.kioskId,
     date: security.input.date,
+    createOnly: security.input.createOnly,
     actor: cashClosureActor(security.actor),
     // Notes the operators attached to sangrias in the app are reconciled as soon as the day is in.
     context: security.actor,
@@ -71,6 +72,7 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
     operators: result.operators,
     electronicChannels: electronicChannelAudits(result.lines),
     created: result.created,
+    didImport: result.didImport,
     sourceChanged: result.sourceChanged,
     nativeSourceStatus: result.nativeSourceStatus,
   });

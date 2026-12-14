@@ -446,6 +446,15 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
   );
 
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
+    if (options.createOnly) {
+      const [metadata] = await transaction.getAll(ref, { fieldMask: ["workspaceId", "kioskId", "date", "pdvFilialId"] });
+      if (metadata.exists && (metadata.get("workspaceId") !== built.workspaceId || metadata.get("kioskId") !== built.kioskId
+        || metadata.get("date") !== built.date || metadata.get("pdvFilialId") !== built.pdvFilialId)) {
+        throw new AppError({ code: "CASH_CLOSURE_CREATE_ONLY_SCOPE_CHANGED",
+          kind: metadata.get("workspaceId") !== built.workspaceId ? "AUTHORIZATION" : "CONFLICT",
+          safeMessage: "O fechamento existente não corresponde ao escopo solicitado. Nenhuma importação foi aplicada." });
+      }
+    }
     const [closureSnapshot, lineSnapshot, operatorSnapshot, periodPolicySnapshot, withdrawalSnapshot] = await Promise.all([
       transaction.get(ref),
       transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)),

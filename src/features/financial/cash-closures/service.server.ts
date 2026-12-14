@@ -53,6 +53,7 @@ export async function syncCashClosure(input: {
   workspaceId: string;
   kioskId: string;
   date: string;
+  createOnly?: boolean;
   actor: CashClosureActor;
   /** Quando presente, as notas vinculadas no aplicativo são conciliadas assim que o dia é sincronizado. */
   context?: ServerUserContext;
@@ -72,12 +73,12 @@ export async function syncCashClosure(input: {
       operatorNameById,
       cashMovements: source.cashMovements, collectedDates: source.collectedDates, movementDates: source.movementDates, nativeConferences: source.officialRaw,
     });
-    const result = await upsertClosureFromPdv(built, input.actor, { nativeConferences: source.officialRaw });
+    const result = await upsertClosureFromPdv(built, input.actor, { nativeConferences: source.officialRaw, createOnly: input.createOnly });
     // Best effort: a sangria that cannot be reconciled automatically stays open for the finance panel.
-    if (input.context) await autoLinkAppPreLinks(result.closure.id, input.context).catch(() => undefined);
+    if (!input.createOnly && input.context) await autoLinkAppPreLinks(result.closure.id, input.context).catch(() => undefined);
     return { ...result, nativeSourceStatus: source.nativeStatus };
   } catch (error) {
-    await recordCashClosureSyncError({
+    if (!input.createOnly) await recordCashClosureSyncError({
       workspaceId: input.workspaceId,
       kioskId: kiosk.id,
       kioskName: kiosk.name,

@@ -12,6 +12,7 @@ const { upsertClosureFromPdv } = await import("../../src/features/financial/cash
 const { createCashConferenceCollector } = await import("../../src/features/financial/cash-closures/daily-conference.server.ts");
 const { repairCashImport } = await import("../../src/features/financial/cash-closures/import-repair.server.ts");
 const { countKey } = await import("../../src/features/financial/cash-counting-sessions/deposit-source.server.ts");
+const { POST: SYNC } = await import("../../src/app/api/financial/cash-closures/sync/route.ts");
 const { PATCH } = await import("../../src/app/api/financial/cash-closures/[closureId]/route.ts");
 const { stoneCashProof } = await import("../../src/features/financial/cash-closures/stone-cash-evidence.ts");
 const { createCashCountingSession } = await import("../../src/features/financial/cash-counting-sessions/repository.server.ts");
@@ -19,7 +20,7 @@ const { POST } = await import("../../src/app/api/financial/cash-closures/[closur
 const date = "2026-11-28", uid = "repair-demo", context = { decoded: { uid }, userDoc: {}, permissions: {}, isDefaultAdmin: true, workspace_id: "coala" }, owned = [], closures = [];
 const originalFetch = globalThis.fetch, env = { PDVLEGAL_COD_EMPRESA: "demo", PDVLEGAL_TOKEN: "demo", PDVLEGAL_USERNAME: "demo", PDVLEGAL_PASSWORD: "demo" }, previousEnv = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
 let active, token, providerCalls = 0;
-const limitedUsers = [], limitedTokens = [];
+const limitedUsers = [], limitedTokens = [], syncKiosks = [];
 function coupon(id, value, day = date) { return { codcupom: id, usuariorecebimento_id: 42, terminal_id: "A", dtrecebimento: `${day}T${id === 1 ? "16:00:00" : "21:55:00"}`, valortotal: value, formaPgtos: [{ nome: "DINHEIRO", valortotal: value }] }; }
 async function fixture(name, legacy = false, refDate = date) {
   const date = refDate;
@@ -56,10 +57,14 @@ test.before(async () => {
     const url = String(input); if (!url.startsWith("https://api.tabletcloud.com.br")) return originalFetch(input,init); providerCalls++;
     if (url.endsWith("/token")) return Response.json({ access_token: "demo" });
     if (url.includes("/conferenciacaixa/")) return Response.json(active.native);
-    if (url.includes("/cupom/")) return Response.json(active.coupons);
+    if (url.includes("/cupom/")) {
+      if(active.beforeCoupons){const callback=active.beforeCoupons;delete active.beforeCoupons;await callback();}
+      return active.failCoupons ? new Response("provider-body-must-not-leak",{status:503}) : Response.json(active.coupons);
+    }
     if (url.includes("getSuprimento")) return Response.json(active.raw.supplies);
     if (url.includes("getSangria")) return Response.json(active.raw.withdrawals);
     if (url.includes("forma")) return Response.json(active.raw.paymentMethods);
+    if (url.includes("/usuariopdv/get")) return Response.json([]);
     throw Error("Unexpected mock endpoint");
   };
 });
@@ -71,6 +76,7 @@ test.after(async () => {
     for (const doc of (await db.collection("cashClosureAuditLogs").where("closureId","==",id).limit(100).get()).docs) await doc.ref.delete();
     await db.collection("cashClosureMonthlySummaries").doc(`coala_${unit}_2026_${month}`).delete(); await db.collection("cashClosureUnitSummaries").doc(`coala_${unit}`).delete();
   }
+  for (const id of syncKiosks) await main.collection("kiosks").doc(id).delete();
   for (const id of limitedUsers) { await main.collection("users").doc(id).delete(); await main.collection("profiles").doc(id).delete(); await authAdmin.deleteUser(id); }
   await main.collection("users").doc(uid).delete(); await main.collection("profiles").doc(uid).delete(); await authAdmin.deleteUser(uid);
 });
@@ -240,4 +246,45 @@ test("item5 rejects blank or padded session and batch units even for a global ad
   await session.set({workspaceId:"coala",kioskIds:[value.unit],batchIds:[bid]});
   await batch.set({workspaceId:"coala",countingSessionId:sid,kioskId:value.unit});
   assert.equal((await request(value,{action:"preview"})).status,200);
+});
+
+
+async function syncRequest(value){
+  return SYNC(new NextRequest("http://localhost/api/financial/cash-closures/sync",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({kioskId:value.unit,date:value.scope.date,createOnly:true})}),{params:Promise.resolve({})});
+}
+async function syncKiosk(value){await main.collection("kiosks").doc(value.unit).set({workspaceId:"coala",pdvFilialId:"101"});syncKiosks.push(value.unit);}
+
+test("createOnly HTTP preserves a concurrent late-created approved closure byte-exact including human, Stone and deposit",async()=>{
+  const value=active=await fixture("create-only-late");await syncKiosk(value);
+  const cardCoupon={...coupon(3,50),formaPgtos:[{nome:"CARTAO DEBITO",valortotal:50}]};
+  value.native[0].itens.push({codformapgto:2,descricaoformapgto:"CARTAO DEBITO",valorpdv:50,valorinformado:0,diferenca:-50});
+  await upsertClosureFromPdv(buildCashClosureFromPdv([coupon(1,80),cardCoupon],{...value.scope,nativeConferences:value.native}),{userId:uid,userName:"Demo"},{nativeConferences:value.native});
+  const cardRef=value.parent.collection("lines").doc("42_debit_card"),card=(await cardRef.get()).data();
+  const proof=stoneCashProof({line:card,evidence:{eligible:true,reason:"complete_individual_gross",pdvFactIds:["late-fact"],stoneSaleIds:["late-sale"],grossAmountCents:5000},reviewId:"late-review",reviewRevision:1,reviewFingerprint:"review",pdvFactsFingerprint:"facts",pdvAttributionFingerprint:"attr",mappingFingerprint:"map",now:"2026-12-14T12:00:00Z"});
+  await cardRef.update({stoneCountProof:proof,countedCents:5000,countedBy:"system:stone-cash-proof",countedAt:proof.checkedAt});
+  await value.line.update({countedCents:8100,countedBy:"original-human",countedAt:"2026-12-01T12:00:00Z"});
+  await value.parent.collection("cashClosureOperators").doc("42").update({status:"approved",approvedBy:"original-approver",approvedAt:"2026-12-01T13:00:00Z"});
+  await value.parent.update({status:"approved",finalizedOperatorCount:1,"cashDeposit.eligibleCashCents":8100,"cashDeposit.batchId":"original-deposit"});
+  const parent=(await value.parent.get()).data(),lines=(await value.parent.collection("lines").limit(10).get()).docs.map(doc=>({id:doc.id,data:doc.data()})),operators=(await value.parent.collection("cashClosureOperators").limit(10).get()).docs.map(doc=>({id:doc.id,data:doc.data()}));
+  const auditBefore=(await db.collection("cashClosureAuditLogs").where("closureId","==",value.id).limit(50).get()).size;
+  await db.recursiveDelete(value.parent);assert.equal((await value.parent.get()).exists,false);
+  value.beforeCoupons=async()=>{const batch=db.batch();batch.set(value.parent,parent);for(const row of lines)batch.set(value.parent.collection("lines").doc(row.id),row.data);for(const row of operators)batch.set(value.parent.collection("cashClosureOperators").doc(row.id),row.data);await batch.commit();};
+  const response=await syncRequest(value);assert.equal(response.status,200);const result=await response.json();
+  assert.equal(result.created,false);assert.equal(result.didImport,false);assert.deepEqual(result.closure,parent);
+  assert.deepEqual(result.lines.sort((a,b)=>a.id.localeCompare(b.id)),lines.map(row=>row.data).sort((a,b)=>a.id.localeCompare(b.id)));
+  assert.deepEqual(result.operators,operators.map(row=>row.data));assert.deepEqual((await value.parent.get()).data(),parent);
+  assert.equal((await db.collection("cashClosureAuditLogs").where("closureId","==",value.id).limit(50).get()).size,auditBefore);
+});
+
+test("createOnly HTTP rejects foreign metadata before unmasked transaction reads and never leaks or mutates payload",async()=>{
+  const value=active=await fixture("create-only-foreign");await syncKiosk(value);await value.parent.update({workspaceId:"foreign",privateSentinel:"foreign-private-payload"});
+  const before=await financial(value),originalTransaction=db.runTransaction.bind(db);let unmasked=0;
+  db.runTransaction=(callback,options)=>originalTransaction(async transaction=>{const get=transaction.get.bind(transaction);transaction.get=(ref,...args)=>{if(ref.path===value.parent.path||ref.path?.startsWith(value.parent.path+"/"))unmasked++;return get(ref,...args);};return callback(transaction);},options);
+  try{const response=await syncRequest(value);assert.equal(response.status,403);assert.equal((await response.text()).includes("foreign-private-payload"),false);assert.equal(unmasked,0);assert.deepEqual(await financial(value),before);}finally{db.runTransaction=originalTransaction;}
+});
+
+test("createOnly source failure writes neither a synthetic closure nor sync-error state",async()=>{
+  const value=active=await fixture("create-only-fail");await syncKiosk(value);value.failCoupons=true;
+  const before=await financial(value);let response=await syncRequest(value);assert.ok(response.status>=400);assert.deepEqual(await financial(value),before);
+  await db.recursiveDelete(value.parent);response=await syncRequest(value);assert.ok(response.status>=400);assert.equal((await value.parent.get()).exists,false);
 });

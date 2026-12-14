@@ -5,6 +5,8 @@ import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-saf
 assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository", databaseId: "coala-financeiro" });
 const { financialDbAdmin: db } = await import("../../src/lib/firebase-financial-admin.ts");
 const { dbAdmin: main } = await import("../../src/lib/firebase-admin.ts");
+const { syncCashClosure } = await import("../../src/features/financial/cash-closures/service.server.ts");
+const { syncCashClosureSchema } = await import("../../src/features/financial/cash-closures/schemas.ts");
 const { listCashClosureKioskDocuments } = await import("../../src/features/financial/cash-closures/kiosks.server.ts");
 const { POST: JOB } = await import("../../src/app/api/jobs/cash-closures/daily-sync/route.ts");
 const { buildCashClosureFromPdv } = await import("../../src/features/financial/cash-closures/build-cash-closure.ts");
@@ -210,4 +212,24 @@ test("P0 real job persists successful empty and completed bridge results with st
     const proof=(await purchase.claim.get()).get("changeSupplyEvidence")[0];assert.match(proof.movementFingerprint,/^[a-f0-9]{64}$/);assert.equal(proof.movementFingerprint.includes('"42"'),false);
     const replay=await invoke();assert.equal(replay.results[0].appPreLinks.linked,0);assert.equal((await purchase.expense.get()).get("status"),"paid");
   }finally{globalThis.fetch=originalFetch;for(const[key,value]of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value;}
+});
+
+
+async function withSyncProvider(value,callback){
+  await own(main.collection("kiosks").doc(value.kioskId)).set({workspaceId:"coala",pdvFilialId:"101"});
+  const env={PDVLEGAL_COD_EMPRESA:"demo",PDVLEGAL_TOKEN:"demo",PDVLEGAL_USERNAME:"demo",PDVLEGAL_PASSWORD:"demo"},previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]])),originalFetch=globalThis.fetch;Object.assign(process.env,env);
+  globalThis.fetch=async(input,init)=>{const url=String(input);if(!url.startsWith("https://api.tabletcloud.com.br"))return originalFetch(input,init);if(url.endsWith("/token"))return Response.json({access_token:"demo"});if(url.includes("/conferenciacaixa/"))return Response.json(value.native);if(url.includes("/cupom/"))return Response.json([value.coupon]);if(url.includes("getSuprimento"))return Response.json(value.raw.supplies);if(url.includes("getSangria"))return Response.json(value.raw.withdrawals);if(url.includes("forma"))return Response.json(value.raw.paymentMethods);return Response.json([]);};
+  try{return await callback({workspaceId:"coala",kioskId:value.kioskId,date,actor,context:{decoded:{uid:actor.userId},userDoc:{username:"Demo"},permissions:{},isDefaultAdmin:true,workspace_id:"coala"}});}finally{globalThis.fetch=originalFetch;for(const[key,value]of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value;}
+}
+
+test("createOnly creates an absent closure without invoking app auto-link even with a confirmed pending purchase",async()=>{
+  const value=fixture("create-only-no-link"),purchase=await confirmed(value);const before=(await purchase.expense.get()).data();
+  const result=await withSyncProvider(value,input=>syncCashClosure({...input,createOnly:true}));assert.equal(result.created,true);assert.equal(result.didImport,true);
+  assert.deepEqual((await purchase.expense.get()).data(),before);assert.equal((await purchase.claim.get()).exists,false);assert.equal((await value.parent.collection("withdrawals").limit(1).get()).empty,true);
+});
+
+test("createOnly defaults false and the normal sync still imports and auto-links the authorized app purchase",async()=>{
+  assert.equal(syncCashClosureSchema.parse({kioskId:"demo",date}).createOnly,false);
+  const value=fixture("create-only-default"),purchase=await confirmed(value);const result=await withSyncProvider(value,input=>syncCashClosure(input));
+  assert.equal(result.created,true);assert.equal(result.didImport,true);assert.equal((await purchase.claim.get()).exists,true);assert.equal((await purchase.expense.get()).get("status"),"paid");
 });
