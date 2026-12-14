@@ -13,6 +13,9 @@ function merge(target: Record<string, unknown>, patch: Record<string, unknown>) 
 const actor = (permissions: unknown = {}, extra: Record<string, unknown> = {}) => ({ permissions: merge(structuredClone(defaultGuestPermissions) as unknown as Record<string, unknown>, permissions as Record<string, unknown>) as unknown as PermissionSet, isDefaultAdmin: false, userDoc: {}, ...extra });
 
 test("a pasta respeita a permissão específica da origem e a interseção do comprovante financeiro", () => {
+  assert.equal(canViewContextArchive("cashWithdrawalEvidence", actor()), false);
+  assert.equal(canViewContextArchive("cashWithdrawalEvidence", actor({ financial: { view: true, inbox: { view: true } } })), true);
+  assert.equal(canViewContextArchive("cashWithdrawalEvidence", actor({ app: { localPurchase: { register: true } } })), false);
   assert.equal(canViewContextArchive("aso", actor()), false);
   assert.equal(canViewContextArchive("aso", actor({ hr: { formalization: { aso: { view: true } } } })), true);
   assert.equal(canViewContextArchive("accountant", actor({ hr: { formalization: { aso: { view: true } } } })), false);

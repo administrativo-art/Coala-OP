@@ -78,12 +78,17 @@ import javax.inject.Singleton
         Withdrawal("b".repeat(64), units[1].id, units[1].name, "2026-10-07", "14:20", 20000, "Caio Martins"), Withdrawal("c".repeat(64), units[4].id, units[4].name, "2026-10-06", "10:05", 8000, simulatedUserName)),
         listOf(AwaitingPurchase("simulation-awaiting", unit.id, "Mercado de simulação", "2026-10-01", 5000)), DateWindow("2026-10-01", "2026-10-31"), false)
     override suspend fun purchaseContext() = PurchaseContext(units, listOf(UnitRef("account", "Insumos")), units.mapIndexed { index, row -> ResultCenter(if (index == 0) "center" else "center-${row.id}", row.name, row.id) }, listOf(StockProduct("milk", "Leite integral", "1 L")))
-    override suspend fun upload(fields: Map<String, RequestBody>, documents: List<MultipartBody.Part>, expectedOwner: String?) = UploadResponse(Submission("simulation-submission", false, "pending_review", ReceiptAnalysis("Fornecedor de simulação", null, "2026-10-01", 5000, listOf(AnalysisItem("Leite integral", 10.0, "un", 500, 5000)), "high")))
+    override suspend fun upload(fields: Map<String, RequestBody>, documents: List<MultipartBody.Part>, expectedOwner: String?): UploadResponse {
+        fun field(name: String) = fields[name]?.let { body -> okio.Buffer().also(body::writeTo).readUtf8() }.orEmpty()
+        if (field("fundingSource") == "cash_withdrawal") return UploadResponse(Submission("simulation-submission", status = "awaiting_audit", kind = "cash_withdrawal_evidence",
+            evidence = CashWithdrawalEvidence(field("withdrawalSourceId"), field("unitId"), field("withdrawalDate"), "unavailable", "simulation-evidence"), submissionId = field("submissionId")))
+        return UploadResponse(Submission("simulation-submission", false, "pending_review", ReceiptAnalysis("Fornecedor de simulação", null, "2026-10-01", 5000, listOf(AnalysisItem("Leite integral", 10.0, "un", 500, 5000)), "high")))
+    }
     override suspend fun uploadStatus(submissionId: String) = UploadStatusResponse(Submission(submissionId, status = "pending_review"))
     override suspend fun supplierByCnpj(cnpj: String) = SupplierLookup("inconclusive")
     override suspend fun confirm(request: ConfirmPurchase) = PurchaseResponse(PurchaseResult("simulation-purchase", "confirmed", stockEntry = "done", stockItemCount = request.items.count { it.stock != null }))
     override suspend fun link(request: LinkWithdrawal) = PurchaseResponse(PurchaseResult(request.purchaseId, "linked", changeCents = 0))
-    override suspend fun cancelUpload(request: CancelUpload) = CancelUploadResponse(CancelledUpload("cancelled"))
+    override suspend fun cancelUpload(request: CancelUpload) = CancelUploadResponse(Submission(status = "cancelled"))
     override suspend fun schedule(year: Int, month: Int): MonthSchedule {
         val first = LocalDate.of(year, month, 1)
         val colleagues = listOf("Bia" to null, "Caio" to "#FFADAD", "Lia" to "#9BF6FF", "Rafa" to "#FDFFB6", "Duda" to "#FBCFE8", "Edna" to null, "Joana" to "#BDB2FF", "Samila" to null)

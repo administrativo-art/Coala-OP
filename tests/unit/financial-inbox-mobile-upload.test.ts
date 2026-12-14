@@ -15,6 +15,7 @@ test("mobile inbox upload accepts only strict, bounded metadata", () => {
     capturedAt: "2026-10-09T12:30:00.000Z",
     note: "Compra de insumos",
     fundingSource: "cash_withdrawal",
+    unitId: "unit-1", withdrawalSourceId: "a".repeat(64), withdrawalDate: "2026-12-14",
   }).success, true);
   assert.equal(mobileInboxUploadMetadataSchema.safeParse({
     submissionId: "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e",
@@ -22,6 +23,8 @@ test("mobile inbox upload accepts only strict, bounded metadata", () => {
     fundingSource: "cash_withdrawal",
   }).success, false);
   assert.equal(mobileInboxUploadMetadataSchema.safeParse({ submissionId: "not-a-uuid" }).success, false);
+  assert.equal(mobileInboxUploadMetadataSchema.safeParse({ submissionId: "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e", fundingSource: "cash_withdrawal" }).success, false, "a foto exige origem selecionada");
+  assert.equal(mobileInboxUploadMetadataSchema.safeParse({ submissionId: "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e", fundingSource: "company_payment", withdrawalSourceId: "a".repeat(64) }).success, false);
   assert.equal(mobileInboxUploadMetadataSchema.safeParse({
     submissionId: "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e",
     note: "x".repeat(241),

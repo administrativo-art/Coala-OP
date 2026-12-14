@@ -209,8 +209,20 @@ function filialId(value: unknown) {
   );
 }
 
+function explicitFilialId(value: unknown) {
+  const source = record(value);
+  if (!source) return null;
+  const nested = record(source.filial);
+  const values = [...["codFilial", "codfilial", "codloja", "filialId", "filial_id"].map(key => text(source[key])),
+    ...["codigo", "id"].map(key => text(nested?.[key]))].filter((entry): entry is string => Boolean(entry));
+  const distinct = [...new Set(values)];
+  return distinct.length === 1 ? distinct[0]! : null;
+}
+
 export function parsePdvCashMovements(input: {
   strict?: boolean;
+  /** App capture requires an explicit provider filial; missing metadata is never assigned by the caller's scope. */
+  requireExplicitFilial?: boolean;
   withdrawals: unknown;
   supplies: unknown;
   paymentMethods: unknown;
@@ -227,8 +239,9 @@ export function parsePdvCashMovements(input: {
   ];
   for (const source of sources) {
     source.values.forEach((value, index) => {
-      const movementFilialId = filialId(value);
+      const movementFilialId = input.requireExplicitFilial ? explicitFilialId(value) : filialId(value);
       if (input.strict && (!movementFilialId || !/^[1-9]\d*$/.test(movementFilialId) || !Number.isSafeInteger(Number(movementFilialId)))) throw new PdvSourceStageError(source.kind === "withdrawal" ? "withdrawals_validate" : "supplies_validate", "MOVEMENT_FILIAL_MISSING");
+      if (input.requireExplicitFilial && !movementFilialId) return;
       if (movementFilialId && movementFilialId !== input.filialId) return;
       const movement = parseMovement({
         value,

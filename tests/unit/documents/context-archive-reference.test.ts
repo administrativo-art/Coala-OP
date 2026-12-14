@@ -3,6 +3,19 @@ import { validContextArchiveBytes } from "../../../src/features/documents/centra
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contextFileReference, isRegionalPayrollArchiveRecord } from "../../../src/features/documents/central/context-archive-reference";
+
+test("foto de sangria referencia o original privado e rejeita redirecionamento, workspace e hash divergentes", () => {
+  const bytes = Buffer.from("synthetic-photo"), hash = createHash("sha256").update(bytes).digest("hex"), sourceId = "a".repeat(64), id = "mobile_fixture";
+  const record = { workspaceId: "w", sourceId, status: "stored", contentType: "image/png", size: bytes.byteLength, sha256: hash,
+    storagePath: `financial/cash-withdrawal-evidence/w/${sourceId}/${id}/${hash}.png` };
+  const reference = contextFileReference("cashWithdrawalEvidence", id, record, { workspaceId: "w" });
+  assert.equal(reference?.path, record.storagePath);
+  assert.equal(validContextArchiveBytes(bytes, reference!), true);
+  assert.equal(validContextArchiveBytes(Buffer.from("different"), reference!), false);
+  assert.equal(contextFileReference("cashWithdrawalEvidence", id, record, { workspaceId: "other" }), null);
+  assert.equal(contextFileReference("cashWithdrawalEvidence", id, { ...record, status: "pending_storage" }, { workspaceId: "w" }), null);
+  assert.equal(contextFileReference("cashWithdrawalEvidence", id, { ...record, storagePath: record.storagePath.replace(sourceId, "b".repeat(64)) }, { workspaceId: "w" }), null);
+});
 const scope = { workspaceId: "coala", parentId: "parent", fiscalBucket: "private-fiscal" };
 const hash = "a".repeat(64);
 test("documentos contextuais não podem redirecionar o leitor a bytes de outra origem", () => {

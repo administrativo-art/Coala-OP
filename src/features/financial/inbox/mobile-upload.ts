@@ -6,6 +6,7 @@ export const MOBILE_INBOX_UPLOAD_MAX_BYTES = 15 * 1024 * 1024;
 export const MOBILE_INBOX_UPLOAD_MAX_TOTAL_BYTES = 25 * 1024 * 1024;
 /** Nota longa ou frente e verso: até duas imagens por papel, ainda um único documento lógico. */
 export const MOBILE_INBOX_UPLOAD_MAX_FILES_PER_ROLE = 2;
+export const CASH_WITHDRAWAL_CAPTURE_CAPABILITY = { version: 1, mode: "photo_evidence", requiresPurchaseConfirmation: false, automaticAuditConfigured: false, manualFinancialTreatment: true } as const;
 
 export const mobilePurchaseFundingSourceSchema = z.enum(["cash_withdrawal", "company_payment"]);
 export const mobilePurchasePaymentMethodSchema = z.enum(["pix", "card_credit", "card_debit", "cash", "boleto", "term", "unknown"]);
@@ -15,9 +16,15 @@ export const mobileInboxUploadMetadataSchema = z.object({
   capturedAt: z.string().datetime({ offset: true }).optional(),
   note: z.string().trim().max(240, "A observação deve ter no máximo 240 caracteres.").optional(),
   fundingSource: mobilePurchaseFundingSourceSchema,
+  unitId: z.string().min(1).max(200).regex(/^[^/\\\u0000]+$/).refine(value => value !== "." && value !== "..").optional(),
+  withdrawalSourceId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  withdrawalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   ocrText: z.string().max(16_000).optional(),
   ocrEngine: z.literal("mlkit-text-recognition-v2").optional(),
-}).strict().refine((value) => !value.ocrText || value.ocrEngine === "mlkit-text-recognition-v2", { path: ["ocrEngine"], message: "Origem OCR inválida." });
+}).strict().refine((value) => !value.ocrText || value.ocrEngine === "mlkit-text-recognition-v2", { path: ["ocrEngine"], message: "Origem OCR inválida." }).superRefine((value, context) => {
+  if (value.fundingSource === "cash_withdrawal" && (!value.unitId || !value.withdrawalSourceId || !value.withdrawalDate)) context.addIssue({ code: "custom", path: ["withdrawalSourceId"], message: "Selecione a sangria antes de enviar a foto." });
+  if (value.fundingSource === "company_payment" && (value.unitId || value.withdrawalSourceId || value.withdrawalDate)) context.addIssue({ code: "custom", path: ["withdrawalSourceId"], message: "Compra normal não recebe uma sangria na captura." });
+});
 
 export type MobileInboxUploadMetadata = z.infer<typeof mobileInboxUploadMetadataSchema>;
 export const mobileInboxUploadCancelSchema = z.object({ submissionId: z.string().uuid("Identificador de envio inválido.") }).strict();

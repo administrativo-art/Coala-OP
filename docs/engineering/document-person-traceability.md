@@ -1,5 +1,13 @@
 # Rastreabilidade de pessoa em documentos
 
+## Captura documental de sangria — 14/12/2026
+
+O registro permanente do UUID preserva também o snapshot da origem validada em `cashWithdrawalDocuments.source`. A fonte `cash-photo-pdv-operators` consulta `source.operatorId` no namespace externo e com ACL de unidade; autor do binding e original permanece o `createdBy` de `main.users`. O checkpoint não muda identidades ou OCR quando a reserva temporária expira.
+
+Novas fontes registradas: `cash-evidence-creators` (`createdBy`), `cash-photo-creators` (`createdBy`, também origem do Storage privado) e `cash-photo-submitters` (`submittedBy.userId`) são atores `main.users`; `cash-evidence-pdv-operators` (`source.operatorId`) é sujeito `pdvlegal.usuariopdv`, sem equivalência por nome. Workspace e `unitId` são explícitos; consulta exata do inventário aplica permissão de caixa e unidade. Fotos/OCR não atribuem fornecedor pessoa natural ou titular por aparência. Legados sem unidade não são preenchidos por inferência. Retenção: evidência/mensagem financeira e original documental.
+
+A pasta contextual **Fotos de sangrias** aponta para `cashWithdrawalDocuments`; metadado e original permanecem na mesma origem, sem cópia nem URL pública. Consulta de fonte é genérica paginada por ID exato; testes locais conferem separação de papéis, workspace/unidade e acesso ao original. Descoberta com registro real e publicação ainda não executadas; os testes não afirmam censo histórico.
+
 **Grupos comerciais de fornecedor (implementação local 12/12/2026).** `supplierGroups.createdBy` e `supplierGroups.updatedBy` são atores `main.users` por UID exato no workspace; o grupo não identifica pessoa titular, signatário ou favorecido. O vínculo opcional `entities.supplierGroupId` não une pessoas ou CNPJs fiscais. A consulta pessoal live desses dois campos novos requer conferência em ambiente autorizado antes de publicação; nenhuma consulta a dados reais foi feita nesta etapa local.
 
 `localPurchases.createdBy` é fonte existente registrada nesta etapa pelo novo leitor paginado; o criador é ator `main.users` separado da entidade fiscal PJ e do fornecedor textual. O registro não altera histórico nem aloca identidade pessoal.
