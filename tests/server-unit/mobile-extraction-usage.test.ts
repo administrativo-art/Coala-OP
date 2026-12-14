@@ -17,6 +17,7 @@ test("visual and account responses distinguish missing, invalid and genuine zero
     return Response.json(payload);
   });
   const load = serverModuleLoader({
+    "@/lib/observability/reporter": { reportSystemError: () => undefined },
     "@/ai/prompts/registry": { renderSystemPrompt: () => "Synthetic prompt" },
     "./mobile-upload": { normalizeMobileFiscalDocument: () => ({ purchaseDocumentKind: "unknown", purchaseDocumentKindConfidence: "low",
       fiscalAuthorizationStatus: "unknown", fiscalAuthorizationEvidence: null }), mobileFiscalAuthorizationWarnings: (warnings: string[]) => warnings },

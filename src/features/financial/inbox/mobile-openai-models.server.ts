@@ -1,4 +1,5 @@
 import "server-only";
+import { reportSystemError } from "@/lib/observability/reporter";
 
 export type MobileOpenAiStage = "account_fallback" | "visual_fallback" | "fiscal_verification";
 
@@ -22,7 +23,9 @@ export function mobileOpenAiModel(stage: MobileOpenAiStage): string {
   if (!configured) return defaults[stage];
   // Guard retired IDs and malformed values without logging environment contents.
   if (!/^[a-z0-9][a-z0-9._-]{1,79}$/.test(configured) || /^gpt-5-mini(?:-|$)/.test(configured)) {
-    console.warn(`Invalid or retired mobile OpenAI model in ${variable}${stage === "visual_fallback" ? " (or legacy override)" : ""}; using active default.`);
+    reportSystemError({ error: new Error("Mobile model override invalid or retired."),
+      source: "financial.mobile-purchase", operation: "select-model", code: "MOBILE_PURCHASE_MODEL_OVERRIDE_REJECTED",
+      kind: "VALIDATION", severity: "medium", metadata: { stage, variable } });
     return defaults[stage];
   }
   return configured;

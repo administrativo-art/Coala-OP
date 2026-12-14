@@ -53,6 +53,7 @@ test("storage failure after visual reading resumes the same checkpoint without a
     },
   };
   const load = serverModuleLoader({
+    "@/lib/observability/reporter": { reportSystemError: () => undefined },
     zod,
     "firebase-admin/storage": { getStorage: () => ({ bucket: () => ({ file: () => ({ save: async () => { storeCalls++; if (storeCalls === 1) throw new Error("synthetic storage outage"); } }) }) }) },
     "@/lib/firebase-admin": { adminApp: {} }, "@/lib/firebase-financial-admin": { financialDbAdmin: db },

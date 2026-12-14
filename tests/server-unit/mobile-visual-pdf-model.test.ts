@@ -21,6 +21,7 @@ test("visual PDF uploads one synthetic file and sends its reference to Terra", a
   });
   try {
     const module = serverModuleLoader({
+    "@/lib/observability/reporter": { reportSystemError: () => undefined },
       "@/ai/prompts/registry": { renderSystemPrompt: () => "synthetic prompt" },
       "./mobile-upload": { normalizeMobileFiscalDocument: () => ({ purchaseDocumentKind: "unknown", purchaseDocumentKindConfidence: "low",
         fiscalAuthorizationStatus: "unknown", fiscalAuthorizationEvidence: null }), mobileFiscalAuthorizationWarnings: (warnings: string[]) => warnings },
@@ -47,6 +48,7 @@ test("visual PDF checks the lease before Files POST and between document transfe
   });
   try {
     const module = serverModuleLoader({
+    "@/lib/observability/reporter": { reportSystemError: () => undefined },
       "@/ai/prompts/registry": { renderSystemPrompt: () => "synthetic prompt" },
       "./mobile-upload": { normalizeMobileFiscalDocument: () => ({}), mobileFiscalAuthorizationWarnings: (warnings: string[]) => warnings },
     })("src/features/financial/inbox/mobile-purchase-extraction.server.ts") as typeof import("../../src/features/financial/inbox/mobile-purchase-extraction.server");

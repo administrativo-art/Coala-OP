@@ -29,6 +29,8 @@ export const dynamic = 'force-dynamic';
 
 const WORKSPACE_ID = process.env.NEXT_PUBLIC_WORKSPACE_ID ?? 'coala';
 
+class EntityPatchScopeChangedError extends Error {}
+
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
@@ -466,7 +468,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
       await dbAdmin.runTransaction(async (transaction) => {
         const current = await transaction.get(entityRef);
         if (!current.exists || !entityPatchScopeAllowed(current.get('workspaceId'), userContext.workspace_id, body.workspaceId)) {
-          throw new Error('ENTITY_PATCH_SCOPE_CHANGED');
+          throw new EntityPatchScopeChangedError();
         }
         transaction.update(entityRef, {
           ...updatePayload,
@@ -474,7 +476,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
         });
       });
     } catch (error) {
-      if (error instanceof Error && error.message === 'ENTITY_PATCH_SCOPE_CHANGED') return jsonError('Empresa fora do workspace ou sem escopo confirmado.', 403);
+      if (error instanceof EntityPatchScopeChangedError) return jsonError('Empresa fora do workspace ou sem escopo confirmado.', 403);
       throw error;
     }
   } else if (resource === 'base-products') {

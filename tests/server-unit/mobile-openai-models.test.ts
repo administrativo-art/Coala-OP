@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { serverModuleLoader } from "../helpers/load-server-module";
 
-test("mobile model selection keeps stages independent and guards retired configuration", (context) => {
+test("mobile model selection keeps stages independent and guards retired configuration", () => {
   const names = ["OPENAI_MOBILE_RECEIPT_MODEL", "OPENAI_MOBILE_RECEIPT_CLASSIFICATION_MODEL",
     "OPENAI_MOBILE_RECEIPT_VISION_MODEL", "OPENAI_MOBILE_RECEIPT_FISCAL_MODEL"] as const;
   const previous = names.map((name) => process.env[name]);
-  const warn = context.mock.method(console, "warn", () => undefined);
-  const { mobileOpenAiModel } = serverModuleLoader({})("src/features/financial/inbox/mobile-openai-models.server.ts") as
+  const warnings: Array<Record<string, unknown>> = [];
+  const { mobileOpenAiModel } = serverModuleLoader({ "@/lib/observability/reporter": {
+    reportSystemError: (input: Record<string, unknown>) => { warnings.push(input); },
+  } })("src/features/financial/inbox/mobile-openai-models.server.ts") as
     typeof import("../../src/features/financial/inbox/mobile-openai-models.server");
   try {
     names.forEach((name) => delete process.env[name]);
@@ -24,7 +26,10 @@ test("mobile model selection keeps stages independent and guards retired configu
     names.forEach((name) => { process.env[name] = "gpt-5-mini"; });
     assert.deepEqual([mobileOpenAiModel("account_fallback"), mobileOpenAiModel("visual_fallback"), mobileOpenAiModel("fiscal_verification")],
       ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-terra"]);
-    assert.equal(warn.mock.callCount(), 3);
+    assert.equal(warnings.length, 3);
+    assert.equal(warnings[0]?.code, "MOBILE_PURCHASE_MODEL_OVERRIDE_REJECTED");
+    assert.deepEqual(warnings[0]?.metadata, { stage: "account_fallback", variable: "OPENAI_MOBILE_RECEIPT_CLASSIFICATION_MODEL" });
+    assert.doesNotMatch(JSON.stringify(warnings), /gpt-5-mini/);
     names.forEach((name) => { process.env[name] = "invalid model name"; });
     assert.equal(mobileOpenAiModel("account_fallback"), "gpt-6-luna");
   } finally {

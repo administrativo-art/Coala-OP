@@ -54,6 +54,7 @@ function harness() {
       return result;
     } };
   const load = serverModuleLoader({
+    "@/lib/observability/reporter": { reportSystemError: () => undefined },
     "firebase-admin/storage": { getStorage: () => ({ bucket: () => ({ file: () => ({ download: async () => {
       enteredDownload?.();
       await downloadGate;

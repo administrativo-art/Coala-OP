@@ -20,6 +20,7 @@ test("independent fiscal read records its own model usage; inconclusive OCR does
   });
   try {
     const module = serverModuleLoader({
+    "@/lib/observability/reporter": { reportSystemError: () => undefined },
       "./document-text": { extractDeterministicFinancialDocumentText: () => { throw new Error("Image does not need PDF text"); } },
       "./mobile-upload": { fiscalAuthorizationFromPdfText: () => null, fiscalAuthorizationProtocol: () => "123456789012345",
         normalizeMobileFiscalDocument: (parsed: object) => parsed, verifyMobileFiscalReadings: (_analysis: unknown, independent: unknown) => independent },
@@ -64,6 +65,7 @@ test("independent fiscal PDF marks attempt before any Files transfer", async (co
   context.mock.method(globalThis, "fetch", async () => { providerCalls++; throw new Error("unexpected provider call"); });
   try {
     const module = serverModuleLoader({
+    "@/lib/observability/reporter": { reportSystemError: () => undefined },
       "./document-text": { extractDeterministicFinancialDocumentText: async () => ({ pageCount: 1, text: "Protocolo de Autorização 123456789012345" }) },
       "./mobile-upload": { fiscalAuthorizationFromPdfText: () => ({ authorizationProtocol: "123456789012345" }),
         fiscalAuthorizationProtocol: () => "123456789012345", normalizeMobileFiscalDocument: (value: unknown) => value,
