@@ -5,6 +5,27 @@ import { PERSON_SOURCES, sourceById } from '../../src/features/privacy/person-in
 import { canViewPersonSource, canViewPersonRecord } from '../../src/features/privacy/person-inventory.server';
 import { responsibilityParticipantKeys } from '../../src/features/dp/responsibility-coverage/model';
 
+test('catálogo e contagens preservam atores legados sem declarar coleção não pessoal ou cobertura live', () => {
+  const classification = JSON.parse(readFileSync('config/person-source-classification.json', 'utf8'));
+  const expected: Record<string, string[]> = {
+    stockAuditSessions: ['auditedBy.userId', 'createdBy', 'updatedBy', 'completedBy', 'reviewedBy'],
+    products: ['createdBy', 'updatedBy'], baseProducts: ['createdBy', 'updatedBy'],
+  };
+  assert.equal(sourceById('stock-count-reviewers-gap')?.field, 'reviewedBy');
+  const denied = { workspace_id: 'coala', isDefaultAdmin: false, userDoc: {}, permissions: {} } as Parameters<typeof canViewPersonSource>[0];
+  for (const [collection, fields] of Object.entries(expected)) {
+    assert.equal(classification.nonPersonalCollections.includes(collection), false);
+    const sources = PERSON_SOURCES.filter(source => source.collection === collection);
+    assert.deepEqual(sources.map(source => source.field).sort(), fields.sort());
+    for (const source of sources) {
+      assert.equal(source.role, 'actor'); assert.equal(source.namespace, 'main.users');
+      assert.equal(source.coverage, 'legacy_gap'); assert.ok(classification.approvedLegacyGaps.includes(source.id));
+      assert.match(source.reason ?? '', /Descoberta pessoal indisponível/);
+      assert.equal(canViewPersonSource(denied, source), false);
+    }
+  }
+});
+
 test('Coberturas descobrem somente pessoas nomeadas e separam ator humano da migração técnica', () => {
   assert.deepEqual(responsibilityParticipantKeys([
     { kind: 'people', personIds: ['ana', 'ana', 'bia'] },
