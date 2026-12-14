@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **645**
-- Totalmente contratados: **357**
+- Arquivos de rota: **646**
+- Totalmente contratados: **358**
 - Legados congelados: **288**
 - Exceções temporárias: **0**
 - Violações: **0**
@@ -296,6 +296,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts) |
 | `/api/financial/cash-deposits` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/route.ts](../../src/app/api/financial/cash-deposits/route.ts) |
 | `/api/financial/cash-deposits/[batchId]` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/[batchId]/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/route.ts) |
+| `/api/financial/cash-deposits/[batchId]/assemble` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts) |
 | `/api/financial/cash-deposits/[batchId]/cancel` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts) |
 | `/api/financial/cash-deposits/[batchId]/coins` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/[batchId]/coins/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/coins/route.ts) |
 | `/api/financial/cash-deposits/[batchId]/issue` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/issue/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/issue/route.ts) |

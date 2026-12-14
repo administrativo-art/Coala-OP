@@ -155,7 +155,7 @@ function batchHint(batch: CashDepositBatch, cobranca: InterCobrancaDocument | nu
   return { text: batch.paidAt ? `Pago em ${new Date(batch.paidAt).toLocaleDateString("pt-BR")}` : "Pago", tone: "muted" };
 }
 
-type InterReadiness = {
+export type InterReadiness = {
   ready: boolean;
   environment: "sandbox" | "production";
   reason: string | null;
@@ -175,20 +175,20 @@ function formatCnpj(value: string) {
     : value;
 }
 
-function formatShortDate(value: string | undefined) {
+export function formatShortDate(value: string | undefined) {
   if (!value) return "—";
   const [, month, day] = value.split("-");
   return `${day}/${month}`;
 }
 
-function calendarDateFromKey(value: string | undefined) {
+export function calendarDateFromKey(value: string | undefined) {
   const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return undefined;
   const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
-function calendarDateKey(value: Date) {
+export function calendarDateKey(value: Date) {
   const year = value.getFullYear();
   const month = String(value.getMonth() + 1).padStart(2, "0");
   const day = String(value.getDate()).padStart(2, "0");
@@ -219,11 +219,11 @@ type DepositReport = {
   openOrLockedBatches: unknown[];
 };
 
-function quantityRecord(values: readonly number[]) {
+export function quantityRecord(values: readonly number[]) {
   return Object.fromEntries(values.map((value) => [value, 0])) as Record<number, number>;
 }
 
-function sessionQuantityRecord(session: CashCountingSession) {
+export function sessionQuantityRecord(session: CashCountingSession) {
   const quantities = quantityRecord(CASH_COUNTING_DENOMINATION_VALUES_CENTS);
   for (const denomination of session.denominations) {
     quantities[denomination.valueCents] = denomination.quantity;
@@ -231,7 +231,7 @@ function sessionQuantityRecord(session: CashCountingSession) {
   return quantities;
 }
 
-function DenominationGrid({
+export function DenominationGrid({
   values,
   quantities,
   setQuantities,

@@ -32,7 +32,7 @@ const postEnforcer = operatorRouteEnforcer("financial-deposit-count-register-v1"
 });
 export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer }, async ({ security, request }) => {
   if (!security.resource.kioskIds.includes(security.input.kioskId)) throw new AppError({ code: "DEPOSIT_COUNT_UNIT_FORBIDDEN", kind: "AUTHORIZATION" });
-  const catalog = await loadCountingOperatorCatalog(security.actor.workspace_id, security.input.kioskId, request.signal);
+  const catalog = await loadCountingOperatorCatalog(security.actor.workspace_id, security.input.kioskId, request.signal, security.input.refDate);
   const all = catalog.operators.sort((a, b) => a.operatorId.localeCompare(b.operatorId));
   const selected = all.filter(row => !security.input.afterOperatorId || row.operatorId.localeCompare(security.input.afterOperatorId) > 0);
   const operators = selected.slice(0, security.input.limit);

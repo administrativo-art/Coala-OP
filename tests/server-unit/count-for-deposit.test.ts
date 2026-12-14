@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { countKey, assertClaimScope, PDV_OPERATOR_NAMESPACE, type CountingClaim } from "../../src/features/financial/cash-counting-sessions/deposit-source.server";
-import { eligibleCountingOperators } from "../../src/features/financial/cash-counting-sessions/operator-catalog.server";
+import { eligibleCountingOperators, operatorsWhoClosedCashOnDay, dayOperatorIdsFromProvider } from "../../src/features/financial/cash-counting-sessions/operator-catalog.server";
 import { registerDepositCountSchema, correctDepositCountSchema } from "../../src/features/financial/cash-counting-sessions/schemas";
 import { readSubjectRef } from "../../src/features/privacy/person-subject";
 import { sourceById } from "../../src/features/privacy/person-inventory";
@@ -22,6 +22,25 @@ test("catalog accepts exact filial or unique explicit access, never matching nam
   const rows = eligibleCountingOperators([user("1", "101"), user("2", "102"), user("3", null), user("4", null), user("5", "101", false), user("6", "101"), user("6", "101"), user("7", "101", null)], "101", new Set(["3", "2"]));
   assert.deepEqual(rows.map(row => row.operatorId), ["1", "3", "7"]);
   assert.deepEqual(rows.map(row => row.identityBasis), ["provider_filial", "explicit_active_access", "provider_filial"]);
+});
+
+test("catalog for a dated bag lists only operators who closed cash that day, never the whole unit roster", () => {
+  const user = (id: string, name: string, filialId: string | null = "101", active: boolean | null = true) => ({ id, filialId, active, profileId: null, name });
+  const users = [user("1", "Aliny"), user("2", "Sara"), user("3", "Heucilene"), user("4", "Edna"), user("5", "Fora da filial", "102"), user("6", "Duplicado"), user("6", "Duplicado")];
+  const rows = operatorsWhoClosedCashOnDay(users, ["3", "1", "5", "6", "99"]);
+  assert.deepEqual(rows.map(row => row.name), ["Aliny", "Fora da filial", "Heucilene"]);
+  assert.ok(rows.every(row => row.identityBasis === "provider_day_conference"));
+  assert.deepEqual(operatorsWhoClosedCashOnDay(users, []), []);
+  assert.equal(operatorsWhoClosedCashOnDay(users, ["4"]).some(row => row.operatorId === "2"), false);
+});
+
+test("day operators are read leniently: ambiguous closings never lock a date, overnight and coupon-only operators count", () => {
+  const dup = { codigo: 1, codloja: 101, codusuario: 1, terminal_id: "T1", dt_inicial: "2026-12-10T08:00:00", dt_final: "2026-12-10T17:00:00", itens: [{ codformapgto: 1 }, { codformapgto: 1 }] };
+  const overnight = { ...dup, codigo: 2, codusuario: 2, dt_inicial: "2026-12-10T20:00:00", dt_final: "2026-12-11T04:00:00" };
+  const otherFilial = { ...dup, codigo: 3, codusuario: 3, codloja: 102 };
+  const ids = dayOperatorIdsFromProvider([dup, dup, overnight, otherFilial, null, "x"], undefined, "101", "2026-12-10");
+  assert.deepEqual(ids.sort(), ["1", "2"]);
+  assert.deepEqual(dayOperatorIdsFromProvider({ not: "array" }, undefined, "101", "2026-12-10"), []);
 });
 
 test("registration requires explicit integer cents and refuses spoofed evidence/actor; correction requires CAS and reason", () => {
