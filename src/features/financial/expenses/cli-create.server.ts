@@ -3,8 +3,9 @@ import { Timestamp } from "firebase-admin/firestore";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { matchesPersonWorkspace } from "@/features/privacy/person-workspace";
-import { normalizeBrazilianDocument, validBrazilianTaxId } from "../beneficiaries/normalization";
+import { hasNoDeclaredEntityDocument, normalizeBrazilianDocument, validBrazilianTaxId } from "../beneficiaries/normalization";
 import { createBeneficiarySnapshot, resolveDeclaredEntityPixBeneficiary } from "../beneficiaries/resolver.server";
+import { supplierPixSourceFingerprint } from "../payment-requests/expense-supplier-pix.server";
 import { financialExpenseAccountingFields, financialExpenseCompetenceMonth } from "../lib/expense-accounting-contract";
 import type { CliExpenseCreateInput, CliExpenseRateioInput } from "./cli-create-contract";
 
@@ -129,7 +130,7 @@ export async function preflightCliExpense(input: CliExpenseCreateInput, workspac
   if (!unit.exists || unit.get("active") === false || unit.get("status") === "inactive"
     || (unit.get("workspaceId") && unit.get("workspaceId") !== workspaceId)
     || !entity.exists || entity.get("status") === "inactive" || (!declared && !validBrazilianTaxId(document))
-    || (declared && (document || entity.get("type") !== "pessoa_fisica"))
+    || (declared && (!hasNoDeclaredEntityDocument(entity.data()) || entity.get("type") !== "pessoa_fisica"))
     || (person && entity.get("type") !== "pessoa_fisica")
     || (!person && !declared && entity.get("type") != null && entity.get("type") !== "pessoa_juridica")
     || !matchesPersonWorkspace(entity.data(), workspaceId, !person && !declared)
@@ -171,7 +172,7 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
   if (!unit.exists || unit.get("active") === false || unit.get("status") === "inactive"
     || (unit.get("workspaceId") && unit.get("workspaceId") !== workspaceId)
     || !entity.exists || entity.get("status") === "inactive" || (!declared && !validBrazilianTaxId(document))
-    || (declared && (document || entity.get("type") !== "pessoa_fisica"))
+    || (declared && (!hasNoDeclaredEntityDocument(entity.data()) || entity.get("type") !== "pessoa_fisica"))
     || (person && entity.get("type") !== "pessoa_fisica")
     || (!person && !declared && entity.get("type") != null && entity.get("type") !== "pessoa_juridica")
     || !matchesPersonWorkspace(entity.data(), workspaceId, !person && !declared)) {
@@ -228,13 +229,13 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
       status: input.forecast ? "provisioned" : "pending",
     }));
     const centerName = String(center.get("name"));
-    transaction.create(expenseRef, {
+    const expenseData = {
       ...financialExpenseAccountingFields({ competenceDate, provisionCompetence: input.competenceMonth }),
       workspaceId, description: input.description, supplier, supplierId: input.supplierEntityId,
       billingIdentity: declared ? { supplierTaxId: "" } : { supplierTaxId: document }, unitId: input.unitId,
       ...(declared ? { supplierIdentity: { identityKind: "operator_declared_person",
         personRef: declared.personRef, declarationFingerprint: declared.declarationFingerprint,
-        destinationHash: declared.destinationHash } } : {}),
+        destinationHash: declared.destinationHash }, cliBusinessClaimId: claimId } : {}),
       totalValue: input.totalCents / 100, competenceDate, provisionCompetence: input.competenceMonth,
       dueDate: installments[0].dueDate, paymentMethod: installments.length > 1 ? "installments" : "single",
       installmentType: installments.length > 1 ? "varied" : null,
@@ -254,8 +255,11 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
       obligationId: `obl_${expenseId}`, cliCreationFingerprint: fingerprint,
       ...(input.overrideDuplicate ? { duplicateOverride: { ...input.overrideDuplicate, actorId: actor.uid, at: now } } : {}),
       createdAt: now, createdBy: actor.uid, updatedAt: now,
-    });
-    transaction.create(claimRef, { workspaceId, expenseId, createdAt: now });
+    };
+    transaction.create(expenseRef, expenseData);
+    transaction.create(claimRef, { workspaceId, expenseId, createdAt: now,
+      ...(declared ? { cliCreationFingerprint: fingerprint,
+        declaredSourceFingerprint: supplierPixSourceFingerprint(expenseData) } : {}) });
     return { expenseId, duplicate: false };
   });
 }
@@ -306,7 +310,19 @@ export async function updateCliRateio(input: CliExpenseRateioInput, preflightTok
     }
     if (assessment.changed) {
       const now = Timestamp.now();
-      transaction.update(ref, { ...rateioFields(assessment.next, input.competenceMonth), updatedAt: now, updatedBy: actor.uid });
+      const rateioPatch = rateioFields(assessment.next, input.competenceMonth);
+      const declared = expense.get("supplierIdentity.identityKind") === "operator_declared_person";
+      if (declared) {
+        const claimId = String(expense.get("cliBusinessClaimId") ?? "");
+        const claim = claimId ? await transaction.get(financialDbAdmin.collection("expenseCliBusinessClaims").doc(claimId)) : null;
+        if (!claim?.exists || claim.get("workspaceId") !== workspaceId || claim.get("expenseId") !== input.expenseId
+          || claim.get("cliCreationFingerprint") !== expense.get("cliCreationFingerprint")
+          || claim.get("declaredSourceFingerprint") !== supplierPixSourceFingerprint(expense.data())) {
+          throw new CliExpenseConflict("A origem da despesa declarada diverge da reserva de criação.");
+        }
+        transaction.update(claim.ref, { declaredSourceFingerprint: supplierPixSourceFingerprint({ ...expense.data(), ...rateioPatch }), updatedAt: now });
+      }
+      transaction.update(ref, { ...rateioPatch, updatedAt: now, updatedBy: actor.uid });
       transaction.create(ref.collection("events").doc(), {
         type: "EXPENSE_RATEIO_UPDATED", at: now, actorId: actor.uid,
         previousCenterId: assessment.previousCenterId, before: assessment.before, after: assessment.next,

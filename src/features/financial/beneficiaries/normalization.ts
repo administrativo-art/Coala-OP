@@ -2,6 +2,14 @@ import type { PixKeyType } from "./types";
 import { CnpjValidator } from "@/lib/company/cnpj-validator";
 import { isValidCpf } from "@/lib/hr/employee-document-match";
 
+/** Declared identity requires absence in every entity document field, before digit normalization. */
+export function hasNoDeclaredEntityDocument(entity: Record<string, unknown> | undefined) {
+  return ["document", "documentNormalized", "cnpj", "cpf", "cpfCnpj"].every(field => {
+    const value = entity?.[field];
+    return value == null || (typeof value === "string" && value.trim() === "");
+  });
+}
+
 export function normalizeBrazilianDocument(value: unknown) {
   return String(value ?? "").replace(/\D/g, "");
 }

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-safety.mjs";
 import { encryptPaymentDestination } from "../../src/features/financial/beneficiaries/security.server";
 import { maskPaymentDestination } from "../../src/features/financial/beneficiaries/normalization";
+import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc } from "firebase/firestore";
 
 const projectId = "demo-coala-boleto";
 assertFirestoreEmulatorSafety({ projectId });
@@ -43,6 +46,7 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
     try { await fetch(`${origin}/login`); break; }
     catch { if (server.exitCode !== null) throw new Error(logs); await new Promise(resolve => setTimeout(resolve, 1000)); }
   }
+
   const uid = "declared-pix-admin";
   const email = `${uid}@coala.test`;
   await auth.createUser({ uid, email, password: "test-only-password" });
@@ -75,6 +79,7 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
   const dates = [civilDate(0), civilDate(3)];
   const profiles: { declarationFingerprint: string; destinationHash: string }[] = [];
   const { authorizePaymentRequest, submitPaymentRequest, refreshPaymentRequest } = await import("../../src/features/financial/payment-requests/service.server");
+  const { supplierPixSourceFingerprint } = await import("../../src/features/financial/payment-requests/expense-supplier-pix.server");
   for (let index = 0; index < 2; index++) {
     const entityId = entities[index];
     const name = `Pessoa Sintética ${index + 1}`;
@@ -114,6 +119,17 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
     const expense = await financial.collection("expenses").doc(preview.expenseId).get();
     assert.equal(expense.get("supplierIdentity.personRef.id"), entityId);
     assert.equal(expense.get("billingIdentity.supplierTaxId"), "");
+    if (index === 0) {
+      const original = expense.data()!;
+      const reverseMap = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).reverse());
+      assert.equal(supplierPixSourceFingerprint(original), supplierPixSourceFingerprint({
+        ...original, supplierIdentity: reverseMap({ ...original.supplierIdentity,
+          personRef: reverseMap(original.supplierIdentity.personRef) }),
+        apportionments: original.apportionments.map((row: Record<string, unknown>) => reverseMap(row)),
+        rateioPolicy: reverseMap({ ...original.rateioPolicy,
+          participants: original.rateioPolicy.participants.map((row: Record<string, unknown>) => reverseMap(row)) }),
+      }));
+    }
     const preparePath = `/api/financial/expenses/${preview.expenseId}/supplier-pix`;
     const preparation = { supplierEntityId: entityId, amountCents: 7155, operatorDeclaredPerson: true, scheduledFor: dates[index] };
     const prepared = await post(preparePath, preparation);
@@ -145,6 +161,50 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
       assert.equal((await financial.collection("expenses").doc(preview.expenseId).get()).get("status"), "paid");
     }
   }
+
+  const { resolveDeclaredEntityPixBeneficiary } = await import("../../src/features/financial/beneficiaries/resolver.server");
+  for (const [field, value] of [["document", "sem CPF"], ["document", "---"],
+    ["document", "123"], ["documentNormalized", "sem CPF"], ["cnpj", "---"], ["cpf", "sem CPF"]] as const) {
+    const entityId = `declared-bad-document-${field}-${value.length}`;
+    await main.collection("entities").doc(entityId).set({ name: "Pessoa sem documento válido", type: "pessoa_fisica",
+      document: "", status: "active", workspaceId: "coala", [field]: value });
+    const response = await patch(`/api/financial/beneficiaries/entities/${entityId}`, {
+      pixKey: "+5598991234500", pixKeyType: "phone", identityKind: "operator_declared_person",
+      purpose: "occasional_work", declarationConfirmed: true, expectedName: "Pessoa sem documento válido",
+    });
+    assert.ok(response.status >= 400, `${field}: ${value}`);
+  }
+  await main.collection("entities").doc(entities[1]).update({ documentNormalized: "sem CPF" });
+  await assert.rejects(() => resolveDeclaredEntityPixBeneficiary(entities[1]), /incompleto|diverge/);
+  await main.collection("entities").doc(entities[1]).update({ documentNormalized: "" });
+
+  await main.collection("entities").doc("declared-other-workspace").set({ name: "Pessoa de outro ambiente",
+    type: "pessoa_fisica", document: "", status: "active", workspaceId: "outro" });
+  await financial.collection("supplierPaymentProfiles").doc("declared-other-workspace").set({
+    entityId: "declared-other-workspace", workspaceId: "outro", identityKind: "operator_declared_person",
+    active: true, maskedPaymentDestination: "55*******0000", validatedAt: now,
+  });
+  const beneficiaryList = await fetch(`${origin}/api/financial/beneficiaries`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(beneficiaryList.status, 200, `${await beneficiaryList.clone().text()} ${logs}`);
+  assert.ok(!(await beneficiaryList.text()).includes("declared-other-workspace"));
+  const foreignUid = "declared-foreign-admin";
+  const foreignEmail = `${foreignUid}@coala.test`;
+  await auth.createUser({ uid: foreignUid, email: foreignEmail, password: "test-only-password" });
+  await auth.setCustomUserClaims(foreignUid, { isDefaultAdmin: true, profileId: foreignUid });
+  await main.collection("profiles").doc(foreignUid).set({ name: foreignUid, isDefaultAdmin: true, permissions: {} });
+  await main.collection("users").doc(foreignUid).set({ ...(await main.collection("users").doc(uid).get()).data(),
+    username: foreignUid, email: foreignEmail, profileId: foreignUid, workspaceId: "outro" });
+  const foreignLogin = await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=test`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: foreignEmail, password: "test-only-password", returnSecureToken: true }),
+  });
+  assert.equal(foreignLogin.status, 200);
+  const foreignToken = (await foreignLogin.json()).idToken as string;
+  assert.equal((await fetch(`${origin}/api/financial/beneficiaries`, {
+    headers: { Authorization: `Bearer ${foreignToken}` },
+  })).status, 403);
 
   // A manual expense may use one direct center. These two requested daily expenses above use three-center allocation.
   async function extraExpense(suffix: string, totalCents: number, apportionments?: { resultCenterId: string; percentageBasisPoints: number }[]) {
@@ -193,6 +253,45 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
     return { codigoSolicitacao: "should-not-send", tipoRetorno: "PROCESSAMENTO" };
   }), /despesa|manual|rateio|mudou|diverge/i);
   assert.equal(bankCalls, 0);
+
+  const changedManifest = { idempotencyKey: "declared-rateio-after-create", description: "Rateio posterior sintético",
+    supplierEntityId: entities[1], unitId: "declared-unit", accountPlanId: "declared-account",
+    referenceResultCenterId: "declared-reference", competenceMonth: dates[1].slice(0, 7), totalCents: 7455,
+    installments: [{ number: 1, dueDate: dates[1], amountCents: 7455 }], operatorDeclaredPerson: profiles[1] };
+  const changedPreview = await post("/api/financial/expenses/cli-create", { ...changedManifest, dryRun: true });
+  assert.equal(changedPreview.status, 200);
+  const changedPreflight = await changedPreview.json() as { expenseId: string; preflightToken: string };
+  assert.equal((await post("/api/financial/expenses/cli-create", {
+    ...changedManifest, preflightToken: changedPreflight.preflightToken,
+  })).status, 200);
+  const rateioManifest = { expenseId: changedPreflight.expenseId, unitId: "declared-unit",
+    accountPlanId: "declared-account", referenceResultCenterId: "declared-reference",
+    competenceMonth: dates[1].slice(0, 7), totalCents: 7455,
+    apportionments: [
+      { resultCenterId: "declared-kiosk-a", percentageBasisPoints: 5000 },
+      { resultCenterId: "declared-kiosk-b", percentageBasisPoints: 5000 },
+    ] };
+  const rateioPreview = await patch("/api/financial/expenses/cli-create", { ...rateioManifest, dryRun: true });
+  assert.equal(rateioPreview.status, 200);
+  const rateioToken = (await rateioPreview.json()).preflightToken as string;
+  const rateioUpdate = await patch("/api/financial/expenses/cli-create", { ...rateioManifest, preflightToken: rateioToken });
+  assert.equal(rateioUpdate.status, 200, `${await rateioUpdate.clone().text()} ${logs}`);
+  assert.equal((await post(`/api/financial/expenses/${changedPreflight.expenseId}/supplier-pix`, {
+    supplierEntityId: entities[1], amountCents: 7455, operatorDeclaredPerson: true, scheduledFor: dates[1],
+  })).status, 200);
+
+  // A forged conversion before first preparation has no server-only CLI claim.
+  const secondExpenseId = `expense_cli_${(await import("node:crypto")).createHash("sha256")
+    .update("declared-expense-1").digest("hex").slice(0, 40)}`;
+  const secondExpense = (await financial.collection("expenses").doc(secondExpenseId).get()).data()!;
+  const unclaimedId = "declared-forged-before-prepare";
+  await financial.collection("expenses").doc(unclaimedId).set({ ...secondExpense,
+    cliBusinessClaimId: "forged-claim", paymentRequestId: null });
+  const forgedPreparation = await post(`/api/financial/expenses/${unclaimedId}/supplier-pix`, {
+    supplierEntityId: entities[1], amountCents: 7155, operatorDeclaredPerson: true, scheduledFor: dates[1],
+  });
+  assert.ok(forgedPreparation.status >= 400);
+  assert.match(await forgedPreparation.text(), /reserva de criação/);
 
   // The same destination cannot be reassigned to another entity, including a documented PF.
   await main.collection("entities").doc("declared-duplicate").set({ name: "Outra pessoa", type: "pessoa_fisica", document: "", status: "active", workspaceId: "coala", createdBy: uid });
@@ -262,10 +361,7 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
   assert.ok(documentedRace.status >= 400);
 
   // Date and source guards reject past dates, purchase origins and changed declaration.
-  const secondExpenseId = `expense_cli_${(await import("node:crypto")).createHash("sha256")
-    .update("declared-expense-1").digest("hex").slice(0, 40)}`;
   const secondPath = `/api/financial/expenses/${secondExpenseId}/supplier-pix`;
-  const secondExpense = (await financial.collection("expenses").doc(secondExpenseId).get()).data()!;
   for (const [suffix, mutation] of [["forecast", { provisionType: "forecast" }],
     ["purchase", { originModule: "purchasing", purchaseOrderId: "synthetic-order" }],
     ["rh", { originModule: "rh" }], ["inbox", { financialInboxMessageId: "synthetic-inbox" }],
@@ -301,4 +397,38 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
   const actorInventory = await collectPersonSource({ actor: inventoryActor,
     sourceId: "supplier-payment-destination-claim-actors", ref: { namespace: "main.users", id: uid }, limit: 10 });
   assert.ok(actorInventory.items.length >= 2);
+});
+
+test("regras: cliente financeiro não forja nem converte despesa declarada", async () => {
+  const [host, port] = process.env.FIRESTORE_EMULATOR_HOST!.split(":");
+  const env = await initializeTestEnvironment({ projectId: "demo-declared-expense-rules", firestore: {
+    host, port: Number(port), rules: await readFile("firestore.financial.rules", "utf8"),
+  } });
+  try {
+    await env.withSecurityRulesDisabled(async context => {
+      const store = context.firestore();
+      await setDoc(doc(store, "users/declared-rules-user"), { active: true, sessionVersion: 0,
+        permissions: { view: true, expenses: { view: true, create: true, edit: true, delete: true } } });
+      await setDoc(doc(store, "accounts/declared-account"), { active: true, isGroup: false });
+      await setDoc(doc(store, "expenses/server-declared"), { workspaceId: "coala", accountPlan: "declared-account",
+        accountId: "declared-account", status: "pending", originModule: "manual", sourceType: "cli_manual_expense",
+        supplierIdentity: { identityKind: "operator_declared_person" }, cliBusinessClaimId: "server-claim" });
+    });
+    const store = env.authenticatedContext("declared-rules-user", { sessionVersion: 0 }).firestore();
+    const ordinary = { workspaceId: "coala", accountPlan: "declared-account", accountId: "declared-account",
+      status: "pending", provisionType: "actual" };
+    await assertSucceeds(setDoc(doc(store, "expenses/ordinary"), ordinary));
+    await assertSucceeds(getDoc(doc(store, "expenses/ordinary")));
+    await assertFails(setDoc(doc(store, "expenses/forged-create"), { ...ordinary,
+      originModule: "manual", sourceType: "cli_manual_expense", cliCreationFingerprint: "forged",
+      supplierIdentity: { identityKind: "operator_declared_person" }, cliBusinessClaimId: "forged-claim" }));
+    await assertFails(updateDoc(doc(store, "expenses/ordinary"), {
+      originModule: "manual", sourceType: "cli_manual_expense", provisionType: "actual",
+      cliCreationFingerprint: "forged", supplierIdentity: { identityKind: "operator_declared_person" },
+      cliBusinessClaimId: "forged-claim",
+    }));
+    await assertFails(updateDoc(doc(store, "expenses/server-declared"), { resultCenterId: "forged-center" }));
+    await assertFails(deleteDoc(doc(store, "expenses/server-declared")));
+    await assertSucceeds(updateDoc(doc(store, "expenses/ordinary"), { description: "Edição documental ordinária" }));
+  } finally { await env.cleanup(); }
 });

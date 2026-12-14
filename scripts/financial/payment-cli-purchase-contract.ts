@@ -87,9 +87,7 @@ export const supplierEntitySchema = z.object({
   identityKind: z.literal("operator_declared_person").optional(),
   name: z.string().trim().min(2).max(200),
   fantasyName: z.string().trim().min(2).max(200).optional(),
-  document: z.string().default("").refine((value) => !value.trim()
-    || (/^[0-9.\-/\s]+$/.test(value) && /\d/.test(value)),
-  "Documento informado inválido.").transform((value) => value.replace(/\D/g, "")),
+  document: z.string().default(""),
   address: z.object({
     street: z.string().trim().min(2).max(200),
     number: z.string().trim().min(1).max(30),
@@ -101,14 +99,15 @@ export const supplierEntitySchema = z.object({
   }).strict().optional(),
   notes: z.string().trim().min(1).max(500).optional(),
 }).strict().superRefine((value, context) => {
+  const normalizedDocument = value.document.replace(/\D/g, "");
   if ((value.identityKind === "operator_declared_person"
-    ? value.type !== "pessoa_fisica" || Boolean(value.document)
-    : (value.type === "pessoa_fisica" ? value.document.length !== 11 : value.document.length !== 14)
-      || !validBrazilianTaxId(value.document))
+    ? value.type !== "pessoa_fisica" || Boolean(value.document.trim())
+    : (value.type === "pessoa_fisica" ? normalizedDocument.length !== 11 : normalizedDocument.length !== 14)
+      || !validBrazilianTaxId(normalizedDocument))
     || (value.type === "pessoa_juridica" && (!value.fantasyName || !value.address))) {
     context.addIssue({ code: "custom", path: ["document"], message: "Tipo, documento, nome fantasia ou endereço incompatível." });
   }
-});
+}).transform(value => ({ ...value, document: value.document.replace(/\D/g, "") }));
 
 export type PurchaseRegistration = z.infer<typeof purchaseRegistrationSchema>;
 export type PurchaseFiscal = z.infer<typeof purchaseFiscalSchema>;

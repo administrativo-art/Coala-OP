@@ -7,6 +7,7 @@ import { WORKSPACE_ID } from "@/lib/workspace";
 import { matchesPersonWorkspace } from "@/features/privacy/person-workspace";
 import { decryptPaymentDestination } from "./security.server";
 import {
+  hasNoDeclaredEntityDocument,
   inferPixKeyType,
   maskBrazilianDocument,
   maskPaymentDestination,
@@ -77,7 +78,7 @@ async function resolveEntity(sourceId: string, requireValidated = false, allowDe
   const entityDocument = normalizeBrazilianDocument(entity.get("document") ?? entity.get("cnpj"));
   const declared = profile.get("identityKind") === "operator_declared_person";
   if (declared && !allowDeclared) throw paymentRequestError("O perfil declarado só pode ser usado no Pix de despesa manual elegível.");
-  if (declared && (entityDocument || entity.get("type") !== "pessoa_fisica"
+  if (declared && (!hasNoDeclaredEntityDocument(entity.data()) || entity.get("type") !== "pessoa_fisica"
     || profile.get("active") !== true || profile.get("purpose") !== "occasional_work"
     || !profile.get("validatedAt") || profile.get("entityId") !== sourceId
     || profile.get("paymentMethod") !== "pix_key" || !["phone", "email", "random"].includes(profile.get("pixKeyType"))

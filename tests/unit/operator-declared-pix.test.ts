@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeDeclaredPixKey } from "../../src/features/financial/beneficiaries/normalization";
+import { hasNoDeclaredEntityDocument, normalizeDeclaredPixKey } from "../../src/features/financial/beneficiaries/normalization";
 import { entityPixProfileInputSchema } from "../../src/features/financial/beneficiaries/schemas";
 import { cliExpenseCreateSchema } from "../../src/features/financial/expenses/cli-create-contract";
 import { supplierEntitySchema } from "../../scripts/financial/payment-cli-purchase-contract";
@@ -34,7 +34,20 @@ test("supplier manifest distinguishes absent document from invalid raw input", (
     assert.equal(supplierEntitySchema.safeParse({ ...base, document }).success, false);
   }
   assert.equal(supplierEntitySchema.safeParse({ type: "pessoa_fisica", name: "Documentada", document: "529.982.247-25" }).success, true);
+  assert.equal(supplierEntitySchema.safeParse({ type: "pessoa_fisica", name: "Documentada", document: "529.982.247‑25" }).success, true);
+  assert.equal(supplierEntitySchema.safeParse({ type: "pessoa_juridica", name: "Empresa Exemplo",
+    fantasyName: "Empresa Exemplo", document: "02.558.157/0004‑05",
+    address: { street: "Rua Exemplo", number: "1", neighborhood: "Centro", city: "Belém", state: "PA", zipCode: "66000000" } }).success, true);
   assert.equal(supplierEntitySchema.safeParse({ type: "pessoa_fisica", name: "Sem declaração" }).success, false);
+});
+
+test("declared identity requires raw document aliases to be truly empty", () => {
+  assert.equal(hasNoDeclaredEntityDocument({ document: "", cnpj: "  ", documentNormalized: null }), true);
+  for (const field of ["document", "documentNormalized", "cnpj", "cpf", "cpfCnpj"]) {
+    for (const value of ["sem CPF", "---", "123"]) {
+      assert.equal(hasNoDeclaredEntityDocument({ document: "", [field]: value }), false, `${field}: ${value}`);
+    }
+  }
 });
 
 test("declared expense requires one actual installment and frozen identity", () => {

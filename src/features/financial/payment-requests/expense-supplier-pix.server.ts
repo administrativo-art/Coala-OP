@@ -77,15 +77,29 @@ export function supplierPixDestinationUnchanged(snapshot: BeneficiarySnapshot, b
     && normalizeBrazilianDocument(beneficiary.pixKey) === normalizeBrazilianDocument(beneficiary.document);
 }
 
+function stableDeclaredJson(value: unknown): string {
+  // Firestore may return nested map keys in a different order than the creation payload.
+  const sorted = (item: unknown): unknown => {
+    if (Array.isArray(item)) return item.map(sorted);
+    if (item && typeof item === "object") {
+      return Object.fromEntries(Object.entries(item).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+        .map(([key, entry]) => [key, sorted(entry)]));
+    }
+    return item;
+  };
+  return JSON.stringify(sorted(JSON.parse(JSON.stringify(value))));
+}
+
 export function supplierPixSourceFingerprint(data: FirebaseFirestore.DocumentData | undefined) {
   if (!data) return "";
-  return createHash("sha256").update(JSON.stringify({
+  const declared = data.supplierIdentity?.identityKind === "operator_declared_person";
+  const fields = {
     supplierId: data.supplierId ?? null,
     document: normalizeBrazilianDocument(data.billingIdentity?.supplierTaxId),
     unitId: data.unitId ?? null,
     competenceMonth: financialExpenseCompetenceMonth(data),
     totalCents: Math.round(Number(data.totalValue) * 100),
-    ...(data.supplierIdentity?.identityKind === "operator_declared_person" ? {
+    ...(declared ? {
       originModule: data.originModule ?? null,
       sourceType: data.sourceType ?? null,
       provisionType: data.provisionType ?? null,
@@ -113,7 +127,8 @@ export function supplierPixSourceFingerprint(data: FirebaseFirestore.DocumentDat
       rateioPolicy: data.rateioPolicy ?? null,
       supplierIdentity: data.supplierIdentity,
     } : {}),
-  })).digest("hex");
+  };
+  return createHash("sha256").update(declared ? stableDeclaredJson(fields) : JSON.stringify(fields)).digest("hex");
 }
 
 export function assertExpenseSupplierPixTarget(
@@ -357,6 +372,9 @@ export async function prepareExpenseSupplierPix(
 
   const expenseRef = financialDbAdmin.collection("expenses").doc(expenseId);
   const initialExpense = await expenseRef.get();
+  const declaredClaimId = operatorDeclaredPerson ? String(initialExpense.get("cliBusinessClaimId") ?? "") : "";
+  const declaredClaimRef = declaredClaimId
+    ? financialDbAdmin.collection("expenseCliBusinessClaims").doc(declaredClaimId) : null;
   const previousRef = replacementOf ? paymentRequestRef(replacementOf) : null;
   const previousSnapshot = previousRef ? await previousRef.get() : null;
   const previous = previousSnapshot?.exists
@@ -423,7 +441,10 @@ export async function prepareExpenseSupplierPix(
   const idempotencyKey = randomUUID();
   await onBeforeTransaction?.();
   return financialDbAdmin.runTransaction(async (transaction) => {
-    const [expense, existing] = await Promise.all([transaction.get(expenseRef), transaction.get(requestRef)]);
+    const [expense, existing, declaredClaim] = await Promise.all([
+      transaction.get(expenseRef), transaction.get(requestRef),
+      declaredClaimRef ? transaction.get(declaredClaimRef) : Promise.resolve(null),
+    ]);
     const data = expense.data();
     if (operatorDeclaredPerson && (data?.supplierIdentity?.identityKind !== "operator_declared_person"
       || data.supplierIdentity.personRef?.namespace !== "main.entities"
@@ -469,6 +490,14 @@ export async function prepareExpenseSupplierPix(
     }
     const description = assertExpenseSupplierPixTarget(target, workspaceId, supplierEntityId, document, amountCents, supplierPixConfirmation, purchasePixIndication, installmentNumber, existing.exists ? requestRef.id : previous?.id ?? requestRef.id);
     const sourceFingerprint = supplierPixSourceFingerprint(target);
+    if (operatorDeclaredPerson && (!declaredClaim?.exists || !target
+      || target.cliBusinessClaimId !== declaredClaimId
+      || declaredClaim.get("workspaceId") !== workspaceId
+      || declaredClaim.get("expenseId") !== expenseId
+      || declaredClaim.get("cliCreationFingerprint") !== target.cliCreationFingerprint
+      || declaredClaim.get("declaredSourceFingerprint") !== sourceFingerprint)) {
+      conflict("A origem da despesa declarada diverge da reserva de criação.");
+    }
     const multiple = target?.paymentMethod === "installments" && target.installments.length > 1;
     if (multiple && target.supplierPixInstallmentLock
       && (target.supplierPixInstallmentLock.version !== 1

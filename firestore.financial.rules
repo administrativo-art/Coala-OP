@@ -385,19 +385,26 @@ service cloud.firestore {
     }
 
     match /expenses/{expenseId} {
+      function declaredCliMode(data) {
+        return data.get('supplierIdentity', {}).get('identityKind', null) == 'operator_declared_person'
+          || data.keys().hasAny(['cliBusinessClaimId'])
+          || (data.get('originModule', null) == 'manual' && data.get('sourceType', null) == 'cli_manual_expense');
+      }
       // Private documentary links are accessed exclusively through the scoped APIs.
       match /invoiceFiles/{fileId} {
         allow read, write: if false;
       }
       allow read: if canViewExpenses() || canViewDashboard() || canViewFinancialFlow() || canViewDre()
         || canViewAudits() || canViewCardStatements() || canViewPersonnelCosts();
-      allow create: if !request.resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock']) && (isCardStatementImportCreate(request.resource.data)
+      allow create: if !declaredCliMode(request.resource.data)
+        && !request.resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock']) && (isCardStatementImportCreate(request.resource.data)
         || (canCreateExpenses()
           && hasValidExpenseAccount(request.resource.data)
           && (request.resource.data.get('hasPersonAllocations', false) != true || canEditPersonnelCosts())
           && hasValidExpenseIndividualization(request.resource.data)));
       // Conversion is an administrative server transaction. Preserve its tombstone/history.
-      allow update: if !resource.data.keys().hasAny(['budgetMigration'])
+      allow update: if !declaredCliMode(resource.data) && !declaredCliMode(request.resource.data)
+        && !resource.data.keys().hasAny(['budgetMigration'])
         && !request.resource.data.keys().hasAny(['budgetMigration'])
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['purchasePixIndication'])
         && preservesSourceSettlement()
@@ -405,7 +412,8 @@ service cloud.firestore {
         && (isCardStatementAuditUpdate() || (canEditExpenses()
           && (!expenseAccountChanged() || hasValidExpenseAccount(request.resource.data))
           && (!expenseIndividualizationChanged() || (canEditPersonnelCosts() && hasValidExpenseIndividualization(request.resource.data)))));
-      allow delete: if canDeleteExpenses() && !resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock'])
+      allow delete: if canDeleteExpenses() && !declaredCliMode(resource.data)
+        && !resource.data.keys().hasAny(['budgetMigration', 'sourceSettlement', 'sourceSettlementReversal', 'purchasePixIndication', 'supplierPixInstallmentLock'])
         && !exists(/databases/$(database)/documents/expenses/$(expenseId)/invoiceFiles/_link-state);
     }
 

@@ -6,6 +6,7 @@ import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { matchesPersonWorkspace } from "@/features/privacy/person-workspace";
 import {
+  hasNoDeclaredEntityDocument,
   inferPixKeyType,
   maskBrazilianDocument,
   maskPaymentDestination,
@@ -175,16 +176,20 @@ async function employeeBeneficiaries(): Promise<BeneficiaryListItem[]> {
   return result;
 }
 
-export async function listPaymentBeneficiaries(params?: { includeEmployees?: boolean }) {
+export async function listPaymentBeneficiaries(params: { workspaceId: string; includeEmployees?: boolean }) {
   const [entities, profiles, employees] = await Promise.all([
     dbAdmin.collection("entities").get(),
     financialDbAdmin.collection(PROFILE_COLLECTION).get(),
     params?.includeEmployees === false ? Promise.resolve([]) : employeeBeneficiaries(),
   ]);
   const profilesById = new Map(profiles.docs.map((document) => [document.id, document.data()]));
-  const entityItems = entities.docs.map((document) =>
-    profileForList(document.id, document.data(), profilesById.get(document.id)),
-  );
+  const entityItems = entities.docs.flatMap((document) => {
+    const profile = profilesById.get(document.id);
+    if (profile?.identityKind === "operator_declared_person"
+      && (!matchesPersonWorkspace(document.data(), params.workspaceId)
+        || !matchesPersonWorkspace(profile, params.workspaceId))) return [];
+    return [profileForList(document.id, document.data(), profile)];
+  });
   return [...employees, ...entityItems].sort((left, right) =>
     left.name.localeCompare(right.name, "pt-BR"),
   );
@@ -269,7 +274,7 @@ export async function saveEntityPixProfile(
   const pixKeyType = input.pixKeyType;
   const holderDocument = normalizeBrazilianDocument(entity.get("document") ?? entity.get("cnpj"));
   const declared = input.identityKind === "operator_declared_person";
-  if (declared && (holderDocument || entity.get("type") !== "pessoa_fisica"
+  if (declared && (!hasNoDeclaredEntityDocument(entity.data()) || entity.get("type") !== "pessoa_fisica"
     || entity.get("status") === "inactive" || !matchesPersonWorkspace(entity.data(), WORKSPACE_ID)
     || String(entity.get("name") ?? "").trim() !== input.expectedName
     || !pixKeyType || !normalizeDeclaredPixKey(pixKey, pixKeyType))) {
