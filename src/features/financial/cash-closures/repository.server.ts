@@ -1,6 +1,8 @@
 import { financialSourceTransition } from "./financial-source";
 import "server-only";
 import { projectCashClosureAudit } from "./audit-disposition";
+import { cashChangeReservations } from "./change-supply-proof.server";
+import { electronicChannelAudits } from "./electronic-audit.server";
 import { readIndependentCount, prepareLegacyCountingClaim, countingFailure } from "../cash-counting-sessions/deposit-source.server";
 import { projectIndependentCashCount, loadIndependentCashCounts, readIndependentCashCountsForOperators } from "../cash-counting-sessions/audit-evidence.server";
 
@@ -9,12 +11,13 @@ import type { Transaction } from "firebase-admin/firestore";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { assertCashClosureAccess, assertCashClosureDivergenceApproval } from "./access.server";
 import { assertWithdrawalsClassified } from "./withdrawal-classification.server";
-import { withdrawalFailure } from "./withdrawal-classification";
+import { withdrawalFailure, MAX_WITHDRAWALS, type WithdrawalClassification } from "./withdrawal-classification";
 import {
   cashSupplyMovementFingerprint,
   cashSupplyMovements,
   cashSupplyClassificationSummary,
   requiresCashSupplyClassification,
+  classifyAutomaticCashFund,
 } from "./supply-classification";
 
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
@@ -188,6 +191,7 @@ export async function getCashClosure(id: string, options: { includeIndependent?:
     lines: displayLines,
     operators,
     depositCountEvidence,
+    electronicChannels: electronicChannelAudits(displayLines),
   };
 }
 
@@ -442,12 +446,23 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
   );
 
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
-    const [closureSnapshot, lineSnapshot, operatorSnapshot, periodPolicySnapshot] = await Promise.all([
+    if (options.createOnly) {
+      const [metadata] = await transaction.getAll(ref, { fieldMask: ["workspaceId", "kioskId", "date", "pdvFilialId"] });
+      if (metadata.exists && (metadata.get("workspaceId") !== built.workspaceId || metadata.get("kioskId") !== built.kioskId
+        || metadata.get("date") !== built.date || metadata.get("pdvFilialId") !== built.pdvFilialId)) {
+        throw new AppError({ code: "CASH_CLOSURE_CREATE_ONLY_SCOPE_CHANGED",
+          kind: metadata.get("workspaceId") !== built.workspaceId ? "AUTHORIZATION" : "CONFLICT",
+          safeMessage: "O fechamento existente não corresponde ao escopo solicitado. Nenhuma importação foi aplicada." });
+      }
+    }
+    const [closureSnapshot, lineSnapshot, operatorSnapshot, periodPolicySnapshot, withdrawalSnapshot] = await Promise.all([
       transaction.get(ref),
       transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)),
       transaction.get(ref.collection(OPERATORS).limit(MAX_CASH_CLOSURE_OPERATORS + 1)),
       transaction.get(periodPolicyRef),
+      transaction.get(ref.collection("withdrawals").limit(MAX_WITHDRAWALS + 1)),
     ]);
+    if (withdrawalSnapshot.size > MAX_WITHDRAWALS) throw new Error("Limite de sangrias excedido para preservar suprimentos consumidos.");
     assertCashClosureCollectionLimits(lineSnapshot, operatorSnapshot);
     const existingClosure = closureSnapshot.exists
       ? snapshotValue<CashClosure>(closureSnapshot)
@@ -467,6 +482,7 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
       existingLines,
       approvedOperatorIds,
       now,
+      supplyReservations: cashChangeReservations(withdrawalSnapshot.docs.map(row => row.data() as WithdrawalClassification), existingLines.flatMap(line => line.metadata.cashMovements ?? [])),
     });
     merged.closure = {
       ...merged.closure,
@@ -924,7 +940,7 @@ export async function saveCashClosureDraft(
     return { closure: nextClosure, lines: nextLines, operators, summaryChanged };
   });
   if (result.summaryChanged) await refreshCashClosureSummaries(result.closure);
-  return { closure: result.closure, lines: result.lines, operators: result.operators };
+  return { closure: result.closure, lines: result.lines, operators: result.operators, electronicChannels: electronicChannelAudits(result.lines) };
 }
 
 export async function classifyCashSupply(
@@ -939,11 +955,13 @@ export async function classifyCashSupply(
 ) {
   const ref = closureRef(id);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
-    const [closureSnapshot, lineSnapshot, operatorSnapshot] = await Promise.all([
+    const [closureSnapshot, lineSnapshot, operatorSnapshot, withdrawalSnapshot] = await Promise.all([
       transaction.get(ref),
       transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)),
       transaction.get(ref.collection(OPERATORS).limit(MAX_CASH_CLOSURE_OPERATORS + 1)),
+      transaction.get(ref.collection("withdrawals").limit(MAX_WITHDRAWALS + 1)),
     ]);
+    if (withdrawalSnapshot.size > MAX_WITHDRAWALS) throw new Error("Limite de sangrias excedido para validar a finalidade do suprimento.");
     if (!closureSnapshot.exists) throw new Error("Fechamento não encontrado.");
     assertCashClosureCollectionLimits(lineSnapshot, operatorSnapshot);
     const rawClosure = snapshotValue<CashClosure>(closureSnapshot);
@@ -958,12 +976,13 @@ export async function classifyCashSupply(
       rawClosure,
       lineSnapshot.docs.map((document) => snapshotValue<CashClosureLine>(document)),
     );
+    const persistedOperators = operatorSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document));
     const currentOperators = buildBoundedCashClosureOperators({
       closure: normalized.closure,
       lines: normalized.lines,
-      existingOperators: operatorSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document)),
+      existingOperators: persistedOperators,
       now: normalized.closure.updatedAt,
-    }).operators;
+    }).operators.map(operator => persistedOperators.find(row => row.id === operator.id && row.status === "approved") ?? operator);
     const currentLine = normalized.lines.find((line) => line.id === input.lineId);
     if (!currentLine) throw new Error("Linha do fechamento não encontrada.");
     const currentOperator = currentOperators.find((operator) => operator.operatorId === currentLine.operatorId);
@@ -977,6 +996,10 @@ export async function classifyCashSupply(
     }
     const now = new Date().toISOString();
     const fingerprint = cashSupplyMovementFingerprint(movement);
+    const reservations = cashChangeReservations(withdrawalSnapshot.docs.map(row => row.data() as WithdrawalClassification), normalized.lines.flatMap(line => line.metadata.cashMovements ?? []));
+    if (input.classification === "cash_fund" && (reservations.fingerprints.has(fingerprint)
+      || reservations.blockedOperators.has(currentLine.operatorId) || reservations.blockedOperators.has("*")))
+      throw new Error("Suprimento reservado como devolução de troco; não pode ser classificado como fundo.");
     const previous = (currentLine.metadata.supplyClassifications ?? []).find((item) =>
       item.movementId === movement.id && item.movementFingerprint === fingerprint,
     ) ?? null;
@@ -992,10 +1015,9 @@ export async function classifyCashSupply(
       ...line,
       metadata: {
         ...line.metadata,
-        supplyClassifications: [
-          ...(line.metadata.supplyClassifications ?? []).filter((item) => item.movementId !== movement.id),
-          nextClassification,
-        ],
+        supplyClassifications: classifyAutomaticCashFund({ workspaceId: normalized.closure.workspaceId, date: line.date,
+          operatorId: line.operatorId, now, movements: line.metadata.cashMovements, reservations,
+          existing: [...(line.metadata.supplyClassifications ?? []).filter((item) => item.movementId !== movement.id), nextClassification] }),
       },
       updatedAt: now,
     } : line);
@@ -1009,15 +1031,16 @@ export async function classifyCashSupply(
       existingOperators: currentOperators,
       now,
     });
+    const nextOperators = operatorResult.operators.map(operator => persistedOperators.find(row => row.id === operator.id && row.status === "approved") ?? operator);
     const nextClosure = withCashClosureOperatorAggregate(
       nextNormalized.closure,
-      operatorResult.operators,
+      nextOperators,
       now,
     );
     const nextLine = nextNormalized.lines.find((line) => line.id === currentLine.id)!;
     transaction.set(ref.collection("lines").doc(nextLine.id), nextLine);
     transaction.set(ref, nextClosure);
-    for (const operator of operatorResult.operators) {
+    for (const operator of nextOperators.filter(row => row.operatorId === currentLine.operatorId)) {
       transaction.set(ref.collection(OPERATORS).doc(operator.id), operator);
     }
     writeAudit(transaction, {
@@ -1034,10 +1057,10 @@ export async function classifyCashSupply(
         ? "Suprimento classificado como fundo de caixa"
         : "Movimento mantido como suprimento",
     });
-    return { closure: nextClosure, lines: nextNormalized.lines, operators: operatorResult.operators };
+    return { closure: nextClosure, lines: nextNormalized.lines, operators: nextOperators };
   });
   await refreshCashClosureSummaries(result.closure);
-  return result;
+  return { ...result, electronicChannels: electronicChannelAudits(result.lines) };
 }
 
 export async function adjustCashClosureExpected(
@@ -1122,7 +1145,7 @@ export async function adjustCashClosureExpected(
     return { closure: nextClosure, lines, operators: operatorResult.operators };
   });
   await refreshCashClosureSummaries(result.closure);
-  return result;
+  return { ...result, electronicChannels: electronicChannelAudits(result.lines) };
 }
 
 export async function restoreCashClosureExpected(
@@ -1196,7 +1219,7 @@ export async function restoreCashClosureExpected(
     return { closure: nextClosure, lines, operators: operatorResult.operators };
   });
   await refreshCashClosureSummaries(result.closure);
-  return result;
+  return { ...result, electronicChannels: electronicChannelAudits(result.lines) };
 }
 
 function cashDepositAfterFinalization(

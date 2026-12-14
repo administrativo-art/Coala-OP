@@ -6,7 +6,8 @@ import { linePdvSalesSource, sumPdvSales } from "./dre-contract";
 import {
   financeExpectedCentsForLine,
   financeReportedCentsForLine,
-  preserveCashSupplyClassifications,
+  classifyAutomaticCashFund,
+  type CashSupplyReservations,
 } from "./supply-classification";
 import {
   CASH_CLOSURE_CHANNELS,
@@ -151,6 +152,7 @@ function builtLineToPersistent(
   line: BuiltCashClosureLine,
   existing: CashClosureLine | undefined,
   now: string,
+  reservations?: CashSupplyReservations,
 ): CashClosureLine {
   const id = cashClosureLineId(line.operatorId, line.channel);
   const automaticallyCounted = isPdvAutoCountedChannel(line.channel) && !existing?.nativeConference && !existing?.nativeConferenceMissing;
@@ -166,10 +168,9 @@ function builtLineToPersistent(
     : existing?.countedCents ?? line.countedAmountCents;
   const metadata = {
     ...line.metadata,
-    supplyClassifications: preserveCashSupplyClassifications(
-      existing?.metadata.supplyClassifications,
-      line.metadata.cashMovements,
-    ),
+    supplyClassifications: classifyAutomaticCashFund({ workspaceId: built.workspaceId, date: built.date,
+      operatorId: line.operatorId, now, existing: existing?.metadata.supplyClassifications,
+      movements: line.channel === "cash" ? line.metadata.cashMovements : [], reservations }),
   };
   const financialLine = { ...line, date: built.date, expectedCents, reportedCents, countedCents, metadata };
   const financeExpectedCents = financeExpectedCentsForLine(financialLine);
@@ -387,6 +388,7 @@ export function mergeBuiltClosureForPersistence(input: {
   existingLines?: CashClosureLine[];
   approvedOperatorIds?: ReadonlySet<string>;
   now: string;
+  supplyReservations?: CashSupplyReservations;
 }): MergeCashClosureResult {
   const { built, existingClosure, existingLines = [], now } = input;
   const frozenOperators = new Set(existingLines.filter(line => existingClosure?.status === "approved"
@@ -400,7 +402,7 @@ export function mergeBuiltClosureForPersistence(input: {
     const existing = existingById.get(id);
     existingById.delete(id);
     if (frozenOperators.has(line.operatorId)) return existing ? [existing] : [];
-    return [builtLineToPersistent(built, line, existing, now)];
+    return [builtLineToPersistent(built, line, existing, now, input.supplyReservations)];
   });
 
   const deletedLineIds: string[] = [];

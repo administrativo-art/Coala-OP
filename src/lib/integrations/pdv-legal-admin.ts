@@ -1,4 +1,5 @@
 import "server-only";
+import { PdvSourceStageError, pdvSourceBoundary, pdvHttpFailureCode } from "./pdv-source-diagnostics";
 
 import { dbAdmin } from '@/lib/firebase-admin';
 import { syncDayAdmin as syncPdvDay } from '../../../functions/src/pdv-sync';
@@ -133,7 +134,7 @@ async function pdvGetWithAccessToken(path: string, accessToken: string, limits?:
   });
   if (!response.ok) {
     const detail = limits ? "" : await response.text().catch(() => '');
-    throw new PdvApiError(`Falha ao consultar o PDV Legal (HTTP ${response.status}).`, 'FETCH_FAILED', detail.slice(0, 300));
+    throw new PdvApiError(`Falha ao consultar o PDV Legal (HTTP ${response.status}).`, limits ? pdvHttpFailureCode(response.status) : 'FETCH_FAILED', detail.slice(0, 300));
   }
   return limits ? boundedPdvJson(response, limits) : response.json().catch(() => null);
 }
@@ -141,9 +142,9 @@ async function pdvGetWithAccessToken(path: string, accessToken: string, limits?:
 export async function fetchPdvLegalCashMovementSources(accessToken: string, date: string, limits?: PdvReadLimits) {
   const encodedDate = encodeURIComponent(date);
   const [withdrawals, supplies, paymentMethods] = await Promise.all([
-    pdvGetWithAccessToken(`/sangriasuprimento/getSangria/${encodedDate}`, accessToken, limits),
-    pdvGetWithAccessToken(`/sangriasuprimento/getSuprimento/${encodedDate}`, accessToken, limits),
-    pdvGetWithAccessToken("/formapagamentopdv/get", accessToken, limits),
+    limits ? pdvSourceBoundary("withdrawals_fetch", () => pdvGetWithAccessToken(`/sangriasuprimento/getSangria/${encodedDate}`, accessToken, limits), limits) : pdvGetWithAccessToken(`/sangriasuprimento/getSangria/${encodedDate}`, accessToken),
+    limits ? pdvSourceBoundary("supplies_fetch", () => pdvGetWithAccessToken(`/sangriasuprimento/getSuprimento/${encodedDate}`, accessToken, limits), limits) : pdvGetWithAccessToken(`/sangriasuprimento/getSuprimento/${encodedDate}`, accessToken),
+    limits ? pdvSourceBoundary("payment_methods_fetch", () => pdvGetWithAccessToken("/formapagamentopdv/get", accessToken, limits), limits) : pdvGetWithAccessToken("/formapagamentopdv/get", accessToken),
   ]);
   return { withdrawals, supplies, paymentMethods };
 }
@@ -539,13 +540,14 @@ export async function getAccessToken(limits?: PdvReadLimits) {
 
   if (!response.ok) {
     const error = limits ? "" : await response.text().catch(() => '');
-    throw new PdvApiError(`Falha na autenticação com o PDV Legal (HTTP ${response.status}).`, 'AUTH_FAILED', error.slice(0, 300));
+    throw new PdvApiError(`Falha na autenticação com o PDV Legal (HTTP ${response.status}).`, limits ? pdvHttpFailureCode(response.status) : 'AUTH_FAILED', error.slice(0, 300));
   }
 
   let data: any;
   try {
     data = limits ? await boundedPdvJson(response, limits) : await response.json();
-  } catch {
+  } catch (error) {
+    if (limits && (error instanceof PdvSourceStageError || error instanceof DOMException || error instanceof PdvApiError && ["EVIDENCE_LIMIT", "EVIDENCE_DEADLINE"].includes(error.code))) throw error;
     throw new PdvApiError('Resposta de autenticação do PDV Legal não é JSON válido.', 'AUTH_BAD_JSON');
   }
   if (!data?.access_token) {
@@ -576,13 +578,14 @@ export async function fetchAllCouponsForDay(accessToken: string, date: string, f
     const errorText = limits ? "" : await response.text().catch(() => '');
     console.error(`[PDV Legal] Erro na API: ${response.status}`);
     // Antes retornava [] silenciosamente → erro de API virava "0 cupons".
-    throw new PdvApiError(`Falha ao buscar cupons da filial ${filialId} (HTTP ${response.status}).`, 'FETCH_FAILED', errorText.slice(0, 300));
+    throw new PdvApiError(`Falha ao buscar cupons da filial ${filialId} (HTTP ${response.status}).`, limits ? pdvHttpFailureCode(response.status) : 'FETCH_FAILED', errorText.slice(0, 300));
   }
 
   let raw: unknown;
   try {
     raw = limits ? await boundedPdvJson(response, limits) : await response.json();
-  } catch {
+  } catch (error) {
+    if (limits && (error instanceof PdvSourceStageError || error instanceof DOMException || error instanceof PdvApiError && ["EVIDENCE_LIMIT", "EVIDENCE_DEADLINE"].includes(error.code))) throw error;
     throw new PdvApiError(`Resposta de cupons (${date}) não é JSON válido.`, 'COUPONS_BAD_JSON');
   }
   let parsed: ReturnType<typeof parseCouponsResponse>;

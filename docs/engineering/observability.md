@@ -130,3 +130,10 @@ A Fase A foi ativada sob autorização explícita em 28/08/2026: 1 uptime check,
 Não há `setInterval`, listener, query ou escrita Firestore. Cada falha client-side aceita gera no máximo uma requisição HTTP e um evento de log. O teto local é 600 requisições/hora por aba em uma tempestade contínua; com o limite máximo de 32 KiB, o teto teórico de payload é 18,75 MiB/hora por aba, não uma carga periódica.
 
 A medição de 30 dias encerrada em 27/08/2026 encontrou aproximadamente 0,254 GiB de logs no projeto, ainda muito abaixo da franquia mensal de 50 GiB do Logging. Essa fotografia não é garantia de custo futuro; alta cardinalidade, retenção adicional e crescimento de volume precisam continuar sendo revistos.
+
+
+### Coleta PDV diária — integração local14/12/2026
+
+Delta seletivo e66c2c43a+a160b0228: SOURCE_UNAVAILABLE inclui stage/reasonCode/eventId fixos por boundary; HTTP401/403,404,429 e5xx têm categorias controladas. Classificação protege instanceof/getPrototypeOf/Proxy e nunca lê cause/message/detail externos. Report usa AppError novo sem causa original; evento único por falha, sink best-effort, sem apagar comparação anterior. O sink padrão StructuredConsoleSink usa CloudLogging técnico, não writes financeiros/Firestore adicionais. POST:≤1evento/falha; job≤50 por tentativa/150 com retries. Zero unidades é falha técnica própria, sem certificar dia vazio.
+
+Resultados appPreLinks do job são efeito financeiro separado e explícito de confirmação de vínculo já escolhido no app; pendência não é SOURCE_UNAVAILABLE nem altera a comparação original. Não confundir o observer financeiro-readonly com esse executor. Nenhum rawprovider/URL/header/token/senha entra em DTO/logs; testes hostis/defaultreader/HTTP/job preservam dados.

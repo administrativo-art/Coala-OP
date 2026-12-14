@@ -9,6 +9,7 @@ export const closureDateSchema = z
   }, "Data inválida.");
 
 export const syncCashClosureSchema = z.object({
+  createOnly: z.boolean().optional().default(false),
   kioskId: z.string().trim().min(1).max(160),
   date: closureDateSchema,
 });
