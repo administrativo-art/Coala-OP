@@ -754,7 +754,9 @@ function ChargeReviewDrawer({
   const amount = formatCurrency(item.amount);
   const supplierTaxId = item.paymentRail === "barcode"
     ? item.barcodeSnapshot.beneficiaryDocument ?? "—"
-    : item.beneficiarySnapshot?.document ?? "—";
+    : item.beneficiarySnapshot?.identityKind === "operator_declared_person"
+      ? "CPF não informado; chave declarada pelo operador"
+      : item.beneficiarySnapshot?.document ?? "—";
   const dueDate = item.paymentRail === "barcode"
     ? item.barcodeSnapshot.dueDate
     : item.paymentRail === "pix_copy_paste" ? item.pixCopyPasteSnapshot.dueDate : null;
