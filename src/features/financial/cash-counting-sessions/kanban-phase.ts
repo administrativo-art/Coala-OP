@@ -2,7 +2,7 @@ import type { CashCountingSession } from "./types";
 
 export type KanbanPhase = "count" | "composition" | "assembly" | "payment" | "done";
 export const KANBAN_PHASES: Array<{ id: KanbanPhase; label: string; hint: string }> = [
-  { id: "count", label: "Contagem", hint: "Registrando malotes" },
+  { id: "count", label: "Em contagem", hint: "Registrando malotes" },
   { id: "composition", label: "Composição física", hint: "Contar cédulas e moedas" },
   { id: "assembly", label: "Montagem e emissão", hint: "Montar malotes e emitir boletos" },
   { id: "payment", label: "Aguardando pagamento", hint: "Boletos emitidos" },
