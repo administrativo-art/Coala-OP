@@ -54,6 +54,50 @@ export function normalizeCashCountingDenominations(
   };
 }
 
+function gcd(left: number, right: number): number {
+  return right === 0 ? left : gcd(right, left % right);
+}
+
+/** Escolhe as cédulas que chegam o mais perto possível do limite (soma exata quando existir). */
+function fillBagToLimit(values: number[], remaining: Map<number, number>, unit: number, limitUnits: number) {
+  const reach: Array<Int32Array> = [];
+  let previous = new Int32Array(limitUnits + 1).fill(-1);
+  previous[0] = 0;
+  for (const valueCents of values) {
+    const step = valueCents / unit;
+    const available = remaining.get(valueCents) ?? 0;
+    const layer = new Int32Array(limitUnits + 1).fill(-1);
+    for (let sum = 0; sum <= limitUnits; sum++) {
+      for (let count = Math.min(available, Math.floor(sum / step)); count >= 0; count--) {
+        if (previous[sum - count * step] >= 0) { layer[sum] = count; break; }
+      }
+    }
+    reach.push(layer);
+    previous = layer;
+  }
+  // `previous[s] >= 0` na última camada não basta: alcançabilidade precisa ser cumulativa.
+  let best = limitUnits;
+  while (best > 0 && !reachable(reach, values, unit, best)) best--;
+  const quantities = new Map<number, number>();
+  let sum = best;
+  for (let index = values.length - 1; index >= 0; index--) {
+    const count = reach[index][sum];
+    quantities.set(values[index], count);
+    sum -= count * (values[index] / unit);
+  }
+  return quantities;
+}
+
+function reachable(reach: Array<Int32Array>, values: number[], unit: number, target: number) {
+  let sum = target;
+  for (let index = values.length - 1; index >= 0; index--) {
+    const count = reach[index][sum];
+    if (count < 0) return false;
+    sum -= count * (values[index] / unit);
+  }
+  return sum === 0;
+}
+
 export function buildCashCountingBags(input: {
   sessionId: string;
   denominations: CashCountingDenomination[];
@@ -70,23 +114,35 @@ export function buildCashCountingBags(input: {
   }
   const totalCents = notes.reduce((total, entry) => total + entry.totalCents, 0);
   if (totalCents === 0) return [];
-  const bagCount = Math.ceil(totalCents / input.maxCents);
-  const bags = Array.from({ length: bagCount }, (_, index) => ({
-    id: `${input.sessionId}_bag_${String((input.startingSequence ?? 1) + index).padStart(3, "0")}`,
-    sequence: (input.startingSequence ?? 1) + index,
-    totalCents: 0,
-    quantities: new Map<number, number>(),
-  }));
+  const sequenceStart = input.startingSequence ?? 1;
+  const remaining = new Map<number, number>(notes.map((entry) => [entry.valueCents, entry.quantity]));
+  const values = [...remaining.keys()].sort((left, right) => right - left);
+  const unit = values.reduce(gcd, 0);
+  const bags: Array<{ id: string; sequence: number; totalCents: number; quantities: Map<number, number> }> = [];
+  let remainingCents = totalCents;
 
-  for (const denomination of notes.sort((left, right) => right.valueCents - left.valueCents)) {
-    for (let index = 0; index < denomination.quantity; index++) {
-      const target = bags
-        .filter((bag) => bag.totalCents + denomination.valueCents <= input.maxCents)
-        .sort((left, right) => left.totalCents - right.totalCents || left.sequence - right.sequence)[0];
-      if (!target) throw new Error("Não foi possível distribuir as cédulas dentro do limite dos malotes.");
-      target.totalCents += denomination.valueCents;
-      target.quantities.set(denomination.valueCents, (target.quantities.get(denomination.valueCents) ?? 0) + 1);
+  // Cada malote é preenchido até o limite; só o último fica com a sobra.
+  while (remainingCents > 0) {
+    const sequence = sequenceStart + bags.length;
+    const quantities = remainingCents <= input.maxCents
+      ? new Map(remaining)
+      : fillBagToLimit(values, remaining, unit, Math.floor(input.maxCents / unit));
+    let bagTotal = 0;
+    for (const [valueCents, quantity] of quantities) {
+      if (quantity <= 0) { quantities.delete(valueCents); continue; }
+      bagTotal += valueCents * quantity;
+      remaining.set(valueCents, (remaining.get(valueCents) ?? 0) - quantity);
     }
+    if (bagTotal === 0 || bagTotal > input.maxCents) {
+      throw new Error("Não foi possível distribuir as cédulas dentro do limite dos malotes.");
+    }
+    remainingCents -= bagTotal;
+    bags.push({
+      id: `${input.sessionId}_bag_${String(sequence).padStart(3, "0")}`,
+      sequence,
+      totalCents: bagTotal,
+      quantities,
+    });
   }
 
   return bags.map((bag): CashCountingSessionBag => ({
