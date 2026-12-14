@@ -1549,7 +1549,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/purchasing/costs/page.tsx`](../../src/app/dashboard/purchasing/costs/page.tsx), [`src/app/dashboard/purchasing/orders/[orderId]/page.tsx`](../../src/app/dashboard/purchasing/orders/%5BorderId%5D/page.tsx), [`src/app/dashboard/purchasing/orders/[orderId]/receipt/page.tsx`](../../src/app/dashboard/purchasing/orders/%5BorderId%5D/receipt/page.tsx), [`src/app/dashboard/purchasing/orders/page.tsx`](../../src/app/dashboard/purchasing/orders/page.tsx), [`src/app/dashboard/purchasing/quotations/[quotationId]/confirm-purchase/page.tsx`](../../src/app/dashboard/purchasing/quotations/%5BquotationId%5D/confirm-purchase/page.tsx), [`src/app/dashboard/purchasing/quotations/[quotationId]/page.tsx`](../../src/app/dashboard/purchasing/quotations/%5BquotationId%5D/page.tsx), [`src/app/dashboard/purchasing/quotations/compare/page.tsx`](../../src/app/dashboard/purchasing/quotations/compare/page.tsx), [`src/app/dashboard/purchasing/quotations/page.tsx`](../../src/app/dashboard/purchasing/quotations/page.tsx), [`src/app/dashboard/purchasing/receipts/page.tsx`](../../src/app/dashboard/purchasing/receipts/page.tsx), [`src/app/dashboard/stock/purchasing/history/page.tsx`](../../src/app/dashboard/stock/purchasing/history/page.tsx), [`src/app/dashboard/stock/purchasing/sessions/[sessionId]/page.tsx`](../../src/app/dashboard/stock/purchasing/sessions/%5BsessionId%5D/page.tsx).
 
-Arquivos locais percorridos: 102.
+Arquivos locais percorridos: 103.
 
 Chamadas candidatas encontradas:
 
@@ -1663,7 +1663,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/registration/base-products/page.tsx`](../../src/app/dashboard/registration/base-products/page.tsx), [`src/app/dashboard/registration/entities/page.tsx`](../../src/app/dashboard/registration/entities/page.tsx), [`src/app/dashboard/registration/items/page.tsx`](../../src/app/dashboard/registration/items/page.tsx).
 
-Arquivos locais percorridos: 76.
+Arquivos locais percorridos: 78.
 
 Chamadas candidatas encontradas:
 
@@ -1676,6 +1676,7 @@ Chamadas candidatas encontradas:
 - `/api/products` — interface [`src/components/add-edit-product-modal.tsx`](../../src/components/add-edit-product-modal.tsx); rota candidata [`src/app/api/products/route.ts`](../../src/app/api/products/route.ts)
 - `/api/products/` — interface [`src/components/add-edit-product-modal.tsx`](../../src/components/add-edit-product-modal.tsx); rota candidata [`src/app/api/products/[id]/route.ts`](../../src/app/api/products/%5Bid%5D/route.ts)
 - `/api/products/barcode/` — interface [`src/components/add-edit-product-modal.tsx`](../../src/components/add-edit-product-modal.tsx); rota candidata [`src/app/api/products/barcode/[codigo]/route.ts`](../../src/app/api/products/barcode/%5Bcodigo%5D/route.ts)
+- `/api/purchasing/local-purchases/list` — interface [`src/components/cadastros/supplier-group-client.ts`](../../src/components/cadastros/supplier-group-client.ts); rota candidata [`src/app/api/purchasing/local-purchases/list/route.ts`](../../src/app/api/purchasing/local-purchases/list/route.ts)
 - `/api/registry/base-products` — interface [`src/components/base-products-provider.tsx`](../../src/components/base-products-provider.tsx)
 - `/api/registry/base-products/` — interface [`src/components/add-edit-base-product-modal.tsx`](../../src/components/add-edit-base-product-modal.tsx)
 - `/api/registry/entities` — interface [`src/components/entities-provider.tsx`](../../src/components/entities-provider.tsx)
@@ -1684,6 +1685,7 @@ Chamadas candidatas encontradas:
 - `/api/registry/operational-categories/` — interface [`src/components/operational-item-categories-provider.tsx`](../../src/components/operational-item-categories-provider.tsx)
 - `/api/registry/products` — interface [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
 - `/api/registry/products/` — interface [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
+- `/api/registry/supplier-groups` — interface [`src/components/cadastros/supplier-group-client.ts`](../../src/components/cadastros/supplier-group-client.ts); rota candidata [`src/app/api/registry/supplier-groups/route.ts`](../../src/app/api/registry/supplier-groups/route.ts)
 - `/api/stock/replenishment-policy` — interface [`src/hooks/use-replenishment-policy.ts`](../../src/hooks/use-replenishment-policy.ts); rota candidata [`src/app/api/stock/replenishment-policy/route.ts`](../../src/app/api/stock/replenishment-policy/route.ts)
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
@@ -1703,7 +1705,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 - `registration.entities.add` — [`src/components/entity-management.tsx`](../../src/components/entity-management.tsx)
 - `registration.entities.edit` — [`src/components/entity-ficha-modal.tsx`](../../src/components/entity-ficha-modal.tsx)
-- `registration.view` — [`src/components/registration/registration-catalog.tsx`](../../src/components/registration/registration-catalog.tsx)
+- `registration.view` — [`src/components/entity-management.tsx`](../../src/components/entity-management.tsx)
 
 ## `rh-bizneo`
 
@@ -1745,7 +1747,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx), [`src/app/dashboard/settings/units/page.tsx`](../../src/app/dashboard/settings/units/page.tsx).
 
-Arquivos locais percorridos: 263.
+Arquivos locais percorridos: 266.
 
 Chamadas candidatas encontradas:
 
@@ -1832,6 +1834,7 @@ Chamadas candidatas encontradas:
 - `/api/products/barcode/` — interface [`src/components/add-edit-product-modal.tsx`](../../src/components/add-edit-product-modal.tsx); rota candidata [`src/app/api/products/barcode/[codigo]/route.ts`](../../src/app/api/products/barcode/%5Bcodigo%5D/route.ts)
 - `/api/profile-compliance/overview` — interface [`src/components/dp/profile-compliance-overview.tsx`](../../src/components/dp/profile-compliance-overview.tsx); rota candidata [`src/app/api/profile-compliance/overview/route.ts`](../../src/app/api/profile-compliance/overview/route.ts)
 - `/api/purchasing/classification-options` — interface [`src/hooks/use-purchasing-financial-options.ts`](../../src/hooks/use-purchasing-financial-options.ts)
+- `/api/purchasing/local-purchases/list` — interface [`src/components/cadastros/supplier-group-client.ts`](../../src/components/cadastros/supplier-group-client.ts); rota candidata [`src/app/api/purchasing/local-purchases/list/route.ts`](../../src/app/api/purchasing/local-purchases/list/route.ts)
 - `/api/registry/base-products` — interface [`src/components/base-products-provider.tsx`](../../src/components/base-products-provider.tsx)
 - `/api/registry/base-products/` — interface [`src/components/add-edit-base-product-modal.tsx`](../../src/components/add-edit-base-product-modal.tsx)
 - `/api/registry/entities` — interface [`src/components/entities-provider.tsx`](../../src/components/entities-provider.tsx)
@@ -1840,6 +1843,7 @@ Chamadas candidatas encontradas:
 - `/api/registry/operational-categories/` — interface [`src/components/operational-item-categories-provider.tsx`](../../src/components/operational-item-categories-provider.tsx)
 - `/api/registry/products` — interface [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
 - `/api/registry/products/` — interface [`src/components/products-provider.tsx`](../../src/components/products-provider.tsx)
+- `/api/registry/supplier-groups` — interface [`src/components/cadastros/supplier-group-client.ts`](../../src/components/cadastros/supplier-group-client.ts); rota candidata [`src/app/api/registry/supplier-groups/route.ts`](../../src/app/api/registry/supplier-groups/route.ts)
 - `/api/rh/employee-profile/` — interface [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx); rota candidata [`src/app/api/rh/employee-profile/[employeeId]/route.ts`](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts)
 - `/api/rh/field-map` — interface [`src/features/rh/components/FieldConfigPage.tsx`](../../src/features/rh/components/FieldConfigPage.tsx); rota candidata [`src/app/api/rh/field-map/route.ts`](../../src/app/api/rh/field-map/route.ts)
 - `/api/rh/field-visibility` — interface [`src/features/rh/components/FieldVisibilityList.tsx`](../../src/features/rh/components/FieldVisibilityList.tsx); rota candidata [`src/app/api/rh/field-visibility/route.ts`](../../src/app/api/rh/field-visibility/route.ts)
