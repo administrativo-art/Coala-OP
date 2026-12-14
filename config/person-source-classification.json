@@ -73,6 +73,7 @@
     {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_OPERATORS", "value": "operators"},
     {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_AUDIT", "value": "cashCountingSessionAuditLogs"},
     {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "DEPOSIT_BATCHES", "value": "cashDepositBatches"},
+    {"file": "src/features/financial/cash-deposits/repository.server.ts", "name": "BATCHES", "value": "cashDepositBatches"},
     { "file": "src/features/financial/cash-counting-sessions/deposit-source.server.ts", "name": "COUNT_KEYS", "value": "cashCountingOperatorKeys" },
     { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "AUDIT_LOGS", "value": "cashClosureAuditLogs" },
     { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "OPERATORS", "value": "cashClosureOperators" },
