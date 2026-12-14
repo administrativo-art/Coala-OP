@@ -86,11 +86,31 @@ export function supplierPixSourceFingerprint(data: FirebaseFirestore.DocumentDat
     competenceMonth: financialExpenseCompetenceMonth(data),
     totalCents: Math.round(Number(data.totalValue) * 100),
     ...(data.supplierIdentity?.identityKind === "operator_declared_person" ? {
+      originModule: data.originModule ?? null,
+      sourceType: data.sourceType ?? null,
+      provisionType: data.provisionType ?? null,
       dueDate: data.dueDate?.toDate?.()?.toISOString?.().slice(0, 10) ?? String(data.dueDate ?? "").slice(0, 10),
-      accountPlan: data.accountPlan ?? data.accountId ?? null,
+      installments: data.installments ?? null,
+      paymentMethod: data.paymentMethod ?? null,
+      accountPlan: data.accountPlan ?? null,
+      accountId: data.accountId ?? null,
+      accountPlanName: data.accountPlanName ?? null,
       referenceResultCenterId: data.referenceResultCenterId ?? null,
+      referenceResultCenterName: data.referenceResultCenterName ?? null,
+      resultCenterId: data.resultCenterId ?? null,
+      resultCenterName: data.resultCenterName ?? null,
+      resultCenter: data.resultCenter ?? null,
+      isApportioned: data.isApportioned ?? null,
       apportionments: data.apportionments ?? null,
+      hasAccountAllocations: data.hasAccountAllocations ?? null,
+      accountAllocations: data.accountAllocations ?? null,
+      hasPersonAllocations: data.hasPersonAllocations ?? null,
+      personAllocations: data.personAllocations ?? null,
+      rateioCriterion: data.rateioCriterion ?? null,
+      rateioFirstMonthMode: data.rateioFirstMonthMode ?? null,
+      rateioEffectiveFrom: data.rateioEffectiveFrom ?? null,
       rateioVersionId: data.rateioVersionId ?? null,
+      rateioPolicy: data.rateioPolicy ?? null,
       supplierIdentity: data.supplierIdentity,
     } : {}),
   })).digest("hex");
@@ -111,9 +131,14 @@ export function assertExpenseSupplierPixTarget(
   const installments = data.installments ?? [];
   const multiple = data.paymentMethod === "installments" && Array.isArray(installments) && installments.length > 1;
   const declared = data.supplierIdentity?.identityKind === "operator_declared_person";
-  if (declared && (document || !data.cliCreationFingerprint || data.originModule === "purchasing"
-    || data.purchaseOrderId || data.sourceType === "recurring_expense_forecast" || confirmation || indication
-    || multiple || installmentNumber != null || data.paymentMethod !== "single"
+  if (declared && (document || !data.cliCreationFingerprint || data.originModule !== "manual"
+    || data.sourceType !== "cli_manual_expense" || data.provisionType !== "actual"
+    || data.purchaseOrderId || data.financialInboxMessageId || data.reconciledProvisionId
+    || data.provisionSeriesKey || data.sourceSettlement || data.sourceSettlementReversal
+    || confirmation || indication || multiple || installmentNumber != null || data.paymentMethod !== "single"
+    || !Array.isArray(installments) || installments.length !== 1 || installments[0]?.number !== 1
+    || data.dueDate?.toMillis?.() !== installments[0]?.dueDate?.toMillis?.()
+    || data.hasPersonAllocations === true || data.hasAccountAllocations === true
     || data.supplierIdentity.personRef?.namespace !== "main.entities"
     || data.supplierIdentity.personRef.id !== supplierEntityId
     || !data.supplierIdentity.declarationFingerprint || !data.supplierIdentity.destinationHash

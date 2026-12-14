@@ -240,6 +240,7 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
       installmentType: installments.length > 1 ? "varied" : null,
       installments, status: input.forecast ? "provisioned" : "pending",
       provisionType: input.forecast ? "forecast" : "actual",
+      ...(declared ? { originModule: "manual", sourceType: "cli_manual_expense" } : {}),
       ...(input.forecast ? {
         provisionSeriesKey: input.forecast.seriesKey, sourceType: "recurring_expense_forecast",
       } : {}),

@@ -215,8 +215,9 @@ export default function BeneficiariesManagement() {
                   {item.reference.sourceType === "employee" ? <p className="text-xs text-muted-foreground">Origem: perfil do colaborador</p> : null}
                 </div>
                 <div className="flex items-center justify-end gap-2">
-                  {item.validated ? <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Validado</span> : null}
-                  {access.canManagePaymentData && item.reference.sourceType === "entity" ? <Button variant="outline" size="sm" onClick={() => void openEntity(item)}><Pencil className="mr-2 h-4 w-4" /> Configurar</Button> : null}
+                  {item.identityKind === "operator_declared_person" ? <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Declarado pelo operador</span>
+                    : item.validated ? <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Validado</span> : null}
+                  {access.canManagePaymentData && item.reference.sourceType === "entity" && item.identityKind !== "operator_declared_person" ? <Button variant="outline" size="sm" onClick={() => void openEntity(item)}><Pencil className="mr-2 h-4 w-4" /> Configurar</Button> : null}
                 </div>
               </div>
             ))}

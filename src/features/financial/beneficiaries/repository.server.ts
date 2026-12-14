@@ -241,6 +241,7 @@ export async function getEntityPixProfile(entityId: string) {
   const { entity, profile } = await readEntityPaymentProfile(entityId);
   const result = entityPaymentProfileResult(entityId, entity, profile);
   if (!profile.exists) return { ...result, pixKey: "" };
+  if (profile.get("identityKind") === "operator_declared_person") return result;
   const destination = decryptPaymentDestination(String(profile.get("encryptedPaymentData") ?? ""));
   return { ...result, pixKey: destination.pixKey ?? "" };
 }

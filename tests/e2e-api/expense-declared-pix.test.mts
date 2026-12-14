@@ -73,6 +73,7 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
   const entities = ["declared-person-a", "declared-person-b"];
   const phones = ["+5598991234567", "+5598991234568"];
   const dates = [civilDate(0), civilDate(3)];
+  const profiles: { declarationFingerprint: string; destinationHash: string }[] = [];
   const { authorizePaymentRequest, submitPaymentRequest, refreshPaymentRequest } = await import("../../src/features/financial/payment-requests/service.server");
   for (let index = 0; index < 2; index++) {
     const entityId = entities[index];
@@ -84,6 +85,14 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
     });
     assert.equal(profileResponse.status, 200, `${await profileResponse.clone().text()} ${logs}`);
     const { profile } = await profileResponse.json() as { profile: { declarationFingerprint: string; destinationHash: string } };
+    profiles.push({ declarationFingerprint: profile.declarationFingerprint, destinationHash: profile.destinationHash });
+    const profileGet = await fetch(`${origin}/api/financial/beneficiaries/entities/${entityId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(profileGet.status, 200);
+    const profileBody = await profileGet.text();
+    assert.ok(!profileBody.includes(phones[index]), "A leitura declarada não devolve a chave Pix em claro.");
+    assert.equal((JSON.parse(profileBody) as { pixKey?: string }).pixKey, undefined);
     const manifest = {
       idempotencyKey: `declared-expense-${index}`, description: `Diária sintética ${index + 1}`,
       supplierEntityId: entityId, unitId: "declared-unit", accountPlanId: "declared-account",
@@ -136,6 +145,54 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
       assert.equal((await financial.collection("expenses").doc(preview.expenseId).get()).get("status"), "paid");
     }
   }
+
+  // A manual expense may use one direct center. These two requested daily expenses above use three-center allocation.
+  async function extraExpense(suffix: string, totalCents: number, apportionments?: { resultCenterId: string; percentageBasisPoints: number }[]) {
+    const manifest = {
+      idempotencyKey: `declared-extra-${suffix}`, description: `Despesa sintética ${suffix}`,
+      supplierEntityId: entities[1], unitId: "declared-unit", accountPlanId: "declared-account",
+      referenceResultCenterId: "declared-reference", competenceMonth: dates[1].slice(0, 7), totalCents,
+      installments: [{ number: 1, dueDate: dates[1], amountCents: totalCents }],
+      ...(apportionments ? { apportionments } : {}),
+      operatorDeclaredPerson: profiles[1],
+    };
+    const preview = await post("/api/financial/expenses/cli-create", { ...manifest, dryRun: true });
+    assert.equal(preview.status, 200, `${await preview.clone().text()} ${logs}`);
+    const { expenseId, preflightToken } = await preview.json() as { expenseId: string; preflightToken: string };
+    const created = await post("/api/financial/expenses/cli-create", { ...manifest, preflightToken });
+    assert.equal(created.status, 200, `${await created.clone().text()} ${logs}`);
+    const prepared = await post(`/api/financial/expenses/${expenseId}/supplier-pix`, {
+      supplierEntityId: entities[1], amountCents: totalCents, operatorDeclaredPerson: true, scheduledFor: dates[1],
+    });
+    assert.equal(prepared.status, 200, `${await prepared.clone().text()} ${logs}`);
+    return { expenseId, requestId: (await prepared.json()).request.id as string };
+  }
+  const direct = await extraExpense("direct", 7255);
+  const directRef = financial.collection("expenses").doc(direct.expenseId);
+  const directStored = await directRef.get();
+  assert.equal(directStored.get("isApportioned"), false);
+  assert.equal(directStored.get("resultCenterId"), "declared-reference");
+  assert.equal(directStored.get("originModule"), "manual");
+  assert.equal(directStored.get("sourceType"), "cli_manual_expense");
+  await directRef.update({ originModule: "rh", resultCenterId: "declared-kiosk-a" });
+  await assert.rejects(() => authorizePaymentRequest(direct.requestId, { uid }), /despesa|manual|origem|mudou|diverge/i);
+  assert.equal((await financial.collection("bankPaymentRequests").doc(direct.requestId).get()).get("status"), "awaiting_financial_authorization");
+
+  const allocated = await extraExpense("allocated", 7355, [
+    { resultCenterId: "declared-kiosk-a", percentageBasisPoints: 5000 },
+    { resultCenterId: "declared-kiosk-b", percentageBasisPoints: 5000 },
+  ]);
+  await authorizePaymentRequest(allocated.requestId, { uid });
+  await financial.collection("expenses").doc(allocated.expenseId).update({
+    rateioPolicy: { criterion: "fixed", participants: [{ resultCenter: "declared-kiosk-c", percentage: 100 }] },
+    hasAccountAllocations: true,
+  });
+  let bankCalls = 0;
+  await assert.rejects(() => submitPaymentRequest(allocated.requestId, { uid }, undefined, async () => {
+    bankCalls += 1;
+    return { codigoSolicitacao: "should-not-send", tipoRetorno: "PROCESSAMENTO" };
+  }), /despesa|manual|rateio|mudou|diverge/i);
+  assert.equal(bankCalls, 0);
 
   // The same destination cannot be reassigned to another entity, including a documented PF.
   await main.collection("entities").doc("declared-duplicate").set({ name: "Outra pessoa", type: "pessoa_fisica", document: "", status: "active", workspaceId: "coala", createdBy: uid });
@@ -211,7 +268,9 @@ test("API E2E: declared Pix identity, two dates, destination claims and settleme
   const secondExpense = (await financial.collection("expenses").doc(secondExpenseId).get()).data()!;
   for (const [suffix, mutation] of [["forecast", { provisionType: "forecast" }],
     ["purchase", { originModule: "purchasing", purchaseOrderId: "synthetic-order" }],
-    ["installments", { paymentMethod: "installments" }]] as const) {
+    ["rh", { originModule: "rh" }], ["inbox", { financialInboxMessageId: "synthetic-inbox" }],
+    ["installments", { paymentMethod: "installments" }],
+    ["single-with-two-installments", { installments: [...secondExpense.installments, ...secondExpense.installments] }]] as const) {
     const foreignExpenseId = `declared-ineligible-${suffix}`;
     await financial.collection("expenses").doc(foreignExpenseId).set({ ...secondExpense, ...mutation, paymentRequestId: null });
     assert.ok((await post(`/api/financial/expenses/${foreignExpenseId}/supplier-pix`, {
