@@ -13,6 +13,9 @@ import androidx.test.espresso.intent.matcher.IntentMatchers
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.graphics.Bitmap
+import android.view.WindowManager
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -66,6 +69,32 @@ class ComposeFlowsTest {
         compose.onNodeWithText("Confirmar recebimento").performClick()
         compose.onNodeWithText("Recebimento registrado. A entrada de estoque será efetivada no Coala One.").assertExists()
     }
+    @Test fun simulatedWithdrawalReceivesThePhotoWithoutPurchaseReview() {
+        compose.activityRule.scenario.onActivity { it.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        val file = File(compose.activity.cacheDir, "capture/withdrawal-note.jpg").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1)) }
+        val uri = FileProvider.getUriForFile(compose.activity, "${compose.activity.packageName}.files", file)
+        Intents.init()
+        try {
+            Intents.intending(IntentMatchers.hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri)))
+            compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
+            compose.onNodeWithText("Compra local").performScrollTo().performClick()
+            compose.onNodeWithText("Unidade de simulação").performScrollTo().performClick()
+            compose.onNodeWithText("Motivo: Compra de gelo").performScrollTo().performClick()
+            compose.onNodeWithText("Arquivo").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("1 DE 1")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Enviar nota").performClick()
+            compose.onNodeWithText("Foto recebida").assertIsDisplayed()
+            compose.onNodeWithText("Aguardando tratamento pelo financeiro.").assertExists()
+            compose.onNodeWithText("A auditoria automática ainda não está configurada.").assertExists()
+            compose.onNodeWithText("Confirmar compra").assertDoesNotExist()
+            compose.onNodeWithText("Revisão obrigatória").assertDoesNotExist()
+            val screenshot = File(compose.activity.getExternalFilesDir(null), "cash-evidence-received.png")
+            screenshot.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+            compose.onNodeWithText("Voltar às sangrias").performClick()
+            compose.onNodeWithText("Sangrias aguardando nota").assertDoesNotExist()
+            compose.onNodeWithText("Motivo: Compra de gelo").assertExists()
+        } finally { Intents.release(); file.delete() }
+    }
     @Test fun simulatedPurchaseSelectsDocumentReviewsDataAndConfirms() {
         val file = File(compose.activity.cacheDir, "capture/instrumented-note.jpg").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1)) }
         val uri = FileProvider.getUriForFile(compose.activity, "${compose.activity.packageName}.files", file)
@@ -74,20 +103,22 @@ class ComposeFlowsTest {
             Intents.intending(IntentMatchers.hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri)))
             compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
             compose.onNodeWithText("Compra local").performScrollTo().performClick()
-            compose.onNodeWithText("Dinheiro do caixa").performScrollTo().performClick()
-            compose.onNodeWithText("Arquivo").performScrollTo().performClick()
+            compose.onNodeWithText("Recurso da empresa").performScrollTo().performClick()
+            compose.onAllNodesWithText("Arquivo").onFirst().performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(hasText("1 DE 2")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Analisar e continuar").performClick()
             // Several units in the simulation: a purchase without a withdrawal has its unit chosen here.
             compose.onNodeWithText("Unidade").performScrollTo().performClick()
             compose.onNodeWithText("Unidade de simulação").performClick()
-            compose.onNodeWithText("Total (R$)").performScrollTo().apply { performTextReplacement(""); performTextInput("12,50"); assertTextContains("12,50") }
+            compose.onNodeWithText("Total (R$)").performScrollTo().apply { performTextReplacement(""); performTextInput("12,50"); assertTextContains("12,50", substring = true) }
             compose.onNodeWithText("Pagamento").performScrollTo().performClick()
             compose.onNodeWithText("Insumos").performScrollTo().performClick()
             compose.onNodeWithText("Unidade de simulação").performScrollTo().performClick()
+            compose.onNodeWithText("Método de pagamento").performScrollTo().performClick()
+            compose.onNodeWithText("PIX").performClick()
             compose.onNodeWithText("Itens").performScrollTo().performClick()
             compose.onNodeWithText("Descrição").assertExists()
-            compose.onNodeWithText("Total do item (R$)").performScrollTo().apply { performTextReplacement(""); performTextInput("12,50"); assertTextContains("12,50") }
+            compose.onNodeWithText("Total do item (R$)").performScrollTo().apply { performTextReplacement(""); performTextInput("12,50"); assertTextContains("12,50", substring = true) }
             compose.onNodeWithText("Confirmar compra").performClick()
             compose.onNodeWithText("Confirmar esta compra e os dados revisados?").assertIsDisplayed()
             compose.onNodeWithText("Confirmar compra").performClick()

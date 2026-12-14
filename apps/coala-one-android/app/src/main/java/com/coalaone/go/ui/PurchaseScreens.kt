@@ -77,17 +77,17 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
     }
 }
 /** One document of the purchase (note or payment proof): what is attached and the two ways to add more. */
-@Composable private fun DocumentCard(title: String, subtitle: String, docs: List<Document>, enabled: Boolean, onAdd: (Document) -> Unit, onRemove: (Int) -> Unit) {
-    val actions = rememberCaptureActions(onDocument = onAdd)
+@Composable private fun DocumentCard(title: String, subtitle: String, docs: List<Document>, enabled: Boolean, maxDocuments: Int = 2, imagesOnly: Boolean = false, onAdd: (Document) -> Unit, onRemove: (Int) -> Unit) {
+    val actions = rememberCaptureActions(imagesOnly = imagesOnly, onDocument = onAdd)
     var preview by remember { mutableStateOf<Document?>(null) }
-    val empty = docs.isEmpty(); val full = docs.size >= 2
+    val empty = docs.isEmpty(); val full = docs.size >= maxDocuments
     Column(Modifier.fillMaxWidth().background(Tokens.surface, RoundedCornerShape(16.dp)).border(if (empty) 1.5.dp else 1.dp, if (empty) Tokens.fieldBorder else Tokens.border, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp))
                 Text(subtitle, color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
             }
-            if (!empty) StatusChip("${docs.size} DE 2", Tokens.ok, Tokens.okBg)
+            if (!empty) StatusChip("${docs.size} DE $maxDocuments", Tokens.ok, Tokens.okBg)
         }
         docs.forEachIndexed { index, doc ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -104,7 +104,7 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
             Box(Modifier.weight(1f)) { Action(if (empty) "Fotografar" else "+ Outra imagem", enabled = enabled, secondary = !empty, onClick = actions.photograph) }
             Box(Modifier.weight(1f)) { Action(if (empty) "Arquivo" else "+ Outro arquivo", enabled = enabled, secondary = true, onClick = actions.pickFile) }
         }
-        if (!empty && !full) Text("Não coube em uma foto? Adicione a segunda imagem do mesmo documento.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
+        if (!empty && !full && maxDocuments > 1) Text("Não coube em uma foto? Adicione a segunda imagem do mesmo documento.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
         actions.error?.let { Text(it, color = Tokens.danger, style = MaterialTheme.typography.bodySmall) }
     }
     preview?.let { doc -> ReceiptPreview(doc) { preview = null } }
@@ -165,11 +165,12 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun PurchaseScreen(vm: PurchaseViewModel, onBack: () -> Unit) {
     val state by vm.state.collectAsState(); val feedback by vm.feedback.collectAsState()
-    val review = state.review; val selected = state.selected
+    val review = state.review; val selected = state.selected; val evidence = state.evidence
     var confirmation by rememberSaveable { mutableStateOf(false) }
     val back = { if (state.pendingLink != null) vm.cancelLink() else if (selected != null || review != null) vm.leaveReview() else if (state.unitView != null) vm.closeUnit() else onBack() }
     BackHandler { if (!feedback.busy) back() }
     val needsProof = selected?.fundingSource == "company_payment"
+    val cashCapture = selected?.fundingSource == "cash_withdrawal" && review == null
     val canAnalyze = selected != null && selected.receipts.isNotEmpty()
     val unitName = review?.let { input -> selected?.withdrawal?.unitName ?: state.context?.units?.firstOrNull { it.id == input.unitId }?.name }
     // The list filter is organization and group only; the cards are already split by unit. The last choice
@@ -188,7 +189,8 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
     // A note kept on the phone for a withdrawal lives on that withdrawal's card, not in a list of its own.
     val noteFor = state.queueWithdrawals.entries.associate { (rowId, sourceId) -> sourceId to rowId }
     var discarding by rememberSaveable { mutableStateOf<String?>(null) }
-    Page(if (review != null) "Revisão obrigatória" else "Compra local", feedback, back, footer = when {
+    Page(if (evidence != null) "Nota recebida" else if (review != null) "Revisão obrigatória" else "Compra local", feedback, back, footer = when {
+        evidence != null -> ({ Action("Voltar às sangrias", feedback.busy) { vm.leaveReview() } })
         review != null -> ({
             if (confirmation) InlineConfirmation("Confirmar esta compra e os dados revisados?", feedback.busy, { confirmation = false }, "Confirmar compra") { vm.confirm(); confirmation = false }
             else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -201,29 +203,44 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
             }
         })
         selected != null -> ({
-            if (state.reading) Text("Lendo nota e completando os dados para revisão…", color = Tokens.muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-            Action("Analisar e continuar", feedback.busy, enabled = canAnalyze) { vm.upload() }
+            if (state.reading) Text(if (cashCapture) "Preparando e enviando a foto…" else "Lendo nota e completando os dados para revisão…", color = Tokens.muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Action(if (cashCapture) "Enviar nota" else "Analisar e continuar", feedback.busy, enabled = canAnalyze && (!cashCapture || selected?.withdrawal != null)) { vm.upload() }
             if (needsProof && selected.receipts.isNotEmpty() && selected.paymentProofs.isEmpty()) Text("Sem comprovante, somente documento fiscal autorizado pode prosseguir.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         })
         else -> null
     }, header = {
-        if (review != null) {
+        if (evidence != null) {
+            TopBar("Nota recebida", "", feedback.busy, back, kicker = "Sangria")
+        } else if (review != null) {
             TopBar(review.supplierName.ifBlank { "Fornecedor a conferir" }, "", feedback.busy, back, kicker = "Revisão obrigatória")
             Spacer(Modifier.height(10.dp))
             Text("Total da nota", color = Tokens.onDark4, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp))
             Text(if (state.amountMissing) "A informar" else money(review.totalCents), color = Tokens.onDark, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp))
             Text(listOfNotNull(fullDate(review.purchaseDate).takeIf(String::isNotBlank), unitName).joinToString(" · "), color = Tokens.onDark2, style = MaterialTheme.typography.bodySmall)
         } else {
-            StepHeader("Compra local", "", if (selected != null) 1 else 0, 3, feedback.busy, back, listOf("Tipo", "Anexos", "Finalizar"))
+            if (cashCapture) TopBar("Nota da sangria", "", feedback.busy, back, kicker = "Enviar documento")
+            else StepHeader("Compra local", "", if (selected != null) 1 else 0, 3, feedback.busy, back, listOf("Tipo", "Anexos", "Finalizar"))
             if (selected == null && state.unitView == null && organizations.size > 2) UnitPickerHeader(organizations, state.organizationFilter, !filtersEnabled, "Organização", "Trocar") { vm.filterOrganization(it); saveFilter() }
         }
     }) {
-        if (review != null) {
+        if (evidence != null) {
+            CardBlock {
+                StatusChip("Foto recebida", Tokens.ok, Tokens.okBg)
+                Text("A nota foi guardada e vinculada à sangria.", style = MaterialTheme.typography.titleMedium)
+                selected?.withdrawal?.let { withdrawal ->
+                    Text("${withdrawal.unitName} · ${fullDate(evidence.businessDate)} · ${money(withdrawal.amountCents)}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                    withdrawal.reason?.takeIf(String::isNotBlank)?.let { Text("Motivo no PDV: $it", style = MaterialTheme.typography.bodySmall) }
+                }
+                Text(when (evidence.ocrStatus) { "complete" -> "Leitura rápida concluída."; "partial" -> "Leitura rápida parcial. A foto permanece disponível para conferência."; else -> "A leitura rápida não ficou disponível. A foto foi guardada." }, color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                Text("Aguardando tratamento pelo financeiro.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
+                if (!evidence.auditConfigured) Text("A auditoria automática ainda não está configurada.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+            }
+        } else if (review != null) {
             val result = state.analysisResult
             Text(when (result?.status) { "success" -> "Leitura concluída"; "partial" -> "Leitura parcial"; "empty" -> "Não encontramos os dados da nota"; "failed" -> "Não foi possível analisar agora"; else -> "Leitura ainda não classificada" }, style = MaterialTheme.typography.titleMedium)
             if (!result?.missingFields.isNullOrEmpty()) Text("Confira: " + result!!.missingFields.joinToString(", "), color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
             Text("Confira os dados e a categoria sugerida antes de confirmar.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
-            selected?.receipts?.let { DocumentCard("Nota anexada", "Documento para conferência", it, false, {}, {}) }
+            selected?.receipts?.let { DocumentCard("Nota anexada", "Documento para conferência", it, false, onAdd = {}, onRemove = {}) }
             state.analysis?.warnings?.forEach { Text(it, color = Tokens.amberInk, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().background(Tokens.amberBg, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp)) }
             state.analysis?.payment?.let { payment ->
                 Text("Comprovante: " + listOfNotNull(payment.payeeName?.takeIf(String::isNotBlank), payment.amountCents?.let(::money), payment.paidAt?.takeIf(String::isNotBlank)?.let(::fullDate)).joinToString(" · "), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp))
@@ -253,11 +270,12 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                 Text("Alterar", color = Tokens.wine, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), modifier = Modifier.clickable(enabled = !feedback.busy, role = Role.Button, onClick = back).padding(8.dp))
             }
             if (selected.withdrawal != null) Action("Cancelar seleção da sangria", feedback.busy, secondary = true) { vm.leaveReview() }
-            Text(if (needsProof) "Anexe a nota da compra. NF-e, DANFE ou NFC-e autorizada pode seguir sem comprovante; cupom comum, recibo ou contingência pendente exige comprovante." else "Anexe a nota da compra. A sangria já comprova o pagamento.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
-            DocumentCard("Nota da compra", "Cupom, nota fiscal ou recibo", selected.receipts, !feedback.busy, { vm.attach(it, false) }) { vm.remove(it, false) }
-            if (needsProof) DocumentCard("Comprovante de pagamento", "Obrigatório sem documento fiscal autorizado", selected.paymentProofs, !feedback.busy, { vm.attach(it, true) }) { vm.remove(it, true) }
-            LabeledInput("", selected.note, !feedback.busy, placeholder = "Observação (opcional, até 240 caracteres)", onChange = vm::note)
-            Text("Até 2 arquivos por documento; 15 MB por arquivo e 25 MB no total.", color = Tokens.faint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
+            Text(if (needsProof) "Anexe a nota da compra. NF-e, DANFE ou NFC-e autorizada pode seguir sem comprovante; cupom comum, recibo ou contingência pendente exige comprovante." else "Fotografe ou anexe a nota desta sangria. Os dados serão tratados pelo financeiro.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
+            if (cashCapture && selected.withdrawal == null) Text("Nota antiga sem sangria selecionada. Preserve este envio e confira o tratamento no financeiro.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
+            DocumentCard("Nota da compra", if (cashCapture) "Uma foto legível da nota" else "Cupom, nota fiscal ou recibo", selected.receipts, !feedback.busy, maxDocuments = if (cashCapture) 1 else 2, imagesOnly = cashCapture, onAdd = { vm.attach(it, false) }, onRemove = { vm.remove(it, false) })
+            if (needsProof) DocumentCard("Comprovante de pagamento", "Obrigatório sem documento fiscal autorizado", selected.paymentProofs, !feedback.busy, onAdd = { vm.attach(it, true) }, onRemove = { vm.remove(it, true) })
+            if (!cashCapture) LabeledInput("", selected.note, !feedback.busy, placeholder = "Observação (opcional, até 240 caracteres)", onChange = vm::note)
+            Text(if (cashCapture) "Uma imagem JPG, PNG ou WEBP; até 15 MB." else "Até 2 arquivos por documento; 15 MB por arquivo e 25 MB no total.", color = Tokens.faint, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
         } else {
             state.result?.let { result -> Column(Modifier.fillMaxWidth().background(Tokens.okBg, RoundedCornerShape(14.dp)).border(1.dp, Tokens.okBorder, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(when (result.status) { "confirmed" -> "Compra registrada"; "linked" -> "Compra conciliada com a sangria"; else -> "Compra registrada" }, color = Tokens.okInk, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp))
@@ -289,16 +307,15 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(name, style = MaterialTheme.typography.titleMedium)
                                 Text(if (count == 1) "1 sangria aguardando nota" else "$count sangrias aguardando nota", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
-                                if (notes > 0) Text(if (notes == 1) "1 nota em revisão" else "$notes notas em revisão", color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp))
+                                if (notes > 0) Text(if (notes == 1) "1 nota anexada" else "$notes notas anexadas", color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp))
                             }
                             Box(Modifier.size(32.dp).background(Tokens.accentSoft, CircleShape), contentAlignment = Alignment.Center) { Text("$count", color = Tokens.wine, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold)) }
                         }
                     }
                 }
                 Text("Outra compra", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-                Text("Se a sangria ainda não apareceu na lista, ou a compra não foi paga com o caixa, informe como ela foi paga.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
+                Text("Para nota de sangria, selecione o movimento na lista. Se ele ainda não apareceu, atualize a lista. Compras pagas pela empresa seguem abaixo.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ChoiceCard("SANGRIA", "Dinheiro do caixa", "Sangria fora da lista. Só a nota da compra.", !feedback.busy, Modifier.weight(1f).fillMaxHeight()) { vm.select("cash_withdrawal") }
                     ChoiceCard("COMPRA NORMAL", "Recurso da empresa", "Documento fiscal autorizado pode seguir sem comprovante.", !feedback.busy, Modifier.weight(1f).fillMaxHeight()) { vm.select("company_payment") }
                 }
                 // Notes not tied to a withdrawal on the list (other purchases, or a withdrawal that left it).
@@ -306,7 +323,7 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                 if (loose.isNotEmpty()) {
                     Text("Notas guardadas no aparelho", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                     if (state.queue.any { it.state != "UPLOADED" }) Action("Sincronizar pendências", feedback.busy, secondary = true) { vm.sync() }
-                    loose.forEach { row -> CardBlock { QueuedNote(row, discarding == row.id, feedback.busy, { vm.resume(row) }, { discarding = row.id }, { discarding = null }) { vm.discard(row.id); discarding = null } } }
+                    loose.forEach { row -> CardBlock { QueuedNote(row, discarding == row.id, feedback.busy, state.queueWithdrawals[row.id] != null && row.state != "UPLOADED", { vm.resume(row) }, { discarding = row.id }, { discarding = null }) { vm.discard(row.id); discarding = null } } }
                 }
             } else {
                 // Step 2: the withdrawals of one unit, each card carrying its note in review when there is one.
@@ -336,13 +353,13 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                                     // Only when the PDV sends it: what the operator typed there when taking the money out.
                                     withdrawal.reason?.takeIf(String::isNotBlank)?.let { Text("Motivo: $it", color = Tokens.ink, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp), maxLines = 3, overflow = TextOverflow.Ellipsis) }
                                 }
-                                Text(when { activeLink != null -> "Retomar vinculação"; note != null -> "Retomar nota"; else -> "Anexar nota" }, color = Tokens.wine, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp))
+                                Text(when { activeLink != null -> "Retomar vinculação"; note?.state == "RECEIVED" -> "Ver recebimento"; note != null -> "Retomar nota"; else -> "Anexar nota" }, color = Tokens.wine, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp))
                             }
                             activeLink?.let { link ->
                                 Text("${link.purchase.supplierName} · ${money(link.purchase.totalCents)}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
                                 InlineConfirmation("Vincular esta compra a esta sangria?", feedback.busy, vm::cancelLink, "Cancelar vinculação", "Confirmar vínculo", vm::link)
                             }
-                            if (activeLink == null && note != null) QueuedNote(note, discarding == note.id, feedback.busy, { vm.resume(note) }, { discarding = note.id }, { discarding = null }) { vm.discard(note.id); discarding = null }
+                            if (activeLink == null && note != null) QueuedNote(note, discarding == note.id, feedback.busy, note.state != "UPLOADED", { vm.resume(note) }, { discarding = note.id }, { discarding = null }) { vm.discard(note.id); discarding = null }
                         }
                     }
                 }
@@ -362,13 +379,16 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
     }
 }
 /** A note kept on the phone: where it stands, how to pick it up again, and how to give it up. */
-@Composable private fun QueuedNote(row: com.coalaone.go.offline.QueueRow, confirming: Boolean, busy: Boolean, onResume: () -> Unit, onAskDiscard: () -> Unit, onKeep: () -> Unit, onDiscard: () -> Unit) {
-    Text(when (row.state) { "UPLOADED" -> "Nota enviada · revisão pendente"; "BLOCKED" -> "Revise o envio antes de tentar novamente"; else -> "Nota aguardando envio" }, color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp))
+@Composable private fun QueuedNote(row: com.coalaone.go.offline.QueueRow, confirming: Boolean, busy: Boolean, captureOnly: Boolean, onResume: () -> Unit, onAskDiscard: () -> Unit, onKeep: () -> Unit, onDiscard: () -> Unit) {
+    Text(when (row.state) { "RECEIVED" -> "Nota recebida · aguardando tratamento"; "UPLOADED" -> "Nota enviada · revisão pendente"; "BLOCKED" -> "Revise o envio antes de tentar novamente"; else -> "Nota aguardando envio" }, color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp))
     row.error?.let { Text(it, color = Tokens.danger, style = MaterialTheme.typography.bodySmall) }
-    if (confirming) InlineConfirmation("Cancelar esta nota? Ela sai do aparelho e do financeiro, e a sangria fica livre para outra nota.", busy, onKeep, "Voltar", "Cancelar nota", onDiscard)
+    if (row.state == "RECEIVED") Action("Ver recebimento", busy, secondary = true, onClick = onResume)
+    else if (confirming) InlineConfirmation(if (captureOnly) "Conferir se a foto já foi recebida? O envio pendente permanece protegido." else "Cancelar esta nota? Ela sai do aparelho e do financeiro, e a sangria fica livre para outra nota.", busy, onKeep, "Voltar", if (captureOnly) "Conferir recebimento" else "Cancelar nota", onDiscard)
     else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.weight(1f)) { Action(if (row.state == "UPLOADED") "Retomar revisão" else "Abrir documentos", busy, onClick = onResume) }
-        Box(Modifier.weight(1f)) { Action("Cancelar nota", busy, secondary = true, onClick = onAskDiscard) }
+        if (captureOnly) {
+            if (row.retryCount > 0) Box(Modifier.weight(1f)) { Action("Conferir recebimento", busy, secondary = true, onClick = onAskDiscard) }
+        } else Box(Modifier.weight(1f)) { Action("Cancelar nota", busy, secondary = true, onClick = onAskDiscard) }
     }
 }
 /** Numbered section header of the review: a tick when collapsed, the number while open. */
