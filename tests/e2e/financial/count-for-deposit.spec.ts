@@ -23,7 +23,8 @@ async function harness(page: Page) {
     const key = `${countUnit.id}_2026_11`;
     session = { ...session, finalizedOperatorCount: records.size, countedCashCents: amount, depositEligibleCents: amount,
       scopes: [{ key, kioskId: countUnit.id, kioskName: countUnit.name, year: 2026, month: 11 }], scopeKeys: [key],
-      finalizedOperatorCountsByScope: { [key]: records.size }, finalizedOperatorCountsByDate: { [`${countUnit.id}_2026-11-28`]: records.size } };
+      finalizedOperatorCountsByScope: { [key]: records.size }, finalizedOperatorCountsByDate: { [`${countUnit.id}_2026-11-28`]: records.size },
+      ...(records.size > 0 ? { lastDraftKioskId: countUnit.id, lastDraftDate: "2026-11-28", lastDraftUpdatedAt: "2026-12-14T03:30:00.000Z" } : {}) };
   }
   await page.route("**/api/financial/**", async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method();
@@ -103,8 +104,7 @@ async function openEntry(page: Page) {
   return page.getByRole("dialog", { name: `Contar malote · ${countUnit.name}` });
 }
 async function selectOperator(page: Page, id: string) {
-  await page.getByRole("combobox", { name: "Operador", exact: true }).click();
-  await page.getByRole("option", { name: `Operador Demo ${id}`, exact: true }).click();
+  await page.getByRole("radio", { name: `Operador Demo ${id}`, exact: true }).click();
 }
 
 test("contagem progressiva repete sem fechar e segue para composição e boleto simulado", async ({ page }, info) => {
@@ -145,6 +145,9 @@ test("contagem progressiva repete sem fechar e segue para composição e boleto 
   await date.fill("28112026"); await selectOperator(page,"102"); await amount.fill("19"); await dialog.getByRole("button",{name:"Registrar contagem"}).click();
   await expect(date).toHaveValue(""); expect(model.session().depositEligibleCents).toBe(10000);
   await dialog.getByRole("button",{name:"Fechar",exact:true}).click(); await page.screenshot({path:`${evidence}/count-page-mobile.png`});
+  await page.setViewportSize({width:1280,height:900}); await expect(page.getByText(/Retomar de onde parou/)).toBeVisible();
+  await page.getByRole("button",{name:/Malote de 28\/11\/2026/}).click(); await page.screenshot({path:`${evidence}/count-page-counted-desktop.png`});
+  await page.getByRole("button",{name:/Ver detalhes da contagem de Operador Demo 101/}).click(); await page.screenshot({path:`${evidence}/count-detail-panel.png`}); await page.keyboard.press("Escape");
   await page.setViewportSize({width:1280,height:720}); await page.getByRole("button",{name:"Finalizar sessão de contagem",exact:true}).click(); await page.getByRole("button",{name:"Finalizar e ir para Depósitos"}).click();
   await expect(page).toHaveURL(/cash-counting-sessions\?aba=depositos&sessionId=deposit-count-session-demo/);
   await expect(page.getByRole("list",{name:"Etapas do depósito"})).toBeVisible(); await page.screenshot({path:`${evidence}/flow-1-composicao.png`});
@@ -154,6 +157,7 @@ test("contagem progressiva repete sem fechar e segue para composição e boleto 
   await page.getByRole("button",{name:"Malote 1 montado",exact:true}).click();
   await page.getByRole("button",{name:"Emitir boleto",exact:true}).click();
   await expect.poll(model.issued).toBe(1); await page.screenshot({path:`${evidence}/flow-3-pagamento.png`,fullPage:true}); await page.goto("/dashboard/financial/cash-counting-sessions"); await expect(page.getByRole("group",{name:"Aguardando pagamento"})).toContainText(countUnit.name); await page.screenshot({path:`${evidence}/hub-kanban-pagamento.png`}); expect(model.approvals()).toBe(0);
+  await page.goto("/dashboard/financial/cash-counting-sessions/new"); await expect(page.getByRole("heading",{name:"Abrir sessão de contagem",level:1})).toBeVisible({timeout:60_000}); await page.screenshot({path:`${evidence}/new-session-desktop.png`});
 });
 
 test("erros preservam campos, zero é explícito, duplicidade e adoção não inventam autoria", async ({page})=>{

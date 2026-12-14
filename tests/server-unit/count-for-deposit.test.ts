@@ -88,3 +88,16 @@ test("replay authorizes every original session unit before reading the personal 
   await assert.rejects(readIndependentCount(tx, scope, context, "approve", true));
   assert.deepEqual(reads, [`cashCountingOperatorKeys/${key}`, "cashCountingSessions/original"]);
 });
+
+test("day lookup reads coupons only when closings name nobody and caches only complete past days", async () => {
+  const { dayCouponsNeeded, dayLookupCacheable } = await import("@/features/financial/cash-counting-sessions/operator-catalog.server");
+  assert.equal(dayCouponsNeeded(true, ["1"]), false);
+  assert.equal(dayCouponsNeeded(true, []), true);
+  assert.equal(dayCouponsNeeded(false, []), true);
+  const base = { closingsOk: true, couponsNeeded: false, couponsOk: false, refDate: "2026-12-12", today: "2026-12-14" };
+  assert.equal(dayLookupCacheable(base), true);
+  assert.equal(dayLookupCacheable({ ...base, couponsNeeded: true, couponsOk: false }), false, "failed coupons never cache an empty list");
+  assert.equal(dayLookupCacheable({ ...base, couponsNeeded: true, couponsOk: true }), true);
+  assert.equal(dayLookupCacheable({ ...base, closingsOk: false, couponsNeeded: true, couponsOk: true }), false, "a temporary closings failure is not cached");
+  assert.equal(dayLookupCacheable({ ...base, refDate: "2026-12-14" }), false, "today is never cached");
+});

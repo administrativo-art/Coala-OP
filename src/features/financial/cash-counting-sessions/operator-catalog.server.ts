@@ -2,7 +2,7 @@ import "server-only";
 import { dbAdmin as db } from "@/lib/firebase-admin";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { getAccessToken, fetchPdvLegalUsers, fetchPdvLegalCashConferences, fetchAllCouponsForDay, type PdvLegalUser } from "@/lib/integrations/pdv-legal-admin";
-import { closureDateFromIso } from "@/features/financial/cash-closures/date";
+import { closureDateFromIso, todayInClosureTimezone } from "@/features/financial/cash-closures/date";
 import { parsePdvCoupons } from "@/features/financial/cash-closures/pdv-coupon-parser";
 import { operationalUnitIds } from "@/features/hr/lib/pdv-operational-unit-sync";
 import { MANUAL_DEPOSIT_MIN_REF_DATE } from "./schemas";
@@ -78,28 +78,65 @@ export function explicitCountingOperatorIds(data: Record<string, unknown>, kiosk
   return [...ids];
 }
 
+/** Coupons (the heavy read) are needed only when the closings name nobody or could not be read. */
+export function dayCouponsNeeded(closingsOk: boolean, closingOperatorIds: readonly string[]) { return !closingsOk || closingOperatorIds.length === 0; }
+/** A day lookup is cached only when every source consulted answered, and never for today (closings are still happening). */
+export function dayLookupCacheable(input: { closingsOk: boolean; couponsNeeded: boolean; couponsOk: boolean; refDate: string; today: string }) {
+  return input.closingsOk && (!input.couponsNeeded || input.couponsOk) && input.refDate < input.today;
+}
+
+const DAY_CATALOG_TTL_MS = 300_000;
+const dayCatalogCache = new Map<string, { at: number; value: Promise<{ users: PdvLegalUser[]; dayIds: string[]; cacheable: boolean }> }>();
+
+/** One shared lookup per (filial, date): users and closings run in parallel, coupons only when needed, and repeat calls within five minutes reuse it. */
+function loadDayOperators(filialId: string, refDate: string) {
+  const key = `${filialId}|${refDate}`, now = Date.now();
+  for (const [cached, entry] of dayCatalogCache) if (now - entry.at > DAY_CATALOG_TTL_MS) dayCatalogCache.delete(cached);
+  const hit = dayCatalogCache.get(key);
+  if (hit) return hit.value;
+  const limits = { timeoutMs: 30_000, maxBytes: 4_000_000, maxRows: 5000, deadlineAt: now + 30_000 };
+  const value = (async () => {
+    const started = Date.now(), marks: Record<string, number> = {};
+    const timed = <T,>(name: string, work: Promise<T>) => work.finally(() => { marks[name] = Date.now() - started; });
+    const token = await getAccessToken(limits);
+    const settle = <T,>(work: Promise<T>) => work.then(result => ({ ok: true as const, value: result }), () => ({ ok: false as const, value: undefined }));
+    // Closings first (cheap); the heavy coupon list is only read when the closings name nobody or are unavailable.
+    const [users, conferences] = await Promise.all([
+      timed("usersMs", fetchPdvLegalUsers(token, limits)),
+      timed("closingsMs", settle(fetchPdvLegalCashConferences(token, refDate, filialId, limits))),
+    ]);
+    let dayIds: string[] = [];
+    try { dayIds = conferences.ok ? dayOperatorIdsFromProvider(conferences.value, undefined, filialId, refDate) : []; } catch { dayIds = []; }
+    const couponsNeeded = dayCouponsNeeded(conferences.ok, dayIds);
+    let couponsOk = false;
+    if (couponsNeeded) {
+      const coupons = await timed("couponsMs", settle(fetchAllCouponsForDay(token, refDate, filialId, limits)));
+      couponsOk = coupons.ok;
+      if (!conferences.ok && !coupons.ok) throw new Error("day sources unavailable");
+      try { dayIds = coupons.ok ? dayOperatorIdsFromProvider(undefined, coupons.value, filialId, refDate) : []; } catch { /* a malformed coupon payload never hides the closings */ }
+    }
+    const cacheable = dayLookupCacheable({ closingsOk: conferences.ok, couponsNeeded, couponsOk, refDate, today: todayInClosureTimezone() });
+    console.info("[deposit-count] day operators", JSON.stringify({ filialId, refDate, ...marks, couponsUsed: couponsNeeded, cacheable, operators: dayIds.length, totalMs: Date.now() - started }));
+    return { users, dayIds, cacheable };
+  })();
+  dayCatalogCache.set(key, { at: now, value });
+  value.then(result => { if (!result.cacheable && dayCatalogCache.get(key)?.value === value) dayCatalogCache.delete(key); }, () => { if (dayCatalogCache.get(key)?.value === value) dayCatalogCache.delete(key); });
+  return value;
+}
+
 export async function loadCountingOperatorCatalog(workspaceId: string, kioskId: string, signal?: AbortSignal, refDate?: string) {
   const unit = await resolveCountingKiosk(workspaceId, kioskId);
+  if (refDate) {
+    // The catalog for a dated bag lists only people who closed cash that day at this filial.
+    try {
+      const { users, dayIds } = await loadDayOperators(unit.filialId, refDate);
+      return { unit, operators: operatorsWhoClosedCashOnDay(users, dayIds), capabilities: depositCountCapabilities() };
+    } catch { throw new AppError({ code: "DEPOSIT_COUNT_CATALOG_UNAVAILABLE", kind: "TRANSIENT_EXTERNAL", safeMessage: "Não foi possível consultar os operadores que trabalharam nesta data. Tente novamente sem alterar os campos." }); }
+  }
   const limits = { timeoutMs: 30_000, maxBytes: 4_000_000, maxRows: 5000, deadlineAt: Date.now() + 30_000, signal };
   let users: PdvLegalUser[];
   try { const token = await getAccessToken(limits); users = await fetchPdvLegalUsers(token, limits); }
   catch { throw new AppError({ code: "DEPOSIT_COUNT_CATALOG_UNAVAILABLE", kind: "TRANSIENT_EXTERNAL", safeMessage: "Não foi possível consultar o cadastro de operadores. Tente novamente sem alterar os campos." }); }
-  if (refDate) {
-    // The catalog for a dated bag lists only people who closed cash that day at this filial.
-    let dayIds: string[];
-    try {
-      const token = await getAccessToken(limits);
-      const [conferences, coupons] = await Promise.all([
-        fetchPdvLegalCashConferences(token, refDate, unit.filialId, limits).then(value => ({ ok: true as const, value }), () => ({ ok: false as const, value: undefined })),
-        fetchAllCouponsForDay(token, refDate, unit.filialId, limits).then(value => ({ ok: true as const, value }), () => ({ ok: false as const, value: undefined })),
-      ]);
-      if (!conferences.ok && !coupons.ok) throw new Error("day sources unavailable");
-      let fromCoupons: string[] = [];
-      try { fromCoupons = coupons.ok ? dayOperatorIdsFromProvider(undefined, coupons.value, unit.filialId, refDate) : []; } catch { /* a malformed coupon payload never hides the closings */ }
-      dayIds = [...new Set([...dayOperatorIdsFromProvider(conferences.value, undefined, unit.filialId, refDate), ...fromCoupons])];
-    } catch { throw new AppError({ code: "DEPOSIT_COUNT_CATALOG_UNAVAILABLE", kind: "TRANSIENT_EXTERNAL", safeMessage: "Não foi possível consultar os operadores que trabalharam nesta data. Tente novamente sem alterar os campos." }); }
-    return { unit, operators: operatorsWhoClosedCashOnDay(users, dayIds), capabilities: depositCountCapabilities() };
-  }
   const linkedIds = new Set<string>();
   if (users.some(user => user.filialId === null)) {
     const units = await db.collection("dp_units").where("pdvFilialId", "==", unit.filialId).limit(2).get();
