@@ -42,8 +42,10 @@ export function CashClosuresSessionsTab({
   today,
   scopeKioskIds = null,
   showWaiting = true,
+  showActive = true,
 }: {
   showWaiting?: boolean;
+  showActive?: boolean;
   sessions: CashCountingSession[];
   units: Array<{ id: string; name: string }>;
   summariesByUnit: Array<{ kioskId: string; summaries: CashClosureMonthlySummary[] }>;
@@ -62,7 +64,7 @@ export function CashClosuresSessionsTab({
 
   return (
     <div className="flex flex-col gap-5">
-      {active.map((session) => {
+      {showActive && active.map((session) => {
         const allCards = sessionKioskCards(session);
         const cards = scopeKioskIds ? allCards.filter((card) => scopeKioskIds.has(card.kioskId)) : allCards;
         return (

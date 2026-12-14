@@ -79,9 +79,10 @@ async function harness(page: Page) {
         interCobrancaIds: [], createdAt: countNow, updatedAt: countNow } as unknown as CashDepositBatch;
       return reply({ session });
     }
-    if (path === "/api/financial/cash-deposits") return reply({ batches: batch ? [batch] : [], adjustments: [], coinBalances: [], countingSessions: session.status === "counted" ? [session] : [], cobrancas: [],
+    if (path === "/api/financial/cash-deposits") return reply({ batches: batch ? [batch] : [], adjustments: [], coinBalances: [], countingSessions: session.status === "counted" ? [session] : [], cobrancas: issued > 0 ? [{ id: "demo-cob", batchId: "demo-bag", status: "issued", codigoSolicitacao: "demo-codigo", seuNumero: "S-DEMO", dataVencimento: "2026-12-22", valorNominalCents: 10000 }] : [],
       inter: { ready: true, environment: "sandbox", reason: null, issueSettings: { dueBusinessDays: 7, dueDate: "2026-12-22", minimumDueDate: "2026-12-14", maximumDueDate: "2027-01-13" } } });
     if (path === "/api/financial/cash-deposits/demo-bag") return reply({ batch, items: [{ id: "demo-item", source: "counting_session", amountCents: 10000, closureDate: "2026-11-28", operatorBreakdown: [], operatorName: null, kioskId: countUnit.id, createdAt: countNow }] });
+    if (path === "/api/financial/cash-deposits/demo-bag/assemble") { batch = { ...batch!, assembledAt: countNow, assembledBy: "demo" } as CashDepositBatch; return reply({ batch }); }
     if (path === "/api/financial/cash-deposits/demo-bag/issue") { issued++; batch = { ...batch!, status: "issued", bankProvider: "inter", issuedAt: countNow }; return reply({ batch }); }
     const auditBase = `/api/financial/cash-closures/${audit.closure.id}`;
     if (path === auditBase && method === "GET") return reply({ ...audit, activeCountingSessionId: null });
@@ -98,7 +99,7 @@ async function harness(page: Page) {
   return { session: () => session, records, writes, reads, audit, setEnabled: (value: boolean) => { enabled = value; }, failNext: () => { rejectNext = true; }, existingElsewhereNext: () => { existingElsewhere = true; }, issued: () => issued, approvals: () => approvals };
 }
 async function openEntry(page: Page) {
-  await page.getByRole("button", { name: new RegExp(countUnit.name) }).click();
+  await page.getByRole("button", { name: "Contar malote", exact: true }).first().click();
   return page.getByRole("dialog", { name: `Contar malote · ${countUnit.name}` });
 }
 async function selectOperator(page: Page, id: string) {
@@ -114,11 +115,11 @@ test("contagem progressiva repete sem fechar e segue para composição e boleto 
   await expect(page.getByRole("combobox", {name:"Unidade",exact:true})).toHaveText("Todas as unidades", {timeout:120_000});
   await expect(page.getByText("Dias aguardando contagem",{exact:true})).toHaveCount(0);
   expect(model.writes).toHaveLength(0);
-  await expect(page.getByRole("link",{name:`Contar ${countUnit.name}`,exact:true})).toBeVisible();
+  await expect(page.getByRole("group",{name:"Contagem",exact:true}).getByRole("link",{name:new RegExp(countUnit.name)})).toBeVisible();
   await page.screenshot({path:`${evidence}/hub-desktop.png`});
   await page.setViewportSize({width:390,height:844}); await page.screenshot({path:`${evidence}/hub-mobile.png`});
   await page.setViewportSize({width:1280,height:720});
-  await page.getByRole("link",{name:"Ver sessão completa",exact:true}).click();
+  await page.getByRole("group",{name:"Contagem",exact:true}).getByRole("link",{name:new RegExp(countUnit.name)}).click();
   await expect(page).toHaveURL(new RegExp(model.session().id), { timeout: 120_000 });
   await page.screenshot({ path: `${evidence}/count-page-desktop.png` });
   const dialog = await openEntry(page), date = dialog.getByLabel("Data do malote");
@@ -144,15 +145,15 @@ test("contagem progressiva repete sem fechar e segue para composição e boleto 
   await date.fill("28112026"); await selectOperator(page,"102"); await amount.fill("19"); await dialog.getByRole("button",{name:"Registrar contagem"}).click();
   await expect(date).toHaveValue(""); expect(model.session().depositEligibleCents).toBe(10000);
   await dialog.getByRole("button",{name:"Fechar",exact:true}).click(); await page.screenshot({path:`${evidence}/count-page-mobile.png`});
-  await page.setViewportSize({width:1280,height:720}); await page.getByRole("button",{name:"Finalizar sessão de contagem",exact:true}).click();
+  await page.setViewportSize({width:1280,height:720}); await page.getByRole("button",{name:"Finalizar sessão de contagem",exact:true}).click(); await page.getByRole("button",{name:"Finalizar e ir para Depósitos"}).click();
   await expect(page).toHaveURL(/cash-counting-sessions\?aba=depositos&sessionId=deposit-count-session-demo/);
-  await expect(page.getByText(/Visão global de depósitos/)).toBeVisible();
-  const physical=page.getByRole("dialog",{name:"Composição física do malote"}); await expect(physical).toBeVisible();
-  await physical.getByLabel(/^R\$\s*100,00/).fill("1"); await physical.getByRole("button",{name:"Confirmar e criar malotes"}).click();
-  await expect(physical).toHaveCount(0); await page.locator("#deposit-demo-bag").click();
+  await expect(page.getByRole("list",{name:"Etapas do depósito"})).toBeVisible(); await page.screenshot({path:`${evidence}/flow-1-composicao.png`});
+  await page.getByLabel(/Quantidade de cédulas de R\$\s*100,00/).fill("1"); await page.getByRole("button",{name:"Confirmar composição"}).click();
+  await expect(page.getByRole("heading",{name:"Montagem e emissão",level:1})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Emitir boleto",exact:true})).toBeDisabled(); await page.screenshot({path:`${evidence}/flow-2-montagem.png`,fullPage:true});
+  await page.getByRole("button",{name:"Malote 1 montado",exact:true}).click();
   await page.getByRole("button",{name:"Emitir boleto",exact:true}).click();
-  await page.getByRole("button",{name:"Emitir boleto",exact:true}).click();
-  await expect.poll(model.issued).toBe(1); expect(model.approvals()).toBe(0);
+  await expect.poll(model.issued).toBe(1); await page.screenshot({path:`${evidence}/flow-3-pagamento.png`,fullPage:true}); await page.goto("/dashboard/financial/cash-counting-sessions"); await expect(page.getByRole("group",{name:"Aguardando pagamento"})).toContainText(countUnit.name); await page.screenshot({path:`${evidence}/hub-kanban-pagamento.png`}); expect(model.approvals()).toBe(0);
 });
 
 test("erros preservam campos, zero é explícito, duplicidade e adoção não inventam autoria", async ({page})=>{

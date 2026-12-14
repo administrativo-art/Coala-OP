@@ -545,6 +545,24 @@ export async function listCashCoinBalances(workspaceId: string, limit = 100) {
     .sort((left, right) => left.kioskName.localeCompare(right.kioskName, "pt-BR"));
 }
 
+/** Records, once, who confirmed the physical malote is assembled. Idempotent; only before the boleto exists. */
+export async function assembleCashDepositBatch(input: { workspaceId: string; batchId: string; actor: CashClosureActor }) {
+  const batchRef = financialDbAdmin.collection(BATCHES).doc(input.batchId);
+  return financialDbAdmin.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(batchRef);
+    if (!snapshot.exists) throw new Error("Bloco de depósito não encontrado.");
+    const batch = normalizeCashDepositBatch(snapshotValue<CashDepositBatch>(snapshot));
+    if (batch.workspaceId !== input.workspaceId) throw new Error("Bloco de depósito não encontrado.");
+    if (!batch.countingSessionId) throw new Error("A montagem só se aplica a malotes de sessão de contagem.");
+    if (batch.assembledAt) return batch;
+    if (!["open", "locked", "failed", "cancelled"].includes(batch.status)) throw new Error("O malote não está disponível para montagem.");
+    const now = new Date().toISOString();
+    const next = { ...batch, assembledAt: now, assembledBy: input.actor.userId, updatedAt: now };
+    transaction.set(batchRef, { assembledAt: now, assembledBy: input.actor.userId, updatedAt: now }, { merge: true });
+    return next;
+  });
+}
+
 export async function prepareCashDepositCoinHold(input: {
   workspaceId: string;
   batchId: string;
