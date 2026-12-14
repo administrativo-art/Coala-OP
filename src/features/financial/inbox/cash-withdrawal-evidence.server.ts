@@ -17,7 +17,7 @@ import type { FinancialInboxMessage } from "./types";
 const cashEvidenceHash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export const CASH_WITHDRAWAL_WORKFLOW = "deferred_cash_audit_v1";
-const fail = (code: string, kind: "CONFLICT" | "VALIDATION" | "AUTHORIZATION" = "CONFLICT"): never => { throw new AppError({ code: `CASH_EVIDENCE_${code}`, kind, safeMessage: "Não foi possível registrar a foto desta sangria. Confira a origem e tente novamente." }); };
+const fail: (code: string, kind?: "CONFLICT" | "VALIDATION" | "AUTHORIZATION") => never = (code, kind = "CONFLICT") => { throw new AppError({ code: `CASH_EVIDENCE_${code}`, kind, safeMessage: "Não foi possível registrar a foto desta sangria. Confira a origem e tente novamente." }); };
 export type CashEvidenceDocument = { originalFilename: string; buffer: Buffer; detected: DetectedMobileInboxFile };
 type ReceiptBinding = { version: 1; submissionId: string; workspaceId: string; ownerId: string; unitId: string; sourceId: string; businessDate: string;
   sha256: string; storagePath: string; contentType: string; extension: string; size: number; ocrFingerprint: string };
@@ -154,7 +154,7 @@ export async function ingestCashWithdrawalEvidence(params: { actor: ServerUserCo
     size: photo.buffer.byteLength, storagePath, sha256: hash, archiveStatus: "stored" as const, sourceType: "attachment" as const, extractionStatus: "not_attempted" as const, contentDisposition: "attachment" };
   const subject = "Foto de sangria aguardando tratamento financeiro";
   const parsedEmail = classifyFinancialEmail({ subject, text: "", html: null, senderDomain: null });
-  const message: Omit<FinancialInboxMessage, "id"> = { workspaceId: actor.workspace_id, unitId, provider: "mobile", providerEmailId: metadata.submissionId,
+  const message: Omit<FinancialInboxMessage, "id"> & { localPurchaseId: null } = { workspaceId: actor.workspace_id, unitId, provider: "mobile", providerEmailId: metadata.submissionId,
     providerEventId: metadata.submissionId, messageId: null,
     submittedBy: { userId: actor.userDoc.id, username: actor.userDoc.username ?? "", email: null }, status: "pending_review", receivedAt: now, createdAt: now, updatedAt: now,
     mobilePurchaseWorkflow: CASH_WITHDRAWAL_WORKFLOW, cashEvidenceIdentity: identity, mobilePurchaseFundingSource: "cash_withdrawal",
