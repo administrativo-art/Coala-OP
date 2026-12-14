@@ -76,6 +76,17 @@ function movementDate(value: string): string | null {
   }
 }
 
+/** Validate the timestamp before excluding a row from a since-date batch. */
+function interpretableMovementTimestamp(raw: string) {
+  const normalized = raw.replace(/^(\d{2})\/(\d{2})\/(\d{4})/, "$3-$2-$1");
+  const match = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/);
+  if (!match) return false;
+  const day = new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`);
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === `${match[1]}-${match[2]}-${match[3]}`
+    && Number(match[4] ?? 0) < 24 && Number(match[5] ?? 0) < 60 && Number(match[6] ?? 0) < 60
+    && Number.isFinite(Date.parse(normalized.replace(" ", "T")));
+}
+
 function paymentMethods(raw: unknown) {
   const byId = new Map<string, { name: string; isCash: boolean }>();
   for (const value of rows(raw)) {
@@ -126,12 +137,16 @@ function parseMovement(input: {
   value: unknown;
   kind: CashClosureCashMovementKind;
   index: number;
+  strict?: boolean;
   paymentMethodById: ReturnType<typeof paymentMethods>;
 }): CashClosureCashMovement | null {
   const source = record(input.value);
   if (!source) return null;
   const rawAmount = field(source, ["valor", "Valor", "valorTotal", "ValorTotal", "valortotal", "quantia"]);
   if (typeof rawAmount !== "number" && typeof rawAmount !== "string") return null;
+  // A mixed/malformed separator must not become a valid amount during normalization.
+  if (input.strict && typeof rawAmount === "string"
+    && !/^(?:\d+(?:[.,]\d+)?|\d{1,3}(?:\.\d{3})+,\d+)$/.test(rawAmount.trim())) return null;
   const numericAmount = typeof rawAmount === "number"
     ? rawAmount
     : Number(rawAmount.includes(",")
@@ -213,19 +228,21 @@ export function parsePdvCashMovements(input: {
   for (const source of sources) {
     source.values.forEach((value, index) => {
       const movementFilialId = filialId(value);
-      if (input.strict && !movementFilialId) throw new PdvSourceStageError(source.kind === "withdrawal" ? "withdrawals_validate" : "supplies_validate", "MOVEMENT_FILIAL_MISSING");
+      if (input.strict && (!movementFilialId || !/^[1-9]\d*$/.test(movementFilialId) || !Number.isSafeInteger(Number(movementFilialId)))) throw new PdvSourceStageError(source.kind === "withdrawal" ? "withdrawals_validate" : "supplies_validate", "MOVEMENT_FILIAL_MISSING");
       if (movementFilialId && movementFilialId !== input.filialId) return;
       const movement = parseMovement({
         value,
         kind: source.kind,
         index,
+        strict: input.strict,
         paymentMethodById,
       });
-      if (input.strict && (!movement || movement.date !== input.date || movement.kind === "withdrawal" && !movement.paymentMethodName)) throw new PdvSourceStageError(source.kind === "withdrawal" ? "withdrawals_validate" : "supplies_validate", "MOVEMENT_COVERAGE_INCOMPLETE");
-      if (movement?.date === input.date) parsed.push(movement);
+      if (input.strict && (!movement || !interpretableMovementTimestamp(movement.occurredAt) || !Number.isSafeInteger(movement.amountCents) || movement.kind === "withdrawal" && !movement.paymentMethodName)) throw new PdvSourceStageError(source.kind === "withdrawal" ? "withdrawals_validate" : "supplies_validate", "MOVEMENT_COVERAGE_INCOMPLETE");
+      if (movement && (input.strict || movement.date === input.date)) parsed.push(movement);
     });
   }
-  return dedupeCashMovements(parsed, input.strict);
+  // getSangria/getSuprimento are since-date endpoints: validate/dedupe the full batch first.
+  return dedupeCashMovements(parsed, input.strict).filter(movement => movement.date === input.date);
 }
 
 export function dedupeCashMovements(movements: CashClosureCashMovement[], strict = false) {

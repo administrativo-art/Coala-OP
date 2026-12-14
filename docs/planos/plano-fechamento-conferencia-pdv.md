@@ -186,3 +186,6 @@ A revisão independente reprovou o candidato `1f1b2953`; correções backend loc
 
 
 Recuperação assistida de dias ausentes: modo `sync.createOnly=true` adicionado com guarda transacional de escopo/ausência e `didImport`, sem autolink nem gravação de erro financeiro nesse modo. Isso protege a criação concorrente por outro administrador, sem alterar o modo normal ou executar recuperação real nesta etapa. CI identificou três regressões backend estáticas (ordem canônica de fontes e regex antiga da origem); corrigidas de forma delimitada e verificadas nos arquivos afetados. Nova revisão/CI/publicação permanecem com Nemo.
+
+
+Correção causal posterior: a falha `supplies_validate/MOVEMENT_COVERAGE_INCOMPLETE` na coleta de dezembro foi comprovada por consulta oficial de Nemo: endpoint desde-data inclui o dia posterior. Delta local valida/deduplica o lote estrito antes do recorte diário e testa a janela cumulativa de dois dias; revisão/CI/rollout ainda necessários antes da recuperação operacional. Isso não comprova a causa upstream da ausência histórica do cupom de novembro, que permanece desconhecida. Valores oficiais/declarados/contagens/provas/aprovações/depósitos permanecem inalterados por esse ajuste de seleção.
