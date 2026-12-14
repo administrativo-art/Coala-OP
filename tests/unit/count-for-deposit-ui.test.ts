@@ -82,7 +82,12 @@ test("audit CAS retains the displayed revision across a concurrent autosave resp
   assert.match(finalize, /const finalizeInput = depositAuditFinalizeInput\(data, operatorId, countingSessionId\);/);
   assert.ok(finalize.indexOf("const finalizeInput = depositAuditFinalizeInput(data,") < finalize.indexOf("await save()"));
   assert.match(finalize, /json: finalizeInput\b/);
-  assert.doesNotMatch(finalize, /latestData\.current/);
+  const afterSave = finalize.slice(finalize.indexOf("await save()") + "await save()".length);
+  const recalculatesReference = /\b(?:depositAuditFinalizeInput|currentDepositAuditReference)\s*\(/;
+  assert.doesNotMatch(afterSave, recalculatesReference);
+  assert.doesNotMatch(afterSave, /\bfinalizeInput(?:\.depositCountReference(?:\.(?:key|version))?)?\s*=(?!=)/);
+  assert.match("currentDepositAuditReference(latestData.current!, operatorId)", recalculatesReference);
+  assert.doesNotMatch("!finalizeInput.depositCountReference && legacyMissingCounts(latestData.current?.lines ?? [])", recalculatesReference);
 });
 
 test("late refresh and pagination cannot overwrite accepted registration, correction or newer refresh", async () => {

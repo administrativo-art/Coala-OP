@@ -262,7 +262,10 @@ test("returned change is proven per day and amount, one supply per accepted chan
 test("automatic reconciliation can only confirm the link the operator made in the app", () => {
   const server = readFileSync("src/features/financial/cash-closures/withdrawal-classification.server.ts", "utf8");
   assert.match(server, /if \(action !== "link"\) withdrawalFailure\("FORBIDDEN"/);
-  assert.match(server, /authorization === "app-pre-link" && oldExpense\.localPurchaseWithdrawalSourceId !== source\.sourceId/);
+  assert.match(server, /authorization === "app-pre-link" && \(oldExpense\.originModule !== "local_purchase" \|\| oldExpense\.localPurchaseWithdrawalSourceId !== source\.sourceId\)/);
+  assert.match(server, /link\.linkedBy !== confirmedActor \|\| link\.movementId !== source\.movementId/);
+  assert.match(server, /link\.date !== source\.settledOn \|\| link\.operatorId !== source\.operatorId \|\| link\.amountCents !== source\.amountCents/);
+  assert.match(server, /link\.occurredAt !== source\.occurredAt/);
   assert.match(server, /CHANGE_NOT_RETURNED/);
   assert.match(server, /withdrawal_expense_linked_by_app/);
   assert.match(server, /preLinks: await listWithdrawalPreLinks/);

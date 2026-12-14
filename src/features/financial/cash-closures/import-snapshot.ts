@@ -119,6 +119,12 @@ export function captureCashImport(coupons: ParsedCoupon[], built: BuiltCashClosu
     const contributes = (at: string) => closureDateFromIso(at) === context.date || ownCoverage.some(window => withinWindow(at, window));
     const ownCoupons = coupons.filter(coupon => coupon.operatorId === line.operatorId && contributes(coupon.timestamp) && coupon.paymentRows.some(payment => normalizeChannel(payment.rawName).channel === line.channel));
     const ownMovements = line.channel === "cash" ? movements.filter(movement => movement.operatorId === line.operatorId && contributes(movement.occurredAt)) : [];
+    // Bind each payment fact to exactly one channel-specific official closing window.
+    const ownLimitations = [...limitations];
+    if (ownCoupons.filter(activeCoupon).some(coupon => ownCoverage.filter(window => window.terminalId === coupon.terminalId && withinWindow(coupon.timestamp, window)).length !== 1))
+      ownLimitations.push("COUPON_WINDOW_ASSIGNMENT_INCOMPLETE");
+    if (ownMovements.filter(activeMovement).some(movement => ownCoverage.filter(window => window.terminalId === movement.terminalId && withinWindow(movement.occurredAt, window)).length !== 1))
+      ownLimitations.push("MOVEMENT_WINDOW_ASSIGNMENT_INCOMPLETE");
     const ownWindows = ownCoverage.map(window => { const { operatorId: _operator, operatorNamespace: _namespace, ...owned } = window; return owned; });
     const relevantDates = new Set([context.date, ...ownCoverage.flatMap(window => [closureDateFromIso(window.startedAt), closureDateFromIso(window.endedAt)])]);
     const ownCollectedDates = collectedDates.filter(day => relevantDates.has(day));
@@ -129,10 +135,10 @@ export function captureCashImport(coupons: ParsedCoupon[], built: BuiltCashClosu
       changeCents: line.metadata.changeCents ?? (line.channel === "cash" ? null : 0), salesCents: line.pdvSales?.amountCents ?? null,
       supplyCents: line.metadata.supplyCents ?? 0, withdrawalCents: line.metadata.withdrawalCents ?? 0, expectedCents: line.calculatedExpectedAmountCents };
     const ownFingerprint = importLineFingerprint({ ruleVersion: "pdv-cash-v2", filialId: context.pdvFilialId, date: context.date,
-      collectedDates: ownCollectedDates, movementDates: ownMovementDates, amounts, ...ownHashes, windows: ownWindows, limitations }, line.operatorId, line.channel);
+      collectedDates: ownCollectedDates, movementDates: ownMovementDates, amounts, ...ownHashes, windows: ownWindows, limitations: ownLimitations }, line.operatorId, line.channel);
     return [importLineKey(line.operatorId, line.channel), { version: 1, ruleVersion: "pdv-cash-v2", importId: ownFingerprint,
       fingerprint: ownFingerprint, manifestId: fingerprint, filialId: context.pdvFilialId, date: context.date, collectedDates: ownCollectedDates, movementDates: ownMovementDates,
-      committedAt: null, amounts, ...ownHashes, windows: ownWindows, limitations }];
+      committedAt: null, amounts, ...ownHashes, windows: ownWindows, limitations: ownLimitations }];
   }));
   return { snapshot, lines };
 }

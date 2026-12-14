@@ -43,10 +43,10 @@ function enforcer(action: "view" | "resync") {
 }
 export const GET = secureRoute({ contract: getContract, enforcer: enforcer("view") }, async ({ security }) =>
   NextResponse.json(cashConferenceDto(security.resource.base.closure, security.resource.base.lines, security.resource.base.diagnostic, security.resource.base.operators), { headers: { "Cache-Control": "private, no-store" } }));
-export const POST = secureRoute({ contract: postContract, enforcer: enforcer("resync") }, async ({ security, request }) => {
+export const POST = secureRoute({ contract: postContract, enforcer: enforcer("resync") }, async ({ security, request, observation }) => {
   const { closure } = security.resource.base;
   try {
     return NextResponse.json(await observeCashConference({ workspaceId: closure.workspaceId, date: closure.date, context: security.actor,
-      signal: request.signal, unit: { id: closure.kioskId, name: closure.kioskName, pdvFilialId: closure.pdvFilialId } }), { headers: { "Cache-Control": "private, no-store" } });
-  } catch (cause) { throw new AppError({ code: "CASH_DIAGNOSTIC_OBSERVATION_FAILED", kind: "TRANSIENT_EXTERNAL", safeMessage: "Não foi possível consultar a conferência. As contagens foram preservadas.", cause }); }
+      signal: request.signal, observation: { source: "api", requestId: observation.requestId, correlationId: observation.correlationId }, unit: { id: closure.kioskId, name: closure.kioskName, pdvFilialId: closure.pdvFilialId } }), { headers: { "Cache-Control": "private, no-store" } });
+  } catch { throw new AppError({ code: "CASH_DIAGNOSTIC_OBSERVATION_FAILED", kind: "TRANSIENT_EXTERNAL", safeMessage: "Não foi possível consultar a conferência. As contagens foram preservadas." }); }
 });
