@@ -53,6 +53,7 @@ test("storage failure after visual reading resumes the same checkpoint without a
     },
   };
   const load = serverModuleLoader({
+    "./cash-withdrawal-evidence.server": { CASH_WITHDRAWAL_WORKFLOW: "deferred_cash_audit_v1" },
     "@/lib/observability/reporter": { reportSystemError: () => undefined },
     zod,
     "firebase-admin/storage": { getStorage: () => ({ bucket: () => ({ file: () => ({ save: async () => { storeCalls++; if (storeCalls === 1) throw new Error("synthetic storage outage"); } }) }) }) },
@@ -80,7 +81,7 @@ test("storage failure after visual reading resumes the same checkpoint without a
   const actor = { workspace_id: "own", userDoc: { id: "user-1", username: "Operador" }, decoded: { email: "operator@example.invalid" },
     isDefaultAdmin: false, permissions: { app: { localPurchase: {} } } } as Parameters<typeof ingestFinancialMobileUpload>[0]["actor"];
   const receipt = { originalFilename: "synthetic.png", buffer: Buffer.from("synthetic-file"), detected: { contentType: "image/png", extension: "png" } } as Parameters<typeof ingestFinancialMobileUpload>[0]["receipts"][number];
-  const input = { actor, metadata: { submissionId: "0d19a914-a602-453b-996e-61442e0b9e3d", fundingSource: "cash_withdrawal" as const }, receipts: [receipt], paymentProofs: [] };
+  const input = { actor, metadata: { submissionId: "0d19a914-a602-453b-996e-61442e0b9e3d", fundingSource: "company_payment" as const }, receipts: [receipt], paymentProofs: [{ ...receipt, originalFilename: "proof.png", buffer: Buffer.from("synthetic-proof") }] };
   try {
     await assert.rejects(ingestFinancialMobileUpload(input), /synthetic storage outage/);
     assert.equal(aiCalls, 1);
@@ -91,7 +92,7 @@ test("storage failure after visual reading resumes the same checkpoint without a
     const result = await ingestFinancialMobileUpload(input);
     assert.equal(result.status, "pending_review");
     assert.equal(aiCalls, 1);
-    assert.equal(storeCalls, 2);
+    assert.equal(storeCalls, 3);
     await assert.rejects(ingestFinancialMobileUpload({ ...input, actor: { ...actor, userDoc: { ...actor.userDoc, id: "other" } } }));
     await assert.rejects(ingestFinancialMobileUpload({ ...input, receipts: [{ ...receipt, buffer: Buffer.from("another-file") }] }));
     assert.equal(aiCalls, 1);
@@ -99,7 +100,7 @@ test("storage failure after visual reading resumes the same checkpoint without a
       fiscalAuthorizationStatus: "authorized", fiscalAuthorizationEvidence: "Protocolo de Autorização 123456789012345" };
     const fiscalInput = { ...input, metadata: { ...input.metadata, submissionId: "a4a7aeef-f729-48b4-8923-08aa2fb360b5", fundingSource: "company_payment" as const,
       ocrText: `MERCADO EXEMPLO\nCNPJ 11.222.333/0001-81\n12/12/2026\nARROZ 2 UN 2,00 4,00\nSUCO 1 UN 3,05 3,05\nLEITE 2 UN 3,00 6,00\nTOTAL 13,05\nDINHEIRO 50,00\nTROCO 36,95`,
-      ocrEngine: "mlkit-text-recognition-v2" as const } };
+      ocrEngine: "mlkit-text-recognition-v2" as const }, paymentProofs: [] };
     const accepted = await ingestFinancialMobileUpload(fiscalInput);
     assert.equal(accepted.status, "pending_review");
     assert.equal(fiscalChecks, 1);

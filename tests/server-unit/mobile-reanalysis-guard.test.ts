@@ -54,6 +54,7 @@ function harness() {
       return result;
     } };
   const load = serverModuleLoader({
+    "./cash-withdrawal-evidence.server": { CASH_WITHDRAWAL_WORKFLOW: "deferred_cash_audit_v1" },
     "@/lib/observability/reporter": { reportSystemError: () => undefined },
     "firebase-admin/storage": { getStorage: () => ({ bucket: () => ({ file: () => ({ download: async () => {
       enteredDownload?.();
@@ -154,6 +155,14 @@ test("superseded checkpoint key stays spent after another key completes", async 
     assert.equal(fixture.state().mobilePurchaseAnalysisAttemptHistory[0].outcome, "checkpointed");
     assert.equal(fixture.state().mobilePurchaseAnalysisAttemptHistory[0].usage[0].model, "synthetic-model");
   } finally { if (oldKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldKey; }
+});
+
+test("evidência documental da sangria não reserva reanálise nem chama IA", async () => {
+  const fixture = harness();
+  fixture.state().mobilePurchaseWorkflow = "deferred_cash_audit_v1";
+  await assert.rejects(fixture.service.reanalyzeFinancialMobileUpload({ actor: fixture.actor, submissionId, attemptKey: "key-1" }), /CASH_EVIDENCE_REVIEW_UNAVAILABLE/);
+  assert.equal(fixture.aiCalls(), 0);
+  assert.equal(fixture.state().mobilePurchaseAnalysisOperation, undefined);
 });
 
 test("cancel during private download invalidates lease before provider transfer", async () => {

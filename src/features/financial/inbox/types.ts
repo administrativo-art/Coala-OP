@@ -363,6 +363,14 @@ export type FinancialInboxMessage = {
   triage?: import("./triage-policy").FinancialInboxTriage | null;
   attachments: FinancialInboxAttachment[];
   mobilePurchaseFundingSource?: "cash_withdrawal" | "company_payment";
+  unitId?: string;
+  mobilePurchaseWorkflow?: "deferred_cash_audit_v1";
+  cashEvidenceIdentity?: string;
+  withdrawalEvidence?: { sourceId: string; fingerprint: string; unitId: string; workspaceId: string; date: string; amountCents: number; operatorId: string | null; occurredAt: string | null; movementId: string; pdvReason: string | null; pdvFilialId: string; unitAttribution: import("../../purchasing/local-purchase-withdrawals").WithdrawalUnitAttribution };
+  ocrSnapshot?: { status: "complete" | "partial" | "unavailable" | "failed"; engine: string | null; text: string | null; analysis: MobilePurchaseAnalysis | null; capturedAt: string };
+  cashAuditStatus?: "awaiting_audit";
+  archiveContext?: "cashWithdrawalEvidence";
+  archiveDocumentId?: string;
   mobilePurchaseAnalysis?: MobilePurchaseAnalysis | null;
   mobilePurchaseAnalysisResult?: import("./mobile-upload").MobilePurchaseAnalysisResult | null;
   mobileFiscalVerification?: MobileFiscalVerification | null;

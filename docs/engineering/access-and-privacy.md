@@ -1,5 +1,11 @@
 # Acesso, privacidade e entradas compartilhadas
 
+## Originais de sangria — candidata de 14/12/2026
+
+`cashWithdrawalDocuments` é a fonte canônica da pasta **Fotos de sangrias** no Acervo; `cashWithdrawalEvidence` mantém a identidade PDV, unidade, dia e referências das capturas. O arquivo privado permanece em `financial/cash-withdrawal-evidence/<workspace>/<sourceId>/<messageId>/<sha256>.<ext>`. A listagem reaproveita a API contextual com workspace e unidades filtrados na query, limite/cursor; perfis com mais de trinta unidades selecionadas não recebem uma listagem ampliada silenciosamente. A leitura por ID revalida permissão financeira da Caixa, workspace/unidade, prefixo canônico, hash e tamanho, sem URL pública. O app consulta apenas seu envio e unidade ainda acessível; permissão de enviar não concede acesso geral ao Acervo.
+
+Autor da foto (`main.users`) e operador da sangria (`pdvlegal.usuariopdv`) têm papéis separados no inventário. OCR permanece dado não confiável, sem efeito financeiro. Arquivos são localizáveis desde `pending_storage`, sem declarar disponíveis antes do commit durável. Retenção segue a origem documental/financeira, não há exclusão por faltar OCR. Fontes e testes estão em [rastreabilidade](document-person-traceability.md).
+
 O inventário por pessoa de Privacidade em `/api/privacy/person-inventory` exige sessão, permissão de visualizar Privacidade, escopo da pessoa por workspace/unidade e a permissão específica da fonte antes da consulta. Fontes restritas não revelam coleção, campo ou contagem; itens liberados mostram apenas referência e papel. Consulte [rastreabilidade de pessoa](document-person-traceability.md) para cobertura e limites históricos.
 
 ## Georreferenciamento planejado do ponto
