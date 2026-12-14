@@ -24,6 +24,10 @@
     "holidays"
   ],
   "approvedLegacyGaps": [
+    "cash-app-prelink-confirmers",
+    "cash-withdrawal-mirror-updaters",
+    "cash-withdrawal-mirror-subjects",
+    "cash-withdrawal-settlement-subjects",
     "goal-period-bonus-participants",
     "goal-period-closure-actors",
     "employee-goal-participants",
@@ -69,6 +73,7 @@
     "stock-return-idempotency-actors-gap"
   ],
   "staticCollectionConstants": [
+    { "file": "src/features/financial/cash-closures/withdrawal-classification.server.ts", "name": "LOCAL_PURCHASE_WITHDRAWAL_LINKS", "value": "localPurchaseWithdrawalLinks" },
     {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSIONS", "value": "cashCountingSessions"},
     {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_OPERATORS", "value": "operators"},
     {"file": "src/features/financial/cash-counting-sessions/repository.server.ts", "name": "SESSION_AUDIT", "value": "cashCountingSessionAuditLogs"},

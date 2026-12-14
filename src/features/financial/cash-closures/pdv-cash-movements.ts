@@ -1,3 +1,4 @@
+import { PdvSourceStageError, type PdvSourceStage } from "@/lib/integrations/pdv-source-diagnostics";
 import { closureDateFromIso } from "./date";
 import { toCents } from "./money";
 import type { CashClosureCashMovement, CashClosureCashMovementKind } from "./types";
@@ -8,11 +9,11 @@ function record(value: unknown): UnknownRecord | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as UnknownRecord : null;
 }
 
-function rows(value: unknown, strict = false): unknown[] {
+function rows(value: unknown, strict = false, stage: PdvSourceStage = "movement_validate"): unknown[] {
   if (Array.isArray(value)) return value;
   const source = record(value);
-  if (!source) { if (strict) throw new Error("Fonte de movimentos inválida."); return []; }
-  if (strict && (source.hasMore === true || source.hasNextPage === true || source.nextPage != null)) throw new Error("Fonte de movimentos incompleta.");
+  if (!source) { if (strict) throw new PdvSourceStageError(stage, "MOVEMENT_ENVELOPE_INVALID"); return []; }
+  if (strict && (source.hasMore === true || source.hasNextPage === true || source.nextPage != null)) throw new PdvSourceStageError(stage, "MOVEMENT_ENVELOPE_INCOMPLETE");
   for (const key of ["data", "items", "results", "sangrias", "suprimentos", "formasPagamento"]) {
     if (Array.isArray(source[key])) {
       const values = source[key] as unknown[];
@@ -22,11 +23,11 @@ function rows(value: unknown, strict = false): unknown[] {
         if (!(typeof count === "number" || typeof count === "string" && /^\d+$/.test(count.trim()))) return true;
         const total = Number(count);
         return !Number.isSafeInteger(total) || total < 0 || total !== values.length;
-      })) throw new Error("Fonte de movimentos incompleta.");
+      })) throw new PdvSourceStageError(stage, "MOVEMENT_ENVELOPE_INCOMPLETE");
       return values;
     }
   }
-  if (strict) throw new Error("Formato de movimentos desconhecido.");
+  if (strict) throw new PdvSourceStageError(stage, "MOVEMENT_ENVELOPE_INVALID");
   return [];
 }
 
@@ -201,18 +202,18 @@ export function parsePdvCashMovements(input: {
   date: string;
   filialId: string;
 }): CashClosureCashMovement[] {
-  const methodRows = rows(input.paymentMethods, input.strict);
+  const methodRows = rows(input.paymentMethods, input.strict, "payment_methods_validate");
   const paymentMethodById = paymentMethods(methodRows);
-  if (input.strict && paymentMethodById.size !== methodRows.length) throw new Error("Catálogo de pagamentos incompleto.");
+  if (input.strict && paymentMethodById.size !== methodRows.length) throw new PdvSourceStageError("payment_methods_validate", "PAYMENT_CATALOG_INCOMPLETE");
   const parsed: CashClosureCashMovement[] = [];
   const sources = [
-    { kind: "withdrawal" as const, values: rows(input.withdrawals, input.strict) },
-    { kind: "supply" as const, values: rows(input.supplies, input.strict) },
+    { kind: "withdrawal" as const, values: rows(input.withdrawals, input.strict, "withdrawals_validate") },
+    { kind: "supply" as const, values: rows(input.supplies, input.strict, "supplies_validate") },
   ];
   for (const source of sources) {
     source.values.forEach((value, index) => {
       const movementFilialId = filialId(value);
-      if (input.strict && !movementFilialId) throw new Error("Movimento sem filial comprovada.");
+      if (input.strict && !movementFilialId) throw new PdvSourceStageError(source.kind === "withdrawal" ? "withdrawals_validate" : "supplies_validate", "MOVEMENT_FILIAL_MISSING");
       if (movementFilialId && movementFilialId !== input.filialId) return;
       const movement = parseMovement({
         value,
@@ -220,21 +221,24 @@ export function parsePdvCashMovements(input: {
         index,
         paymentMethodById,
       });
-      if (input.strict && (!movement || movement.date !== input.date || movement.kind === "withdrawal" && !movement.paymentMethodName)) throw new Error("Movimento com cobertura insuficiente.");
+      if (input.strict && (!movement || movement.date !== input.date || movement.kind === "withdrawal" && !movement.paymentMethodName)) throw new PdvSourceStageError(source.kind === "withdrawal" ? "withdrawals_validate" : "supplies_validate", "MOVEMENT_COVERAGE_INCOMPLETE");
       if (movement?.date === input.date) parsed.push(movement);
     });
   }
-  return dedupeCashMovements(parsed);
+  return dedupeCashMovements(parsed, input.strict);
 }
 
-export function dedupeCashMovements(movements: CashClosureCashMovement[]) {
+export function dedupeCashMovements(movements: CashClosureCashMovement[], strict = false) {
   const unique = new Map<string, CashClosureCashMovement>();
   const financialFacts = (value: CashClosureCashMovement) => JSON.stringify(Object.fromEntries(Object.entries(value)
     .filter(([key]) => !["pdvReason", "pdvDescription"].includes(key))));
   for (const movement of movements) {
     const key = `${movement.kind}:${movement.id}`;
     const previous = unique.get(key);
-    if (previous && financialFacts(previous) !== financialFacts(movement)) throw new Error("Movimentos repetidos com fatos divergentes.");
+    if (previous && financialFacts(previous) !== financialFacts(movement)) {
+      if (strict) throw new PdvSourceStageError("movement_validate", "MOVEMENT_IDENTITY_CONFLICT");
+      throw new Error("Movimentos repetidos com fatos divergentes.");
+    }
     if (!previous) unique.set(key, movement);
   }
   return [...unique.values()].sort((left, right) => left.occurredAt.localeCompare(right.occurredAt) || left.id.localeCompare(right.id));
