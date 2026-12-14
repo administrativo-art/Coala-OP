@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **651**
-- Totalmente contratados: **364**
+- Arquivos de rota: **652**
+- Totalmente contratados: **365**
 - Legados congelados: **286**
 - Exceções temporárias: **1**
 - Violações: **0**
@@ -497,6 +497,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/integrations/bizneo/shift-templates` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/shift-templates/route.ts](../../src/app/api/integrations/bizneo/shift-templates/route.ts) |
 | `/api/integrations/bizneo/sync-taxons` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/sync-taxons/route.ts](../../src/app/api/integrations/bizneo/sync-taxons/route.ts) |
 | `/api/integrations/bizneo/sync-users` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/sync-users/route.ts](../../src/app/api/integrations/bizneo/sync-users/route.ts) |
+| `/api/integrations/ccg/gtin-lookup` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/ccg/gtin-lookup/route.ts](../../src/app/api/integrations/ccg/gtin-lookup/route.ts) |
 | `/api/integrations/ccg/wsdl-discovery` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/ccg/wsdl-discovery/route.ts](../../src/app/api/integrations/ccg/wsdl-discovery/route.ts) |
 | `/api/integrations/instagram/feed` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/feed/route.ts](../../src/app/api/integrations/instagram/feed/route.ts) |
 | `/api/integrations/instagram/insights` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/insights/route.ts](../../src/app/api/integrations/instagram/insights/route.ts) |

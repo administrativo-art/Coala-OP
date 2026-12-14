@@ -1,9 +1,20 @@
+import { BarcodeValidator } from '../barcode-validator';
+
 export const CCG_ENDPOINT = 'https://dfe-servico.svrs.rs.gov.br/ws/ccgConsGTIN/ccgConsGTIN.asmx';
 export const CCG_NAMESPACE = 'http://www.portalfiscal.inf.br/nfe';
+export const CCG_SOAP_NAMESPACE = 'http://www.w3.org/2003/05/soap-envelope';
+export const CCG_BINDING = Object.freeze({
+  namespace: 'http://www.portalfiscal.inf.br/nfe/wsdl/ccgConsGtin',
+  operation: 'ccgConsGTIN', input: 'nfeDadosMsg', response: 'ccgConsGTINResponse', output: 'nfeResultMsg',
+  soapAction: 'http://www.portalfiscal.inf.br/nfe/wsdl/ccgConsGtin/ccgConsGTIN',
+  wsdlSource: `${CCG_ENDPOINT}?WSDL`,
+  wsdlSha256: '3c1099ac2dcda40aaea58ece897c0342a2a64429d05ae8fe203647635d970499',
+  verification: 'manual_official_wsdl_sha256',
+});
 export const CCG_MAX_RESPONSE_BYTES = 64 * 1024;
 export const CCG_TIMEOUT_MS = 20_000;
 export const CCG_CONTRACT = Object.freeze({
-  layoutVersion: '1.00', bindingVerified: false,
+  layoutVersion: '1.00', bindingVerified: true, binding: CCG_BINDING,
   schemaSource: 'https://dfe-portal.svrs.rs.gov.br/NFE/DownloadArquivoEstatico/?sistema=NFE&tipoArquivo=2&nomeArquivo=PL_ConsultaGTIN_v1.00.zip',
   schemas: {
     'consGTIN_v1.00.xsd': '70dfc09a70c978a7b80c8a05dfee3e2053849fa954207957f206a6b7f2882667',
@@ -15,6 +26,7 @@ export const CCG_CONTRACT = Object.freeze({
 
 const messages = {
   INPUT_INVALID: 'GTIN inválido para consulta CCG.',
+  GTIN_PREFIX_UNSUPPORTED: 'O CCG disponibiliza GTIN com prefixo GS1 Brasil 789 ou 790; código não elegível para este serviço.',
   XML_INVALID: 'Resposta XML CCG inválida ou fora do contrato fixado.',
   RESPONSE_TOO_LARGE: 'Resposta CCG excedeu o limite local de64KiB.',
   SOAP_FAULT: 'O serviço CCG retornou falha SOAP; conteúdo técnico omitido.',
@@ -22,15 +34,30 @@ const messages = {
   TRANSPORT_FAILED: 'Não foi possível consultar o CCG; causa técnica omitida e nenhuma repetição automática realizada.',
   TIMEOUT: 'Consulta CCG excedeu o tempo local; nenhuma repetição automática realizada.',
   BINDING_UNVERIFIED: 'Binding SOAP oficial ainda não comprovado; serialização e consulta real CCG indisponíveis.',
-  IDENTITY_INVALID: 'Identidade fiscal gerida ausente, inválida ou fora do escopo autorizado para descoberta CCG.',
+  IDENTITY_INVALID: 'Identidade fiscal gerida ausente, inválida ou fora do escopo autorizado para a operação CCG.',
   TRUST_INVALID: 'Confiança pública fixada do cliente CCG inválida.',
   REDIRECT_REFUSED: 'Redirecionamento do serviço CCG recusado.',
   DISCOVERY_INVALID: 'A descoberta CCG não retornou artefato WSDL válido.',
+  HTTP_REFUSED: 'O serviço CCG recusou a requisição HTTP; nenhum dado fiscal foi confirmado.',
 } as const;
+export const CCG_ERROR_MESSAGES = messages;
 export class CcgError extends Error {
-  constructor(public readonly code: keyof typeof messages) { super(messages[code]); }
+  constructor(public readonly code: keyof typeof messages, public readonly httpStatus?: number) { super(messages[code]); }
 }
-export function assertCcgProductionReady(): never { throw new CcgError('BINDING_UNVERIFIED'); }
+export function assertCcgProductionReady(): void {
+  if (!CCG_CONTRACT.bindingVerified || CCG_BINDING.verification !== 'manual_official_wsdl_sha256'
+    || CCG_BINDING.wsdlSha256 !== '3c1099ac2dcda40aaea58ece897c0342a2a64429d05ae8fe203647635d970499') throw new CcgError('BINDING_UNVERIFIED');
+}
+
+/** Padding is used only to locate the GS1 prefix (MOC1.7.1); the submitted identity never changes. */
+export function validateCcgGtin(gtin: string): string {
+  if (typeof gtin !== 'string' || !/^\d+$/.test(gtin) || !BarcodeValidator.validate(gtin).ok
+    || (gtin.length === 14 && gtin.startsWith('0'))) throw new CcgError('INPUT_INVALID');
+  const normalized = gtin.padStart(14, '0');
+  const prefix = normalized.startsWith('000000') ? normalized.slice(6, 9) : normalized.slice(1, 4);
+  if (!['789', '790'].includes(prefix)) throw new CcgError('GTIN_PREFIX_UNSUPPORTED');
+  return gtin;
+}
 
 export type CcgResult = {
   source: 'sefaz_svrs_ccg'; retrievedAt: string; contract: typeof CCG_CONTRACT;

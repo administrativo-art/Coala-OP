@@ -10,7 +10,7 @@ import { defineSecurityEnforcer } from '@/lib/security/enforcer';
 import { icpCertificateCnpj } from '@/features/dp/rep-p/icp-signer';
 import { CcgError } from './contract';
 import { createCcgHttpsAdapter } from './https-transport';
-import type { CcgIssuerScope, CcgManagedIdentityResolver } from './managed-identity';
+import type { CcgIssuerScope, CcgManagedIdentityResolver, CcgPurpose } from './managed-identity';
 
 export type CcgDiscoveryConfiguration = Readonly<{ enabled: boolean; identitySource: string; expectedCnpj: string; workspaceId: string }>;
 const issuerId = 'existing-managed-ecnpj';
@@ -44,10 +44,12 @@ export function createCcgDiscoveryEnforcer(authenticate: (request: NextRequest) 
 }
 
 /** Reads only the already-managed runtime source, after purpose and expected taxpayer checks. */
-export function existingManagedCcgResolver(configuration: CcgDiscoveryConfiguration, readManagedPem: () => string | undefined): CcgManagedIdentityResolver {
+export function existingManagedCcgResolver(configuration: CcgDiscoveryConfiguration, readManagedPem: () => string | undefined,
+  allowedPurpose: CcgPurpose = 'ccg_wsdl_discovery'): CcgManagedIdentityResolver {
   return { async withCredential(scope, purpose, signal, use) {
     const expected = configuredCcgScope(configuration);
-    if (purpose !== 'ccg_wsdl_discovery' || scope.workspaceId !== expected.workspaceId || scope.issuerId !== expected.issuerId || scope.cnpj !== expected.cnpj) throw new CcgError('IDENTITY_INVALID');
+    if (!['ccg_wsdl_discovery', 'ccg_gtin_lookup'].includes(allowedPurpose) || purpose !== allowedPurpose
+      || scope.workspaceId !== expected.workspaceId || scope.issuerId !== expected.issuerId || scope.cnpj !== expected.cnpj) throw new CcgError('IDENTITY_INVALID');
     let ownedKey: Buffer | undefined; let ownedCertificate: Buffer | undefined;
     try {
       if (signal.aborted) throw new CcgError('TIMEOUT');

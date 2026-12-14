@@ -13,6 +13,7 @@ const data = `<GTIN>${gtin}</GTIN><tpGTIN>13</tpGTIN><xProd>Produto sintético &
 const wrap = (body: string) => `<retConsGTIN xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">${body}</retConsGTIN>`;
 const response = (count = 0, status = '9490') => wrap(metadata.replace('9490', status) + data + Array.from({ length: count }, (_, i) => `<CEST>000000${i}</CEST>`).join(''));
 const bytes = (xml: string) => new TextEncoder().encode(xml);
+const soap = (inner: string) => `<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Body><ccgConsGTINResponse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/ccgConsGtin"><nfeResultMsg>${inner}</nfeResultMsg></ccgConsGTINResponse></s:Body></s:Envelope>`;
 
 test('XSD fixado:0/1/3CEST preservados, sem escolher único CEST nem alterar modelos/cache existentes', () => {
   for (const count of [0, 1, 3]) {
@@ -21,10 +22,10 @@ test('XSD fixado:0/1/3CEST preservados, sem escolher único CEST nem alterar mod
     assert.equal(result.ncm, '00000000'); assert.equal(result.gtin, gtin);
     assert.equal(result.xProd, 'Produto sintético & teste');
     assert.equal(result.cStat, '9490'); assert.equal(result.dhResp, '2026-12-14T13:00:00-03:00');
-    assert.equal(result.retrievedAt, now); assert.equal(result.contract.bindingVerified, false);
+    assert.equal(result.retrievedAt, now); assert.equal(result.contract.bindingVerified, true);
     assert.equal(result.transportVerification, 'not_proven');
   }
-  assert.throws(assertCcgProductionReady, (error: unknown) => error instanceof CcgError && error.code === 'BINDING_UNVERIFIED');
+  assert.doesNotThrow(assertCcgProductionReady);
 });
 
 test('parciais9497/9498 nunca oferecem NCM rejeitado; rejeições suprimem dados fiscais', () => {
@@ -78,7 +79,7 @@ test('cliente injetável limita chamada/tempo/tamanho, não repete656 e não ser
   const result = await lookupCcgWithTransport(gtin, { async exchange(request) {
     calls++; assert.equal(request.gtin, gtin); assert.equal(request.redirect, 'error');
     assert.equal(request.mutualTlsRequired, true); assert.equal(request.maxResponseBytes, 65536);
-    assert.ok(request.signal instanceof AbortSignal); return bytes(wrap(metadata.replace('9490', '656')));
+    assert.ok(request.signal instanceof AbortSignal); return bytes(soap(wrap(metadata.replace('9490', '656'))));
   } }, () => new Date(now));
   assert.equal(calls, 1); assert.equal(result.cStat, '656'); assert.equal(result.outcome, 'rejected');
   await assert.rejects(lookupCcgWithTransport(gtin, { async exchange() { throw new Error('SECRET_KEY RAW_TLS_ERROR'); } }), error => error instanceof CcgError && error.code === 'TRANSPORT_FAILED' && !error.message.includes('SECRET'));
