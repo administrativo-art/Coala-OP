@@ -412,3 +412,35 @@ Políticas reutilizadas cash-closures e cash-closure-unit/record-workspace-unit,
 
 
 Adjudicação técnica TARS14/12/2026 neste chamado: os4descritores acima foram aceitos como exceção delimitada de fontes/campos preexistentes. Mantêm legacy_gap/deny genérico inclusiveadmin e NÃO coverage live. Não é aprovação para outro contexto nem dispensa consulta real quando houver cobertura futura. Reparo grava somente ator userId existente e deltas/hashes/locators lineId em cashClosureAuditLogs; o locator herda operatorNamespace pdvlegal.usuariopdv/campo operatorId da linha canônica, sem repetir UID/nome/contagem de outras pessoas. SnapshotsCAS com atores são efêmeros, não copiados ao audit. Continuaçãojob contém unidades/cursores por sourceId hash/fingerprint, sem novo sujeito/ator/namespace pessoal.
+
+
+### Catálogo e contagens de estoque — campos de ator analisados (14/12/2026)
+
+`products`, `baseProducts` e `stockAuditSessions` não são classificadas como
+coleções sem pessoa: os objetos comerciais/quantidades são operacionais, mas
+guardam autoria humana. A API registry já registrava `createdBy`/`updatedBy`;
+a contagem já registrava `auditedBy.userId` e `completedBy` antes do contrato v2.
+Username é snapshot de apresentação, não chave para inferir uma pessoa.
+`reviewedBy` identifica o operador da revisão/reinício explícito da sessão legada,
+gravado por session-builder com o UID autenticado; não é tratado como campo
+preexistente ao contrato v2. Esta lista cobre os campos analisados, sem afirmar
+classificação total de outros campos não analisados.
+
+Nove descritores dos campos analisados em `main`, namespace `main.users`, papel `actor`
+e retenção `source-policy` documentam essa autoria:
+
+| Fonte | Campos registrados | Escopo declarado |
+| --- | --- | --- |
+| `stockAuditSessions` | `auditedBy.userId`, `createdBy`, `updatedBy`, `completedBy`, `reviewedBy` | workspace/unidade; ACL nativa de dono/unidade ainda precisa ser integrada ao inventário pessoal |
+| `products` | `createdBy`, `updatedBy` | workspace; ACL do catálogo ainda não integrada ao inventário pessoal |
+| `baseProducts` | `createdBy`, `updatedBy` | workspace; legado pode não trazer workspace e não recebe tenant inferido |
+
+Todos permanecem `legacy_gap`, com IDs finitos em `approvedLegacyGaps`; não há
+consulta pessoal live comprovada ou nova permissão. A política `audit-global`
+existente protege a declaração, e o coletor retorna `unavailable` antes de
+consultar a coleção quando a cobertura não é live, inclusive para administrador.
+Nenhum enforcer ou regra foi alterado. Não promove auditor ao acesso nativo de
+cadastro/contagem, nem a autoria transforma o operador em titular dos insumos.
+Busca pessoal futura exige ACL específica, escopo legado comprovado e evidência
+real readonly; fixtures não substituem isso. Leituras operacionais e gravações
+de contagem continuam sujeitas aos mesmos guards de dono/workspace/unidade.

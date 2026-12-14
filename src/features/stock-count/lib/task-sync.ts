@@ -1,4 +1,5 @@
 import { type ServerUserContext } from "@/lib/auth-server";
+import { isStockCountV2, stockCountItemForDisplay } from '../quantity-contract';
 import { dbAdmin } from "@/lib/firebase-admin";
 import {
   createManualTask,
@@ -31,13 +32,14 @@ function buildDescription(session: StockAuditSession) {
   const itemSummary = (session.items ?? [])
     .filter((item) => Number(item.finalQuantity ?? 0) !== Number(item.systemQuantity ?? 0))
     .slice(0, 10)
+    .map(item => stockCountItemForDisplay(isStockCountV2(session) ? item : { ...item, measurement: undefined }))
     .map((item) => `- ${item.productName}: sistema ${item.systemQuantity} → final ${item.finalQuantity} ${item.displayUnit}`)
     .join("\n");
 
   return [
     `Unidade: ${session.kioskName}`,
     `Responsável pela contagem: ${session.auditedBy?.username ?? "Não informado"}`,
-    `Status: ${session.status === "completed" ? "Concluída" : "Em aberto"}`,
+    `Status: ${session.status === "completed" ? "Concluída" : session.status === "superseded" ? "Substituída" : "Em aberto"}`,
     `${totalItems} ${totalItems === 1 ? "item na contagem" : "itens na contagem"}.`,
     `${divergenceCount} ${divergenceCount === 1 ? "divergência encontrada" : "divergências encontradas"}.`,
     itemSummary ? `\nDivergências:\n${itemSummary}` : "",
