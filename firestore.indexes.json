@@ -1,7 +1,6 @@
 
 {
   "indexes": [
-    {"collectionGroup":"supplierGroups","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
     {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"documentNormalized","order":"ASCENDING"}]},
     {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"document","order":"ASCENDING"}]},
     {"collectionGroup":"entities","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"supplierGroupId","order":"ASCENDING"},{"fieldPath":"__name__","order":"ASCENDING"}]},
