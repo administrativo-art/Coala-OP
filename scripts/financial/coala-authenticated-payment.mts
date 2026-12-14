@@ -17,6 +17,7 @@ import { paymentReadPath, summarizePaymentRead } from "./payment-cli-read-contra
 import { paymentLookupQuery, decodeFirestoreValue } from "./payment-cli-query-contract";
 import { mainPaymentLookupQuery, summarizeMainPaymentLookup } from "./payment-cli-main-query-contract";
 import { PaymentCliError, paymentCliErrorMessage, paymentCliFetch, paymentCliJson } from "./payment-cli-transport";
+import { downloadExpenseInvoiceCli, listExpenseInvoiceCliRefs } from "./payment-cli-expense-invoices";
 import { startMemorySessionServer, tokenFromMemorySession } from "./payment-cli-memory-session";
 import { readHiddenPassword, setTerminalEcho } from "./payment-cli-password";
 import { authenticateGoogleSession, authenticateWithGoogle } from "./cli-google-login";
@@ -93,6 +94,8 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts expense-rateio --email EMAIL --manifest JSON --dry-run|--confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts reconcile-vivo --email EMAIL --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts document --email EMAIL --collection expenses|bankPaymentRequests|transactions --id ID
+  npx tsx scripts/financial/coala-authenticated-payment.mts expense-invoices --email EMAIL --expense-id ID
+  npx tsx scripts/financial/coala-authenticated-payment.mts expense-invoice-download --email EMAIL --expense-id ID --message-id ID --file-id ID --output-dir DIRETORIO_PRIVADO
   npx tsx scripts/financial/coala-authenticated-payment.mts lookup --email EMAIL --kind expense-amount|expense-supplier|expense-purchase-order|expense-due-date|expense-account|expense-account-center|expense-unit-month|expense-center-due-month --value VALOR
   npx tsx scripts/financial/coala-authenticated-payment.mts main-lookup --email EMAIL --kind entity-document|entity-name|purchase-supplier|purchase-supplier-name|purchase-invoice-key --value VALOR
   npx tsx scripts/financial/coala-authenticated-payment.mts purchase-items --email EMAIL --id ORDER_ID
@@ -741,7 +744,7 @@ function printStatus(request: Record<string, unknown>) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (!["login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (!["login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -749,6 +752,17 @@ async function main() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PaymentCliError("E-mail inválido.");
   if (command === "login") return login(email);
   if (command === "session") return serveMemorySession(email);
+  if (command === "expense-invoices") {
+    const references = await listExpenseInvoiceCliRefs(await commandToken(email), requireOption("expense-id"));
+    stdout.write(`${JSON.stringify({ expenseId: option("expense-id"), references })}\n`);
+    return;
+  }
+  if (command === "expense-invoice-download") {
+    const result = await downloadExpenseInvoiceCli({ token: await commandToken(email), expenseId: requireOption("expense-id"),
+      messageId: requireOption("message-id"), fileId: requireOption("file-id"), outputDir: requireOption("output-dir") });
+    stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
   if (command === "expense-create") {
     const dryRun = process.argv.includes("--dry-run");
     if (!dryRun && !process.argv.includes("--confirm-financial-actions")) throw new PaymentCliError("Confirme a criação da despesa com --confirm-financial-actions.");

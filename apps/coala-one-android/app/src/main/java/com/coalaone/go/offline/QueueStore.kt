@@ -27,13 +27,30 @@ interface UploadQueue {
     suspend fun retry(uid: String, id: String)
     suspend fun confirmed(uid: String, id: String, response: PurchaseResponse)
     suspend fun discard(uid: String, id: String)
+    suspend fun saveDraft(uid: String, id: String, draft: ReviewDraft) {}
+    suspend fun draft(uid: String, id: String): ReviewDraft? = null
 }
+@kotlinx.serialization.Serializable data class ReviewDraft(val review: ConfirmPurchase, val edited: Set<String> = emptySet(), val amountMissing: Boolean = false, val moneyMissing: Set<String> = emptySet(), val itemIds: List<String> = review.items.map { it.localId })
 @Singleton class QueueStore @Inject constructor(@ApplicationContext context: Context, private val db: QueueDatabase, private val vault: Vault, private val json: Json) : UploadQueue {
     private val directory = File(context.noBackupFilesDir, "coala-go-queue").apply { mkdirs() }
     private val mutex = Mutex()
     private fun file(uid: String, id: String): File {
         java.util.UUID.fromString(id)
         return File(directory, "${vault.owner(uid)}-$id.enc")
+    }
+    private val environment = java.security.MessageDigest.getInstance("SHA-256").digest(com.coalaone.go.BuildConfig.API_BASE_URL.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+    private fun draftFile(uid: String, id: String) = File(directory, "${vault.owner(uid)}-$environment-$id.draft")
+    private fun draftKey(id: String) = "$id:draft:${com.coalaone.go.BuildConfig.API_BASE_URL}"
+    override suspend fun saveDraft(uid: String, id: String, draft: ReviewDraft) = withContext(Dispatchers.IO) { mutex.withLock {
+        require(db.queue().get(vault.owner(uid), id) != null) { "Envio indisponível para esta conta." }
+        val atomic = AtomicFile(draftFile(uid, id))
+        val stream = atomic.startWrite()
+        try { stream.write(vault.seal(uid, draftKey(id), json.encodeToString(draft).toByteArray())); atomic.finishWrite(stream) }
+        catch (cause: Exception) { atomic.failWrite(stream); throw cause }
+    } }
+    override suspend fun draft(uid: String, id: String): ReviewDraft? = withContext(Dispatchers.IO) {
+        require(db.queue().get(vault.owner(uid), id) != null) { "Envio indisponível para esta conta." }
+        draftFile(uid, id).takeIf(File::exists)?.let { json.decodeFromString<ReviewDraft>(vault.open(uid, draftKey(id), it.readBytes()).decodeToString()) }
     }
     override fun observe(uid: String) = db.queue().observe(vault.owner(uid))
     override suspend fun enqueue(uid: String, upload: PendingUpload) = withContext(Dispatchers.IO) { mutex.withLock {
@@ -85,10 +102,10 @@ interface UploadQueue {
     override suspend fun retry(uid: String, id: String) = db.queue().retry(vault.owner(uid), id)
     override suspend fun confirmed(uid: String, id: String, response: PurchaseResponse) = withContext(Dispatchers.IO) { mutex.withLock {
         require(response.purchase.id.isNotBlank() && response.purchase.status.isNotBlank()) { "Compra não confirmada; a fila foi preservada." }
-        if (db.queue().removeConfirmed(vault.owner(uid), id) == 1) file(uid, id).delete()
+        if (db.queue().removeConfirmed(vault.owner(uid), id) == 1) { file(uid, id).delete(); draftFile(uid, id).delete() }
     } }
     override suspend fun discard(uid: String, id: String) = withContext(Dispatchers.IO) { mutex.withLock {
-        if (db.queue().discard(vault.owner(uid), id) == 1) file(uid, id).delete()
+        if (db.queue().discard(vault.owner(uid), id) == 1) { file(uid, id).delete(); draftFile(uid, id).delete() }
         Unit
     } }
 }

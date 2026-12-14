@@ -8,6 +8,9 @@ export type LocalPurchaseSummary = {
   unitName: string;
   supplierName: string;
   supplierTaxId: string | null;
+  supplierEntityId?: string | null;
+  supplierGroupId?: string | null;
+  supplierEstablishmentLabel?: string | null;
   purchaseDate: string;
   createdAt: string;
   totalCents: number;
