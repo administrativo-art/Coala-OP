@@ -1,5 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import type { ServerUserContext } from '@/lib/auth-server';
+import { operationalCivilDate } from '@/lib/operational-unit-periods';
 import { canAccessUnit } from '@/lib/unit-access';
 import type { BaseProduct, LotEntry, Product, StockAuditItem, StockAuditSession } from '@/types';
 import { isMobileCountProduct, mobileCountProductName } from './mobile-count';
@@ -57,7 +58,8 @@ export async function startStockCountSession(params: { context: ServerUserContex
   if (existing && !restartSessionId) return { session: { ...existing.data(), id: existing.id } as StockAuditSession, resumed: true };
   const items = await buildStockCountItems(kioskId, database);
   if (!items.length) throw new StockCountContractError('Não há lotes em estoque para contar nesta unidade.');
-  const now = new Date().toISOString();
+  const startedAt = new Date();
+  const now = startedAt.toISOString();
   const newRef = database.collection('stockAuditSessions').doc();
   return database.runTransaction(async transaction => {
     const currentOpen = await transaction.get(openQuery);
@@ -80,7 +82,7 @@ export async function startStockCountSession(params: { context: ServerUserContex
     }
     const data: Omit<StockAuditSession, 'id'> = { kioskId, kioskName: String(unit.get('name') || kioskId), status: 'pending_review',
       quantityContractVersion: 2, auditedBy: { userId: context.userDoc.id, username: context.userDoc.username }, startedAt: now,
-      items, workspaceId: context.workspace_id, ...(restartSessionId ? { supersedesSessionId: restartSessionId } : {}) };
+      items, operationalDate: operationalCivilDate(startedAt), workspaceId: context.workspace_id, ...(restartSessionId ? { supersedesSessionId: restartSessionId } : {}) };
     transaction.create(newRef, { ...data, source: params.source, createdAt: now, createdBy: context.decoded.uid });
     return { session: { ...data, id: newRef.id } as StockAuditSession, resumed: false, ...(replaced ? { replaced } : {}) };
   });
