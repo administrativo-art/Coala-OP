@@ -18,6 +18,8 @@ Painel escuro com kicker, título, subtítulo, ações, busca, **chips de indica
 
 [`PageHero`](../../src/components/patterns/page-hero.tsx) é o mesmo painel escuro **sem a faixa fina**, para as telas de lista fora do Instagram: kicker (área), título `h1`, subtítulo, ações à direita (a principal em `primary-page`, a secundária em `on-dark-secondary`), chips e, nos filhos, a busca. O título **mora dentro do painel**. O caminho da página fica na faixa preta global. Quando a tela precisar de retorno, use o [botão com destino explícito](botoes.md#voltar-para-um-destino) junto ao conteúdo. [`HeroChip`](../../src/components/patterns/hero-chip.tsx) é compartilhado com o `PulseHero`. Em uso: Avarias, Uniformes, Pedidos de compra e Colaboradores; as demais telas migram a cada redesenho.
 
+Opção `smallTitle`: título de 24px (em vez de 26px), usada só nas telas da contagem para depósito (Kanban, Depósitos e boletos e fluxo do depósito), conforme os protótipos aprovados em 13–14/12/2026. As demais telas mantêm 26px.
+
 ## Painel lateral compacto
 
 `SidePanel compact`: cabeçalho baixo (subtítulo só para leitor de tela) e espaçamento menor, para conteúdos que não devem rolar. O painel de post tem 1040px e se dimensiona para caber sem rolagem interna em telas comuns; abaixo disso rola por segurança.
