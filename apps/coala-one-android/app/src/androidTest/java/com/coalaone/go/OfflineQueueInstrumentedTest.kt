@@ -33,7 +33,7 @@ class OfflineQueueInstrumentedTest {
     private val id = UUID.randomUUID().toString()
     private val vault = Vault()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private fun payload() = PendingUpload(id, "2026-10-01T12:00:00Z", "sensitive-test-note", "cash_withdrawal", listOf(Document("note.jpg", "image/jpeg", "sensitive-test-document".toByteArray())), emptyList())
+    private fun payload() = PendingUpload(id, "2026-10-01T12:00:00Z", "sensitive-test-note", "company_payment", listOf(Document("note.jpg", "image/jpeg", "sensitive-test-document".toByteArray())), emptyList())
     @Before fun setUp() {
         directory = File(app.cacheDir, "queue-test-${UUID.randomUUID()}").apply { mkdirs() }
         context = object : ContextWrapper(app) { override fun getNoBackupFilesDir() = directory }
@@ -75,6 +75,44 @@ class OfflineQueueInstrumentedTest {
     @Test fun duplicateEnqueueKeepsSingleIdAndOriginalDocument() = runBlocking {
         store.enqueue(uid, payload()); store.enqueue(uid, payload())
         assertEquals(1, store.list(uid).size); assertEquals(id, store.payload(uid, id).submissionId)
+    }
+    @Test fun receivedEvidenceReleasesOnlyBytesAfterMatchingDurableAcknowledgement() = runBlocking {
+        val withdrawal = Withdrawal("a".repeat(64), "unit", "Unidade", "2026-10-01", amountCents = 5000)
+        val input = payload().copy(fundingSource = "cash_withdrawal", withdrawal = withdrawal)
+        store.enqueue(uid, input)
+        val response = UploadResponse(Submission("server", status = "awaiting_audit", kind = "cash_withdrawal_evidence",
+            evidence = CashWithdrawalEvidence(withdrawal.sourceId, withdrawal.unitId, withdrawal.date, "unavailable", "archive"), submissionId = id))
+        val wrong = response.copy(submission = response.submission.copy(evidence = response.submission.evidence!!.copy(unitId = "other")))
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { store.markUploaded(uid, id, wrong) } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { store.markUploaded(uid, id, response.copy(submission = response.submission.copy(submissionId = UUID.randomUUID().toString()))) } }
+        assertTrue(store.payload(uid, id).receipts.isNotEmpty())
+        val ocr = UploadOcr("OCR original", "mlkit-text-recognition-v2")
+        store.checkpointOcr(uid, id, ocr)
+        store.markFailed(uid, id, AppFailure(ErrorCategory.NETWORK, false, "lost response"))
+        store.enqueue(uid, input)
+        assertEquals(ocr, store.payload(uid, id).ocr)
+        assertEquals(input.capturedAt, store.payload(uid, id).capturedAt)
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { store.enqueue(uid, input.copy(note = "changed")) } }
+        val file = File(directory, "coala-go-queue/${vault.owner(uid)}-$id.enc")
+        val oldBytes = file.readBytes()
+        store.markUploaded(uid, id, response)
+        assertEquals("RECEIVED", store.list(uid).single().state)
+        assertEquals(0, database.queue().total())
+        assertTrue(store.payload(uid, id).receipts.isEmpty())
+        assertEquals(withdrawal, store.payload(uid, id).withdrawal)
+        // Simulate a stop after acknowledgement but before the document cleanup.
+        file.writeBytes(oldBytes)
+        database.close(); database = Room.databaseBuilder(context, QueueDatabase::class.java, databaseName).build()
+        store = QueueStore(context, database, vault, json)
+        assertEquals("RECEIVED", store.list(uid).single().state)
+        assertTrue(store.payload(uid, id).receipts.isEmpty())
+        assertEquals("archive", store.acknowledged(uid, id)!!.submission.evidence!!.archiveDocumentId)
+        store.markFailed(uid, id, AppFailure(ErrorCategory.NETWORK, true, "late failure"))
+        store.discard(uid, id)
+        database.queue().acknowledge(vault.owner(uid), id, byteArrayOf(1), "UPLOADED")
+        store.markUploaded(uid, id, response.copy(submission = response.submission.copy(evidence = response.submission.evidence!!.copy(archiveDocumentId = "late-receipt"))))
+        assertEquals("RECEIVED", store.list(uid).single().state)
+        assertEquals("archive", store.acknowledged(uid, id)!!.submission.evidence!!.archiveDocumentId)
     }
     @Test fun recoversAtomicPayloadWrittenBeforeRoomInsert() = runBlocking {
         val encrypted = File(directory, "coala-go-queue/${vault.owner(uid)}-$id.enc").apply { parentFile!!.mkdirs() }

@@ -19,8 +19,8 @@ Release lê configuração pública Android de `app/google-services.json` (ignor
 | `COALA_FIREBASE_APP_ID` | appId da aplicação **Android**, não o appId web do Expo |
 | `COALA_FIREBASE_PROJECT_ID` | projectId Firebase |
 | `COALA_FIREBASE_SENDER_ID` | Número do projeto Firebase/FCM |
-| `COALA_VERSION_CODE` | Código Android próprio do Go, padrão 60; crescente nas atualizações Go |
-| `COALA_VERSION_NAME` | Versão exibida, padrão 0.3.55 |
+| `COALA_VERSION_CODE` | Código Android próprio do Go, padrão definido em `app/build.gradle.kts`; crescente nas atualizações Go |
+| `COALA_VERSION_NAME` | Versão exibida, definida em `app/build.gradle.kts` |
 | `COALA_LOCAL_TEST` | Somente debug: habilita HTTP e Auth emulator `10.0.2.2:9099` |
 
 Debug sem configuração oferece simulação sem API/Firebase/Storage de negócio. Release recusa configuração pública ausente, appId web, HTTP, modo de teste ou ausência da assinatura existente. Não registrar `local.properties`, `google-services.json`, `.env`, APKs intermediários, senhas ou keystores no Git. A exceção de distribuição é o instalador assinado `public/app/CoalaGo.apk`, acompanhado por metadados e hash verificados.
@@ -51,11 +51,13 @@ O build verifica o digest público SHA-256 fixado após comparação com o APK a
 
 Instalador preparado em `public/app/CoalaGo.apk`, usado pela página `/app` e pelo atualizador. Metadados em `src/lib/mobile-app-release.ts` devem acompanhar versão Gradle e hash SHA-256 do APK; testes impedem divergência. Preparação local não publica o link em produção. Consulte o [roteiro](../../docs/engineering/coala-go-device-migration.md) e a [matriz](../../docs/engineering/coala-go-parity.md).
 
+A captura documental de sangrias requer o release **0.3.58/code 63** ou superior; seu lançamento define `minVersionCode=63` porque versões anteriores não enviam a origem obrigatória. Atualização mantém a fila e os rascunhos. Notas já analisadas pelo fluxo anterior continuam com revisão e confirmação manuais, sem conversão automática em nova evidência.
+
 ## Fila e isolamento por conta
 
 Room guarda IDs, hash do UID, estado e confirmação cifrada. Documentos e metadados de compra ficam em arquivo AES-GCM no diretório privado `noBackupFilesDir`, com chave individual por UID no Android Keystore. AAD prende cada payload à conta e ao envio. Documentos grandes não atravessam o CursorWindow do SQLite. Arquivos atômicos são recuperados se o processo parar antes do insert; tombstones de confirmação impedem ressuscitar uma compra após apagar os documentos.
 
-WorkManager repete usando o mesmo UUID, somente com rede, e valida a conta no envio. O cliente HTTP confere o UID esperado imediatamente antes de colocar o token na requisição. O upload confirmado permanece disponível para revisão; os documentos só são apagados após confirmar a compra. Sair da conta preserva a fila.
+WorkManager repete usando o mesmo UUID, somente com rede, e valida a conta no envio. O cliente HTTP confere o UID esperado imediatamente antes de colocar o token na requisição. Compra paga pela empresa permanece disponível para revisão; seus documentos só são apagados após confirmar a compra. A nova captura de sangria termina no recebimento: estado `RECEIVED`, recibo/origem cifrados e retirada dos bytes apenas depois do aceite durável. Esse estado não consome o limite de vinte pendências nem inicia confirmação financeira. Notas já analisadas pelo fluxo anterior mantêm sua revisão, sem conversão automática. Sair da conta preserva a fila.
 
 ## Handoff visual nativo
 

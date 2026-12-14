@@ -1,5 +1,12 @@
 {
   "indexes": [
+    {"collectionGroup": "cashWithdrawalDocuments", "queryScope": "COLLECTION", "fields": [{"fieldPath": "source.operatorId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
+    {"collectionGroup": "cashWithdrawalDocuments", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
+    {"collectionGroup": "cashWithdrawalDocuments", "queryScope": "COLLECTION", "fields": [{"fieldPath": "createdBy", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
+    {"collectionGroup": "cashWithdrawalEvidence", "queryScope": "COLLECTION", "fields": [{"fieldPath": "createdBy", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
+    {"collectionGroup": "cashWithdrawalEvidence", "queryScope": "COLLECTION", "fields": [{"fieldPath": "source.operatorId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
+    {"collectionGroup": "financialInboxMessages", "queryScope": "COLLECTION", "fields": [{"fieldPath": "submittedBy.userId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}]},
+
     { "collectionGroup": "events", "queryScope": "COLLECTION_GROUP", "fields": [
       { "fieldPath": "actorId", "order": "ASCENDING" },
       { "fieldPath": "workspaceId", "order": "ASCENDING" }
