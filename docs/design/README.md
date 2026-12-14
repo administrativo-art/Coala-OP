@@ -25,6 +25,7 @@ Preserve ISO nos dados de origem, armazenamento, APIs, integrações, identifica
 - [Estrutura de página e navegação](estrutura-e-navegacao.md)
 - [Barra lateral](barra-lateral.md)
 - [Cabeçalho que encolhe, etapas e prévia no celular](cabecalho-e-etapas.md)
+- [Kanban (quadro por fase)](kanban.md)
 - [Tokens](tokens.md)
 - [Botões](botoes.md)
 - [Seleção e filtros](selecao-e-filtros.md)

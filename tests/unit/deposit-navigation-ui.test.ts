@@ -11,8 +11,8 @@ import { sessionKioskCards, closureDayStatus, monthDayStatuses, unitMonthStats, 
 const read=(p:string)=>readFileSync(p,"utf8");
 Object.assign(globalThis, { React: ReactNamespace });
 test("two simple views keep count-only and bank-only mounts separate",()=>{
- assert.equal(countingHubView(true,false,"depositos"),"counts");assert.equal(countingHubView(false,true,null),"deposits");assert.equal(countingHubView(true,true,null),"counts");assert.equal(countingHubView(true,true,"depositos"),"deposits");assert.equal(countingHubView(false,false,null),"denied");
- const hub=read("src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx");assert.match(hub,/showWaiting=\{false\}/);assert.match(hub,/useState\("__all__"\)/);assert.doesNotMatch(hub,/cash-closures\/months|method:\s*"POST"/);assert.match(hub,/deposits\?<><PageHero[\s\S]*?<CashDepositsPage embedded[\s\S]*?:<CountingSessions\/>/);
+ assert.equal(countingHubView(true,false,"depositos"),"counts");assert.equal(countingHubView(false,true,null),"deposits");assert.equal(countingHubView(true,true,null),"counts");assert.equal(countingHubView(true,true,"depositos"),"counts");assert.equal(countingHubView(false,false,null),"denied");
+ const hub=read("src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx");assert.doesNotMatch(hub,/CashClosuresSessionsTab/);assert.match(hub,/aria-label="Período das concluídas"/);assert.match(hub,/sessões canceladas/);assert.match(hub,/useState\("__all__"\)/);assert.doesNotMatch(hub,/cash-closures\/months|method:\s*"POST"/);assert.match(hub,/deposits\?<><PageHero[\s\S]*?<CashDepositsPage embedded[\s\S]*?:<CountingSessions\/>/);
 });
 test("legacy local aliases preserve session, filters and deposit fragment without external redirects",()=>{
  assert.equal(legacyCountingHref("?sessionId=S1&filter=paid","#deposit-old",{deposits:true}),COUNTING_HUB+"?sessionId=S1&filter=paid&aba=depositos#deposit-old");assert.equal(legacyCountingHref("?tab=x","",{sessionId:"S1/a"}),COUNTING_HUB+"/S1%2Fa?tab=x");assert.equal(legacyCountingHref("?returnTo=https://evil.test","",{newSession:true}),COUNTING_HUB+"/new?returnTo=https%3A%2F%2Fevil.test");
