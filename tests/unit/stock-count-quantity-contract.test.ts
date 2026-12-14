@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { BaseProduct, Product, StockAuditSession } from '../../src/types';
 import type { ServerUserContext } from '../../src/lib/auth-server';
-import { allocateStockCountChange, countToPackages, normalizeStockCountItems, packagesToCount, stockCountItemForDisplay, stockCountMeasurement } from '../../src/features/stock-count/quantity-contract';
+import { allocateStockCountChange, countToPackages, normalizeStockCountItems, packagesToCount, stockCountItemForDisplay, stockCountMeasurement, StockCountContractError, stockCountPublicError } from '../../src/features/stock-count/quantity-contract';
 import { buildCountItemsFromSources, startStockCountSession } from '../../src/features/stock-count/session-builder.server';
 import { applyMobileCountEntries, toMobileCountItem } from '../../src/features/stock-count/mobile-count';
 import { cancelStockCountSession, completeStockCountSession, saveStockCountDraft, saveWebStockCount } from '../../src/features/stock-count/lib/finalize';
@@ -25,6 +25,34 @@ function fake(current = session()) { return new StockCountFakeFirestore({
 const proposedExit = (current: StockAuditSession, quantity: number) => current.items.map(item => ({ ...item,
   finalQuantity: packagesToCount(item.systemQuantity, item.measurement!) - quantity,
   divergences: [{ id: 'out', reason: 'SAIDA_CONSUMO' as const, quantity, notes: 'Consumo' }], adjustments: [] }));
+
+test('erros públicos de iniciar/cancelar preservam status do domínio e instruções sem expor dados internos', async () => {
+  const foreign = { ...actor, decoded: { ...actor.decoded, uid: 'SECRET_OTHER' }, userDoc: { ...actor.userDoc, id: 'SECRET_OTHER' } };
+  const cases = [
+    { operation: 'start' as const, status: 400, hint: /unidade.*lotes.*medidas/, run: () => startStockCountSession({ context: actor, kioskId: 'SECRET/UNIT', source: 'test', database: fake().db }) },
+    { operation: 'start' as const, status: 404, hint: /não encontrada.*Atualize/, run: () => startStockCountSession({ context: actor, kioskId: 'unit', source: 'test', database: new StockCountFakeFirestore({}).db }) },
+    { operation: 'cancel' as const, status: 403, hint: /pessoa.*iniciou.*escopo/, run: () => cancelStockCountSession({ context: foreign, sessionId: 'session', database: fake().db }) },
+    { operation: 'cancel' as const, status: 409, hint: /aberta.*preservado/, run: () => cancelStockCountSession({ context: actor, sessionId: 'session', database: fake({ ...session(), status: 'completed' }).db }) },
+  ];
+  for (const entry of cases) await assert.rejects(entry.run(), failure => {
+    const response = stockCountPublicError(failure, entry.operation);
+    assert.equal(response.status, entry.status); assert.match(response.message, entry.hint);
+    assert.doesNotMatch(JSON.stringify(response), /SECRET/); return true;
+  });
+});
+
+test('mapper público não confia em erro falsificado, status desconhecido, message getter ou cause', () => {
+  const domain = new StockCountContractError('SECRET_DOMAIN', 400);
+  Object.defineProperty(domain, 'message', { get() { throw new Error('SECRET_GETTER'); } });
+  for (const operation of ['start', 'cancel'] as const) {
+    assert.equal(stockCountPublicError(domain, operation).status, 400);
+    for (const failure of [new Error('SECRET_RAW', { cause: 'SECRET_CAUSE' }), { code: 403, message: 'SECRET_FORGED' }, new StockCountContractError('SECRET_STATUS', 999)]) {
+      const response = stockCountPublicError(failure, operation);
+      assert.equal(response.status, 500); assert.match(response.message, /Atualize.*estado/);
+      assert.doesNotMatch(JSON.stringify(response), /SECRET|cause|stack/);
+    }
+  }
+});
 
 test('snapshot deriva Bag, conteúdo e base; valida fator, grandeza e todos os documentos físicos', () => {
   for (const [mode, factor, displayed] of [['package', 1, 8], ['content', 5, 40], ['base', 5000, 40000]] as const) {

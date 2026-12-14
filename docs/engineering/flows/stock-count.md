@@ -123,3 +123,10 @@ movimentos por documento, reservas, concorrência, reinício e adulteração), a
 das regras/ViewModels JVM offline. Homologação web↔aparelho e publicação seguem
 pendentes. Evidência privada por comando em
 `.ai-work/development-technology/stock-count-unit-conversion-20261214`.
+
+As respostas web de iniciar/cancelar usam mensagens públicas constantes por
+operação e pelo código400/403/404/409 de `StockCountContractError`; preservam esses
+status e orientam revisão da unidade/sessão. Erro não reconhecido recebe500 e
+orientação para conferir o estado antes de repetir, sem message/cause/stack do
+erro lançado. Envelope legado dessas duas respostas é preservado. O mapper não
+altera autorização, quantidades, mutações ou as demais respostas legadas da API.

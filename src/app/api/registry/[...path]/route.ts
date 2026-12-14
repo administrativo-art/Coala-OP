@@ -12,6 +12,7 @@ import {
 } from '@/features/stock-count/lib/finalize';
 import { type StockAuditSession } from '@/types';
 import { startStockCountSession } from '@/features/stock-count/session-builder.server';
+import { stockCountPublicError } from '@/features/stock-count/quantity-contract';
 import { normalizeMeasurementUnit } from '@/lib/conversion';
 import { canAccessUnit } from '@/lib/unit-access';
 import { parseBaseProductStockLevels, BaseProductPolicyValidationError, writableBaseProductPayload } from '@/lib/base-product-stock-levels';
@@ -248,7 +249,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
       if (result.replaced) await cancelStockCountTaskSafely({ context: userContext, sessionId: result.replaced.id, taskId: result.replaced.taskId, label: 'restart' });
       await syncStockCountTaskSafely({ context: userContext, session: result.session, label: 'create' });
       return NextResponse.json({ id: result.session.id, session: result.session, resumed: result.resumed }, { status: result.resumed ? 200 : 201 });
-    } catch (error) { return jsonError(error instanceof Error ? error.message : 'Não foi possível iniciar a contagem.', errorStatus(error)); }
+    } catch (error) {
+      const failure = stockCountPublicError(error, 'start');
+      return jsonError(failure.message, failure.status);
+    }
   }
 
   if (resource === 'entities' && ('supplierGroupId' in rawBody || 'establishmentLabel' in rawBody)) {
@@ -501,7 +505,10 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
       const result = await cancelStockCountSession({ context: userContext, sessionId: id });
       if (!result.alreadyCancelled) await cancelStockCountTaskSafely({ context: userContext, sessionId: id, taskId: result.taskId, label: 'delete' });
       return NextResponse.json({ ok: true, cancelled: true, alreadyCancelled: result.alreadyCancelled });
-    } catch (error) { return jsonError(error instanceof Error ? error.message : 'Não foi possível cancelar a contagem.', errorStatus(error)); }
+    } catch (error) {
+      const failure = stockCountPublicError(error, 'cancel');
+      return jsonError(failure.message, failure.status);
+    }
   }
 
   if (resource === 'entities') {

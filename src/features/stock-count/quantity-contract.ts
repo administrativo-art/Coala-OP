@@ -11,6 +11,30 @@ export class StockCountContractError extends Error {
   constructor(message: string, public code = 400) { super(message); }
 }
 
+const publicStockCountMessages = {
+  start: {
+    400: 'Não foi possível iniciar a contagem. Confira a unidade, os lotes disponíveis, o limite de 1.500 lotes e o cadastro das medidas dos insumos.',
+    403: 'A unidade ou contagem anterior está fora do escopo da sua conta.',
+    404: 'Unidade ou contagem não encontrada. Atualize a tela e confira a seleção.',
+    409: 'Revise suas contagens abertas e o histórico. Somente uma contagem antiga aberta pode ser reiniciada explicitamente.',
+    500: 'Não foi possível iniciar a contagem. Atualize a tela e confira seu estado antes de tentar novamente.',
+  },
+  cancel: {
+    400: 'Dados da contagem inválidos. Atualize a tela e confira a sessão antes de cancelar.',
+    403: 'Somente a pessoa que iniciou a contagem pode cancelá-la, dentro do escopo da sua unidade.',
+    404: 'Contagem não encontrada. Atualize a tela e confira seu estado.',
+    409: 'Somente uma contagem aberta pode ser cancelada; o histórico concluído ou substituído será preservado.',
+    500: 'Não foi possível cancelar a contagem. Atualize a tela e confira seu estado antes de tentar novamente.',
+  },
+} as const;
+
+/** Public boundary: only known domain statuses select fixed messages; never echo a thrown message or cause. */
+export function stockCountPublicError(failure: unknown, operation: 'start' | 'cancel') {
+  const status = failure instanceof StockCountContractError
+    && (failure.code === 400 || failure.code === 403 || failure.code === 404 || failure.code === 409) ? failure.code : 500;
+  return { status, message: publicStockCountMessages[operation][status] };
+}
+
 const exitReasons = new Set(['SAIDA_CONSUMO', 'SAIDA_DESCARTE_VENCIMENTO', 'SAIDA_DESCARTE_AVARIA', 'SAIDA_DESCARTE_PERDA', 'SAIDA_DESCARTE_OUTROS', 'SAIDA_CORRECAO', 'Divergência na contagem do turno - decréscimo']);
 
 export function countNumber(value: unknown, label = 'Quantidade') {
