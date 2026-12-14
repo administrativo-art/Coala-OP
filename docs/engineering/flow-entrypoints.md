@@ -155,7 +155,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/collaborator/page.tsx`](../../src/app/dashboard/collaborator/page.tsx), [`src/app/dashboard/collaborator/payroll/page.tsx`](../../src/app/dashboard/collaborator/payroll/page.tsx).
 
-Arquivos locais percorridos: 81.
+Arquivos locais percorridos: 84.
 
 Chamadas candidatas encontradas:
 
@@ -1047,7 +1047,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/operations/page.tsx`](../../src/app/dashboard/operations/page.tsx).
 
-Arquivos locais percorridos: 71.
+Arquivos locais percorridos: 72.
 
 Chamadas candidatas encontradas:
 
@@ -1442,7 +1442,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/page.tsx`](../../src/app/dashboard/page.tsx).
 
-Arquivos locais percorridos: 70.
+Arquivos locais percorridos: 71.
 
 Chamadas candidatas encontradas:
 
@@ -2234,7 +2234,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/audit/page.tsx`](../../src/app/dashboard/audit/page.tsx), [`src/app/dashboard/stock/count/page.tsx`](../../src/app/dashboard/stock/count/page.tsx).
 
-Arquivos locais percorridos: 44.
+Arquivos locais percorridos: 47.
 
 Chamadas candidatas encontradas:
 
@@ -2389,7 +2389,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/tasks/page.tsx`](../../src/app/dashboard/tasks/page.tsx).
 
-Arquivos locais percorridos: 42.
+Arquivos locais percorridos: 43.
 
 Chamadas candidatas encontradas:
 
