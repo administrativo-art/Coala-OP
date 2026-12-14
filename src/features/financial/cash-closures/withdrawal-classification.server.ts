@@ -9,14 +9,20 @@ import { sourceSettlementSummary } from "../lib/source-settlement";
 import { FINANCIAL_COLLECTIONS } from "../lib/constants";
 import { canUseCashClosure } from "./access.server";
 import { canEditCashClosure } from "./state-machine";
-import type { CashClosure, CashClosureLine, CashClosureOperator } from "./types";
+import type { CashClosure, CashClosureLine, CashClosureOperator, BuiltCashClosure } from "./types";
+import { evidenceHash } from "./import-snapshot";
+import { cashClosureLineId } from "./persistence";
+import { AppBridgeBudget, AppBridgeDeferred, APP_BRIDGE_LIMITS, type AppBridgeContinuation } from "./app-bridge-budget.server";
 import { isWithdrawalClassifiableAccount } from "./withdrawal-account-policy";
 import {
   MAX_WITHDRAWALS, assertEligibleWithdrawalExpense, assertWithdrawalSourceIntegrity,
-  changeReturnIsProven, preLinkedChangeCents, sourceExpenseGuard, withdrawalClassificationSchema, withdrawalDocumentIdSchema,
+  selectChangeSupplyEvidence, preLinkedChangeCents, sourceExpenseGuard, withdrawalClassificationSchema, withdrawalDocumentIdSchema,
   withdrawalFailure, withdrawalSources,
   type WithdrawalClassification, type WithdrawalSource,
 } from "./withdrawal-classification";
+import { classifyAutomaticCashFund, cashSupplyReservations } from "./supply-classification";
+import { normalizeCashClosureWithLines } from "./persistence";
+import { buildCashClosureOperators, withCashClosureOperatorAggregate } from "./operators";
 
 const COLLECTION = FINANCIAL_COLLECTIONS.sourceSettlements;
 export const LOCAL_PURCHASE_WITHDRAWAL_LINKS = "localPurchaseWithdrawalLinks";
@@ -32,6 +38,25 @@ const value = <T>(doc: FirebaseFirestore.DocumentSnapshot) => ({ ...doc.data(), 
  * não permite criar despesa, desvincular nem ligar qualquer outra despesa.
  */
 export type WithdrawalAuthorization = "user" | "app-pre-link";
+type ConfirmedAppScope = { workspaceId: string; kioskId: string; date: string; fresh: FreshConfirmedAppSource; budget: AppBridgeBudget };
+export type FreshConfirmedAppSource = { fingerprint: string; sources: WithdrawalSource[]; movementBindings: Record<string, string> };
+function appMovementBinding(lines: CashClosureLine[], operatorId: string) {
+  return evidenceHash(lines.filter(line => line.channel === "cash" && line.operatorId === operatorId).flatMap(line => line.metadata.cashMovements ?? [])
+    .map(row => [row.id,row.identitySource,row.kind,row.amountCents,row.occurredAt,row.date,row.operatorId,row.terminalId,row.paymentMethodId,row.isCash,row.cancelled])
+    .sort((left,right) => evidenceHash(left).localeCompare(evidenceHash(right))));
+}
+export function freshConfirmedAppSource(candidate: BuiltCashClosure): FreshConfirmedAppSource {
+  const lines = candidate.lines.map(line => ({ ...line, id: cashClosureLineId(line.operatorId, line.channel) })) as unknown as CashClosureLine[];
+  const parsed = withdrawalSources({ ...candidate, id: `${candidate.kioskId}_${candidate.date}` } as unknown as CashClosure, lines);
+  assertWithdrawalSourceIntegrity(parsed);
+  const cash = lines.filter(line => line.channel === "cash");
+  if (!candidate.importSnapshot?.movementDates.includes(candidate.date) || candidate.source.integrityWarnings.length
+    || parsed.sources.some(source => !source.identityVerified) || cash.some(line => !line.importEvidence?.windows.length
+      || line.importEvidence.windows.some(window => !window.complete))) withdrawalFailure("SOURCE_INCOMPLETE", "Coleta fresca não comprova a cobertura da origem.");
+  const fingerprint = evidenceHash({ workspaceId: candidate.workspaceId, unitId: candidate.kioskId, date: candidate.date,
+    sources: parsed.sources.map(source => [source.sourceId, source.fingerprint]).sort(), movementHash: candidate.importSnapshot.movementMonetaryHash });
+  return { fingerprint, sources: parsed.sources, movementBindings: Object.fromEntries([...new Set(parsed.sources.map(source => source.operatorId))].map(operatorId => [operatorId,appMovementBinding(lines,operatorId)])) };
+}
 
 export function assertWithdrawalAccess(context: ServerUserContext, closure: CashClosure, action: "view" | "create" | "link" | "unlink", authorization: WithdrawalAuthorization = "user") {
   if (closure.workspaceId !== context.workspace_id) withdrawalFailure("WORKSPACE", "Fechamento fora do workspace.", "AUTHORIZATION");
@@ -95,7 +120,7 @@ export async function assertNoOtherSettlement(transaction: Transaction, expenseI
   }
 }
 
-async function assertLocalPurchaseCandidate(transaction: Transaction, expenseId: string, expense: Raw, source: WithdrawalSource, changeReturnedCents: number) {
+async function assertLocalPurchaseCandidate(transaction: Transaction, expenseId: string, expense: Raw, source: WithdrawalSource, changeReturnedCents: number, confirmedActor?: string) {
   if (expense.originModule !== "local_purchase") return null;
   const localPurchaseId = expense.localPurchaseId;
   if (typeof localPurchaseId !== "string" || localPurchaseId !== expenseId || !withdrawalDocumentIdSchema.safeParse(localPurchaseId).success) {
@@ -110,6 +135,13 @@ async function assertLocalPurchaseCandidate(transaction: Transaction, expenseId:
     || purchase?.totalCents !== source.amountCents - changeReturnedCents) {
     withdrawalFailure("LOCAL_PURCHASE_STALE", "A compra local não está mais disponível para esta sangria.");
   }
+  if (confirmedActor) {
+    const link = purchase.withdrawalPreLink;
+    if (!link || link.sourceId !== source.sourceId || link.linkedBy !== confirmedActor || link.movementId !== source.movementId
+      || link.date !== source.settledOn || link.operatorId !== source.operatorId || link.amountCents !== source.amountCents
+      || link.occurredAt !== source.occurredAt || link.fingerprint !== undefined && link.fingerprint !== source.fingerprint)
+      withdrawalFailure("APP_CONFIRMATION_INVALID", "Identidade da sangria confirmada no aplicativo mudou.");
+  }
   return snapshot.ref;
 }
 
@@ -119,11 +151,14 @@ function assertOpenOperator(closure: CashClosure, operators: CashClosureOperator
   }
 }
 
-async function loadTransactionClosure(transaction: Transaction, id: string, context: ServerUserContext, action: "view" | "create" | "link" | "unlink", authorization: WithdrawalAuthorization = "user") {
+async function loadTransactionClosure(transaction: Transaction, id: string, context: ServerUserContext | undefined, action: "view" | "create" | "link" | "unlink", authorization: WithdrawalAuthorization = "user", serviceScope?: ConfirmedAppScope) {
   const ref = closureRef(id);
   const header = await transaction.get(ref);
   if (!header.exists) withdrawalFailure("NOT_FOUND", "Fechamento não encontrado.", "NOT_FOUND");
-  assertWithdrawalAccess(context, value<CashClosure>(header), action, authorization);
+  if (context) assertWithdrawalAccess(context, value<CashClosure>(header), action, authorization);
+  else if (!serviceScope || action !== "link" || authorization !== "app-pre-link" || header.get("workspaceId") !== serviceScope.workspaceId
+    || header.get("kioskId") !== serviceScope.kioskId || header.get("date") !== serviceScope.date)
+    withdrawalFailure("FORBIDDEN", "A autoridade de serviço só confirma pré-vínculo na origem exata.", "AUTHORIZATION");
   const [lines, operators, classifications] = await Promise.all([
     transaction.get(ref.collection("lines").limit(351)),
     transaction.get(ref.collection("cashClosureOperators").limit(51)),
@@ -179,6 +214,10 @@ export async function listWithdrawalClassifications(id: string, context: ServerU
 }
 
 export async function classifyCashWithdrawal(id: string, raw: unknown, context: ServerUserContext, authorization: WithdrawalAuthorization = "user") {
+  return executeWithdrawalClassification(id, raw, context, authorization);
+}
+
+async function executeWithdrawalClassification(id: string, raw: unknown, context: ServerUserContext | undefined, authorization: WithdrawalAuthorization, serviceScope?: ConfirmedAppScope) {
   const parsed = withdrawalClassificationSchema.safeParse(raw);
   if (!withdrawalDocumentIdSchema.safeParse(id).success || !parsed.success) {
     withdrawalFailure("INPUT_INVALID", "Dados de classificação inválidos.", "VALIDATION");
@@ -187,9 +226,22 @@ export async function classifyCashWithdrawal(id: string, raw: unknown, context: 
   if (input.action === "link" && authorization === "user") {
     withdrawalFailure("LINK_DISABLED", "A sangria deve criar uma nova despesa; vincular uma despesa existente está desativado.", "VALIDATION");
   }
-  return db.runTransaction(async transaction => {
-    const current = await loadTransactionClosure(transaction, id, context, input.action, authorization);
+  const execute = async (transaction: Transaction) => {
+    const current = await loadTransactionClosure(transaction, id, context, input.action, authorization, serviceScope);
     const { closure } = current;
+    let actor = context ? { userId: context.decoded.uid, userName: String(context.userDoc.username || "Usuário") } : null;
+    let confirmedPreLink: Raw | null = null;
+    if (!context) {
+      if (input.action !== "link") withdrawalFailure("FORBIDDEN", "Serviço não cria nem desfaz despesas.", "AUTHORIZATION");
+      const preLink = await transaction.get(db.collection(LOCAL_PURCHASE_WITHDRAWAL_LINKS).doc(input.sourceId));
+      confirmedPreLink = preLink.data() ?? null;
+      if (!confirmedPreLink || confirmedPreLink.workspaceId !== closure.workspaceId || confirmedPreLink.unitId !== closure.kioskId
+        || confirmedPreLink.sourceId !== input.sourceId || confirmedPreLink.purchaseId !== input.existingExpenseId
+        || confirmedPreLink.withdrawalDate !== closure.date || typeof confirmedPreLink.createdBy !== "string" || !confirmedPreLink.createdBy.trim())
+        withdrawalFailure("APP_CONFIRMATION_INVALID", "Pré-vínculo confirmado do aplicativo não comprovado.");
+      actor = { userId: confirmedPreLink.createdBy, userName: "Confirmação no aplicativo" };
+    }
+    if (!actor) withdrawalFailure("FORBIDDEN", "Autor da confirmação não comprovado.", "AUTHORIZATION");
     const reference = closureRef(id).collection("withdrawals").doc(input.sourceId);
     const previous = current.classifications.find(row => row.source.sourceId === input.sourceId);
     const claimSnapshot = await transaction.get(claimRef(input.sourceId));
@@ -199,8 +251,9 @@ export async function classifyCashWithdrawal(id: string, raw: unknown, context: 
     const audit = db.collection("cashClosureAuditLogs").doc(randomUUID());
     const writeAudit = (action: string, expenseId: string) => transaction.set(audit, {
       id: audit.id, workspaceId: closure.workspaceId, closureId: id, action,
-      sourceId: input.sourceId, expenseId, userId: context.decoded.uid,
-      userName: context.userDoc.username || "Usuário", createdAt: now, reason: input.reason ?? null,
+      sourceId: input.sourceId, expenseId, userId: actor.userId,
+      userName: actor.userName, createdAt: now, reason: input.reason ?? null,
+      ...(!context ? { executor: "confirmed-app-pre-link-v1" } : {}),
     });
     if (input.action === "unlink") {
       if (previous && !previous.active && claim?.source.closureId === id && !claim.active) {
@@ -221,11 +274,11 @@ export async function classifyCashWithdrawal(id: string, raw: unknown, context: 
       if (localPurchaseRef && !(await transaction.get(localPurchaseRef)).exists) {
         withdrawalFailure("LOCAL_PURCHASE_STALE", "A compra local vinculada não foi encontrada.");
       }
-      const inactive = { ...previous, active: false, updatedAt: now, updatedBy: context.decoded.uid };
+      const inactive = { ...previous, active: false, updatedAt: now, updatedBy: actor.userId };
       if (previous.createdExpense) {
         // Keep the protected origin and audit. A correction creates a new revision.
         transaction.update(expenseRef, { status: "cancelled", updatedAt: Timestamp.now(),
-          sourceSettlementReversal: { reason: input.reason, reversedAt: now, reversedBy: context.decoded.uid } });
+          sourceSettlementReversal: { reason: input.reason, reversedAt: now, reversedBy: actor.userId } });
       } else {
         const restore: Raw = { ...previous.previousFields, updatedAt: Timestamp.now() };
         for (const key of previous.previousMissingFields) restore[key] = FieldValue.delete();
@@ -250,6 +303,13 @@ export async function classifyCashWithdrawal(id: string, raw: unknown, context: 
     const source = result.sources.find(row => row.sourceId === input.sourceId);
     if (!source || !source.identityVerified) withdrawalFailure("IDENTITY_UNVERIFIED", "A sangria precisa de um identificador confirmado pelo PDV. Sincronize novamente; se o PDV não o fornecer, corrija a origem.");
     if (source.fingerprint !== input.fingerprint) withdrawalFailure("SOURCE_CHANGED", "A sangria mudou desde a consulta. Atualize antes de classificar.");
+    if (serviceScope && !serviceScope.fresh.sources.some(fresh => fresh.sourceId === source.sourceId && fresh.fingerprint === source.fingerprint
+      && fresh.workspaceId === source.workspaceId && fresh.unitId === source.unitId && fresh.settledOn === source.settledOn))
+      withdrawalFailure("SOURCE_CHANGED", "Movimento fresco difere da origem persistida; vínculo mantido pendente.");
+    if (serviceScope && serviceScope.fresh.movementBindings[source.operatorId] !== appMovementBinding(current.lines,source.operatorId))
+      withdrawalFailure("SOURCE_CHANGED", "Movimentos ou devolução de troco diferem da coleta fresca; vínculo mantido pendente.");
+    if (confirmedPreLink && (confirmedPreLink.withdrawalAmountCents !== source.amountCents || !Number.isSafeInteger(confirmedPreLink.totalCents)
+      || confirmedPreLink.totalCents <= 0 || confirmedPreLink.totalCents > source.amountCents)) withdrawalFailure("APP_CONFIRMATION_INVALID", "Valores do pré-vínculo não correspondem à sangria.");
     if (previous?.active || claim?.active) {
       const same = previous?.active && claim?.active && previous.source.fingerprint === source.fingerprint
         && previous.expenseGuard === claim.expenseGuard && previous.expenseId === claim.expenseId
@@ -269,19 +329,20 @@ export async function classifyCashWithdrawal(id: string, raw: unknown, context: 
     const expenseSnapshot = await transaction.get(expenseRef);
     const oldExpense = expenseSnapshot.data() ?? {};
     const changeReturnedCents = input.action === "link" ? preLinkedChangeCents(oldExpense, source) : 0;
+    const changeSupplyEvidence = selectChangeSupplyEvidence(current.lines, source, changeReturnedCents, current.classifications);
     if (input.action === "link") {
       if (!expenseSnapshot.exists) withdrawalFailure("EXPENSE_NOT_FOUND", "Despesa não encontrada.", "NOT_FOUND");
       if (authorization === "app-pre-link" && oldExpense.localPurchaseWithdrawalSourceId !== source.sourceId) {
         withdrawalFailure("FORBIDDEN", "A conciliação automática só confirma o vínculo feito no aplicativo.", "AUTHORIZATION");
       }
-      const acceptedWithSameChange = current.classifications.filter(row => row.active && row.source.sourceId !== source.sourceId
-        && (row.changeReturnedCents ?? 0) === changeReturnedCents).length;
-      if (changeReturnedCents > 0 && !changeReturnIsProven(current.lines, closure.date, changeReturnedCents, acceptedWithSameChange)) {
+      if (changeReturnedCents > 0 && !changeSupplyEvidence) {
         withdrawalFailure("CHANGE_NOT_RETURNED", `A nota é menor que a sangria: falta no PDV, neste dia, um suprimento de ${(changeReturnedCents / 100).toFixed(2).replace(".", ",")} devolvendo o troco ao caixa.`);
       }
       assertEligibleWithdrawalExpense(oldExpense, source, WORKSPACE_ID, changeReturnedCents);
       await assertNoOtherSettlement(transaction, expenseId, oldExpense);
-      await assertLocalPurchaseCandidate(transaction, expenseId, oldExpense, source, changeReturnedCents);
+      await assertLocalPurchaseCandidate(transaction, expenseId, oldExpense, source, changeReturnedCents, !context ? actor.userId : undefined);
+      if (confirmedPreLink && confirmedPreLink.totalCents !== source.amountCents - changeReturnedCents)
+        withdrawalFailure("APP_CONFIRMATION_INVALID", "Valor da compra difere do pré-vínculo confirmado.");
     } else if (expenseSnapshot.exists) withdrawalFailure("EXPENSE_COLLISION", "Já existe um registro para esta revisão; confira o vínculo.");
     const catalog = await readClassificationCatalog(transaction, source,
       input.action === "create" ? input.accountPlanId : String(oldExpense.accountPlan || oldExpense.accountId || ""),
@@ -302,14 +363,15 @@ export async function classifyCashWithdrawal(id: string, raw: unknown, context: 
       resultCenter: catalog.resultCenterName, resultCenterId: catalog.resultCenterId, resultCenterName: catalog.resultCenterName,
       referenceResultCenterId: catalog.resultCenterId, referenceResultCenterName: catalog.resultCenterName,
       paymentMethod: "single", isApportioned: false, hasAccountAllocations: false, hasPersonAllocations: false,
-      originModule: "cash_closure", supplier: "", createdBy: context.decoded.uid, createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+      originModule: "cash_closure", supplier: "", createdBy: actor.userId, createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
     };
     const localPurchaseId = input.action === "link" && oldExpense.originModule === "local_purchase"
       && typeof oldExpense.localPurchaseId === "string" ? oldExpense.localPurchaseId : undefined;
     const classification: WithdrawalClassification = { source, expenseId, ...catalog,
       description: String(expense.description), createdExpense: input.action === "create", changeReturnedCents, active: true, revision,
       ...(localPurchaseId ? { localPurchaseId, localPurchaseSupplierName: String(oldExpense.supplier || oldExpense.description || "Compra local") } : {}),
-      updatedAt: now, updatedBy: context.decoded.uid, expenseGuard: sourceExpenseGuard(expense),
+      ...(changeReturnedCents > 0 && changeSupplyEvidence ? { changeSupplyEvidence } : {}),
+      updatedAt: now, updatedBy: actor.userId, expenseGuard: sourceExpenseGuard(expense),
       previousFields: Object.fromEntries(MUTATED_FIELDS.filter(key => key in oldExpense).map(key => [key, oldExpense[key]])),
       previousMissingFields: MUTATED_FIELDS.filter(key => !(key in oldExpense)) };
     transaction.set(expenseRef, expense);
@@ -331,11 +393,27 @@ export async function classifyCashWithdrawal(id: string, raw: unknown, context: 
     }
     transaction.set(reference, classification);
     transaction.set(claimRef(source.sourceId), classification);
-    transaction.update(closureRef(id), { withdrawalRevision: FieldValue.increment(1), updatedAt: now });
+    const reservations = cashSupplyReservations([...current.classifications.filter(row => row.source.sourceId !== source.sourceId), classification]);
+    const targetLine = current.lines.find(line => line.id === source.lineId)!;
+    const supplyClassifications = classifyAutomaticCashFund({ workspaceId: closure.workspaceId, date: closure.date,
+      operatorId: source.operatorId, now, existing: targetLine.metadata.supplyClassifications,
+      movements: targetLine.metadata.cashMovements, reservations });
+    if (JSON.stringify(supplyClassifications) !== JSON.stringify(targetLine.metadata.supplyClassifications ?? [])) {
+      const normalized = normalizeCashClosureWithLines(closure, current.lines.map(line => line.id === targetLine.id
+        ? { ...line, metadata: { ...line.metadata, supplyClassifications } } : line));
+      const projected = buildCashClosureOperators({ ...normalized, existingOperators: current.operators, now });
+      projected.operators = projected.operators.map(operator => current.operators.find(existing => existing.operatorId === operator.operatorId && existing.status === "approved") ?? operator);
+      const next = withCashClosureOperatorAggregate(normalized.closure, projected.operators, now);
+      transaction.set(closureRef(id).collection("lines").doc(targetLine.id), normalized.lines.find(line => line.id === targetLine.id)!);
+      const operator = projected.operators.find(row => row.operatorId === source.operatorId);
+      if (operator) transaction.set(closureRef(id).collection("cashClosureOperators").doc(operator.id), operator);
+      transaction.set(closureRef(id), { ...next, withdrawalRevision: FieldValue.increment(1), updatedAt: now });
+    } else transaction.update(closureRef(id), { withdrawalRevision: FieldValue.increment(1), updatedAt: now });
     writeAudit(input.action === "create" ? "withdrawal_expense_created"
       : authorization === "app-pre-link" ? "withdrawal_expense_linked_by_app" : "withdrawal_expense_linked", expenseId);
     return { classification: publicClassification(classification), idempotent: false };
-  });
+  };
+  return serviceScope ? serviceScope.budget.transaction(db, execute) : db.runTransaction(execute);
 }
 
 /** Called BEFORE all writes in every finalization path, legacy included. */
@@ -373,13 +451,90 @@ export async function assertWithdrawalsClassified(transaction: Transaction, clos
  * suprimento, sangria alterada) fica como está, para o financeiro resolver no painel.
  */
 export async function autoLinkAppPreLinks(closureId: string, context: ServerUserContext) {
+  return executeAppPreLinks(closureId, context);
+}
+
+/** Job-only domain executor: no synthetic user context; actor comes from the confirmed app record. */
+type PreparedAppBridge = { scope: ConfirmedAppScope; fingerprint: string; rows: Array<{ source: WithdrawalSource; expenseId: string }> };
+async function prepareAppBridge(scope: ConfirmedAppScope): Promise<PreparedAppBridge> {
+  return scope.budget.readUnit(async read => {
+    const id = `${scope.kioskId}_${scope.date}`, ref = closureRef(id), header = await read(() => ref.get());
+    if (!header.exists || header.get("workspaceId") !== scope.workspaceId || header.get("kioskId") !== scope.kioskId || header.get("date") !== scope.date)
+      withdrawalFailure("SOURCE_CHANGED", "Cabeçalho da origem fresca não está disponível.");
+    if (header.get("status") === "approved") return { scope, rows: [], fingerprint: evidenceHash([scope.kioskId, scope.fresh.fingerprint, "approved"]) };
+    const [lines, classifications] = await Promise.all([
+      read(() => ref.collection("lines").limit(351).get()), read(() => ref.collection("withdrawals").limit(MAX_WITHDRAWALS + 1).get()),
+    ]);
+    if (lines.size > 350 || classifications.size > MAX_WITHDRAWALS) withdrawalFailure("LIMIT", "Limite do bridge excedido.");
+    const parsed = withdrawalSources(value<CashClosure>(header), lines.docs.map(row => value<CashClosureLine>(row))); assertWithdrawalSourceIntegrity(parsed);
+    const active = new Set(classifications.docs.filter(row => row.get("active") === true).map(row => row.id));
+    const sources = parsed.sources.filter(source => source.identityVerified && !active.has(source.sourceId));
+    const snapshots = sources.length ? await read(() => db.getAll(...sources.map(source => db.collection(LOCAL_PURCHASE_WITHDRAWAL_LINKS).doc(source.sourceId)),
+      { fieldMask: ["sourceId", "workspaceId", "unitId", "purchaseId"] })) : [];
+    const rows = snapshots.filter(snapshot => snapshot.exists).map(snapshot => ({ source: sources.find(source => source.sourceId === snapshot.id)!,
+      expenseId: snapshot.get("workspaceId") === scope.workspaceId && snapshot.get("unitId") === scope.kioskId && typeof snapshot.get("purchaseId") === "string" ? snapshot.get("purchaseId") as string : "" }))
+      .sort((left, right) => left.source.sourceId.localeCompare(right.source.sourceId));
+    return { scope, rows, fingerprint: evidenceHash({ unitId: scope.kioskId, fresh: scope.fresh.fingerprint,
+      links: snapshots.filter(row => row.exists).map(row => [row.id, row.updateTime?.toMillis()]).sort() }) };
+  });
+}
+export type AppBridgeResult = { kioskId: string; state: "complete" | "pending" | "deferred" | "uncertain";
+  reason?: "unit_budget" | "fresh_source_unavailable" | "deadline" | "read_budget" | "link_budget" | "source_not_proven" | "verify_commit" | "proof_pending"; linked: number; pending: number | null };
+export async function runConfirmedAppBridge(input: {
+  workspaceId: string; date: string; units: { id: string; fresh?: FreshConfirmedAppSource }[];
+  deadlineAt: number; continuation?: AppBridgeContinuation; now?: () => number;
+}) {
+  const budget = new AppBridgeBudget(input.deadlineAt, input.now), contexts: PreparedAppBridge[] = [], results: AppBridgeResult[] = [];
+  const selected = [...input.units].sort((a, b) => a.id.localeCompare(b.id));
+  for (const [index, unit] of selected.entries()) {
+    if (index >= APP_BRIDGE_LIMITS.units) { results.push({ kioskId: unit.id, state: "deferred", reason: "unit_budget", linked: 0, pending: null }); continue; }
+    if (!unit.fresh) { results.push({ kioskId: unit.id, state: "pending", reason: "fresh_source_unavailable", linked: 0, pending: null }); continue; }
+    try { contexts.push(await prepareAppBridge({ workspaceId: input.workspaceId, kioskId: unit.id, date: input.date, fresh: unit.fresh, budget })); }
+    catch (error) { results.push({ kioskId: unit.id, state: error instanceof AppBridgeDeferred ? "deferred" : "pending", reason: error instanceof AppBridgeDeferred ? error.reason : "source_not_proven", linked: 0, pending: null }); }
+  }
+  const fingerprint = evidenceHash(contexts.map(context => [context.scope.kioskId, context.fingerprint]).sort());
+  const previous = input.continuation?.version === 1 && input.continuation.orderedSetFingerprint === fingerprint ? input.continuation : undefined;
+  const continuation: AppBridgeContinuation = { version: 1, orderedSetFingerprint: fingerprint, afterByUnit: {}, uncertainByUnit: {} };
+  for (const context of contexts) {
+    const unitId = context.scope.kioskId, after = previous?.afterByUnit?.[unitId];
+    if (typeof after === "string" && /^[a-f0-9]{64}$/.test(after)) continuation.afterByUnit[unitId] = after;
+    const uncertain = previous?.uncertainByUnit?.[unitId];
+    if (typeof uncertain === "string" && context.rows.some(row => row.source.sourceId === uncertain)) {
+      continuation.uncertainByUnit[unitId] = uncertain; results.push({ kioskId: unitId, state: "uncertain", reason: "verify_commit", linked: 0, pending: context.rows.length }); continue;
+    }
+    const next = context.rows.find(row => !after || row.source.sourceId > after);
+    if (!next) { results.push({ kioskId: unitId, state: context.rows.length ? "pending" : "complete", reason: context.rows.length ? "proof_pending" : undefined, linked: 0, pending: context.rows.length }); continue; }
+    try {
+      await executeWithdrawalClassification(`${unitId}_${input.date}`, { action: "link", sourceId: next.source.sourceId, fingerprint: next.source.fingerprint, existingExpenseId: next.expenseId }, undefined, "app-pre-link", context.scope);
+      continuation.afterByUnit[unitId] = next.source.sourceId;
+      results.push({ kioskId: unitId, state: context.rows.length > 1 ? "deferred" : "complete", reason: context.rows.length > 1 ? "link_budget" : undefined, linked: 1, pending: context.rows.length - 1 });
+    } catch (error) {
+      if (error instanceof AppBridgeDeferred) results.push({ kioskId: unitId, state: "deferred", reason: error.reason, linked: 0, pending: context.rows.length });
+      else {
+        let known = false; try { const code = Object.getOwnPropertyDescriptor(error, "code")?.value; known = typeof code === "string" && code.startsWith("CASH_WITHDRAWAL_"); } catch { /* Never inspect SDK/provider messages. */ }
+        if (known) continuation.afterByUnit[unitId] = next.source.sourceId; else continuation.uncertainByUnit[unitId] = next.source.sourceId;
+        results.push({ kioskId: unitId, state: known ? "pending" : "uncertain", reason: known ? "proof_pending" : "verify_commit", linked: 0, pending: context.rows.length });
+      }
+    }
+  }
+  return { results, continuation, budget: budget.stats() };
+}
+export async function autoLinkConfirmedAppPreLinks(scope: Omit<ConfirmedAppScope, "budget"> & { deadlineAt?: number }) {
+  return runConfirmedAppBridge({ workspaceId: scope.workspaceId, date: scope.date, units: [{ id: scope.kioskId, fresh: scope.fresh }], deadlineAt: scope.deadlineAt ?? Date.now() + 30_000 });
+}
+
+async function executeAppPreLinks(closureId: string, context?: ServerUserContext, serviceScope?: ConfirmedAppScope) {
   if (!withdrawalDocumentIdSchema.safeParse(closureId).success) return { linked: [] as string[], pending: [] as string[] };
   const header = await closureRef(closureId).get();
-  if (!header.exists || header.get("workspaceId") !== context.workspace_id) return { linked: [], pending: [] };
+  if (!header.exists || header.get("workspaceId") !== (context?.workspace_id ?? serviceScope?.workspaceId)) return { linked: [], pending: [] };
+  if (!context && (!serviceScope || header.get("kioskId") !== serviceScope.kioskId || header.get("date") !== serviceScope.date))
+    withdrawalFailure("FORBIDDEN", "Pré-vínculo fora do escopo de serviço.", "AUTHORIZATION");
+  if (header.get("status") === "approved") return { linked: [], pending: [] };
   const [lines, classifications] = await Promise.all([
     closureRef(closureId).collection("lines").limit(351).get(),
     closureRef(closureId).collection("withdrawals").limit(MAX_WITHDRAWALS + 1).get(),
   ]);
+  if (lines.size > 350 || classifications.size > MAX_WITHDRAWALS) withdrawalFailure("LIMIT", "Limite de pré-vínculos excedido.");
   const { sources } = withdrawalSources(value<CashClosure>(header), lines.docs.map(row => value<CashClosureLine>(row)));
   const active = new Set(classifications.docs.filter(row => row.get("active") === true).map(row => row.id));
   const open = sources.filter(source => source.identityVerified && !active.has(source.sourceId));
@@ -388,12 +543,9 @@ export async function autoLinkAppPreLinks(closureId: string, context: ServerUser
   const pending: string[] = [];
   for (const preLink of preLinks) {
     const source = open.find(row => row.sourceId === preLink.sourceId)!;
-    await classifyCashWithdrawal(closureId, { action: "link", sourceId: source.sourceId, fingerprint: source.fingerprint, existingExpenseId: preLink.expenseId }, context, "app-pre-link")
+    await executeWithdrawalClassification(closureId, { action: "link", sourceId: source.sourceId, fingerprint: source.fingerprint, existingExpenseId: preLink.expenseId }, context, "app-pre-link", serviceScope)
       .then(() => linked.push(preLink.expenseId))
-      .catch((error) => {
-        if (!(error instanceof Error) || error.name !== "AppError") throw error;
-        pending.push(preLink.expenseId);
-      });
+      .catch(() => pending.push(preLink.expenseId));
   }
   return { linked, pending };
 }

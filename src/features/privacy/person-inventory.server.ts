@@ -20,7 +20,8 @@ const LIMIT_MAX = 50;
 const DP_ADMIN_POLICIES = new Set<Source["permissionPolicy"]>(["time-config-admin", "unit-structure-admin", "responsibility-admin", "payroll-admin", "shift-swap-inventory"]);
 export function canViewPersonSource(actor: ServerUserContext, source: Source): boolean {
   // Existing personal legacy fields discovered by exact financial preflight are not generic inventory grants.
-  if (["cash-count-preflight-policy-creators", "cash-count-preflight-closure-approvers", "cash-count-preflight-item-subjects", "cash-count-preflight-adjustment-actors", "cash-count-preflight-batch-issuers"].includes(source.id)) return false;
+  if (["cash-count-preflight-policy-creators", "cash-count-preflight-closure-approvers", "cash-count-preflight-item-subjects", "cash-count-preflight-adjustment-actors", "cash-count-preflight-batch-issuers",
+    "cash-withdrawal-mirror-updaters", "cash-withdrawal-mirror-subjects", "cash-withdrawal-settlement-subjects", "cash-app-prelink-confirmers"].includes(source.id)) return false;
   // Validate typed dispatch before the administrator shortcut.
   if (!SOURCE_VALUES.permissionPolicy.includes(source.permissionPolicy) || !SOURCE_VALUES.scopePolicy.includes(source.scopePolicy)) return false;
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;

@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
@@ -38,19 +38,29 @@ const enforcer = defineSecurityEnforcer<NextRequest, JobContext, unknown, { serv
 });
 export const POST = secureRoute({ contract, enforcer }, async ({ security, observation, request }) => {
   const startedAt = new Date().toISOString(), date = security.input.date;
+  const runId = `daily-${createHash("sha256").update(JSON.stringify([security.resource.workspaceId, date])).digest("hex")}`;
+  const runRef = financialDbAdmin.collection("cashClosureJobRuns").doc(runId), previousRun = await runRef.get();
+  let bridge: Parameters<NonNullable<Parameters<typeof runDailyCashConferences>[0]["onBridgeState"]>>[0] | undefined;
   const documents = await listCashClosureKioskDocuments({ workspaceId: security.resource.workspaceId, maxDocuments: DAILY_CONFERENCE_LIMITS.units });
   const units = documents.flatMap(document => {
     const data = document.data();
     const pdvFilialId = typeof data.pdvFilialId === "string" && /^\d+$/.test(data.pdvFilialId) ? data.pdvFilialId : null;
     return pdvFilialId ? [{ id: document.id, name: typeof data.name === "string" ? data.name : document.id, pdvFilialId }] : [];
   });
-  const results = await runDailyCashConferences({ workspaceId: security.resource.workspaceId, date, units, signal: request.signal,
-    onError: (unit, error) => reportSystemError({ error, source: "job", operation: "daily-cash-conference-unit", routeOrJob: ROUTE,
+  const empty = units.length === 0;
+  const emptyEventId = empty ? reportSystemError({ error: new AppError({ code: "CASH_CONFERENCE_NO_ELIGIBLE_UNITS", kind: "TRANSIENT_EXTERNAL",
+    safeMessage: "Nenhuma unidade elegível foi encontrada; a cobertura diária não foi comprovada." }), source: "job", operation: "daily-cash-conference-catalog", routeOrJob: ROUTE,
+    requestId: observation.requestId, correlationId: observation.correlationId, metadata: { date } }).eventId : undefined;
+  const results = empty ? [] : await runDailyCashConferences({ workspaceId: security.resource.workspaceId, date, units, signal: request.signal, observation: { requestId: observation.requestId, correlationId: observation.correlationId },
+    bridgeContinuation: previousRun.data()?.bridgeContinuation, onBridgeState: state => { bridge = state; },
+    onError: (unit) => reportSystemError({ error: new AppError({ code: "CASH_CONFERENCE_UNIT_FAILED", kind: "TRANSIENT_EXTERNAL", safeMessage: "Não foi possível concluir a conferência desta unidade." }), source: "job", operation: "daily-cash-conference-unit", routeOrJob: ROUTE,
       requestId: observation.requestId, correlationId: observation.correlationId, code: "CASH_CONFERENCE_UNIT_FAILED", kind: "TRANSIENT_EXTERNAL", metadata: { kioskId: unit.id, date } }).eventId });
-  const failed = results.filter(result => result.status !== "success").length;
-  const runRef = financialDbAdmin.collection("cashClosureJobRuns").doc();
+  const failed = empty ? 1 : results.filter(result => result.status !== "success").length;
   await runRef.set({ id: runRef.id, type: "daily_sync", version: 2, workspaceId: security.resource.workspaceId, date,
-    status: !failed ? "success" : failed === results.length ? "failed" : "partial", unitCount: units.length,
-    successCount: results.length - failed, failureCount: failed, results, startedAt, completedAt: new Date().toISOString() });
-  return NextResponse.json({ runId: runRef.id, date, results, failed }, { status: failed ? 503 : 200 });
+    status: empty || failed === results.length ? "failed" : failed ? "partial" : "success", unitCount: units.length,
+    ...(bridge ? { bridgeContinuation: bridge.continuation, bridgeBudget: bridge.budget } : {}),
+    successCount: results.filter(result => result.status === "success").length, failureCount: failed, results,
+    ...(empty ? { technicalFailure: { code: "CASH_CONFERENCE_NO_ELIGIBLE_UNITS", eventId: emptyEventId } } : {}), startedAt, completedAt: new Date().toISOString() });
+  return NextResponse.json({ runId: runRef.id, date, results, failed,
+    ...(empty ? { technicalFailure: { code: "CASH_CONFERENCE_NO_ELIGIBLE_UNITS", eventId: emptyEventId } } : {}) }, { status: failed ? 503 : 200 });
 });

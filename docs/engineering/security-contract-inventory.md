@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **649**
-- Totalmente contratados: **361**
+- Arquivos de rota: **650**
+- Totalmente contratados: **362**
 - Legados congelados: **287**
 - Exceções temporárias: **1**
 - Violações: **0**
@@ -278,6 +278,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/cash-closures/[closureId]/finalize` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/finalize/route.ts](../../src/app/api/financial/cash-closures/[closureId]/finalize/route.ts) |
 | `/api/financial/cash-closures/[closureId]/native-conference` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts](../../src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts) |
 | `/api/financial/cash-closures/[closureId]/reopen` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/reopen/route.ts](../../src/app/api/financial/cash-closures/[closureId]/reopen/route.ts) |
+| `/api/financial/cash-closures/[closureId]/repair-import` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/repair-import/route.ts](../../src/app/api/financial/cash-closures/[closureId]/repair-import/route.ts) |
 | `/api/financial/cash-closures/[closureId]/split-deposit` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-closures/[closureId]/split-deposit/route.ts](../../src/app/api/financial/cash-closures/[closureId]/split-deposit/route.ts) |
 | `/api/financial/cash-closures/[closureId]/supplies` | PATCH ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/supplies/route.ts](../../src/app/api/financial/cash-closures/[closureId]/supplies/route.ts) |
 | `/api/financial/cash-closures/[closureId]/withdrawals` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/financial/cash-closures/[closureId]/withdrawals/route.ts](../../src/app/api/financial/cash-closures/[closureId]/withdrawals/route.ts) |

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { FileText, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -28,7 +29,7 @@ function Comparison({ row }: { row: ConferenceComparison }) {
   </div>;
 }
 
-export function CashConferenceToolbar({ resource, canObserve }: { resource: CashConferenceResource; canObserve: boolean }) {
+export function CashConferenceToolbar({ resource, canObserve, children }: { resource: CashConferenceResource; canObserve: boolean; children?: ReactNode }) {
   const diagnostic = resource.dto?.diagnostic;
   const failed = resource.attempt?.state === "failed";
   return <section className="rounded-xl border border-ds-border bg-white px-4 py-3" aria-label="Consulta informativa das fontes">
@@ -37,6 +38,7 @@ export function CashConferenceToolbar({ resource, canObserve }: { resource: Cash
     </div>
     {(resource.error || failed) && <p role="status" className="mt-2 rounded-lg bg-ds-warn-bg px-3 py-2 text-xs text-ds-alert-ink">{resource.error ?? `A tentativa de ${conferenceTime(resource.attempt?.attemptedAt)} não obteve as fontes.`}{diagnostic && ` Resultado anterior de ${conferenceTime(diagnostic.observedAt)} preservado.`}</p>}
     {(resource.outdated || diagnostic?.status === "superseded" || resource.attempt?.state === "superseded") && <p className="mt-2 text-xs font-medium text-ds-alert-ink">A origem mudou após esta consulta. Recarregue a ficha para rever o diagnóstico; os campos financeiros permanecem independentes.</p>}
+    {children}
   </section>;
 }
 

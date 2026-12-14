@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { NextRequest } from "next/server";
+import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-safety.mjs";
+assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository", databaseId: "coala-financeiro" });
+const { financialDbAdmin: db } = await import("../../src/lib/firebase-financial-admin.ts");
+const { dbAdmin: main } = await import("../../src/lib/firebase-admin.ts");
+const { listCashClosureKioskDocuments } = await import("../../src/features/financial/cash-closures/kiosks.server.ts");
+const { POST: JOB } = await import("../../src/app/api/jobs/cash-closures/daily-sync/route.ts");
+const { buildCashClosureFromPdv } = await import("../../src/features/financial/cash-closures/build-cash-closure.ts");
+const { parsePdvCashMovements } = await import("../../src/features/financial/cash-closures/pdv-cash-movements.ts");
+const { withdrawalSources } = await import("../../src/features/financial/cash-closures/withdrawal-classification.ts");
+const { autoLinkConfirmedAppPreLinks, freshConfirmedAppSource } = await import("../../src/features/financial/cash-closures/withdrawal-classification.server.ts");
+const { upsertClosureFromPdv, classifyCashSupply } = await import("../../src/features/financial/cash-closures/repository.server.ts");
+const { createCashConferenceCollector, runDailyCashConferences } = await import("../../src/features/financial/cash-closures/daily-conference.server.ts");
+const date = "2026-11-28", actor = { userId: "recovery-confirmer", userName: "Demo" }, owned = [], closures = [];
+const own = ref => { owned.push(ref); return ref; };
+function fixture(name, change = true) {
+  const kioskId = `recovery-${name}`, scope = { workspaceId: "coala", kioskId, kioskName: "Demo", pdvFilialId: "101", date };
+  const coupon = { codcupom: 1, usuariorecebimento_id: 42, terminal_id: "A", dtrecebimento: `${date}T18:00:00`, valortotal: 200, formaPgtos: [{ nome: "DINHEIRO", valortotal: 200 }] };
+  const raw = { withdrawals: [{ codigo: 22, codloja: 101, codusuario: 42, terminal_id: "A", data: `${date}T14:00:00`, valor: 100, codformapgto: 1 }],
+    supplies: change ? [15,16].map(hour => ({ codigo: hour, codloja: 101, codusuario: 42, terminal_id: "A", data: `${date}T${hour}:00:00`, valor: 40, codformapgto: 0 })) : [],
+    paymentMethods: [{ codigo: 1, nome: "DINHEIRO" }] };
+  const movements = parsePdvCashMovements({ ...raw, date, filialId: "101", strict: true });
+  const built = buildCashClosureFromPdv([coupon], { ...scope, cashMovements: movements });
+  const id = `${kioskId}_${date}`, parent = db.collection("cashClosures").doc(id); own(parent); closures.push({ id, kioskId });
+  const source = withdrawalSources({ ...built, id }, built.lines.map(line => ({ ...line, id: `${line.operatorId}_${line.channel}` }))).sources[0];
+  const native = [{ codigo: 901, codloja: 101, codusuario: 42, terminal_id: "A", dt_inicial: `${date}T12:00:00`, dt_final: `${date}T22:00:00`, itens: [{ codformapgto: 1, descricaoformapgto: "DINHEIRO", valorpdv: change ? 180 : 100, valorinformado: 170, diferenca: 0 }] }];
+  return { kioskId, scope, coupon, raw, built, id, parent, source, native };
+}
+async function confirmed(value, active = true, suffix = "") {
+  const purchaseId = `purchase-${value.kioskId}${suffix}`, accountId = `account-${value.kioskId}${suffix}`, centerId = `center-${value.kioskId}${suffix}`;
+  await own(db.collection("accounts").doc(accountId)).set({ workspaceId: "coala", name: "Demo", active, isGroup: false, dre_position: "despesas_operacionais", is_dre_account: true });
+  await own(db.collection("resultCenters").doc(centerId)).set({ workspaceId: "coala", name: "Demo", active: true, unitIds: [value.kioskId] });
+  const link = { sourceId: value.source.sourceId, movementId: value.source.movementId, date, occurredAt: value.source.occurredAt, amountCents: 10000, operatorId: "42", linkedBy: actor.userId };
+  await own(db.collection("localPurchases").doc(purchaseId)).set({ workspaceId: "coala", unitId: value.kioskId, status: "awaiting_cash_withdrawal", fundingSource: "cash_withdrawal", totalCents: 6000, withdrawalPreLink: link, createdBy: actor.userId });
+  const expense = own(db.collection("expenses").doc(purchaseId));
+  await expense.set({ workspaceId: "coala", kioskId: value.kioskId, description: "Demo", status: "pending", paymentMethod: "single", totalValue: 60, competenceMonth: "2026-11", accountPlan: accountId, resultCenterId: centerId,
+    originModule: "local_purchase", localPurchaseId: purchaseId, localPurchaseFundingSource: "cash_withdrawal", localPurchaseWithdrawalSourceId: value.source.sourceId, createdBy: actor.userId });
+  await own(db.collection("localPurchaseWithdrawalLinks").doc(value.source.sourceId)).set({ sourceId: value.source.sourceId, workspaceId: "coala", unitId: value.kioskId, purchaseId, totalCents: 6000, withdrawalAmountCents: 10000, withdrawalDate: date, createdBy: actor.userId });
+  const claim = own(db.collection("financialSourceSettlements").doc(value.source.sourceId));
+  return { purchaseId, accountId, expense, claim };
+}
+const collectorFor = value => createCashConferenceCollector({ token: async () => "demo", conferences: async () => value.native,
+  coupons: async () => [value.coupon], movements: async () => value.raw, users: async () => [{ id: "42", name: "Demo" }] });
+const run = (value, extra = {}) => runDailyCashConferences({ workspaceId: "coala", date, units: [{ id: value.kioskId, name: "Demo", pdvFilialId: "101" }], collector: collectorFor(value), ...extra });
+const freshFor = value => freshConfirmedAppSource(buildCashClosureFromPdv([value.coupon], { ...value.scope,
+  cashMovements: parsePdvCashMovements({ ...value.raw, date, filialId: "101", strict: true }), nativeConferences: value.native,
+  collectedDates: [date], movementDates: [date] }));
+const bridge = async value => (await autoLinkConfirmedAppPreLinks({ workspaceId: "coala", kioskId: value.kioskId, date, fresh: freshFor(value) })).results[0];
+test.after(async () => {
+  for (const ref of owned.reverse()) await db.recursiveDelete(ref);
+  for (const { id, kioskId } of closures) {
+    for (const row of (await db.collection("cashClosureAuditLogs").where("closureId", "==", id).limit(100).get()).docs) await row.ref.delete();
+    await db.collection("cashClosureMonthlySummaries").doc(`coala_${kioskId}_2026_11`).delete();
+    await db.collection("cashClosureUnitSummaries").doc(`coala_${kioskId}`).delete();
+  }
+});
+
+test("empty job is a technical failure; verified legacy catalog is bounded, scoped, deduplicated and read-only", async () => {
+  const oldSecret = process.env.CASH_CLOSURE_JOB_SECRET; process.env.CASH_CLOSURE_JOB_SECRET = "demo-recovery-secret";
+  try {
+    const response = await JOB(new NextRequest("http://localhost/api/jobs/cash-closures/daily-sync", { method: "POST", headers: { Authorization: "Bearer demo-recovery-secret", "Content-Type": "application/json" }, body: JSON.stringify({ date }) }), { params: Promise.resolve({}) });
+    assert.equal(response.status, 503); const body = await response.json(); const ref = own(db.collection("cashClosureJobRuns").doc(body.runId));
+    assert.equal((await ref.get()).get("status"), "failed"); assert.equal(body.technicalFailure.code, "CASH_CONFERENCE_NO_ELIGIBLE_UNITS");
+    assert.equal((await db.collection("cashClosures").where("workspaceId", "==", "coala").limit(1).get()).empty, true);
+  } finally { if (oldSecret === undefined) delete process.env.CASH_CLOSURE_JOB_SECRET; else process.env.CASH_CLOSURE_JOB_SECRET = oldSecret; }
+  for (const [id, filial] of [["tirirical","17343"],["joao-paulo","17344"],["EzISBSwIv3mIH4mRXPGT","39033"]]) await own(main.collection("kiosks").doc(id)).set({ pdvFilialId: filial });
+  await own(main.collection("kiosks").doc("recovery-scoped")).set({ workspaceId: "coala", pdvFilialId: "444" });
+  await own(main.collection("kiosks").doc("recovery-unknown-legacy")).set({ pdvFilialId: "17343" });
+  assert.equal((await listCashClosureKioskDocuments({ workspaceId: "coala", maxDocuments: 50 })).length, 4);
+  await main.collection("kiosks").doc("tirirical").update({ workspaceId: "coala" });
+  assert.equal((await listCashClosureKioskDocuments({ workspaceId: "coala", maxDocuments: 50 })).length, 4);
+  await main.collection("kiosks").doc("joao-paulo").update({ workspaceId: "foreign" });
+  await main.collection("kiosks").doc("EzISBSwIv3mIH4mRXPGT").update({ pdvFilialId: "999" });
+  assert.deepEqual((await listCashClosureKioskDocuments({ workspaceId: "coala", maxDocuments: 50 })).map(row => row.id).sort(), ["recovery-scoped", "tirirical"]);
+  assert.deepEqual((await listCashClosureKioskDocuments({ workspaceId: "foreign", maxDocuments: 50 })).map(row => row.id), ["joao-paulo"]);
+  await assert.rejects(listCashClosureKioskDocuments({ workspaceId: "coala", maxDocuments: 1 }));
+  assert.equal((await main.collection("kiosks").doc("EzISBSwIv3mIH4mRXPGT").get()).get("workspaceId"), undefined);
+});
+
+test("native fund40 preserves human81 and every approved line/operator across later imports", async () => {
+  const value = fixture("approved"); await upsertClosureFromPdv(value.built, actor, { nativeConferences: value.native });
+  const cash = value.parent.collection("lines").doc("42_cash"), operator = value.parent.collection("cashClosureOperators").doc("42");
+  await cash.update({ countedCents: 8100, countedBy: "real-human", countedAt: "2026-12-01T12:00:00Z" });
+  assert.equal((await cash.get()).get("metadata.supplyClassifications")[0].source, "automatic_fund");
+  await operator.update({ status: "approved", approvedBy: "approver", approvedAt: "2026-12-01T13:00:00Z" });
+  const before = [(await cash.get()).data(), (await operator.get()).data()];
+  const changed = structuredClone(value.built); changed.lines[0].metadata.cashMovements[0].amountCents = 4100;
+  await upsertClosureFromPdv(changed, actor, { nativeConferences: value.native });
+  assert.deepEqual([(await cash.get()).data(), (await operator.get()).data()], before);
+});
+
+test("job retries confirmed app bridge after header creation failure, with exclusive change proof, actor and idempotency", async () => {
+  const value = fixture("resume"), purchase = await confirmed(value, false);
+  assert.equal((await value.parent.get()).exists, false);
+  const [first] = await run(value); assert.equal(first.status, "failed"); assert.equal(first.appPreLinks.state, "pending");
+  assert.equal((await value.parent.get()).exists, true); assert.equal((await purchase.expense.get()).get("status"), "pending");
+  await db.collection("accounts").doc(purchase.accountId).update({ active: true });
+  const [second] = await run(value); assert.equal(second.appPreLinks.linked, 1); assert.equal(second.appPreLinks.pending, 0);
+  const claim = (await purchase.claim.get()).data(); assert.equal(claim.updatedBy, actor.userId); assert.equal(claim.changeSupplyEvidence.length, 1);
+  const cash = value.parent.collection("lines").doc("42_cash"), line = (await cash.get()).data();
+  assert.notEqual(line.metadata.supplyClassifications[0].movementId, claim.changeSupplyEvidence[0].movementId);
+  await assert.rejects(classifyCashSupply(value.id, { workspaceId: "coala", lineId: line.id,
+    movementId: claim.changeSupplyEvidence[0].movementId, classification: "cash_fund" }, actor), /troco/);
+  assert.equal(line.countedCents, null); assert.equal(line.countedBy, null);
+  const expenseBefore = (await purchase.expense.get()).data(); const [third] = await run(value); assert.equal(third.appPreLinks.linked, 0);
+  assert.deepEqual((await purchase.expense.get()).data(), expenseBefore);
+  await upsertClosureFromPdv(value.built, actor, { nativeConferences: value.native });
+  assert.equal((await cash.get()).get("metadata.supplyClassifications")[0].movementId, line.metadata.supplyClassifications[0].movementId);
+  const audits = (await db.collection("cashClosureAuditLogs").where("closureId", "==", value.id).limit(50).get()).docs.filter(row => row.get("action") === "withdrawal_expense_linked_by_app");
+  assert.equal(audits.length, 1); assert.equal(audits[0].get("userId"), actor.userId); assert.equal(audits[0].get("executor"), "confirmed-app-pre-link-v1");
+});
+
+test("unproven change and approved operator remain pending without a payment; concurrent bridge creates one settlement", async () => {
+  const missing = fixture("missing-change", false), purchase = await confirmed(missing); await upsertClosureFromPdv(missing.built, actor);
+  assert.equal((await bridge(missing)).pending, 1);
+  assert.equal((await purchase.expense.get()).get("status"), "pending"); assert.equal((await purchase.claim.get()).exists, false);
+  const frozen = fixture("approved-bridge"), frozenPurchase = await confirmed(frozen); await upsertClosureFromPdv(frozen.built, actor);
+  await frozen.parent.collection("cashClosureOperators").doc("42").update({ status: "approved" });
+  const before = (await frozen.parent.get()).data(); await bridge(frozen);
+  assert.deepEqual((await frozen.parent.get()).data(), before); assert.equal((await frozenPurchase.claim.get()).exists, false);
+  const race = fixture("race"), racePurchase = await confirmed(race); await upsertClosureFromPdv(race.built, actor);
+  await Promise.all([1,2].map(() => bridge(race)));
+  assert.equal((await racePurchase.expense.get()).get("status"), "paid"); assert.equal((await racePurchase.claim.get()).get("revision"), 1);
+});
+
+
+test("failed or rectified fresh collection never settles from a stale persisted source", async () => {
+  const value = fixture("stale-fresh"), purchase = await confirmed(value); await upsertClosureFromPdv(value.built, actor, { nativeConferences: value.native });
+  const before = { expense: (await purchase.expense.get()).data(), prelink: (await db.collection("localPurchaseWithdrawalLinks").doc(value.source.sourceId).get()).data() };
+  const failed = createCashConferenceCollector({ token: async () => "demo", conferences: async () => { throw Error("demo failure"); }, coupons: async () => [], movements: async () => value.raw, users: async () => [] });
+  const [result] = await run(value, { collector: failed }); assert.equal(result.status, "failed"); assert.equal(result.appPreLinks.reason, "fresh_source_unavailable");
+  value.raw.withdrawals[0].valor = 101;
+  const [rectified] = await run(value); assert.equal(rectified.appPreLinks.state, "pending");
+  assert.deepEqual((await purchase.expense.get()).data(), before.expense);
+  assert.deepEqual((await db.collection("localPurchaseWithdrawalLinks").doc(value.source.sourceId).get()).data(), before.prelink);
+  assert.equal((await purchase.claim.get()).exists, false);
+});
+
+
+test("changed return supply alone blocks settlement, and ordered continuation advances past nonretryable proof without starvation", async () => {
+  const stale = fixture("stale-return"), stalePurchase = await confirmed(stale); await upsertClosureFromPdv(stale.built,actor,{nativeConferences:stale.native});
+  stale.raw.supplies[0].valor = 41;
+  const [blocked] = await run(stale); assert.equal(blocked.appPreLinks.state,"pending"); assert.equal((await stalePurchase.claim.get()).exists,false); assert.equal((await stalePurchase.expense.get()).get("status"),"pending");
+  const value=fixture("continuation"); value.raw.withdrawals.push({...value.raw.withdrawals[0],codigo:23,data:`${date}T14:30:00`});
+  const movements=parsePdvCashMovements({...value.raw,date,filialId:"101",strict:true});
+  value.built=buildCashClosureFromPdv([value.coupon],{...value.scope,cashMovements:movements,nativeConferences:value.native,collectedDates:[date],movementDates:[date]});
+  const sources=withdrawalSources({...value.built,id:value.id},value.built.lines.map(line=>({...line,id:`${line.operatorId}_${line.channel}`}))).sources.sort((a,b)=>a.sourceId.localeCompare(b.sourceId));
+  const first=await confirmed({...value,source:sources[0]},true,"-first"), next=await confirmed({...value,source:sources[1]},true,"-next");
+  await db.collection("localPurchases").doc(first.purchaseId).update({"withdrawalPreLink.linkedBy":"different-confirmation"});
+  let state; const [one]=await run(value,{onBridgeState:result=>{state=result;}});
+  assert.equal(one.appPreLinks.linked,0); assert.equal(state.continuation.afterByUnit[value.kioskId],sources[0].sourceId); assert.equal(state.budget.links,1);
+  const [two]=await run(value,{bridgeContinuation:state.continuation,onBridgeState:result=>{state=result;}});
+  assert.equal(two.appPreLinks.linked,1); assert.equal((await next.expense.get()).get("status"),"paid"); assert.equal((await first.expense.get()).get("status"),"pending");
+  assert.ok(state.budget.reads<=5379); assert.ok(state.budget.attempts<=2); assert.ok(state.budget.confirmedWrites<=8);
+  const sourceHash=state.continuation.orderedSetFingerprint; value.raw.supplies.push({...value.raw.supplies[1],codigo:17,data:`${date}T17:00:00`});
+  await run(value,{bridgeContinuation:state.continuation,onBridgeState:result=>{state=result;}}); assert.notEqual(state.continuation.orderedSetFingerprint,sourceHash);
+});

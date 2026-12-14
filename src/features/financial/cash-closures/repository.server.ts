@@ -1,6 +1,7 @@
 import { financialSourceTransition } from "./financial-source";
 import "server-only";
 import { projectCashClosureAudit } from "./audit-disposition";
+import { electronicChannelAudits } from "./electronic-audit.server";
 import { readIndependentCount, prepareLegacyCountingClaim, countingFailure } from "../cash-counting-sessions/deposit-source.server";
 import { projectIndependentCashCount, loadIndependentCashCounts, readIndependentCashCountsForOperators } from "../cash-counting-sessions/audit-evidence.server";
 
@@ -9,12 +10,13 @@ import type { Transaction } from "firebase-admin/firestore";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { assertCashClosureAccess, assertCashClosureDivergenceApproval } from "./access.server";
 import { assertWithdrawalsClassified } from "./withdrawal-classification.server";
-import { withdrawalFailure } from "./withdrawal-classification";
+import { withdrawalFailure, MAX_WITHDRAWALS, type WithdrawalClassification } from "./withdrawal-classification";
 import {
   cashSupplyMovementFingerprint,
   cashSupplyMovements,
   cashSupplyClassificationSummary,
   requiresCashSupplyClassification,
+  cashSupplyReservations,
 } from "./supply-classification";
 
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
@@ -188,6 +190,7 @@ export async function getCashClosure(id: string, options: { includeIndependent?:
     lines: displayLines,
     operators,
     depositCountEvidence,
+    electronicChannels: electronicChannelAudits(displayLines),
   };
 }
 
@@ -442,12 +445,14 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
   );
 
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
-    const [closureSnapshot, lineSnapshot, operatorSnapshot, periodPolicySnapshot] = await Promise.all([
+    const [closureSnapshot, lineSnapshot, operatorSnapshot, periodPolicySnapshot, withdrawalSnapshot] = await Promise.all([
       transaction.get(ref),
       transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)),
       transaction.get(ref.collection(OPERATORS).limit(MAX_CASH_CLOSURE_OPERATORS + 1)),
       transaction.get(periodPolicyRef),
+      transaction.get(ref.collection("withdrawals").limit(MAX_WITHDRAWALS + 1)),
     ]);
+    if (withdrawalSnapshot.size > MAX_WITHDRAWALS) throw new Error("Limite de sangrias excedido para preservar suprimentos consumidos.");
     assertCashClosureCollectionLimits(lineSnapshot, operatorSnapshot);
     const existingClosure = closureSnapshot.exists
       ? snapshotValue<CashClosure>(closureSnapshot)
@@ -467,6 +472,7 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
       existingLines,
       approvedOperatorIds,
       now,
+      supplyReservations: cashSupplyReservations(withdrawalSnapshot.docs.map(row => row.data() as WithdrawalClassification)),
     });
     merged.closure = {
       ...merged.closure,
@@ -939,11 +945,13 @@ export async function classifyCashSupply(
 ) {
   const ref = closureRef(id);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
-    const [closureSnapshot, lineSnapshot, operatorSnapshot] = await Promise.all([
+    const [closureSnapshot, lineSnapshot, operatorSnapshot, withdrawalSnapshot] = await Promise.all([
       transaction.get(ref),
       transaction.get(ref.collection("lines").limit(MAX_CASH_CLOSURE_LINES + 1)),
       transaction.get(ref.collection(OPERATORS).limit(MAX_CASH_CLOSURE_OPERATORS + 1)),
+      transaction.get(ref.collection("withdrawals").limit(MAX_WITHDRAWALS + 1)),
     ]);
+    if (withdrawalSnapshot.size > MAX_WITHDRAWALS) throw new Error("Limite de sangrias excedido para validar a finalidade do suprimento.");
     if (!closureSnapshot.exists) throw new Error("Fechamento não encontrado.");
     assertCashClosureCollectionLimits(lineSnapshot, operatorSnapshot);
     const rawClosure = snapshotValue<CashClosure>(closureSnapshot);
@@ -977,6 +985,10 @@ export async function classifyCashSupply(
     }
     const now = new Date().toISOString();
     const fingerprint = cashSupplyMovementFingerprint(movement);
+    const reservations = cashSupplyReservations(withdrawalSnapshot.docs.map(row => row.data() as WithdrawalClassification));
+    if (input.classification === "cash_fund" && (reservations.fingerprints.has(fingerprint)
+      || reservations.blockedOperators.has(currentLine.operatorId) || reservations.blockedOperators.has("*")))
+      throw new Error("Suprimento reservado como devolução de troco; não pode ser classificado como fundo.");
     const previous = (currentLine.metadata.supplyClassifications ?? []).find((item) =>
       item.movementId === movement.id && item.movementFingerprint === fingerprint,
     ) ?? null;

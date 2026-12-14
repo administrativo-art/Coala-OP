@@ -387,3 +387,20 @@ Correção focal3b0729513: cinco mutações da sessão passam por secureRoute e 
 
 
 Revisão3ea0422a5: a ACL integral também é aplicada DENTRO dos helpers centrais prepareCashCountingSessionOperatorAttachment e prepareCashCountingSessionOperatorDetachment. Todos callers transmitem contexto autenticado (finalização legada, reabertura e correção manual), sem confiança implícita por workspace/actor/canManageOthers. Approve/reopen e gestão são conferidos para TODAS unidades antes dos registros ou composição pessoal compartilhada. Não há novo ator/sujeito persistido nem callback de sistema nestes pontos. Identidade contraditória explícita de item financeiro é recusada, sem inferir pessoa ou corrigir dados reais.
+
+
+### Recuperação PDV14/12 — lacunas legadas delimitadas (não live)
+
+Novos callsites leem fontes/atores que JÁ eram persistidos pelos produtores existentes; não são coleções/UIDs novos. Os4descritores abaixo ficam `legacy_gap`, com descoberta pessoal genérica negada inclusive a admin até revisão TARS e prova real/ACL específica. Nenhuma fixture é prova live, nenhum índice novo foi declarado/pronto, nenhuma equivalência por nome foi criada.
+
+| Descritor | Fonte/campo exato | Papel e namespace | Escopo |
+|---|---|---|---|
+| cash-withdrawal-mirror-updaters | financial/cashClosures/{id}/withdrawals/{sourceId}.updatedBy | ator main.users | parent canônico/workspace/unidade |
+| cash-withdrawal-mirror-subjects | mesma subcoleção, source.operatorId | sujeito pdvlegal.usuariopdv | herdado da linha/movimento, não UID interno |
+| cash-withdrawal-settlement-subjects | financial/financialSourceSettlements.source.operatorId | sujeito pdvlegal.usuariopdv | origem/closure/unidade, não ator |
+| cash-app-prelink-confirmers | financial/localPurchaseWithdrawalLinks.createdBy | ator main.users | workspace/unitId + compra exata com withdrawalPreLink.linkedBy igual |
+
+Políticas reutilizadas cash-closures e cash-closure-unit/record-workspace-unit, retenção financial-policy; nenhuma permissão de descoberta nova. A escrita automática reutiliza updatedBy e cashClosureAuditLogs.userId já existentes e registra executor técnico separado. Não forja humano em classifiedBy de fundo automático (null). Provas novas são apenas fingerprints de movimentos de troco no claim/espelho existente e versão da regra de fundo; não novos atores. O campo financialSourceSettlements.updatedBy já tinha descritor próprio, não o promove para cobrir os espelhos. TARS avaliará delimitação dos gaps antes de publicar. Consulta real eventual será readonly e escopada a ator/parent/unidade conhecidos por Nemo; não produzir dado financeiro falso para satisfazer inventário.
+
+
+Adjudicação técnica TARS14/12/2026 neste chamado: os4descritores acima foram aceitos como exceção delimitada de fontes/campos preexistentes. Mantêm legacy_gap/deny genérico inclusiveadmin e NÃO coverage live. Não é aprovação para outro contexto nem dispensa consulta real quando houver cobertura futura. Reparo grava somente ator userId existente e deltas/hashes/locators lineId em cashClosureAuditLogs; o locator herda operatorNamespace pdvlegal.usuariopdv/campo operatorId da linha canônica, sem repetir UID/nome/contagem de outras pessoas. SnapshotsCAS com atores são efêmeros, não copiados ao audit. Continuaçãojob contém unidades/cursores por sourceId hash/fingerprint, sem novo sujeito/ator/namespace pessoal.

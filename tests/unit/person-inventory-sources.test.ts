@@ -415,6 +415,17 @@ test('cash sources classify actors under their parent and enforce cash permissio
   assert.equal(approvers.coverage, 'live');
 });
 
+test('withdrawal mirror legacy gaps separate external subject, real actor and service without granting discovery', () => {
+  const admin = { workspace_id: 'coala', isDefaultAdmin: true, userDoc: {}, permissions: {} } as Parameters<typeof canViewPersonSource>[0];
+  for (const id of ['cash-withdrawal-mirror-updaters', 'cash-withdrawal-mirror-subjects', 'cash-withdrawal-settlement-subjects', 'cash-app-prelink-confirmers']) {
+    const source = PERSON_SOURCES.find(item => item.id === id)!;
+    assert.equal(source.coverage, 'legacy_gap'); assert.equal(source.permissionPolicy, 'cash-closures');
+    assert.equal(source.namespace, source.role === 'actor' ? 'main.users' : 'pdvlegal.usuariopdv');
+    assert.equal(canViewPersonSource(admin, source), false);
+    if (source.collection === 'withdrawals') assert.equal(source.parentCollection, 'cashClosures');
+  }
+});
+
 test('cash audit actor uses the exact existing UID field and requires verified parent unit scope', () => {
   const source = sourceById('cash-closure-audit-actors')!;
   assert.equal(source.collection, 'cashClosureAuditLogs'); assert.equal(source.field, 'userId');

@@ -202,12 +202,12 @@ test("injected deadline/abort cancels in-flight collection and incomplete moveme
     coupons: async (_token, _day, _filial, limits) => new Promise((_resolve, reject) => { ready(); limits.signal.addEventListener("abort", () => reject(limits.signal.reason), { once: true }); }) };
   const controller = new AbortController(), collector = createCashConferenceCollector(provider);
   const pending = collector.collect("101", date, controller.signal, Date.now() + 30000);
-  await entered; controller.abort(new Error("demo abort")); await assert.rejects(pending, /demo abort/);
-  await assert.rejects(async () => collector.collect("101", date, AbortSignal.timeout(1000), Date.now() - 1), /Prazo/);
+  await entered; controller.abort(new Error("demo abort")); await assert.rejects(pending, error => error.reasonCode === "CANCELLED" && error.stage === "coupons_fetch");
+  await assert.rejects(async () => collector.collect("101", date, AbortSignal.timeout(1000), Date.now() - 1), error => error.reasonCode === "EVIDENCE_DEADLINE");
   const invalid = createCashConferenceCollector({ ...provider, coupons: async () => [], movements: async () => ({ withdrawals: {}, supplies: [], paymentMethods: [] }) });
-  await assert.rejects(invalid.collect("101", date, AbortSignal.timeout(30000), Date.now() + 30000), /desconhecido/);
+  await assert.rejects(invalid.collect("101", date, AbortSignal.timeout(30000), Date.now() + 30000), error => error.reasonCode === "MOVEMENT_ENVELOPE_INVALID" && error.stage === "withdrawals_validate");
   const oversized = createCashConferenceCollector({ ...provider, coupons: async () => [], token: async limits => { limits.onBytes(DAILY_CONFERENCE_LIMITS.totalBytes + 1); return "demo"; } });
-  await assert.rejects(oversized.collect("101", date, AbortSignal.timeout(30000), Date.now() + 30000), /bytes/);
+  await assert.rejects(oversized.collect("101", date, AbortSignal.timeout(30000), Date.now() + 30000), error => error.reasonCode === "BUDGET_EXCEEDED");
 });
 
 test("daily job requires its service secret and observes existing closure without financial resync", async () => {
@@ -246,7 +246,7 @@ test("absolute deadline reaches the real transport and aborts an in-flight token
     return new Promise((_resolve, reject) => { init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }); });
   };
   try {
-    await assert.rejects(createCashConferenceCollector().collect("101", date, AbortSignal.timeout(30000), Date.now() + 30), error => error.name === "TimeoutError");
+    await assert.rejects(createCashConferenceCollector().collect("101", date, AbortSignal.timeout(30000), Date.now() + 30), error => error.reasonCode === "EVIDENCE_DEADLINE" || error.reasonCode === "TIMEOUT");
     assert.equal(entered, true);
   } finally { globalThis.fetch = currentFetch; }
 });

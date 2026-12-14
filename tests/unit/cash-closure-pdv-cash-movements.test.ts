@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { PdvSourceStageError } from "../../src/lib/integrations/pdv-source-diagnostics";
 import test from "node:test";
 
 import { parsePdvCashMovements, parsePdvWithdrawalReasons } from "../../src/features/financial/cash-closures/pdv-cash-movements";
@@ -156,11 +157,11 @@ test("review: strict movement and payment catalog envelopes require exact valid 
   for (const source of ["withdrawals", "supplies", "paymentMethods"] as const) {
     for (const count of ["1", "invalid", "", null, -1, 0.5, 1, "9007199254740992"]) {
       for (const field of ["totalCount", "totalRecords"]) {
-        assert.throws(() => parsePdvCashMovements({ ...base, [source]: { data: [], [field]: count } }), /incompleta/);
+        assert.throws(() => parsePdvCashMovements({ ...base, [source]: { data: [], [field]: count } }), error => error instanceof PdvSourceStageError && error.reasonCode === "MOVEMENT_ENVELOPE_INCOMPLETE");
       }
     }
     assert.deepEqual(parsePdvCashMovements({ ...base, [source]: { data: [], totalCount: "0", totalRecords: 0 } }), []);
   }
-  assert.throws(() => parsePdvCashMovements({ ...base, paymentMethods: { data: [{ codigo: 1, nome: "DINHEIRO" }], totalCount: 0 } }), /incompleta/);
+  assert.throws(() => parsePdvCashMovements({ ...base, paymentMethods: { data: [{ codigo: 1, nome: "DINHEIRO" }], totalCount: 0 } }), error => error instanceof PdvSourceStageError && error.reasonCode === "MOVEMENT_ENVELOPE_INCOMPLETE");
   assert.deepEqual(parsePdvCashMovements({ ...base, strict: false, supplies: { data: [], totalCount: "1" } }), []); // existing permissive consumers unchanged
 });

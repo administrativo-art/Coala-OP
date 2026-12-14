@@ -74,8 +74,10 @@ export type CashSupplyClassification = {
   movementFingerprint: string;
   kind: CashSupplyClassificationKind;
   classifiedAt: string;
-  classifiedBy: string;
-  classifiedByName: string;
+  classifiedBy: string | null;
+  classifiedByName: string | null;
+  source?: "automatic_fund";
+  ruleVersion?: "pdv-fund-40-v1";
 };
 
 export type CashClosureLineMetadata = {
@@ -426,6 +428,7 @@ export type CashClosureExpectedAdjustmentInput = {
 };
 
 export type CashClosureWithLines = {
+  electronicChannels?: import("./electronic-audit").ElectronicChannelAudit[];
   depositCountEvidence?: import("../cash-counting-sessions/types").CashCountingSessionOperator[];
   closure: CashClosure;
   lines: CashClosureLine[];
