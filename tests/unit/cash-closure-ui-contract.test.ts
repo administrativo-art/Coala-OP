@@ -216,7 +216,7 @@ test("sessão de contagem mantém o cabeçalho, etapas horizontais e colunas ant
   assert.match(sessionPageSource, /Contar em/);
   assert.match(sessionPageSource, /Contagens registradas/);
   assert.match(sessionPageSource, /finalizedByDate\.map/);
-  assert.match(sessionPageSource, /Malote de \{closureDate\.split/);
+  assert.match(sessionPageSource, /Malote de \$\{closureDate\.split/);
   assert.match(sessionPageSource, /Contagens registradas/);
   assert.doesNotMatch(sessionPageSource, /xl:grid-cols-\[240px_minmax\(0,1fr\)\]/);
 });

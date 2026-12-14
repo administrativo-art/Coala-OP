@@ -1,11 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useMemo } from "react";
+import { StatusPill } from "@/components/ui/status-pill";
 import { formatBRL } from "@/features/financial/cash-closures/money";
 import { KANBAN_PHASES, kanbanPhase, type KanbanPhase } from "../kanban-phase";
 import type { CashCountingSession } from "../types";
 
-export type KanbanBatch = { id: string; status: string };
+export type KanbanBatch = { id: string; status: string; totalCents?: number; paidAt?: string | null };
 
 function sessionHref(session: CashCountingSession, phase: KanbanPhase) {
   return phase === "count" || phase === "done"
@@ -24,22 +25,28 @@ export function CountingKanban({ sessions, batches, canSeeDeposits }: { sessions
     return KANBAN_PHASES.map(phase => ({ ...phase, items: placed.filter(item => item.phase === phase.id)
       .sort((a, b) => (b.session.openedAt ?? "").localeCompare(a.session.openedAt ?? "")).slice(0, phase.id === "done" ? 6 : 50) }));
   }, [sessions, batches, canSeeDeposits]);
-  return <section aria-label="Contagens por fase" className="grid gap-3 overflow-x-auto pb-1 [grid-template-columns:repeat(5,minmax(220px,1fr))]">
-    {columns.map(column => <div key={column.id} role="group" aria-label={column.label} className="flex min-w-0 flex-col gap-2 rounded-ds-card border border-ds-border bg-ds-muted/40 p-2.5">
-      <header className="flex items-baseline justify-between gap-2 px-1">
-        <div className="min-w-0"><h3 className="truncate text-[13px] font-extrabold text-ds-ink">{column.label}</h3><p className="truncate text-[11.5px] text-ds-ink-muted">{column.hint}</p></div>
-        <span className="font-ds-mono text-[12px] font-bold text-ds-ink-2" aria-label={`${column.items.length} sessões`}>{column.items.length}</span>
+  const pillOf = (phase: KanbanPhase, failed: boolean) => phase === "done" ? { variant: "ok" as const, label: "Concluída" } : phase === "count" ? { variant: "info" as const, label: "Em contagem" } : phase === "composition" ? { variant: "warn" as const, label: "Falta compor" } : phase === "assembly" ? { variant: "warn" as const, label: failed ? "Boleto com falha" : "Montar e emitir" } : { variant: "info" as const, label: "Aguardando pagamento" };
+  return <section aria-label="Contagens por fase" className="grid items-start gap-3.5 pb-1 [grid-template-columns:repeat(auto-fit,minmax(250px,1fr))]">
+    {columns.map(column => { const total = column.items.reduce((sum, item) => sum + item.session.depositEligibleCents, 0);
+      return <div key={column.id} role="group" aria-label={column.label} className="flex min-w-0 flex-col rounded-[28px] bg-ds-warm px-4 pb-[22px] pt-5">
+      <header className="mb-3.5 min-w-0">
+        <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-extrabold uppercase leading-tight tracking-[-0.01em] text-ds-ink">{column.label}<span className="rounded-full bg-ds-muted px-[9px] py-0.5 font-ds-mono text-xs font-bold normal-case text-ds-ink-muted" aria-label={`${column.items.length} sessões`}>{column.items.length}</span></h3>
+        <div className="mt-1 flex items-baseline justify-between gap-2"><p className="min-w-0 text-xs text-ds-ink-muted">{column.hint}</p><span className="shrink-0 font-ds-mono text-sm font-bold text-ds-accent-ink">{formatBRL(total)}</span></div>
       </header>
-      {column.items.length === 0 ? <p className="px-1 py-3 text-[12px] text-ds-ink-faint">Nenhuma sessão.</p> : column.items.map(({ session, phase, known }) => {
-        const total = session.batchIds.length;
-        return <Link key={session.id} href={sessionHref(session, phase)} className="flex flex-col gap-1.5 rounded-ds-card border border-ds-border bg-ds-surface p-3 transition-colors hover:border-ds-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-accent">
-          <span className="truncate text-[13.5px] font-extrabold text-ds-ink">{session.kioskNames.join(" · ") || "Sessão de contagem"}</span>
-          <span className="text-[12px] text-ds-ink-muted">Aberta em {shortDate(session.openedAt)} · {session.openedByName}</span>
-          <span className="font-ds-mono text-[13px] font-bold text-ds-ink">{formatBRL(session.depositEligibleCents)}<span className="ml-1 font-sans text-[11.5px] font-semibold text-ds-ink-muted">elegível</span></span>
-          {total > 0 && <span className="text-[12px] font-semibold text-ds-ink-2">{session.paidBatchCount} de {total} {total === 1 ? "malote pago" : "malotes pagos"}</span>}
-          {!known && <span className="text-[11.5px] text-ds-ink-faint">Situação dos malotes não confirmada nesta lista.</span>}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+      {column.items.length === 0 ? <p className="rounded-[18px] border-[1.5px] border-dashed border-ds-border p-3.5 text-center text-[12.5px] text-ds-ink-faint">Nenhuma sessão.</p> : column.items.map(({ session, phase, known }) => {
+        const total = session.batchIds.length, pill = pillOf(phase, false);
+        return <Link key={session.id} href={sessionHref(session, phase)} className="block min-w-0 rounded-[22px] bg-ds-surface px-5 py-[18px] shadow-[0_2px_4px_rgba(21,21,28,.05),0_16px_32px_rgba(21,21,28,.10)] transition-shadow duration-[180ms] hover:shadow-[0_4px_8px_rgba(21,21,28,.08),0_22px_40px_rgba(21,21,28,.16)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-accent">
+          <span className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <span className="min-w-0 flex-1 basis-32"><span className="block break-words text-[15.5px] font-extrabold leading-tight text-ds-ink">{session.kioskNames.join(" · ") || "Sessão de contagem"}</span><span className="mt-0.5 block break-words text-xs text-ds-ink-faint">Aberta em {shortDate(session.openedAt)} · {session.openedByName}</span></span>
+            <span className="shrink-0 text-right font-ds-mono text-[15px] font-bold text-ds-ink">{formatBRL(session.depositEligibleCents)}</span>
+          </span>
+          <span className="mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1"><StatusPill variant={pill.variant}>{pill.label}</StatusPill><span className="text-xs text-ds-ink-faint">{session.finalizedOperatorCount} {session.finalizedOperatorCount === 1 ? "contagem" : "contagens"}</span></span>
+          {total > 0 && <><span className="mt-2.5 block h-1.5 overflow-hidden rounded-full bg-ds-border" aria-hidden="true"><span className="block h-full rounded-full bg-ds-dark" style={{ width: `${Math.min(100, (session.paidBatchCount / total) * 100)}%` }} /></span><span className="mt-1 block text-xs text-ds-ink-muted">{session.paidBatchCount} de {total} {total === 1 ? "malote pago" : "malotes pagos"}</span></>}
+          {!known && <span className="mt-1 block text-[11.5px] text-ds-ink-faint">Situação dos malotes não confirmada nesta lista.</span>}
         </Link>;
       })}
-    </div>)}
+      </div>
+    </div>; })}
   </section>;
 }
