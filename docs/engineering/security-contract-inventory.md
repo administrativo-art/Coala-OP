@@ -497,6 +497,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/integrations/bizneo/shift-templates` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/shift-templates/route.ts](../../src/app/api/integrations/bizneo/shift-templates/route.ts) |
 | `/api/integrations/bizneo/sync-taxons` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/sync-taxons/route.ts](../../src/app/api/integrations/bizneo/sync-taxons/route.ts) |
 | `/api/integrations/bizneo/sync-users` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/sync-users/route.ts](../../src/app/api/integrations/bizneo/sync-users/route.ts) |
+| `/api/integrations/ccg/wsdl-discovery` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/ccg/wsdl-discovery/route.ts](../../src/app/api/integrations/ccg/wsdl-discovery/route.ts) |
 | `/api/integrations/instagram/feed` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/feed/route.ts](../../src/app/api/integrations/instagram/feed/route.ts) |
 | `/api/integrations/instagram/insights` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/insights/route.ts](../../src/app/api/integrations/instagram/insights/route.ts) |
 | `/api/integrations/instagram/media` | GET, POST | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/media/route.ts](../../src/app/api/integrations/instagram/media/route.ts) |

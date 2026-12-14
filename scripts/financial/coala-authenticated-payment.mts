@@ -21,6 +21,8 @@ import { PaymentCliError, paymentCliErrorMessage, paymentCliFetch, paymentCliJso
 import { catalogProductCreate } from "./payment-cli-catalog-product-create";
 import { catalogProductRename } from "./payment-cli-catalog-product-rename";
 import { loadCatalogCreateManifest } from "./payment-cli-catalog-product-journal";
+import { runRepPSignerStatus } from "./payment-cli-rep-p-signer-status";
+import { downloadCcgWsdlDiscovery } from "./payment-cli-ccg-discovery";
 import { downloadExpenseInvoiceCli, listExpenseInvoiceCliRefs } from "./payment-cli-expense-invoices";
 import { downloadPurchaseDocument, validatePurchaseDocumentDownload } from "./payment-cli-purchase-document";
 import { startMemorySessionServer, tokenFromMemorySession } from "./payment-cli-memory-session";
@@ -86,6 +88,8 @@ function documentConfirmationOptions(): ConfirmedInboxDocumentInput {
 function help() {
   stdout.write(`Uso:
   npx tsx scripts/financial/coala-authenticated-payment.mts login [--email EMAIL] [--google]
+  npx tsx scripts/financial/coala-authenticated-payment.mts ccg-wsdl-discovery --email EMAIL --output-dir DIRETORIO_PRIVADO
+  npx tsx scripts/financial/coala-authenticated-payment.mts rep-p-signer-status --email EMAIL
   npx tsx scripts/financial/coala-authenticated-payment.mts session --email EMAIL --memory-session NOME [--minutes 30] [--google]
   npx tsx scripts/financial/coala-authenticated-payment.mts find --email EMAIL --query TEXTO --view work|identified [--cursor CURSOR]
   npx tsx scripts/financial/coala-authenticated-payment.mts inspect --email EMAIL --id INBOX_ID
@@ -754,7 +758,7 @@ function printStatus(request: Record<string, unknown>) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (!["catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (!["ccg-wsdl-discovery", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -779,6 +783,14 @@ async function main() {
       projectId: firebaseClientConfig.projectId, getToken: () => commandToken(email) });
     stdout.write(`${JSON.stringify(result)}\n`);
     if ('status' in result && result.status === 'review_required') process.exitCode = 2;
+    return;
+  }
+  if (command === "ccg-wsdl-discovery") {
+    stdout.write(`${JSON.stringify(await downloadCcgWsdlDiscovery(await commandToken(email), requireOption("output-dir")))}\n`);
+    return;
+  }
+  if (command === "rep-p-signer-status") {
+    stdout.write(`${JSON.stringify(await runRepPSignerStatus(email, commandToken))}\n`);
     return;
   }
   if (command === "expense-invoices") {
