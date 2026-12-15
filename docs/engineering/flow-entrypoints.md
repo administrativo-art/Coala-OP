@@ -54,22 +54,31 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 ## `cash-closures`
 
-Páginas: [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/%5Bday%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/page.tsx`](../../src/app/dashboard/financial/cash-closures/page.tsx).
+Páginas: [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/%5Bday%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/fortnightly/page.tsx`](../../src/app/dashboard/financial/cash-closures/fortnightly/page.tsx), [`src/app/dashboard/financial/cash-closures/page.tsx`](../../src/app/dashboard/financial/cash-closures/page.tsx).
 
-Arquivos locais percorridos: 105.
+Arquivos locais percorridos: 126.
 
 Chamadas candidatas encontradas:
 
+- `/api/financial/cash-audit/catalog` — interface [`src/features/financial/cash-audit/cash-audit-page.tsx`](../../src/features/financial/cash-audit/cash-audit-page.tsx); rota candidata [`src/app/api/financial/cash-audit/catalog/route.ts`](../../src/app/api/financial/cash-audit/catalog/route.ts)
+- `/api/financial/cash-audit/config` — interface [`src/features/financial/cash-audit/cash-audit-page.tsx`](../../src/features/financial/cash-audit/cash-audit-page.tsx); rota candidata [`src/app/api/financial/cash-audit/config/route.ts`](../../src/app/api/financial/cash-audit/config/route.ts)
+- `/api/financial/cash-audit/sagas/` — interface [`src/features/financial/cash-audit/cash-audit-page.tsx`](../../src/features/financial/cash-audit/cash-audit-page.tsx); rota candidata [`src/app/api/financial/cash-audit/sagas/[sourceId]/route.ts`](../../src/app/api/financial/cash-audit/sagas/%5BsourceId%5D/route.ts)
+- `/api/financial/cash-audit/windows` — interface [`src/features/financial/cash-audit/cash-audit-page.tsx`](../../src/features/financial/cash-audit/cash-audit-page.tsx); rota candidata [`src/app/api/financial/cash-audit/windows/route.ts`](../../src/app/api/financial/cash-audit/windows/route.ts)
+- `/api/financial/cash-audit/windows/` — interface [`src/features/financial/cash-audit/cash-audit-page.tsx`](../../src/features/financial/cash-audit/cash-audit-page.tsx); rota candidata [`src/app/api/financial/cash-audit/windows/[runId]/route.ts`](../../src/app/api/financial/cash-audit/windows/%5BrunId%5D/route.ts)
 - `/api/financial/cash-closures` — interface [`src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx); rota candidata [`src/app/api/financial/cash-closures/route.ts`](../../src/app/api/financial/cash-closures/route.ts)
 - `/api/financial/cash-closures/` — interface [`src/features/financial/cash-closures/components/cash-closure-day-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx); rota candidata [`src/app/api/financial/cash-closures/[closureId]/route.ts`](../../src/app/api/financial/cash-closures/%5BclosureId%5D/route.ts)
 - `/api/financial/cash-closures/months` — interface [`src/features/financial/cash-closures/components/cash-closure-months-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-months-page.tsx); rota candidata [`src/app/api/financial/cash-closures/months/route.ts`](../../src/app/api/financial/cash-closures/months/route.ts)
-- `/api/financial/cash-closures/overview` — interface [`src/features/financial/cash-closures/components/cash-closures-overview-page.tsx`](../../src/features/financial/cash-closures/components/cash-closures-overview-page.tsx); rota candidata [`src/app/api/financial/cash-closures/overview/route.ts`](../../src/app/api/financial/cash-closures/overview/route.ts)
+- `/api/financial/cash-closures/overview` — interface [`src/features/financial/cash-audit/cash-audit-page.tsx`](../../src/features/financial/cash-audit/cash-audit-page.tsx); rota candidata [`src/app/api/financial/cash-closures/overview/route.ts`](../../src/app/api/financial/cash-closures/overview/route.ts)
 - `/api/financial/cash-closures/sync` — interface [`src/features/financial/cash-closures/components/cash-closure-day-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx); rota candidata [`src/app/api/financial/cash-closures/sync/route.ts`](../../src/app/api/financial/cash-closures/sync/route.ts)
 - `/api/financial/data` — interface [`src/features/financial/hooks/use-financial-collection.tsx`](../../src/features/financial/hooks/use-financial-collection.tsx); rota candidata [`src/app/api/financial/data/route.ts`](../../src/app/api/financial/data/route.ts)
+- `/api/stock/mobile-count/photo` — interface [`src/features/stock-count/mobile-count.ts`](../../src/features/stock-count/mobile-count.ts); rota candidata [`src/app/api/stock/mobile-count/photo/route.ts`](../../src/app/api/stock/mobile-count/photo/route.ts)
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
 
 - `kiosks` — [`src/components/kiosks-provider.tsx`](../../src/components/kiosks-provider.tsx)
+- `movementHistory` — [`src/features/stock-count/count-entry-proof.server.ts`](../../src/features/stock-count/count-entry-proof.server.ts)
+- `products` — [`src/features/financial/cash-closures/withdrawal-classification.server.ts`](../../src/features/financial/cash-closures/withdrawal-classification.server.ts)
+- `stockAuditSessions` — [`src/features/stock-count/count-entry-proof.server.ts`](../../src/features/stock-count/count-entry-proof.server.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
@@ -79,7 +88,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `financial.cashClosures.edit` — [`src/features/financial/cash-closures/components/cash-closure-day-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx)
 - `financial.cashClosures.reopen` — [`src/features/financial/cash-closures/components/cash-closure-day-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx)
 - `financial.cashClosures.resync` — [`src/features/financial/cash-closures/components/cash-closure-day-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx)
-- `financial.cashClosures.view` — [`src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx)
+- `financial.cashClosures.view` — [`src/features/financial/cash-audit/cash-audit-page.tsx`](../../src/features/financial/cash-audit/cash-audit-page.tsx)
 - `financial.cashDeposits` — [`src/features/financial/cash-closures/access.server.ts`](../../src/features/financial/cash-closures/access.server.ts)
 - `financial.cashDeposits.adjust` — [`src/features/financial/cash-closures/components/cash-closure-day-page.tsx`](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx)
 - `financial.expenses` — [`src/features/financial/cash-closures/components/cash-withdrawals-panel.tsx`](../../src/features/financial/cash-closures/components/cash-withdrawals-panel.tsx)
@@ -316,7 +325,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/financial/cash-counting-sessions/[sessionId]/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/%5BsessionId%5D/page.tsx), [`src/app/dashboard/financial/cash-counting-sessions/new/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/new/page.tsx), [`src/app/dashboard/financial/cash-counting-sessions/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/page.tsx).
 
-Arquivos locais percorridos: 66.
+Arquivos locais percorridos: 67.
 
 Chamadas candidatas encontradas:
 

@@ -368,7 +368,7 @@ export type FinancialInboxMessage = {
   cashEvidenceIdentity?: string;
   withdrawalEvidence?: { sourceId: string; fingerprint: string; unitId: string; workspaceId: string; date: string; amountCents: number; operatorId: string | null; occurredAt: string | null; movementId: string; pdvReason: string | null; pdvFilialId: string; unitAttribution: import("../../purchasing/local-purchase-withdrawals").WithdrawalUnitAttribution };
   ocrSnapshot?: { status: "complete" | "partial" | "unavailable" | "failed"; engine: string | null; text: string | null; analysis: MobilePurchaseAnalysis | null; capturedAt: string };
-  cashAuditStatus?: "awaiting_audit";
+  cashAuditStatus?: "awaiting_audit" | "verified_evidence" | "financial_applied";
   archiveContext?: "cashWithdrawalEvidence";
   archiveDocumentId?: string;
   mobilePurchaseAnalysis?: MobilePurchaseAnalysis | null;

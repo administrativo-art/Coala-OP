@@ -50,6 +50,11 @@ if (!descriptors.length || new Set(descriptors.map((entry) => entry.id)).size !=
 const registered = new Set(descriptors.map((entry) => entry.collection));
 const nonPersonal = new Set(classification.nonPersonalCollections);
 const dynamicReaders = classification.dynamicCollectionReaders;
+const projectedReaders = classification.projectedCollectionReaders ?? [];
+if (!Array.isArray(projectedReaders) || projectedReaders.some(entry => !entry || typeof entry.file !== 'string'
+  || typeof entry.function !== 'string' || typeof entry.collection !== 'string' || !/^[a-f0-9]{64}$/.test(entry.functionSha256)
+  || !Array.isArray(entry.fieldMask) || !entry.fieldMask.length || entry.fieldMask.some(field => typeof field !== 'string')
+  || new Set(entry.fieldMask).size !== entry.fieldMask.length)) throw new Error('Projeções técnicas de coleção inválidas.');
 const staticConstants = classification.staticCollectionConstants ?? [];
 if (!Array.isArray(staticConstants) || staticConstants.some(entry => typeof entry.file !== 'string' || typeof entry.name !== 'string' || typeof entry.value !== 'string')) throw new Error('Constantes de coleção inválidas.');
 function calls(file, code) {
@@ -87,23 +92,41 @@ function calls(file, code) {
       if (property || imported) {
         const isModular = imported || property && ts.isIdentifier(expr.expression) && namespaces.has(expr.expression.text);
         const arg = node.arguments[isModular ? 1 : 0];
-        if (arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))) found.push({ name: arg.text });
-        else if (arg && ts.isIdentifier(arg) && constants.has(arg.text)) found.push({ name: constants.get(arg.text) });
+        const literalName = arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) ? arg.text
+          : arg && ts.isIdentifier(arg) ? constants.get(arg.text) : undefined;
+        const projection = projectedReaders.find(entry => entry.file === file && entry.collection === literalName);
+        if (literalName && !projection) found.push({ name: literalName });
         else {
           let owner = node.parent;
           while (owner && !ts.isFunctionDeclaration(owner) && !ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner)) owner = owner.parent;
           let writes = false;
-          const writesIn = (part) => {
+          const sameClientReads = [];
+          const inspectOwner = (part) => {
             if (ts.isCallExpression(part)) {
               const e = part.expression;
               if (ts.isPropertyAccessExpression(e) && ['set', 'add', 'update', 'create', 'delete', 'batch', 'runTransaction', 'setDoc', 'addDoc', 'updateDoc', 'deleteDoc', 'writeBatch'].includes(e.name.text) || ts.isIdentifier(e) && (/^(setDoc|addDoc|updateDoc|deleteDoc|writeBatch|runTransaction)$/.test(e.text) || modularWriters.has(e.text))) writes = true;
+              if (projection && ts.isPropertyAccessExpression(e) && e.name.text === 'getAll'
+                && ts.isPropertyAccessExpression(expr) && e.expression.getText(root) === expr.expression.getText(root)) sameClientReads.push(part);
             }
-            ts.forEachChild(part, writesIn);
+            ts.forEachChild(part, inspectOwner);
           };
-          if (owner) writesIn(owner); else writes = true;
+          if (owner) inspectOwner(owner); else writes = true;
           const ownerName = owner && ts.isFunctionDeclaration(owner) ? owner.name?.text : null;
-          const approved = !writes && dynamicReaders.some((entry) => entry.file === file && entry.function === ownerName && entry.call === node.getText(root) && entry.functionSha256 === createHash('sha256').update(owner.getText(root)).digest('hex'));
-          found.push({ name: '<dynamic>', approved });
+          const ownerHash = ownerName && !writes ? createHash('sha256').update(owner.getText(root)).digest('hex') : null;
+          if (projection) {
+            const options = sameClientReads.length === 1 ? sameClientReads[0].arguments.at(-1) : null;
+            const property = options && ts.isObjectLiteralExpression(options) && options.properties.length === 1 ? options.properties[0] : null;
+            const initializer = property && ts.isPropertyAssignment(property) && property.name.getText(root) === 'fieldMask' ? property.initializer : null;
+            const fields = initializer && ts.isArrayLiteralExpression(initializer) && initializer.elements.every(ts.isStringLiteral)
+              ? initializer.elements.map(field => field.text) : null;
+            const approved = ownerName === projection.function && ownerHash === projection.functionSha256
+              && property && JSON.stringify(fields) === JSON.stringify(projection.fieldMask);
+            if (!approved) found.push({ name: literalName, invalidProjection: true });
+          } else {
+            const approved = dynamicReaders.some(entry => entry.file === file && entry.function === ownerName
+              && entry.call === node.getText(root) && entry.functionSha256 === ownerHash);
+            found.push({ name: '<dynamic>', approved });
+          }
         }
       }
     }
@@ -146,8 +169,9 @@ if (diffFile) {
 }
 const failures = [];
 for (const { file, now, before } of changed) {
-  for (const { name, approved } of added(calls(file, now), calls(file, before))) {
-    if (name === '<dynamic>') {
+  for (const { name, approved, invalidProjection } of added(calls(file, now), calls(file, before))) {
+    if (invalidProjection) failures.push(`${file}: projeção técnica de ${name} diverge do leitor e dos campos aprovados`);
+    else if (name === '<dynamic>') {
       if (!approved) failures.push(`${file}: chamada dinâmica de coleção exige registro/revisão explícita`);
     } else if (!registered.has(name) && !nonPersonal.has(name)) failures.push(`${file}: coleção ${name} sem classificação`);
   }

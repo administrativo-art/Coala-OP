@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { collectPersonSource, preparePersonInventory } from "@/features/privacy/person-inventory.server";
+import { collectPersonSource, collectPdvCashAuditDecisions, preparePersonInventory } from "@/features/privacy/person-inventory.server";
 import { type SubjectRef } from "@/features/privacy/person-subject";
 import { type ServerUserContext } from "@/lib/auth-server";
 import { AppError } from "@/lib/observability/app-error";
@@ -13,7 +13,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<Record<string, never>> };
 const schema = z.object({
-  namespace: z.enum(["main.users", "main.entities", "hr.employees", "hr.candidates", "hr.onboardingPersons"]), id: z.string().trim().min(1).max(180).refine((id) => !id.includes("/")),
+  namespace: z.enum(["main.users", "main.entities", "hr.employees", "hr.candidates", "hr.onboardingPersons", "pdvlegal.usuariopdv"]), id: z.string().trim().min(1).max(180).refine((id) => !id.includes("/")),
+  unitId: z.string().trim().min(1).max(200).refine((id) => !id.includes("/")).optional(),
   source: z.string().trim().max(80).optional(), cursor: z.string().max(600).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(25),
 }).strict();
@@ -37,6 +38,13 @@ const enforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unkno
 
 export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
   const { input, actor } = security;
+  if (input.namespace === "pdvlegal.usuariopdv") {
+    if (input.source !== "cash-audit-decision-operators" || !input.unitId)
+      throw new AppError({ code: "PERSON_INVENTORY_QUERY_INVALID", kind: "VALIDATION" });
+    return NextResponse.json(await collectPdvCashAuditDecisions({ actor, unitId: input.unitId, operatorId: input.id,
+      limit: input.limit, cursor: input.cursor }));
+  }
+  if (input.unitId) throw new AppError({ code: "PERSON_INVENTORY_QUERY_INVALID", kind: "VALIDATION" });
   const ref: SubjectRef = { namespace: input.namespace, id: input.id };
   if (!input.source) {
     if (input.cursor) throw new AppError({ code: "PERSON_CURSOR_INVALID", kind: "VALIDATION" });

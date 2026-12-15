@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 
@@ -161,6 +162,7 @@ export function CashClosuresOverviewPage() {
         subtitle="Resumo, calendário e pendências da auditoria."
         actions={(
           <>
+            {canViewClosures && <Button variant="on-dark-secondary" asChild><Link href="/dashboard/financial/cash-closures/fortnightly">Ver auditoria quinzenal</Link></Button>}
             <Button variant="on-dark-icon" size="icon" aria-label="Atualizar" title="Atualizar" onClick={() => setReloadToken((value) => value + 1)} disabled={loading}>
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
             </Button>

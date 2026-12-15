@@ -62,6 +62,7 @@ src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.ts
 src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx,active,cash-closures,
 src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx,active,cash-closures,
 src/app/dashboard/financial/cash-closures/page.tsx,active,cash-closures,
+src/app/dashboard/financial/cash-closures/fortnightly/page.tsx,active,cash-closures,Auditoria quinzenal: consulta paginada; configuracao CAS e regras por catalogos; ativacao administrativa explicita; documento autenticado e vinculo manual.
 src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx,navigation,count-for-deposit,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.
 src/app/dashboard/financial/cash-closures/sessions/new/page.tsx,navigation,count-for-deposit,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.
 src/app/dashboard/financial/cash-deposits/page.tsx,navigation,cash-deposits,Alias client local via LegacyCashRoute para cash-counting-sessions; preserva ID/query/fragment.

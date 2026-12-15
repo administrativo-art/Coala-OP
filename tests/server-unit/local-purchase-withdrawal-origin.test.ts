@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as zod from "zod";
 import { serverModuleLoader } from "../helpers/load-server-module";
+import { hashAudit, type CashAuditConfig, type CashAuditRule } from "../../src/features/financial/cash-audit/contract";
 import { withdrawalSourceId } from "../../src/features/financial/cash-closures/withdrawal-classification";
 
 /** Real list/resolver/parser. Only provider data, Firestore metadata and clock ports are replaced. */
@@ -11,6 +12,7 @@ function originHarness() {
     ["B", { workspaceId: "w", name: "Hidden unit", pdvFilialId: "11" }],
     ["C", { workspaceId: "other", name: "Other workspace", pdvFilialId: "30" }],
   ]);
+  const configs = new Map<string, { config: Partial<CashAuditConfig> }>();
   const state = { withdrawals: [] as Record<string, unknown>[], sourceReads: 0, catalogReads: 0, limits: [] as number[] };
   const doc = (id: string, data: Record<string, unknown>) => ({ id, exists: true, get: (field: string) => data[field], data: () => data });
   const mainDb = { collection: (name: string) => {
@@ -20,9 +22,20 @@ function originHarness() {
       get: async () => { state.catalogReads++; const docs = [...units].slice(0, limit).map(([id, data]) => doc(id, data)); return { docs, size: docs.length }; } };
     return query;
   } };
-  const financialDb = { getAll: async (...refs: any[]) => refs.map(ref => ({ id: ref.id, ref, exists: false, get: () => undefined })),
-    collection: (name: string) => { const query = { doc: (id: string) => ({ id, parent: { id: name } }), where: () => query, limit: () => query,
-      get: async () => ({ docs: [], size: 0 }) }; return query; } };
+  type FinancialReference = { id: string; parent: { id: string } };
+  const financialDb = { getAll: async (...refs: FinancialReference[]) => refs.map(ref => ({ id: ref.id, ref, exists: false, get: () => undefined })),
+    collection: (name: string) => {
+      const query = {
+        doc: (id: string) => ({ id, parent: { id: name }, get: async () => {
+          assert.equal(name, "cashAuditConfigs");
+          assert.equal(id, "w");
+          const configDoc = configs.get(id);
+          return configDoc ? doc(id, configDoc) : { id, exists: false, get: () => undefined, data: () => undefined };
+        } }),
+        where: () => query, limit: () => query, get: async () => ({ docs: [], size: 0 }),
+      };
+      return query;
+    } };
   const load = serverModuleLoader({ zod,
     "@/lib/firebase-admin": { dbAdmin: mainDb }, "@/lib/firebase-financial-admin": { financialDbAdmin: financialDb },
     "@/lib/workspace": { WORKSPACE_ID: "w" },
@@ -38,7 +51,7 @@ function originHarness() {
   const sourceId = (unitId = "A", pdvFilialId = "10", workspaceId = "w") => withdrawalSourceId({ workspaceId, unitId, pdvFilialId }, "movement-1");
   const resolve = (unitId = "A", pdvFilialId = "10", workspaceId = "w") => service.resolveLocalPurchaseWithdrawal({ workspaceId, unitId, sourceId: sourceId(unitId, pdvFilialId, workspaceId), date: "2026-12-14" });
   const movement = (filial: Record<string, unknown> = {}) => ({ codigo: "movement-1", valor: 12, data: "2026-12-14 12:00:00", codUsuario: "operator", codFormaPagamento: 1, ...filial });
-  return { units, state, service, actor, resolve, sourceId, movement };
+  return { units, configs, state, service, actor, resolve, sourceId, movement };
 }
 
 test("usuário só A não transforma movimento sem filial em origem de A, mesmo com candidato único no seu acesso", async () => {
@@ -66,6 +79,24 @@ test("filial explícita aceita aliases canônicos, prova unit A e recusa filial/
   assert.equal(f.state.sourceReads, before, "workspace inválido é recusado antes do PDV");
   f.state.withdrawals = [f.movement({ codFilial: "10", filial: { id: "11" } })];
   await assert.rejects(f.resolve(), /WITHDRAWAL_NOT_FOUND/, "aliases conflitantes não comprovam filial");
+});
+
+test("capacidade de auditoria usa a configuração do workspace sem expor unidades fora do acesso", async () => {
+  const f = originHarness();
+  f.state.withdrawals = [f.movement({ codFilial: 10 })];
+  const legacy = await f.service.listOpenLocalPurchaseWithdrawals(f.actor);
+  assert.equal(legacy.cashWithdrawalCapture.automaticAuditConfigured, false);
+  assert.deepEqual("auditConfiguredUnitIds" in legacy.cashWithdrawalCapture && legacy.cashWithdrawalCapture.auditConfiguredUnitIds, []);
+
+  const rule: CashAuditRule = { id: "rule-A", unitId: "A", kind: "direct_expense", supplierTaxId: "12345678000195",
+    sourceId: f.sourceId(), accountPlanId: "account-A", resultCenterId: "center-A", description: "Despesa de teste",
+    items: [], approvalReference: "Aprovação sintética" };
+  f.configs.set("w", { config: { enabled: true, unitIds: ["A", "B"], firstRunDate: "2026-12-16", intervalDays: 15,
+    timeZone: "America/Belem", pageDays: 1, maxModelCalls: 2, approvedRules: [rule], rulesVersion: hashAudit([rule]) } });
+  const configured = await f.service.listOpenLocalPurchaseWithdrawals(f.actor);
+  assert.equal(configured.cashWithdrawalCapture.automaticAuditConfigured, true);
+  assert.deepEqual("auditConfiguredUnitIds" in configured.cashWithdrawalCapture && configured.cashWithdrawalCapture.auditConfiguredUnitIds, ["A"]);
+  assert.deepEqual(configured.withdrawals, legacy.withdrawals);
 });
 
 test("mapping duplicado global e legado sem workspace não são ignorados pelo recorte de acesso", async () => {
