@@ -1,5 +1,7 @@
 # Acesso, privacidade e entradas compartilhadas
 
+15/12/2026 — A [prévia de substituição de boleto](flows/payment-requests.md#prévia-bancária-de-substituição--somente-leitura) exige sessão ativa, leitura financeira/de pedidos e permissão de refresh, com workspace e ID exato. O GET consulta a observação bancária e devolve somente DTO limitado; não persiste journal ou observação e não cancela/envia. A CLI reutiliza sua sessão oficial e imprime o DTO validado, sem payload, linha/CNPJ completos, autenticação ou NSU. Falhas de cancel-and-replace preservam apenas os campos limitados do envelope público conhecido, sem repetir POST para diagnóstico.
+
 ## Originais de sangria — candidata de 14/12/2026
 
 `cashWithdrawalDocuments` é a fonte canônica da pasta **Fotos de sangrias** no Acervo; `cashWithdrawalEvidence` mantém a identidade PDV, unidade, dia e referências das capturas. O arquivo privado permanece em `financial/cash-withdrawal-evidence/<workspace>/<sourceId>/<messageId>/<sha256>.<ext>`. A listagem reaproveita a API contextual com workspace e unidades filtrados na query, limite/cursor; perfis com mais de trinta unidades selecionadas não recebem uma listagem ampliada silenciosamente. A leitura por ID revalida permissão financeira da Caixa, workspace/unidade, prefixo canônico, hash e tamanho, sem URL pública. O app consulta apenas seu envio e unidade ainda acessível; permissão de enviar não concede acesso geral ao Acervo.

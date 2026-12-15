@@ -9,7 +9,7 @@ import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-saf
 assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository" });
 const { financialDbAdmin: db } = await import("../../src/lib/firebase-financial-admin.ts");
 const { authorizePaymentRequest, cancelAndReplaceExpenseBoletoPaymentRequest, createInboxBarcodePaymentRequest,
-  refreshPaymentRequest, submitPaymentRequest } = await import("../../src/features/financial/payment-requests/service.server.ts");
+  refreshPaymentRequest, submitPaymentRequest, preflightExpenseBoletoReplacement } = await import("../../src/features/financial/payment-requests/service.server.ts");
 const { clearInterTokenCache } = await import("../../src/lib/integrations/inter/client.server.ts");
 
 const actor = { uid: "operator", email: "operator@example.test" };
@@ -144,6 +144,64 @@ test("ordem já cancelada cria outra versão com consulta exata e sem DELETE ou 
     assert.equal(reads, 1);
     const events = await target.requestRef.collection("events").where("type", "==", "INTER_BARCODE_CANCELLED_ORDER_REPLACEMENT_STARTED").get();
     assert.equal(events.size, 1);
+  });
+});
+
+test("prévia fresca é somente leitura e a substituição reutiliza a mesma guarda de valorPago", async () => {
+  const target = await alreadyCancelledFixture("readonly-preflight");
+  const before = await Promise.all([target.requestRef.get(), target.expenseRef.get(), target.debitRef.get()]);
+  const request = { id: target.id, ...before[0].data() };
+  let paidAmount = 0;
+  let reads = 0;
+  await withBank(async (config) => {
+    assert.equal(config.method, "get");
+    assert.equal(config.params.codigoTransacao, target.evidence.codigoTransacao);
+    reads++;
+    return ok(config, [{ ...target.evidence, valorPago: paidAmount, autenticacao: "SECRET_AUTH", nsu: "SECRET_NSU" }]);
+  }, async () => {
+    const initial = await preflightExpenseBoletoReplacement(request, scheduledFor, "coala");
+    assert.equal(initial.eligible, true);
+    assert.equal(initial.authenticationPresent, true);
+    assert.equal(initial.nsuPresent, true);
+    assert.equal(JSON.stringify(initial).includes("SECRET"), false);
+    paidAmount = 100;
+    const blocked = await preflightExpenseBoletoReplacement(request, scheduledFor, "coala");
+    assert.equal(blocked.eligible, false);
+    assert.ok(blocked.blockReasons.includes("BANK_PAID_AMOUNT_NOT_ZERO"));
+    assert.deepEqual(blocked.paidAmount, { present: true, type: "number", amountCents: 10000 });
+    await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
+    assert.equal(reads, 3);
+    const after = await Promise.all([target.requestRef.get(), target.expenseRef.get(), target.debitRef.get()]);
+    after.forEach((snapshot, index) => assert.deepEqual(snapshot.data(), before[index].data()));
+    assert.equal((await target.requestRef.collection("events").get()).empty, true);
+    assert.equal((await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).get()).exists, false);
+  });
+});
+
+test("prévia não aprova consulta incerta e recusa origem, workspace, data ou ID bancário ausentes", async () => {
+  const target = await alreadyCancelledFixture("readonly-unavailable");
+  const request = { id: target.id, ...(await target.requestRef.get()).data() };
+  let mode = "missing";
+  let calls = 0;
+  await withBank(async (config) => {
+    assert.equal(config.method, "get"); calls++;
+    if (mode === "unavailable") throw new Error("SECRET transport error");
+    return ok(config, []);
+  }, async () => {
+    const missing = await preflightExpenseBoletoReplacement(request, scheduledFor, "coala");
+    assert.equal(missing.eligible, false);
+    assert.deepEqual(missing.blockReasons, ["BANK_PAYMENT_NOT_FOUND"]);
+    mode = "unavailable";
+    const unavailable = await preflightExpenseBoletoReplacement(request, scheduledFor, "coala");
+    assert.equal(unavailable.eligible, false);
+    assert.deepEqual(unavailable.blockReasons, ["BANK_LOOKUP_UNAVAILABLE"]);
+    assert.equal(JSON.stringify(unavailable).includes("SECRET"), false);
+    for (const patch of [{ interRequestId: null }, { sourceType: "financial_inbox" }, { workspaceId: "other" }, { status: "paid" }]) {
+      await assert.rejects(preflightExpenseBoletoReplacement({ ...request, ...patch }, scheduledFor, "coala"));
+    }
+    await assert.rejects(preflightExpenseBoletoReplacement(request, "1900-01-01", "coala"));
+    assert.equal(calls, 2);
+    assert.equal((await target.requestRef.get()).get("bankCancellation"), undefined);
   });
 });
 
