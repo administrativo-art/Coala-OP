@@ -33,8 +33,17 @@ test("DTO mostra somente a prova limitada e não revela identidades, autenticaç
     payment.autenticacao, payment.nsu, payment.rawSecret]) assert.equal(JSON.stringify(dto).includes(secret), false);
 });
 
-test("valorPago positivo permanece bloqueado; string monetária diagnostica tipo sem aprovar", () => {
-  assert.ok(evaluate({ valorPago: 100 }).blockReasons.includes("BANK_PAID_AMOUNT_NOT_ZERO"));
+test("CANCELADO com valorPago igual ao nominal/principal mantém o valor observado e aceita autenticação presente", () => {
+  const dto = evaluate({ valorPago: 100 });
+  assert.equal(dto.eligible, true);
+  assert.equal(dto.authenticationPresent, true);
+  assert.deepEqual(dto.paidAmount, { present: true, type: "number", amountCents: 10000 });
+  assert.equal(dto.bankStatus, "CANCELADO");
+  assert.deepEqual(dto.blockReasons, []);
+});
+
+test("valorPago divergente ou em tipo incompatível fica bloqueado; strings só diagnosticam tipo", () => {
+  assert.ok(evaluate({ valorPago: 99 }).blockReasons.includes("BANK_PAID_AMOUNT_NOT_ZERO"));
   const nominalString = evaluate({ valorNominal: "100.00" });
   assert.deepEqual(nominalString.nominalAmount, { present: true, type: "string", amountCents: 10000 });
   assert.ok(nominalString.blockReasons.includes("BANK_NOMINAL_AMOUNT_INVALID"));
@@ -42,7 +51,30 @@ test("valorPago positivo permanece bloqueado; string monetária diagnostica tipo
   assert.equal(paidString.eligible, false);
   assert.equal(paidString.paidAmount.type, "string");
   assert.ok(paidString.blockReasons.includes("BANK_PAID_AMOUNT_NOT_ZERO"));
-  for (const value of [NaN, Infinity, -1, {}, true]) assert.equal(evaluate({ valorPago: value }).eligible, false);
+  for (const value of [NaN, Infinity, -Infinity, -1, 100.005, 100.001, 0.001, Number.MIN_VALUE, {}, [], true, "100.00", "0.00"]) {
+    assert.equal(evaluate({ valorPago: value }).eligible, false, String(value));
+  }
+  assert.equal(evaluate({ valorNominal: 100.005, valorPago: 100.005 }).nominalAmount.amountCents, null);
+  assert.ok(evaluate({ valorNominal: 100.005, valorPago: 100.005 }).blockReasons.includes("BANK_NOMINAL_AMOUNT_INVALID"));
+});
+
+test("precisão monetária aceita ruído binário de 0.29 e recusa arredondamento de uma terceira casa", () => {
+  const small = { ...expected, amount: 0.29, barcode: boletoFixture(expected.dueDate, 29) };
+  const quote = { ...payment, codigoBarra: small.barcode, valorNominal: 0.29, valorPago: 0.29 };
+  const dto = evaluateReplacementBankPreflight(small, { state: "observed", payment: quote }, observedAt);
+  assert.equal(dto.eligible, true); assert.equal(dto.nominalAmount.amountCents, 29); assert.equal(dto.paidAmount.amountCents, 29);
+  for (const value of [0.291, 0.295, 0.289]) assert.equal(evaluateReplacementBankPreflight(small, { state: "observed", payment: { ...quote, valorPago: value } }, observedAt).eligible, false);
+  assert.equal(evaluateReplacementBankPreflight({ ...expected, amount: 100.005 }, { state: "observed", payment: { ...payment, valorPago: 100 } }, observedAt).eligible, false);
+});
+
+test("valor positivo igual exige CANCELADO e toda a identidade/valor/vencimento, sem interpretar autenticação como baixa", () => {
+  for (const statusPagamento of ["REALIZADO", "PAGO", "AGENDADO", "AGUARDANDO_APROVACAO", "REJEITADO", "RECUSADO", "UNKNOWN", ""]) {
+    assert.equal(evaluate({ valorPago: 100, statusPagamento }).eligible, false, statusPagamento);
+  }
+  for (const divergence of [{ codigoTransacao: "another" }, { codigoBarra: boletoFixture(expected.dueDate, 10001) },
+    { cpfCnpjBeneficiario: "11222333000181" }, { dataVencimentoTitulo: "2026-12-16" }, { valorNominal: 99 }, { valorNominal: "100.00" }]) {
+    assert.equal(evaluate({ valorPago: 100, ...divergence }).eligible, false);
+  }
 });
 
 test("preserva ausência opcional de valorPago e vencimentos, sem alegar campos presentes", () => {

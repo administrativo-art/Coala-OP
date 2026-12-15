@@ -116,8 +116,18 @@ async function alreadyCancelledFixture(suffix) {
   return { ...target, evidence };
 }
 
-test("ordem já cancelada cria outra versão com consulta exata e sem DELETE ou novo pagamento", async () => {
+async function completeSubmissionFixture(target) {
+  const competenceMonth = dueDate.slice(0, 7);
+  await Promise.all([
+    target.expenseRef.update({ competenceMonth }),
+    target.attachmentRef.update({ competenceMonth, documentReference: "Synthetic billing document", confirmed: true }),
+  ]);
+}
+
+test("CANCELADO com valorPago igual e autenticação cria nova versão sem DELETE/POST nem baixa da despesa", async () => {
   const target = await alreadyCancelledFixture("already-cancelled");
+  target.evidence.valorPago = 100;
+  target.evidence.autenticacao = "SYNTHETIC_AUTH_PRESENT";
   let reads = 0;
   await withBank(async (config) => {
     assert.equal(config.method, "get");
@@ -125,6 +135,13 @@ test("ordem já cancelada cria outra versão com consulta exata e sem DELETE ou 
     reads++;
     return ok(config, [target.evidence]);
   }, async () => {
+    const snapshots = await Promise.all([target.requestRef.get(), target.expenseRef.get(), target.debitRef.get()]);
+    const preflight = await preflightExpenseBoletoReplacement({ id: target.id, ...snapshots[0].data() }, scheduledFor, "coala");
+    assert.equal(preflight.eligible, true);
+    assert.equal(preflight.authenticationPresent, true);
+    assert.equal(preflight.paidAmount.amountCents, 10000);
+    const afterPreflight = await Promise.all([target.requestRef.get(), target.expenseRef.get(), target.debitRef.get()]);
+    afterPreflight.forEach((snapshot, index) => assert.deepEqual(snapshot.data(), snapshots[index].data()));
     const replacement = await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor);
     assert.equal(replacement.id, `${target.id}_v2`);
     assert.equal(replacement.status, "awaiting_financial_authorization");
@@ -139,9 +156,14 @@ test("ordem já cancelada cria outra versão com consulta exata e sem DELETE ou 
     assert.equal((await target.requestRef.get()).get("supersededByPaymentRequestId"), replacement.id);
     assert.equal((await target.expenseRef.get()).get("paymentRequestId"), replacement.id);
     assert.equal((await target.expenseRef.get()).get("totalValue"), 100);
+    assert.equal((await target.expenseRef.get()).get("status"), "pending");
+    assert.equal((await target.expenseRef.get()).get("paidAt"), undefined);
+    assert.equal((await target.expenseRef.get()).get("linkedBankTransactionId"), undefined);
     assert.equal((await target.debitRef.get()).get("status"), "cancelled");
+    assert.equal((await db.collection("payments").where("expenseId", "==", target.expenseId).get()).empty, true);
+    assert.equal((await db.collection("transactions").where("expenseId", "==", target.expenseId).get()).empty, true);
     assert.equal((await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor)).id, replacement.id);
-    assert.equal(reads, 1);
+    assert.equal(reads, 2);
     const events = await target.requestRef.collection("events").where("type", "==", "INTER_BARCODE_CANCELLED_ORDER_REPLACEMENT_STARTED").get();
     assert.equal(events.size, 1);
   });
@@ -164,11 +186,11 @@ test("prévia fresca é somente leitura e a substituição reutiliza a mesma gua
     assert.equal(initial.authenticationPresent, true);
     assert.equal(initial.nsuPresent, true);
     assert.equal(JSON.stringify(initial).includes("SECRET"), false);
-    paidAmount = 100;
+    paidAmount = 99;
     const blocked = await preflightExpenseBoletoReplacement(request, scheduledFor, "coala");
     assert.equal(blocked.eligible, false);
     assert.ok(blocked.blockReasons.includes("BANK_PAID_AMOUNT_NOT_ZERO"));
-    assert.deepEqual(blocked.paidAmount, { present: true, type: "number", amountCents: 10000 });
+    assert.deepEqual(blocked.paidAmount, { present: true, type: "number", amountCents: 9900 });
     await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
     assert.equal(reads, 3);
     const after = await Promise.all([target.requestRef.get(), target.expenseRef.get(), target.debitRef.get()]);
@@ -206,7 +228,7 @@ test("prévia não aprova consulta incerta e recusa origem, workspace, data ou I
 });
 
 test("registro local cancelado não permite nova ordem quando banco informa ativo, pago ou falha", async () => {
-  for (const status of ["AGENDADO", "REALIZADO", "REJEITADO", "RECUSADO", "", "network-error", "missing"]) {
+  for (const status of ["AGENDADO", "REALIZADO", "PAGO", "REJEITADO", "RECUSADO", "UNKNOWN", "", "network-error", "missing"]) {
     const target = await alreadyCancelledFixture(`stale-${status || "empty"}`);
     await withBank(async (config) => {
       assert.equal(config.method, "get");
@@ -277,9 +299,10 @@ test("journal failed sem marcador não habilita nova ordem nem consulta bancári
   });
 });
 
-test("cancelamento já observado exige identidade bancária, valor e ausência de liquidação", async () => {
+test("cancelamento já observado exige identidade e valores monetários exatos, sem arredondar divergência", async () => {
   const cases = [
-    { valorNominal: 101 }, { valorNominal: null }, { valorPago: 100 },
+    { valorNominal: 101 }, { valorNominal: null }, { valorPago: 99 }, { valorPago: -1 }, { valorPago: NaN },
+    { valorPago: Infinity }, { valorPago: "100.00" }, { valorPago: 100.005 }, { valorNominal: 100.005, valorPago: 100.005 },
     { cpfCnpjBeneficiario: "11222333000181" }, { cpfCnpjBeneficiario: undefined },
     { codigoTransacao: "another-bank-id" }, { codigoBarra: boletoFixture(dueDate, 10001) },
     { dataVencimentoTitulo: "2020-01-01" },
@@ -295,6 +318,57 @@ test("cancelamento já observado exige identidade bancária, valor e ausência d
       assert.equal((await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).get()).exists, false);
     });
   }
+});
+
+test("envio da nova versão bloqueia consulta por linha inconclusiva antes de qualquer POST bancário", async () => {
+  for (const [index, invalidResponse] of [null, {}, { items: [] }, "not-array"].entries()) {
+    const target = await alreadyCancelledFixture(`send-inconclusive-${index}`);
+    await completeSubmissionFixture(target);
+    let byLine = 0; let bankPosts = 0;
+    await withBank(async (config) => {
+      if (config.method === "post") { bankPosts++; throw new Error("Unexpected banking POST"); }
+      assert.equal(config.method, "get");
+      if (config.params.codigoTransacao) return ok(config, [{ ...target.evidence, valorPago: 100, autenticacao: "SYNTHETIC_AUTH" }]);
+      assert.equal(config.params.codBarraLinhaDigitavel, target.evidence.codigoBarra);
+      byLine++;
+      return ok(config, invalidResponse);
+    }, async () => {
+      const replacement = await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor);
+      await authorizePaymentRequest(replacement.id, actor);
+      await assert.rejects(submitPaymentRequest(replacement.id, actor));
+      assert.equal(byLine, 1); assert.equal(bankPosts, 0);
+      const current = await db.collection("bankPaymentRequests").doc(replacement.id).get();
+      assert.equal(current.get("status"), "failed");
+      assert.equal(current.get("interRequestId"), undefined);
+      assert.equal((await target.expenseRef.get()).get("status"), "pending");
+      assert.equal((await target.expenseRef.get()).get("paidAt"), undefined);
+      assert.equal((await db.collection("expectedBankDebits").doc(`request_${replacement.id}`).get()).exists, false);
+    });
+  }
+});
+
+test("envio da nova versão recupera ordem manual já agendada para a linha sem POST bancário", async () => {
+  const target = await alreadyCancelledFixture("send-recover-existing");
+  await completeSubmissionFixture(target);
+  let byLine = 0; let bankPosts = 0;
+  await withBank(async (config) => {
+    if (config.method === "post") { bankPosts++; throw new Error("Unexpected banking POST"); }
+    assert.equal(config.method, "get");
+    if (config.params.codigoTransacao) return ok(config, [{ ...target.evidence, valorPago: 100 }]);
+    assert.equal(config.params.codBarraLinhaDigitavel, target.evidence.codigoBarra); byLine++;
+    return ok(config, [{ ...target.evidence, codigoTransacao: "synthetic-manual-order", statusPagamento: "AGENDADO", valorPago: 100,
+      dataPagamento: scheduledFor, aprovacoesNecessarias: 0, aprovacoesRealizadas: 0 }]);
+  }, async () => {
+    const replacement = await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor);
+    await authorizePaymentRequest(replacement.id, actor);
+    const result = await submitPaymentRequest(replacement.id, actor);
+    assert.equal(result.interRequestId, "synthetic-manual-order");
+    assert.equal(result.status, "scheduled");
+    assert.equal(byLine, 1); assert.equal(bankPosts, 0);
+    assert.equal((await target.expenseRef.get()).get("status"), "pending");
+    assert.equal((await target.expenseRef.get()).get("paidAt"), undefined);
+    assert.equal((await db.collection("expectedBankDebits").doc(`request_${replacement.id}`).get()).get("status"), "active");
+  });
 });
 
 test("mudança de vínculo, identidade ou liquidação depois do GET bloqueia substituição", async () => {
