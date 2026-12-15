@@ -1854,7 +1854,7 @@ export async function submitPaymentRequest(
     if (pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") await onReserved?.();
     if (pending.paymentRail === "barcode") {
       if (!pending.barcodeSnapshot) throw new Error("Os dados da linha digitável não estão disponíveis.");
-      const bankCandidates = (await findInterBarcodePaymentsByCode(pending.barcodeSnapshot.code))
+      const bankCandidates = (await findInterBarcodePaymentsByCode(pending.barcodeSnapshot.code, true))
         .filter((candidate) => !["REJEITADO", "RECUSADO", "CANCELADO"].includes(String(candidate.statusPagamento || "").toUpperCase()));
       if (pending.sourceType === "financial_inbox" && bankCandidates.some((candidate) =>
         mapInterBarcodeStatus(candidate.statusPagamento, pending.barcodeSnapshot.scheduledFor) === "paid")) {
