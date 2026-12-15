@@ -22,6 +22,8 @@ export const withdrawalClassificationSchema = z.discriminatedUnion("action", [
 export type WithdrawalClassificationInput = z.infer<typeof withdrawalClassificationSchema>;
 export type WithdrawalSource = SourceSettlement & {
   kind: "cash_withdrawal"; closureId: string; operatorId: string; lineId: string;
+  /** Data civil do fechamento que originou a sangria. */
+  settledOn: CashClosure["date"];
   movementId: string; occurredAt: string; pdvReason: string | null; identityVerified: boolean;
 };
 export type WithdrawalClassification = {
