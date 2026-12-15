@@ -6,7 +6,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CashClosuresAnalysisTab } from "../../src/features/financial/cash-closures/components/cash-closures-analysis-tab";
 import type { CashClosureMonthlySummary } from "../../src/features/financial/cash-closures/types";
-import { countingHubView, legacyCountingHref, COUNTING_HUB } from "../../src/features/financial/cash-counting-sessions/navigation";
+import { countingHubView, legacyCountingHref, countingCardHref, countingSessionHref, countingDepositHref, COUNTING_HUB } from "../../src/features/financial/cash-counting-sessions/navigation";
+import { CountingKanban } from "../../src/features/financial/cash-counting-sessions/components/counting-kanban";
+import { CountingKanbanReturn } from "../../src/features/financial/cash-counting-sessions/components/counting-kanban-return";
+import { demoCountSession } from "../helpers/deposit-count-ui-fixture";
 import { sessionKioskCards, closureDayStatus, monthDayStatuses, unitMonthStats, aggregateMonthlySummaries } from "../../src/features/financial/cash-closures/analysis";
 const read=(p:string)=>readFileSync(p,"utf8");
 Object.assign(globalThis, { React: ReactNamespace });
@@ -25,7 +28,35 @@ test("historical audit excludes missing days without inventing approvals or chan
 test("real navigation separates main financial counting from audit",()=>{
  const sidebar=read("src/components/sidebar.tsx");assert.ok(sidebar.indexOf('label: "Contagem para depósito"')<sidebar.indexOf('href: "__group:reconciliation"'));assert.match(sidebar,/label: "Auditoria de caixa"/);
  const audit=read("src/features/financial/cash-closures/components/cash-closures-overview-page.tsx");assert.match(audit,/<CashClosuresAnalysisTab/);assert.doesNotMatch(audit,/<CashClosuresSessionsTab|sessions\/new|api<.*cash-counting-sessions/);
- const detail=read("src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx");assert.match(detail,/cash-counting-sessions\?aba=depositos&sessionId=/);assert.doesNotMatch(detail,/<CashDepositsPage/);
+ const detail=read("src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx");assert.match(detail,/countingDepositHref\(session\.id\)/);assert.doesNotMatch(detail,/<CashDepositsPage/);
+});
+
+test("each kanban card resumes its authorized destination, including completed sessions", () => {
+ const cases = [
+  { phase: "count", status: "open", batch: "locked" },
+  { phase: "composition", status: "counted", batch: "locked" },
+  { phase: "assembly", status: "deposit_ready", batch: "locked" },
+  { phase: "payment", status: "deposit_ready", batch: "issued" },
+  { phase: "done", status: "completed", batch: "paid" },
+ ] as const;
+ for (const { phase, status, batch } of cases) {
+  const session = { ...demoCountSession(), status, batchIds: ["bag"], paidBatchCount: batch === "paid" ? 1 : 0 };
+  for (const canSeeDeposits of [true, false]) {
+   const expected = phase === "count" || !canSeeDeposits ? countingSessionHref(session.id) : countingDepositHref(session.id);
+   assert.equal(countingCardHref(session.id, phase, canSeeDeposits), expected);
+   const html = renderToStaticMarkup(createElement(CountingKanban, { sessions: [session], batches: [{ id: "bag", status: batch }], canSeeDeposits, period: "all" }));
+   const links = [...html.matchAll(/<a[^>]+href="([^"]+)"/g)].map(match => match[1].replaceAll("&amp;", "&"));
+   assert.deepEqual(links, [expected], `${phase}, deposit access: ${canSeeDeposits}`);
+  }
+ }
+ assert.equal(countingSessionHref("S1/a"), COUNTING_HUB + "/S1%2Fa");
+ assert.equal(countingDepositHref("S1/a"), COUNTING_HUB + "?aba=depositos&sessionId=S1%2Fa");
+});
+
+test("named return is a fixed kanban link, independent of history", () => {
+ const html = renderToStaticMarkup(createElement(CountingKanbanReturn));
+ assert.match(html, /Voltar ao Kanban/);
+ assert.ok(html.includes(`href="${COUNTING_HUB}"`));
 });
 
 test("new session cards use its linked units before the first dated count",()=>{
@@ -50,7 +81,7 @@ test("bank-only has no session link and cannot start a detail or pagination GET"
  const page=read("src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx");
  assert.match(page,/const canViewSession = permissions\.financial\?\.cashClosures\?\.view === true;/);
  assert.match(page,/const load = useCallback\(async \(background = false\) => \{\s*if \(!canViewSession\) return;\s*const request = readGuard\.beginFull\(\)/);
- assert.match(page,/\[api, sessionId, toast, readGuard, canViewSession\]/);
+ assert.match(page,/\[api, sessionId, readGuard, canViewSession\]/);
  assert.match(page,/async function loadMoreOperators\(\) \{\s*if \(!canViewSession \|\| !data\?\.nextOperatorCursor\) return;/);
  assert.match(page,/if \(!canViewSession\) return null;/);
 });

@@ -21,7 +21,8 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { todayInClosureTimezone } from "@/features/financial/cash-closures/date";
 import { formatBRL } from "@/features/financial/cash-closures/money";
-import { CashControlNavigation } from "@/features/financial/cash-closures/components/cash-control-navigation";
+import { CountingKanbanReturn } from "./counting-kanban-return";
+import { countingDepositHref } from "../navigation";
 
 import type { CashCountingSession, CashCountingSessionOperator } from "../types";
 import { DepositCountEntryDialog } from "./deposit-count-entry-dialog";
@@ -51,10 +52,14 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   const router = useRouter();
   const { firebaseUser, isDefaultAdmin, permissions } = useAuth();
   const canViewSession = permissions.financial?.cashClosures?.view === true;
+  // Session/unit access is checked by the GET; consultation and issuance remain separate.
+  const canViewDeposits = permissions.financial.cashDeposits.view === true;
   const api = useAuthenticatedApi();
   const { toast } = useToast();
   const [data, setData] = useState<Payload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [finishedHere, setFinishedHere] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [working, setWorking] = useState(false);
@@ -73,19 +78,20 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   const load = useCallback(async (background = false) => {
     if (!canViewSession) return;
     const request = readGuard.beginFull();
+    setLoadError("");
     setRefreshing(true);
     setLoadingMore(false);
     if (!background) setLoading(true);
     try {
       const next = await api<Payload>(`/api/financial/cash-counting-sessions/${sessionId}`);
       setData(current => readGuard.commit(request, current, () => next));
-    } catch (error) {
-      if (readGuard.isCurrent(request)) toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar a sessão." });
+    } catch {
+      if (readGuard.isCurrent(request)) setLoadError("Não foi possível carregar a sessão. Tente novamente.");
     } finally {
       if (readGuard.endFull(request)) setRefreshing(false);
       if (readGuard.isCurrent(request)) setLoading(false);
     }
-  }, [api, sessionId, toast, readGuard, canViewSession]);
+  }, [api, sessionId, readGuard, canViewSession]);
   useEffect(() => { void load(); return () => readGuard.invalidate(); }, [load, readGuard]);
 
   async function loadMoreOperators() {
@@ -123,9 +129,19 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   async function finishSession() {
     setWorking(true);
     try {
-      await api(`/api/financial/cash-counting-sessions/${sessionId}/finish`, { method: "POST", json: {} });
-      toast({ title: "Contagem encerrada. Informe agora as cédulas e moedas." });
-      router.push(`/dashboard/financial/cash-counting-sessions?aba=depositos&sessionId=${encodeURIComponent(sessionId)}`);
+      const { session: finishedSession } = await api<{ session: CashCountingSession }>(`/api/financial/cash-counting-sessions/${sessionId}/finish`, { method: "POST", json: {} });
+      // An older read must not put the successfully finalized session back into `open`.
+      readGuard.invalidate();
+      setData(current => current && finishedSession.id === sessionId ? { ...current, session: finishedSession } : current);
+      setConfirmFinish(false);
+      if (canViewDeposits) {
+        toast({ title: "Contagem encerrada. Informe agora as cédulas e moedas." });
+        router.push(countingDepositHref(sessionId));
+      } else {
+        setFinishedHere(true);
+        toast({ title: "Contagem finalizada." });
+        await load(true);
+      }
     } catch (error) {
       toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao encerrar a contagem." });
     } finally {
@@ -168,16 +184,20 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
   }, [canWarm, warmKiosk, warmDate, data?.session.id, api]);
 
   if (!canViewSession) return null;
-  if (loading) return <div className="flex h-64 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin" /></div>;
-  if (!data) return null;
+  const loadFailure = <div role="alert" aria-label="Carregamento da sessão" className="space-y-3 rounded-ds-card border border-ds-alert-border bg-ds-warn-bg p-4 text-sm text-ds-alert-ink">
+    <p>{loadError || "Não foi possível carregar a sessão. Tente novamente."}</p>
+    <Button type="button" variant="ds-secondary" disabled={refreshing} onClick={() => void load(!loading && !!data)}>Tentar novamente</Button>
+  </div>;
+  if (loading || !data) return <PageContainer variant="wide" surface className="space-y-5 pb-10">
+    <CountingKanbanReturn />
+    <PageHero kicker="Financeiro · Contagem para depósito" title="Sessão de contagem" subtitle="Consulte os malotes registrados na sessão." />
+    {loading ? <p role="status" aria-label="Carregamento da sessão" className="flex items-center gap-2 text-sm text-ds-ink-muted"><Loader2 className="h-4 w-4 animate-spin" aria-hidden />Carregando a sessão…</p> : loadFailure}
+  </PageContainer>;
   const { session, operators } = data;
   const canManageSession = session.openedBy === firebaseUser?.uid
     || isDefaultAdmin
     || permissions.financial.cashClosures.reopen;
   const canCount = permissions.financial.cashClosures.approve && canManageSession;
-  const canComposeDeposit = permissions.financial.cashDeposits.view
-    && permissions.financial.cashDeposits.issue
-    && canManageSession;
   const searchText = query.trim().toLowerCase();
   const filtering = searchText !== "" || unitFilter !== "all";
   const visibleOperators = operators.filter(operator => (unitFilter === "all" || operator.kioskId === unitFilter)
@@ -191,10 +211,9 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
 
 
   return <PageContainer variant="wide" surface className="space-y-5 pb-10">
-    <CashControlNavigation crumbs={[
-      { label: "Contagem para depósito", href: "/dashboard/financial/cash-counting-sessions" },
-      { label: `Sessão ${session.id.slice(0, 8)}` },
-    ]} />
+    <CountingKanbanReturn />
+    {loadError && loadFailure}
+    {finishedHere && !canViewDeposits && <p role="status" aria-label="Resultado da finalização" className="rounded-ds-card border border-ds-border bg-ds-ok-bg p-4 text-sm font-semibold text-ds-ok">Contagem finalizada. A sessão continua disponível para consulta. A preparação do depósito será feita por um perfil autorizado.</p>}
     <PageHero
       kicker="Financeiro · Contagem para depósito"
       title="Sessão de contagem"
@@ -205,14 +224,14 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
         {session.status === "open" && canCount && (units.length > 1
           ? <DropdownMenu><DropdownMenuTrigger asChild><Button variant="primary-page" size="md" disabled={!data.capabilities.registrationEnabled}><Plus className="mr-2 h-4 w-4" />Contar malote<ChevronDown className="ml-2 h-4 w-4" /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuLabel>Contar em</DropdownMenuLabel>{units.map(unit => { const count = unitRegisteredCount(session, unit.id); return <DropdownMenuItem key={unit.id} onSelect={() => setDialogUnit(unit)}><span className="flex-1">{unit.name}</span><span className="ml-4 text-xs text-ds-ink-faint">{count === null ? `${operators.filter(operator => operator.kioskId === unit.id).length} carregadas` : `${count} contagens`}</span></DropdownMenuItem>; })}</DropdownMenuContent></DropdownMenu>
           : <Button variant="primary-page" size="md" disabled={!data.capabilities.registrationEnabled} onClick={() => setDialogUnit(units[0] ?? null)}><Plus className="mr-2 h-4 w-4" />Contar malote</Button>)}
-        {session.status !== "open" && session.status !== "cancelled" && session.depositEligibleCents > 0 && canComposeDeposit && <Button asChild variant="primary-page" size="md"><Link href={`/dashboard/financial/cash-counting-sessions?aba=depositos&sessionId=${encodeURIComponent(session.id)}`}>Ir para depósitos<ArrowRight className="ml-2 h-4 w-4" /></Link></Button>}
+        {session.status !== "open" && session.status !== "cancelled" && canViewDeposits && <Button asChild variant="primary-page" size="md"><Link href={countingDepositHref(session.id)}>Ir para depósitos<ArrowRight className="ml-2 h-4 w-4" /></Link></Button>}
       </>}
     />
 
     {session.status === "open" && canCount && !data.capabilities.registrationEnabled && <p role="status" className="rounded-xl bg-ds-warn-bg p-3 text-sm text-ds-alert-ink">O registro de novas contagens está indisponível no momento. As contagens existentes continuam disponíveis.</p>}
     {session.status === "open" && !canCount && <div className="rounded-xl border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-sm text-ds-alert-ink">Você pode acompanhar esta sessão, mas somente o responsável ou quem possui permissão para reabrir sessões alheias pode fazer a contagem.</div>}
 
-    {session.status !== "open" && session.status !== "cancelled" && session.depositEligibleCents > 0 && canComposeDeposit && <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-ds-border bg-ds-ok-bg px-5 py-4"><span><strong className="block text-[15px] font-black text-ds-ok">Sessão de contagem finalizada.</strong><span className="mt-1 block text-xs font-semibold text-ds-ok">A composição de cédulas e moedas, a montagem e emissão dos boletos e o pagamento continuam em Depósitos.</span></span><Button asChild variant="primary-page" size="md"><Link href={`/dashboard/financial/cash-counting-sessions?aba=depositos&sessionId=${encodeURIComponent(session.id)}`}>Ir para depósitos<ArrowRight className="ml-2 h-4 w-4" /></Link></Button></div>}
+    {session.status !== "open" && session.status !== "cancelled" && canViewDeposits && <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-ds-border bg-ds-ok-bg px-5 py-4"><span><strong className="block text-[15px] font-black text-ds-ok">Sessão de contagem finalizada.</strong><span className="mt-1 block text-xs font-semibold text-ds-ok">A composição de cédulas e moedas, a montagem e emissão dos boletos e o pagamento continuam em Depósitos.</span></span><Button asChild variant="primary-page" size="md"><Link href={countingDepositHref(session.id)}>Ir para depósitos<ArrowRight className="ml-2 h-4 w-4" /></Link></Button></div>}
 
     {session.status === "open" && canCount && registrationOpen && session.lastDraftDate && session.lastDraftKioskId && units.some(unit => unit.id === session.lastDraftKioskId) && <div className="resume-bar group flex flex-wrap items-center justify-between gap-3.5 rounded-[18px] border border-ds-border bg-ds-warm py-3 pl-3.5 pr-4">
       <span className="flex min-w-0 items-center gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ds-accent-soft text-ds-accent-ink"><RotateCcw className="resume-icon h-4 w-4" aria-hidden /></span><span className="min-w-0"><strong className="block text-sm font-extrabold">Retomar de onde parou: malote de {formatCountDate(session.lastDraftDate)}</strong><span className="block truncate text-xs text-ds-ink-muted">{units.length > 1 ? `${units.find(unit => unit.id === session.lastDraftKioskId)?.name} · ` : ""}última atividade{session.lastDraftUpdatedAt ? ` em ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Belem" }).format(new Date(session.lastDraftUpdatedAt))}` : ""}</span></span></span>
@@ -246,8 +265,8 @@ export function CashCountingSessionPage({ sessionId }: { sessionId: string }) {
         </div>
         {session.status === "open" && canCount && <div className="space-y-3 rounded-[18px] border border-ds-border bg-ds-warm p-5">
           {confirmFinish
-            ? <div role="alertdialog" aria-label="Confirmar finalização" className="space-y-3"><strong className="block text-sm font-black">Finalizar a contagem?</strong><p className="text-sm text-ds-ink-muted">{session.finalizedOperatorCount} {session.finalizedOperatorCount === 1 ? "contagem" : "contagens"} · <b className="text-ds-ok">{formatBRL(session.depositEligibleCents)}</b> seguem para a composição do depósito. Não será possível registrar novos malotes nesta sessão.</p><div className="flex flex-wrap justify-end gap-2"><Button variant="outline" size="sm" disabled={working} onClick={() => setConfirmFinish(false)}>Voltar</Button><Button variant="primary-modal" size="sm" disabled={working} onClick={() => void finishSession()}>{working && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Finalizar e ir para Depósitos</Button></div></div>
-            : <><Button variant="primary-modal" size="md" className="w-full" disabled={working || session.finalizedOperatorCount === 0} onClick={() => setConfirmFinish(true)}><CheckCircle2 className="mr-2 h-4 w-4" />Finalizar sessão de contagem</Button>{session.finalizedOperatorCount === 0 && <span className="block text-xs font-semibold text-ds-ink-faint">Registre ao menos uma contagem para finalizar.</span>}<span className="block text-xs text-ds-ink-muted">Depois de finalizar, a composição de cédulas e moedas, a montagem e emissão dos boletos e o pagamento continuam em Depósitos.</span></>}
+            ? <div role="alertdialog" aria-label="Confirmar finalização" className="space-y-3"><strong className="block text-sm font-black">Finalizar a contagem?</strong><p className="text-sm text-ds-ink-muted">{session.finalizedOperatorCount} {session.finalizedOperatorCount === 1 ? "contagem" : "contagens"} · <b className="text-ds-ok">{formatBRL(session.depositEligibleCents)}</b> ficam registrados para a composição do depósito. Não será possível registrar novos malotes nesta sessão.</p><div className="flex flex-wrap justify-end gap-2"><Button variant="outline" size="sm" disabled={working} onClick={() => setConfirmFinish(false)}>Voltar</Button><Button variant="primary-modal" size="sm" disabled={working} onClick={() => void finishSession()}>{working && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{canViewDeposits ? "Finalizar e ir para Depósitos" : "Finalizar contagem"}</Button></div></div>
+            : <><Button variant="primary-modal" size="md" className="w-full" disabled={working || session.finalizedOperatorCount === 0} onClick={() => setConfirmFinish(true)}><CheckCircle2 className="mr-2 h-4 w-4" />Finalizar sessão de contagem</Button>{session.finalizedOperatorCount === 0 && <span className="block text-xs font-semibold text-ds-ink-faint">Registre ao menos uma contagem para finalizar.</span>}<span className="block text-xs text-ds-ink-muted">{canViewDeposits ? "Depois de finalizar, a composição de cédulas e moedas, a montagem e emissão dos boletos e o pagamento continuam em Depósitos." : "Depois de finalizar, a sessão continua disponível para consulta. Um perfil com acesso a depósitos dará continuidade."}</span></>}
           {session.finalizedOperatorCount === 0 && !confirmFinish && <Button variant="danger-link" size="sm" disabled={working} onClick={() => setCancelOpen(true)}>Cancelar sessão</Button>}
         </div>}
       </aside>
