@@ -70,6 +70,7 @@ internal fun readableStatus(status: String?) = when (status) {
     var sentRevision by remember(competence) { mutableStateOf<Int?>(null) }
     var openSent by remember(competence) { mutableStateOf(false) }
     var closeSent by remember(competence) { mutableStateOf(false) }
+    var chosenRubrics by remember(competence) { mutableStateOf(setOf<String>()) }
 
     val signatureStatus = state.signature?.status
     val conversations = state.conversations
@@ -91,7 +92,7 @@ internal fun readableStatus(status: String?) = when (status) {
         val revision = activeThread?.conversation?.revision
         if (sent != null && revision != null && revision > sent) { draft = ""; sentRevision = null }
     }
-    LaunchedEffect(activeId) { if (openSent && activeId != null) { draft = ""; openSent = false; selectedConversation = null } }
+    LaunchedEffect(activeId) { if (openSent && activeId != null) { draft = ""; openSent = false; selectedConversation = null; chosenRubrics = emptySet() } }
     LaunchedEffect(activeId, conversations) {
         if (closeSent && conversations != null && activeId == null) {
             closeSent = false; closeReason = ""; closeResult = null; section = SECTION_MONTH
@@ -139,7 +140,7 @@ internal fun readableStatus(status: String?) = when (status) {
     val released = detail != null && detail.status != "not_available"
     val decisionFooter: @Composable ColumnScope.() -> Unit = {
         PayrollDecisionFooter(
-            footer = payrollFooterState(signatureStatus, conversations),
+            footer = payrollFooterState(signatureStatus, conversations, state.signature?.rectificationPending == true),
             signatureStatus = signatureStatus,
             signedAvailable = state.signature?.signedAvailable == true,
             busy = state.busy,
@@ -171,7 +172,7 @@ internal fun readableStatus(status: String?) = when (status) {
                         Field("Sua dúvida (mínimo 10 caracteres)", draft, !state.busy) { draft = it }
                         Action("Enviar", state.busy, enabled = draft.trim().length >= 10) {
                             openSent = true
-                            vm.action("open", draft)
+                            vm.action("open", draft, rubricCodes = chosenRubrics.toList())
                         }
                     }
                     signatureStatus == "signed" || signatureStatus == "refused" ->
@@ -183,7 +184,8 @@ internal fun readableStatus(status: String?) = when (status) {
             },
             onRefresh = { vm.refreshMonth(); target?.let { vm.conversation(it) } },
             showConnectivityNotice = false) {
-            PayrollChat(vm, state, thread, target) { selectedConversation = it }
+            PayrollChat(vm, state, thread, target, state.detail?.printed?.lines.orEmpty(), chosenRubrics,
+                { code -> chosenRubrics = if (code in chosenRubrics) chosenRubrics - code else chosenRubrics + code }) { selectedConversation = it }
         }
         section == SECTION_CLOSE && released -> Page("payroll-close-$competence", feedback, back,
             header = { TopBar("Finalizar conversa", busy = state.busy, onBack = back, kicker = periodTitle(competence)) },
@@ -293,6 +295,11 @@ internal fun readableStatus(status: String?) = when (status) {
             else -> StatusChip(payrollSignatureSeal(signatureStatus), Tokens.info, Tokens.infoBg)
         }
         Text("Empregador: ${detail.point?.employer?.legalName ?: "conforme documento"}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+    }
+    if (state.signature?.rectificationPending == true && signatureStatus == "not_started") CardBlock {
+        Text("Correção em andamento", style = MaterialTheme.typography.titleMedium)
+        Text("O RH reconheceu rubrica a corrigir neste recibo. Assinar e recusar ficam bloqueados até chegar o recibo corrigido.",
+            color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
     }
     PayrollPayments(vm, state, openPdf)
     val others = payrollOtherTotals(totals)
@@ -445,7 +452,7 @@ internal fun readableStatus(status: String?) = when (status) {
     when (footer) {
         PayrollFooterState.Loading -> Text("Carregando a situação da assinatura…", color = Tokens.muted)
         PayrollFooterState.Decide -> when (confirmation) {
-            "sign" -> InlineConfirmation("Pedir o seu link pessoal para assinar no provedor?", busy, { onConfirmation(null) }, "Abrir assinatura", onSign)
+            "sign" -> InlineConfirmation("Tem certeza que quer assinar? Você vai receber o seu link pessoal para assinar no provedor.", busy, { onConfirmation(null) }, "Sim, assinar", onSign)
             "refuse" -> CardBlock {
                 Text("Depois de confirmar, não será possível assinar. O pagamento não muda.")
                 Field("Motivo (mínimo 10 caracteres)", refusalReason, !busy, onChange = onRefusalReason)
@@ -465,6 +472,12 @@ internal fun readableStatus(status: String?) = when (status) {
             Text("Finalize a conversa para assinar ou não.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
             Action("Conversar com o RH", busy, secondary = true, onClick = onChat)
         }
+        PayrollFooterState.RectificationPending -> {
+            Action("Assinar contracheque", busy, enabled = false) {}
+            Text("O RH reconheceu uma correção neste recibo. Assinar e recusar ficam bloqueados até chegar o recibo corrigido.",
+                color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
+            Action("Conversar com o RH", busy, secondary = true, onClick = onChat)
+        }
         PayrollFooterState.ContinueSignature -> Action("Continuar assinatura", busy, onClick = onContinue)
         PayrollFooterState.InProgress -> Text("${readableStatus(signatureStatus)}. Puxe a tela para atualizar.", color = Tokens.muted)
         PayrollFooterState.Signed -> if (signedAvailable) Action("Baixar PDF assinado", busy, onClick = onSignedPdf)
@@ -474,19 +487,40 @@ internal fun readableStatus(status: String?) = when (status) {
 }
 
 @Composable private fun PayrollChat(vm: PayrollViewModel, state: PayrollState, thread: PayrollConversationDetail?,
-    target: String?, onSelect: (String) -> Unit) {
+    target: String?, lines: List<PayrollLine>, chosen: Set<String>, onToggleRubric: (String) -> Unit, onSelect: (String) -> Unit) {
     val list = state.conversations
     if (list == null) { Text("Carregando conversas…", color = Tokens.muted); return }
-    if (target == null) EmptyState("Escreva sua dúvida sobre este mês", "O RH responde por aqui.")
-    else if (thread == null) Text("Carregando a conversa…", color = Tokens.muted)
+    if (target == null) {
+        EmptyState("Escreva sua dúvida sobre este mês", "O RH responde por aqui.")
+        val choices = lines.filter { !it.code.isNullOrBlank() }
+        if (choices.isNotEmpty()) CardBlock {
+            Text("Sobre quais rubricas? (opcional)", style = MaterialTheme.typography.titleMedium)
+            choices.forEach { line -> RubricChoice(line, line.code in chosen, !state.busy) { onToggleRubric(line.code.orEmpty()) } }
+        }
+    } else if (thread == null) Text("Carregando a conversa…", color = Tokens.muted)
     else {
         val conversation = thread.conversation
-        Text(if (conversation.status != "open") listOfNotNull("Conversa encerrada", payrollConversationResultLabel(conversation.result)).joinToString(" · ")
-            else if (conversation.waitingFor == "hr") "O prazo de 48 horas está pausado enquanto o RH responde."
-            else "Aguardando sua resposta.${payrollDateTime(conversation.deadlineAt)?.let { " Prazo: $it." } ?: " Confira o prazo com o RH."}",
-            color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+        Text(payrollConversationHint(conversation), color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+        if (conversation.rubrics.isNotEmpty()) CardBlock {
+            Text("Rubricas em conversa", style = MaterialTheme.typography.titleMedium)
+            conversation.rubrics.forEach { rubric -> Text("${rubric.name}${rubric.code.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}", color = Tokens.ink) }
+        }
+        val pending = payrollPendingSummary(conversation, thread.messages.items)
         state.nextMessageCursor?.let { Action("Mensagens anteriores", state.busy, secondary = true) { vm.conversation(conversation.id, true) } }
-        thread.messages.items.sortedBy { it.sequence }.forEach { message -> MessageBubble(message) }
+        thread.messages.items.sortedBy { it.sequence }.forEachIndexed { index, message ->
+            if (message.kind == "summary") SummaryCard(message, pending?.id == message.id, state.busy,
+                onConfirm = { vm.action("confirmSummary", summaryId = message.id) },
+                onDoubt = { text -> vm.action("requestReview", text, summaryId = message.id) })
+            else MessageBubble(message, index)
+        }
+        if (conversation.status == "open" && state.conversations?.activeConversationId == conversation.id) {
+            val addable = payrollRubricsAvailable(lines, conversation.rubrics.map { it.code })
+            if (addable.isNotEmpty()) {
+                SectionLabel("Incluir outra rubrica na conversa")
+                addable.forEach { line -> Action("Incluir: ${line.description}", state.busy, secondary = true) {
+                    vm.action("addRubric", rubricCodes = listOf(line.code.orEmpty())) } }
+            }
+        }
     }
     val otherConversations = list.items.filter { it.id != target }
     if (otherConversations.isNotEmpty()) SectionLabel("Outras conversas deste mês")
@@ -496,16 +530,64 @@ internal fun readableStatus(status: String?) = when (status) {
     list.nextCursor?.let { Action("Conversas anteriores", state.busy, secondary = true) { vm.loadMoreConversations() } }
 }
 
-@Composable private fun MessageBubble(message: PayrollMessage) {
+@Composable private fun RubricChoice(line: PayrollLine, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(if (selected) Tokens.accentSoft else Tokens.surface)
+        .border(if (selected) 2.dp else 1.dp, if (selected) Tokens.accent else Tokens.border, shape)
+        .selectable(selected, enabled, Role.Checkbox, onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(if (selected) "✓" else "○", color = if (selected) Tokens.accent else Tokens.muted)
+        Column(Modifier.weight(1f)) {
+            Text(line.description, fontWeight = FontWeight.SemiBold)
+            Text(listOfNotNull(line.code, line.reference).joinToString(" · "), color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+        }
+        Text(moneyCents(line.amountCents), fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Resumo do RH: a colaboradora confirma ("Está esclarecido") ou pede revisão ("Ainda tenho dúvida"), com texto obrigatório. */
+@Composable private fun SummaryCard(message: PayrollMessage, pending: Boolean, busy: Boolean, onConfirm: () -> Unit, onDoubt: (String) -> Unit) {
+    var doubting by rememberSaveable(message.id) { mutableStateOf(false) }
+    var doubt by rememberSaveable(message.id) { mutableStateOf("") }
+    CardBlock(selected = pending) {
+        Text("Resumo do RH", style = MaterialTheme.typography.titleMedium)
+        message.authorName?.let { Text("Enviado por $it · ${payrollDateTime(message.at) ?: ""}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
+        message.summary?.items.orEmpty().forEach { item ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    StatusChip(payrollRubricStatusLabel(item.status), if (item.status == "rectify") Tokens.warning else Tokens.ok,
+                        if (item.status == "rectify") Tokens.warningBg else Tokens.okBg)
+                }
+                item.conclusion?.let { Text(it, color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        if (pending) {
+            if (!doubting) {
+                Action("Está esclarecido", busy, onClick = onConfirm)
+                Action("Ainda tenho dúvida", busy, secondary = true) { doubting = true }
+            } else {
+                Field("Qual é a sua dúvida?", doubt, !busy) { doubt = it }
+                Action("Pedir revisão ao RH", busy, enabled = doubt.isNotBlank()) { onDoubt(doubt) }
+                Action("Voltar", busy, secondary = true) { doubting = false }
+            }
+        } else payrollSummaryStateLabel(message.state)?.let { Text(it, color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable private fun MessageBubble(message: PayrollMessage, index: Int) {
     val mine = message.authorRole != "hr"
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-        Column(Modifier.fillMaxWidth(.86f).background(if (mine) Tokens.accentSoft else Tokens.surface, RoundedCornerShape(16.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom) {
+        if (!mine) { PersonBadge(message.authorName ?: "RH", message.authorPhotoUrl, index, size = 32); Spacer(Modifier.width(6.dp)) }
+        Column(Modifier.fillMaxWidth(.8f).background(if (mine) Tokens.accentSoft else Tokens.surface, RoundedCornerShape(16.dp))
             .border(1.dp, if (mine) Tokens.accentSoft else Tokens.border, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (mine) "Você" else message.authorName ?: "RH", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
             Text(message.text)
             payrollDateTime(message.at)?.let { Text(it, color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
         }
+        if (mine) { Spacer(Modifier.width(6.dp)); PersonBadge(message.authorName ?: "Você", message.authorPhotoUrl, index + 1, size = 32) }
     }
 }
 
