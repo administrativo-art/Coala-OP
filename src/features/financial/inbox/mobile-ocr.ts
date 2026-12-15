@@ -29,6 +29,7 @@ export function readFiscalOcrParties(text: string) {
   const recipient = new Set<string>();
   let issuerLines: string[] = [];
   let hasPartyHeading = false;
+  let hasRecipientHeading = false;
   let ambiguousHeading = false;
   let block: Set<string> | null = null;
   let remaining = 0;
@@ -37,6 +38,7 @@ export function readFiscalOcrParties(text: string) {
     const startsRecipient = recipientHeading.test(line);
     if (startsIssuer || startsRecipient) {
       hasPartyHeading = true;
+      if (startsRecipient) hasRecipientHeading = true;
       // The standard DANFE heading "DESTINATÁRIO / REMETENTE" introduces the recipient.
       const heading = line.replace(/^DESTINAT[AÁ]RIO\s*\/\s*REMETENTE\b/i, "DESTINATÁRIO");
       if (startsIssuer ? /\b(?:DESTINAT[AÁ]RIO|TOMADOR|CONSUMIDOR)\b/i.test(heading)
@@ -55,7 +57,7 @@ export function readFiscalOcrParties(text: string) {
     const [id] = party;
     return !ambiguousHeading && party.size === 1 && id !== undefined && validCnpj(id) && !other.has(id) ? id : null;
   };
-  return { issuerTaxId: singleValid(issuer, recipient), recipientTaxId: singleValid(recipient, issuer), issuerLines, hasPartyHeading };
+  return { hasRecipientHeading, issuerTaxId: singleValid(issuer, recipient), recipientTaxId: singleValid(recipient, issuer), issuerLines, hasPartyHeading };
 }
 
 function date(text: string) {

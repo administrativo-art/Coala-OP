@@ -26,7 +26,7 @@ function originHarness() {
   const financialDb = { getAll: async (...refs: FinancialReference[]) => refs.map(ref => ({ id: ref.id, ref, exists: false, get: () => undefined })),
     collection: (name: string) => {
       const query = {
-        doc: (id: string) => ({ id, parent: { id: name }, get: async () => {
+        doc: (id: string) => ({ id, parent: { id: name }, collection: (child: string) => financialDb.collection(child), get: async () => {
           assert.equal(name, "cashAuditConfigs");
           assert.equal(id, "w");
           const configDoc = configs.get(id);

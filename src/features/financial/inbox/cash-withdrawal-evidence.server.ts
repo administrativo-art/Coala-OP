@@ -7,6 +7,7 @@ import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { canAccessUnit } from "@/lib/unit-access";
 import { AppError } from "@/lib/observability/app-error";
+import { readWithdrawalFinancialOrigin } from "@/features/financial/cash-closures/withdrawal-evidence-origin.server";
 import { resolveLocalPurchaseWithdrawal } from "@/features/purchasing/local-purchase-withdrawals.server";
 import { mobileInboxDocumentId, mobileInboxUploadMetadataSchema, mobilePurchaseAnalysisResult, type DetectedMobileInboxFile, type MobileInboxUploadMetadata } from "./mobile-upload";
 import { parseMobilePurchaseOcr } from "./mobile-ocr";
@@ -115,7 +116,7 @@ export async function ingestCashWithdrawalEvidence(params: { actor: ServerUserCo
   let resolvedSource: WithdrawalSnapshot | null = null;
   if (previousArchive.exists) archiveCheckpoint(previousArchive.data()!, binding, identity, documentId);
   else {
-    try { resolvedSource = { ...await resolveLocalPurchaseWithdrawal({ workspaceId: actor.workspace_id, unitId, sourceId, date }), workspaceId: actor.workspace_id, unitId }; }
+    try { resolvedSource = { ...await resolveLocalPurchaseWithdrawal({ workspaceId: actor.workspace_id, unitId, sourceId, date, allowCoveredHistory: true }), workspaceId: actor.workspace_id, unitId }; }
     catch (error) {
       // A concurrent request can create the permanent ledger between the first read and source validation.
       const concurrent = await archiveRef.get();
@@ -131,6 +132,9 @@ export async function ingestCashWithdrawalEvidence(params: { actor: ServerUserCo
       : resolvedSource ? { source: resolvedSource, capture: captureInput } : fail("ARCHIVE_MISSING");
     const { source } = checkpoint;
     assertUnitAttribution(source);
+    const financial = await readWithdrawalFinancialOrigin(source, transaction);
+    if (financial.kind === "conflict") fail("FINANCIAL_ORIGIN_UNPROVEN");
+    if (financial.kind === "settled" && evidence.get("submissionIds")?.length) fail("PHOTO_ALREADY_STORED");
     if (evidence.exists && (evidence.get("workspaceId") !== actor.workspace_id || evidence.get("unitId") !== unitId
       || evidence.get("businessDate") !== date || evidence.get("source.fingerprint") !== source.fingerprint)) fail("SOURCE_CHANGED");
     if (evidence.get("submissionIds")?.length >= 20 && !evidence.get("submissionIds").includes(documentId)) fail("DOCUMENT_LIMIT");
@@ -189,10 +193,13 @@ export async function ingestCashWithdrawalEvidence(params: { actor: ServerUserCo
     }
     if (held.exists && (held.get("cashEvidenceIdentity") !== identity || held.get("status") === "cancelled")) fail("RESERVATION_CHANGED");
     if (evidence.exists && evidence.get("source.fingerprint") !== source.fingerprint) fail("SOURCE_CHANGED");
+    const financial = await readWithdrawalFinancialOrigin(source, transaction);
+    if (financial.kind === "conflict") fail("FINANCIAL_ORIGIN_UNPROVEN");
     const submissions: string[] = evidence.get("submissionIds") ?? [];
+    if (financial.kind === "settled" && submissions.length) fail("PHOTO_ALREADY_STORED");
     if (submissions.length >= 20 && !submissions.includes(documentId)) fail("DOCUMENT_LIMIT");
     const auditConfig = cashAuditConfigSchema.safeParse(configDoc.get("config"));
-    const window = auditConfig.success && auditConfig.data.enabled && auditConfig.data.unitIds.includes(unitId)
+    const window = auditConfig.success && auditConfig.data.unitIds.includes(unitId)
       ? cashAuditWindowForDay(auditConfig.data, date) : null;
     const runRef = window ? db.collection("cashAuditWindows").doc(hashAudit([actor.workspace_id, unitId, window.from, window.through])) : null;
     const run = runRef ? await transaction.get(runRef) : null;

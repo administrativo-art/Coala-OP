@@ -113,3 +113,5 @@ de forma geral. Atualmente, a lista inclui `administrativo@coalashakes.com` e
 ## Limites de homologação
 
 Compilação/testes locais não comprovam Firebase real, atestação de hardware validando o APK release, câmera física, biometria real nem atualização Go sobre Go. O responsável autorizou retirar o legado antes desse aceite por não haver usuários; as lacunas continuam explicitadas na matriz, sem equivaler a homologação de produção.
+
+Busca histórica de sangria: a disponibilidade e os limites de datas vêm de `history` na resposta recente. O cliente pagina por cursor até o servidor indicar fim e usa o dia original da sangria no envio da foto. A busca não lança estoque. Release local preparado para esta alteração: 0.3.60/code65, mantendo minVersionCode63 e o certificado anterior; publicação depende do fluxo do repositório.

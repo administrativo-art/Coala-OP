@@ -50,3 +50,17 @@ export type OpenLocalPurchaseWithdrawal = {
   /** Motivo digitado no PDV ao fazer a sangria; nulo quando o PDV não o envia. */
   reason: string | null;
 };
+
+const withdrawalDtoSchema = z.object({ sourceId: z.string().regex(/^[a-f0-9]{64}$/), unitId: z.string().min(1),
+  unitName: z.string(), date: isoDate, time: z.string().nullable(), amountCents: z.number().int().nonnegative(),
+  operatorName: z.string().nullable(), reason: z.string().nullable() }).strict();
+const withdrawalWindowSchema = z.object({ from: isoDate, to: isoDate }).strict();
+export const recentWithdrawalResponseSchema = z.object({ withdrawals: z.array(withdrawalDtoSchema),
+  awaitingPurchases: z.array(z.object({ id: z.string(), unitId: z.string(), supplierName: z.string(), purchaseDate: isoDate,
+    totalCents: z.number().int().nonnegative() }).strict()), window: withdrawalWindowSchema, partial: z.boolean(),
+  cashWithdrawalCapture: z.object({ version: z.number().int(), mode: z.string(), requiresPurchaseConfirmation: z.boolean(),
+    automaticAuditConfigured: z.boolean(), manualFinancialTreatment: z.boolean(), auditConfiguredUnitIds: z.array(z.string()).optional() }).strict().optional(),
+  history: z.array(z.object({ unitId: z.string(), unitName: z.string(), from: isoDate, to: isoDate }).strict()).optional() }).strict();
+export const historicalWithdrawalResponseSchema = z.object({ withdrawals: z.array(withdrawalDtoSchema),
+  nextCursor: z.string().regex(/^[a-f0-9]{64}$/).nullable(), window: withdrawalWindowSchema,
+  partial: z.literal(false) }).strict();

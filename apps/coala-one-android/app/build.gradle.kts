@@ -45,8 +45,8 @@ android {
         applicationId = "coalaone.go"
         minSdk = 26
         targetSdk = 36
-        versionCode = configured("COALA_VERSION_CODE", "64").toInt()
-        versionName = configured("COALA_VERSION_NAME", "0.3.59")
+        versionCode = configured("COALA_VERSION_CODE", "65").toInt()
+        versionName = configured("COALA_VERSION_NAME", "0.3.60")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", quoted(configured("COALA_API_BASE_URL", "https://op.coalashakes.com")))
         buildConfigField("String", "FIREBASE_API_KEY", quoted(configured("COALA_FIREBASE_API_KEY")))

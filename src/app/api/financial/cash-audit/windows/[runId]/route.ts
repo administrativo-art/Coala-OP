@@ -76,6 +76,9 @@ export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
             url: `/api/documents/archive/sources/cashWithdrawalEvidence/file?id=${encodeURIComponent(evidenceId)}` };
       }
     }
+    const decisionOrigin = row.get("decisionOrigin");
+    const ruleId = row.get("ruleId") ?? null;
+    const classified = ruleId || (decisionOrigin === "documented_occurrence" && row.get("state") === "verified");
     return { sourceId: row.get("sourceId"), fingerprint: row.get("fingerprint"), closureId: row.get("closureId"),
       operatorId: row.get("operatorId"), unitId: row.get("unitId"), day: row.get("day"),
       state: row.get("state"), reason: row.get("reason"), amountCents: row.get("amountCents") ?? null,
@@ -84,12 +87,14 @@ export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
       treatmentProof: row.get("treatmentProof") ?? null, expenseId: row.get("expenseId") ?? null,
       purchaseId: row.get("purchaseId") ?? null,
       evidenceId: document.status === "available" ? evidenceId : null, document,
-      classification: row.get("ruleId") ? { kind: row.get("ruleKind") ?? "approved_rule", ruleId: row.get("ruleId"),
+      classification: classified ? { kind: row.get("ruleKind") ?? "approved_rule", ruleId,
         description: row.get("classificationDescription") ?? null } : { kind: "pending", ruleId: null, description: null },
       operatorState: operatorStates.get(`${row.get("closureId")}\u0000${row.get("operatorId")}`) ?? "unavailable",
       manualReference: { closureId: row.get("closureId"), sourceId: row.get("sourceId"),
         url: `/dashboard/financial/cash-closures/${encodeURIComponent(security.input.unitId)}/${row.get("day").replaceAll("-", "/")}` },
-      ruleId: row.get("ruleId") ?? null, ruleVersion: row.get("ruleVersion") ?? null } satisfies CashAuditDecisionDto;
+      ruleId, ruleVersion: row.get("ruleVersion") ?? null,
+      ...(decisionOrigin === "documented_occurrence" || decisionOrigin === "approved_rule" ? { decisionOrigin } : {}),
+      ...(typeof row.get("planHash") === "string" ? { planHash: row.get("planHash") } : {}) } satisfies CashAuditDecisionDto;
   }));
   return NextResponse.json({ window: { id: run.id, from: run.get("from"), through: run.get("through"), status: run.get("status"),
     pending: run.get("pending"), pendingDays: run.get("pendingDays") ?? 0,

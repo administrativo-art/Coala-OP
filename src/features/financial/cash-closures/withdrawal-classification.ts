@@ -39,7 +39,7 @@ export type WithdrawalClassification = {
   /** Troco devolvido ao caixa por suprimento: a despesa quitada é a sangria menos este valor. */
   changeReturnedCents?: number;
   changeSupplyEvidence?: { movementId: string; movementFingerprint: string }[];
-  auditEvidence?: { messageId: string; archiveId: string; sha256: string; ruleVersion: string };
+  auditEvidence?: { messageId: string; archiveId: string; sha256: string; ruleVersion: string; planHash?: string; policy?: string };
   active: boolean;
   revision: number;
   updatedAt: string;

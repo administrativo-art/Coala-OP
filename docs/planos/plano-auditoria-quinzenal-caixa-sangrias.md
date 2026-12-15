@@ -1,6 +1,12 @@
 # Sangrias e auditoria quinzenal do caixa
 
-## Encerramento — 15/12/2026
+## Correção de abrangência e foto tardia — 15/12/2026
+
+A entrega anterior habilitou as quatro unidades, mas ainda exigia regra prévia por fornecedor e unidade para classificar automaticamente. A única regra inicial cobria Marvi/Matriz. Além disso, a fila já sabia reabrir o dia original, enquanto a lista e o POST bloqueavam novos envios fora dos quatorze dias recentes. Assim, uma sangria de 05/12 sem foto não podia receber a evidência em 20/12 pelo fluxo publicado naquela entrega.
+
+A correção usa seleção histórica por unidade e dia coberto, revalidação do fechamento com o PDV e prioridade para reavaliação na janela original. O modo de classificação por ocorrência pode registrar compras de fornecedor novo quando a nota e a entrada original integral da contagem comprovam a compra. Regras aprovadas aplicáveis conservam sua prioridade. Despesas diretas por ocorrência ficam em revisão porque as leituras fiscais disponíveis não comprovam de forma independente a natureza do serviço. Casos com prova ausente ou ambígua também permanecem pendentes. A ativação desse modo depende de alteração explícita da configuração após implantação. Datas, unidades, agenda, quotas e a regra já cadastrada permanecem no escopo acordado. [Contrato da auditoria](../engineering/flows/cash-audit.md) · [Captura histórica](../engineering/flows/purchasing-order-receipt.md#sangria-captura-documental)
+
+## Encerramento da primeira publicação — 15/12/2026
 
 As duas fases foram publicadas. A fase 1 recebe a foto da sangria, guarda o original privado no Acervo e registra o estado `awaiting_audit`. A rotina quinzenal da fase 2 foi publicada e habilitada em produção.
 
@@ -11,6 +17,8 @@ As duas fases foram publicadas. A fase 1 recebe a foto da sangria, guarda o orig
 - A auditoria vincula somente uma entrada real da contagem concluída, com movimento original único e integral. Entradas legadas sem prova e entradas divididas em vários movimentos ficam pendentes. O executor não gera movimento de estoque. Nenhuma auditoria financeira real foi disparada manualmente para teste.
 
 A conferência de publicação e ativação está registrada. Os registros privados preservam as evidências de implantação e ativação, e o encerramento local inclui arquivar e conferir esses registros e verificar a remoção do worktree com as branches preservadas. O contrato em vigor está no [guia da auditoria de caixa](../engineering/flows/cash-audit.md).
+
+A evolução do contrato inclui foto de sangria já liquidada quando a origem e o efeito existente podem ser conferidos. O envio volta ao dia original para revisão documental e conserva o lançamento. A ativação legada exige alguma regra aprovada. No modo por ocorrência, o destinatário informado só é confirmado por cadastro fiscal autoritativo ou aprovação exata da unidade.
 
 ## Histórico de 14/12/2026
 
@@ -53,3 +61,11 @@ Shuri acrescentou catálogo administrativo por natureza e unidade, produto por p
 ### Checkpoint de interface — 14/12/2026
 
 O formulário web agora usa os catálogos reais para unidades, contas, centros, produtos paginados e sangrias comprovadas; salva regras com CAS e versão calculada no servidor. A ativação é decisão explícita do administrador na configuração persistida. O detalhe distingue original e tratamento, usa arquivo autenticado do Acervo e abre o fechamento com a sangria selecionada. Próxima etapa: Nemo executar o E2E dirigido no emulador `demo-`, corrigir falhas observadas e validar a descoberta pessoal live pendente antes de anunciar cobertura do histórico de atores. Nada foi ativado em produção.
+
+### Interface da correção geral — candidata local de 15/12/2026
+
+A política `documented_occurrence_v1` é oferecida como escolha explícita na configuração web. Ela permite habilitar a rotina sem regras aprovadas; quando houver regra exata, ela continua prioritária. A opção legada mantém sua exigência de regras. O detalhe mostra se a decisão veio de regra aprovada ou de documento/cadastros/contagem da ocorrência, e conserva pendência quando a prova falta. Essa opção não significa aprovação recorrente de fornecedor novo.
+
+O Coala Go mantém a lista recente e oferece busca histórica por unidade/data apenas dentro de `history` recebido do servidor. A paginação pode ter página vazia com cursor. Seleção e envio conservam a data original da sangria, sem classificação ou entrada de insumo pelo operador. A captura tardia de 05/12 enviada em 20/12 deve reabrir o mesmo dia e vincular contagem 05/12; o efeito financeiro é único conforme as reservas/revalidações do backend. A verificação de UI, APK e E2E local é registrada no chamado; não equivale a ativação, piloto físico ou publicação.
+
+A validação local de 15/12 fechou com APK assinado 0.3.60/code65 e certificado anterior, testes JVM/Compose no AVD e E2E web demo. A publicação, o opt-in por CAS e a observação em produção continuam etapas de Nemo após as revisões independentes. O backend da candidata ainda aceita por API `enabled` sem regras no modo legado; a interface bloqueia essa combinação e o executor mantém `APPROVED_RULE_MISSING`. Trinity deve avaliar o refinement do contrato do servidor antes da promoção.

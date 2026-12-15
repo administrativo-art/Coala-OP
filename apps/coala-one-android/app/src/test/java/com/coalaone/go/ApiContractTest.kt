@@ -29,6 +29,37 @@ import java.io.File
 
 class ApiContractTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = true }
+    @Test fun historicalWithdrawalUsesOriginalCivilDayAndEmptyPageCursor() = runTest {
+        val source = "a".repeat(64)
+        val cursor = "b".repeat(64)
+        MockWebServer().use { server ->
+            val api = Retrofit.Builder().baseUrl(server.url("/"))
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build().create(ApiService::class.java)
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{
+                "withdrawals":[],"awaitingPurchases":[],"window":{"from":"2026-12-06","to":"2026-12-20"},
+                "partial":false,"history":[{"unitId":"unit-a","unitName":"Matriz","from":"2026-12-01","to":"2026-12-20"}]
+            }"""))
+            val recent = api.withdrawals()
+            assertEquals("2026-12-01", recent.history.single().from)
+            assertEquals("/api/purchasing/local-purchases/withdrawals", server.takeRequest().path)
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{
+                "withdrawals":[],"nextCursor":"$cursor","window":{"from":"2026-12-05","to":"2026-12-05"},"partial":false
+            }"""))
+            val empty = api.historicalWithdrawals("unit-a", "2026-12-05")
+            assertTrue(empty.withdrawals.isEmpty())
+            assertEquals(cursor, empty.nextCursor)
+            assertEquals("/api/purchasing/local-purchases/withdrawals?unitId=unit-a&date=2026-12-05", server.takeRequest().path)
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{
+                "withdrawals":[{"sourceId":"$source","unitId":"unit-a","unitName":"Matriz","date":"2026-12-05","time":"12:30","amountCents":15000,"operatorName":null,"reason":"Compra"}],
+                "nextCursor":null,"window":{"from":"2026-12-05","to":"2026-12-05"},"partial":false
+            }"""))
+            val final = api.historicalWithdrawals("unit-a", "2026-12-05", empty.nextCursor)
+            assertEquals("2026-12-05", final.withdrawals.single().date)
+            assertEquals("/api/purchasing/local-purchases/withdrawals?unitId=unit-a&date=2026-12-05&cursor=$cursor", server.takeRequest().path)
+            val link = json.encodeToJsonElement(WithdrawalLink(source, final.withdrawals.single().date)).jsonObject
+            assertEquals("2026-12-05", link.getValue("date").jsonPrimitive.content)
+        }
+    }
     @Test fun startCountOmitsNullRestartAndPreservesExplicitRestartId() {
         val fresh = json.encodeToJsonElement(StartCountRequest("unit")).jsonObject
         assertEquals(setOf("kioskId"), fresh.keys)
@@ -253,6 +284,10 @@ class ApiContractTest {
         val item = purchase().items.first()
         assertEquals(item.localId, item.copy(quantity = 2.0).localId)
         val fixtures = buildJsonObject { put("count", json.encodeToJsonElement(count)); put("purchase", json.encodeToJsonElement(purchase())); put("receive", json.encodeToJsonElement(receive)); put("pair", json.encodeToJsonElement(pair)); put("cancel", json.encodeToJsonElement(SessionRequest("count"))); put("start", json.encodeToJsonElement(StartCountRequest("unit"))); put("startRestart", json.encodeToJsonElement(StartCountRequest("unit", "legacy-session"))); put("link", json.encodeToJsonElement(LinkWithdrawal("purchase", WithdrawalLink("a".repeat(64), "2026-10-01"))))
+            put("withdrawalsRecent", json.encodeToJsonElement(Withdrawals(emptyList(), window = DateWindow("2026-12-07", "2026-12-20"), partial = false,
+                cashWithdrawalCapture = CashWithdrawalCapture(), history = listOf(WithdrawalHistoryCoverage("unit-a", "Matriz", "2026-12-01", "2026-12-20")))))
+            put("withdrawalsHistory", json.encodeToJsonElement(HistoricalWithdrawals(listOf(Withdrawal("a".repeat(64), "unit-a", "Matriz", "2026-12-05", amountCents = 15000)),
+                nextCursor = "b".repeat(64), window = DateWindow("2026-12-05", "2026-12-05"), partial = false)))
             // Ponto and Solicitações: built by the same rules the screens use, checked against the server schemas.
             val today = java.time.LocalDate.parse("2026-10-19"); val uuid = "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e"
             put("marking", json.encodeToJsonElement(MarkingRequest(uuid, "2026-10-19", "unit-1")))
