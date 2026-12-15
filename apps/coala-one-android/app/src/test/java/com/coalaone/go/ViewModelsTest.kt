@@ -19,6 +19,37 @@ import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelsTest {
+    @Test fun historicalSearchKeepsOriginalDayAndRejectsLateUnitResponse() = runTest {
+        val first = kotlinx.coroutines.CompletableDeferred<HistoricalWithdrawals>()
+        val unitA = "unit-a"; val unitB = "unit-b"; val day = "2026-12-05"
+        val movement = Withdrawal("a".repeat(64), unitA, "Matriz", day, amountCents = 15000)
+        val api = object : ApiService by DemoApi() {
+            override suspend fun withdrawals() = Withdrawals(emptyList(), window = DateWindow("2026-12-07", "2026-12-20"), partial = false,
+                history = listOf(WithdrawalHistoryCoverage(unitA, "Matriz", "2026-12-01", "2026-12-20"), WithdrawalHistoryCoverage(unitB, "Marvi", "2026-12-01", "2026-12-20")))
+            override suspend fun historicalWithdrawals(unitId: String, date: String, cursor: String?): HistoricalWithdrawals =
+                if (unitId == unitA) first.await() else HistoricalWithdrawals(emptyList(), window = DateWindow(date, date), partial = false)
+        }
+        val repo = repository(auth, api)
+        val vm = PurchaseViewModel(repo, mode, queue, QueueSync(auth, queue, repo), scheduler)
+        runCurrent()
+        vm.openUnit(unitA); vm.searchHistory(day); runCurrent()
+        vm.openUnit(unitB); vm.searchHistory(day); runCurrent()
+        first.complete(HistoricalWithdrawals(listOf(movement), window = DateWindow(day, day), partial = false))
+        advanceUntilIdle()
+        assertEquals(unitB, vm.state.value.unitView)
+        assertTrue(vm.state.value.historyPage!!.withdrawals.isEmpty())
+        vm.select("cash_withdrawal", movement)
+        assertNull(vm.state.value.selected)
+        vm.openUnit(unitA); vm.searchHistory(day); advanceUntilIdle()
+        assertEquals(day, vm.state.value.historyPage!!.withdrawals.single().date)
+        vm.select("cash_withdrawal", movement)
+        assertEquals(day, vm.state.value.selected!!.withdrawal!!.date)
+        vm.editHistoryDate()
+        assertNull(vm.state.value.selected)
+        assertNull(vm.state.value.historyPage)
+        vm.closeUnit()
+        assertNull(vm.state.value.historyPage)
+    }
     private val push = object : PushController {
         override val state = kotlinx.coroutines.flow.MutableStateFlow(PushStatus())
         override val permissionRequested = false

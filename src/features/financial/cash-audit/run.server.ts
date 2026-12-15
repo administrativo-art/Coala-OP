@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { financialDbAdmin as db } from "@/lib/firebase-financial-admin";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { reportSystemError } from "@/lib/observability/reporter";
+import { readWithdrawalFinancialOrigin } from "../cash-closures/withdrawal-evidence-origin.server";
 import { withdrawalSources, MAX_WITHDRAWALS } from "../cash-closures/withdrawal-classification";
 import type { CashClosure, CashClosureLine } from "../cash-closures/types";
 import type { WithdrawalClassification } from "../cash-closures/withdrawal-classification";
@@ -11,18 +12,27 @@ import { finalizeCashClosureOperator } from "../cash-closures/repository.server"
 import { loadIndependentCashCounts } from "../cash-counting-sessions/audit-evidence.server";
 import { analyzeCashAuditEvidence } from "./evidence.server";
 import { proveCashAuditPurchase, proveFiscalIssuer } from "./purchase-proof";
+import { findCashAuditRecipient, planCashAuditOccurrence, type OccurrencePlanner } from "./occurrence.server";
+import { normalizedIdentity, occurrencePolicyVersion, occurrenceReceipt, type OccurrenceBinding } from "./occurrence";
 import { assertCashAuditAuthority, type CashAuditAuthority } from "./authority.server";
 import { addDays, belemDate, cashAuditConfigSchema, dueCashAuditWindow, hashAudit } from "./contract";
 import { AuditBudgetExhausted, cycleRef, monthKey, monthRef, nextMonth } from "./budget.server";
 
 const configRef = () => db.collection("cashAuditConfigs").doc(WORKSPACE_ID);
+const duePendingDays = (workspaceId: string, unitId: string, now: string) =>
+  db.collection("cashAuditPendingDays").where("workspaceId", "==", workspaceId)
+    .where("unitId", "==", unitId).where("nextRetryAt", "<=", now);
 const modelsDisabled = { status: "budget_exhausted", reason: "MODELS_DISABLED", resumeAt: null } as const;
 type Decision = { sourceId: string; scanId: string; fingerprint: string; closureId: string; operatorId: string; operatorNamespace: "pdvlegal.usuariopdv"; pdvFilialId: string; workspaceId: string; unitId: string; day: string;
   state: "verified" | "needs_review" | "uncertain"; reason: string; expenseId: string | null;
   evidenceId: string | null; evidenceSha256: string | null; ruleId: string | null; ruleVersion: string;
   amountCents: number; currency: "BRL"; originLiteral: string | null; treatedName: string | null; treatedDescription: string | null;
   treatmentProof: { archiveId: string; sha256: string; analysisHash: string; version: 1 } | null;
-  ruleKind: "direct_expense" | "stock_purchase" | null; classificationDescription: string | null; purchaseId: string | null };
+  ruleKind: "direct_expense" | "stock_purchase" | null; classificationDescription: string | null; purchaseId: string | null;
+  decisionOrigin?: "documented_occurrence" | "approved_rule"; planHash?: string };
+const documentaryEvidenceHash = (message: FirebaseFirestore.DocumentSnapshot) => hashAudit([
+  message.get("ocrSnapshot.text") ?? null, message.get("mobilePurchaseAnalysis") ?? null, message.get("cashAuditAnalysis.analysis") ?? null,
+]);
 function reportUnexpected(error: unknown, unitId: string, day: string, operation: string) {
   return reportSystemError({ error, source: "cash-audit", operation, code: "CASH_AUDIT_UNEXPECTED",
     kind: "UNEXPECTED_APPLICATION", metadata: { unitId, day } }).eventId;
@@ -40,22 +50,20 @@ async function acquire(unitId: string, now = new Date()): Promise<{ authority: C
     if (!Number.isSafeInteger(examinedWindows) || examinedWindows < 0) return null;
     const today = belemDate(now);
     let window = dueCashAuditWindow(parsed.data, today, examinedWindows);
-    let retry = false;
-    let retryDay: string | null = null;
-    if (!window) {
-      const pending = await tx.get(db.collection("cashAuditPendingDays").where("workspaceId", "==", WORKSPACE_ID)
-        .where("unitId", "==", unitId).where("nextRetryAt", "<=", now.toISOString()).orderBy("nextRetryAt").limit(1));
-      const row = pending.docs[0];
-      if (!row) return null;
-      window = { from: row.get("from") as string, through: row.get("through") as string, runDate: row.get("runDate") as string };
-      retryDay = row.get("day") as string;
-      retry = true;
-    }
+    const pendingQuery = duePendingDays(WORKSPACE_ID, unitId, now.toISOString());
+    const late = await tx.get(pendingQuery.where("reason", "==", "LATE_EVIDENCE").orderBy("nextRetryAt").limit(1));
+    const selectedPending = late.docs[0] ?? (!window ? (await tx.get(pendingQuery.orderBy("nextRetryAt").limit(1))).docs[0] : undefined);
+    const retry = !!selectedPending;
+    const retryDay = selectedPending?.get("day") as string | undefined;
+    if (selectedPending) window = { from: selectedPending.get("from") as string, through: selectedPending.get("through") as string,
+      runDate: selectedPending.get("runDate") as string };
+    if (!window) return null;
     const runId = hashAudit([WORKSPACE_ID, unitId, window.from, window.through]);
     const runRef = db.collection("cashAuditWindows").doc(runId);
     const run = await tx.get(runRef);
     if (run.exists && run.get("leaseUntil") > now.toISOString()) return null;
-    const rulesChanged = run.exists && run.get("rulesVersion") !== parsed.data.rulesVersion;
+    const previousDiscoveryRules = run.get("discoveryRulesVersion") ?? run.get("rulesVersion");
+    const rulesChanged = run.exists && previousDiscoveryRules !== parsed.data.rulesVersion;
     const day = retryDay ?? (rulesChanged ? window.from
       : run.get("nextDay") && run.get("nextDay") < window.through ? run.get("nextDay") as string : window.from);
     const monthlyRef = monthRef(WORKSPACE_ID, today), dailyRef = cycleRef(WORKSPACE_ID, today);
@@ -85,23 +93,36 @@ async function acquire(unitId: string, now = new Date()): Promise<{ authority: C
       if (reason.startsWith("WINDOW")) {
         for (const [index, ref] of pendingRefs.entries()) tx.set(ref, { workspaceId: WORKSPACE_ID, unitId, runId,
           from: window.from, through: window.through, runDate: window.runDate, day: affectedDays[index],
-          reason, attempts: Number(oldPending[index].get("attempts") ?? 0) + 1,
-          nextRetryAt: new Date(now.getTime() + 24 * 3_600_000).toISOString(), updatedAt: now.toISOString() });
+          reason: oldPending[index].get("reason") === "LATE_EVIDENCE" ? "LATE_EVIDENCE" : reason,
+          ...(oldPending[index].get("reason") === "LATE_EVIDENCE" ? { lastAttemptReason: reason } : {}),
+          attempts: Number(oldPending[index].get("attempts") ?? 0) + 1, nextRetryAt: new Date(now.getTime() + 24 * 3_600_000).toISOString(), updatedAt: now.toISOString() });
         if (!retry) tx.set(progressRef, { workspaceId: WORKSPACE_ID, unitId, examinedWindows: examinedWindows + 1,
           lastExaminedThrough: window.through, updatedAt: now.toISOString() }, { merge: true });
       }
       return { budget: reason, resumeAt };
     }
     const leaseId = randomUUID();
-    const scanId = retry || rulesChanged || typeof run.get("scanId") !== "string" ? randomUUID() : run.get("scanId") as string;
+    const existingDiscoveryScan = run.get("discoveryScanId") ?? run.get("scanId");
+    const discoveryScanId = !rulesChanged && typeof existingDiscoveryScan === "string" ? existingDiscoveryScan : randomUUID();
+    const paused = retry && selectedPending?.get("checkpointRevision") === configDoc.get("revision")
+      && typeof selectedPending.get("checkpointScanId") === "string";
+    const scanId = retry ? paused ? selectedPending!.get("checkpointScanId") as string : randomUUID() : discoveryScanId;
     const leaseUntil = new Date(now.getTime() + 5 * 60_000).toISOString();
-    const sourceIndex = retry || rulesChanged ? 0 : Number(run.get("nextSourceIndex") ?? 0);
-    const sourceSetHash = retry || rulesChanged ? null : run.get("sourceSetHash") ?? null;
+    const sourceIndex = retry ? paused ? Number(selectedPending?.get("nextSourceIndex") ?? 0) : 0
+      : rulesChanged ? 0 : Number(run.get("nextSourceIndex") ?? 0);
+    const sourceSetHash = retry ? paused ? selectedPending?.get("sourceSetHash") ?? null : null
+      : rulesChanged ? null : run.get("sourceSetHash") ?? null;
     const authority = { workspaceId: WORKSPACE_ID, unitId, window, configRevision: configDoc.get("revision") as number,
       rulesVersion: parsed.data.rulesVersion, leaseId, runId, scanId };
     tx.set(runRef, { workspaceId: WORKSPACE_ID, unitId, from: window.from, through: window.through, runDate: window.runDate,
-      configRevision: authority.configRevision, rulesVersion: authority.rulesVersion, status: "processing", ...(retry ? {} : { nextDay: day }),
-      nextSourceIndex: sourceIndex, sourceSetHash, modelReservations: windowModels,
+      configRevision: authority.configRevision, rulesVersion: authority.rulesVersion, status: "processing",
+      nextDay: retry ? run.get("nextDay") ?? window.through : day,
+      nextSourceIndex: retry ? Number(run.get("nextSourceIndex") ?? 0) : sourceIndex,
+      sourceSetHash: retry ? run.get("sourceSetHash") ?? null : sourceSetHash,
+      discoveryScanId: retry ? existingDiscoveryScan ?? discoveryScanId : discoveryScanId,
+      discoveryRulesVersion: retry ? previousDiscoveryRules ?? parsed.data.rulesVersion : parsed.data.rulesVersion,
+      leasePendingUpdatedAt: selectedPending?.get("updatedAt") ?? null,
+      leaseSourceSetHash: sourceSetHash, modelReservations: windowModels,
       pending: Number(run.get("pending") ?? 0), pendingDays: Number(run.get("pendingDays") ?? 0),
       processed: Number(run.get("processed") ?? 0), verified: Number(run.get("verified") ?? 0),
       visits: visits + 1, scanId, leaseId, leaseUntil, leaseStartedAt: now.toISOString(),
@@ -115,7 +136,7 @@ async function acquire(unitId: string, now = new Date()): Promise<{ authority: C
 }
 
 async function inspectDay(authority: CashAuditAuthority, day: string,
-  analyze: typeof analyzeCashAuditEvidence, classify: typeof classifyAuditedWithdrawal, sourceIndex: number): Promise<{ decisions: Decision[]; blocked: string | null; nextSourceIndex: number; sourceSetHash?: string; closurePending?: boolean; resumeAt?: string | null }> {
+  analyze: typeof analyzeCashAuditEvidence, classify: typeof classifyAuditedWithdrawal, sourceIndex: number, existingEffectChecks: Map<string, { expense: string; evidence: string }>, planner?: OccurrencePlanner): Promise<{ decisions: Decision[]; blocked: string | null; nextSourceIndex: number; sourceSetHash?: string; closurePending?: boolean; resumeAt?: string | null }> {
   const closureId = `${authority.unitId}_${day}`;
   const ref = db.collection("cashClosures").doc(closureId);
   const [header, lineDocs, classifications] = await Promise.all([ref.get(), ref.collection("lines").limit(351).get(),
@@ -128,7 +149,7 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
   const sources = withdrawalSources(closure, lines);
   if (sources.issues.length) return { decisions: [], blocked: "SOURCE_INCOMPLETE", nextSourceIndex: 0 };
   const sourceSetHash = hashAudit(sources.sources.map(row => [row.sourceId, row.fingerprint]));
-  if (sourceIndex && (await db.collection("cashAuditWindows").doc(authority.runId).get()).get("sourceSetHash") !== sourceSetHash)
+  if (sourceIndex && (await db.collection("cashAuditWindows").doc(authority.runId).get()).get("leaseSourceSetHash") !== sourceSetHash)
     sourceIndex = 0;
   if (!Number.isSafeInteger(sourceIndex) || sourceIndex < 0 || sourceIndex > sources.sources.length)
     return { decisions: [], blocked: "SOURCE_CURSOR_INVALID", nextSourceIndex: 0 };
@@ -148,43 +169,77 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
       treatedName: null, treatedDescription: null, treatmentProof: null,
       ruleKind: null, classificationDescription: null, purchaseId: null };
     const existing = active.get(source.sourceId);
-    if (existing && existing.source.fingerprint === source.fingerprint) {
-      let appliedTreatment: Pick<Decision, "treatedName" | "treatedDescription" | "treatmentProof"> | null = null;
-      if (existing.auditEvidence?.ruleVersion !== authority.rulesVersion) {
-        decisions.push({ ...basis, state: "needs_review", reason: "RULE_CHANGED_AFTER_EFFECT", expenseId: existing.expenseId,
-          purchaseId: existing.localPurchaseId ?? null, classificationDescription: existing.description,
-          evidenceId: existing.auditEvidence?.archiveId ?? null, evidenceSha256: existing.auditEvidence?.sha256 ?? null });
+    if (existing) {
+      const applied = { ...basis, expenseId: existing.expenseId, purchaseId: existing.localPurchaseId ?? null,
+        classificationDescription: existing.description };
+      const origin = { ...source, date: day };
+      const financial = await readWithdrawalFinancialOrigin(origin);
+      if (financial.kind !== "settled" || financial.expenseId !== existing.expenseId || financial.reviewRequired) {
+        decisions.push({ ...applied, state: "needs_review", reason: "EXISTING_FINANCIAL_ORIGIN_UNPROVEN" });
         continue;
       }
       if (existing.auditEvidence) {
-        const [currentEvidence, currentArchive] = await Promise.all([
+        if (existing.auditEvidence.ruleVersion !== authority.rulesVersion) {
+          decisions.push({ ...applied, state: "needs_review", reason: "RULE_CHANGED_AFTER_EFFECT",
+            evidenceId: existing.auditEvidence.archiveId, evidenceSha256: existing.auditEvidence.sha256 });
+          continue;
+        }
+        const [currentEvidence, currentArchive, message] = await Promise.all([
           db.collection("cashWithdrawalEvidence").doc(source.sourceId).get(),
           db.collection("cashWithdrawalDocuments").doc(existing.auditEvidence.archiveId).get(),
+          db.collection("financialInboxMessages").doc(existing.auditEvidence.messageId).get(),
         ]);
         if (currentEvidence.get("source.fingerprint") !== source.fingerprint
           || JSON.stringify(currentEvidence.get("submissionIds")) !== JSON.stringify([existing.auditEvidence.messageId])
           || currentArchive.get("sha256") !== existing.auditEvidence.sha256 || currentArchive.get("status") !== "stored") {
-          decisions.push({ ...basis, state: "needs_review", reason: "LATE_EVIDENCE_OR_SOURCE_CHANGED", expenseId: existing.expenseId,
-            purchaseId: existing.localPurchaseId ?? null, classificationDescription: existing.description,
+          decisions.push({ ...applied, state: "needs_review", reason: "LATE_EVIDENCE_OR_SOURCE_CHANGED",
             evidenceId: existing.auditEvidence.archiveId, evidenceSha256: existing.auditEvidence.sha256 });
           continue;
         }
-        const message = await db.collection("financialInboxMessages").doc(existing.auditEvidence.messageId).get();
         const analysis = message.get("cashAuditAnalysis") as import("./evidence.server").AuditedEvidence | undefined;
-        if (analysis?.archiveId === existing.auditEvidence.archiveId && analysis.sha256 === existing.auditEvidence.sha256
-          && Array.isArray(analysis.analysis?.items) && analysis.analysisHash === hashAudit(analysis.analysis)) appliedTreatment = {
-          treatedName: analysis.analysis.supplierName ?? null,
-          treatedDescription: analysis.analysis.items.map(item => item.description).filter(Boolean).join("; ").slice(0, 500) || null,
-          treatmentProof: { archiveId: analysis.archiveId, sha256: analysis.sha256, analysisHash: analysis.analysisHash, version: 1 },
-        };
-      }
-      const saga = existing.localPurchaseId ? await db.collection("cashAuditSagas").doc(source.sourceId).get() : null;
-      if (!saga?.exists || saga.get("status") === "verified") {
-        decisions.push({ ...basis, ...(appliedTreatment ?? {}), state: "verified", reason: "FINANCIAL_ALREADY_APPLIED", expenseId: existing.expenseId,
-          evidenceId: existing.auditEvidence?.archiveId ?? null, evidenceSha256: existing.auditEvidence?.sha256 ?? null,
-          purchaseId: existing.localPurchaseId ?? null, classificationDescription: existing.description });
+        const treatment = analysis?.archiveId === existing.auditEvidence.archiveId && analysis.sha256 === existing.auditEvidence.sha256
+          && Array.isArray(analysis.analysis?.items) && analysis.analysisHash === hashAudit(analysis.analysis)
+          ? { treatedName: analysis.analysis.supplierName ?? null,
+            treatedDescription: analysis.analysis.items.map(item => item.description).filter(Boolean).join("; ").slice(0, 500) || null,
+            treatmentProof: { archiveId: analysis.archiveId, sha256: analysis.sha256, analysisHash: analysis.analysisHash, version: 1 as const } } : {};
+        decisions.push({ ...applied, ...treatment, state: "verified", reason: "FINANCIAL_ALREADY_APPLIED",
+          evidenceId: existing.auditEvidence.archiveId, evidenceSha256: existing.auditEvidence.sha256,
+          decisionOrigin: existing.auditEvidence.planHash ? "documented_occurrence" : "approved_rule",
+          ...(existing.auditEvidence.planHash ? { planHash: existing.auditEvidence.planHash,
+            ruleKind: existing.localPurchaseId ? "stock_purchase" as const : "direct_expense" as const } : {}) });
         continue;
       }
+      // Independently review a new photograph of an existing manual/legacy settlement.
+      // This branch never invokes the occurrence planner or the financial classifier.
+      let photo;
+      try { photo = await analyze(authority, source.sourceId, day, undefined, invocation); }
+      catch (error) {
+        if (error instanceof AuditBudgetExhausted) return { decisions, blocked: error.reason,
+          nextSourceIndex: index, sourceSetHash, resumeAt: error.resumeAt };
+        reportUnexpected(error, authority.unitId, day, "existing-effect-evidence");
+      }
+      if (!photo) {
+        decisions.push({ ...applied, state: "needs_review", reason: "EXISTING_FINANCIAL_PHOTO_UNPROVEN" });
+        continue;
+      }
+      const message = await db.collection("financialInboxMessages").doc(photo.messageId).get();
+      const proof = occurrenceReceipt(photo.analysis, message.get("mobilePurchaseAnalysis") ?? null,
+        message.get("ocrSnapshot.text") ?? null, day);
+      const expectedRecipient = proof?.recipientTaxId ? await findCashAuditRecipient(source, config.data.approvedRules
+        .filter(rule => rule.unitId === source.unitId).flatMap(rule => rule.recipientTaxId ? [rule.recipientTaxId] : [])) : null;
+      const receiptDescription = photo.analysis.items.map(item => item.description).join(", ");
+      const valid = proof && photo.analysis.amountCents === financial.paidCents
+        && (!proof.recipientTaxId || expectedRecipient === proof.recipientTaxId)
+        && (financial.supplierTaxId ? financial.supplierTaxId === photo.analysis.supplierTaxId
+          : normalizedIdentity(financial.description) === normalizedIdentity(receiptDescription));
+      if (valid) existingEffectChecks.set(source.sourceId, { expense: financial.expenseGuard, evidence: documentaryEvidenceHash(message) });
+      decisions.push({ ...applied, state: valid ? "verified" : "needs_review",
+        reason: valid ? "FINANCIAL_ALREADY_APPLIED_PHOTO_VERIFIED" : "EXISTING_FINANCIAL_PHOTO_UNPROVEN",
+        evidenceId: photo.archiveId, evidenceSha256: photo.sha256,
+        ...(valid ? { treatedName: photo.analysis.supplierName ?? null,
+          treatedDescription: photo.analysis.items.map(item => item.description).filter(Boolean).join("; ").slice(0, 500) || null,
+          treatmentProof: { archiveId: photo.archiveId, sha256: photo.sha256, analysisHash: photo.analysisHash, version: 1 as const } } : {}) });
+      continue;
     }
     if (!source.identityVerified) { decisions.push({ ...basis, state: "needs_review", reason: "SOURCE_IDENTITY_UNVERIFIED", expenseId: null }); continue; }
     let evidence;
@@ -209,21 +264,40 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
       && (rule.kind === "direct_expense" ? rule.sourceId === source.sourceId
         : !!proveCashAuditPurchase(rule, evidence.analysis, message.get("mobilePurchaseAnalysis") ?? null,
           message.get("ocrSnapshot.text") ?? null)));
-    if (rules.length !== 1) {
-      decisions.push({ ...basis, ...treatment, evidenceId: evidence.archiveId, evidenceSha256: evidence.sha256, state: "needs_review",
-        reason: rules.length > 1 ? "RULE_AMBIGUOUS" : "APPROVED_RULE_MISSING", expenseId: null });
+    const rule = rules.length === 1 ? rules[0] : null;
+    let occurrence: OccurrenceBinding | undefined;
+    let pendingReason = rules.length > 1 ? "RULE_AMBIGUOUS" : "APPROVED_RULE_MISSING";
+    if (!rule && rules.length === 0 && config.data.classificationPolicy === occurrencePolicyVersion) {
+      try {
+        const proposed = await planCashAuditOccurrence(authority, source, evidence, invocation, planner);
+        if ("binding" in proposed) occurrence = proposed.binding;
+        else pendingReason = proposed.reason;
+      } catch (error) {
+        if (error instanceof AuditBudgetExhausted) return { decisions, blocked: error.reason,
+          nextSourceIndex: index, sourceSetHash, resumeAt: error.resumeAt };
+        pendingReason = error && typeof error === "object" && "code" in error && typeof error.code === "string"
+          ? error.code : "OCCURRENCE_PLANNING_UNCERTAIN";
+        if (pendingReason === "OCCURRENCE_PLANNING_UNCERTAIN") reportUnexpected(error, authority.unitId, day, "occurrence-plan");
+      }
+    }
+    if (!rule && !occurrence) {
+      decisions.push({ ...basis, ...treatment, evidenceId: evidence.archiveId, evidenceSha256: evidence.sha256,
+        state: "needs_review", reason: pendingReason, expenseId: null });
       continue;
     }
+    const ruleKind = rule?.kind ?? (occurrence!.plan.kind === "stock_purchase" ? "stock_purchase" : "direct_expense");
+    const decisionBasis = { ...basis, ...treatment, evidenceId: evidence.archiveId, evidenceSha256: evidence.sha256,
+      ruleId: rule?.id ?? null, ruleKind, decisionOrigin: occurrence ? "documented_occurrence" as const : "approved_rule" as const,
+      ...(occurrence ? { planHash: occurrence.planHash } : {}) };
     try {
-      const result = await classify({ kind: "cash-audit", authority, ruleId: rules[0].id, evidence }, source.sourceId, source.fingerprint);
-      decisions.push({ ...basis, ...treatment, evidenceId: evidence.archiveId, evidenceSha256: evidence.sha256, ruleId: rules[0].id,
-        ruleKind: rules[0].kind, classificationDescription: rules[0].description, purchaseId: result.classification.localPurchaseId ?? null,
-        state: "verified", reason: rules[0].kind === "stock_purchase" ? "PURCHASE_APPLIED" : "DIRECT_EXPENSE_APPLIED", expenseId: result.classification.expenseId });
+      const result = await classify({ kind: "cash-audit", authority, ruleId: rule?.id ?? null, evidence, occurrence, source }, source.sourceId, source.fingerprint);
+      decisions.push({ ...decisionBasis, classificationDescription: result.classification.description,
+        purchaseId: result.classification.localPurchaseId ?? null,
+        state: "verified", reason: ruleKind === "stock_purchase" ? "PURCHASE_APPLIED" : "DIRECT_EXPENSE_APPLIED", expenseId: result.classification.expenseId });
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : null;
       if (!code?.startsWith("CASH_")) reportUnexpected(error, authority.unitId, day, "financial-effect");
-      decisions.push({ ...basis, ...treatment, evidenceId: evidence.archiveId, evidenceSha256: evidence.sha256, ruleId: rules[0].id,
-        ruleKind: rules[0].kind, classificationDescription: rules[0].description,
+      decisions.push({ ...decisionBasis, classificationDescription: rule?.description ?? null,
         state: code?.startsWith("CASH_") ? "needs_review" : "uncertain", reason: code?.startsWith("CASH_") ? code : "FINANCIAL_EFFECT_UNCERTAIN", expenseId: null });
     }
   }
@@ -254,12 +328,13 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
 
 /** One bounded day per invocation. Discovery advances independently from financial resolution. */
 export async function runCashAuditPage(unitId: string, analyze: typeof analyzeCashAuditEvidence = analyzeCashAuditEvidence,
-  classify: typeof classifyAuditedWithdrawal = classifyAuditedWithdrawal) {
+  classify: typeof classifyAuditedWithdrawal = classifyAuditedWithdrawal, planner?: OccurrencePlanner) {
   const acquired = await acquire(unitId);
   if (!acquired) return { status: "idle" as const };
   if ("budget" in acquired) return { status: "budget_exhausted" as const, reason: acquired.budget, resumeAt: acquired.resumeAt };
   const { authority, day, sourceIndex, retry } = acquired;
-  const inspected = await inspectDay(authority, day, analyze, classify, sourceIndex);
+  const existingEffectChecks = new Map<string, { expense: string; evidence: string }>();
+  const inspected = await inspectDay(authority, day, analyze, classify, sourceIndex, existingEffectChecks, planner);
   const now = new Date().toISOString();
   return db.runTransaction(async tx => {
     await assertCashAuditAuthority(tx, authority, day);
@@ -269,26 +344,53 @@ export async function runCashAuditPage(unitId: string, analyze: typeof analyzeCa
     const progress = await tx.get(progressRef);
     const pendingRef = db.collection("cashAuditPendingDays").doc(hashAudit([authority.runId, day]));
     const priorPending = await tx.get(pendingRef);
+    // Recheck before committing a verified documentary decision for an existing effect.
+    await Promise.all(inspected.decisions.map(async decision => {
+      if (decision.reason !== "FINANCIAL_ALREADY_APPLIED_PHOTO_VERIFIED" || !decision.evidenceId) return;
+      const [financial, archive, sourceEvidence, message] = await Promise.all([
+        readWithdrawalFinancialOrigin({ ...decision, date: decision.day }, tx),
+        tx.get(db.collection("cashWithdrawalDocuments").doc(decision.evidenceId)),
+        tx.get(db.collection("cashWithdrawalEvidence").doc(decision.sourceId)),
+        tx.get(db.collection("financialInboxMessages").doc(decision.evidenceId)),
+      ]);
+      const proof = existingEffectChecks.get(decision.sourceId);
+      if (financial.kind !== "settled" || financial.reviewRequired || financial.expenseId !== decision.expenseId
+        || financial.expenseGuard !== proof?.expense || documentaryEvidenceHash(message) !== proof?.evidence
+        || archive.get("captureSnapshot.text") !== message.get("ocrSnapshot.text")
+        || message.get("cashAuditAnalysis.analysisHash") !== decision.treatmentProof?.analysisHash
+        || message.get("cashAuditAnalysis.sha256") !== decision.evidenceSha256
+        || message.get("withdrawalEvidence.fingerprint") !== decision.fingerprint
+        || sourceEvidence.get("source.fingerprint") !== decision.fingerprint
+        || JSON.stringify(sourceEvidence.get("submissionIds")) !== JSON.stringify([archive.get("sourceMessageId")])
+        || archive.get("status") !== "stored" || archive.get("sha256") !== decision.evidenceSha256
+        || archive.get("workspaceId") !== decision.workspaceId || archive.get("unitId") !== decision.unitId
+        || archive.get("sourceId") !== decision.sourceId || archive.get("businessDate") !== decision.day) {
+        Object.assign(decision, { state: "needs_review", reason: "EXISTING_FINANCIAL_ORIGIN_UNPROVEN",
+          treatedName: null, treatedDescription: null, treatmentProof: null });
+      }
+    }));
     for (const decision of inspected.decisions) tx.set(runRef.collection("decisions").doc(hashAudit([decision.scanId, decision.sourceId])), decision);
     const invocationLimited = inspected.blocked === "INVOCATION_MODELS" || inspected.blocked === "PAGE_TIME_BUDGET";
+    const concurrentLateEvidence = priorPending.exists && priorPending.get("reason") === "LATE_EVIDENCE"
+      && (retry ? priorPending.get("updatedAt") !== run.get("leasePendingUpdatedAt")
+        : priorPending.get("updatedAt") >= run.get("leaseStartedAt"));
     if (invocationLimited) {
-      tx.update(runRef, { status: "processing", reason: inspected.blocked, nextSourceIndex: inspected.nextSourceIndex,
-        ...(inspected.sourceSetHash ? { sourceSetHash: inspected.sourceSetHash } : {}),
+      const checkpoint = { nextSourceIndex: inspected.nextSourceIndex, sourceSetHash: inspected.sourceSetHash ?? null };
+      if (retry && !concurrentLateEvidence) tx.update(pendingRef, { ...checkpoint, checkpointScanId: authority.scanId, checkpointRevision: authority.configRevision });
+      tx.update(runRef, { status: "processing", reason: inspected.blocked, ...(retry ? {} : checkpoint),
         processed: Number(run.get("processed") ?? 0) + inspected.decisions.length,
         verified: Number(run.get("verified") ?? 0) + inspected.decisions.filter(row => row.state === "verified").length,
         leaseUntil: now, updatedAt: now });
       return { status: "processing" as const, runId: authority.runId, day, reason: inspected.blocked, processed: inspected.decisions.length };
     }
-    const concurrentLateEvidence = priorPending.exists && priorPending.get("reason") === "LATE_EVIDENCE"
-      && priorPending.get("updatedAt") >= run.get("leaseStartedAt");
-    const reason = inspected.blocked ?? (inspected.decisions.find(row => row.state !== "verified")?.reason
-      ?? (inspected.closurePending ? "CLOSURE_GUARD_PENDING" : concurrentLateEvidence ? "LATE_EVIDENCE" : null));
+    const reason = concurrentLateEvidence ? "LATE_EVIDENCE" : inspected.blocked ?? (inspected.decisions.find(row => row.state !== "verified")?.reason
+      ?? (inspected.closurePending ? "CLOSURE_GUARD_PENDING" : null));
     const pendingDay = !!reason;
     const pendingDays = Number(run.get("pendingDays") ?? 0) + (pendingDay && !priorPending.exists ? 1 : 0)
       - (!pendingDay && priorPending.exists ? 1 : 0);
     const attempts = Number(priorPending.get("attempts") ?? 0) + 1;
     const backoffHours = Math.min(168, 2 ** Math.min(attempts, 7));
-    const nextRetryAt = inspected.resumeAt ?? new Date(Date.now() + backoffHours * 3_600_000).toISOString();
+    const nextRetryAt = concurrentLateEvidence ? now : inspected.resumeAt ?? new Date(Date.now() + backoffHours * 3_600_000).toISOString();
     if (pendingDay) tx.set(pendingRef, { workspaceId: authority.workspaceId, unitId: authority.unitId,
       runId: authority.runId, from: authority.window.from, through: authority.window.through, runDate: authority.window.runDate,
       day, reason, attempts, nextRetryAt, updatedAt: now });
@@ -296,7 +398,7 @@ export async function runCashAuditPage(unitId: string, analyze: typeof analyzeCa
     const nextDay = retry ? String(run.get("nextDay") ?? authority.window.through) : addDays(day, 1);
     const atEnd = nextDay >= authority.window.through;
     const status = atEnd ? pendingDays ? "needs_review" : "complete" : "processing";
-    tx.update(runRef, { nextDay, nextSourceIndex: 0, status, pending: pendingDays, pendingDays, reason,
+    tx.update(runRef, { ...(retry ? {} : { nextDay, nextSourceIndex: 0 }), status, pending: pendingDays, pendingDays, reason,
       processed: Number(run.get("processed") ?? 0) + inspected.decisions.length,
       verified: Number(run.get("verified") ?? 0) + inspected.decisions.filter(row => row.state === "verified").length,
       leaseUntil: now, updatedAt: now });
@@ -328,8 +430,8 @@ export async function runCashAuditPages(unitId: string) {
   const progress = await db.collection("cashAuditProgress").doc(hashAudit([WORKSPACE_ID, unitId])).get();
   const examined = Number(progress.get("examinedWindows") ?? progress.get("completedWindows") ?? 0);
   const newDue = !!dueCashAuditWindow(config.data, belemDate(new Date()), examined);
-  const pendingDue = newDue ? false : !(await db.collection("cashAuditPendingDays").where("workspaceId", "==", WORKSPACE_ID)
-    .where("unitId", "==", unitId).where("nextRetryAt", "<=", new Date().toISOString()).orderBy("nextRetryAt").limit(1).get()).empty;
+  const pendingDue = newDue ? false : !(await duePendingDays(WORKSPACE_ID, unitId, new Date().toISOString())
+    .orderBy("nextRetryAt").limit(1).get()).empty;
   const stoppingBudget = last?.status === "budget_exhausted" && last.reason !== "WINDOW_VISITS" && last.reason !== "WINDOW_MODELS";
   return { status: (newDue || pendingDue) && !stoppingBudget ? "processing" : last?.status ?? "idle", pages };
 }

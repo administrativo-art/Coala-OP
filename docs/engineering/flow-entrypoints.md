@@ -56,7 +56,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/%5Bday%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/%5Byear%5D/%5Bmonth%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx`](../../src/app/dashboard/financial/cash-closures/%5BkioskId%5D/page.tsx), [`src/app/dashboard/financial/cash-closures/fortnightly/page.tsx`](../../src/app/dashboard/financial/cash-closures/fortnightly/page.tsx), [`src/app/dashboard/financial/cash-closures/page.tsx`](../../src/app/dashboard/financial/cash-closures/page.tsx).
 
-Arquivos locais percorridos: 126.
+Arquivos locais percorridos: 131.
 
 Chamadas candidatas encontradas:
 
@@ -75,9 +75,10 @@ Chamadas candidatas encontradas:
 
 Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras):
 
+- `dp_units` — [`src/features/financial/cash-audit/occurrence.server.ts`](../../src/features/financial/cash-audit/occurrence.server.ts)
 - `kiosks` — [`src/components/kiosks-provider.tsx`](../../src/components/kiosks-provider.tsx)
 - `movementHistory` — [`src/features/stock-count/count-entry-proof.server.ts`](../../src/features/stock-count/count-entry-proof.server.ts)
-- `products` — [`src/features/financial/cash-closures/withdrawal-classification.server.ts`](../../src/features/financial/cash-closures/withdrawal-classification.server.ts)
+- `products` — [`src/features/financial/cash-audit/catalog.server.ts`](../../src/features/financial/cash-audit/catalog.server.ts)
 - `stockAuditSessions` — [`src/features/stock-count/count-entry-proof.server.ts`](../../src/features/stock-count/count-entry-proof.server.ts)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):

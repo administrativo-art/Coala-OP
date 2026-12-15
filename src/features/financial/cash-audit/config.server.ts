@@ -45,7 +45,9 @@ export async function saveCashAuditConfig(actor: ServerUserContext, input: { exp
     const current = await tx.get(reference);
     const revision = Number(current.get("revision") ?? 0);
     if (revision !== input.expectedRevision) throw new AppError({ code: "CASH_AUDIT_CONFIG_STALE", kind: "CONFLICT" });
-    const previous = cashAuditConfigSchema.safeParse(current.get("config"));
+    const stored = current.get("config");
+    // Preserve the anchor guard when an invalid, previously enabled legacy configuration is repaired.
+    const previous = cashAuditConfigSchema.safeParse(stored && { ...stored, enabled: false });
     if (previous.success && previous.data.firstRunDate !== parsed.data.firstRunDate) {
       const progressDocs = await Promise.all(previous.data.unitIds.map(unitId =>
         tx.get(db.collection("cashAuditProgress").doc(hashAudit([actor.workspace_id, unitId])))));

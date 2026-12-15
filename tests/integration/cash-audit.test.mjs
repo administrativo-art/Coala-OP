@@ -14,7 +14,7 @@ const unitId = "demo-cash-audit-unit";
 const configRef = db.collection("cashAuditConfigs").doc(WORKSPACE_ID);
 const progressRef = db.collection("cashAuditProgress").doc(hashAudit([WORKSPACE_ID, unitId]));
 const config = { enabled: true, unitIds: [unitId], firstRunDate: belemDate(new Date()), intervalDays: 15,
-  timeZone: "America/Belem", pageDays: 1, maxModelCalls: 0, approvedRules: [], rulesVersion: hashAudit([]) };
+  timeZone: "America/Belem", pageDays: 1, maxModelCalls: 2, classificationPolicy: "documented_occurrence_v1", approvedRules: [], rulesVersion: hashAudit([]) };
 
 test("a missing closure records a bounded pending day and advances discovery", async () => {
   await configRef.set({ workspaceId: WORKSPACE_ID, revision: 1, config });
