@@ -7,7 +7,7 @@
 | [Criação limitada de derivados no catálogo](plano-cadastro-derivados-catalogo.md) | Operacional; helper local validado no cadastro de dois derivados Daus por Nemo, sem deploy de API |
 | [Setor Operacional — cadastro e curadoria de insumos](plano-setor-operacional-cadastro-insumos.md) | Operações e Estoque; C-3PO e roteiro validados, helpers restritos executados por Nemo |
 | [Correção da conversão nas contagens de estoque](plano-correcao-contagem-unidades.md) | Estoque; código web/API/Android validado localmente, integrado à publicação autorizada em preparação |
-| [Consulta CCG e metadados do certificado](plano-consulta-gtin-ccg.md) | Descoberta publicada e WSDL comprovado; consulta SOAP preparada com binding fixado, aguardando QA/rollout e retorno fiscal real |
+| [Integração CCG encerrada](plano-consulta-gtin-ccg.md) | Retirada por solicitação do usuário em 15/12/2026; sem consulta pendente; publicação da remoção sob coordenação de Nemo |
 | [Sangrias e auditoria quinzenal do caixa](plano-auditoria-quinzenal-caixa-sangrias.md) | Fase 1: captura documental no Coala Go; fase 2: auditoria e configuração depois da publicação |
 | [Compra local: leitura da nota e estabelecimentos do fornecedor](plano-compra-local-leitura-nota.md) | Coala Go, Compras e agrupamento comercial de fornecedores |
 | [Conferência diária da base e encerramento PDV](plano-fechamento-conferencia-pdv.md) | Atualizado14/12: núcleo/ficha publicados; backend C/fundo/bridge limitado/reparo coupon-only locais validados; UI revisão CI rollout e prova D−1 pendentes |

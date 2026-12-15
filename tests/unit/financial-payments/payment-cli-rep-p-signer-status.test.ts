@@ -18,7 +18,7 @@ test('comando reutiliza sessão por conta, faz GET fixo e projeta somente metada
     return Response.json({ ...metadata, privateKey: 'SECRET_PEM', certificate: 'SECRET_CERT', subject: 'SECRET_SUBJECT', token: 'SECRET_TOKEN', raw: { any: 'SECRET_RAW' } });
   });
   assert.equal(authenticated, 1); assert.equal(reads, 1);
-  assert.deepEqual(result, { source: 'rep_p_signer_status', managedBy: 'backend', purpose: 'time_recording_signature', ccgEligibility: 'not_verified', ...metadata });
+  assert.deepEqual(result, { source: 'rep_p_signer_status', managedBy: 'backend', purpose: 'time_recording_signature', ...metadata });
   assert.doesNotMatch(JSON.stringify(result), /SECRET_|SYNTHETIC_BEARER/);
   const cli = readFileSync(new URL('../../../scripts/financial/coala-authenticated-payment.mts', import.meta.url), 'utf8');
   assert.match(cli, /runRepPSignerStatus\(email, commandToken\)/);
