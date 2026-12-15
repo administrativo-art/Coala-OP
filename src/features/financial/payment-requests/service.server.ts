@@ -309,6 +309,15 @@ function isValidIsoDate(value: string) {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
+/** Only an explicit bank return can establish the accepted salary date. */
+function observedPixPaymentDate(value: unknown) {
+  if (typeof value !== "string") return null;
+  const day = value.slice(0, 10);
+  const timestamp = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
+    && Number.isFinite(Date.parse(value));
+  return isValidIsoDate(day) && (value === day || timestamp) ? day : null;
+}
+
 function inboxMessageRef(inboxMessageId: string) {
   return financialDbAdmin.collection("financialInboxMessages").doc(inboxMessageId);
 }
@@ -2110,10 +2119,12 @@ export async function submitPaymentRequest(
       && result.dataPagamento?.slice(0, 10) !== pending.scheduledFor) {
       throw new Error("O banco retornou data diferente do agendamento; conferir a ordem antes de qualquer nova tentativa.");
     }
+    const bankScheduledFor = pending.sourceType === "salary" ? observedPixPaymentDate(result.dataPagamento) : null;
+    const paymentDate = pending.sourceType === "salary" ? bankScheduledFor : result.dataPagamento;
     const approval = String(result.tipoRetorno ?? "").toUpperCase() === "APROVACAO";
     const next = approval
       ? "awaiting_bank_approval"
-      : result.dataPagamento && result.dataPagamento > todayInBelem()
+      : paymentDate && paymentDate > todayInBelem()
         ? "scheduled"
         : "processing";
     const submittedAt = new Date().toISOString();
@@ -2122,13 +2133,14 @@ export async function submitPaymentRequest(
       nextStatus: next,
       rawBankStatus: result.tipoRetorno,
       observedAt: submittedAt,
-      scheduledFor: result.dataPagamento ?? pending.scheduledFor,
+      scheduledFor: pending.sourceType === "salary" ? bankScheduledFor : result.dataPagamento ?? pending.scheduledFor,
     });
     const requestPatch = {
       status: next,
       updatedAt: submittedAt,
       interRequestId,
       submittedAt,
+      ...(pending.sourceType === "salary" ? { bankScheduledFor } : {}),
       ...observation.patch,
     };
     const requestRef = paymentRequestRef(id);
@@ -2146,6 +2158,7 @@ export async function submitPaymentRequest(
         actorEmail: actor === "system" ? null : actor.email ?? null,
         interRequestId,
         bankReturnType: result.tipoRetorno ?? null,
+        ...(pending.sourceType === "salary" ? { bankScheduledFor } : {}),
       });
       return { ...pending, ...requestPatch } as BankPaymentRequest;
     });
@@ -2984,7 +2997,7 @@ async function persistPixBankObservation(params: {
       nextStatus: params.nextStatus,
       rawBankStatus: params.rawBankStatus,
       observedAt: params.observedAt,
-      scheduledFor: params.scheduledFor,
+      scheduledFor: current.sourceType === "salary" ? observedPixPaymentDate(current.bankScheduledFor) : params.scheduledFor,
     });
     const patch: Record<string, unknown> = { ...observation.patch };
     if ((current.bankStatusPollFailureCount ?? 0) !== 0) patch.bankStatusPollFailureCount = 0;
@@ -3187,7 +3200,8 @@ export async function refreshPaymentRequest(id: string, actor: PaymentActor | "s
   const bank = await readPixBank(interRequestId);
   const transaction = bank.transacaoPix ?? {};
   const rawStatus = String(transaction.status ?? "");
-  const next = mapInterPixStatus(rawStatus, current.scheduledFor);
+  const bankScheduleForObservation = current.sourceType === "salary" ? observedPixPaymentDate(current.bankScheduledFor) : current.scheduledFor;
+  const next = mapInterPixStatus(rawStatus, bankScheduleForObservation);
   if (Number(transaction.valor ?? 0).toFixed(2) !== Number(current.amount).toFixed(2)) {
     const safeMessage = "O valor confirmado pelo banco diverge da solicitação. O pagamento não foi baixado.";
     await blockBankReconciliationDivergence({ id, actor, field: "amount", rawBankStatus: rawStatus, safeMessage });
@@ -3295,7 +3309,7 @@ export async function refreshPaymentRequest(id: string, actor: PaymentActor | "s
     id,
     nextStatus: next,
     rawBankStatus: rawStatus,
-    scheduledFor: current.scheduledFor,
+    scheduledFor: bankScheduleForObservation,
     endToEndId: transaction.endToEnd,
     paidAt: transaction.dataHoraMovimento,
     actor,
