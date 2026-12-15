@@ -19,7 +19,7 @@ import { isInterConfigured } from '@/lib/integrations/inter/config.server';
 import { AppError } from '@/lib/observability/app-error';
 import { WORKSPACE_ID } from '@/lib/workspace';
 
-import { payrollFinanceHandoffSchema, payrollFinancePreviewSchema, payrollFinanceReleaseSchema, payrollFinanceStatusSchema, type RegionalPayrollCycle } from './model';
+import { payrollFinanceHandoffSchema, payrollFinancePreviewSchema, payrollFinanceReleaseSchema, payrollFinanceStatusSchema, payrollFinanceSummarySchema, type RegionalPayrollCycle } from './model';
 import { assertPayrollCyclePermission } from './service.server';
 import { assertPayrollExternalProvider } from './demo-external-guard';
 import { payrollSemanticHash } from './semantic-hash';
@@ -27,6 +27,7 @@ import { payrollPaymentDeadline } from './payment-deadline';
 import { currentPayrollPreview } from './preview-head.server';
 import { ownerPayrollPaidAt } from './owner-payment-date';
 import { trackingPhase, trackingTimeline, type TrackingInput } from './payroll-tracking';
+import { summarizeCases, summarizePreviews, type SummaryCase } from './payroll-summary';
 import { sealedPayrollAntecedent } from './delivery.server';
 import { matchesPayrollExpense, matchesPayrollOrder, type CurrentPayrollFinanceChain } from './finance-operation';
 import { assertNoPriorPayrollEffect, payrollMaterialTreatment } from './rectification-effects.server';
@@ -532,6 +533,41 @@ export async function handoffPayrollReceiptToFinance(actor: ServerUserContext, r
 }
 
 /** Regional RH projection: no bank account, Pix key, balance or approval action. */
+const SUMMARY_LIMIT = 300;
+/**
+ * Resumo do mês da regional (P9): contagem por fase do documento vigente, recusas com motivo e desfecho dos casos encerrados.
+ * Duas consultas por igualdade no ciclo (sem índice composto), com teto de 300 documentos cada e uma contagem dos recibos,
+ * só sob demanda. Quando algum teto é atingido, `complete` vem falso e a tela avisa que o resumo é parcial.
+ */
+export async function readRegionalPayrollSummary(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
+  const input = payrollFinanceSummarySchema.parse(raw), deps = { ...defaults, ...injected };
+  const { cycle, stale } = await scope(actor, input.cycleId, 'view', deps);
+  const [previewDocs, caseDocs, receiptCount] = await Promise.all([
+    deps.hrDb.collection('dp_payrollPersonPreviews').where('cycleId', '==', cycle.id).limit(SUMMARY_LIMIT + 1).get(),
+    deps.hrDb.collection('dp_payrollCaseRecords').where('cycleId', '==', cycle.id).limit(SUMMARY_LIMIT + 1).get(),
+    deps.hrDb.collection('dp_payrollReceipts').where('cycleId', '==', cycle.id).count().get(),
+  ]);
+  const complete = previewDocs.size <= SUMMARY_LIMIT && caseDocs.size <= SUMMARY_LIMIT;
+  const mine = (doc: FirebaseFirestore.QueryDocumentSnapshot) => doc.get('workspaceId') === cycle.workspaceId;
+  // Só o documento vigente de cada pessoa da equipe do ciclo; versões anteriores e fontes fora do ciclo não entram na conta.
+  const current = previewDocs.docs.slice(0, SUMMARY_LIMIT).filter((doc) => mine(doc) && !doc.get('supersededBy')
+    && cycle.subjectKeys.includes(`main.users:${String(doc.get('uid'))}`));
+  const refusedDocs = current.filter((doc) => doc.get('signatureStatus') === 'refused');
+  const users = refusedDocs.length ? await deps.mainDb.getAll(...refusedDocs.map((doc) => deps.mainDb.collection('users').doc(String(doc.get('uid'))))) : [];
+  const nameOf = new Map(users.map((doc) => [doc.id, doc.exists && (!doc.get('workspaceId') || doc.get('workspaceId') === cycle.workspaceId)
+    ? String(doc.get('username') ?? 'Pessoa da equipe').slice(0, 120) : 'Pessoa da equipe']));
+  const cases = caseDocs.docs.slice(0, SUMMARY_LIMIT).filter(mine).map((doc) => ({ outcome: String(doc.get('outcome')),
+    items: (doc.get('items') ?? []) as SummaryCase['items'] }));
+  return { cycleId: cycle.id, stale, complete, receipts: receiptCount.data().count, documents: current.length,
+    phases: summarizePreviews(current.map((doc) => ({ signatureStatus: String(doc.get('signatureStatus') ?? 'not_started'),
+      conversationStatus: String(doc.get('conversationStatus') ?? 'none'), rectificationPending: Boolean(doc.get('rectificationPending')) }))),
+    // O motivo é texto escrito pela colaboradora: lido da prévia agora, sob a mesma permissão do acompanhamento, e nunca guardado em agregado.
+    refused: refusedDocs.map((doc) => ({ uid: String(doc.get('uid')), displayName: nameOf.get(String(doc.get('uid'))) ?? 'Pessoa da equipe',
+      refusedAt: (doc.get('refusedAt') as string | undefined) ?? null, reason: String(doc.get('refusalReason') ?? '').slice(0, 1000) }))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'pt-BR')),
+    cases: summarizeCases(cases) };
+}
+
 export async function readRegionalPayrollPaymentStatus(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
   const input = payrollFinanceStatusSchema.parse(raw), deps = { ...defaults, ...injected };
   const { cycle, stale } = await scope(actor, input.cycleId, 'view', deps);
