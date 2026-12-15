@@ -56,3 +56,23 @@ escrita fiscal. Provar com fakes que categorias chegam ao sink após sanitizaç�
 não aparecem na API; checks dirigidos e revisão antes de rollout por Nemo.
 Nova consulta real fica com Nemo após publicação do diagnóstico. Não recuperar
 corpo descartado nem relaxar MIME/CDATA por hipótese.
+
+## Placeholders fiscais em rejeições conhecidas
+
+Incremento posterior corrige a ordem das validações: após metadados, classificar
+cStat e descartar NCM/CEST de9491..9496/656 antes da semântica fiscal. Em9497/9498,
+NCM é omitido e CEST conformes7dígitos permanecem candidatos; inválidos são
+filtrados com aviso `rejected_fiscal_data_omitted` e completude falsa. DTO exige
+os dois avisos documentados nas parciais. Não é conformidade XSD de campos vazios
+ou inválidos descartados: trata-se de tolerância limitada para ler rejeições.
+
+9490 mantém formatos estritos NCM8/CEST7 semtrim/pad/inferência. Desconhecidos não
+recebem tolerância nem dados fiscais. XML/namespace/attrs/ordem/cardinalidade e
+identidade exata permanecem obrigatórios. Acrescentar no evento somente classes
+fechadas de status/comprimento para falhaNCM remanescente, nunca o valor.
+
+Matriz sintética de ausência/vazio/curto/nãodígito/sucesso/rejeição/parcial, DTO e
+getters/sink deve passar antes deQA/CI/rollout porNemo. Evidências privadas em
+`.ai-work/development-technology/ccg-rejection-placeholders-20261214/implementation-record.md`.
+A causa fiscal real permanece desconhecida; não afirmar9493/CCC ou código fiscal
+com base apenas na falha de comprimento. Nenhuma consulta real porShuri.

@@ -44,8 +44,8 @@ test('primeiro estágio distingue XML, wrapper e campo sem promover resposta ant
     [wrap(inner.replace('<verAplic>OFFLINE1</verAplic><cStat>9490</cStat>', '<cStat>9490</cStat><verAplic>OFFLINE1</verAplic>')), { stage: 'field', reason: 'order', field: 'verAplic' }],
     [wrap(inner.replace('<NCM>', '<NCM xmlns="urn:REMOTE_SECRET">')), { stage: 'field', reason: 'namespace', namespace: 'other', field: 'NCM' }],
     [wrap(inner.replace('<NCM>00000000</NCM>', '<REMOTE_UNKNOWN>REMOTE_SECRET</REMOTE_UNKNOWN>')), { stage: 'field', reason: 'element' }],
-    [wrap(inner.replace('00000000</NCM>', 'REMOTE_SECRET</NCM>')), { stage: 'field', reason: 'length', field: 'NCM' }],
-    [wrap(inner.replace('00000000</NCM>', 'ABCDABCD</NCM>')), { stage: 'field', reason: 'pattern', field: 'NCM' }],
+    [wrap(inner.replace('00000000</NCM>', 'REMOTE_SECRET</NCM>')), { stage: 'field', reason: 'length', field: 'NCM', statusClass: '9490', ncmLengthClass: 'long' }],
+    [wrap(inner.replace('00000000</NCM>', 'ABCDABCD</NCM>')), { stage: 'field', reason: 'pattern', field: 'NCM', statusClass: '9490', ncmLengthClass: 'eight' }],
     [wrap(inner.replace('2026-12-14T13:00:00-03:00', '2026-02-31T13:00:00-03:00')), { stage: 'field', reason: 'date', field: 'dhResp' }],
     [wrap(inner.replace('7891234567895</GTIN>', '7891234567890</GTIN>')), { stage: 'field', reason: 'checksum', field: 'GTIN' }],
     [wrap(inner.replace('<tpGTIN>13</tpGTIN>', '<tpGTIN>14</tpGTIN>')), { stage: 'field', reason: 'length', field: 'tpGTIN' }],
@@ -61,15 +61,16 @@ test('primeiro estágio distingue XML, wrapper e campo sem promover resposta ant
 });
 
 test('projeção tipada rejeita valores/nomes desconhecidos e limita metadados antes do sanitizador', () => {
-  const input = { stage: 'field', reason: 'pattern', field: 'REMOTE_UNKNOWN', namespace: 'urn:REMOTE_SECRET', mime: 'REMOTE_HEADER', count: 100000, statusCode: 700,
+  const input = { stage: 'field', reason: 'pattern', field: 'REMOTE_UNKNOWN', namespace: 'urn:REMOTE_SECRET', mime: 'REMOTE_HEADER', count: 100000, statusCode: 700, statusClass: 'REMOTE_STATUS', ncmLengthClass: 'REMOTE_LENGTH',
     body: 'REMOTE_SECRET', headers: 'REMOTE_SECRET', privateKey: 'REMOTE_SECRET' };
   assert.deepEqual(ccgResponseDetails(input), { stage: 'field', reason: 'pattern' });
   assert.equal(ccgResponseDetails({ stage: 'REMOTE_SECRET', reason: 'pattern' }), undefined);
   assert.equal(ccgResponseDetails({ stage: 'field', reason: 'REMOTE_SECRET' }), undefined);
+  assert.deepEqual(ccgResponseDetails({ stage: 'http', reason: 'mime', statusClass: '9490', ncmLengthClass: 'eight' }), { stage: 'http', reason: 'mime' });
 });
 
 test('projetor lê cada campo uma vez, preserva snapshot válido e rejeita getters adulterados/que lançam', () => {
-  const valid = { stage: 'http', reason: 'mime', field: 'NCM', namespace: 'other', mime: 'xml', count: 'many', statusCode: 200 } as const;
+  const valid = { stage: 'field', reason: 'pattern', field: 'NCM', namespace: 'other', mime: 'xml', count: 'many', statusCode: 200, statusClass: '9490', ncmLengthClass: 'eight' } as const;
   const fields = Object.keys(valid) as (keyof typeof valid)[];
   const reads = new Map<string, number>(); const input: Record<string, unknown> = {};
   for (const key of fields) Object.defineProperty(input, key, { get() {
@@ -100,7 +101,7 @@ test('projetor lê cada campo uma vez, preserva snapshot válido e rejeita gette
 test('executor→AppError→sanitizador→sink conserva categoria útil, sem detalhe na resposta pública', async () => {
   const configuration = { enabled: true, identitySource: 'rep_p_existing_ecnpj', expectedCnpj: '12345678000195', workspaceId: 'synthetic_workspace' };
   const resource = { configuration, scope: configuredCcgScope(configuration) };
-  for (const remote of [failure(wrap('')), new CcgError('XML_INVALID', undefined, { stage: 'http', reason: 'mime', mime: 'html', statusCode: 200 })]) {
+  for (const remote of [failure(wrap('')), failure(wrap(inner.replace('<NCM>00000000</NCM>', '<NCM/>'))), new CcgError('XML_INVALID', undefined, { stage: 'http', reason: 'mime', mime: 'html', statusCode: 200 })]) {
     let captured: AppError | undefined;
     await assert.rejects(executeCcgLookup(resource, code, () => { throw new Error('must not read material'); }, async () => { throw remote; }), error => {
       assert.ok(error instanceof AppError); captured = error; return true;
@@ -117,7 +118,7 @@ test('executor→AppError→sanitizador→sink conserva categoria útil, sem det
     // Reporter reuses this exact error's captured reference; no runtime environment is read here.
     const response = toErrorResponse(captured, 'synthetic-request', undefined, { source: 'synthetic_ccg', sink });
     const publicBody = await response.text(); assert.equal(response.status, 503);
-    assert.doesNotMatch(publicBody, /responseDetails|namespace|stage|reason|mime|REMOTE_|<s:|PRIVATE KEY/);
+    assert.doesNotMatch(publicBody, /responseDetails|namespace|stage|reason|mime|statusClass|ncmLengthClass|REMOTE_|<s:|PRIVATE KEY/);
     assert.equal(lines.length, 1);
   }
 });
