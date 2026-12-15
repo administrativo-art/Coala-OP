@@ -16,6 +16,8 @@ export const ccgLookupPublicSchema = z.object({
   const usable = success && Boolean(value.gtin && value.tpGTIN && value.xProd && value.ncm);
   if ((value.gtin !== undefined && value.gtin !== value.requestedGtin)
     || (value.gtin && value.tpGTIN && value.gtin.length !== value.tpGTIN)
+    || (partial && !value.warnings.includes('partial_documentation_conflict'))
+    || (!success && !value.warnings.includes('rejected_fiscal_data_omitted'))
     || (!success && value.ncm !== undefined) || (!success && !partial && (value.gtin || value.tpGTIN || value.xProd || value.cest.length))
     || value.statusAllowsFiscalData !== usable || value.outcome !== (success ? usable ? 'success' : 'partial' : partial ? 'partial' : 'rejected')) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'Resultado fiscal incompatível com o status/GTIN.' });
