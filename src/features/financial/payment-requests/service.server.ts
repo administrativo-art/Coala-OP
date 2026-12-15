@@ -15,7 +15,7 @@ import { safeInterPaymentError } from "@/lib/integrations/inter/payment-error";
 import { cancelInterBarcodePayment, findInterBarcodePaymentsByCode, getInterBarcodePayment, mapInterBarcodeStatus, submitInterBarcodePayment } from "@/lib/integrations/inter/barcode-payments.server";
 import { getInterPixStatus, mapInterPixStatus, submitInterPix } from "@/lib/integrations/inter/pix-payments.server";
 import { listInterStatementEntries } from "@/lib/integrations/inter/statements.server";
-import { maskPaymentBarcode, normalizePaymentBarcode } from "@/features/financial/inbox/parser";
+import { maskPaymentBarcode, normalizePaymentBarcode, normalizedBankSlipLine } from "@/features/financial/inbox/parser";
 import { paymentBarcodeHash } from "@/features/financial/inbox/document-identity";
 import { assertExpenseBoletoTarget, expenseBoletoAttachmentId, expenseBoletoSchema } from "./expense-boleto";
 import { governmentCollectionBarcode, inboxBarcodePaymentPreparationSchema, validatedCollectionBarcode } from "./inbox-barcode";
@@ -808,6 +808,26 @@ function inactiveInterBarcodeStatus(status: unknown) {
   return ["CANCELADO", "REJEITADO", "RECUSADO"].includes(normalized);
 }
 
+function rejectedCancelledExpenseBoleto(request: BankPaymentRequest) {
+  return request.status === "rejected" && String(request.bankStatus ?? "").trim().toUpperCase() === "CANCELADO";
+}
+
+function assertExpenseBoletoReplacement(previous: BankPaymentRequest, replacement: BankPaymentRequest, scheduledFor: string) {
+  if (previous.sourceType !== "expense_boleto" || previous.paymentRail !== "barcode" || replacement.paymentRail !== "barcode"
+    || replacement.sourceType !== "expense_boleto" || replacement.workspaceId !== previous.workspaceId
+    || replacement.supersedesPaymentRequestId !== previous.id
+    || replacement.sourceId !== previous.sourceId || replacement.expenseId !== previous.expenseId
+    || replacement.amount !== previous.amount
+    || (replacement.installmentNumber ?? null) !== (previous.installmentNumber ?? null)
+    || replacement.barcodeSnapshot.code !== previous.barcodeSnapshot.code
+    || replacement.barcodeSnapshot.dueDate !== previous.barcodeSnapshot.dueDate
+    || replacement.barcodeSnapshot.beneficiaryDocument !== previous.barcodeSnapshot.beneficiaryDocument
+    || replacement.barcodeSnapshot.scheduledFor !== scheduledFor) {
+    throw new PaymentRequestCancellationError("A versão substituta não corresponde à solicitação cancelada.");
+  }
+  return replacement;
+}
+
 function assertExpenseBoletoCancellationTarget(request: BankPaymentRequest, replacementScheduledFor: string) {
   if (request.bankInstructionOrigin === "inter_dda") {
     throw new PaymentRequestCancellationError("Agendamento importado do Inter não pode ser cancelado por este fluxo.");
@@ -816,7 +836,9 @@ function assertExpenseBoletoCancellationTarget(request: BankPaymentRequest, repl
     throw new PaymentRequestCancellationError("Somente boleto anexado à despesa aceita esta correção de data.");
   }
   if (!["awaiting_bank_approval", "scheduled"].includes(request.status)
-    && !(request.bankCancellation?.status === "pending" && inactiveInterBarcodeStatus(request.bankStatus))) {
+    && !(request.bankCancellation?.status === "pending" && inactiveInterBarcodeStatus(request.bankStatus))
+    && !(rejectedCancelledExpenseBoleto(request)
+      && (!request.bankCancellation || request.bankCancellation.alreadyCancelledAtStart === true))) {
     throw new PaymentRequestCancellationError("A solicitação não está pendente de aprovação nem agendada no banco.");
   }
   if (!request.interRequestId) {
@@ -846,12 +868,34 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
       throw new PaymentRequestCancellationError("A solicitação já foi cancelada com outra substituição.");
     }
     const existing = await getPaymentRequest(initial.supersededByPaymentRequestId).catch(() => null);
-    if (!existing || existing.supersedesPaymentRequestId !== initial.id) {
+    if (!existing) {
       throw new PaymentRequestCancellationError("A versão substituta não corresponde à solicitação cancelada.");
     }
-    return existing;
+    return assertExpenseBoletoReplacement(initial, existing, replacementScheduledFor);
   }
   assertExpenseBoletoCancellationTarget(initial, replacementScheduledFor);
+
+  // A cancelled bank order cannot be reactivated. Confirm that exact order before
+  // journaling a new version, without issuing another cancellation or payment.
+  const replaceAlreadyCancelled = initial.bankCancellation?.alreadyCancelledAtStart === true
+    || (rejectedCancelledExpenseBoleto(initial) && !initial.bankCancellation);
+  if (replaceAlreadyCancelled) {
+    const observed = await getInterBarcodePayment(initial.interRequestId!).catch(() => null);
+    const expectedLine = normalizedBankSlipLine(initial.barcodeSnapshot!.code);
+    const observedLine = normalizedBankSlipLine(String(observed?.codigoBarra ?? ""));
+    if (!observed || String(observed.statusPagamento ?? "").trim().toUpperCase() !== "CANCELADO"
+      || observed.codigoTransacao !== initial.interRequestId
+      || !expectedLine || observedLine !== expectedLine
+      || !Number.isFinite(observed.valorNominal)
+      || Math.round(Number(observed.valorNominal) * 100) !== Math.round(initial.amount * 100)
+      || (observed.valorPago != null && (!Number.isFinite(observed.valorPago) || observed.valorPago !== 0))
+      || !initial.barcodeSnapshot!.beneficiaryDocument
+      || normalizeBrazilianDocument(observed.cpfCnpjBeneficiario) !== initial.barcodeSnapshot!.beneficiaryDocument
+      || (observed.dataVencimentoTitulo && observed.dataVencimentoTitulo.slice(0, 10) !== initial.barcodeSnapshot!.dueDate)
+      || (observed.dataVencimentoDigitada && observed.dataVencimentoDigitada.slice(0, 10) !== initial.barcodeSnapshot!.dueDate)) {
+      throw new PaymentRequestCancellationError("O Inter não confirmou a ordem cancelada com a mesma identidade e valor. Nenhuma nova solicitação foi criada.");
+    }
+  }
 
   const requestRef = paymentRequestRef(initial.id);
   const expenseRef = financialDbAdmin.collection("expenses").doc(initial.sourceId);
@@ -876,6 +920,15 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
         Array.isArray(installments) && installments.length > 1 ? current.installmentNumber ?? undefined : undefined),
     ));
     assertExpenseBoletoCancellationTarget(current, replacementScheduledFor);
+    if (replaceAlreadyCancelled && (!rejectedCancelledExpenseBoleto(current)
+      || current.sourceId !== initial.sourceId || current.expenseId !== initial.expenseId
+      || current.amount !== initial.amount
+      || current.barcodeSnapshot!.code !== initial.barcodeSnapshot!.code
+      || current.barcodeSnapshot!.dueDate !== initial.barcodeSnapshot!.dueDate
+      || current.barcodeSnapshot!.scheduledFor !== initial.barcodeSnapshot!.scheduledFor
+      || current.barcodeSnapshot!.beneficiaryDocument !== initial.barcodeSnapshot!.beneficiaryDocument)) {
+      throw new PaymentRequestCancellationError("A ordem cancelada mudou após a consulta ao Inter. Nenhuma substituição foi feita.");
+    }
     if (current.workspaceId !== initial.workspaceId || expense.get("workspaceId") !== initial.workspaceId) {
       throw new PaymentRequestCancellationError("A solicitação e a despesa não pertencem ao mesmo ambiente financeiro.");
     }
@@ -921,6 +974,7 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
     transaction.set(requestRef, {
       bankCancellation: {
         status: "pending",
+        ...(replaceAlreadyCancelled ? { alreadyCancelledAtStart: true } : {}),
         requestedAt: startedAt,
         requestedBy: actor.uid,
         requestedByEmail: actor.email ?? null,
@@ -930,7 +984,7 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
       updatedAt: startedAt,
     }, { merge: true });
     transaction.create(requestRef.collection("events").doc(cancellationEventId), {
-      type: "INTER_BARCODE_CANCELLATION_STARTED",
+      type: replaceAlreadyCancelled ? "INTER_BARCODE_CANCELLED_ORDER_REPLACEMENT_STARTED" : "INTER_BARCODE_CANCELLATION_STARTED",
       at: startedAt,
       actorId: actor.uid,
       actorEmail: actor.email ?? null,
@@ -941,7 +995,9 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
   });
 
   let cancellationConfirmed = false;
-  if (claimedCancellation) {
+  if (replaceAlreadyCancelled) {
+    cancellationConfirmed = true;
+  } else if (claimedCancellation) {
     try {
       await cancelInterBarcodePayment(bankTransactionCode);
       cancellationConfirmed = true;
@@ -983,7 +1039,8 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
     if (current.supersededByPaymentRequestId) {
       const existingReplacement = await transaction.get(paymentRequestRef(current.supersededByPaymentRequestId));
       if (existingReplacement.exists) {
-        return { id: existingReplacement.id, ...existingReplacement.data() } as BankPaymentRequest;
+        return assertExpenseBoletoReplacement(current,
+          { id: existingReplacement.id, ...existingReplacement.data() } as BankPaymentRequest, replacementScheduledFor);
       }
       throw new PaymentRequestCancellationError("O cancelamento foi confirmado, mas a versão substituta não foi encontrada.");
     }
@@ -1035,7 +1092,7 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
     const replacementRef = paymentRequestRef(`${current.id}_v${paymentSubmissionAttemptCount(current) + 1}`);
     const existingReplacement = await transaction.get(replacementRef);
     if (existingReplacement.exists) {
-      return { id: existingReplacement.id, ...existingReplacement.data() } as BankPaymentRequest;
+      throw new PaymentRequestCancellationError("A versão substituta já existe sem vínculo recíproco. Reconcilie antes de continuar.");
     }
     const replacement: BankPaymentRequest = {
       id: replacementRef.id,
@@ -1103,6 +1160,7 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
       interRequestId: bankTransactionCode,
       replacementPaymentRequestId: replacement.id,
       replacementScheduledFor,
+      bankCancellationAlreadyObserved: replaceAlreadyCancelled,
     });
     transaction.create(replacementRef.collection("events").doc(), {
       type: "PAYMENT_REQUEST_RECREATED_AFTER_BANK_CANCELLATION",
