@@ -17,6 +17,7 @@ import { payrollSemanticHash } from './semantic-hash';
 import { deliverPayrollNotice } from './payroll-notification.server';
 import { defaultRubricNoticeSend, sendRubricRequestNotice } from './rubric-request-notice.server';
 import type { sendEmail } from '@/lib/email/resend';
+import { buildCaseRecord, caseRecordId, type CaseOutcome } from './case-record';
 
 const fail = (code: string, safeMessage: string, kind: 'CONFLICT' | 'AUTHORIZATION' = 'CONFLICT') =>
   new AppError({ code, kind, safeMessage });
@@ -52,6 +53,12 @@ function supersedePending(tx: FirebaseFirestore.Transaction, deps: Dependencies,
     if (typeof requestId === 'string' && requestId) tx.update(rubricRequests(deps).doc(requestId), { state: 'superseded', supersededAt: at });
   }
   return conversation.get('pendingSummaryId') ? { pendingSummaryId: null } : {};
+}
+/** Registro estruturado do caso, gravado na mesma transação que encerra a conversa (idempotente: id fixo pela conversa). */
+function recordCase(tx: FirebaseFirestore.Transaction, deps: Dependencies, conversation: FirebaseFirestore.DocumentSnapshot,
+  preview: FirebaseFirestore.DocumentSnapshot, outcome: CaseOutcome, closedAt: string, decisions?: Record<string, string>) {
+  tx.set(deps.hrDb.collection('dp_payrollCaseRecords').doc(caseRecordId(conversation.id)),
+    buildCaseRecord({ conversation: { get: (field) => field === 'id' ? conversation.id : conversation.get(field) }, preview, outcome, closedAt, decisions }));
 }
 const rubricRequests = (deps: Dependencies) => deps.hrDb.collection('dp_payrollRubricRequests');
 const messagesCollection = (deps: Dependencies) => deps.hrDb.collection('dp_payrollConversationMessages');
@@ -177,6 +184,7 @@ export async function actOnOwnPayrollConversation(actor: ServerUserContext, raw:
       return sequence;
     };
     if (input.action === 'close') {
+      recordCase(tx, deps, conversation, freshPreview, input.result === 'resolved' ? 'employee_resolved' : 'employee_unresolved', at);
       tx.update(conversationRef, { status: 'closed', waitingFor: null, deadlineAt: null, closeKind: 'employee',
         result: input.result, closeReason: input.reason, closedBy: uid, closedAt: at, revision,
         ...supersedePending(tx, deps, conversation, summary, at), ...op });
@@ -197,6 +205,8 @@ export async function actOnOwnPayrollConversation(actor: ServerUserContext, raw:
         const rectify = ((summary.get('summary') as { items: Array<{ code: string; status: string }> }).items)
           .filter((item) => item.status === 'rectify').map((item) => item.code);
         tx.update(summary.ref, { state: 'confirmed', confirmedAt: at });
+        recordCase(tx, deps, conversation, freshPreview, 'summary_confirmed', at, Object.fromEntries(
+          ((summary.get('summary') as { items: Array<{ code: string; status: string }> }).items).map((item) => [item.code, item.status])));
         const requestId = summary.get('rubricRequestId');
         if (typeof requestId === 'string' && requestId) tx.update(rubricRequests(deps).doc(requestId), { state: 'confirmed', confirmedAt: at });
         // Quem encerra é a colaboradora, ao confirmar. As rubricas a retificar ficam registradas para a retificação (P6).
@@ -499,6 +509,7 @@ export async function closeInactivePayrollConversations(workspaceId: string, inj
       if (current.get('status') !== 'open' || current.get('waitingFor') !== 'employee'
         || String(current.get('deadlineAt') ?? '') > at || current.get('revision') !== doc.get('revision')
         || preview.get('activeConversationId') !== doc.id) return false;
+      recordCase(tx, deps, current, preview, 'inactivity', at);
       tx.update(doc.ref, { status: 'closed', waitingFor: null, deadlineAt: null,
         result: 'inactivity_after_hr_reply', closeKind: 'inactivity', closeReason: null, closedBy: 'system:inactivity', closedAt: at,
         revision: Number(current.get('revision')) + 1, ...supersedePending(tx, deps, current, summary, at) });
