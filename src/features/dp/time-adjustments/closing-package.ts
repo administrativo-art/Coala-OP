@@ -120,8 +120,9 @@ async function renderRefusalPages(name: string, month: string, refusal: ClosingR
     { size: 8.5, color: COLORS.muted, width: CONTENT_WIDTH - 30 });
   kit.space(62);
   kit.paragraph('Motivo informado', { size: 8, font: 'bold', color: COLORS.muted, gap: 4 });
-  // O motivo é declaração da titular: quebra em quantas páginas forem necessárias, nunca é truncado.
-  for (const line of refusal.reason.split('\n')) kit.paragraph(line.trim() || ' ', { size: 10, gap: 4 });
+  // O motivo é declaração da titular: quebra em quantas páginas forem necessárias, nunca é truncado. Sem motivo, o documento diz isso.
+  if (!refusal.reason.trim()) kit.paragraph('Nenhum motivo foi informado pela titular.', { size: 10, gap: 4 });
+  else for (const line of refusal.reason.split('\n')) kit.paragraph(line.trim() || ' ', { size: 10, gap: 4 });
   return document.save({ useObjectStreams: false });
 }
 

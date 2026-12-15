@@ -3,6 +3,10 @@ package com.coalaone.go
 import com.coalaone.go.data.PayrollAmount
 import com.coalaone.go.data.PayrollConversationList
 import com.coalaone.go.data.PayrollConversationSummary
+import com.coalaone.go.data.PayrollDecision
+import com.coalaone.go.data.PayrollRectification
+import com.coalaone.go.data.PayrollRectificationRubric
+import com.coalaone.go.data.PayrollSignature
 import com.coalaone.go.data.PayrollLine
 import com.coalaone.go.data.PayrollMessage
 import com.coalaone.go.data.PayrollSummary
@@ -17,6 +21,8 @@ import com.coalaone.go.ui.PayrollTotalKind
 import com.coalaone.go.ui.PAYROLL_MESSAGE_NOTICE
 import com.coalaone.go.ui.payrollCanOpenConversation
 import com.coalaone.go.ui.payrollConversationHint
+import com.coalaone.go.ui.payrollDecisionText
+import com.coalaone.go.ui.payrollRectificationText
 import com.coalaone.go.ui.payrollPendingSummary
 import com.coalaone.go.ui.payrollRubricStatusLabel
 import com.coalaone.go.ui.payrollRubricsAvailable
@@ -201,5 +207,21 @@ class PayrollPresentationTest {
     @Test fun onlyRubricsWithACodeOutsideTheConversationCanBeAdded() {
         val lines = listOf(PayrollLine("R001", "Salário", "earning"), PayrollLine("R010", "Horas extras", "earning"), PayrollLine(null, "Sem código", "earning"))
         assertEquals(listOf("R010"), payrollRubricsAvailable(lines, listOf("R001")).map { it.code })
+    }
+
+    @Test fun rectificationTextNamesTheRubricsAndTheDayInSaoPauloTimeAndExplainsTheWayOut() {
+        val signature = PayrollSignature(status = "not_started", rectificationPending = true,
+            rectification = PayrollRectification(listOf(PayrollRectificationRubric("R010", "Horas extras 50%", "2026-12-06T02:30:00.000Z"))))
+        val text = payrollRectificationText(signature)
+        // 02:30 UTC de 06/12 ainda é 05/12 à noite em São Paulo.
+        assertTrue(text, text.contains("Horas extras 50%, desde 05/12"))
+        assertTrue(text, text.contains("ou o RH decidir manter o recibo como está"))
+        assertTrue(payrollRectificationText(PayrollSignature(status = "not_started", rectificationPending = true)).startsWith("O RH reconheceu uma correção neste recibo."))
+    }
+
+    @Test fun keptAsIsDecisionShowsTheReasonTheHrWrote() {
+        assertEquals("Horas extras: o RH conferiu e decidiu manter o recibo como foi pago. Motivo: Conferido com o contador.",
+            payrollDecisionText(PayrollDecision("R010", "Horas extras", "Conferido com o contador.", "2026-12-03T12:00:00.000Z")))
+        assertEquals("Horas extras: o RH conferiu e decidiu manter o recibo como foi pago.", payrollDecisionText(PayrollDecision("R010", "Horas extras", "  ")))
     }
 }

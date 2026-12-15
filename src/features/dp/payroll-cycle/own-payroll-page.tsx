@@ -204,10 +204,10 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
                 : <div className="flex flex-wrap gap-2"><Button type="button" size="xs" disabled={busy || conversationOpen || rectificationPending || refusing} onClick={() => setConfirmSign(true)}>Assinar o recibo</Button>
                   <Button type="button" size="xs" variant="ds-secondary" disabled={busy || conversationOpen || rectificationPending || refusing} onClick={() => setRefusing(true)}>Recusar assinatura</Button></div>}
               {refusing ? <div className="space-y-2 rounded-ds-btn-lg border border-ds-border bg-white p-3">
-                <label className="block text-xs font-bold text-ds-ink-muted">Por que você não quer assinar?
+                <label className="block text-xs font-bold text-ds-ink-muted">Por que você não quer assinar? (opcional)
                   <textarea className="mt-1 min-h-24 w-full rounded-ds-sm border border-ds-border p-2 text-sm font-normal text-ds-ink" value={reason} aria-invalid={Boolean(reasonIssue)} aria-describedby="motivo-recusa-ajuda"
                     onChange={(event) => { setReason(event.target.value); setReasonTouched(true); setConfirmRefuse(false); }} /></label>
-                <p id="motivo-recusa-ajuda" className="text-xs text-ds-ink-muted">O RH e o financeiro autorizados leem este motivo. Ele vai no documento da recusa, assinado pela empresa, com data e hora, e não pode ser alterado depois. Não escreva dados de saúde (se for sobre atestado, cite só a data), religião, sindicato, opinião política nem de outras pessoas.</p>
+                <p id="motivo-recusa-ajuda" className="text-xs text-ds-ink-muted">Você pode deixar em branco. O RH e o financeiro autorizados leem este motivo, se você escrever. Ele vai no documento da recusa, assinado pela empresa, com data e hora, e não pode ser alterado depois. Não escreva dados de saúde (se for sobre atestado, cite só a data), religião, sindicato, opinião política nem de outras pessoas.</p>
                 {reasonIssue ? <p role="alert" className="text-sm text-ds-danger">{reasonIssue}</p> : null}
                 {confirmRefuse
                   ? <InlineConfirm message="Registrar a recusa? O documento da recusa é gerado e a recusa não pode ser desfeita." confirmLabel="Registrar recusa" loadingLabel="Registrando…" loading={busy}
