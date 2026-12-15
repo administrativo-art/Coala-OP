@@ -118,6 +118,7 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
     }
     if (url.pathname.endsWith('/finance') && url.searchParams.get('view') === 'summary') return route.fulfill({ json: { cycleId: 'synthetic-cycle', stale: false, complete: true, receipts: 3, documents: 2,
       phases: { signed: 1, refused: 1, signature_in_progress: 0, conversation_open: 0, rectification_pending: 0, document_available: 0 },
+      pendingRequests: [{ id: 'a'.repeat(64), uid: 'synthetic-person', displayName: 'Pessoa Sintética', code: 'R010', name: 'Horas extras', openedAt: '2026-12-05T12:00:00.000Z' }],
       refused: [{ uid: 'synthetic-refused', displayName: 'Pessoa Recusante', refusedAt: '2026-12-10T12:00:00.000Z', reason: 'Motivo sintético da recusa.' }],
       cases: { total: 1, byOutcome: { inactivity: 1 }, rectifyRubrics: 1, byRuleClass: { overtime: 1 } } } });
     if (url.pathname.endsWith('/finance')) return route.fulfill({ json: { people: [{ uid: 'synthetic-person', displayName: 'Pessoa Sintética', receiptStatus: 'approved', paymentStatus: 'awaiting_financial_authorization',
