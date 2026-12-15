@@ -49,6 +49,20 @@ test("cancela e substitui somente boleto direto pendente com data bancária conf
   assert.throws(() => validatePaymentCliCancellation({ ...cancellation, request: { ...direct, sourceType: "financial_inbox" } }));
   assert.throws(() => validatePaymentCliCancellation({ ...cancellation, request: { ...direct, status: "paid" } }));
   assert.throws(() => validatePaymentCliCancellation({ ...cancellation, request: { ...direct, interRequestId: null } }));
+  assert.doesNotThrow(() => validatePaymentCliCancellation({ ...cancellation, request: { ...direct, status: "rejected", bankStatus: "CANCELADO" } }));
+  assert.doesNotThrow(() => validatePaymentCliCancellation({ ...cancellation, request: {
+    ...direct, status: "rejected", bankStatus: "CANCELADO", bankCancellation: { status: "pending", alreadyCancelledAtStart: true },
+  } }));
+  for (const status of ["failed", "confirmed", "pending"]) {
+    assert.throws(() => validatePaymentCliCancellation({ ...cancellation, request: {
+      ...direct, status: "rejected", bankStatus: "CANCELADO", bankCancellation: { status },
+    } }));
+  }
+  for (const bankStatus of [undefined, "AGENDADO", "REALIZADO", "REJEITADO", "RECUSADO"]) {
+    assert.throws(() => validatePaymentCliCancellation({ ...cancellation, request: { ...direct, status: "rejected", bankStatus } }));
+  }
+  assert.throws(() => validatePaymentCliCancellation({ ...cancellation,
+    request: { ...direct, status: "rejected", bankStatus: "CANCELADO", supersededByPaymentRequestId: "another" } }));
 });
 
 test("impede divergência e repetição de ordem bancária", () => {
