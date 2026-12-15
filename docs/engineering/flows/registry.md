@@ -31,6 +31,3 @@ Produtos/insumos são referenciados por ID nos consumidores de compras, estoque,
 ## Evidências da etapa 2
 
 A [verificação por grupo](../flow-verification.md) aponta testes disponíveis e lacunas na main. Execuções do worktree de correções não certificam esta base; funções ou regras isoladas não certificam o percurso completo.
-
-
-Consulta fiscal CCG: [contrato separado](../ccg-gtin.md). Descoberta WSDL publicada e binding oficial conferido; o incremento SOAP consulta um GTIN exato via API/CLI, com admin ativo/global/workspace e flag própria. Não alimenta cadastro/lookup GS1 nem grava NCM/CEST; resultado real depende de rollout e chamada autorizada.

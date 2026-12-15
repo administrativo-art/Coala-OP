@@ -150,23 +150,6 @@ env:
   # e-CNPJ A1 da desenvolvedora (chave + certificados em PEM) para PAdES do comprovante e CAdES do AFD.
   - variable: REP_P_ICP_SIGNER_PEM
     secret: REP_P_ICP_SIGNER_PEM
-  # Descoberta WSDL e consulta GTIN CCG autorizadas com a identidade e-CNPJ já gerida.
-  - variable: CCG_GTIN_LOOKUP_ENABLED
-    value: "true"
-    availability:
-      - RUNTIME
-  - variable: CCG_WSDL_DISCOVERY_ENABLED
-    value: "true"
-    availability:
-      - RUNTIME
-  - variable: CCG_MANAGED_IDENTITY_SOURCE
-    value: "rep_p_existing_ecnpj"
-    availability:
-      - RUNTIME
-  - variable: CCG_EXPECTED_SIGNER_CNPJ
-    value: "14276603000125"
-    availability:
-      - RUNTIME
   # Bucket exclusivo dos pacotes AFD/AEJ. Cada objeto é gravado já com retenção Locked por 20 anos.
   - variable: REP_P_FISCAL_STORAGE_BUCKET
     value: "smart-converter-752gf-rep-p-fiscal"

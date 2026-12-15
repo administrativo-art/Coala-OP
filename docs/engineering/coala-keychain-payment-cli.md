@@ -197,9 +197,7 @@ Para substituir um Pix de fornecedor, informe `--replacement-of ID_DA_ORDEM_ANTE
 `catalog-product-rename --email EMAIL --manifest ARQUIVO_PRIVADO --journal-dir DIRETORIO_PRIVADO --dry-run|--apply` envia somente `baseName` pelo PATCH publicado. Confere ambos os alvos antes de escrever e preserva os demais campos por hash/readback. Use diretório de journal próprio; não reenvie um resultado incerto. O mesmo [guia](catalog-product-create-cli.md#renomeação-pontual) descreve identidade, limites e concorrência.
 ## Metadados do assinador REP-P
 
-`rep-p-signer-status --email EMAIL` usa sessão oficial e GET exato da rota existente, com as permissões atuais de admin/gestão do tempo global. Projeta somente estado, CNPJ, validade e origem gerida; omite chave/certificado/tokens/objeto bruto. Não assina documento nem consulta CCG. Validade de e-CNPJ de ponto não comprova CCC ou autoriza seu reuso fiscal. Ver [contrato e gates CCG](ccg-gtin.md).
-
-
-## Descoberta CCG preparada localmente
-
-`ccg-wsdl-discovery --email EMAIL --output-dir DIRETORIO_PRIVADO` chama somente GET fixo da API Coala nova, sem GTIN/secretref/host/certificado pelo caller. Publicação/ativação autorizadas e em preparação; Nemo só executa após confirmar o rollout da nova API. Writer salva apenas WSDL público limitado com hash,modo0600/diretório0700 e idempotência. Nenhuma credencial é retornada. Ver [backend, finalidade autorizada e gates](ccg-gtin.md).
+`rep-p-signer-status --email EMAIL` usa sessão oficial e GET exato da rota existente,
+com as permissões atuais de admin/gestão do tempo global. Projeta somente estado,
+CNPJ, validade e origem gerida; omite chave/certificado/tokens/objeto bruto.
+Não assina documento nem altera o certificado ou as funções de ponto.
