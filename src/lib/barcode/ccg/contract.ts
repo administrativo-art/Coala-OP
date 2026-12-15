@@ -1,4 +1,5 @@
 import { BarcodeValidator } from '../barcode-validator';
+import { ccgResponseDetails, type CcgResponseDetails } from './response-details';
 
 export const CCG_ENDPOINT = 'https://dfe-servico.svrs.rs.gov.br/ws/ccgConsGTIN/ccgConsGTIN.asmx';
 export const CCG_NAMESPACE = 'http://www.portalfiscal.inf.br/nfe';
@@ -42,7 +43,10 @@ const messages = {
 } as const;
 export const CCG_ERROR_MESSAGES = messages;
 export class CcgError extends Error {
-  constructor(public readonly code: keyof typeof messages, public readonly httpStatus?: number) { super(messages[code]); }
+  readonly responseDetails?: CcgResponseDetails;
+  constructor(public readonly code: keyof typeof messages, public readonly httpStatus?: number, details?: CcgResponseDetails) {
+    super(messages[code]); this.responseDetails = ccgResponseDetails(details);
+  }
 }
 export function assertCcgProductionReady(): void {
   if (!CCG_CONTRACT.bindingVerified || CCG_BINDING.verification !== 'manual_official_wsdl_sha256'
