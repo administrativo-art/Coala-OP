@@ -212,7 +212,7 @@ async function refuseOwnPayroll(deps: Dependencies, actor: ServerUserContext,
     if (request.exists || current.get('signatureStatus') && current.get('signatureStatus') !== 'not_started')
       throw fail('DP_PAYSLIP_PROVIDER_REFUSAL_REQUIRED', 'Há envio ao provedor; recuse no link pessoal ou reconcilie o estado antes de concluir.');
     if (current.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes da decisão.');
-    if (current.get('rectificationPending')) throw fail('DP_PAYSLIP_RECTIFICATION_PENDING', 'Há uma correção em andamento neste recibo. Aguarde o recibo corrigido para decidir.');
+    if (current.get('rectificationPending')) throw fail('DP_PAYSLIP_RECTIFICATION_PENDING', 'Há uma correção em andamento neste recibo. Aguarde o recibo corrigido ou a decisão do RH de manter o recibo como está.');
   }
   const at = resuming ? String(current.get('refusedAt')) : deps.now().toISOString();
   const reason = resuming ? String(current.get('refusalReason')) : input.reason;
@@ -286,7 +286,7 @@ export async function actOnOwnPayrollSignature(actor: ServerUserContext, raw: un
   if (preview.get('signatureStatus') === 'refused' || preview.get('signatureStatus') === 'signed')
     throw fail('DP_PAYSLIP_SIGNATURE_FINAL', 'Este documento já teve decisão final.');
   if (preview.get('activeConversationId')) throw fail('DP_PAYSLIP_CONVERSATION_OPEN', 'Encerre a conversa antes de assinar.');
-  if (preview.get('rectificationPending')) throw fail('DP_PAYSLIP_RECTIFICATION_PENDING', 'Há uma correção em andamento neste recibo. Aguarde o recibo corrigido para decidir.');
+  if (preview.get('rectificationPending')) throw fail('DP_PAYSLIP_RECTIFICATION_PENDING', 'Há uma correção em andamento neste recibo. Aguarde o recibo corrigido ou a decisão do RH de manter o recibo como está.');
   if (existingRequest.exists) {
     if (existingRequest.get('workspaceId') !== actor.workspace_id || existingRequest.get('previewHash') !== input.expectedPreviewHash
       || existingRequest.get('previewId') !== ref.id
@@ -398,9 +398,24 @@ export async function readOwnPayrollSignature(actor: ServerUserContext, raw: unk
   const status = String(preview.get('signatureStatus') ?? 'not_started');
   const requestMatches = request.exists && request.get('previewId') === ref.id && request.get('workspaceId') === actor.workspace_id
     && request.get('signerUid') === actor.decoded.uid && request.get('previewHash') === preview.get('previewHash');
-  if (input.view === 'status') return { status, previewId: ref.id, version: preview.get('version') ?? 1, previewHash: preview.get('previewHash'),
-    providerState: requestMatches ? request.get('status') : null, signedAvailable: requestMatches && Boolean(preview.get('signedDocumentId')),
-    rectificationPending: Boolean(preview.get('rectificationPending')) };
+  if (input.view === 'status') {
+    const locked = Boolean(preview.get('rectificationPending'));
+    // Quais rubricas travam a decisão e desde quando: só código, nome e data, para ela saber o que esperar (uma consulta, só com a trava ligada).
+    const open = locked ? await deps.hrDb.collection('dp_payrollRubricRequests').where('previewId', '==', ref.id).where('state', '==', 'open').limit(50).get() : null;
+    const rubrics = (open?.docs ?? []).filter((doc) => doc.get('workspaceId') === actor.workspace_id && doc.get('uid') === actor.decoded.uid)
+      .map((doc) => ({ code: String(doc.get('code')), name: String(doc.get('name')), since: String(doc.get('openedAt')) }))
+      .sort((a, b) => a.since.localeCompare(b.since));
+    // Rubricas que o RH conferiu e decidiu manter como estão, com o motivo que ele escreveu: ela precisa ver a decisão, não só ser liberada.
+    const kept = preview.get('keptAsIsAt')
+      ? await deps.hrDb.collection('dp_payrollRubricRequests').where('previewId', '==', ref.id).where('state', '==', 'accepted_as_is').limit(50).get() : null;
+    const decisions = (kept?.docs ?? []).filter((doc) => doc.get('workspaceId') === actor.workspace_id && doc.get('uid') === actor.decoded.uid)
+      .map((doc) => ({ code: String(doc.get('code')), name: String(doc.get('name')), reason: String(doc.get('acceptedReason') ?? ''), at: String(doc.get('acceptedAt')) }))
+      .sort((a, b) => a.at.localeCompare(b.at));
+    return { status, previewId: ref.id, version: preview.get('version') ?? 1, previewHash: preview.get('previewHash'),
+      providerState: requestMatches ? request.get('status') : null, signedAvailable: requestMatches && Boolean(preview.get('signedDocumentId')),
+      // Booleano mantido: o aplicativo já publicado lê só ele.
+      rectificationPending: locked, rectification: locked ? { rubrics } : null, decisions };
+  }
   if (input.view === 'refusal') {
     const refusalId = String(preview.get('refusalDocumentId') ?? '');
     const refusal = refusalId ? await deps.hrDb.collection('employeeDocuments').doc(refusalId).get() : null;

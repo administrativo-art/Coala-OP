@@ -25,8 +25,15 @@ import kotlinx.serialization.Serializable
     val conversationStatus: String = "none", val signatureStatus: String = "not_started")
 @Serializable data class PayrollSignature(val status: String, val previewHash: String? = null,
     val providerState: String? = null, val signedAvailable: Boolean = false, val link: String? = null,
-    /** O RH reconheceu rubrica a corrigir: assinar e recusar ficam travados até o recibo corrigido. */
-    val rectificationPending: Boolean = false)
+    /** O RH reconheceu rubrica a corrigir: assinar e recusar ficam travados até o recibo corrigido ou a decisão do RH de manter como está. */
+    val rectificationPending: Boolean = false,
+    /** Quais rubricas travam a decisão e desde quando (só código, nome e data). */
+    val rectification: PayrollRectification? = null,
+    /** Rubricas que o RH conferiu e decidiu manter como estão, com o motivo que escreveu. */
+    val decisions: List<PayrollDecision> = emptyList())
+@Serializable data class PayrollRectificationRubric(val code: String, val name: String, val since: String)
+@Serializable data class PayrollRectification(val rubrics: List<PayrollRectificationRubric> = emptyList())
+@Serializable data class PayrollDecision(val code: String, val name: String, val reason: String = "", val at: String = "")
 @Serializable data class PayrollSignatureAction(val action: String, val competence: String, val expectedPreviewHash: String,
     val operationId: String, val reason: String? = null)
 @Serializable data class PayrollSignatureResult(val status: String, val link: String? = null, val replayed: Boolean = false)

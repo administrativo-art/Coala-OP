@@ -65,6 +65,7 @@ test('consulta regional de pagamentos nomeia cada titular da página autorizada'
   // Resumo do mês: só o documento vigente de quem é da equipe do ciclo; o motivo da recusa vem da prévia, nunca de um agregado.
   const empty = await readRegionalPayrollSummary(actor, { cycleId, view: 'summary' });
   assert.equal(empty.documents, 0); assert.equal(empty.receipts, 2); assert.equal(empty.complete, true);
+  assert.deepEqual(empty.pendingRequests, []);
   assert.deepEqual(empty.cases, { total: 0, byOutcome: {}, rectifyRubrics: 0, byRuleClass: {} });
   const preview = (id, fields) => track(hrDbAdmin.collection('dp_payrollPersonPreviews').doc(`summary-${suffix}-${id}`))
     .set({ workspaceId, cycleId, competence, ...fields });
@@ -79,12 +80,18 @@ test('consulta regional de pagamentos nomeia cada titular da página autorizada'
     preview('foreign', { uid: uids[1], signatureStatus: 'signed', conversationStatus: 'none', workspaceId: 'foreign' }),
     caseRef('one', { outcome: 'inactivity', items: [{ code: 'R010', ruleClass: 'overtime', hrDecision: 'rectify' }, { code: 'R020', ruleClass: 'advance', hrDecision: 'clarified' }] }),
     caseRef('foreign', { outcome: 'summary_confirmed', items: [], workspaceId: 'foreign' }),
+    ...[['open', { state: 'open' }], ['kept', { state: 'accepted_as_is' }], ['foreign-open', { state: 'open', workspaceId: 'foreign' }],
+      ['outsider', { state: 'open', uid: `outsider-${suffix}` }]].map(([id, fields]) =>
+      track(hrDbAdmin.collection('dp_payrollRubricRequests').doc(`summary-${suffix}-${id}`)).set({ workspaceId, cycleId, uid: uids[0],
+        code: 'R010', name: 'Horas extras', openedAt: '2026-12-05T12:00:00.000Z', ...fields })),
   ]);
   const summary = await readRegionalPayrollSummary(actor, { cycleId, view: 'summary' });
   assert.equal(summary.documents, 2, 'só o documento vigente de quem é da equipe do ciclo');
   assert.equal(summary.phases.refused, 1); assert.equal(summary.phases.conversation_open, 1); assert.equal(summary.phases.signed, 0);
   assert.deepEqual(summary.refused.map((item) => [item.uid, item.displayName, item.reason]),
     [[uids[0], 'Ana Demo', 'Não concordo com o desconto de faltas.\nJá apresentei o atestado.']]);
+  assert.deepEqual(summary.pendingRequests.map((item) => [item.id, item.uid, item.displayName, item.code, item.openedAt]),
+    [[`summary-${suffix}-open`, uids[0], 'Ana Demo', 'R010', '2026-12-05T12:00:00.000Z']], 'só pedido aberto, deste workspace e de quem é da equipe do ciclo');
   assert.deepEqual(summary.cases, { total: 1, byOutcome: { inactivity: 1 }, rectifyRubrics: 1, byRuleClass: { overtime: 1 } });
   await assert.rejects(readRegionalPayrollSummary({ ...actor, permissions: { dp: { view: true } } }, { cycleId, view: 'summary' }), /./);
   await receipts[1].update({ subjectKeys: [] });

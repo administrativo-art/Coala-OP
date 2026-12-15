@@ -20,7 +20,7 @@ import { brl, canAsk, canDecide, conversationIsOpen, monthTitle, refusalReasonIs
 type ListItem = { competence: string; previewId: string; previewHash: string; signatureStatus: string; conversationStatus: string };
 type Detail = { status: string; previewId?: string; previewHash?: string; employerCnpj?: string | null; conversationStatus?: string; signatureStatus?: string;
   printed?: { lines: OwnReceiptLine[]; totals: Array<{ label: string; amountCents: number | null }>; bases: Array<{ label: string; amountCents: number | null }> } };
-type SignatureState = { status: string; rectificationPending: boolean; providerState: string | null; signedAvailable: boolean };
+type SignatureState = { status: string; rectificationPending: boolean; rectification?: { rubrics: Array<{ code: string; name: string; since: string }> } | null; decisions?: Array<{ code: string; name: string; reason: string; at: string }>; providerState: string | null; signedAvailable: boolean };
 
 /**
  * "Recibo de salário" da colaboradora: meses em acordeão; o mês aberto mostra o recibo em papel (cabeçalho rosa, rubricas que
@@ -183,7 +183,9 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
       <ol aria-label="Etapas do recibo" className="space-y-3">
         {card(1, "review", "Conferir o recibo", <p className="text-sm text-ds-ink-muted">Toque numa rubrica para ver a explicação. Se algo não bater, pergunte ao RH.</p>)}
         {card(2, "talk", "Tirar dúvidas", <>
-          <p className="text-sm text-ds-ink-muted">{conversationOpen ? "Há uma conversa aberta. Encerre a conversa para poder assinar." : rectificationPending ? "Há uma correção em andamento. Você poderá assinar quando o recibo corrigido estiver pronto." : "Sem dúvidas? Pode seguir para a assinatura."}</p>
+          <p className="text-sm text-ds-ink-muted">{conversationOpen ? "Há uma conversa aberta. Encerre a conversa para poder assinar." : rectificationPending ? `Há uma correção em andamento${signature?.rectification?.rubrics.length ? ` (${signature.rectification.rubrics.map((item) => `${item.name}, desde ${new Date(item.since).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" })}`).join("; ")})` : ""}. Você poderá assinar quando o recibo corrigido estiver pronto ou quando o RH decidir manter o recibo como está.` : "Sem dúvidas? Pode seguir para a assinatura."}</p>
+          {signature?.decisions?.length ? <ul aria-label="Decisões do RH sobre o recibo" className="space-y-1 text-sm">{signature.decisions.map((item) => <li key={item.code} className="rounded-ds-btn bg-ds-neutral-bg px-3 py-2">
+            <strong>{item.name}:</strong> o RH conferiu e decidiu manter o recibo como foi pago. Motivo: {item.reason}</li>)}</ul> : null}
           {asking ? <Button type="button" size="xs" variant="ds-secondary" onClick={() => setChatOpen(true)}><MessageCircle aria-hidden="true" className="h-3.5 w-3.5" />{conversationOpen ? "Continuar conversa" : "Falar com o RH"}</Button> : null}</>)}
         {card(3, "sign", "Assinar", <>
           {signatureStatus === "signed" ? <><p className="text-sm text-ds-ink-muted">Você assinou este recibo.</p>
@@ -202,10 +204,10 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
                 : <div className="flex flex-wrap gap-2"><Button type="button" size="xs" disabled={busy || conversationOpen || rectificationPending || refusing} onClick={() => setConfirmSign(true)}>Assinar o recibo</Button>
                   <Button type="button" size="xs" variant="ds-secondary" disabled={busy || conversationOpen || rectificationPending || refusing} onClick={() => setRefusing(true)}>Recusar assinatura</Button></div>}
               {refusing ? <div className="space-y-2 rounded-ds-btn-lg border border-ds-border bg-white p-3">
-                <label className="block text-xs font-bold text-ds-ink-muted">Por que você não quer assinar?
+                <label className="block text-xs font-bold text-ds-ink-muted">Por que você não quer assinar? (opcional)
                   <textarea className="mt-1 min-h-24 w-full rounded-ds-sm border border-ds-border p-2 text-sm font-normal text-ds-ink" value={reason} aria-invalid={Boolean(reasonIssue)} aria-describedby="motivo-recusa-ajuda"
                     onChange={(event) => { setReason(event.target.value); setReasonTouched(true); setConfirmRefuse(false); }} /></label>
-                <p id="motivo-recusa-ajuda" className="text-xs text-ds-ink-muted">O RH e o financeiro autorizados leem este motivo. Ele vai no documento da recusa, assinado pela empresa, com data e hora, e não pode ser alterado depois. Não escreva dados de saúde (se for sobre atestado, cite só a data), religião, sindicato, opinião política nem de outras pessoas.</p>
+                <p id="motivo-recusa-ajuda" className="text-xs text-ds-ink-muted">Você pode deixar em branco. O RH e o financeiro autorizados leem este motivo, se você escrever. Ele vai no documento da recusa, assinado pela empresa, com data e hora, e não pode ser alterado depois. Não escreva dados de saúde (se for sobre atestado, cite só a data), religião, sindicato, opinião política nem de outras pessoas.</p>
                 {reasonIssue ? <p role="alert" className="text-sm text-ds-danger">{reasonIssue}</p> : null}
                 {confirmRefuse
                   ? <InlineConfirm message="Registrar a recusa? O documento da recusa é gerado e a recusa não pode ser desfeita." confirmLabel="Registrar recusa" loadingLabel="Registrando…" loading={busy}

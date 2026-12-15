@@ -47,21 +47,20 @@ function LaunchData({ launch, defaultOpen }: { launch: PortalPersonDetail["launc
   </PayrollDisclosure>;
 }
 
-const REQUEST_STATE: Record<PortalRubricRequest["state"], { label: string; variant: "warn" | "ok" | "neutral"; hint: string }> = {
-  awaiting_employee: { label: "Aguardando a colaboradora", variant: "warn", hint: "A colaboradora ainda vai confirmar o resumo do RH. Aguarde antes de corrigir." },
-  confirmed: { label: "Corrigir", variant: "ok", hint: "A colaboradora confirmou. Corrija as rubricas abaixo e informe o RH na conversa desta pessoa." },
-  superseded: { label: "Substituída", variant: "neutral", hint: "O RH mudou o resumo. Esta solicitação não vale mais." },
+const REQUEST_STATE: Record<PortalRubricRequest["state"], { label: string; variant: "warn" | "neutral"; hint: string }> = {
+  open: { label: "Corrigir", variant: "warn", hint: "O RH reconheceu que esta rubrica está errada. Corrija e informe o RH na conversa desta pessoa." },
+  accepted_as_is: { label: "Mantida como está", variant: "neutral", hint: "O RH decidiu manter o recibo como foi pago. Não há nada a corrigir nesta rubrica." },
 };
 export function PortalRubricRequests({ requests }: { requests: PortalRubricRequest[] }) {
   if (!requests.length) return null;
   return <section aria-label="Correção solicitada pelo RH" className="space-y-3">
+    <h3 className="font-bold">Correção solicitada pelo RH</h3>
     {requests.map((request) => {
-      const state = REQUEST_STATE[request.state] ?? REQUEST_STATE.superseded;
-      return <article key={request.id} className={cn("space-y-2 rounded-ds-card border p-4 text-sm", request.state === "confirmed" ? "border-ds-ok bg-ds-ok-bg" : "border-ds-border bg-ds-surface")}>
-        <header className="flex flex-wrap items-center gap-2"><h3 className="font-bold">Correção solicitada pelo RH</h3><StatusPill variant={state.variant}>{state.label}</StatusPill></header>
+      const state = REQUEST_STATE[request.state] ?? REQUEST_STATE.accepted_as_is;
+      return <article key={request.id} className={cn("space-y-1 rounded-ds-card border p-4 text-sm", request.state === "open" ? "border-ds-warn bg-ds-warn-bg" : "border-ds-border bg-ds-surface")}>
+        <header className="flex flex-wrap items-center gap-2"><strong>{request.item.name}</strong><span className="text-ds-ink-muted">{request.item.code} · {request.item.side === "deduction" ? "Desconto" : "Provento"} · {payrollMoney(request.item.amountCents)}</span><StatusPill variant={state.variant}>{state.label}</StatusPill></header>
         <p className="text-ds-ink-muted">{state.hint}</p>
-        <ul className="space-y-1">{request.items.map((item) => <li key={item.code}><strong>{item.name}</strong>{item.conclusion ? ` · ${item.conclusion}` : ""}</li>)}</ul>
-        <p className="text-xs text-ds-ink-muted">Pedido de {request.requestedBy} em {portalDateTime(request.createdAt)}</p>
+        <p className="text-xs text-ds-ink-muted">Pedido de {request.requestedBy} em {portalDateTime(request.openedAt)}{request.resolvedAt ? ` · decidido em ${portalDateTime(request.resolvedAt)}` : ""}</p>
       </article>;
     })}
   </section>;

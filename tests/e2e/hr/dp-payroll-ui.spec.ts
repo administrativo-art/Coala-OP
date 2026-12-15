@@ -118,6 +118,7 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
     }
     if (url.pathname.endsWith('/finance') && url.searchParams.get('view') === 'summary') return route.fulfill({ json: { cycleId: 'synthetic-cycle', stale: false, complete: true, receipts: 3, documents: 2,
       phases: { signed: 1, refused: 1, signature_in_progress: 0, conversation_open: 0, rectification_pending: 0, document_available: 0 },
+      pendingRequests: [{ id: 'a'.repeat(64), uid: 'synthetic-correction', displayName: 'Pessoa Em Correção', code: 'R010', name: 'Horas extras', openedAt: '2026-12-05T12:00:00.000Z' }],
       refused: [{ uid: 'synthetic-refused', displayName: 'Pessoa Recusante', refusedAt: '2026-12-10T12:00:00.000Z', reason: 'Motivo sintético da recusa.' }],
       cases: { total: 1, byOutcome: { inactivity: 1 }, rectifyRubrics: 1, byRuleClass: { overtime: 1 } } } });
     if (url.pathname.endsWith('/finance')) return route.fulfill({ json: { people: [{ uid: 'synthetic-person', displayName: 'Pessoa Sintética', receiptStatus: 'approved', paymentStatus: 'awaiting_financial_authorization',
@@ -186,6 +187,10 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
         const summary = tracking.getByLabel('Resumo do mês');
         await expect(summary).toContainText('2 de 3 pessoas com documento disponível');
         await expect(summary).toContainText('Assinado e distribuído · 1');
+        await summary.getByRole('button', { name: /Pessoa Em Correção/ }).click();
+        await expect(page.getByRole('dialog')).toContainText('O motivo será enviado à colaboradora');
+        await expect(page.getByRole('dialog').getByRole('button', { name: 'Manter como está' })).toBeDisabled();
+        await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
         await summary.getByRole('button', { name: /Pessoa Recusante/ }).click();
         await expect(page.getByRole('dialog')).toContainText('Motivo sintético da recusa.');
         await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
@@ -778,10 +783,11 @@ test('colaboradora confere o recibo, pergunta sobre a rubrica, confirma antes de
     await page.waitForURL(/assinatura=iniciada/, { timeout: 90_000 });
     await page.goto('/dashboard/collaborator/payroll');
     await page.getByRole('button', { name: /Novembro de 2026/ }).click();
-    // Recusa: motivo curto bloqueia, motivo válido pede confirmação e gera a recusa.
+    // Recusa: o motivo é opcional (vazio permite revisar); só o que o documento não reproduz bloqueia; motivo válido pede confirmação e gera a recusa.
     await page.getByRole('button', { name: 'Recusar assinatura' }).click();
-    await page.getByRole('textbox', { name: /Por que você não quer assinar/ }).fill('curto');
-    await expect(page.getByRole('alert').filter({ hasText: '10 letras' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Revisar recusa' })).toBeEnabled();
+    await page.getByRole('textbox', { name: /Por que você não quer assinar/ }).fill('Motivo com emoji 😀 que não cabe');
+    await expect(page.getByRole('alert').filter({ hasText: 'não reproduz' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Revisar recusa' })).toBeDisabled();
     await page.getByRole('textbox', { name: /Por que você não quer assinar/ }).fill('Não concordo com o valor das horas extras.');
     await page.getByRole('button', { name: 'Revisar recusa' }).click();
