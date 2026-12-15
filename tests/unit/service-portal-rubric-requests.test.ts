@@ -6,16 +6,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PortalRubricRequests } from '../../src/features/service-portal/payroll-portal-person';
 
 void React;
-const item = { code: 'R010', name: 'Horas extras 50%', conclusion: 'As horas extras do espelho não estão no recibo.' };
-const base = { id: 'r1', createdAt: '2026-12-01T12:00:00.000Z', confirmedAt: null, requestedBy: 'Isabela', items: [item] };
+const item = { code: 'R010', name: 'Horas extras 50%', side: 'earning', amountCents: 20000 };
+const base = { id: 'r1', openedAt: '2026-12-01T12:00:00.000Z', resolvedAt: null, requestedBy: 'Isabela', item };
 
-test('cartão "Correção solicitada pelo RH" diz quando o contador deve ou não agir', () => {
+test('cartão "Correção solicitada pelo RH" mostra a rubrica e o valor, nunca texto livre do RH', () => {
   assert.equal(renderToStaticMarkup(createElement(PortalRubricRequests, { requests: [] })), '');
-  const waiting = renderToStaticMarkup(createElement(PortalRubricRequests, { requests: [{ ...base, state: 'awaiting_employee' }] }));
-  assert.match(waiting, /Correção solicitada pelo RH/); assert.match(waiting, /Aguardando a colaboradora/); assert.match(waiting, /Aguarde antes de corrigir/);
-  assert.match(waiting, /Horas extras 50%/); assert.match(waiting, /Isabela/);
-  const confirmed = renderToStaticMarkup(createElement(PortalRubricRequests, { requests: [{ ...base, state: 'confirmed', confirmedAt: '2026-12-01T13:00:00.000Z' }] }));
-  assert.match(confirmed, /Corrigir/); assert.match(confirmed, /Corrija as rubricas abaixo/);
-  const old = renderToStaticMarkup(createElement(PortalRubricRequests, { requests: [{ ...base, state: 'superseded' }] }));
-  assert.match(old, /Substituída/); assert.match(old, /não vale mais/);
+  const open = renderToStaticMarkup(createElement(PortalRubricRequests, { requests: [{ ...base, state: 'open' }] }));
+  assert.match(open, /Correção solicitada pelo RH/); assert.match(open, /Corrigir/); assert.match(open, /Horas extras 50%/);
+  assert.match(open, /R010/); assert.match(open, /200,00/); assert.match(open, /Isabela/);
+  assert.doesNotMatch(open, /Aguarde/, 'o pedido não espera mais a colaboradora');
+  const kept = renderToStaticMarkup(createElement(PortalRubricRequests, { requests: [{ ...base, state: 'accepted_as_is', resolvedAt: '2026-12-03T12:00:00.000Z' }] }));
+  assert.match(kept, /Mantida como está/); assert.match(kept, /Não há nada a corrigir/); assert.match(kept, /decidido em/);
 });

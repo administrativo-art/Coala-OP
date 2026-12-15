@@ -42,5 +42,5 @@ export function refusalReasonIssue(reason: string): string | null {
   if (parsed.success) return null;
   const issue = parsed.error.issues.find((item) => item.path[0] === 'reason');
   if (!issue) return null;
-  return issue.code === 'too_small' ? 'Conte o motivo em pelo menos 10 letras.' : issue.code === 'too_big' ? 'O motivo passou de 2.000 letras.' : issue.message;
+  return issue.code === 'too_big' ? 'O motivo passou de 2.000 letras.' : issue.message;
 }

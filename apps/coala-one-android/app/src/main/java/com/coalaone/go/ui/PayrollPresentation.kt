@@ -3,7 +3,9 @@ package com.coalaone.go.ui
 import com.coalaone.go.data.PayrollAmount
 import com.coalaone.go.data.PayrollConversationList
 import com.coalaone.go.data.PayrollConversationSummary
+import com.coalaone.go.data.PayrollDecision
 import com.coalaone.go.data.PayrollMessage
+import com.coalaone.go.data.PayrollSignature
 import com.coalaone.go.data.PayrollMonth
 import com.coalaone.go.data.PayrollNotice
 import com.coalaone.go.data.PayrollPaymentStatus
@@ -201,3 +203,22 @@ internal fun payrollConversationHint(conversation: PayrollConversationSummary): 
 /** Rubricas com código ainda fora da conversa, para incluir depois de aberta. */
 internal fun payrollRubricsAvailable(lines: List<com.coalaone.go.data.PayrollLine>, raised: List<String>): List<com.coalaone.go.data.PayrollLine> =
     lines.filter { !it.code.isNullOrBlank() && it.code !in raised }
+
+/** Texto fixo da trava: o mesmo no rodapé e no cartão do mês. */
+internal const val PAYROLL_RECTIFICATION_LOCK_TEXT =
+    "Assinar e recusar ficam bloqueados até chegar o recibo corrigido ou o RH decidir manter o recibo como está."
+
+/** Quais rubricas travam a decisão, com a data em que o RH pediu a correção (dia e mês no fuso de São Paulo). */
+internal fun payrollRectificationText(signature: PayrollSignature?): String {
+    val rubrics = signature?.rectification?.rubrics.orEmpty()
+    val zone = ZoneId.of("America/Sao_Paulo")
+    val detail = rubrics.mapNotNull { rubric ->
+        val day = runCatching { OffsetDateTime.parse(rubric.since).atZoneSameInstant(zone).format(DateTimeFormatter.ofPattern("dd/MM")) }.getOrNull()
+        rubric.name.takeIf { it.isNotBlank() }?.let { name -> if (day != null) "$name, desde $day" else name }
+    }
+    return "O RH reconheceu uma correção neste recibo${if (detail.isNotEmpty()) " (${detail.joinToString("; ")})" else ""}. $PAYROLL_RECTIFICATION_LOCK_TEXT"
+}
+
+/** Decisão do RH de manter a rubrica como foi paga, com o motivo que ele escreveu. */
+internal fun payrollDecisionText(decision: PayrollDecision): String =
+    "${decision.name}: o RH conferiu e decidiu manter o recibo como foi pago." + decision.reason.trim().takeIf { it.isNotEmpty() }?.let { " Motivo: $it" }.orEmpty()

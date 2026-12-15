@@ -542,18 +542,22 @@ const SUMMARY_LIMIT = 300;
 export async function readRegionalPayrollSummary(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
   const input = payrollFinanceSummarySchema.parse(raw), deps = { ...defaults, ...injected };
   const { cycle, stale } = await scope(actor, input.cycleId, 'view', deps);
-  const [previewDocs, caseDocs, receiptCount] = await Promise.all([
+  const [previewDocs, caseDocs, receiptCount, pendingDocs] = await Promise.all([
     deps.hrDb.collection('dp_payrollPersonPreviews').where('cycleId', '==', cycle.id).limit(SUMMARY_LIMIT + 1).get(),
     deps.hrDb.collection('dp_payrollCaseRecords').where('cycleId', '==', cycle.id).limit(SUMMARY_LIMIT + 1).get(),
     deps.hrDb.collection('dp_payrollReceipts').where('cycleId', '==', cycle.id).count().get(),
+    deps.hrDb.collection('dp_payrollRubricRequests').where('cycleId', '==', cycle.id).where('state', '==', 'open').limit(SUMMARY_LIMIT + 1).get(),
   ]);
-  const complete = previewDocs.size <= SUMMARY_LIMIT && caseDocs.size <= SUMMARY_LIMIT;
+  const complete = previewDocs.size <= SUMMARY_LIMIT && caseDocs.size <= SUMMARY_LIMIT && pendingDocs.size <= SUMMARY_LIMIT;
   const mine = (doc: FirebaseFirestore.QueryDocumentSnapshot) => doc.get('workspaceId') === cycle.workspaceId;
   // Só o documento vigente de cada pessoa da equipe do ciclo; versões anteriores e fontes fora do ciclo não entram na conta.
   const current = previewDocs.docs.slice(0, SUMMARY_LIMIT).filter((doc) => mine(doc) && !doc.get('supersededBy')
     && cycle.subjectKeys.includes(`main.users:${String(doc.get('uid'))}`));
   const refusedDocs = current.filter((doc) => doc.get('signatureStatus') === 'refused');
-  const users = refusedDocs.length ? await deps.mainDb.getAll(...refusedDocs.map((doc) => deps.mainDb.collection('users').doc(String(doc.get('uid'))))) : [];
+  // Pedidos de correção ainda abertos (o RH ainda não mandou o recibo corrigido nem decidiu manter como está), só de quem é da equipe do ciclo.
+  const pendingRequests = pendingDocs.docs.slice(0, SUMMARY_LIMIT).filter((doc) => mine(doc) && cycle.subjectKeys.includes(`main.users:${String(doc.get('uid'))}`));
+  const nameUids = [...new Set([...refusedDocs, ...pendingRequests].map((doc) => String(doc.get('uid'))))];
+  const users = nameUids.length ? await deps.mainDb.getAll(...nameUids.map((uid) => deps.mainDb.collection('users').doc(uid))) : [];
   const nameOf = new Map(users.map((doc) => [doc.id, doc.exists && (!doc.get('workspaceId') || doc.get('workspaceId') === cycle.workspaceId)
     ? String(doc.get('username') ?? 'Pessoa da equipe').slice(0, 120) : 'Pessoa da equipe']));
   const cases = caseDocs.docs.slice(0, SUMMARY_LIMIT).filter(mine).map((doc) => ({ outcome: String(doc.get('outcome')),
@@ -565,6 +569,9 @@ export async function readRegionalPayrollSummary(actor: ServerUserContext, raw: 
     refused: refusedDocs.map((doc) => ({ uid: String(doc.get('uid')), displayName: nameOf.get(String(doc.get('uid'))) ?? 'Pessoa da equipe',
       refusedAt: (doc.get('refusedAt') as string | undefined) ?? null, reason: String(doc.get('refusalReason') ?? '').slice(0, 1000) }))
       .sort((a, b) => a.displayName.localeCompare(b.displayName, 'pt-BR')),
+    pendingRequests: pendingRequests.map((doc) => ({ id: doc.id, uid: String(doc.get('uid')), displayName: nameOf.get(String(doc.get('uid'))) ?? 'Pessoa da equipe',
+      code: String(doc.get('code')), name: String(doc.get('name')), openedAt: String(doc.get('openedAt')) }))
+      .sort((a, b) => a.openedAt.localeCompare(b.openedAt)),
     cases: summarizeCases(cases) };
 }
 

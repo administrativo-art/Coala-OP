@@ -21,7 +21,10 @@ type Person = { uid: string; displayName: string; paymentStatus: string; amount?
 type Page = { people: Person[]; nextCursor: string | null };
 type Summary = { complete: boolean; receipts: number; documents: number; phases: Record<string, number>;
   refused: Array<{ uid: string; displayName: string; refusedAt: string | null; reason: string }>;
+  pendingRequests: Array<{ id: string; uid: string; displayName: string; code: string; name: string; openedAt: string }>;
   cases: { total: number; byOutcome: Record<string, number>; rectifyRubrics: number; byRuleClass: Record<string, number> } };
+/** Dias corridos desde que o pedido foi aberto; nunca negativo. */
+export const daysWaiting = (openedAt: string, now = Date.now()) => Math.max(0, Math.floor((now - Date.parse(openedAt)) / 86_400_000));
 
 /**
  * Acompanhamento da etapa "Pagamento e assinatura": uma pessoa por linha com a fase atual e, no painel, a linha do tempo com
@@ -38,6 +41,19 @@ export function PayrollTrackingPanel({ cycleId, competence, regionName, request,
   const [summary, setSummary] = useState<Summary | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<Summary["refused"][number] | null>(null);
+  const [keeping, setKeeping] = useState<Summary["pendingRequests"][number] | null>(null);
+  const [keepReason, setKeepReason] = useState("");
+  const [keepBusy, setKeepBusy] = useState(false);
+  const [keepError, setKeepError] = useState<string | null>(null);
+  const keepAsIs = async () => {
+    if (!keeping) return; setKeepBusy(true); setKeepError(null);
+    try {
+      await request("/api/dp/payroll-cycles/conversations", { method: "POST", fallbackError: "Não foi possível registrar a decisão. Atualize e tente de novo.",
+        json: { action: "keepAsIs", requestId: keeping.id, reason: keepReason.trim(), operationId: crypto.randomUUID() } });
+      setKeeping(null); setKeepReason(""); void loadSummary(); void load();
+    } catch (cause) { setKeepError(errorMessageOf(cause, "Não foi possível registrar a decisão.")); }
+    finally { setKeepBusy(false); }
+  };
   const epoch = useRef(0);
   const load = useCallback(async (next?: string | null) => {
     const mine = ++epoch.current; setLoading(true); setError(null);
@@ -53,7 +69,7 @@ export function PayrollTrackingPanel({ cycleId, competence, regionName, request,
     setSummaryError(null);
     try {
       const value = await request<Summary>(`/api/dp/payroll-cycles/finance?${new URLSearchParams({ cycleId, view: "summary" })}`, { fallbackError: "Não foi possível consultar o resumo do mês." });
-      if (!value?.phases || !value.cases) throw new Error("invalid");
+      if (!value?.phases || !value.cases || !Array.isArray(value.pendingRequests)) throw new Error("invalid");
       setSummary(value);
     }
     catch (cause) { setSummaryError(errorMessageOf(cause, "Não foi possível consultar o resumo do mês.")); }
@@ -73,6 +89,11 @@ export function PayrollTrackingPanel({ cycleId, competence, regionName, request,
       {summary.cases.total ? <p className="text-ds-ink-muted">Conversas encerradas: {summary.cases.total}
         {" "}({Object.entries(summary.cases.byOutcome).map(([key, count]) => `${CASE_OUTCOME_LABEL[key] ?? key}: ${count}`).join("; ")}).
         {summary.cases.rectifyRubrics ? ` Rubricas a retificar: ${summary.cases.rectifyRubrics} (${Object.entries(summary.cases.byRuleClass).map(([key, count]) => `${RULE_CLASS_LABEL[key] ?? key}: ${count}`).join("; ")}).` : ""}</p> : null}
+      {summary.pendingRequests.length ? <div><strong className="block">Retificações em aberto</strong>
+        <p className="text-xs text-ds-ink-muted">Pedidos já no Portal do Contador. A pessoa não assina nem recusa até chegar o recibo corrigido ou o RH decidir manter como está.</p>
+        {summary.pendingRequests.map((item) => <LiftRow key={item.id} selected={keeping?.id === item.id} onClick={() => { setKeeping(item); setKeepReason(""); setKeepError(null); }}>
+          <span className="flex items-center gap-3"><PersonAvatar name={item.displayName} size={28} /><span className="min-w-0 flex-1 truncate">{item.displayName} · {item.name}</span>
+            <span className="text-xs text-ds-ink-muted">{daysWaiting(item.openedAt) === 0 ? "hoje" : `há ${daysWaiting(item.openedAt)} ${daysWaiting(item.openedAt) === 1 ? "dia" : "dias"}`}</span></span></LiftRow>)}</div> : null}
       {summary.refused.length ? <div><strong className="block">Recusas</strong>
         {summary.refused.map((item) => <LiftRow key={item.uid} selected={refusal?.uid === item.uid} onClick={() => setRefusal(item)}>
           <span className="flex items-center gap-3"><PersonAvatar name={item.displayName} size={28} /><span className="min-w-0 flex-1 truncate">{item.displayName}</span>
@@ -87,10 +108,21 @@ export function PayrollTrackingPanel({ cycleId, competence, regionName, request,
         <StatusPill variant={TRACKING_PHASE_VARIANT[person.tracking.phase]}>{TRACKING_PHASE_LABEL[person.tracking.phase]}</StatusPill></span>
     </LiftRow>)}</div>
     {cursor ? <Button type="button" variant="ds-secondary" disabled={loading} onClick={() => void load(cursor)}>Continuar lista</Button> : null}
+    <SidePanel open={!!keeping} onOpenChange={(open) => { if (!open) setKeeping(null); }} kicker="Retificação em aberto" title={keeping?.displayName ?? "Pessoa"}
+      subtitle={keeping ? `${keeping.name} · ${keeping.code}` : undefined} className="w-[540px]">
+      {keeping ? <div className="space-y-3 text-sm">
+        <p className="text-ds-ink-muted">Pedido aberto em {formatChatMoment(keeping.openedAt)}. Se o recibo não será corrigido, registre o motivo para liberar a assinatura desta pessoa (quando não houver outra rubrica em aberto). O motivo será enviado à colaboradora, na conversa e por aviso, e fica gravado.</p>
+        <label className="block font-semibold">Motivo
+          <textarea className="mt-1 min-h-20 w-full rounded-ds-sm border border-ds-border p-2 text-sm font-normal text-ds-ink" value={keepReason} maxLength={500} disabled={keepBusy}
+            onChange={(event) => setKeepReason(event.target.value)} /></label>
+        {keepError ? <p role="alert" className="text-ds-danger">{keepError}</p> : null}
+        <Button type="button" disabled={keepBusy || keepReason.trim().length < 5} onClick={() => void keepAsIs()}>Manter como está</Button>
+      </div> : null}
+    </SidePanel>
     <SidePanel open={!!refusal} onOpenChange={(open) => { if (!open) setRefusal(null); }} kicker="Recusa do documento" title={refusal?.displayName ?? "Pessoa"}
       subtitle={refusal?.refusedAt ? formatChatMoment(refusal.refusedAt) : undefined} className="w-[540px]">
       {refusal ? <div className="space-y-3 text-sm"><p className="text-ds-ink-muted">Motivo escrito pela colaboradora ao recusar:</p>
-        <p className="whitespace-pre-wrap rounded-ds-btn bg-ds-neutral-bg px-3 py-2">{refusal.reason || "Sem motivo gravado."}</p>
+        <p className="whitespace-pre-wrap rounded-ds-btn bg-ds-neutral-bg px-3 py-2">{refusal.reason || "Nenhum motivo foi informado pela titular."}</p>
         <Button asChild size="xs" variant="ds-secondary"><Link href={`/dashboard/documents/collaborators?employee=${encodeURIComponent(refusal.uid)}`}>Ver no Acervo</Link></Button></div> : null}
     </SidePanel>
     <SidePanel open={!!selected} onOpenChange={(open) => { if (!open) setSelected(null); }} kicker="Pagamento e assinatura" title={selected?.displayName ?? "Pessoa"}
@@ -101,7 +133,7 @@ export function PayrollTrackingPanel({ cycleId, competence, regionName, request,
           <span><strong className={step.reached ? "text-ds-ink" : "text-ds-ink-muted"}>{step.label}</strong>
             <span className="block text-xs text-ds-ink-muted">{step.reached ? (step.at ? formatChatMoment(step.at) : "sem horário gravado") : "ainda não"}</span></span></li>)}</ol>
         {selected.tracking.phase === "paid_document_pending" ? <p className="rounded-ds-btn bg-ds-warn-bg px-3 py-2 text-ds-warn">Pagamento confirmado. Disponibilize o documento na etapa Entrega e assinatura para a colaboradora poder assinar.</p> : null}
-        {selected.tracking.phase === "rectification_pending" ? <p className="rounded-ds-btn bg-ds-warn-bg px-3 py-2 text-ds-warn">Há rubrica a retificar. O pedido ao contador e o recibo corrigido chegam no próximo pacote; até lá a assinatura fica travada.</p> : null}
+        {selected.tracking.phase === "rectification_pending" ? <p className="rounded-ds-btn bg-ds-warn-bg px-3 py-2 text-ds-warn">Há rubrica a retificar. O pedido já está no Portal do Contador. A assinatura fica travada até chegar o recibo corrigido ou o RH manter o recibo como está (veja o Resumo do mês).</p> : null}
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="xs" variant="ds-secondary" onClick={() => { setSelected(null); onOpenConversations(); }}>Abrir conversas</Button>
           {selected.tracking.phase === "signed" || selected.tracking.phase === "refused"

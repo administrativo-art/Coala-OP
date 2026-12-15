@@ -166,7 +166,10 @@ export const payrollStaffRubricActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('sendSummary'), conversationId, expectedRevision: z.number().int().positive(),
     operationId: z.string().uuid() }).strict(),
 ]);
-export const payrollStaffActionSchema = z.union([payrollStaffConversationSchema, payrollStaffRubricActionSchema]);
+/** "Manter como está": encerra o pedido de correção de uma rubrica sem recibo corrigido. O motivo é obrigatório e fica guardado. */
+export const payrollStaffKeepAsIsSchema = z.object({ action: z.literal('keepAsIs'), requestId: z.string().regex(/^[a-f0-9]{64}$/),
+  reason: z.string().trim().min(5).max(500), operationId: z.string().uuid() }).strict();
+export const payrollStaffActionSchema = z.union([payrollStaffConversationSchema, payrollStaffRubricActionSchema, payrollStaffKeepAsIsSchema]);
 export const payrollStaffQueueSchema = z.object({ limit: z.coerce.number().int().min(1).max(25).default(25),
   cycleId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   unitCursor: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
@@ -182,7 +185,8 @@ export const payrollStaffQueueSchema = z.object({ limit: z.coerce.number().int()
  * Mantém as mesmas faixas de `pdfSafe`, acrescidas da quebra de linha, que o documento trata como parágrafo.
  */
 const refusalReason = z.string().transform((value) => value.normalize('NFC').replace(/\r\n?/g, '\n').trim())
-  .pipe(z.string().min(10).max(2000).refine((value) => /^[\n\x20-\x7E -ÿ–—‘’“”•…€]*$/u.test(value),
+  // Decisão de 15/12/2026 (J-A): sem tamanho mínimo; a colaboradora pode recusar sem informar o motivo.
+  .pipe(z.string().max(2000).refine((value) => /^[\n\x20-\x7E -ÿ–—‘’“”•…€]*$/u.test(value),
     { message: 'O motivo usa caracteres que o documento não reproduz (como emojis). Reescreva com letras, números e pontuação comuns.' }));
 export const ownPayrollSignatureActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('sign'), competence, expectedPreviewHash: z.string().regex(/^[a-f0-9]{64}$/),

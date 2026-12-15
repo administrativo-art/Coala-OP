@@ -296,15 +296,14 @@ export async function readPortalPayroll(principal: PortalPrincipal, input: Porta
       const requests = await tx.get(deps.hrDb.collection('dp_payrollRubricRequests').where('workspaceId', '==', cycle.workspaceId)
         .where('cycleId', '==', cycle.id).where('uid', '==', input.uid).where('recipientMemberId', '==', principal.memberId)
         .where('recipientOfficeId', '==', principal.officeId).limit(25));
-      const rubricRequests = requests.docs.filter((doc) => doc.get('cycleId') === cycle.id && doc.get('uid') === input.uid)
-        .map((doc) => ({ id: doc.id, state: String(doc.get('state')) as 'awaiting_employee' | 'confirmed' | 'superseded',
-          createdAt: String(doc.get('createdAt')), confirmedAt: (doc.get('confirmedAt') as string | undefined) ?? null,
-          requestedBy: String(doc.get('createdByName') ?? 'RH'),
-          // Minimização (Doc Brown): a conclusão do RH, texto livre, só chega ao contador depois que a colaboradora confirma.
-          items: ((doc.get('items') ?? []) as Array<{ code: string; name: string; conclusion: string | null }>)
-            .map((item) => ({ code: String(item.code), name: String(item.name),
-              conclusion: doc.get('state') === 'confirmed' && item.conclusion ? String(item.conclusion) : null })) }))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      // Um pedido por rubrica. Minimização (Doc Brown): só código, nome, lado e valor; a conclusão do RH (texto livre) nunca chega ao contador.
+      // Pedidos retirados pelo RH não aparecem; os mantidos como estão ficam visíveis para o contador saber que nada será corrigido.
+      const rubricRequests = requests.docs.filter((doc) => doc.get('cycleId') === cycle.id && doc.get('uid') === input.uid
+        && ['open', 'accepted_as_is'].includes(String(doc.get('state'))))
+        .map((doc) => ({ id: doc.id, state: String(doc.get('state')) as 'open' | 'accepted_as_is', openedAt: String(doc.get('openedAt')),
+          resolvedAt: (doc.get('acceptedAt') as string | undefined) ?? null, requestedBy: String(doc.get('openedByName') ?? 'RH'),
+          item: { code: String(doc.get('code')), name: String(doc.get('name')), side: String(doc.get('side')), amountCents: Number(doc.get('amountCents')) } }))
+        .sort((a, b) => a.openedAt.localeCompare(b.openedAt));
       return { ...payrollPerson(proof), competence: cycle.competence, rubricRequests,
         selectedStatementVersionId: cycle.latestStatementVersionId ?? null,
         delivery: publicDeliveryRow(row),
