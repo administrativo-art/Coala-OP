@@ -9,9 +9,8 @@ manifesto privado aprovado; não há nova confirmação genérica a solicitar. N
 Branch `feat/cadastro-insumos-daus`, base
 `7a8710719c94a5853fa3e7282e10dc6c1de9db83`. Reutiliza leitores validados e API
 existente `POST /api/registry/products`, caminho do formulário. Não exige deploy
-de API nem altera rotas, base, alias, compras ou saldo. A autorização posterior
-do usuário para finalizar/publicar/consultar CCG fica sob coordenação de Nemo;
-Shuri não executa commit, publicação ou consulta real nesta entrega.
+de API nem altera rotas, base, alias, compras ou saldo. A integração CCG foi retirada por solicitação do usuário em 15/12/2026; este
+helper de cadastro permanece independente. Não há consulta CCG pendente neste plano.
 
 ## Entrega local
 
@@ -39,8 +38,8 @@ leituras delimitadas. Dados fiscais permanecem decisão documentada do operador,
 sem alegar validação CCG/fabricante exato que não ocorreu.
 
 Worktree/código permanecem até integração/revisão; dependências locais somente
-enquanto necessárias à execução concreta do helper. Preservar os trabalhos CCG
-e demais branches não integradas.
+enquanto necessárias à execução concreta do helper. Preservar evidências/journals privados até o arquivamento, sem dependência da
+integração CCG retirada ou manutenção de checkout temporário por conveniência.
 
 ## Ajuste posterior dos nomes
 

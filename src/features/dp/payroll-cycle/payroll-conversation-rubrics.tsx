@@ -53,7 +53,8 @@ export function PayrollConversationRubrics(props: { rubrics: RubricRow[]; summar
           {rubric.suggestion.facts.length ? <ul className="list-disc space-y-0.5 pl-4 text-xs text-ds-ink-muted">{rubric.suggestion.facts.map((fact) => <li key={fact}>{fact}</li>)}</ul> : null}
           <label className="block text-xs font-bold text-ds-ink-muted">Conclusão para a colaboradora
             <textarea className="mt-1 min-h-20 w-full rounded-ds-sm border border-ds-border p-2 text-sm font-normal text-ds-ink" value={text} disabled={props.disabled}
-              onChange={(event) => setDrafts((old) => ({ ...old, [rubric.key]: event.target.value }))} /></label>
+              onChange={(event) => setDrafts((old) => ({ ...old, [rubric.key]: event.target.value }))} />
+            {rubric.review.status === "rectify" || text.trim() ? <span className="mt-1 block text-xs font-normal text-ds-ink-muted">Este texto vai à colaboradora e, se a rubrica for corrigida, ao contador no portal. Não escreva valores, CPF nem dados de saúde.</span> : null}</label>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="xs" variant={rubric.review.status === "clarified" ? "default" : "ds-secondary"} disabled={props.busy || props.disabled || text.trim().length < 5}
               onClick={() => props.onDecide(rubric.code, "clarified", text.trim())}>Marcar como esclarecida</Button>
@@ -63,9 +64,9 @@ export function PayrollConversationRubrics(props: { rubrics: RubricRow[]; summar
     })}</ul>
     {props.summaryPending ? <p className="text-xs text-ds-ink-muted">Resumo enviado · aguardando a colaboradora. Mudar uma decisão cancela esse resumo.</p> : null}
     {confirming
-      ? <InlineConfirm message={toRectify ? `Enviar o resumo? ${toRectify} rubrica(s) seguem para correção depois que a colaboradora confirmar.` : "Enviar o resumo à colaboradora?"}
-        confirmLabel="Enviar resumo" loadingLabel="Enviando…" loading={props.busy} onConfirm={() => { setConfirming(false); props.onSendSummary(); }} onCancel={() => setConfirming(false)} />
-      : <Button type="button" disabled={!ready || props.busy || props.disabled} onClick={() => setConfirming(true)}>Enviar resumo à colaboradora</Button>}
+      ? <InlineConfirm message={toRectify ? `Enviar o resumo e pedir a correção de ${toRectify} rubrica(s) ao Portal do Contador? O contador só corrige depois que a colaboradora confirmar.` : "Enviar o resumo à colaboradora?"}
+        confirmLabel={toRectify ? "Enviar e pedir correção" : "Enviar resumo"} loadingLabel="Enviando…" loading={props.busy} onConfirm={() => { setConfirming(false); props.onSendSummary(); }} onCancel={() => setConfirming(false)} />
+      : <Button type="button" disabled={!ready || props.busy || props.disabled} onClick={() => setConfirming(true)}>{toRectify ? "Enviar resumo e pedir correção" : "Enviar resumo à colaboradora"}</Button>}
     {!ready && props.rubrics.length ? <p className="text-xs text-ds-ink-muted">Decida todas as rubricas para enviar o resumo.</p> : null}
   </aside>;
 }

@@ -41,9 +41,12 @@ export type PortalStatement = Omit<FindingReference, "findingId"> & {
   comparison: { resolved: Finding[]; continued: Finding[]; fresh: Finding[] } | null;
   calculationCoverage: "document_math_only"; quantityComparisons: [];
 };
+export type PortalRubricRequest = { id: string; state: "awaiting_employee" | "confirmed" | "superseded"; createdAt: string;
+  confirmedAt: string | null; requestedBy: string; items: Array<{ code: string; name: string; conclusion: string | null }> };
 export type PortalPersonDetail = PortalPerson & {
   competence: string; launch: Pick<ProviderClosureContent, "schemaVersion" | "payroll" | "mirror">;
   selectedStatementVersionId: string | null;
+  rubricRequests: PortalRubricRequest[];
   delivery: { kind: "initial" | "rectification"; copy: boolean; previousVersion: number | null;
     previousCycleId: string | null; launched: boolean | null };
   statement: PortalStatement | null;

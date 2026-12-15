@@ -48,3 +48,11 @@ test('painel de rubricas só libera o resumo com tudo decidido', () => {
   const done = renderToStaticMarkup(createElement(PayrollConversationRubrics, { ...props, rubrics: [row('A', 'clarified')] }));
   assert.doesNotMatch(done, /<button[^>]*disabled=""[^>]*>Enviar resumo à colaboradora/);
 });
+
+test('com rubrica a retificar o botão do RH pede a correção ao Portal do Contador', () => {
+  const rows: RubricRow[] = [{ key: 'A', code: 'A', name: 'Horas extras', side: 'earning', amountCents: 1000, review: { status: 'rectify', conclusion: 'Retificar.' },
+    suggestion: { rule: 'other', verdict: 'verify', text: 'Conferir.', facts: [] } }];
+  const html = renderToStaticMarkup(createElement(PayrollConversationRubrics, { rubrics: rows, summaryPending: false, busy: false, onDecide: () => undefined, onSendSummary: () => undefined }));
+  assert.match(html, /<button[^>]*>Enviar resumo e pedir correção/);
+  assert.doesNotMatch(html, /Enviar resumo à colaboradora/);
+});
