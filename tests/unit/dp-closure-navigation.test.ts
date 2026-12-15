@@ -60,9 +60,9 @@ test('o trilho tem quatro etapas macro, a folha tem três etapas internas e cada
   assert.deepEqual(PAYROLL_MACROS.map((macro) => macro.label),
     ['Fechamento do ponto', 'Fechamento da folha', 'Pagamento', 'Documentos e assinatura']);
   assert.deepEqual(PAYROLL_MACROS[1].parts.map((part) => part.label), ['Enviar ao contador', 'Extrato', 'Recibos']);
-  assert.deepEqual(PAYROLL_MACROS[3].parts.map((part) => part.label), ['Entrega e assinatura', 'Conversas']);
+  assert.deepEqual(PAYROLL_MACROS[3].parts.map((part) => part.label), ['Entrega e assinatura', 'Acompanhamento', 'Conversas']);
   assert.deepEqual(PAYROLL_MACROS.flatMap((macro) => macro.parts.map((part) => part.id)),
-    ['point', 'accountant', 'statement', 'receipts', 'payment', 'documents', 'conversations']);
+    ['point', 'accountant', 'statement', 'receipts', 'payment', 'documents', 'tracking', 'conversations']);
 });
 
 test('o ciclo prova só envio e aprovação; recibos nunca aparecem concluídos', () => {

@@ -340,6 +340,8 @@ Worktree `Coala-OP-prazo-pagamento`, branch `feat/dp-prazo-pagamento`, **sem com
 - Lista lateral com pílula da fase, detalhe com linha do tempo, conversa embutida (P3), "Baixar PDF único", visão "Contador recebe" e etapa Retificação sob demanda.
 - Testes: unitários de navegação (`dp-closure-navigation`), Playwright `dp-payroll-ui`.
 
+- **Status 15/12/2026 (P5):** parte "Acompanhamento" em Documentos e assinatura (lista com pílula de fase, linha do tempo com horários gravados, etapa Retificação só com correção pendente), alimentada pelo `GET finance?view=status` (contrato v2). **Re-adiado com motivo:** disponibilização automática após o Pix e baixar o documento ainda não assinado; ambos exigem ator de sistema/visão nova de assinatura e revisão do Doc Brown, e não há como verificá-los contra o banco real; seguem como a pendência **P5b**, registrada para decisão.
+
 **P6 · Retificação e tratamento financeiro**
 - Arquivos: `receipts.server.ts`, `rectification-effects.server.ts` (hoje bloqueia com `needs_financial_treatment` e `DP_PAYROLL_RECTIFICATION_MATERIAL_TREATMENT`), `corrections.server.ts`, `finance.server.ts`, portal do contador em `src/features/service-portal/`.
 - Entregas: o pedido ao portal sai **do próprio painel de rubricas** (mesmo clique do resumo, sem botão "Retificar recibo" separado); rascunho por regra; cartão "Correção solicitada pelo RH" no portal; e-mail de aviso sem dados pessoais; comparação antes e depois; versão `-v2`; despesa complementar vinculada, ordem nova no Inter só da diferença, baixa própria e provisão elevada; **registro de desconto pendente** lido pela próxima folha.
