@@ -142,7 +142,7 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
     if (Date.now() + 90_000 > deadline) return { decisions, blocked: "PAGE_TIME_BUDGET", nextSourceIndex: index, sourceSetHash };
     const source = sources.sources[index];
     const basis = { sourceId: source.sourceId, scanId: authority.scanId, fingerprint: source.fingerprint, closureId, operatorId: source.operatorId,
-      workspaceId: authority.workspaceId, operatorNamespace: "pdvlegal.usuariopdv", pdvFilialId: authority.unitId, unitId: authority.unitId,
+      workspaceId: authority.workspaceId, operatorNamespace: "pdvlegal.usuariopdv" as const, pdvFilialId: authority.unitId, unitId: authority.unitId,
       day, evidenceId: null, evidenceSha256: null, ruleId: null, ruleVersion: authority.rulesVersion,
       amountCents: source.amountCents, currency: "BRL" as const, originLiteral: source.pdvReason ?? null,
       treatedName: null, treatedDescription: null, treatmentProof: null,
