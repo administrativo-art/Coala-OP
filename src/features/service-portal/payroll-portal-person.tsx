@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CnpjValidator } from "@/lib/company/cnpj-validator";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
+import { cn } from "@/lib/utils";
 import { PanelSection, SidePanel } from "@/components/patterns/side-panel";
 import { PayrollDisclosure, payrollMoney } from "@/features/dp/payroll-cycle/payroll-cards";
 import { PayrollStatementPersonPanel } from "@/features/dp/payroll-cycle/payroll-statement-person-panel";
 import { closureMinutes, PayrollRubrics } from "./closure-content";
 import {
   portalDateTime, portalErrorText, portalFindingLabel, portalMonthLabel, readPortalPayroll,
-  type FindingReference, type PortalCycle, type PortalMessage, type PortalPersonDetail, type PortalStatement,
+  type FindingReference, type PortalCycle, type PortalMessage, type PortalPersonDetail, type PortalRubricRequest, type PortalStatement,
 } from "./payroll-portal-client";
 import { PayrollPortalConversation } from "./payroll-portal-conversation";
 
@@ -46,6 +47,25 @@ function LaunchData({ launch, defaultOpen }: { launch: PortalPersonDetail["launc
   </PayrollDisclosure>;
 }
 
+const REQUEST_STATE: Record<PortalRubricRequest["state"], { label: string; variant: "warn" | "ok" | "neutral"; hint: string }> = {
+  awaiting_employee: { label: "Aguardando a colaboradora", variant: "warn", hint: "A colaboradora ainda vai confirmar o resumo do RH. Aguarde antes de corrigir." },
+  confirmed: { label: "Corrigir", variant: "ok", hint: "A colaboradora confirmou. Corrija as rubricas abaixo e informe o RH na conversa desta pessoa." },
+  superseded: { label: "Substituída", variant: "neutral", hint: "O RH mudou o resumo. Esta solicitação não vale mais." },
+};
+export function PortalRubricRequests({ requests }: { requests: PortalRubricRequest[] }) {
+  if (!requests.length) return null;
+  return <section aria-label="Correção solicitada pelo RH" className="space-y-3">
+    {requests.map((request) => {
+      const state = REQUEST_STATE[request.state] ?? REQUEST_STATE.superseded;
+      return <article key={request.id} className={cn("space-y-2 rounded-ds-card border p-4 text-sm", request.state === "confirmed" ? "border-ds-ok bg-ds-ok-bg" : "border-ds-border bg-ds-surface")}>
+        <header className="flex flex-wrap items-center gap-2"><h3 className="font-bold">Correção solicitada pelo RH</h3><StatusPill variant={state.variant}>{state.label}</StatusPill></header>
+        <p className="text-ds-ink-muted">{state.hint}</p>
+        <ul className="space-y-1">{request.items.map((item) => <li key={item.code}><strong>{item.name}</strong>{item.conclusion ? ` · ${item.conclusion}` : ""}</li>)}</ul>
+        <p className="text-xs text-ds-ink-muted">Pedido de {request.requestedBy} em {portalDateTime(request.createdAt)}</p>
+      </article>;
+    })}
+  </section>;
+}
 function Resolution({ statement, messages }: { statement: PortalStatement; messages: PortalMessage[] }) {
   const matches = (reference: FindingReference | null, id: string) => reference?.findingId === id
     && reference.analysisHash === statement.analysisHash && reference.versionId === statement.versionId
@@ -156,6 +176,7 @@ function PersonDetail({ cycle, uid, refresh, onExpired }: PersonProps) {
     {error ? <><p role="alert" className="text-sm text-ds-danger">{error}</p>
       <Button type="button" variant="ds-secondary" disabled={loading} onClick={() => setRetry((old) => old + 1)}>Atualizar colaborador</Button></> : null}
     <div className="min-w-0 space-y-4" hidden={loading || !!error || !sourceCurrent} inert={loading || !!error || !sourceCurrent}>
+    <PortalRubricRequests requests={detail.rubricRequests ?? []} />
     <PayrollPortalConversation cycleId={cycleId} uid={uid} name={employee.name} mode={{ kind: "accountant", onExpired }} findings={options}
       beforeConversation={(messages) => <PayrollStatementPersonPanel name={employee.name} defaultOpen printed={statement?.printed ?? null}
         chips={<>
