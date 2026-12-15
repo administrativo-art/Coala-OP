@@ -116,6 +116,10 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
         status: 'approved', current: true, version: 1, netCents: 100000, receiptHash: 'c'.repeat(64), financialStatus: null, previousPaymentExists: false }] : [],
         nextCursor: null, latestVersionId: null } });
     }
+    if (url.pathname.endsWith('/finance') && url.searchParams.get('view') === 'summary') return route.fulfill({ json: { cycleId: 'synthetic-cycle', stale: false, complete: true, receipts: 3, documents: 2,
+      phases: { signed: 1, refused: 1, signature_in_progress: 0, conversation_open: 0, rectification_pending: 0, document_available: 0 },
+      refused: [{ uid: 'synthetic-refused', displayName: 'Pessoa Recusante', refusedAt: '2026-12-10T12:00:00.000Z', reason: 'Motivo sintético da recusa.' }],
+      cases: { total: 1, byOutcome: { inactivity: 1 }, rectifyRubrics: 1, byRuleClass: { overtime: 1 } } } });
     if (url.pathname.endsWith('/finance')) return route.fulfill({ json: { people: [{ uid: 'synthetic-person', displayName: 'Pessoa Sintética', receiptStatus: 'approved', paymentStatus: 'awaiting_financial_authorization',
       tracking: { phase: 'payment_requested', previewId: null, steps: [{ key: 'order', label: 'Pagamento solicitado', at: '2026-12-04T15:30:00Z', reached: true },
         { key: 'schedule', label: 'Agendamento aceito', at: null, reached: false }, { key: 'paid', label: 'Pago', at: null, reached: false }] } }], nextCursor: null } });
@@ -179,6 +183,12 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
       if (label === 'Acompanhamento') {
         const tracking = page.getByRole('region', { name: 'Acompanhamento de pagamento e assinatura' });
         await expect(tracking.getByRole('button', { name: /Pessoa Sintética/ })).toContainText('Pagamento solicitado');
+        const summary = tracking.getByLabel('Resumo do mês');
+        await expect(summary).toContainText('2 de 3 pessoas com documento disponível');
+        await expect(summary).toContainText('Assinado e distribuído · 1');
+        await summary.getByRole('button', { name: /Pessoa Recusante/ }).click();
+        await expect(page.getByRole('dialog')).toContainText('Motivo sintético da recusa.');
+        await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
         await tracking.getByRole('button', { name: /Pessoa Sintética/ }).click();
         const timeline = page.getByRole('list', { name: 'Linha do tempo' });
         await expect(timeline).toContainText('04/12/2026, 12:30');

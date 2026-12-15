@@ -13,7 +13,7 @@ const { competenceDocument, reopenOrganizationCompetence } = await import('../..
 const { repPCompetenceFenceRef } = await import('../../src/features/dp/rep-p/competence-fence.server.ts');
 const { responsibilityCoverageId } = await import('../../src/features/dp/responsibility-coverage/service.server.ts');
 const { payrollCycleId } = await import('../../src/features/dp/payroll-cycle/service.server.ts');
-const { handoffPayrollReceiptToFinance, readPayrollFinancePreview, readRegionalPayrollPaymentStatus, releasePayrollPaymentsToBank } = await import('../../src/features/dp/payroll-cycle/finance.server.ts');
+const { handoffPayrollReceiptToFinance, readPayrollFinancePreview, readRegionalPayrollPaymentStatus, readRegionalPayrollSummary, releasePayrollPaymentsToBank } = await import('../../src/features/dp/payroll-cycle/finance.server.ts');
 const { reconcileExpenseProvisionOnServer } = await import('../../src/features/financial/expense-provision-reconciliation.server.ts');
 const { readOwnPayrollPayment } = await import('../../src/features/dp/payroll-cycle/owner-payment.server.ts');
 const { readOwnPayrollPreview } = await import('../../src/features/dp/payroll-cycle/payroll-preview.server.ts');
@@ -62,6 +62,31 @@ test('consulta regional de pagamentos nomeia cada titular da página autorizada'
   await users[1].update({ workspaceId: 'foreign' });
   const scoped = await readRegionalPayrollPaymentStatus(actor, { cycleId, limit: 2 });
   assert.equal(scoped.people.find((item) => item.uid === uids[1])?.displayName, 'Pessoa da equipe');
+  // Resumo do mês: só o documento vigente de quem é da equipe do ciclo; o motivo da recusa vem da prévia, nunca de um agregado.
+  const empty = await readRegionalPayrollSummary(actor, { cycleId, view: 'summary' });
+  assert.equal(empty.documents, 0); assert.equal(empty.receipts, 2); assert.equal(empty.complete, true);
+  assert.deepEqual(empty.cases, { total: 0, byOutcome: {}, rectifyRubrics: 0, byRuleClass: {} });
+  const preview = (id, fields) => track(hrDbAdmin.collection('dp_payrollPersonPreviews').doc(`summary-${suffix}-${id}`))
+    .set({ workspaceId, cycleId, competence, ...fields });
+  const caseRef = (id, fields) => track(hrDbAdmin.collection('dp_payrollCaseRecords').doc(`summary-${suffix}-${id}`))
+    .set({ workspaceId, cycleId, ...fields });
+  await Promise.all([
+    preview('ana', { uid: uids[0], signatureStatus: 'refused', conversationStatus: 'none', refusedAt: '2026-12-10T12:00:00.000Z',
+      refusalReason: 'Não concordo com o desconto de faltas.\nJá apresentei o atestado.' }),
+    preview('ana-old', { uid: uids[0], signatureStatus: 'signed', conversationStatus: 'none', supersededBy: 'next' }),
+    preview('bia', { uid: uids[1], signatureStatus: 'not_started', conversationStatus: 'awaiting_hr' }),
+    preview('outsider', { uid: `outsider-${suffix}`, signatureStatus: 'signed', conversationStatus: 'none' }),
+    preview('foreign', { uid: uids[1], signatureStatus: 'signed', conversationStatus: 'none', workspaceId: 'foreign' }),
+    caseRef('one', { outcome: 'inactivity', items: [{ code: 'R010', ruleClass: 'overtime', hrDecision: 'rectify' }, { code: 'R020', ruleClass: 'advance', hrDecision: 'clarified' }] }),
+    caseRef('foreign', { outcome: 'summary_confirmed', items: [], workspaceId: 'foreign' }),
+  ]);
+  const summary = await readRegionalPayrollSummary(actor, { cycleId, view: 'summary' });
+  assert.equal(summary.documents, 2, 'só o documento vigente de quem é da equipe do ciclo');
+  assert.equal(summary.phases.refused, 1); assert.equal(summary.phases.conversation_open, 1); assert.equal(summary.phases.signed, 0);
+  assert.deepEqual(summary.refused.map((item) => [item.uid, item.displayName, item.reason]),
+    [[uids[0], 'Ana Demo', 'Não concordo com o desconto de faltas.\nJá apresentei o atestado.']]);
+  assert.deepEqual(summary.cases, { total: 1, byOutcome: { inactivity: 1 }, rectifyRubrics: 1, byRuleClass: { overtime: 1 } });
+  await assert.rejects(readRegionalPayrollSummary({ ...actor, permissions: { dp: { view: true } } }, { cycleId, view: 'summary' }), /./);
   await receipts[1].update({ subjectKeys: [] });
   await assert.rejects(readRegionalPayrollPaymentStatus(actor, { cycleId, limit: 2 }),
     { code: 'DP_PAYROLL_FINANCE_SCOPE_INVALID' });
