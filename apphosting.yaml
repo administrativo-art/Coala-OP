@@ -267,6 +267,10 @@ env:
     value: coala
   - variable: CASH_CLOSURE_JOB_SECRET
     secret: CASH_CLOSURE_JOB_SECRET
+  - variable: CASH_AUDIT_JOB_SECRET
+    secret: CASH_AUDIT_JOB_SECRET
+    availability:
+      - RUNTIME
   - variable: CASH_CLOSURE_SENIOR_DIVERGENCE_CENTS
     value: "1000"
   - variable: COUNT_FOR_DEPOSIT_WRITES_ENABLED

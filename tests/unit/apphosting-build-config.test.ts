@@ -102,3 +102,16 @@ test('vínculo da descoberta CCG fica somente em RUNTIME e não cria segredo nov
   }
   assert.match(appHostingEnvBlock(source, 'REP_P_ICP_SIGNER_PEM'), /secret: REP_P_ICP_SIGNER_PEM/);
 });
+
+test('auditoria de sangrias usa o segredo próprio somente em runtime', () => {
+  const source = readFileSync(resolve(repositoryRoot, 'apphosting.yaml'), 'utf8');
+  const entries = source.match(/^  - variable: CASH_AUDIT_JOB_SECRET$/gm) ?? [];
+  assert.equal(entries.length, 1);
+  const binding = appHostingEnvBlock(source, 'CASH_AUDIT_JOB_SECRET');
+  assert.equal(binding, [
+    '  - variable: CASH_AUDIT_JOB_SECRET',
+    '    secret: CASH_AUDIT_JOB_SECRET',
+    '    availability:',
+    '      - RUNTIME',
+  ].join('\n'));
+});
