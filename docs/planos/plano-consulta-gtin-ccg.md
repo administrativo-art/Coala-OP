@@ -32,8 +32,8 @@ limites, APIs e flags. Não há alteração Android/APK ou DP core.
    consultas autorizadas. Não aumentar permissões, copiar segredo ou repetir
    automaticamente recusa/656. Registrar fonte/data/status real sem inferir CCC.
 
-Consulta SOAP desta etapa aguarda QA/publicação/retorno real. A autorização já
-existe; o gate é técnico. Descoberta GET200 e pin manual não equivalem a consulta
+Consulta SOAP publicada e primeira tentativa real recusada antes de resultado
+fiscal. A autorização já existe; o gate atual é diagnosticar o formato recusado. Descoberta GET200 e pin manual não equivalem a consulta
 fiscal concluída. C-3PO/operador avaliam divergência documental, sem gravar códigos
 automaticamente ou encaminhar classificação cadastral ao Financeiro.
 
@@ -46,3 +46,13 @@ certificado empresarial. Não criar fonte pessoal, coleção, listener ou pollin
 Custo: auth pontual existente e uma requisição CCG por comando, zero leituras ou
 escritas de coleções de negócio. Doc Brown prévio permanece aplicável ao import
 puro de validação CNPJ; nenhuma assinatura de ponto foi alterada.
+
+## Diagnóstico de resposta recusada
+
+A recusa genérica não prova erro de MIME, XML ou layout. Incremento local acrescenta
+somente primeiro estágio/motivo por enum em AppError.metadata.responseDetails para
+o evento existente. Sem corpo/valores remotos, alteração de aceitação, cache ou
+escrita fiscal. Provar com fakes que categorias chegam ao sink após sanitização e
+não aparecem na API; checks dirigidos e revisão antes de rollout por Nemo.
+Nova consulta real fica com Nemo após publicação do diagnóstico. Não recuperar
+corpo descartado nem relaxar MIME/CDATA por hipótese.

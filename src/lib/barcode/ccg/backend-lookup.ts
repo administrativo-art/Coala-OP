@@ -10,6 +10,7 @@ import { publicCcgLookup } from './public-result';
 import { createCcgHttpsAdapter } from './https-transport';
 import { lookupCcgWithTransport } from './client';
 import type { CcgIssuerScope, CcgManagedIdentityResolver } from './managed-identity';
+import { ccgResponseDetails } from './response-details';
 
 export const ccgLookupQuerySchema = z.object({ gtin: z.string().refine(value => {
   try { validateCcgGtin(value); return true; } catch { return false; }
@@ -51,8 +52,10 @@ export async function executeCcgLookup(resource: Resource, gtin: string, readMan
     if (failure instanceof CcgError && Object.hasOwn(CCG_ERROR_MESSAGES, failure.code)) {
       const status = failure.httpStatus;
       const remote = failure.code === 'HTTP_REFUSED' && typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
+      const details = ccgResponseDetails(failure.responseDetails);
       throw new AppError({ code: remote ? `CCG_REMOTE_HTTP_${remote}` : `CCG_${failure.code}`,
         kind: ['INPUT_INVALID', 'GTIN_PREFIX_UNSUPPORTED'].includes(failure.code) ? 'VALIDATION' : 'TRANSIENT_EXTERNAL', retryable: false,
+        ...(details ? { metadata: { responseDetails: details } } : {}),
         safeMessage: remote ? `O serviço CCG recusou a requisição (HTTP ${remote}); nenhum dado fiscal foi confirmado.` : CCG_ERROR_MESSAGES[failure.code] });
     }
     throw new AppError({ code: 'CCG_LOOKUP_UNAVAILABLE', kind: 'TRANSIENT_EXTERNAL', retryable: false,

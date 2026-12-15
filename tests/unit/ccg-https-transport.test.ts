@@ -186,3 +186,17 @@ test('identidade de descoberta não autoriza lookup e identidade lookup não aut
   await assert.rejects(createCcgHttpsAdapter(other, { request: fake.request, clock: () => instant }).discoverWsdl(scope), CcgError);
   assert.equal(fake.calls(), 0);
 });
+
+test('MIME recusado é diagnosticado só por categoria/status, mantendo erro e um único envio', async () => {
+  for (const [contentType, mime] of [['text/xml; charset=REMOTE_SECRET', 'xml'], ['text/html;REMOTE_SECRET', 'html'],
+    ['application/REMOTE_SECRET', 'other'], ['', 'missing'], ['application/soap+xml ;charset=REMOTE_SECRET', 'soap']]) {
+    const fake = http({ soap: true, body: Buffer.from('REMOTE_BODY'), headers: { 'content-type': contentType } });
+    const adapter = createCcgHttpsAdapter(identity({ ...credential, purpose: 'ccg_gtin_lookup' }), { scope, request: fake.request, clock: () => instant });
+    await assert.rejects(lookupCcgWithTransport('7891234567895', adapter), error => {
+      assert.ok(error instanceof CcgError); assert.equal(error.code, 'XML_INVALID');
+      assert.deepEqual(error.responseDetails, { stage: 'http', reason: 'mime', statusCode: 200, mime });
+      assert.doesNotMatch(JSON.stringify(error), /REMOTE_|charset|content-type|CERTIFICATE|PRIVATE KEY/); return true;
+    });
+    assert.equal(fake.calls(), 1); assertOwnedDisposed(fake.policy());
+  }
+});
