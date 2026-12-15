@@ -134,6 +134,8 @@ type BankPaymentRequestBase = {
   };
   bankCancellation?: {
     status: "pending" | "failed" | "confirmed";
+    /** The bank order was already cancelled before this replacement was started. */
+    alreadyCancelledAtStart?: boolean;
     requestedAt: string;
     requestedBy: string;
     requestedByEmail?: string | null;

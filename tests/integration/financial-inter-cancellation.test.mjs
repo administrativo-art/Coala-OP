@@ -104,6 +104,193 @@ async function prepareScheduledInboxFixture(suffix, amount, paymentDueDate = due
     requestRef: db.collection("bankPaymentRequests").doc(request.id) };
 }
 
+async function alreadyCancelledFixture(suffix) {
+  const code = boletoFixture(dueDate, 10000);
+  const target = await fixture(suffix, {
+    status: "rejected", bankStatus: "CANCELADO", idempotencyKey: `old-idempotency-${suffix}`,
+    barcodeSnapshot: { code, dueDate, scheduledFor: dueDate, beneficiaryDocument: "12345678000195" },
+  });
+  await target.debitRef.update({ status: "cancelled" });
+  const evidence = { codigoTransacao: `inter-${suffix}`, codigoBarra: code, statusPagamento: "CANCELADO", valorNominal: 100,
+    valorPago: 0, cpfCnpjBeneficiario: "12.345.678/0001-95", dataVencimentoTitulo: dueDate };
+  return { ...target, evidence };
+}
+
+test("ordem já cancelada cria outra versão com consulta exata e sem DELETE ou novo pagamento", async () => {
+  const target = await alreadyCancelledFixture("already-cancelled");
+  let reads = 0;
+  await withBank(async (config) => {
+    assert.equal(config.method, "get");
+    assert.equal(config.params.codigoTransacao, target.evidence.codigoTransacao);
+    reads++;
+    return ok(config, [target.evidence]);
+  }, async () => {
+    const replacement = await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor);
+    assert.equal(replacement.id, `${target.id}_v2`);
+    assert.equal(replacement.status, "awaiting_financial_authorization");
+    assert.equal(replacement.expenseId, target.expenseId);
+    assert.equal(replacement.supersedesPaymentRequestId, target.id);
+    assert.equal(replacement.barcodeSnapshot.code, target.evidence.codigoBarra);
+    assert.equal(replacement.barcodeSnapshot.scheduledFor, scheduledFor);
+    assert.equal(replacement.amount, 100);
+    assert.equal(replacement.submissionAttemptCount, 0);
+    assert.notEqual(replacement.idempotencyKey, "old-idempotency-already-cancelled");
+    assert.equal((await target.requestRef.get()).get("status"), "cancelled");
+    assert.equal((await target.requestRef.get()).get("supersededByPaymentRequestId"), replacement.id);
+    assert.equal((await target.expenseRef.get()).get("paymentRequestId"), replacement.id);
+    assert.equal((await target.expenseRef.get()).get("totalValue"), 100);
+    assert.equal((await target.debitRef.get()).get("status"), "cancelled");
+    assert.equal((await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor)).id, replacement.id);
+    assert.equal(reads, 1);
+    const events = await target.requestRef.collection("events").where("type", "==", "INTER_BARCODE_CANCELLED_ORDER_REPLACEMENT_STARTED").get();
+    assert.equal(events.size, 1);
+  });
+});
+
+test("registro local cancelado não permite nova ordem quando banco informa ativo, pago ou falha", async () => {
+  for (const status of ["AGENDADO", "REALIZADO", "REJEITADO", "RECUSADO", "", "network-error", "missing"]) {
+    const target = await alreadyCancelledFixture(`stale-${status || "empty"}`);
+    await withBank(async (config) => {
+      assert.equal(config.method, "get");
+      if (status === "network-error") throw new Error("fixture network interrupted");
+      return ok(config, status === "missing" ? [] : [{ ...target.evidence, statusPagamento: status }]);
+    }, async () => {
+      await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
+      assert.equal((await target.requestRef.get()).get("bankCancellation"), undefined);
+      assert.equal((await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).get()).exists, false);
+    });
+  }
+});
+
+test("retomada do journal da ordem já cancelada repete a prova bancária sem DELETE", async () => {
+  const target = await alreadyCancelledFixture("already-journal");
+  await target.requestRef.update({ bankCancellation: {
+    status: "pending", alreadyCancelledAtStart: true, requestedAt: new Date().toISOString(),
+    requestedBy: actor.uid, bankTransactionCode: target.evidence.codigoTransacao, replacementScheduledFor: scheduledFor,
+  } });
+  let correct = false;
+  let reads = 0;
+  await withBank(async (config) => {
+    assert.equal(config.method, "get");
+    reads++;
+    return ok(config, [{ ...target.evidence, cpfCnpjBeneficiario: correct ? target.evidence.cpfCnpjBeneficiario : "11222333000181" }]);
+  }, async () => {
+    await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
+    assert.equal((await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).get()).exists, false);
+    correct = true;
+    const replacement = await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor);
+    assert.equal(replacement.supersedesPaymentRequestId, target.id);
+    assert.equal(reads, 2);
+  });
+});
+
+test("journal de ordem já cancelada não cai no ramo legado após estado local divergente", async () => {
+  const target = await alreadyCancelledFixture("already-journal-stale");
+  await target.requestRef.update({ status: "scheduled", bankStatus: "AGENDADO", bankCancellation: {
+    status: "pending", alreadyCancelledAtStart: true, requestedAt: new Date().toISOString(),
+    requestedBy: actor.uid, bankTransactionCode: target.evidence.codigoTransacao, replacementScheduledFor: scheduledFor,
+  } });
+  await withBank(async (config) => {
+    assert.equal(config.method, "get");
+    return ok(config, [target.evidence]);
+  }, async () => {
+    await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
+    assert.equal((await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).get()).exists, false);
+    assert.equal((await target.expenseRef.get()).get("paymentRequestId"), target.id);
+  });
+});
+
+test("journal failed sem marcador não habilita nova ordem nem consulta bancária enfraquecida", async () => {
+  const target = await alreadyCancelledFixture("failed-journal-unmarked");
+  await target.requestRef.update({ bankCancellation: {
+    status: "failed", requestedAt: new Date().toISOString(), requestedBy: actor.uid,
+    bankTransactionCode: target.evidence.codigoTransacao, replacementScheduledFor: scheduledFor,
+  } });
+  let bankCalls = 0;
+  await withBank(async (config) => {
+    bankCalls++;
+    return ok(config, [{ ...target.evidence, cpfCnpjBeneficiario: "11222333000181" }]);
+  }, async () => {
+    await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
+    assert.equal(bankCalls, 0);
+    assert.equal((await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).get()).exists, false);
+    assert.equal((await target.expenseRef.get()).get("paymentRequestId"), target.id);
+    assert.equal((await target.requestRef.get()).get("bankCancellation.status"), "failed");
+  });
+});
+
+test("cancelamento já observado exige identidade bancária, valor e ausência de liquidação", async () => {
+  const cases = [
+    { valorNominal: 101 }, { valorNominal: null }, { valorPago: 100 },
+    { cpfCnpjBeneficiario: "11222333000181" }, { cpfCnpjBeneficiario: undefined },
+    { codigoTransacao: "another-bank-id" }, { codigoBarra: boletoFixture(dueDate, 10001) },
+    { dataVencimentoTitulo: "2020-01-01" },
+  ];
+  for (const [index, divergent] of cases.entries()) {
+    const target = await alreadyCancelledFixture(`divergent-${index}`);
+    await withBank(async (config) => {
+      assert.equal(config.method, "get");
+      return ok(config, [{ ...target.evidence, ...divergent }]);
+    }, async () => {
+      await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
+      assert.equal((await target.requestRef.get()).get("bankCancellation"), undefined);
+      assert.equal((await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).get()).exists, false);
+    });
+  }
+});
+
+test("mudança de vínculo, identidade ou liquidação depois do GET bloqueia substituição", async () => {
+  for (const kind of ["expense-link", "paid", "snapshot", "matched"]) {
+    const target = await alreadyCancelledFixture(`after-get-${kind}`);
+    await withBank(async (config) => {
+      assert.equal(config.method, "get");
+      if (kind === "expense-link") await target.expenseRef.update({ paymentRequestId: "another-order" });
+      if (kind === "paid") await target.expenseRef.update({ status: "paid", paidAt: new Date().toISOString() });
+      if (kind === "snapshot") await target.requestRef.update({ "barcodeSnapshot.beneficiaryDocument": "11222333000181" });
+      if (kind === "matched") await target.debitRef.update({ status: "matched", statementTransactionId: "statement-one" });
+      return ok(config, [target.evidence]);
+    }, async () => {
+      await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
+      assert.equal((await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).get()).exists, false);
+    });
+  }
+});
+
+test("duas substituições de ordem já cancelada criam uma versão e repetição retorna a mesma", async () => {
+  const target = await alreadyCancelledFixture("already-concurrent");
+  let reads = 0;
+  const gate = deferred();
+  await withBank(async (config) => {
+    assert.equal(config.method, "get");
+    if (++reads === 2) gate.resolve();
+    await gate.promise;
+    return ok(config, [target.evidence]);
+  }, async () => {
+    const results = await Promise.allSettled([
+      cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor),
+      cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor),
+    ]);
+    assert.ok(results.some((result) => result.status === "fulfilled"));
+    const versions = await db.collection("bankPaymentRequests").where("supersedesPaymentRequestId", "==", target.id).get();
+    assert.equal(versions.size, 1);
+    assert.equal((await cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor)).id, versions.docs[0].id);
+    assert.equal(reads, 2);
+  });
+});
+
+test("versão sem vínculo recíproco é bloqueada em vez de adotada", async () => {
+  const target = await alreadyCancelledFixture("version-collision");
+  await db.collection("bankPaymentRequests").doc(`${target.id}_v2`).set({ sourceType: "expense_boleto", expenseId: "another-expense" });
+  await withBank(async (config) => {
+    assert.equal(config.method, "get");
+    return ok(config, [target.evidence]);
+  }, async () => {
+    await assert.rejects(cancelAndReplaceExpenseBoletoPaymentRequest(target.id, scheduledFor, actor));
+    assert.equal((await target.expenseRef.get()).get("paymentRequestId"), target.id);
+    assert.equal((await target.requestRef.get()).get("supersededByPaymentRequestId"), undefined);
+  });
+});
+
 test("concorrência de cancelamento chama DELETE uma vez e cria uma versão", async () => {
   const target = await fixture("concurrent");
   const gate = deferred(); let deletes = 0;

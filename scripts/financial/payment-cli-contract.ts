@@ -136,9 +136,13 @@ export function validatePaymentCliCancellation(input: {
   const today = input.today ?? new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Belem", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date());
+  const bankCancellation = record(input.request.bankCancellation);
+  const alreadyCancelled = input.request.status === "rejected"
+    && String(input.request.bankStatus ?? "").trim().toUpperCase() === "CANCELADO"
+    && (!input.request.bankCancellation || bankCancellation?.alreadyCancelledAtStart === true);
   if (input.request.sourceType !== "expense_boleto"
     || input.request.paymentRail !== "barcode"
-    || !["awaiting_bank_approval", "scheduled"].includes(String(input.request.status))
+    || (!["awaiting_bank_approval", "scheduled"].includes(String(input.request.status)) && !alreadyCancelled)
     || typeof input.request.interRequestId !== "string" || !input.request.interRequestId
     || input.request.supersededByPaymentRequestId
     || !Number.isSafeInteger(input.amountCents) || input.amountCents <= 0
