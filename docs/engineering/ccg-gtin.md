@@ -9,9 +9,9 @@ Consulta não grava produtos, NCM/CEST, aliases, custos ou estoque e não consul
 Financeiro. Uma resposta deve ser conferida pelo C-3PO/operador para o produto exato.
 
 Em 14/12/2026, a descoberta foi publicada e Nemo obteve WSDL autenticado HTTP200.
-O binding foi conferido e fixado no código. O incremento de consulta SOAP requer
-seu próprio ciclo QA/publicação/rollout antes da chamada real; testes offline não
-atestam CCC ou resultado fiscal. Publicação e consultas foram autorizadas pelo
+O binding foi conferido e fixado no código, e a consulta SOAP foi publicada.
+Uma tentativa real foi recusada antes de disponibilizar resultado fiscal; a causa
+ainda não foi comprovada. Testes offline não atestam CCC ou resultado fiscal. Publicação e consultas foram autorizadas pelo
 usuário. Elegibilidade no CCC é constatada pelos retornos reais, não pelo status do
 certificado ou pela obtenção do WSDL.
 
@@ -120,6 +120,26 @@ antes da autenticação, faz um GET somente da rota Coala e valida/projeta JSON 
 A [CLI de descoberta](../../scripts/financial/payment-cli-ccg-discovery.ts) limita
 JSON 128KiB/WSDL 64KiB e salva somente artefato público em diretório 0700/arquivo 0600,
 com hash/idempotência/proteção de symlinks; recusa HTTP não salva corpo IIS.
+
+## Diagnóstico de resposta recusada
+
+Erros mantêm código, status e mensagem pública anteriores. Somente o evento interno
+recebe `metadata.responseDetails`, chave já permitida pelo sanitizador central.
+O [projetor tipado](../../src/lib/barcode/ccg/response-details.ts) conserva o primeiro
+estágio/motivo por enum: HTTP, XML, envelope/header/body/response/result SOAP,
+retorno ou campo. Opcionais são status HTTP, categoria MIME/namespace, nome de campo
+somente dos nove campos oficiais e contagem0..3/`many`. Não contém strings remotas,
+nomes desconhecidos, valores fiscais, charset/header bruto, SOAP ou credencial.
+Categoria MIME é diagnóstico, não uma regra nova de aceitação.
+
+UTF8, declaração, DTD/ENTITY, comentário/CDATA, sintaxe/limites, wrappers,
+namespaces e campos continuam sujeitos às mesmas recusas. Não flexibilizar formato
+por hipótese: a próxima chamada após rollout do diagnóstico poderá comprovar o
+primeiro ponto recusado. Corpo anterior descartado não permite reconstituir causa.
+API/CLI não expõem esses detalhes; não há armazenamento paralelo de resposta.
+O teste [de diagnóstico](../../tests/unit/ccg-response-diagnostics.test.ts) percorre
+executor/AppError→reporter/sanitizador→sink real com saída fake e verifica a ausência
+do diagnóstico no JSON público. Nenhuma alteração no sanitizador ou sink central.
 
 ## Verificação e custo
 
