@@ -31,7 +31,8 @@ test('decidir só em not_started; status desconhecido falha fechado; conversa no
 });
 
 test('motivo da recusa segue o mesmo schema do servidor', () => {
-  assert.match(refusalReasonIssue('curto') ?? '', /10 letras/);
+  assert.equal(refusalReasonIssue(''), null, 'o motivo é opcional');
+  assert.equal(refusalReasonIssue('curto'), null, 'sem tamanho mínimo');
   assert.equal(refusalReasonIssue('Não concordo com o valor das horas extras.'), null);
   assert.match(refusalReasonIssue('Motivo com emoji 😀 que o documento não reproduz') ?? '', /não reproduz/);
   assert.match(refusalReasonIssue('a'.repeat(2001)) ?? '', /2\.000/);

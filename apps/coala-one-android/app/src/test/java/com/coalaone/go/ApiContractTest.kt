@@ -424,5 +424,9 @@ class ApiContractTest {
         assertEquals("rectify", detail.messages.items.single().summary?.items?.single()?.status)
         val status = json.decodeFromString<PayrollSignature>("""{"status":"not_started","previewHash":"h","rectificationPending":true}""")
         assertTrue(status.rectificationPending)
+        val rich = json.decodeFromString<PayrollSignature>("""{"status":"not_started","previewHash":"h","rectificationPending":true,"rectification":{"rubrics":[{"code":"R010","name":"Horas extras 50%","since":"2026-12-05T12:00:00.000Z"}]},"decisions":[{"code":"R020","name":"Vale","reason":"Conferido.","at":"2026-12-06T12:00:00.000Z"}],"campoNovo":1}""")
+        assertEquals("R010", rich.rectification?.rubrics?.single()?.code)
+        assertEquals("Conferido.", rich.decisions.single().reason)
+        assertTrue("sem os campos novos o app antigo e o servidor antigo continuam compatíveis", json.decodeFromString<PayrollSignature>("""{"status":"not_started"}""").decisions.isEmpty())
     }
 }

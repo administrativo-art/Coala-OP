@@ -122,7 +122,7 @@ export function PayrollTrackingPanel({ cycleId, competence, regionName, request,
     <SidePanel open={!!refusal} onOpenChange={(open) => { if (!open) setRefusal(null); }} kicker="Recusa do documento" title={refusal?.displayName ?? "Pessoa"}
       subtitle={refusal?.refusedAt ? formatChatMoment(refusal.refusedAt) : undefined} className="w-[540px]">
       {refusal ? <div className="space-y-3 text-sm"><p className="text-ds-ink-muted">Motivo escrito pela colaboradora ao recusar:</p>
-        <p className="whitespace-pre-wrap rounded-ds-btn bg-ds-neutral-bg px-3 py-2">{refusal.reason || "Sem motivo gravado."}</p>
+        <p className="whitespace-pre-wrap rounded-ds-btn bg-ds-neutral-bg px-3 py-2">{refusal.reason || "Nenhum motivo foi informado pela titular."}</p>
         <Button asChild size="xs" variant="ds-secondary"><Link href={`/dashboard/documents/collaborators?employee=${encodeURIComponent(refusal.uid)}`}>Ver no Acervo</Link></Button></div> : null}
     </SidePanel>
     <SidePanel open={!!selected} onOpenChange={(open) => { if (!open) setSelected(null); }} kicker="Pagamento e assinatura" title={selected?.displayName ?? "Pessoa"}

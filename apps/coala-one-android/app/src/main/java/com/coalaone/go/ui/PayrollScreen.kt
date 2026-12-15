@@ -298,8 +298,13 @@ internal fun readableStatus(status: String?) = when (status) {
     }
     if (state.signature?.rectificationPending == true && signatureStatus == "not_started") CardBlock {
         Text("Correção em andamento", style = MaterialTheme.typography.titleMedium)
-        Text("O RH reconheceu rubrica a corrigir neste recibo. Assinar e recusar ficam bloqueados até chegar o recibo corrigido.",
-            color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
+        Text(payrollRectificationText(state.signature), color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
+    }
+    state.signature?.decisions.orEmpty().takeIf { it.isNotEmpty() && signatureStatus == "not_started" }?.let { decisions ->
+        CardBlock {
+            Text("Decisões do RH sobre o recibo", style = MaterialTheme.typography.titleMedium)
+            decisions.forEach { Text(payrollDecisionText(it), color = Tokens.ink, style = MaterialTheme.typography.bodySmall) }
+        }
     }
     PayrollPayments(vm, state, openPdf)
     val others = payrollOtherTotals(totals)
@@ -455,9 +460,9 @@ internal fun readableStatus(status: String?) = when (status) {
             "sign" -> InlineConfirmation("Tem certeza que quer assinar? Você vai receber o seu link pessoal para assinar no provedor.", busy, { onConfirmation(null) }, "Sim, assinar", onSign)
             "refuse" -> CardBlock {
                 Text("Depois de confirmar, não será possível assinar. O pagamento não muda.")
-                Field("Motivo (mínimo 10 caracteres)", refusalReason, !busy, onChange = onRefusalReason)
+                Field("Motivo (opcional)", refusalReason, !busy, onChange = onRefusalReason)
                 Action("Voltar", busy, secondary = true) { onConfirmation(null) }
-                Action("Confirmar: não assinar", busy, enabled = refusalReason.trim().length >= 10, onClick = onRefuse)
+                Action("Confirmar: não assinar", busy, onClick = onRefuse)
             }
             else -> {
                 Action("Assinar contracheque", busy) { onConfirmation("sign") }
@@ -474,7 +479,7 @@ internal fun readableStatus(status: String?) = when (status) {
         }
         PayrollFooterState.RectificationPending -> {
             Action("Assinar contracheque", busy, enabled = false) {}
-            Text("O RH reconheceu uma correção neste recibo. Assinar e recusar ficam bloqueados até chegar o recibo corrigido.",
+            Text("O RH reconheceu uma correção neste recibo. $PAYROLL_RECTIFICATION_LOCK_TEXT",
                 color = Tokens.warning, style = MaterialTheme.typography.bodySmall)
             Action("Conversar com o RH", busy, secondary = true, onClick = onChat)
         }
