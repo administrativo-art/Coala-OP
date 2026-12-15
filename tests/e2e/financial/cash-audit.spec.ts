@@ -80,6 +80,21 @@ test("admin cadastra rotina suspensa, consulta períodos paginados e mantém exc
     expect((await initialSave).status()).toBe(200);
     expect((await configRef.get()).get("config.enabled")).toBe(false);
     expect((await configRef.get()).get("revision")).toBe(1);
+    await page.getByRole("combobox", { name: "Classificação" }).selectOption("documented_occurrence_v1");
+    await expect(page.getByText("A política por ocorrência usa documento, cadastros e contagem já concluída.", { exact: false })).toBeVisible();
+    await expect(page.getByLabel("Rotina habilitada", { exact: true })).toBeEnabled();
+    await page.getByLabel("Rotina habilitada", { exact: true }).check();
+    const occurrenceSave = page.waitForResponse(response => response.url().endsWith("/api/financial/cash-audit/config") && response.request().method() === "PUT");
+    await page.getByRole("button", { name: "Salvar configuração" }).click();
+    expect((await occurrenceSave).status()).toBe(200);
+    expect((await configRef.get()).get("config.classificationPolicy")).toBe("documented_occurrence_v1");
+    expect((await configRef.get()).get("config.approvedRules")).toEqual([]);
+    await page.getByLabel("Rotina habilitada", { exact: true }).uncheck();
+    await page.getByRole("combobox", { name: "Classificação" }).selectOption("legacy");
+    const legacySave = page.waitForResponse(response => response.url().endsWith("/api/financial/cash-audit/config") && response.request().method() === "PUT");
+    await page.getByRole("button", { name: "Salvar configuração" }).click();
+    expect((await legacySave).status()).toBe(200);
+    await expect(page.getByLabel("Rotina habilitada", { exact: true })).toBeDisabled();
     await page.getByRole("button", { name: "Adicionar regra" }).click();
     await page.getByLabel("Descrição da decisão", { exact: true }).fill("Despesa comprovada");
     await page.getByLabel("CNPJ do emissor", { exact: true }).fill("12345678000190");
@@ -135,9 +150,10 @@ test("admin cadastra rotina suspensa, consulta períodos paginados e mantém exc
     await expect(page.getByText("R$ 12,34")).toBeVisible();
     await expect(page.getByText("Compra informada no PDV")).toBeVisible();
     await expect(page.getByText("Fornecedor conferido", { exact: false })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Detalhe do período" }).getByText("Aguardando prova")).toBeVisible();
     await page.getByRole("dialog", { name: "Detalhe do período" }).getByRole("button", { name: "Fechar" }).click();
     await expect(page.getByRole("dialog", { name: "Detalhe do período" })).toHaveCount(0);
-    await configRef.update({ revision: 5 });
+    await configRef.update({ revision: 7 });
     await page.getByLabel("Visitas por ciclo", { exact: true }).fill("1100");
     const staleSave = page.waitForResponse(response => response.url().endsWith("/api/financial/cash-audit/config") && response.request().method() === "PUT");
     await page.getByRole("button", { name: "Salvar configuração" }).click();
@@ -174,7 +190,7 @@ test("admin cadastra rotina suspensa, consulta períodos paginados e mantém exc
     cleanup.delete(db.collection("cashWithdrawalEvidence").doc(provenSource));
     cleanup.delete(accountDirect); cleanup.delete(accountStock); cleanup.delete(center);
     cleanup.delete(sagaRef);
-    for (const revision of [1, 2, 3, 4]) cleanup.delete(db.collection("cashAuditConfigAuditLogs").doc(createHash("sha256").update(JSON.stringify(["coala", revision])).digest("hex")));
+    for (const revision of [1, 2, 3, 4, 5, 6]) cleanup.delete(db.collection("cashAuditConfigAuditLogs").doc(createHash("sha256").update(JSON.stringify(["coala", revision])).digest("hex")));
     await cleanup.commit();
     const stockCleanup = stock.batch(); for (const ref of productRefs) stockCleanup.delete(ref); await stockCleanup.commit();
   }

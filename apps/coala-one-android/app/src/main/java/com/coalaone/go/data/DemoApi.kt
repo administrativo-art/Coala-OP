@@ -76,7 +76,12 @@ import javax.inject.Singleton
     override suspend fun receive(request: ReceiveRequest) = Received("received", request.rows.any { it.notes.isNotBlank() }, false)
     override suspend fun withdrawals() = Withdrawals(listOf(Withdrawal("a".repeat(64), unit.id, unit.name, "2026-10-01", amountCents = 5000, reason = "Compra de gelo"),
         Withdrawal("b".repeat(64), units[1].id, units[1].name, "2026-10-07", "14:20", 20000, "Caio Martins"), Withdrawal("c".repeat(64), units[4].id, units[4].name, "2026-10-06", "10:05", 8000, simulatedUserName)),
-        listOf(AwaitingPurchase("simulation-awaiting", unit.id, "Mercado de simulação", "2026-10-01", 5000)), DateWindow("2026-10-01", "2026-10-31"), false)
+        listOf(AwaitingPurchase("simulation-awaiting", unit.id, "Mercado de simulação", "2026-10-01", 5000)), DateWindow("2026-10-01", "2026-10-31"), false,
+        history = listOf(WithdrawalHistoryCoverage(unit.id, unit.name, "2026-12-01", "2026-12-20")))
+    override suspend fun historicalWithdrawals(unitId: String, date: String, cursor: String?) = HistoricalWithdrawals(
+        if (unitId == unit.id && date == "2026-12-05" && cursor != null) listOf(Withdrawal("d".repeat(64), unit.id, unit.name, date, amountCents = 7500, reason = "Compra em 05/12")) else emptyList(),
+        nextCursor = if (unitId == unit.id && date == "2026-12-05" && cursor == null) "e".repeat(64) else null,
+        window = DateWindow(date, date), partial = false)
     override suspend fun purchaseContext() = PurchaseContext(units, listOf(UnitRef("account", "Insumos")), units.mapIndexed { index, row -> ResultCenter(if (index == 0) "center" else "center-${row.id}", row.name, row.id) }, listOf(StockProduct("milk", "Leite integral", "1 L")))
     override suspend fun upload(fields: Map<String, RequestBody>, documents: List<MultipartBody.Part>, expectedOwner: String?): UploadResponse {
         fun field(name: String) = fields[name]?.let { body -> okio.Buffer().also(body::writeTo).readUtf8() }.orEmpty()

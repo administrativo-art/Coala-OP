@@ -10,13 +10,15 @@ const { dbAdmin: stockDb } = await import("../../src/lib/firebase-admin.ts");
 const { authAdmin } = await import("../../src/lib/firebase-admin.ts");
 const { WORKSPACE_ID } = await import("../../src/lib/workspace.ts");
 const { addDays, belemDate, hashAudit } = await import("../../src/features/financial/cash-audit/contract.ts");
+const { findCashAuditRecipient, matchesOccurrenceBinding } = await import("../../src/features/financial/cash-audit/occurrence.server.ts");
+const { hashOccurrence } = await import("../../src/features/financial/cash-audit/occurrence.ts");
 const { runCashAuditPage } = await import("../../src/features/financial/cash-audit/run.server.ts");
 const { analyzeCashAuditEvidence } = await import("../../src/features/financial/cash-audit/evidence.server.ts");
 const { cycleRef, monthRef } = await import("../../src/features/financial/cash-audit/budget.server.ts");
 const { readCashAuditSaga, recoverCashAuditSaga } = await import("../../src/features/financial/cash-audit/recovery.server.ts");
 const { upsertClosureFromPdv, saveCashClosureDraft } = await import("../../src/features/financial/cash-closures/repository.server.ts");
 const { countKey } = await import("../../src/features/financial/cash-counting-sessions/deposit-source.server.ts");
-const { listWithdrawalClassifications, assertWithdrawalsClassified, classifyAuditedWithdrawal } = await import("../../src/features/financial/cash-closures/withdrawal-classification.server.ts");
+const { listWithdrawalClassifications, assertWithdrawalsClassified, classifyAuditedWithdrawal, classifyCashWithdrawal } = await import("../../src/features/financial/cash-closures/withdrawal-classification.server.ts");
 
 const prefix = `cash-audit-flow-${randomUUID().slice(0, 8)}`;
 const today = belemDate(new Date());
@@ -74,12 +76,17 @@ function analysis(total, stockPurchase = false, purchaseDate = day) {
     confidence: "high", suggestedAccountId: null, payment: null, warnings: [] };
 }
 async function scenario({ kind = "direct_expense", amount = 1000, total = amount, supplies = [], count = true,
-  maxModelCalls = 2, protocol, supplierTaxId = "12345678000195", countQuantity = 2, countUnit = "cx", multiplier = 1, captureOn } = {}) {
+  maxModelCalls = 2, protocol, supplierTaxId = "12345678000195", countQuantity = 2, countUnit = "cx", multiplier = 1, captureOn, firstRunDate = today, general = false, recipientCnpj = "11222333000262" } = {}) {
   const businessDate = captureOn ?? day;
+  const firstDay = addDays(firstRunDate, -15);
   const index = ++serial, unit = `${prefix}-${index}`, accountId = `${unit}-account`, centerId = `${unit}-center`;
   protocol ??= String(index).padStart(15, "0");
   const closureId = `${unit}_${businessDate}`;
-  await own(stockDb.collection("kiosks").doc(unit)).set({ workspaceId: WORKSPACE_ID, name: unit, pdvFilialId: unit });
+  await own(stockDb.collection("kiosks").doc(unit)).set({ workspaceId: WORKSPACE_ID, name: unit, pdvFilialId: unit,
+    ...(general && recipientCnpj ? { pdvLinkManagedByUnitId: `${unit}-fiscal` } : {}) });
+  if (general && recipientCnpj) await own(stockDb.collection("dp_units").doc(`${unit}-fiscal`)).set({
+    workspaceId: WORKSPACE_ID, externalSource: "kiosk", externalId: unit, pdvFilialId: unit, cnpj: recipientCnpj,
+  });
   own(db.collection("cashClosures").doc(closureId));
   await upsertClosureFromPdv(closurePayload(unit, amount, supplies, businessDate), actor);
   const source = (await listWithdrawalClassifications(closureId, context)).sources[0];
@@ -101,7 +108,7 @@ async function scenario({ kind = "direct_expense", amount = 1000, total = amount
       unitId: unit, cashAuditStatus: "awaiting_audit", cashEvidenceIdentity: `${unit}-identity`,
       withdrawalEvidence: { fingerprint: source.fingerprint }, mobilePurchaseAnalysis: visual, ocrSnapshot: { text: ocrText } });
   }
-  await own(db.collection("accounts").doc(accountId)).set({ name: "Conta teste", active: true, isGroup: false,
+  await own(db.collection("accounts").doc(accountId)).set({ name: kind === "stock_purchase" ? `Compras de insumos ${unit}` : `Conta teste ${unit}`, active: true, isGroup: false,
     ...(kind === "stock_purchase" ? { parentId: "estoque_compras_insumos_v2", is_dre_account: false }
       : { dre_position: "despesas_operacionais", is_dre_account: true }) });
   await own(db.collection("resultCenters").doc(centerId)).set({ name: "Centro exclusivo", active: true, unitIds: [unit] });
@@ -111,7 +118,8 @@ async function scenario({ kind = "direct_expense", amount = 1000, total = amount
     const { buildStockCountItems } = await import("../../src/features/stock-count/session-builder.server.ts");
     const { completeStockCountSession } = await import("../../src/features/stock-count/lib/finalize.ts");
     await own(stockDb.collection("products").doc(productId)).set({ workspaceId: WORKSPACE_ID, baseName: "Caixa limão",
-      baseProductId: `${unit}-base`, packageSize: 1, packageType: countUnit, unit: "un", category: "Unidade",
+      baseProductId: `${unit}-base`, packageSize: 1, packageType: countUnit,
+      ...(general ? { brand: "Marca Nova", aliases: ["Caixa limão Marca Nova"] } : {}), unit: "un", category: "Unidade",
       operationalDestination: "stock", defaultCountingUnit: "package", isArchived: false });
     await own(stockDb.collection("lots").doc(lotId)).set({ kioskId: unit, productId, lotNumber: "L1", expiryDate: "", quantity: 10 });
     const items = await buildStockCountItems(unit, stockDb);
@@ -133,8 +141,10 @@ async function scenario({ kind = "direct_expense", amount = 1000, total = amount
     accountPlanId: accountId, resultCenterId: centerId, description: "Compra comprovada",
     items: kind === "stock_purchase" ? [{ receiptDescription: "Caixa limão", receiptUnit: "cx",
       productId, quantityUnit: countUnit, multiplier }] : [], approvalReference: "Aprovação sintética" };
-  const config = { enabled: true, unitIds: [unit], firstRunDate: today, intervalDays: 15, timeZone: "America/Belem",
-    pageDays: 1, maxModelCalls, approvedRules: [rule], rulesVersion: hashAudit([rule]) };
+  const approvedRules = general ? [] : [rule];
+  const config = { enabled: true, unitIds: [unit], firstRunDate, intervalDays: 15, timeZone: "America/Belem",
+    pageDays: 1, maxModelCalls, approvedRules, rulesVersion: hashAudit(approvedRules),
+    ...(general ? { classificationPolicy: "documented_occurrence_v1" } : {}) };
   await configRef.set({ workspaceId: WORKSPACE_ID, revision: index, config });
   const counts = { download: 0, extract: 0, verify: 0 };
   const analyzer = (authority, id, targetDay, _adapters, invocation) => analyzeCashAuditEvidence(authority, id, targetDay, {
@@ -142,7 +152,7 @@ async function scenario({ kind = "direct_expense", amount = 1000, total = amount
     extract: async () => { counts.extract++; return visual; },
     verify: async () => { counts.verify++; return { authorizationProtocol: protocol }; },
   }, invocation);
-  const runId = hashAudit([WORKSPACE_ID, unit, day, today]);
+  const runId = hashAudit([WORKSPACE_ID, unit, firstDay, firstRunDate]);
   for (const name of ["cashAuditWindows", "cashAuditProgress", "cashAuditSagas", "cashAuditCountAllocations",
     "cashAuditFiscalClaims", "financialSourceSettlements", "expenses", "localPurchases"]) {
     const id = name === "cashAuditWindows" ? runId : name === "cashAuditProgress" ? hashAudit([WORKSPACE_ID, unit])
@@ -366,7 +376,8 @@ test("stock purchase claims one positive completed count and never writes stock"
   assert.equal((await db.collection("cashAuditSagas").doc(s.source.sourceId).get()).get("status"), "verified");
 });
 
-test("phase 1 upload with two CNPJs reaches verified stock purchase without additional stock writes", async () => {
+async function verifyPhase1Purchase(historical, brandMismatch = false, directExpense = false,
+  { existingSettlement = false, mismatchExisting = false, recipientCnpj, expectedFailure, largeCatalog = false, serviceStockConflict } = {}) {
   const projectId = "demo-coala-repository", bucketName = `${projectId}.appspot.com`;
   assert.equal(process.env.FIREBASE_PROJECT_ID, projectId);
   assert.equal(process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID, projectId);
@@ -380,7 +391,12 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
   const { getStorage } = await import("firebase-admin/storage");
   const { MOBILE_ATTESTATION_HEADER, signMobileAttestation } = await import("../../src/lib/security/mobile-app-attestation.ts");
   const { mobileInboxDocumentId } = await import("../../src/features/financial/inbox/mobile-upload.ts");
-  const s = await scenario({ kind: "stock_purchase", countQuantity: 4, countUnit: "pct", multiplier: 2, captureOn: addDays(today, -13) });
+  const s = await scenario({ kind: directExpense ? "direct_expense" : "stock_purchase",
+    ...(historical ? { countQuantity: 2, countUnit: "cx", captureOn: "2026-12-05", firstRunDate: "2026-12-16", general: true,
+      supplierTaxId: "11222333000181", recipientCnpj, maxModelCalls: brandMismatch || directExpense || expectedFailure ? 3 : 2 }
+      : { countQuantity: 4, countUnit: "pct", multiplier: 2, captureOn: addDays(today, -13) }) });
+  if (directExpense) s.visual.items = [{ ...analysis(1000, true, s.businessDate).items[0], description: serviceStockConflict ? "FRETE" : "Transporte urbano", unit: "un" }];
+  else if (historical) s.visual.items[0].description = brandMismatch ? "Caixa limão Marca Divergente" : "Caixa limão Marca Nova";
   const submissionId = randomUUID(), messageId = mobileInboxDocumentId(WORKSPACE_ID, submissionId);
   const evidenceRef = db.collection("cashWithdrawalEvidence").doc(s.source.sourceId);
   const messageRef = own(db.collection("financialInboxMessages").doc(messageId));
@@ -393,20 +409,37 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
   const stockState = async () => Object.fromEntries(await Promise.all(["products", "lots", "movementHistory", "stockAuditSessions"].map(async name => [
     name, (await stockDb.collection(name).get()).docs.map(row => [row.ref.path, row.updateTime.toDate().toISOString(), row.data()]),
   ])));
+  const largeCatalogRefs = largeCatalog ? Array.from({ length: 501 }, (_, index) =>
+    stockDb.collection("products").doc(`${s.unit}-extra-${index}`)) : [];
+  for (let first = 0; first < largeCatalogRefs.length; first += 500) {
+    const batch = stockDb.batch();
+    for (const ref of largeCatalogRefs.slice(first, first + 500)) batch.set(ref, { workspaceId: WORKSPACE_ID,
+      baseName: `Item sintético ${ref.id}`, baseProductId: `base-${ref.id}`, packageSize: 1,
+      packageType: "un", operationalDestination: "stock", isArchived: false });
+    await batch.commit();
+  }
+  if (serviceStockConflict) await own(stockDb.collection("products").doc(`${s.unit}-service-conflict`)).set({
+    workspaceId: WORKSPACE_ID, ...serviceStockConflict, baseProductId: `${s.unit}-legacy-base`, packageSize: 1,
+    packageType: "un", operationalDestination: "stock", isArchived: false,
+  });
   const originalStock = await stockState();
   const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Zl1sAAAAASUVORK5CYII=", "base64");
   const digest = createHash("sha256").update(photo).digest("hex");
-  const ocrText = `DANFE\r\nDESTINATÁRIO / REMETENTE\r\nCOMPRADOR TESTE\r\nCNPJ 11.222.333/0002-62\r\nIDENTIFICAÇÃO DO EMITENTE\r\nMERCADO EXEMPLO\r\nCNPJ 12.345.678/0001-95\r\nDATA DE EMISSÃO ${s.businessDate}\r\nCaixa limão 2 CX 5,00 10,00\r\nTOTAL 10,00`;
+  const issuer = historical ? "11.222.333/0001-81" : "12.345.678/0001-95";
+  const ocrText = `DANFE\r\nDESTINATÁRIO / REMETENTE\r\nCOMPRADOR TESTE\r\nCNPJ 11.222.333/0002-62\r\nIDENTIFICAÇÃO DO EMITENTE\r\nMERCADO EXEMPLO\r\nCNPJ ${issuer}\r\nDATA DE EMISSÃO ${s.businessDate}\r\n${s.visual.items[0].description} 2 ${directExpense ? "UN" : "CX"} 5,00 10,00\r\nTOTAL 10,00`;
   const demoEnv = { PDVLEGAL_COD_EMPRESA: "demo", PDVLEGAL_TOKEN: "demo", PDVLEGAL_USERNAME: "demo",
     PDVLEGAL_PASSWORD: "demo", MOBILE_APP_ATTESTATION_MODE: "enforce", MOBILE_APP_ATTESTATION_SECRET: "demo-only-attestation-secret-not-for-production" };
   for (const key of Object.keys(demoEnv)) assert.equal(key in process.env, false, `demo requires an unset ${key}`);
   const originalFetch = globalThis.fetch;
+  const RealDate = Date;
+  const clockStarted = RealDate.now();
   const users = [];
-  let originals, pdvReads = 0;
+  let originals, pdvReads = 0, pdvAmount = 10;
+  let civilTime = new RealDate("2026-12-20T12:00:00-03:00").getTime();
   try {
     Object.assign(process.env, demoEnv);
-    const token = await signInDemoUser("capture", [s.unit], users, false,
-      { app: { localPurchase: { register: true } }, financial: { view: true, inbox: { view: true } } });
+    const token = await signInDemoUser(historical ? "capture-late" : "capture", [s.unit], users, false,
+      { app: { localPurchase: { register: true } }, financial: { view: true, inbox: { view: true }, cashClosures: { view: true } } });
     const { token: attestation } = signMobileAttestation(demoEnv.MOBILE_APP_ATTESTATION_SECRET, users[0]);
     globalThis.fetch = async (input, init) => {
       const url = new URL(String(input));
@@ -415,20 +448,105 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
       if (url.pathname === "/token") return Response.json({ access_token: "demo-pdv-token" });
       assert.equal(init.headers.Authorization, "Bearer demo-pdv-token");
       if (url.pathname === "/formapagamentopdv/get") return Response.json([{ codigo: "cash", nome: "DINHEIRO" }]);
-      assert.equal(url.pathname, `/sangriasuprimento/getSangria/${s.businessDate}`);
+      if (url.pathname === "/usuariopdv/get") return Response.json([]);
+      assert.match(url.pathname, /^\/sangriasuprimento\/getSangria\/\d{4}-\d{2}-\d{2}$/);
+      if (!url.pathname.endsWith(`/${s.businessDate}`)) return Response.json([]);
       pdvReads++;
       return Response.json([{ codigo: s.source.movementId, codloja: s.unit, codusuario: "operator", terminal_id: "terminal",
-        data: `${s.businessDate}T12:00:00-03:00`, codformapgto: "cash", valor: 10, descricao: "Compra" }]);
+        data: `${s.businessDate}T12:00:00-03:00`, codformapgto: "cash", valor: pdvAmount, descricao: "Compra" }]);
     };
-    const send = () => {
+    const claimRef = db.collection("financialSourceSettlements").doc(s.source.sourceId);
+    if (existingSettlement) {
+      // Create the old financial effect through the original domain before the unit adopted audit ownership.
+      await configRef.update({ "config.enabled": false });
+      await classifyCashWithdrawal(s.closureId, { action: "create", sourceId: s.source.sourceId, fingerprint: s.source.fingerprint,
+        accountPlanId: s.accountId, resultCenterId: s.centerId,
+        description: mismatchExisting ? "Descrição de outro serviço" : s.visual.items[0].description }, context);
+      await configRef.update({ "config.enabled": true });
+    }
+    const settledRefs = [expenseRef, purchaseRef, claimRef, classificationRef];
+    const effectsBefore = existingSettlement ? await Promise.all(settledRefs.map(ref => ref.get())) : null;
+    const runRef = db.collection("cashAuditWindows").doc(s.runId);
+    const pendingRef = db.collection("cashAuditPendingDays").doc(hashAudit([s.runId, s.businessDate]));
+    let listHistorical, lateEvidenceState;
+    if (historical) {
+      // Shift the app's civil clock while leaving Date.now() and the emulator Auth clock real.
+      const WallDate = Date;
+      globalThis.Date = new Proxy(WallDate, { construct(target, args) {
+        return Reflect.construct(target, args.length ? args : [civilTime + WallDate.now() - clockStarted]);
+      } });
+      for (let index = 0; index < 15; index++) assert.notEqual((await s.run()).status, "idle");
+      assert.equal((await runRef.get()).get("status"), "needs_review");
+      assert.equal((await pendingRef.get()).get("reason"), existingSettlement ? "EXISTING_FINANCIAL_PHOTO_UNPROVEN" : "DOCUMENT_OR_FISCAL_PROOF_MISSING");
+      const { GET } = await import("../../src/app/api/purchasing/local-purchases/withdrawals/route.ts");
+      listHistorical = (params = new URLSearchParams({ unitId: s.unit, date: s.businessDate })) =>
+        GET(new NextRequest(`http://localhost/api/purchasing/local-purchases/withdrawals?${params}`, {
+          headers: { Authorization: `Bearer ${token}`, [MOBILE_ATTESTATION_HEADER]: attestation },
+        }), { params: Promise.resolve({}) });
+      const listed = await listHistorical();
+      assert.equal(listed.status, 200);
+      const selection = await listed.json();
+      assert.equal(selection.withdrawals[0].sourceId, s.source.sourceId);
+      assert.equal(selection.withdrawals[0].date, "2026-12-05");
+      assert.equal(pdvReads, 0);
+      const forbidden = await listHistorical(new URLSearchParams({ unitId: "not-assigned", date: s.businessDate }));
+      assert.equal(forbidden.status, 403);
+      if (!brandMismatch && !directExpense && !expectedFailure) {
+        const recent = await listHistorical(new URLSearchParams());
+        assert.equal(recent.status, 200);
+        assert.deepEqual((await recent.json()).history, [{ unitId: s.unit, unitName: s.unit, from: "2026-12-01", to: "2026-12-20" }]);
+      }
+      if (existingSettlement && !mismatchExisting) {
+        const originalCivilTime = civilTime;
+        civilTime = new RealDate("2026-12-12T12:00:00-03:00").getTime();
+        // The shared instance has cached other test units; move beyond its ten-minute TTL for this new unit.
+        const now = RealDate.now.bind(RealDate);
+        const advance = test.mock.method(RealDate, "now", () => now() + 10 * 60_000 + 1_000);
+        try {
+          const captureAttestation = signMobileAttestation(demoEnv.MOBILE_APP_ATTESTATION_SECRET, users[0]).token;
+          const { GET } = await import("../../src/app/api/purchasing/local-purchases/withdrawals/route.ts");
+          const recent = await GET(new NextRequest("http://localhost/api/purchasing/local-purchases/withdrawals", {
+            headers: { Authorization: `Bearer ${token}`, [MOBILE_ATTESTATION_HEADER]: captureAttestation },
+          }), { params: Promise.resolve({}) });
+          assert.equal(recent.status, 200);
+          assert.ok((await recent.json()).withdrawals.some(row => row.sourceId === s.source.sourceId));
+        } finally {
+          advance.mock.restore();
+          civilTime = originalCivilTime;
+        }
+      }
+      const outside = await listHistorical(new URLSearchParams({ unitId: s.unit, date: "2026-11-30" }));
+      assert.equal(outside.status, 400);
+    }
+    const send = (sourceId = s.source.sourceId, selectedSubmission = submissionId, options = {}) => {
       const body = new FormData();
-      for (const [key, value] of Object.entries({ submissionId, fundingSource: "cash_withdrawal", unitId: s.unit,
-        withdrawalSourceId: s.source.sourceId, withdrawalDate: s.businessDate, ocrText, ocrEngine: "mlkit-text-recognition-v2" })) body.set(key, value);
-      body.set("receipt", new Blob([photo], { type: "image/png" }), "nota.png");
+      for (const [key, value] of Object.entries({ submissionId: selectedSubmission, fundingSource: "cash_withdrawal", unitId: s.unit,
+        withdrawalSourceId: sourceId, withdrawalDate: s.businessDate, ocrText, ocrEngine: "mlkit-text-recognition-v2" })) body.set(key, value);
+      if (options.plan) body.set("occurrencePlan", JSON.stringify(options.plan));
+      body.set("receipt", new Blob([options.image ?? photo], { type: "image/png" }), "nota.png");
       const request = new NextRequest("http://localhost/api/financial/inbox/mobile-upload", { method: "POST", body,
         headers: { Authorization: `Bearer ${token}`, [MOBILE_ATTESTATION_HEADER]: attestation } });
       return upload(request, { params: Promise.resolve({}) });
     };
+    if (historical && !brandMismatch && !directExpense) {
+      assert.equal((await send("e".repeat(64), randomUUID())).status, 409);
+      assert.equal((await send(s.source.sourceId, randomUUID(), { plan: { kind: "direct_expense" } })).status, 400);
+      pdvAmount = 11;
+      assert.equal((await send(s.source.sourceId, randomUUID())).status, 409);
+      pdvAmount = 10;
+    }
+    if (effectsBefore) {
+      for (const forgedFields of [
+        { "source.unitId": "another-unit" }, { "source.fingerprint": "0".repeat(64) }, { expenseId: "only-partial-effect" },
+        { "source.amountCents": 999 },
+      ]) {
+        await claimRef.update(forgedFields);
+        assert.deepEqual((await (await listHistorical()).json()).withdrawals, []);
+        assert.equal((await send()).status, 409);
+        await claimRef.set(effectsBefore[2].data());
+      }
+    }
+    const invariantEffects = existingSettlement ? await Promise.all(settledRefs.map(ref => ref.get())) : null;
     const response = await send();
     const payload = await response.json();
     assert.equal(response.status, 201, JSON.stringify(payload));
@@ -439,6 +557,15 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
     assert.equal(captured.analysisResult, null);
     assert.equal(captured.evidence.financialStatus, "awaiting_audit");
     assert.equal(captured.evidence.archiveDocumentId, messageId);
+    assert.equal(captured.evidence.businessDate, s.businessDate);
+    if (historical) {
+      const queued = await pendingRef.get();
+      lateEvidenceState = queued.data();
+      assert.equal(queued.get("reason"), "LATE_EVIDENCE");
+      assert.equal(queued.get("day"), "2026-12-05");
+      assert.equal(queued.get("through"), "2026-12-16");
+      assert.deepEqual((await (await listHistorical()).json()).withdrawals, []);
+    }
     const [message, archive, evidence] = await Promise.all([messageRef.get(), archiveRef.get(), evidenceRef.get()]);
     assert.equal(message.get("ocrSnapshot.text"), ocrText);
     assert.equal(message.get("ocrSnapshot.status"), "complete");
@@ -450,7 +577,7 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
     assert.equal(archive.get("status"), "stored");
     assert.equal(archive.get("captureSnapshot.text"), ocrText);
     assert.equal(archive.get("sha256"), digest);
-    assert.equal((await expenseRef.get()).exists, false);
+    assert.equal((await expenseRef.get()).exists, existingSettlement);
     assert.equal((await purchaseRef.get()).exists, false);
 
     const archivePath = archive.get("storagePath");
@@ -468,17 +595,137 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
       assert.deepEqual(receiptSha256s, [digest]);
       return { authorizationProtocol: s.protocol };
     });
+    const privateMarker = "SYNTHETIC-FISCAL-FREE-TEXT";
+    const classifier = test.mock.fn(async ({ catalog }, beforeExternal) => {
+      if (expectedFailure === "OCCURRENCE_MODEL_UNAVAILABLE") {
+        await beforeExternal();
+        throw new SyntaxError(`Invalid JSON near ${privateMarker}`);
+      }
+      if (directExpense) return { kind: "direct_expense", accountPlanId: s.accountId, resultCenterId: s.centerId, items: [] };
+      if (brandMismatch) {
+        assert.deepEqual(catalog.lines, []);
+        return { kind: "stock_purchase", accountPlanId: s.accountId, resultCenterId: s.centerId,
+          items: [{ receiptLine: 0, productId: s.rule.items[0].productId, countQuantity: 2, quantityUnit: "cx" }] };
+      }
+      assert.equal(catalog.lines.length, 1);
+      const { line, productId, countQuantity, quantityUnit } = catalog.lines[0];
+      return { kind: "stock_purchase", accountPlanId: s.accountId, resultCenterId: s.centerId,
+        items: [{ receiptLine: line, productId, countQuantity, quantityUnit }] };
+    });
+    const rejectOldDirectPlan = async (scope, sourceId, fingerprint) => {
+      if (historical && !brandMismatch && !directExpense && !expectedFailure && scope.occurrence) {
+        const oldPlan = { kind: "direct_expense", accountPlanId: s.accountId, resultCenterId: s.centerId, items: [] };
+        const oldBinding = { ...scope.occurrence, plan: oldPlan, planHash: hashOccurrence(oldPlan) };
+        await messageRef.update({ cashAuditOccurrence: oldBinding });
+        assert.equal(matchesOccurrenceBinding(scope.authority, scope.source, scope.evidence, oldBinding, await messageRef.get()), false);
+        await assert.rejects(classifyAuditedWithdrawal({ ...scope, occurrence: oldBinding }, sourceId, fingerprint),
+          { code: "CASH_AUDIT_OCCURRENCE_SERVICE_PROOF_REQUIRED" });
+        assert.equal((await expenseRef.get()).exists, false);
+        await messageRef.update({ cashAuditOccurrence: scope.occurrence });
+      }
+      return classifyAuditedWithdrawal(scope, sourceId, fingerprint);
+    };
     const run = () => runCashAuditPage(s.unit, (authority, id, targetDay, _adapters, invocation) =>
       analyzeCashAuditEvidence(authority, id, targetDay, {
         downloadOriginal: async requested => {
           assert.equal(requested, archivePath);
           return (await originals.file(requested).download())[0];
         }, extract, verify,
-      }, invocation));
-    for (let index = 0; index < 15; index++) await run();
+      }, invocation), rejectOldDirectPlan, classifier);
+    if (invariantEffects) {
+      assert.equal((await run()).day, s.businessDate);
+      const decisions = await runRef.collection("decisions").get();
+      assert.ok(decisions.docs.some(row => row.get("evidenceId") === messageId
+        && row.get("reason") === (mismatchExisting ? "EXISTING_FINANCIAL_PHOTO_UNPROVEN" : "FINANCIAL_ALREADY_APPLIED_PHOTO_VERIFIED")));
+      assert.equal(classifier.mock.callCount(), 0);
+      assert.equal(extract.mock.callCount(), 1);
+      const replay = await send();
+      assert.equal(replay.status, 200);
+      assert.equal((await replay.json()).submission.duplicate, true);
+      assert.equal((await send(s.source.sourceId, randomUUID())).status, 409);
+      await pendingRef.set({ ...lateEvidenceState, nextRetryAt: new Date(0).toISOString() });
+      assert.equal((await run()).day, s.businessDate);
+      assert.equal(extract.mock.callCount(), 1);
+      for (const [index, ref] of settledRefs.entries()) {
+        const after = await ref.get();
+        assert.deepEqual(after.data(), invariantEffects[index].data());
+        assert.equal(after.updateTime?.isEqual(invariantEffects[index].updateTime), after.exists ? true : undefined);
+      }
+      assert.equal((await db.collection("expenses").where("sourceSettlement.sourceId", "==", s.source.sourceId).get()).size, 1);
+      assert.deepEqual(await stockState(), originalStock);
+      return;
+    }
+    if (expectedFailure) {
+      const { defaultErrorSink } = await import("../../src/lib/observability/error-sink.ts");
+      const events = [];
+      const restore = test.mock.method(defaultErrorSink, "write", event => { events.push(event); });
+      try {
+        assert.equal((await run()).reason, expectedFailure);
+      } finally { restore.mock.restore(); }
+      if (expectedFailure === "OCCURRENCE_MODEL_UNAVAILABLE") {
+        assert.equal(classifier.mock.callCount(), 1);
+        assert.equal(events[0]?.errorCode, "CASH_AUDIT_OCCURRENCE_MODEL_FAILED");
+        assert.equal(JSON.stringify(events).includes(privateMarker), false);
+      } else assert.equal(classifier.mock.callCount(), 0);
+      assert.equal((await expenseRef.get()).exists, false);
+      assert.equal((await purchaseRef.get()).exists, false);
+      assert.deepEqual(await stockState(), originalStock);
+      return;
+    }
+    if (directExpense) {
+      const collection = stockDb.collection.bind(stockDb);
+      const productReads = [];
+      const probe = test.mock.method(stockDb, "collection", name => {
+        if (["products", "stockAuditSessions", "movementHistory"].includes(name)) productReads.push(name);
+        return collection(name);
+      });
+      try {
+        const result = await run();
+        assert.equal(result.day, s.businessDate);
+        assert.equal(result.reason, "OCCURRENCE_SERVICE_PROOF_REQUIRED");
+        assert.equal((await pendingRef.get()).get("reason"), result.reason);
+        const decisions = await runRef.collection("decisions").get();
+        assert.ok(decisions.docs.some(row => row.get("sourceId") === s.source.sourceId
+          && row.get("reason") === result.reason && row.get("state") === "needs_review" && row.get("expenseId") === null));
+      } finally { probe.mock.restore(); }
+      assert.deepEqual(productReads, []);
+      assert.equal(classifier.mock.callCount(), 0);
+      assert.equal((await runRef.get()).get("modelReservations"), 2);
+      assert.equal((await expenseRef.get()).exists, false);
+      assert.equal((await purchaseRef.get()).exists, false);
+      assert.deepEqual(await stockState(), originalStock);
+      return;
+    }
+    if (brandMismatch) {
+      assert.equal((await run()).reason, "OCCURRENCE_TREATMENT_NOT_PROVEN");
+      assert.equal(classifier.mock.callCount(), 1);
+      assert.equal((await runRef.get()).get("modelReservations"), 3);
+      assert.equal((await expenseRef.get()).exists, false);
+      assert.equal((await purchaseRef.get()).exists, false);
+      assert.deepEqual(await stockState(), originalStock);
+      await pendingRef.update({ nextRetryAt: new Date(0).toISOString() });
+      assert.equal((await run()).reason, "OCCURRENCE_TREATMENT_NOT_PROVEN");
+      assert.equal(classifier.mock.callCount(), 1, "a reviewed negative plan is cached for unchanged evidence and catalog");
+      assert.equal((await expenseRef.get()).exists, false);
+      return;
+    }
+    if (historical) {
+      const paused = await run();
+      assert.equal(paused.day, "2026-12-05");
+      assert.equal(paused.reason, "INVOCATION_MODELS");
+      assert.equal((await runRef.get()).get("modelReservations"), 2);
+      assert.equal(classifier.mock.callCount(), 0);
+      assert.equal((await run()).day, "2026-12-05");
+      assert.equal((await runRef.get()).get("modelReservations"), 3);
+      assert.equal(classifier.mock.callCount(), 1);
+    } else {
+      for (let index = 0; index < 15; index++) await run();
+      assert.equal(classifier.mock.callCount(), 0);
+    }
     const decisions = db.collection("cashAuditWindows").doc(s.runId).collection("decisions");
-    const firstDecision = (await decisions.get()).docs[0];
-    assert.equal(firstDecision.get("reason"), "PURCHASE_APPLIED");
+    const firstDecision = (await decisions.get()).docs.find(row => row.get("reason") === "PURCHASE_APPLIED");
+    assert.ok(firstDecision);
+    assert.equal(firstDecision.get("decisionOrigin"), historical ? "documented_occurrence" : "approved_rule");
     const purchase = await purchaseRef.get();
     const expense = await expenseRef.get();
     const classification = await classificationRef.get();
@@ -488,8 +735,23 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
     assert.equal(purchase.get("countEntryReferences")[0].movementId, s.movementId);
     const item = purchase.get("items")[0];
     assert.equal(item.productId, s.rule.items[0].productId);
-    assert.equal(item.countQuantity, 4);
-    assert.equal(item.quantityUnit, "pct");
+    assert.equal(item.countQuantity, historical ? 2 : 4);
+    assert.equal(item.quantityUnit, historical ? "cx" : "pct");
+    assert.equal(purchase.get("purchaseDate"), s.businessDate);
+    assert.equal(purchase.get("countEntryReferences")[0].operationalDate, s.businessDate);
+    if (historical) {
+      assert.equal(expense.get("cashAuditProof.ruleId"), null);
+      assert.ok(expense.get("cashAuditProof.planHash"));
+      const { GET: detail } = await import("../../src/app/api/financial/cash-audit/windows/[runId]/route.ts");
+      const displayed = await detail(new NextRequest(`http://localhost/api/financial/cash-audit/windows/${s.runId}?unitId=${s.unit}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }), { params: Promise.resolve({ runId: s.runId }) });
+      assert.equal(displayed.status, 200);
+      const decision = (await displayed.json()).decisions.find(row => row.reason === "PURCHASE_APPLIED");
+      assert.equal(decision?.classification.kind, "stock_purchase");
+      assert.equal(decision.classification.ruleId, null);
+      assert.equal(decision.decisionOrigin, "documented_occurrence");
+    }
     assert.equal(purchase.get("accountPlanId"), s.accountId);
     assert.equal(purchase.get("resultCenterId"), s.centerId);
     assert.equal(expense.get("status"), "paid");
@@ -508,9 +770,14 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
     assert.equal((await replay.json()).submission.duplicate, true);
     assert.deepEqual((await evidenceRef.get()).get("submissionIds"), [messageId]);
     assert.equal((await evidenceRef.get()).get("revision"), evidence.get("revision"));
-    assert.equal(pdvReads, 1);
-    await db.collection("cashAuditPendingDays").doc(hashAudit([s.runId, s.businessDate])).update({ nextRetryAt: new Date(0).toISOString() });
-    assert.equal((await run()).day, s.businessDate);
+    assert.equal(pdvReads, historical ? 2 : 1);
+    assert.equal((await send(s.source.sourceId, submissionId,
+      { image: Buffer.concat([photo, Buffer.from([0])]) })).status, 409);
+    if (historical) civilTime = new RealDate("2026-12-31T12:00:00-03:00").getTime();
+    await pendingRef.update({ nextRetryAt: new Date(0).toISOString(), ...(historical ? { reason: "LATE_EVIDENCE" } : {}) });
+    const replayPage = await run();
+    assert.equal(replayPage.day, s.businessDate);
+    if (historical) assert.equal(classifier.mock.callCount(), 1);
     assert.ok((await decisions.get()).docs.some(row => row.get("reason") === "FINANCIAL_ALREADY_APPLIED"));
     assert.equal(extract.mock.callCount(), 1);
     assert.equal(verify.mock.callCount(), 1);
@@ -520,12 +787,82 @@ test("phase 1 upload with two CNPJs reaches verified stock purchase without addi
     assert.equal((await db.collection("expenses").where("sourceSettlement.sourceId", "==", s.source.sourceId).get()).size, 1);
     assert.equal((await db.collection("cashAuditFiscalClaims").where("sourceId", "==", s.source.sourceId).get()).size, 1);
     assert.deepEqual(await stockState(), originalStock);
+    if (historical) {
+      // A due new window cannot leapfrog a queued late photo. The next call discovers it.
+      const newWindow = await run();
+      assert.equal(newWindow.day, "2026-12-16");
+      own(db.collection("cashAuditWindows").doc(newWindow.runId));
+
+      const anotherDay = "2026-12-06", pagedClosureId = `${s.unit}_${anotherDay}`;
+      const payload = closurePayload(s.unit, 3100, [], anotherDay);
+      const original = payload.lines[0].metadata.cashMovements[0];
+      payload.lines[0].metadata.cashMovements = Array.from({ length: 31 }, (_, index) => ({ ...original,
+        id: `history-${index}`, amountCents: 100, occurredAt: `${anotherDay}T12:${String(index).padStart(2, "0")}:00-03:00` }));
+      own(db.collection("cashClosures").doc(pagedClosureId));
+      await upsertClosureFromPdv(payload, actor);
+      const paged = (await listWithdrawalClassifications(pagedClosureId, context)).sources
+        .sort((left, right) => left.sourceId.localeCompare(right.sourceId));
+      assert.equal(paged.length, 31);
+      const batch = db.batch();
+      for (const row of paged.slice(0, 30)) batch.set(own(db.collection("cashWithdrawalEvidence").doc(row.sourceId)), {
+        workspaceId: WORKSPACE_ID, unitId: s.unit, businessDate: anotherDay, submissionIds: [`fixture-${row.sourceId}`],
+      });
+      await batch.commit();
+      const params = new URLSearchParams({ unitId: s.unit, date: anotherDay });
+      const emptyPage = await (await listHistorical(params)).json();
+      assert.deepEqual(emptyPage.withdrawals, []);
+      assert.ok(emptyPage.nextCursor);
+      params.set("cursor", emptyPage.nextCursor);
+      const lastPage = await (await listHistorical(params)).json();
+      assert.deepEqual(lastPage.withdrawals.map(row => row.sourceId), [paged.at(-1).sourceId]);
+      assert.equal(lastPage.nextCursor, null);
+    }
   } finally {
     globalThis.fetch = originalFetch;
+    globalThis.Date = RealDate;
     for (const key of Object.keys(demoEnv)) delete process.env[key];
     const stored = await archiveRef.get();
     if (stored.exists) await getStorage(adminApp).bucket(bucketName).file(stored.get("storagePath")).delete({ ignoreNotFound: true });
     for (const uid of users) await authAdmin.deleteUser(uid);
+    for (let first = 0; first < largeCatalogRefs.length; first += 500) {
+      const batch = stockDb.batch();
+      for (const ref of largeCatalogRefs.slice(first, first + 500)) batch.delete(ref);
+      await batch.commit();
+    }
+  }
+}
+
+test("phase 1 upload with two CNPJs reaches verified approved stock purchase without additional stock writes", () => verifyPhase1Purchase(false));
+test("December 5 photo on December 20 uses historical selection and a new supplier plan on the original stock count", () => verifyPhase1Purchase(true));
+test("a three-call occurrence cannot substitute a different brand even when the model returns a real product ID", () => verifyPhase1Purchase(true, true));
+test("service review avoids product and count reads with over 500 products", () => verifyPhase1Purchase(true, false, true, { largeCatalog: true }));
+test("a mixed-case stock name vetoes a service label", () => verifyPhase1Purchase(true, false, true,
+  { serviceStockConflict: { baseName: "FrEtE" } }));
+test("a mixed-case stock alias vetoes a service label", () => verifyPhase1Purchase(true, false, true,
+  { serviceStockConflict: { baseName: "Item cadastrado", aliases: ["FrEtE"] } }));
+test("historical attachment to prior financial effect is documentary only", () => verifyPhase1Purchase(true, false, true, { existingSettlement: true }));
+test("a mismatching late attachment remains pending without modifying the prior effect", () => verifyPhase1Purchase(true, false, true,
+  { existingSettlement: true, mismatchExisting: true }));
+test("a declared recipient without an authoritative unit identity blocks service expense", () => verifyPhase1Purchase(true, false, true,
+  { recipientCnpj: null, expectedFailure: "OCCURRENCE_RECIPIENT_UNPROVEN" }));
+test("a conflicting unit recipient blocks stock purchase", () => verifyPhase1Purchase(true, false, false,
+  { recipientCnpj: "12345678000195", expectedFailure: "OCCURRENCE_RECIPIENT_UNPROVEN" }));
+test("malformed fiscal model output does not appear in reported events", () => verifyPhase1Purchase(true, false, false,
+  { expectedFailure: "OCCURRENCE_MODEL_UNAVAILABLE" }));
+
+test("fiscal unit identity accepts null or absent filiais but rejects divergent registered values", async () => {
+  const unitId = `${prefix}-optional-filial`, fiscalId = `${unitId}-fiscal`;
+  const kiosk = own(stockDb.collection("kiosks").doc(unitId));
+  const fiscal = own(stockDb.collection("dp_units").doc(fiscalId));
+  const scope = { workspaceId: WORKSPACE_ID, unitId };
+  const kioskFields = { workspaceId: WORKSPACE_ID, pdvLinkManagedByUnitId: fiscalId };
+  const fiscalFields = { workspaceId: WORKSPACE_ID, externalId: unitId, externalSource: "kiosk", cnpj: "11222333000262" };
+  for (const [kioskFilial, fiscalFilial, expected] of [
+    [{ pdvFilialId: null }, {}, "11222333000262"], [{}, {}, "11222333000262"],
+    [{ pdvFilialId: "filial-a" }, { pdvFilialId: "filial-b" }, null],
+  ]) {
+    await Promise.all([kiosk.set({ ...kioskFields, ...kioskFilial }), fiscal.set({ ...fiscalFields, ...fiscalFilial })]);
+    assert.equal(await findCashAuditRecipient(scope, []), expected);
   }
 });
 
@@ -958,6 +1295,14 @@ test("route ACLs, unit isolation, cursor pages, and scheduler secret", async () 
     assert.equal(saved.status, 200);
     assert.equal((await saved.json()).config.rulesVersion, s.config.rulesVersion);
     assert.equal((await configPUT(request("/api/financial/cash-audit/config", admin, "PUT", { expectedRevision: revision, config: hashless }), empty)).status, 409);
+    const emptyConfig = { ...hashless, approvedRules: [] };
+    assert.equal((await configPUT(request("/api/financial/cash-audit/config", admin, "PUT", { expectedRevision: revision + 1, config: emptyConfig }), empty)).status, 400);
+    assert.deepEqual((await (await configGET(request("/api/financial/cash-audit/config", admin), empty)).json()).config.approvedRules, s.config.approvedRules);
+    own(db.collection("cashAuditConfigAuditLogs").doc(hashAudit([WORKSPACE_ID, revision + 2])));
+    const generic = { ...emptyConfig, classificationPolicy: "documented_occurrence_v1" };
+    assert.equal((await configPUT(request("/api/financial/cash-audit/config", admin, "PUT", { expectedRevision: revision + 1, config: generic }), empty)).status, 200);
+    assert.equal((await (await configGET(request("/api/financial/cash-audit/config", admin), empty)).json()).config.classificationPolicy, generic.classificationPolicy);
+    assert.deepEqual((await configRef.get()).get("config.approvedRules"), []);
   } finally {
     if (priorSecret === undefined) delete process.env.CASH_AUDIT_JOB_SECRET;
     else process.env.CASH_AUDIT_JOB_SECRET = priorSecret;

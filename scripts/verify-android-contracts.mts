@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { confirmLocalPurchaseSchema, linkLocalPurchaseWithdrawalSchema } from "../src/features/purchasing/local-purchase";
+import { recentWithdrawalResponseSchema, historicalWithdrawalResponseSchema } from "../src/features/purchasing/local-purchase-withdrawals";
 import { receiveMobileRepositionSchema } from "../src/features/reposition/mobile-receipt";
 import { cancelMobileCountSchema, saveMobileCountSchema, startMobileCountSchema } from "../src/features/stock-count/mobile-count";
 import { signageMobileScreenSchema } from "../src/lib/signage";
@@ -12,7 +13,7 @@ import { transportVoucherRequestCreateSchema } from "../src/features/hr/requests
 import { ownPayrollSignatureActionSchema, payrollConversationActionSchema } from "../src/features/dp/payroll-cycle/model";
 
 const fixtures = JSON.parse(readFileSync("apps/coala-one-android/app/build/contract-fixtures.json", "utf8")) as Record<string, unknown>;
-const schemas = { purchase: confirmLocalPurchaseSchema, link: linkLocalPurchaseWithdrawalSchema, receive: receiveMobileRepositionSchema, count: saveMobileCountSchema, cancel: cancelMobileCountSchema, start: startMobileCountSchema, startRestart: startMobileCountSchema, pair: signageMobileScreenSchema,
+const schemas = { purchase: confirmLocalPurchaseSchema, link: linkLocalPurchaseWithdrawalSchema, withdrawalsRecent: recentWithdrawalResponseSchema, withdrawalsHistory: historicalWithdrawalResponseSchema, receive: receiveMobileRepositionSchema, count: saveMobileCountSchema, cancel: cancelMobileCountSchema, start: startMobileCountSchema, startRestart: startMobileCountSchema, pair: signageMobileScreenSchema,
   marking: repPMarkingSchema, offlinePermit: repPOfflinePermitSchema,
   adjustmentInclude: createAdjustmentSchema, adjustmentDiscard: createAdjustmentSchema, adjustmentCorrect: createAdjustmentSchema,
   absencePreview: absenceRequestPreviewRouteSchema, absenceDraft: createAbsenceDraftSchema, absenceDraftWithFiles: createAbsenceDraftSchema, absenceSubmit: absenceActionSchema,
