@@ -10,8 +10,8 @@ Financeiro. Uma resposta deve ser conferida pelo C-3PO/operador para o produto e
 
 Em 14/12/2026, a descoberta foi publicada e Nemo obteve WSDL autenticado HTTP200.
 O binding foi conferido e fixado no código, e a consulta SOAP foi publicada.
-Uma tentativa real foi recusada antes de disponibilizar resultado fiscal; a causa
-ainda não foi comprovada. Testes offline não atestam CCC ou resultado fiscal. Publicação e consultas foram autorizadas pelo
+O diagnóstico apontou comprimento de NCM em uma recusa anterior ao resultado
+fiscal, sem revelar valor ou classe de status. A causa fiscal ainda não foi comprovada. Testes offline não atestam CCC ou resultado fiscal. Publicação e consultas foram autorizadas pelo
 usuário. Elegibilidade no CCC é constatada pelos retornos reais, não pelo status do
 certificado ou pela obtenção do WSDL.
 
@@ -67,7 +67,26 @@ GTIN/tpGTIN/xProd/NCM opcionais e lista CEST0..3. Status 9490 só expõe complet
 fiscal quando os campos necessários estão presentes. Rejeições 9491..9496/656
 suprimem campos fiscais; não são sucesso nem provocam retry. A NT permite dados
 parciais 9497/9498 e o MOC diz suprimir: preservamos status/candidatos/aviso, omitindo
-NCM rejeitado. Nenhum CEST é escolhido automaticamente ou copiado para similares.
+NCM rejeitado. A leitura de placeholders segue uma tolerância limitada, sem afirmar
+conformidade XSD desses campos descartados:
+
+| Classe do retorno | NCM | CEST |
+| --- | --- | --- |
+| 9490 | Opcional; se presente, exatamente8dígitos | Somente7dígitos por candidato, até3 |
+| 9491..9496/656 | Descartado antes da validação semântica fiscal | Todos descartados antes da validação semântica fiscal |
+| 9497/9498 | Sempre descartado antes da validação semântica fiscal | Preserva somente candidatos7dígitos; inválidos são omitidos |
+| Desconhecido | Sem tolerância; validação estrita antes da supressão fiscal | Sem tolerância; validação estrita antes da supressão fiscal |
+
+NCM presente vazio/curto não é conforme ao XSD, mesmo em rejeição. O descarte evita
+que um placeholder soterre o status negativo; não corrige/preenche valor. Em9490
+não há trim, padding ou inferência. Estrutura, namespaces, atributos, ordem,
+cardinalidade, limites e identidade exata permanecem obrigatórios em todos os casos.
+Parciais mantêm `partial_documentation_conflict` e `rejected_fiscal_data_omitted`;
+este último também sinaliza o descarte seguro de candidatos CEST inválidos.
+O DTO exige ambos os avisos e completude falsa para9497/9498, nunca aceita NCM
+nessas classes e nunca expõe NCM/CEST em rejeição integral. Status desconhecido
+não recebe tolerância nem dados fiscais. Nenhum CEST é escolhido automaticamente
+ou copiado para similares.
 `statusAllowsFiscalData` descreve status/completude, não conclusão tributária.
 
 `contract.bindingVerified: true` com `verification: manual_official_wsdl_sha256`
@@ -128,14 +147,19 @@ recebe `metadata.responseDetails`, chave já permitida pelo sanitizador central.
 O [projetor tipado](../../src/lib/barcode/ccg/response-details.ts) conserva o primeiro
 estágio/motivo por enum: HTTP, XML, envelope/header/body/response/result SOAP,
 retorno ou campo. Opcionais são status HTTP, categoria MIME/namespace, nome de campo
-somente dos nove campos oficiais e contagem0..3/`many`. Não contém strings remotas,
+somente dos nove campos oficiais e contagem0..3/`many`. Falha remanescente de NCM
+acrescenta somente `statusClass` (9490..9498/656/other) e `ncmLengthClass`
+(empty/short/eight/long), por snapshots de propriedade lidos uma vez e allowlist.
+Essas classes não são registradas para outro campo/estágio. Não contém strings remotas,
 nomes desconhecidos, valores fiscais, charset/header bruto, SOAP ou credencial.
 Categoria MIME é diagnóstico, não uma regra nova de aceitação.
 
 UTF8, declaração, DTD/ENTITY, comentário/CDATA, sintaxe/limites, wrappers,
-namespaces e campos continuam sujeitos às mesmas recusas. Não flexibilizar formato
-por hipótese: a próxima chamada após rollout do diagnóstico poderá comprovar o
-primeiro ponto recusado. Corpo anterior descartado não permite reconstituir causa.
+namespaces e identidade continuam sujeitos às mesmas recusas. A única tolerância
+fiscal é a supressão delimitada de placeholders nas classes acima;9490 e status
+desconhecido continuam estritos. Uma próxima chamada após rollout poderá
+distinguir a classe do caso real sem registrar o NCM. Corpo anterior descartado
+não permite reconstituir causa.
 API/CLI não expõem esses detalhes; não há armazenamento paralelo de resposta.
 O teste [de diagnóstico](../../tests/unit/ccg-response-diagnostics.test.ts) percorre
 executor/AppError→reporter/sanitizador→sink real com saída fake e verifica a ausência
