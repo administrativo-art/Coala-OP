@@ -10,7 +10,7 @@ As duas fases foram publicadas. A fase 1 recebe a foto da sangria, guarda o orig
 - A regra automática inicial cobre somente compras comprovadas da Marvi na Matriz, conforme o registro canônico já aprovado. A revisão financeira confirmou as conversões já aprovadas de 120 unidades por caixa de Cascão (`CX`) e seis caixas por caixa-mãe de Biju (`CX_MAS`). Casos sem regra aprovada ou prova suficiente ficam pendentes.
 - A auditoria vincula somente uma entrada real da contagem concluída, com movimento original único e integral. Entradas legadas sem prova e entradas divididas em vários movimentos ficam pendentes. O executor não gera movimento de estoque. Nenhuma auditoria financeira real foi disparada manualmente para teste.
 
-A conferência de publicação e ativação está registrada. A organização das evidências privadas e a remoção do worktree fazem parte da limpeza em preparação. O contrato em vigor está no [guia da auditoria de caixa](../engineering/flows/cash-audit.md).
+A conferência de publicação e ativação está registrada. Os registros privados preservam as evidências de implantação e ativação, e o encerramento local inclui arquivar e conferir esses registros e verificar a remoção do worktree com as branches preservadas. O contrato em vigor está no [guia da auditoria de caixa](../engineering/flows/cash-audit.md).
 
 ## Histórico de 14/12/2026
 
