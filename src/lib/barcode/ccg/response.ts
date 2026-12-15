@@ -2,7 +2,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { BarcodeValidator } from '../barcode-validator';
 import { CCG_BINDING, CCG_CONTRACT, CCG_MAX_RESPONSE_BYTES, CCG_NAMESPACE, CCG_SOAP_NAMESPACE, CcgError, validateCcgGtin, type CcgResult } from './contract';
 
-import { boundedCcgCount, CCG_RESPONSE_FIELDS, type CcgResponseDetails, type CcgResponseStage } from './response-details';
+import { boundedCcgCount, ccgStatusClass, ccgNcmLengthClass, CCG_RESPONSE_FIELDS, type CcgResponseDetails, type CcgResponseStage } from './response-details';
 
 type XmlNode = { name: string; attributes: Record<string, string>; children: XmlNode[]; text: string };
 
@@ -133,7 +133,14 @@ function parseReturn(root: XmlNode, inherited: Namespaces, requestedGtin: string
   requiredText('xMotivo', xMotivo, 255);
   if (!dhResp) return invalid('field', 'missing', { field: 'dhResp' });
   if (!validResponseDate(dhResp)) return invalid('field', 'date', { field: 'dhResp' });
-  const gtin = get('GTIN'), type = get('tpGTIN'), xProd = get('xProd'), ncm = get('NCM'), cest = values.get('CEST') ?? [];
+  const statusClass = ccgStatusClass(cStat);
+  const partial = statusClass === '9497' || statusClass === '9498', success = statusClass === '9490';
+  const knownRejection = ['9491', '9492', '9493', '9494', '9495', '9496', '656'].includes(statusClass);
+  const gtin = get('GTIN'), type = get('tpGTIN'), xProd = get('xProd');
+  // Read-only tolerance of fiscal placeholders in known negative/partial replies, not XSD conformance.
+  const ncm = knownRejection || partial ? undefined : get('NCM');
+  const rawCest = values.get('CEST') ?? [];
+  const cest = knownRejection ? [] : partial ? rawCest.filter(value => /^\d{7}$/.test(value)) : rawCest;
   if (gtin !== undefined) {
     if (!/^\d+$/.test(gtin)) return invalid('field', 'pattern', { field: 'GTIN' });
     if (!BarcodeValidator.validate(gtin).ok) return invalid('field', [8, 12, 13, 14].includes(gtin.length) ? 'checksum' : 'length', { field: 'GTIN' });
@@ -141,10 +148,9 @@ function parseReturn(root: XmlNode, inherited: Namespaces, requestedGtin: string
   if (type !== undefined && !['8', '12', '13', '14'].includes(type)) return invalid('field', 'pattern', { field: 'tpGTIN' });
   if (gtin !== undefined && type !== undefined && Number(type) !== gtin.length) return invalid('field', 'length', { field: 'tpGTIN' });
   if (xProd !== undefined && !token(xProd, 500, 2)) return invalid('field', xProd.length < 2 || xProd.length > 500 ? 'length' : 'pattern', { field: 'xProd' });
-  if (ncm !== undefined && !/^\d{8}$/.test(ncm)) return invalid('field', ncm.length !== 8 ? 'length' : 'pattern', { field: 'NCM' });
+  if (ncm !== undefined && !/^\d{8}$/.test(ncm)) return invalid('field', ncm.length !== 8 ? 'length' : 'pattern', { field: 'NCM', statusClass, ncmLengthClass: ccgNcmLengthClass(ncm.length) });
   if (cest.some(code => !/^\d{7}$/.test(code))) return invalid('field', cest.some(code => code.length !== 7) ? 'length' : 'pattern', { field: 'CEST' });
   if (gtin && gtin !== requestedGtin) throw new CcgError('GTIN_MISMATCH', undefined, { stage: 'field', reason: 'mismatch', field: 'GTIN' });
-  const partial = cStat === '9497' || cStat === '9498'; const success = cStat === '9490';
   const usable = success && Boolean(gtin && type && xProd && ncm); const reveal = success || partial;
   return { source: 'sefaz_svrs_ccg', retrievedAt, contract: CCG_CONTRACT, transportVerification: 'not_proven', requestedGtin,
     layoutVersion: '1.00', verAplic, cStat, xMotivo, dhResp,
