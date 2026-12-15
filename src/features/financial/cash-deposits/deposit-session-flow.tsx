@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Download, Loader2, RefreshCw } from "lucide-react";
+import { ArrowLeft, Check, Download, Loader2, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { PageHero } from "@/components/patterns/page-hero";
@@ -21,6 +21,8 @@ import { cashDepositBatchReference, cashDepositDenominationRows } from "./refere
 import { CASH_DEPOSIT_MAX_CENTS, type CashDepositBatch } from "./types";
 import { formatShortDate, quantityRecord, sessionQuantityRecord, type InterReadiness } from "./cash-deposits-page";
 import { depositFlowStep, DEPOSIT_FLOW_STEPS, DEPOSIT_FLOW_NOW, daysUntil, previewBagSplit, sessionBatchesOf } from "./deposit-flow";
+import { CountingKanbanReturn } from "../cash-counting-sessions/components/counting-kanban-return";
+import { countingSessionHref } from "../cash-counting-sessions/navigation";
 
 type DepositsPayload = { batches: CashDepositBatch[]; cobrancas: InterCobrancaDocument[]; inter: InterReadiness; countingSessions: CashCountingSession[] };
 
@@ -100,8 +102,8 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
     });
   }
 
-  if (loading) return <p role="status" className="text-sm text-ds-ink-muted">Carregando a sessão…</p>;
-  if (error || !session || !payload) return <p role="alert" className="text-sm text-ds-confirm-ink">{error || "Sessão não encontrada."}</p>;
+  if (loading) return <div className="space-y-5"><CountingKanbanReturn /><p role="status" className="text-sm text-ds-ink-muted">Carregando a sessão…</p></div>;
+  if (error || !session || !payload) return <div className="space-y-5"><CountingKanbanReturn /><p role="alert" className="text-sm text-ds-confirm-ink">{error || "Sessão não encontrada."}</p></div>;
 
   const noteTotal = CASH_COUNTING_NOTE_VALUES_CENTS.reduce((sum, value) => sum + value * (quantities[value] ?? 0), 0);
   const coinTotal = CASH_COUNTING_COIN_VALUES_CENTS.reduce((sum, value) => sum + value * (quantities[value] ?? 0), 0);
@@ -109,12 +111,13 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
   const diff = physicalTotal - session.depositEligibleCents;
   const previewBags = previewBagSplit(noteTotal, CASH_DEPOSIT_MAX_CENTS);
   const canIssue = permissions.financial.cashDeposits.issue === true;
-  if (session.status === "open" || session.status === "cancelled") return <p className="text-sm text-ds-ink-2">{session.status === "open" ? "Esta sessão ainda está em contagem." : "Esta sessão foi cancelada."} <Link href={`/dashboard/financial/cash-counting-sessions/${session.id}`} className="font-bold text-ds-accent-ink hover:underline">Abrir a sessão</Link></p>;
+  if (session.status === "open" || session.status === "cancelled") return <div className="space-y-5"><CountingKanbanReturn /><p className="text-sm text-ds-ink-2">{session.status === "open" ? "Esta sessão ainda está em contagem." : "Esta sessão foi cancelada."} <Link href={countingSessionHref(session.id)} className="font-bold text-ds-accent-ink hover:underline">Abrir a sessão</Link></p></div>;
 
   const heroTitle = DEPOSIT_FLOW_STEPS[step].label;
   return <div className="space-y-5">
+    <CountingKanbanReturn />
     <PageHero smallTitle kicker="Financeiro · Contagem para depósito" title={heroTitle} subtitle={<>Sessão <span className="font-mono">{session.id.slice(0, 8)}</span> · {session.kioskNames.join(" · ")}</>}
-      actions={<Button asChild variant="on-dark-secondary" size="md"><Link href={`/dashboard/financial/cash-counting-sessions/${session.id}`}>Ver contagem</Link></Button>} />
+      actions={<Button asChild variant="on-dark-secondary" size="md"><Link href={countingSessionHref(session.id)}>Ver contagem</Link></Button>} />
     <nav aria-label="Etapas do depósito" className="space-y-2">
     <ol aria-label="Etapas do depósito" className="grid gap-2 sm:grid-cols-3">
       {DEPOSIT_FLOW_STEPS.map((item, index) => {
@@ -127,6 +130,7 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
         </button></li>;
       })}
     </ol>
+    {step > 0 && <Button type="button" variant="ds-secondary" size="md" className="min-h-11" disabled={busy !== null} onClick={() => setViewStep(step - 1)}><ArrowLeft className="mr-2 h-4 w-4" aria-hidden />Etapa anterior</Button>}
     <div className="grid gap-x-6 gap-y-1 rounded-ds-card border border-ds-border bg-ds-surface px-4 py-3 text-[12.5px] text-ds-ink-2 md:grid-cols-2">
       <p><strong className="text-ds-ink">Agora:</strong> {DEPOSIT_FLOW_NOW[step].now}</p>
       <p><strong className="text-ds-ink">Depois:</strong> {DEPOSIT_FLOW_NOW[step].next}</p>
@@ -134,6 +138,7 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
     </nav>
 
     {truncated && <p role="alert" className="rounded-xl border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-sm text-ds-alert-ink">Alguns malotes desta sessão não vieram na lista carregada. Atualize a página; se continuar, procure o malote em Depósitos/boletos.</p>}
+    {!canIssue && session.status !== "completed" && step < 2 && <p role="status" className="rounded-ds-card border border-ds-border bg-ds-surface p-4 text-sm text-ds-ink-muted">Seu perfil permite consultar esta sessão. Para confirmar a composição ou emitir boletos, é necessária a permissão de emissão.</p>}
 
     {step === 0 && <section aria-labelledby="composition-title" className="space-y-4">
       <h2 id="composition-title" className="sr-only">Composição física</h2>
@@ -142,9 +147,9 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,.8fr)]">
           <div className="space-y-4">
             <div className="rounded-ds-card border border-ds-border bg-ds-surface p-5"><div className="mb-1 flex items-baseline justify-between"><h3 className="text-[16px] font-extrabold">Cédulas</h3><strong className="font-mono text-sm text-ds-ok">{formatBRL(noteTotal)}</strong></div><p className="mb-3 text-[12.5px] text-ds-ink-muted">Cédulas são as notas de papel. Elas vão para o banco.</p>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{CASH_COUNTING_NOTE_VALUES_CENTS.map(value => <DenCard key={value} valueCents={value} kind="note" quantities={quantities} setQuantities={setQuantities} disabled={busy !== null} />)}</div></div>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{CASH_COUNTING_NOTE_VALUES_CENTS.map(value => <DenCard key={value} valueCents={value} kind="note" quantities={quantities} setQuantities={setQuantities} disabled={busy !== null || !canIssue} />)}</div></div>
             <div className="rounded-ds-card border border-ds-border bg-ds-surface p-5"><div className="mb-1 flex items-baseline justify-between"><h3 className="text-[16px] font-extrabold">Moedas</h3><strong className="font-mono text-sm text-ds-warn">{formatBRL(coinTotal)}</strong></div><p className="mb-3 text-[12.5px] text-ds-ink-muted">Moedas ficam com você e esperam a troca por cédulas.</p>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{CASH_COUNTING_COIN_VALUES_CENTS.map(value => <DenCard key={value} valueCents={value} kind="coin" quantities={quantities} setQuantities={setQuantities} disabled={busy !== null} />)}</div></div>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{CASH_COUNTING_COIN_VALUES_CENTS.map(value => <DenCard key={value} valueCents={value} kind="coin" quantities={quantities} setQuantities={setQuantities} disabled={busy !== null || !canIssue} />)}</div></div>
           </div>
           <div className="space-y-4 lg:sticky lg:top-4">
             <div className="space-y-3 rounded-ds-card border border-ds-border bg-ds-surface p-5" aria-label="Conferência">
@@ -179,7 +184,7 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
       <div className="grid gap-3 lg:grid-cols-2">{batches.map(batch => {
         const cobranca = cobrancaByBatch.get(batch.id), issued = !PRE_ISSUE.includes(batch.status), custom = dueMode[batch.id] ?? null;
         const rows = cashDepositDenominationRows(batch.denominations, "note"), noteCount = rows.reduce((sum, row) => sum + row.quantity, 0);
-        const pill = issued ? <StatusPill variant="info">Boleto emitido</StatusPill> : batch.assembledAt ? <StatusPill variant="warn">Pronto para emitir</StatusPill> : <StatusPill variant="neutral">A montar</StatusPill>;
+        const pill = batch.status === "paid" ? <StatusPill variant="ok">Pago</StatusPill> : issued ? <StatusPill variant="info">Boleto emitido</StatusPill> : batch.assembledAt ? <StatusPill variant="warn">Pronto para emitir</StatusPill> : <StatusPill variant="neutral">A montar</StatusPill>;
         const minDue = payload.inter.issueSettings?.minimumDueDate, maxDue = payload.inter.issueSettings?.maximumDueDate;
         return <article key={batch.id} className="min-w-0 space-y-3 overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface p-4">
           <header className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-[16px] font-semibold">Malote {batch.sequence}</h3><p className="mt-1 font-mono text-[18px] font-semibold">{formatBRL(batch.totalCents)}</p></div>{pill}</header>
@@ -188,11 +193,11 @@ export function DepositSessionFlow({ sessionId }: { sessionId: string }) {
           {batch.status === "failed" && <p role="alert" className="text-[12.5px] font-semibold text-ds-confirm-ink">O Inter não emitiu o boleto. {batch.bankWarning ?? ""}</p>}
           {batch.status === "cancelled" && <p className="text-[12.5px] font-semibold text-ds-confirm-ink">Boleto cancelado. Emita novamente quando quiser.</p>}
           {issued ? <div className="space-y-2">
-            <p className="text-[13px] font-bold text-ds-ok">Boleto emitido · aguardando pagamento</p>
+            <p className="text-[13px] font-bold text-ds-ok">{batch.status === "paid" ? "Boleto pago" : "Boleto emitido · aguardando pagamento"}</p>
             {cobranca && <p className="text-[12.5px]"><span className="text-ds-ink-muted">Vencimento </span><strong>{formatShortDate(cobranca.dataVencimento)}</strong></p>}
             <div className="flex flex-wrap gap-2">
               {cobranca && ["issued", "paid", "marked_received"].includes(cobranca.status) && <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void downloadPdf(batch)}><Download className="mr-1.5 h-4 w-4" aria-hidden />Baixar boleto (PDF)</Button>}
-              {cobranca?.codigoSolicitacao && <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void act(`refresh-${batch.id}`, () => post(`/api/financial/cash-deposits/${encodeURIComponent(batch.id)}/refresh`), "Situação atualizada")}><RefreshCw className="mr-1.5 h-4 w-4" aria-hidden />Consultar no Inter</Button>}
+              {batch.status !== "paid" && cobranca?.codigoSolicitacao && <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void act(`refresh-${batch.id}`, () => post(`/api/financial/cash-deposits/${encodeURIComponent(batch.id)}/refresh`), "Situação atualizada")}><RefreshCw className="mr-1.5 h-4 w-4" aria-hidden />Consultar no Inter</Button>}
             </div>
             {batch.status !== "paid" && permissions.financial.cashDeposits.cancel === true && cobranca?.codigoSolicitacao && ["requested", "issued", "marked_received"].includes(cobranca.status) && <Button variant="danger-link" size="xs" className="px-0" onClick={() => setCancelTarget(batch)}>Cancelar boleto</Button>}
           </div> : !batch.assembledAt ? <div className="space-y-2">
