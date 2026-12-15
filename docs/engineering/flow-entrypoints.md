@@ -99,7 +99,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/financial/cash-counting-sessions/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/page.tsx).
 
-Arquivos locais percorridos: 35.
+Arquivos locais percorridos: 36.
 
 Chamadas candidatas encontradas:
 
@@ -326,7 +326,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/financial/cash-counting-sessions/[sessionId]/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/%5BsessionId%5D/page.tsx), [`src/app/dashboard/financial/cash-counting-sessions/new/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/new/page.tsx), [`src/app/dashboard/financial/cash-counting-sessions/page.tsx`](../../src/app/dashboard/financial/cash-counting-sessions/page.tsx).
 
-Arquivos locais percorridos: 67.
+Arquivos locais percorridos: 68.
 
 Chamadas candidatas encontradas:
 
@@ -349,7 +349,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `financial.cashDeposits` — [`src/features/financial/cash-closures/access.server.ts`](../../src/features/financial/cash-closures/access.server.ts)
 - `financial.cashDeposits.adjust` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
 - `financial.cashDeposits.cancel` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
-- `financial.cashDeposits.issue` — [`src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-session-page.tsx)
+- `financial.cashDeposits.issue` — [`src/features/financial/cash-deposits/cash-deposits-page.tsx`](../../src/features/financial/cash-deposits/cash-deposits-page.tsx)
 - `financial.cashDeposits.view` — [`src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx`](../../src/features/financial/cash-counting-sessions/components/cash-counting-hub.tsx)
 - `financial.view` — [`src/features/financial/cash-closures/access.server.ts`](../../src/features/financial/cash-closures/access.server.ts)
 

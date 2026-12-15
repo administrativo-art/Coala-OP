@@ -12,10 +12,11 @@ import { useAuth } from "@/hooks/use-auth";
 import { useAuthenticatedApi } from "@/hooks/use-authenticated-api";
 import { CashDepositsPage } from "@/features/financial/cash-deposits/cash-deposits-page";
 import { DepositSessionFlow } from "@/features/financial/cash-deposits/deposit-session-flow";
-import { countingHubView } from "../navigation";
+import { countingHubView, countingSessionHref } from "../navigation";
 import { DEFAULT_KANBAN_PERIOD, KANBAN_PERIODS, type KanbanPeriod } from "../kanban-period";
 import { CountingKanban, type KanbanBatch } from "./counting-kanban";
 import type { CashCountingSession } from "../types";
+import { CountingKanbanReturn } from "./counting-kanban-return";
 
 function CountingSessions() {
  const api=useAuthenticatedApi(), {permissions}=useAuth(), search=useSearchParams();
@@ -41,7 +42,14 @@ export function CashCountingHub() {
  const count=permissions.financial?.cashClosures?.view===true, bank=permissions.financial?.cashDeposits?.view===true;
  const view=countingHubView(count,bank,search.get("aba")), deposits=view==="deposits";
  if(view==="denied")return <p>Seu perfil não possui acesso a esta área.</p>;
- const sessionFlow=bank&&search.get("aba")==="depositos"&&search.get("sessionId");
+ const requestedSession=search.get("aba")==="depositos"?search.get("sessionId"):null;
+ if(count&&!bank&&requestedSession)return <PageContainer variant="wide" surface className="space-y-5 pb-10">
+  <CountingKanbanReturn />
+  <PageHero smallTitle kicker="Financeiro" title="Consulta de depósitos" subtitle="Acesso aos depósitos e boletos da sessão." />
+  <p role="alert" aria-label="Acesso aos depósitos" className="rounded-ds-card border border-ds-alert-border bg-ds-warn-bg p-4 text-sm text-ds-alert-ink">Seu perfil não possui permissão para consultar depósitos e boletos. Você pode consultar a ficha da contagem.</p>
+  <Button asChild variant="ds-secondary"><Link href={countingSessionHref(requestedSession)}>Ver contagem</Link></Button>
+ </PageContainer>;
+ const sessionFlow=count&&bank&&requestedSession;
  if(sessionFlow)return <PageContainer variant="wide" surface className="space-y-5 pb-10"><DepositSessionFlow sessionId={search.get("sessionId")!}/></PageContainer>;
  return <PageContainer variant="wide" surface className="space-y-5 pb-10">{deposits?<><PageHero smallTitle kicker="Financeiro" title="Depósitos e boletos" subtitle="Visão global de depósitos, moedas e ajustes das unidades autorizadas." /><CashDepositsPage embedded focusSessionId={search.get("sessionId")??undefined}/></>:<CountingSessions/>}</PageContainer>;
 }

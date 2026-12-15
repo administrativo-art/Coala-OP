@@ -150,8 +150,12 @@ const child = spawn(
       ? 'npm run test:e2e:playwright -- tests/e2e/financial/cash-counting.spec.ts --grep "PDV e Caixa nativos"'
       : process.argv.includes("--cash-audit")
       ? 'npm run test:e2e:playwright -- tests/e2e/financial/cash-audit.spec.ts'
+      : process.argv.includes("--counting-session-continuation")
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/counting-kanban-navigation.spec.ts --grep "continuidade da ficha:"'
+      : process.argv.includes("--counting-kanban-navigation")
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/counting-kanban-navigation.spec.ts'
       : process.argv.includes("--count-for-deposit")
-      ? 'npm run test:e2e:playwright -- tests/e2e/financial/count-for-deposit.spec.ts'
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/count-for-deposit.spec.ts tests/e2e/financial/counting-kanban-navigation.spec.ts'
       : "npm run test:e2e:playwright",
   ],
   { env, shell: process.platform === "win32", stdio: "inherit" },
