@@ -2,8 +2,8 @@ import { uniqueQueryParams } from '@/lib/security/unique-query-params';
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 
-import { handoffPayrollReceiptToFinance, readPayrollFinancePreview, readRegionalPayrollPaymentStatus } from '@/features/dp/payroll-cycle/finance.server';
-import { payrollFinanceHandoffSchema, payrollFinancePreviewSchema, payrollFinanceStatusSchema } from '@/features/dp/payroll-cycle/model';
+import { handoffPayrollReceiptToFinance, readPayrollFinancePreview, readRegionalPayrollPaymentStatus, readRegionalPayrollSummary } from '@/features/dp/payroll-cycle/finance.server';
+import { payrollFinanceHandoffSchema, payrollFinancePreviewSchema, payrollFinanceStatusSchema, payrollFinanceSummarySchema } from '@/features/dp/payroll-cycle/model';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError } from '@/lib/observability/app-error';
 import { defineSecurityEnforcer } from '@/lib/security/enforcer';
@@ -12,8 +12,8 @@ import { secureRoute } from '@/lib/security/secure-route.server';
 import { rethrowServerAuthenticationFailure } from '@/lib/server-authentication-failure';
 
 export const runtime = 'nodejs'; export const dynamic = 'force-dynamic';
-const getSchema = z.union([payrollFinanceStatusSchema, payrollFinancePreviewSchema]);
-const getContract = defineSecurityContract({ schemaVersion: 1, id: 'dp.payroll-cycles.finance.read', version: 2,
+const getSchema = z.union([payrollFinanceStatusSchema, payrollFinancePreviewSchema, payrollFinanceSummarySchema]);
+const getContract = defineSecurityContract({ schemaVersion: 1, id: 'dp.payroll-cycles.finance.read', version: 3,
   surface: { method: 'GET', path: '/api/dp/payroll-cycles/finance' }, exposure: 'authenticated', identity: { kind: 'active-user' },
   authorization: { kind: 'custom', strategy: 'payroll-regional-payment-status' }, resourceScope: { kind: 'workspace' },
   input: { kind: 'schema', schema: 'dp.payroll-finance.status', unknownFields: 'reject' },
@@ -48,6 +48,8 @@ const response = (value: unknown) => NextResponse.json(value, { headers: { 'Cach
 export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer }, async ({ security }) =>
   response(security.input.view === 'preview'
     ? await readPayrollFinancePreview(security.actor, security.input)
-    : await readRegionalPayrollPaymentStatus(security.actor, security.input)));
+    : security.input.view === 'summary'
+      ? await readRegionalPayrollSummary(security.actor, security.input)
+      : await readRegionalPayrollPaymentStatus(security.actor, security.input)));
 export const POST = secureRoute({ contract: postContract, enforcer: postEnforcer }, async ({ security }) =>
   response(await handoffPayrollReceiptToFinance(security.actor, security.input)));
