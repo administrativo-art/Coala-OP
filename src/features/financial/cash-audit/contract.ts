@@ -27,7 +27,7 @@ export const cashAuditRuleSchema = z.object({
 export type CashAuditRule = z.infer<typeof cashAuditRuleSchema>;
 /** Configuration is an explicit administrative command. Reads never seed defaults. */
 const cashAuditConfigBaseSchema = z.object({
-  enabled: z.boolean(), unitIds: z.array(id).min(1).max(50).refine(values => new Set(values).size === values.length),
+  enabled: z.boolean(), classificationPolicy: z.literal("documented_occurrence_v1").optional(), unitIds: z.array(id).min(1).max(50).refine(values => new Set(values).size === values.length),
   firstRunDate: date, intervalDays: z.literal(15), timeZone: z.literal("America/Belem"),
   pageDays: z.number().int().min(1).max(15), maxModelCalls: z.number().int().min(0).max(100).refine(value => value === 0 || value >= 2),
   maxWindowModelCalls: z.number().int().min(2).max(2000).default(1000),
@@ -39,7 +39,12 @@ const cashAuditConfigBaseSchema = z.object({
   rulesVersion: z.string().regex(/^[a-f0-9]{64}$/),
   approvedRules: z.array(cashAuditRuleSchema).max(200),
 }).strict();
+function validateCashAuditActivation(value: Pick<z.infer<typeof cashAuditConfigBaseSchema>, "enabled" | "approvedRules" | "classificationPolicy">, ctx: z.RefinementCtx) {
+  if (value.enabled && !value.approvedRules.length && value.classificationPolicy !== "documented_occurrence_v1")
+    ctx.addIssue({ code: "custom", path: ["approvedRules"], message: "Ative a classificação por ocorrência ou registre uma regra aprovada." });
+}
 export const cashAuditConfigSchema = cashAuditConfigBaseSchema.superRefine((value, ctx) => {
+  validateCashAuditActivation(value, ctx);
   if (new Set(value.approvedRules.map(rule => rule.id)).size !== value.approvedRules.length
     || value.approvedRules.some(rule => !value.unitIds.includes(rule.unitId)))
     ctx.addIssue({ code: "custom", path: ["approvedRules"], message: "Regras duplicadas ou fora do escopo." });
@@ -51,6 +56,7 @@ export type CashAuditConfig = z.infer<typeof cashAuditConfigSchema>;
 export const cashAuditConfigInputSchema = cashAuditConfigBaseSchema.omit({ rulesVersion: true }).extend({
   rulesVersion: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict().superRefine((value, ctx) => {
+  validateCashAuditActivation(value, ctx);
   if (value.rulesVersion && value.rulesVersion !== hashAudit(value.approvedRules))
     ctx.addIssue({ code: "custom", path: ["rulesVersion"], message: "Versão das regras não confere." });
 });
@@ -64,7 +70,7 @@ export type CashAuditDecisionDto = {
   document: { status: "available" | "forbidden" | "invalid" | "absent"; url: string | null; archiveId: string | null };
   classification: { kind: string; ruleId: string | null; description: string | null };
   operatorState: string; manualReference: { closureId: string; sourceId: string; url: string };
-  ruleId: string | null; ruleVersion: string | null;
+  ruleId: string | null; ruleVersion: string | null; decisionOrigin?: "documented_occurrence" | "approved_rule"; planHash?: string;
 };
 export const hashAudit = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const belemDate = (instant: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Belem", year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);

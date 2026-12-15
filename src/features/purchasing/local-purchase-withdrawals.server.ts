@@ -14,14 +14,15 @@ import { AppError } from "@/lib/observability/app-error";
 import { canAccessUnit } from "@/lib/unit-access";
 import { compareClosureTimestamps, formatClosureTime, todayInClosureTimezone } from "@/features/financial/cash-closures/date";
 import { parsePdvCashMovements } from "@/features/financial/cash-closures/pdv-cash-movements";
-import { eligibleMovement, withdrawalSourceId, withdrawalHash, withdrawalDocumentIdSchema } from "@/features/financial/cash-closures/withdrawal-classification";
+import { eligibleMovement, withdrawalSourceId, withdrawalHash, withdrawalDocumentIdSchema, withdrawalSources } from "@/features/financial/cash-closures/withdrawal-classification";
 import { cashClosureId } from "@/features/financial/cash-closures/persistence";
-import { LOCAL_PURCHASE_WITHDRAWAL_LINKS } from "@/features/financial/cash-closures/withdrawal-classification.server";
-import { FINANCIAL_COLLECTIONS } from "@/features/financial/lib/constants";
+import { listWithdrawalsEligibleForPhoto } from "@/features/financial/cash-closures/withdrawal-evidence-origin.server";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { localPurchaseWithdrawalDates, type AwaitingLocalPurchase, type OpenLocalPurchaseWithdrawal, type WithdrawalUnitAttribution } from "./local-purchase-withdrawals";
 import { CASH_WITHDRAWAL_CAPTURE_CAPABILITY } from "@/features/financial/inbox/mobile-upload";
-import { cashAuditConfiguredUnits } from "@/features/financial/cash-audit/capability.server";
+import type { CashClosure, CashClosureLine } from "@/features/financial/cash-closures/types";
+import { cashAuditConfigSchema, cashAuditWindowForDay } from "@/features/financial/cash-audit/contract";
+import { cashAuditCaptureCoverage } from "@/features/financial/cash-audit/capability.server";
 
 // The app polls this list; the cache keeps the PDV fan-out independent of how many phones are open.
 const TODAY_TTL_MS = 60_000;
@@ -112,15 +113,9 @@ function unitWithdrawals(input: { workspaceId: string; unit: Unit; date: string;
     }));
 }
 
-async function takenSourceIds(sourceIds: string[]) {
-  if (!sourceIds.length) return new Set<string>();
-  const snapshots = await financialDbAdmin.getAll(
-    ...sourceIds.map((id) => financialDbAdmin.collection(FINANCIAL_COLLECTIONS.sourceSettlements).doc(id)),
-    ...sourceIds.map((id) => financialDbAdmin.collection(LOCAL_PURCHASE_WITHDRAWAL_LINKS).doc(id)),
-  );
-  return new Set(snapshots
-    .filter((snapshot) => snapshot.exists && (snapshot.ref.parent.id === LOCAL_PURCHASE_WITHDRAWAL_LINKS || snapshot.get("active") === true))
-    .map((snapshot) => snapshot.id));
+function withdrawalFingerprint(unitId: string, sourceId: string, movement: ReturnType<typeof unitWithdrawals>[number]["movement"]) {
+  return withdrawalHash([sourceId, cashClosureId(unitId, movement.date), movement.operatorId, movement.amountCents, movement.date,
+    movement.occurredAt, movement.terminalId, movement.paymentMethodId]);
 }
 
 const AWAITING_LIMIT = 50;
@@ -146,7 +141,10 @@ export async function listOpenLocalPurchaseWithdrawals(actor: ServerUserContext)
   const units = catalog.filter(unit => unit.workspaceId === actor.workspace_id && uniquelyMappedUnit(unit, catalog)
     && canAccessUnit(actor.userDoc, unit.id, { isDefaultAdmin: actor.isDefaultAdmin }));
   if (!units.length || !dates.length) return { withdrawals: [] as OpenLocalPurchaseWithdrawal[], awaitingPurchases: [] as AwaitingLocalPurchase[], window, partial: false, cashWithdrawalCapture: CASH_WITHDRAWAL_CAPTURE_CAPABILITY };
-  const enabledUnitIds = new Set(await cashAuditConfiguredUnits(actor.workspace_id));
+  const coverage = await cashAuditCaptureCoverage(actor.workspace_id);
+  const enabledUnitIds = new Set(coverage?.enabled ? coverage.unitIds : []);
+  const history = coverage && coverage.from <= today ? units.filter(unit => coverage.unitIds.includes(unit.id))
+    .map(unit => ({ unitId: unit.id, unitName: unit.name, from: coverage.from, to: today })) : [];
   const cashWithdrawalCapture = { ...CASH_WITHDRAWAL_CAPTURE_CAPABILITY,
     automaticAuditConfigured: units.every(unit => enabledUnitIds.has(unit.id)),
     auditConfiguredUnitIds: units.filter(unit => enabledUnitIds.has(unit.id)).map(unit => unit.id) };
@@ -170,9 +168,10 @@ export async function listOpenLocalPurchaseWithdrawals(actor: ServerUserContext)
   const owners = new Map<string, number>();
   for (const row of found) owners.set(`${row.date}:${row.movement.id}`, (owners.get(`${row.date}:${row.movement.id}`) ?? 0) + 1);
   const unambiguous = found.filter((row) => owners.get(`${row.date}:${row.movement.id}`) === 1);
-  const taken = await takenSourceIds(unambiguous.map((row) => row.sourceId));
+  const eligible = await listWithdrawalsEligibleForPhoto(unambiguous.map(row => ({ workspaceId: actor.workspace_id,
+    sourceId: row.sourceId, unitId: row.unit.id, date: row.date, amountCents: row.movement.amountCents, fingerprint: withdrawalFingerprint(row.unit.id, row.sourceId, row.movement) })));
   const withdrawals = unambiguous
-    .filter((row) => !taken.has(row.sourceId))
+    .filter(row => eligible.has(row.sourceId))
     .sort((left, right) => compareClosureTimestamps(right.movement.occurredAt, left.movement.occurredAt))
     .map((row): OpenLocalPurchaseWithdrawal => ({
       sourceId: row.sourceId,
@@ -185,16 +184,59 @@ export async function listOpenLocalPurchaseWithdrawals(actor: ServerUserContext)
       reason: row.reason,
     }));
   // Only worth reading when there is a sangria to reconcile them with.
-  return { withdrawals, awaitingPurchases: withdrawals.length ? await awaitingPurchases(actor) : [], window, partial, cashWithdrawalCapture };
+  return { withdrawals, awaitingPurchases: withdrawals.length ? await awaitingPurchases(actor) : [], window, partial, cashWithdrawalCapture, ...(history.length ? { history } : {}) };
+}
+
+/** A single covered civil day, using the canonical closure and globally unique PDV filial. */
+async function coveredWithdrawalSources(unit: Unit, date: string, today: string) {
+  const config = await financialDbAdmin.collection("cashAuditConfigs").doc(unit.workspaceId).get();
+  const parsed = cashAuditConfigSchema.safeParse(config.get("config"));
+  if (date > today || !parsed.success || config.get("workspaceId") !== unit.workspaceId
+    || !parsed.data.unitIds.includes(unit.id) || !cashAuditWindowForDay(parsed.data, date)) {
+    throw new AppError({ code: "LOCAL_PURCHASE_WITHDRAWAL_OUT_OF_WINDOW", kind: "VALIDATION",
+      safeMessage: "Escolha um dia coberto pela auditoria da unidade." });
+  }
+  const closure = await financialDbAdmin.collection("cashClosures").doc(cashClosureId(unit.id, date)).get();
+  if (!closure.exists) return [];
+  if (closure.get("workspaceId") !== unit.workspaceId || closure.get("kioskId") !== unit.id
+    || closure.get("date") !== date || closure.get("pdvFilialId") !== unit.pdvFilialId) {
+    throw new AppError({ code: "LOCAL_PURCHASE_HISTORICAL_ORIGIN_CHANGED", kind: "CONFLICT" });
+  }
+  const lines = await closure.ref.collection("lines").limit(351).get();
+  if (lines.size > 350) throw new AppError({ code: "LOCAL_PURCHASE_HISTORICAL_SOURCE_INCOMPLETE", kind: "CONFLICT" });
+  const result = withdrawalSources({ ...closure.data(), id: closure.id } as CashClosure,
+    lines.docs.map(row => ({ ...row.data(), id: row.id }) as CashClosureLine));
+  if (result.issues.length) throw new AppError({ code: "LOCAL_PURCHASE_HISTORICAL_SOURCE_INCOMPLETE", kind: "CONFLICT" });
+  return result.sources.filter(source => source.identityVerified);
+}
+
+export async function listHistoricalLocalPurchaseWithdrawals(actor: ServerUserContext, query: { unitId: string; date: string; cursor?: string }) {
+  if ((!actor.isDefaultAdmin && actor.permissions.app?.localPurchase?.register !== true)
+    || !canAccessUnit(actor.userDoc, query.unitId, { isDefaultAdmin: actor.isDefaultAdmin }))
+    throw new AppError({ code: "LOCAL_PURCHASE_UNIT_FORBIDDEN", kind: "AUTHORIZATION" });
+  const catalog = await readCanonicalPdvUnits();
+  const unit = catalog.find(row => row.id === query.unitId && row.workspaceId === actor.workspace_id);
+  if (!unit || !uniquelyMappedUnit(unit, catalog)) throw new AppError({ code: "LOCAL_PURCHASE_HISTORICAL_UNIT_INVALID", kind: "CONFLICT" });
+  const sources = await coveredWithdrawalSources(unit, query.date, todayInClosureTimezone());
+  const after = query.cursor ?? "";
+  const page = sources.filter(source => source.sourceId > after).sort((a, b) => a.sourceId.localeCompare(b.sourceId)).slice(0, 31);
+  const candidates = page.slice(0, 30);
+  const eligible = await listWithdrawalsEligibleForPhoto(candidates.map(source => ({ ...source, date: source.settledOn })));
+  return { withdrawals: candidates.filter(source => eligible.has(source.sourceId))
+    .map((source): OpenLocalPurchaseWithdrawal => ({ sourceId: source.sourceId, unitId: unit.id, unitName: unit.name,
+      date: source.settledOn, time: formatClosureTime(source.occurredAt), amountCents: source.amountCents,
+      operatorName: null, reason: source.pdvReason })),
+    nextCursor: page.length > 30 ? candidates.at(-1)!.sourceId : null, window: { from: query.date, to: query.date }, partial: false };
 }
 
 /** Revalida no PDV a sangria escolhida no app; nada do que o aparelho envia sobre ela é confiado. */
-export async function resolveLocalPurchaseWithdrawal(input: { workspaceId: string; unitId: string; sourceId: string; date: string }) {
+export async function resolveLocalPurchaseWithdrawal(input: { workspaceId: string; unitId: string; sourceId: string; date: string; allowCoveredHistory?: boolean }) {
   const failure = (code: string, safeMessage: string): never => {
     throw new AppError({ code: `LOCAL_PURCHASE_${code}`, kind: "CONFLICT", safeMessage });
   };
   const today = todayInClosureTimezone();
-  if (!localPurchaseWithdrawalDates(today, withdrawalCutoff()).includes(input.date)) {
+  const historical = !localPurchaseWithdrawalDates(today, withdrawalCutoff()).includes(input.date);
+  if (historical && !input.allowCoveredHistory) {
     failure("WITHDRAWAL_OUT_OF_WINDOW", "Esta sangria está fora do período aceito pelo aplicativo.");
   }
   // POST never relies on the list cache or on the operator's permitted subset to prove assignment.
@@ -203,6 +245,10 @@ export async function resolveLocalPurchaseWithdrawal(input: { workspaceId: strin
   if (unit && unit.workspaceId !== input.workspaceId) failure("WITHDRAWAL_UNIT_FORBIDDEN", "A unidade da sangria pertence a outro workspace.");
   if (!unit) return failure("WITHDRAWAL_UNIT_INVALID", "A unidade não possui filial do PDV configurada.");
   if (!uniquelyMappedUnit(unit, catalog)) return failure("WITHDRAWAL_UNIT_AMBIGUOUS", "A filial do PDV não identifica uma única unidade. Confira o cadastro antes de vincular a sangria.");
+  const historicalSource = historical
+    ? (await coveredWithdrawalSources(unit, input.date, today)).find(source => source.sourceId === input.sourceId)
+    : null;
+  if (historical && !historicalSource) return failure("WITHDRAWAL_NOT_FOUND", "Sangria não encontrada no fechamento original.");
   const token = await getAccessToken();
   const [methods, raw] = await Promise.all([paymentMethods(token), fetchPdvLegalWithdrawals(token, input.date)]);
   const match = unitWithdrawals({ workspaceId: input.workspaceId, unit, date: input.date, raw, methods })
@@ -211,9 +257,12 @@ export async function resolveLocalPurchaseWithdrawal(input: { workspaceId: strin
   const unitAttribution: WithdrawalUnitAttribution = { version: 1, method: "explicit_pdv_filial_unique_workspace", workspaceId: input.workspaceId,
     unitId: unit.id, pdvFilialId: unit.pdvFilialId, movementId: match.movement.id,
     mappingFingerprint: withdrawalHash(["withdrawal-unit-attribution-v1", input.workspaceId, unit.id, unit.pdvFilialId]) };
+  const fingerprint = withdrawalFingerprint(input.unitId, match.sourceId, match.movement);
+  if (historicalSource && historicalSource.fingerprint !== fingerprint)
+    return failure("HISTORICAL_ORIGIN_CHANGED", "Confira a sangria no fechamento original antes de anexar a foto.");
   return {
     sourceId: match.sourceId,
-    fingerprint: withdrawalHash([match.sourceId, cashClosureId(input.unitId, input.date), match.movement.operatorId, match.movement.amountCents, input.date, match.movement.occurredAt, match.movement.terminalId, match.movement.paymentMethodId]),
+    fingerprint,
     pdvFilialId: unit.pdvFilialId,
     pdvReason: match.movement.pdvReason ?? null,
     unitAttribution,

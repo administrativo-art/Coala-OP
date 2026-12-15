@@ -16,9 +16,9 @@ async function readCountMovementProofs(ids: string[]) {
 }
 
 /** Bounded by day, unit and completed state. Legacy sessions without an explicit day are excluded. */
-export async function findUniqueCountEntry(input: {
-  workspaceId: string; unitId: string; operationalDate: string; productId: string; quantity: number; quantityUnit: string;
-}): Promise<CountEntryProof | null> {
+export async function listProvenCountEntries(input: {
+  workspaceId: string; unitId: string; operationalDate: string; productId?: string;
+}): Promise<CountEntryProof[] | null> {
   const sessions = await dbAdmin.collection("stockAuditSessions").where("workspaceId", "==", input.workspaceId)
     .where("kioskId", "==", input.unitId).where("status", "==", "completed")
     .where("operationalDate", "==", input.operationalDate).limit(201).get();
@@ -27,7 +27,7 @@ export async function findUniqueCountEntry(input: {
   let movementReads = 0;
   for (const session of sessions.docs) {
     const ids = (session.get("items") ?? []).flatMap((item: { productId?: string; adjustments?: Array<{ movementId?: string }> }) =>
-      item.productId === input.productId ? (item.adjustments ?? []).flatMap(row => row.movementId ? [row.movementId] : []) : []);
+      (!input.productId || item.productId === input.productId) ? (item.adjustments ?? []).flatMap(row => row.movementId ? [row.movementId] : []) : []);
     movementReads += ids.length;
     if (movementReads > 500) return null;
     const movements = await readCountMovementProofs(ids);
@@ -38,7 +38,14 @@ export async function findUniqueCountEntry(input: {
       if (proof) proofs.push(proof);
     }
   }
-  return uniqueMatchingCountEntry(proofs, input);
+  return proofs;
+}
+
+export async function findUniqueCountEntry(input: {
+  workspaceId: string; unitId: string; operationalDate: string; productId: string; quantity: number; quantityUnit: string;
+}): Promise<CountEntryProof | null> {
+  const proofs = await listProvenCountEntries(input);
+  return proofs ? uniqueMatchingCountEntry(proofs, input) : null;
 }
 
 export async function recheckCountEntry(workspaceId: string, expected: CountEntryProof): Promise<boolean> {

@@ -37,6 +37,10 @@ data class PurchaseState(
     val groupFilter: String = Rules.ALL_UNITS,
     /** Unit whose withdrawals are open (second step); null on the unit cards. */
     val unitView: String? = null,
+    val historyDate: String? = null,
+    val historyPage: HistoricalWithdrawals? = null,
+    val historyLoading: Boolean = false,
+    val historyError: String? = null,
     /** Note kept on the phone → the withdrawal it was attached to, so the card can show it. */
     val queueWithdrawals: Map<String, String> = emptyMap(),
 )
@@ -44,10 +48,11 @@ data class PurchaseState(
     private val mutable = MutableStateFlow(PurchaseState())
     val state = mutable.asStateFlow()
     private val ownerUid = mode.identity().uid
+    private var historyGeneration = 0
     init {
         refresh()
         if (!mode.simulation) viewModelScope.launch { mode.identities.collect { identity ->
-            if (identity?.uid != ownerUid) mutable.value = PurchaseState()
+            if (identity?.uid != ownerUid) { historyGeneration++; mutable.value = PurchaseState() }
         } }
         if (!mode.simulation) viewModelScope.launch {
             val uid = ownerUid
@@ -58,12 +63,56 @@ data class PurchaseState(
             }
         }
     }
-    fun refresh() = run { mutable.update { it.copy(context = repository.api.purchaseContext(), withdrawals = repository.api.withdrawals()) } }
+    fun refresh() = run {
+        val generation = ++historyGeneration
+        val context = repository.api.purchaseContext()
+        val withdrawals = repository.api.withdrawals()
+        if (generation == historyGeneration && mode.owns(ownerUid)) mutable.update { it.copy(context = context, withdrawals = withdrawals, unitView = null, historyDate = null, historyPage = null, historyLoading = false, historyError = null, selected = null) }
+    }
+    fun searchHistory(date: String) {
+        val unitId = mutable.value.unitView ?: return
+        val coverage = mutable.value.withdrawals?.history?.firstOrNull { it.unitId == unitId } ?: return
+        if (date < coverage.from || date > coverage.to || runCatching { LocalDate.parse(date).toString() }.getOrNull() != date) {
+            mutable.update { it.copy(historyError = "Escolha uma data entre ${coverage.from} e ${coverage.to}.") }; return
+        }
+        val generation = ++historyGeneration
+        mutable.update { it.copy(historyDate = date, historyPage = null, historyLoading = true, historyError = null, selected = null) }
+        viewModelScope.launch { fetchHistory(unitId, date, null, generation) }
+    }
+    fun editHistoryDate() { historyGeneration++; mutable.update { it.copy(historyDate = null, historyPage = null, historyLoading = false, historyError = null, selected = null) } }
+    fun moreHistory() {
+        val current = mutable.value
+        val unitId = current.unitView ?: return
+        val date = current.historyDate ?: return
+        val cursor = current.historyPage?.nextCursor ?: return
+        if (current.historyLoading) return
+        val generation = historyGeneration
+        mutable.update { it.copy(historyLoading = true, historyError = null) }
+        viewModelScope.launch { fetchHistory(unitId, date, cursor, generation) }
+    }
+    private suspend fun fetchHistory(unitId: String, date: String, cursor: String?, generation: Int) {
+        try {
+            val page = repository.api.historicalWithdrawals(unitId, date, cursor)
+            if (generation != historyGeneration || !mode.owns(ownerUid)) return
+            mutable.update { current -> if (current.unitView != unitId || current.historyDate != date) current else current.copy(
+                historyPage = if (cursor != null && current.historyPage != null) page.copy(withdrawals = current.historyPage.withdrawals + page.withdrawals) else page,
+                historyLoading = false, historyError = null) }
+        } catch (cause: Exception) {
+            if (generation != historyGeneration || !mode.owns(ownerUid)) return
+            val message = if (cause is retrofit2.HttpException && cause.code() == 403) "Sem permissão para consultar esta unidade."
+                else if (cause is retrofit2.HttpException && cause.code() == 409) "Origem do PDV mudou. Atualize antes de tentar novamente."
+                else "Não foi possível consultar esta data. Tente novamente."
+            mutable.update { it.copy(historyLoading = false, historyError = message) }
+        }
+    }
     fun select(source: String, withdrawal: Withdrawal? = null) {
         if (source == "cash_withdrawal" && withdrawal == null) {
             feedbackMutable.value = Feedback(notice = "Selecione a sangria da lista para vincular a nota.")
             return
         }
+        if (withdrawal != null && (mutable.value.unitView?.let { it != withdrawal.unitId } == true ||
+            (mutable.value.historyDate != null && (withdrawal.date != mutable.value.historyDate || mutable.value.historyPage?.withdrawals?.none { it.sourceId == withdrawal.sourceId } != false)) ||
+            (mutable.value.historyDate == null && mutable.value.withdrawals?.withdrawals?.none { it.sourceId == withdrawal.sourceId } != false))) return
         val active = mutable.value.pendingLink
         if (active != null) {
             mutable.update { it.copy(linkFocusRequest = it.linkFocusRequest + 1) }
@@ -213,10 +262,10 @@ data class PurchaseState(
     }
     fun resumeLink() { if (mutable.value.pendingLink != null) mutable.update { it.copy(linkFocusRequest = it.linkFocusRequest + 1) } }
     fun cancelLink() { mutable.update { it.copy(pendingLink = null) } }
-    fun filterOrganization(id: String) { mutable.update { it.copy(organizationFilter = id, groupFilter = Rules.ALL_UNITS) } }
-    fun filterGroup(id: String) { mutable.update { it.copy(groupFilter = id) } }
-    fun openUnit(unitId: String) { mutable.update { it.copy(unitView = unitId, result = null) } }
-    fun closeUnit() { mutable.update { it.copy(unitView = null) } }
+    fun filterOrganization(id: String) { historyGeneration++; mutable.update { it.copy(organizationFilter = id, groupFilter = Rules.ALL_UNITS, unitView = null, historyDate = null, historyPage = null, selected = null) } }
+    fun filterGroup(id: String) { historyGeneration++; mutable.update { it.copy(groupFilter = id, unitView = null, historyDate = null, historyPage = null, selected = null) } }
+    fun openUnit(unitId: String) { historyGeneration++; mutable.update { it.copy(unitView = unitId, historyDate = null, historyPage = null, historyLoading = false, historyError = null, selected = null, result = null) } }
+    fun closeUnit() { historyGeneration++; mutable.update { it.copy(unitView = null, historyDate = null, historyPage = null, historyLoading = false, historyError = null, selected = null) } }
     /** Gives up a note that was sent or kept but never confirmed: the server discards it, then the phone. */
     fun discard(submissionId: String) = run {
         if (mutable.value.evidence != null && mutable.value.selected?.submissionId == submissionId) {

@@ -176,6 +176,8 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
     // The list filter is organization and group only; the cards are already split by unit. The last choice
     // is kept per account on this phone; a filter shows whenever there is more than one option to pick.
     val units = state.context?.units.orEmpty(); val pending = state.withdrawals?.withdrawals.orEmpty()
+    val historyChoices = state.withdrawals?.history.orEmpty().filter { Rules.inPurchaseScope(units, it.unitId, state.organizationFilter, state.groupFilter) }
+    var historyInput by rememberSaveable(state.unitView) { mutableStateOf("") }
     val preferences = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("purchase", android.content.Context.MODE_PRIVATE)
     val owner = LocalOwner.current
     var restored by rememberSaveable { mutableStateOf(false) }
@@ -313,6 +315,21 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                         }
                     }
                 }
+                if (historyChoices.isNotEmpty()) {
+                    Text("Buscar sangria anterior", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                    Text("Escolha a unidade e a data original do movimento no PDV. A foto será vinculada àquele dia.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                    historyChoices.forEach { coverage ->
+                        Card(onClick = { vm.openUnit(coverage.unitId) }, enabled = filtersEnabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Tokens.border), colors = CardDefaults.cardColors(containerColor = Tokens.surface)) {
+                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(coverage.unitName, style = MaterialTheme.typography.titleMedium)
+                                    Text("De ${fullDate(coverage.from)} a ${fullDate(coverage.to)}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                                }
+                                DropdownChevron(false, Tokens.wine)
+                            }
+                        }
+                    }
+                }
                 Text("Outra compra", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 Text("Para nota de sangria, selecione o movimento na lista. Se ele ainda não apareceu, atualize a lista. Compras pagas pela empresa seguem abaixo.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp))
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -327,16 +344,27 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                 }
             } else {
                 // Step 2: the withdrawals of one unit, each card carrying its note in review when there is one.
-                val unitWithdrawals = pending.filter { it.unitId == unitView }
-                val unitTitle = unitWithdrawals.firstOrNull()?.unitName ?: units.firstOrNull { it.id == unitView }?.name ?: "Unidade"
+                val coverage = state.withdrawals?.history?.firstOrNull { it.unitId == unitView }
+                val unitWithdrawals = if (state.historyDate != null) state.historyPage?.withdrawals.orEmpty() else pending.filter { it.unitId == unitView }
+                val unitTitle = unitWithdrawals.firstOrNull()?.unitName ?: units.firstOrNull { it.id == unitView }?.name ?: coverage?.unitName ?: "Unidade"
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(unitTitle, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp))
-                        Text(if (unitWithdrawals.size == 1) "1 sangria aguardando nota" else "${unitWithdrawals.size} sangrias aguardando nota", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                        Text(if (state.historyDate != null) "Busca de ${fullDate(state.historyDate)}" else if (unitWithdrawals.size == 1) "1 sangria aguardando nota" else "${unitWithdrawals.size} sangrias aguardando nota", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
                     }
                     Text("Unidades", color = Tokens.wine, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), modifier = Modifier.clickable(enabled = !feedback.busy && state.pendingLink == null, role = Role.Button, onClick = vm::closeUnit).padding(8.dp))
                 }
-                if (unitWithdrawals.isEmpty()) Text("Nenhuma sangria aguardando nota nesta unidade.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), modifier = Modifier.fillMaxWidth().background(Tokens.greyBg, RoundedCornerShape(12.dp)).padding(14.dp))
+                if (coverage != null) {
+                    Text("Buscar pela data original · ${fullDate(coverage.from)} a ${fullDate(coverage.to)}", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(historyInput, onValueChange = { historyInput = it.take(10).filter { ch -> ch.isDigit() || ch == '/' }; vm.editHistoryDate() }, label = { Text("Data da sangria (DD/MM/AAAA)") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = Tokens.soft, focusedContainerColor = Tokens.soft))
+                    val requested = Regex("^(\\d{2})/(\\d{2})/(\\d{4})$").matchEntire(historyInput)?.let { "${it.groupValues[3]}-${it.groupValues[2]}-${it.groupValues[1]}" }
+                    Action("Buscar nessa data", feedback.busy, enabled = requested != null && !state.historyLoading) { requested?.let(vm::searchHistory) }
+                    if (state.historyDate != null) Action("Ver sangrias recentes", feedback.busy, secondary = true) { vm.openUnit(unitView) }
+                }
+                if (state.historyLoading) Text("Carregando sangrias dessa data…", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                state.historyError?.let { Text(it, color = Tokens.danger, style = MaterialTheme.typography.bodySmall) }
+                if (!state.historyLoading && state.historyPage != null && unitWithdrawals.isEmpty()) Text("Nenhuma sangria livre nesta página. Continue se houver mais resultados.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                else if (state.historyDate == null && unitWithdrawals.isEmpty()) Text("Nenhuma sangria recente aguardando nota nesta unidade.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), modifier = Modifier.fillMaxWidth().background(Tokens.greyBg, RoundedCornerShape(12.dp)).padding(14.dp))
                 unitWithdrawals.forEach { withdrawal ->
                     val activeLink = state.pendingLink?.takeIf { it.withdrawal.sourceId == withdrawal.sourceId }
                     val note = noteFor[withdrawal.sourceId]?.let { id -> state.queue.firstOrNull { it.id == id } }
@@ -363,7 +391,8 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                         }
                     }
                 }
-                val unitPurchases = list?.awaitingPurchases.orEmpty().filter { it.unitId == unitView }
+                if (state.historyPage?.nextCursor != null) Action("Carregar mais sangrias", feedback.busy, enabled = !state.historyLoading, secondary = true) { vm.moreHistory() }
+                val unitPurchases = list?.awaitingPurchases.orEmpty().filter { state.historyDate == null && it.unitId == unitView }
                 if (unitPurchases.isNotEmpty() && unitWithdrawals.isNotEmpty()) Text("Compras aguardando conciliação", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 if (unitWithdrawals.isNotEmpty()) unitPurchases.forEach { purchase -> CardBlock {
                     Text("${purchase.supplierName} · ${money(purchase.totalCents)}", style = MaterialTheme.typography.titleMedium)

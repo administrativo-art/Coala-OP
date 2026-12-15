@@ -22,6 +22,8 @@ export const withdrawalClassificationSchema = z.discriminatedUnion("action", [
 export type WithdrawalClassificationInput = z.infer<typeof withdrawalClassificationSchema>;
 export type WithdrawalSource = SourceSettlement & {
   kind: "cash_withdrawal"; closureId: string; operatorId: string; lineId: string;
+  /** Data civil do fechamento que originou a sangria. */
+  settledOn: CashClosure["date"];
   movementId: string; occurredAt: string; pdvReason: string | null; identityVerified: boolean;
 };
 export type WithdrawalClassification = {
@@ -39,7 +41,7 @@ export type WithdrawalClassification = {
   /** Troco devolvido ao caixa por suprimento: a despesa quitada é a sangria menos este valor. */
   changeReturnedCents?: number;
   changeSupplyEvidence?: { movementId: string; movementFingerprint: string }[];
-  auditEvidence?: { messageId: string; archiveId: string; sha256: string; ruleVersion: string };
+  auditEvidence?: { messageId: string; archiveId: string; sha256: string; ruleVersion: string; planHash?: string; policy?: string };
   active: boolean;
   revision: number;
   updatedAt: string;

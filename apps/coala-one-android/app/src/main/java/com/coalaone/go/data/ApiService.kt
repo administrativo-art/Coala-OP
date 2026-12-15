@@ -27,6 +27,7 @@ interface ApiService {
     @GET("api/stock/mobile-reposition") suspend fun repositions(): Repositions
     @POST("api/stock/mobile-reposition/receive") suspend fun receive(@Body request: ReceiveRequest): Received
     @GET("api/purchasing/local-purchases/withdrawals") suspend fun withdrawals(): Withdrawals
+    @GET("api/purchasing/local-purchases/withdrawals") suspend fun historicalWithdrawals(@Query("unitId") unitId: String, @Query("date") date: String, @Query("cursor") cursor: String? = null): HistoricalWithdrawals
     @GET("api/purchasing/local-purchases/context") suspend fun purchaseContext(): PurchaseContext
     @Multipart @POST("api/financial/inbox/mobile-upload") suspend fun upload(@PartMap fields: Map<String, @JvmSuppressWildcards RequestBody>, @Part documents: List<MultipartBody.Part>, @Header("X-Coala-Local-Owner") expectedOwner: String? = null): UploadResponse
     @GET("api/financial/inbox/mobile-upload/status") suspend fun uploadStatus(@Query("submissionId") submissionId: String): UploadStatusResponse

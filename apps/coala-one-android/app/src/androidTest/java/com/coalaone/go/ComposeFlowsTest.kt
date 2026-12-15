@@ -95,6 +95,18 @@ class ComposeFlowsTest {
             compose.onNodeWithText("Motivo: Compra de gelo").assertExists()
         } finally { Intents.release(); file.delete() }
     }
+    @Test fun historicalWithdrawalLoadsPastEmptyCursorPageAndKeepsDecemberFifth() {
+        compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
+        compose.onNodeWithText("Compra local").performScrollTo().performClick()
+        compose.onAllNodesWithText("Unidade de simulação").onFirst().performScrollTo().performClick()
+        compose.onNodeWithText("Data da sangria (DD/MM/AAAA)").performScrollTo().performTextInput("05/12/2026")
+        compose.onNodeWithText("Buscar nessa data").performScrollTo().performClick()
+        compose.onNodeWithText("Nenhuma sangria livre nesta página. Continue se houver mais resultados.").assertExists()
+        compose.onNodeWithText("Carregar mais sangrias").performScrollTo().performClick()
+        compose.onNodeWithText("Motivo: Compra em 05/12").performScrollTo().performClick()
+        compose.onNodeWithText("05/12/2026", substring = true).assertExists()
+        compose.onNodeWithText("Confirmar compra").assertDoesNotExist()
+    }
     @Test fun simulatedPurchaseSelectsDocumentReviewsDataAndConfirms() {
         val file = File(compose.activity.cacheDir, "capture/instrumented-note.jpg").apply { parentFile!!.mkdirs(); writeBytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1)) }
         val uri = FileProvider.getUriForFile(compose.activity, "${compose.activity.packageName}.files", file)

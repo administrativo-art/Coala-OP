@@ -28,6 +28,9 @@ import { assertCashAuditAuthority, auditFailure, type CashAuditAuthority } from 
 import { hashAudit, type CashAuditRule } from "../cash-audit/contract";
 import type { AuditedEvidence } from "../cash-audit/evidence.server";
 import { proveCashAuditPurchase, proveFiscalIssuer, type ProvenPurchaseLine } from "../cash-audit/purchase-proof";
+import { matchesOccurrenceBinding, revalidateOccurrence } from "../cash-audit/occurrence.server";
+import { hashOccurrence, occurrencePolicyVersion, type AuditTreatment, type OccurrenceBinding } from "../cash-audit/occurrence";
+import { readWithdrawalFinancialOrigin } from "./withdrawal-evidence-origin.server";
 import { findUniqueCountEntry, recheckCountEntry } from "@/features/stock-count/count-entry-proof.server";
 import type { CountEntryProof } from "@/features/stock-count/count-entry-proof";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -49,7 +52,8 @@ const value = <T>(doc: FirebaseFirestore.DocumentSnapshot) => ({ ...doc.data(), 
  */
 export type WithdrawalAuthorization = "user" | "app-pre-link";
 type ConfirmedAppScope = { workspaceId: string; kioskId: string; date: string; fresh: FreshConfirmedAppSource; budget: AppBridgeBudget };
-type CashAuditScope = { kind: "cash-audit"; authority: CashAuditAuthority; ruleId: string; evidence: AuditedEvidence;
+type CashAuditScope = { kind: "cash-audit"; authority: CashAuditAuthority; ruleId: string | null; evidence: AuditedEvidence; occurrence?: OccurrenceBinding;
+  source?: WithdrawalSource; occurrenceTreatment?: AuditTreatment;
   purchase?: { lines: ProvenPurchaseLine[]; countProofs: CountEntryProof[]; ocrHash: string } };
 export type FreshConfirmedAppSource = { fingerprint: string; sources: WithdrawalSource[]; movementBindings: Record<string, string> };
 function appMovementBinding(lines: CashClosureLine[], operatorId: string) {
@@ -241,12 +245,18 @@ export async function classifyCashWithdrawal(id: string, raw: unknown, context: 
 export async function classifyAuditedWithdrawal(scope: CashAuditScope, sourceId: string, fingerprint: string,
   recheck: typeof recheckCountEntry = recheckCountEntry) {
   const config = await db.collection("cashAuditConfigs").doc(scope.authority.workspaceId).get();
-  const rule = (config.get("config.approvedRules") as CashAuditRule[] | undefined)
-    ?.find(row => row.id === scope.ruleId);
+  const message = await db.collection("financialInboxMessages").doc(scope.evidence.messageId).get();
+  const recurring = (config.get("config.approvedRules") as CashAuditRule[] | undefined)?.find(row => row.id === scope.ruleId);
+  const original = scope.source;
+  if (scope.occurrence && (scope.ruleId !== null || !original || original.sourceId !== sourceId
+    || original.fingerprint !== fingerprint || original.unitId !== scope.authority.unitId
+    || original.workspaceId !== scope.authority.workspaceId)) auditFailure("OCCURRENCE_SOURCE_CHANGED");
+  const occurrenceTreatment = scope.occurrence && original
+    ? await revalidateOccurrence(scope.authority, original, scope.evidence, scope.occurrence, message) : undefined;
+  const rule = occurrenceTreatment ?? recurring;
   if (!rule) auditFailure("RULE_MISSING");
-  let prepared = scope;
+  let prepared: CashAuditScope = { ...scope, occurrenceTreatment, purchase: undefined };
   if (rule.kind === "stock_purchase") {
-    const message = await db.collection("financialInboxMessages").doc(scope.evidence.messageId).get();
     const ocr = message.get("mobilePurchaseAnalysis") ?? null;
     const lines = proveCashAuditPurchase(rule, scope.evidence.analysis, ocr, message.get("ocrSnapshot.text") ?? null);
     if (!lines || !scope.evidence.analysis.purchaseDate) auditFailure("PURCHASE_NOT_PROVEN");
@@ -259,7 +269,7 @@ export async function classifyAuditedWithdrawal(scope: CashAuditScope, sourceId:
       quantity: line.countQuantity, quantityUnit: line.quantityUnit })));
     if (countProofs.some(proof => !proof) || new Set(countProofs.map(proof => proof!.movementId)).size !== lines.length)
       auditFailure("COUNT_ENTRY_NOT_UNIQUE");
-    prepared = { ...scope, purchase: { lines, countProofs: countProofs as CountEntryProof[], ocrHash: hashAudit(ocr) } };
+    prepared = { ...prepared, purchase: { lines, countProofs: countProofs as CountEntryProof[], ocrHash: hashAudit(ocr) } };
   }
   const result = await executeWithdrawalClassification(`${scope.authority.unitId}_${scope.evidence.analysis.purchaseDate ?? "invalid"}`,
     { action: "create", sourceId, fingerprint, accountPlanId: rule.accountPlanId, resultCenterId: rule.resultCenterId,
@@ -312,7 +322,7 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     const { closure } = current;
     let actor = context ? { userId: context.decoded.uid, userName: String(context.userDoc.username || "Usuário") } : null;
     let confirmedPreLink: Raw | null = null;
-    let auditRule: CashAuditRule | null = null;
+    let auditRule: AuditTreatment | null = null;
     let fiscalClaim: FirebaseFirestore.DocumentReference | null = null;
     let fiscalClaimExisting: Raw | null = null;
     let auditMessageRef: FirebaseFirestore.DocumentReference | null = null;
@@ -320,10 +330,11 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     if (serviceScope && "kind" in serviceScope) {
       const audit = serviceScope;
       const config = await assertCashAuditAuthority(transaction, audit.authority, closure.date);
-      auditRule = config.approvedRules.find(rule => rule.id === audit.ruleId) ?? null;
+      const recurring = config.approvedRules.find(rule => rule.id === audit.ruleId);
+      auditRule = audit.occurrenceTreatment ?? recurring ?? null;
       const proof = audit.evidence;
-      if (!auditRule || auditRule.unitId !== closure.kioskId || input.action !== "create"
-        || auditRule.kind === "direct_expense" && auditRule.sourceId !== input.sourceId
+      if (!auditRule || input.action !== "create"
+        || (recurring && (recurring.unitId !== closure.kioskId || recurring.kind === "direct_expense" && recurring.sourceId !== input.sourceId))
         || input.accountPlanId !== auditRule.accountPlanId || input.resultCenterId !== auditRule.resultCenterId
         || input.description !== auditRule.description || proof.analysis.supplierTaxId !== auditRule.supplierTaxId
         || proof.analysis.purchaseDate !== closure.date || !proof.fiscalProtocol) auditFailure("RULE_NOT_PROVEN");
@@ -338,7 +349,12 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
       auditMessageRef = message.ref;
       if (sourceEvidence.get("workspaceId") !== closure.workspaceId || sourceEvidence.get("unitId") !== closure.kioskId
         || sourceEvidence.get("businessDate") !== closure.date || sourceEvidence.get("source.fingerprint") !== input.fingerprint
-        || !((sourceEvidence.get("submissionIds") as string[] | undefined) ?? []).includes(proof.messageId)
+        || JSON.stringify(sourceEvidence.get("submissionIds")) !== JSON.stringify([proof.messageId])
+        || message.get("workspaceId") !== closure.workspaceId || message.get("unitId") !== closure.kioskId
+        || message.get("withdrawalEvidence.fingerprint") !== input.fingerprint
+        || message.get("cashEvidenceIdentity") !== archive.get("cashEvidenceIdentity")
+        || archive.get("workspaceId") !== closure.workspaceId || archive.get("unitId") !== closure.kioskId
+        || archive.get("businessDate") !== closure.date
         || message.get("cashAuditAnalysis.analysisHash") !== proof.analysisHash
         || hashAudit(proof.analysis) !== proof.analysisHash || message.get("cashAuditAnalysis.fiscalProtocol") !== proof.fiscalProtocol
         || message.get("cashAuditAnalysis.sha256") !== proof.sha256
@@ -346,6 +362,9 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
         || JSON.stringify(message.get("cashAuditAnalysis.verificationReceiptSha256s")) !== JSON.stringify([proof.sha256])
         || archive.get("sha256") !== proof.sha256
         || archive.get("status") !== "stored" || archive.get("sourceId") !== input.sourceId) auditFailure("EVIDENCE_CHANGED");
+      if (audit.occurrence && (config.classificationPolicy !== occurrencePolicyVersion
+        || !matchesOccurrenceBinding(audit.authority, { sourceId: input.sourceId, fingerprint: input.fingerprint }, proof, audit.occurrence, message)))
+        auditFailure("OCCURRENCE_EVIDENCE_CHANGED");
       if (audit.purchase && (hashAudit(message.get("mobilePurchaseAnalysis") ?? null) !== audit.purchase.ocrHash
         || !proveCashAuditPurchase(auditRule, proof.analysis, message.get("mobilePurchaseAnalysis") ?? null,
           message.get("ocrSnapshot.text") ?? null))) auditFailure("PURCHASE_CHANGED");
@@ -455,6 +474,9 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
       || auditRule?.kind === "direct_expense" && serviceScope.evidence.analysis.amountCents !== source.amountCents
       || serviceScope.evidence.analysis.purchaseDate !== source.settledOn || serviceScope.evidence.analysis.supplierTaxId !== auditRule?.supplierTaxId))
       auditFailure("AMOUNT_OR_SOURCE_MISMATCH");
+    if (serviceScope && "kind" in serviceScope && !previous?.active && !claim?.active
+      && (await readWithdrawalFinancialOrigin({ ...source, date: source.settledOn }, transaction)).kind !== "open")
+      auditFailure("EXISTING_FINANCIAL_ORIGIN_UNPROVEN");
     if (previous?.active || claim?.active) {
       const same = previous?.active && claim?.active && previous.source.fingerprint === source.fingerprint
         && previous.expenseGuard === claim.expenseGuard && previous.expenseId === claim.expenseId
@@ -497,6 +519,9 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     const catalog = await readClassificationCatalog(transaction, source,
       input.action === "create" ? input.accountPlanId : String(oldExpense.accountPlan || oldExpense.accountId || ""),
       input.action === "create" ? input.resultCenterId : String(oldExpense.resultCenterId || ""), auditRule?.kind);
+    if (serviceScope && "kind" in serviceScope && serviceScope.occurrence
+      && hashOccurrence({ account: catalog.accountPlanName, center: catalog.resultCenterName }) !== serviceScope.occurrence.selectionHash)
+      auditFailure("OCCURRENCE_CATALOG_CHANGED");
     const date = Timestamp.fromDate(new Date(`${source.settledOn}T12:00:00.000Z`));
     const patch: Raw = { workspaceId: source.workspaceId, status: "paid", paidAt: date, paymentState: "paid",
       plannedPaymentMethodType: "cash", plannedPaymentMethodLabel: "Dinheiro — sangria do PDV",
@@ -518,6 +543,9 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
         localPurchaseDate: source.settledOn, localPurchaseFundingSource: "cash_withdrawal", localPurchaseWithdrawalSourceId: source.sourceId } : {}),
       supplier: serviceScope && "kind" in serviceScope ? String(serviceScope.evidence.analysis.supplierName || "") : "",
       ...(serviceScope && "kind" in serviceScope ? { cashAuditProof: { ruleId: serviceScope.ruleId, ruleVersion: serviceScope.authority.rulesVersion,
+        decisionOrigin: serviceScope.occurrence ? "documented_occurrence" : "approved_rule",
+        ...(serviceScope.occurrence ? { policy: serviceScope.occurrence.policy, model: serviceScope.occurrence.model, planHash: serviceScope.occurrence.planHash,
+          catalogHash: serviceScope.occurrence.catalogHash } : {}),
         evidenceId: serviceScope.evidence.archiveId, evidenceSha256: serviceScope.evidence.sha256,
         fiscalProtocol: serviceScope.evidence.fiscalProtocol } } : {}),
       createdBy: actor.userId, ...(serviceScope && "kind" in serviceScope ? { createdByNamespace: "system.executors" } : {}),
@@ -529,7 +557,8 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     const classification: WithdrawalClassification = { source, expenseId, ...catalog,
       description: String(expense.description), createdExpense: input.action === "create", changeReturnedCents, active: true, revision,
       ...(serviceScope && "kind" in serviceScope ? { auditEvidence: { messageId: serviceScope.evidence.messageId,
-        archiveId: serviceScope.evidence.archiveId, sha256: serviceScope.evidence.sha256, ruleVersion: serviceScope.authority.rulesVersion } } : {}),
+        archiveId: serviceScope.evidence.archiveId, sha256: serviceScope.evidence.sha256, ruleVersion: serviceScope.authority.rulesVersion,
+        ...(serviceScope.occurrence ? { planHash: serviceScope.occurrence.planHash, policy: serviceScope.occurrence.policy } : {}) } } : {}),
       ...(localPurchaseId ? { localPurchaseId, localPurchaseSupplierName: String(expense.supplier || expense.description || "Compra local") } : {}),
       ...(changeReturnedCents > 0 && changeSupplyEvidence ? { changeSupplyEvidence } : {}),
       updatedAt: now, updatedBy: actor.userId, expenseGuard: sourceExpenseGuard(expense),

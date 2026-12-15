@@ -1,12 +1,12 @@
 # Fechamento de caixa: sincronização PDV e contagem
 
-**Auditoria quinzenal candidata de 14/12/2026.** O [executor da fase 2](cash-audit.md) usa a foto original da fase 1, classifica apenas com regra aprovada e prova suficiente, e tenta finalizar o operador usando as guardas existentes. Efeito incerto, falta de prova ou pendência da contagem preserva o fechamento aberto. O código local ainda não foi implantado nem ativado; as notas históricas abaixo descrevem o comportamento anterior.
+O [executor quinzenal](cash-audit.md) usa o original da foto vinculada à sangria, aplica a classificação quando as provas e os cadastros permitem e tenta finalizar o operador pelas guardas existentes. No modo por ocorrência, uma regra recorrente aplicável tem prioridade. A compra pode avançar com nota e entrada original da contagem comprovadas. Despesa direta por ocorrência fica em revisão até a comprovação fiscal independente da natureza do serviço. Efeito incerto, prova ausente ou contagem pendente mantém o fechamento aberto.
 
-## Nota da sangria no aplicativo — candidata de 14/12/2026
+## Nota da sangria no aplicativo
 
-A foto passa a ser evidência documental vinculada à identidade canônica da sangria em `cashWithdrawalEvidence`, com original no Acervo e OCR separado. `awaiting_audit` significa tratamento financeiro pendente: não é compra, despesa paga, estoque ou classificação concluída. Esta entrega não muda as guardas de finalização/aprovação, snapshot PDV, contagem nem a classificação manual. O aplicativo não confirma uma compra nesse ramo.
+A foto entra no Acervo original e em `cashWithdrawalEvidence`, com OCR separado. `awaiting_audit` indica tratamento financeiro pendente. O aplicativo registra a foto e o dia original; a classificação manual e as guardas de aprovação, finalização e contagem permanecem disponíveis.
 
-O [percurso da captura](purchasing-order-receipt.md#sangria-captura-documental--candidata-de-14122026) e o [plano em duas fases](../../planos/plano-auditoria-quinzenal-caixa-sangrias.md) distinguem a publicação atual da futura auditoria e realização do fechamento pelo agente, que serão configuradas depois. Nenhum scheduler ou política diferida foi ativado.
+A [captura histórica](purchasing-order-receipt.md#sangria-captura-documental) seleciona sangria de um dia coberto e preserva a data operacional. Foto nova de uma janela já auditada antecipa o dia original na fila do executor; o primeiro ciclo de reavaliação pode ocorrer antes da próxima janela quinzenal. A agenda continua em [auditoria quinzenal](cash-audit.md).
 
 **Mobile atual (2026-10-11):** somente [Coala Go Kotlin](../../../apps/coala-one-android/README.md), package `coalaone.go`, Android8+. Usuário confirmou ausência de usuários e autorizou retirar Expo/instalador antigo. Download preparado em `/app/CoalaGo.apk`, versão0.2.0/code4, página `/app` com botão "Baixar Coala Go". Trechos históricos que citam Expo/coala-notas descrevem a implementação retirada; IDs de negócio `coala-notas-android` permanecem por compatibilidade, sem migração de dados. Homologação física/integrada e publicação continuam separadas; ver [matriz](../coala-go-parity.md).
 

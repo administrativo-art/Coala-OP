@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { cashAuditConfigSchema, cashAuditConfigInputSchema, dueCashAuditWindow, cashAuditWindowForDay, auditDayInWindow, hashAudit } from "../../src/features/financial/cash-audit/contract";
 
 const config = cashAuditConfigSchema.parse({ enabled: true, unitIds: ["matriz"], firstRunDate: "2026-12-15",
-  intervalDays: 15, timeZone: "America/Belem", pageDays: 2, maxModelCalls: 10, approvedRules: [], rulesVersion: hashAudit([]) });
+  intervalDays: 15, timeZone: "America/Belem", pageDays: 2, maxModelCalls: 10, classificationPolicy: "documented_occurrence_v1", approvedRules: [], rulesVersion: hashAudit([]) });
 test("windows stay anchored through delayed executions", () => {
   assert.deepEqual(dueCashAuditWindow(config, "2026-12-14", 0), null);
   const first = dueCashAuditWindow(config, "2027-01-20", 0)!;
@@ -22,6 +22,16 @@ test("PUT accepts rules without a digest and rejects a mismatched legacy digest"
   assert.equal(cashAuditConfigInputSchema.safeParse(withoutHash).success, true);
   assert.equal(cashAuditConfigInputSchema.safeParse({ ...withoutHash, rulesVersion: "0".repeat(64) }).success, false);
   assert.equal(cashAuditConfigSchema.safeParse({ ...withoutHash, rulesVersion: hashAudit(withoutHash.approvedRules) }).success, true);
+});
+test("documented occurrence policy is explicit and accepts zero approved rules", () => {
+  const { rulesVersion: _rulesVersion, classificationPolicy: _classificationPolicy, ...withoutHash } = config;
+  assert.equal(cashAuditConfigInputSchema.safeParse(withoutHash).success, false);
+  assert.equal(cashAuditConfigSchema.safeParse({ ...withoutHash, rulesVersion: hashAudit([]) }).success, false);
+  assert.equal(cashAuditConfigInputSchema.parse({ ...withoutHash, enabled: false }).classificationPolicy, undefined);
+  const occurrence = cashAuditConfigInputSchema.parse({ ...withoutHash, classificationPolicy: "documented_occurrence_v1" });
+  assert.equal(occurrence.enabled, true);
+  assert.deepEqual(occurrence.approvedRules, []);
+  assert.equal(cashAuditConfigInputSchema.safeParse({ ...withoutHash, classificationPolicy: "unapproved_rule" }).success, false);
 });
 
 test("server supplies finite visit and model caps and rejects expansion above maxima", () => {
