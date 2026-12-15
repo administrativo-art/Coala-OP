@@ -73,7 +73,7 @@ import { CentsInput } from "./cents-input";
 import { CashControlNavigation } from "./cash-control-navigation";
 import { CashFlowStepper } from "./cash-flow-stepper";
 
-type Props = { kioskId: string; date: string; sessionId?: string };
+type Props = { kioskId: string; date: string; sessionId?: string; sourceId?: string };
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 type CashClosureApiPayload = CashClosureWithLines & {
   created?: boolean;
@@ -142,7 +142,7 @@ function ChannelIcon({ line }: { line: CashClosureLine }) {
   return <CreditCard className="h-[19px] w-[19px] text-ds-info" />;
 }
 
-export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
+export function CashClosureDayPage({ kioskId, date, sessionId, sourceId }: Props) {
   const router = useRouter();
   const { firebaseUser, permissions } = useAuth();
   const api = useAuthenticatedApi();
@@ -640,7 +640,7 @@ export function CashClosureDayPage({ kioskId, date, sessionId }: Props) {
     {!countingSessionId && data.closure.status !== "approved" && <div className="flex items-center justify-between gap-3 rounded-xl border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-[12.5px] text-ds-alert-ink"><span>O acesso direto permite informar os valores do Caixa, mas a conferência do Financeiro e a finalização só ficam disponíveis dentro de uma sessão de contagem.</span><Button asChild size="sm" variant="outline" className="shrink-0 border-ds-alert-border bg-white"><Link href="/dashboard/financial/cash-closures/sessions/new">Abrir sessão</Link></Button></div>}
 
     {data.closure.source.unknownPaymentNames.length > 0 && <div className="rounded-[14px] border border-ds-alert-border bg-ds-warn-bg px-4 py-3 text-[13px] text-ds-alert-ink"><strong>Formas não mapeadas:</strong> {data.closure.source.unknownPaymentNames.join(", ")}</div>}
-    <CashWithdrawalsPanel key={data.closure.id} data={data} editable={!working} />
+    <CashWithdrawalsPanel key={data.closure.id} data={data} editable={!working} initialSourceId={sourceId} />
     {data.closure.finalizedOperatorCount > 0 && <Card className="rounded-2xl border-ds-border shadow-[0_2px_10px_rgba(15,23,42,.04)]">
       <CardHeader className="pb-3"><CardTitle className="text-base">{countingSessionIds.length > 0 ? "Sessão da contagem" : "Referência do depósito"}</CardTitle></CardHeader>
       <CardContent className="flex flex-wrap items-center justify-between gap-3">

@@ -63,3 +63,18 @@ VALOR LÍQUIDO 110,00`;
   assert.equal(chooseMobileOcrFallback(analysis, 1), "visual");
   assert.equal(parseMobilePurchaseOcr(service.replace(/PRESTADOR DE SERVIÇOS[\s\S]*DATA DE EMISSÃO/, "DATA DE EMISSÃO"))?.supplierTaxId, null);
 });
+
+test("OCR identifies the issuer by fiscal role, even when the recipient comes first", () => {
+  const rest = receipt.split("\n").slice(2).join("\n");
+  const issuer = "IDENTIFICAÇÃO DO EMITENTE\nMERCADO EXEMPLO\nCNPJ 11.222.333/0001-81";
+  const recipient = "DESTINATÁRIO / REMETENTE\nCOMPRADOR TESTE\nCNPJ 11.222.333/0002-62";
+  for (const header of [`${issuer}\n${recipient}`, `${recipient}\n${issuer}`]) {
+    const analysis = parseMobilePurchaseOcr(`${header}\n${rest}`);
+    assert.equal(analysis?.supplierTaxId, "11222333000181");
+    assert.equal(analysis?.supplierName, "MERCADO EXEMPLO");
+    assert.equal(chooseMobileOcrFallback(analysis, 1, true), "visual", "company_payment still needs independent fiscal evidence");
+  }
+  assert.equal(parseMobilePurchaseOcr(`${recipient}\n${rest}`)?.supplierTaxId, null);
+  assert.equal(parseMobilePurchaseOcr(`CNPJ 11.222.333/0002-62\n${receipt}`)?.supplierTaxId, null);
+  assert.equal(parseMobilePurchaseOcr(`${issuer} 11.111.111/0001-91\n${recipient}\n${rest}`)?.supplierTaxId, null);
+});

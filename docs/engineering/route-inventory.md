@@ -108,7 +108,7 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | --- | --- | --- |
 | `dashboard/expiry` | [page.tsx](../../src/app/dashboard/expiry/page.tsx) | [expiry-control.tsx](../../src/components/expiry-control.tsx) |
 
-## financial (37)
+## financial (38)
 
 | Pasta sob `src/app` | Arquivo | Próximo ponto direto |
 | --- | --- | --- |
@@ -118,6 +118,7 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/[day]/page.tsx) | [cash-closure-day-page.tsx](../../src/features/financial/cash-closures/components/cash-closure-day-page.tsx) |
 | `dashboard/financial/cash-closures/[kioskId]/[year]/[month]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/[kioskId]/[year]/[month]/page.tsx) | [cash-closure-calendar-page.tsx](../../src/features/financial/cash-closures/components/cash-closure-calendar-page.tsx) |
 | `dashboard/financial/cash-closures/[kioskId]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/[kioskId]/page.tsx) | [cash-closure-months-page.tsx](../../src/features/financial/cash-closures/components/cash-closure-months-page.tsx) |
+| `dashboard/financial/cash-closures/fortnightly` | [page.tsx](../../src/app/dashboard/financial/cash-closures/fortnightly/page.tsx) | [cash-audit-page.tsx](../../src/features/financial/cash-audit/cash-audit-page.tsx) |
 | `dashboard/financial/cash-closures` | [page.tsx](../../src/app/dashboard/financial/cash-closures/page.tsx) | [cash-closures-overview-page.tsx](../../src/features/financial/cash-closures/components/cash-closures-overview-page.tsx) |
 | `dashboard/financial/cash-closures/sessions/[sessionId]` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/[sessionId]/page.tsx) | [legacy-cash-route.tsx](../../src/features/financial/cash-counting-sessions/components/legacy-cash-route.tsx) |
 | `dashboard/financial/cash-closures/sessions/new` | [page.tsx](../../src/app/dashboard/financial/cash-closures/sessions/new/page.tsx) | [legacy-cash-route.tsx](../../src/features/financial/cash-counting-sessions/components/legacy-cash-route.tsx) |
@@ -371,4 +372,4 @@ Gerado de `src/app/dashboard/**/page.tsx` por `scripts/generate-route-inventory.
 | `dashboard/users/inactive` | [page.tsx](../../src/app/dashboard/users/inactive/page.tsx) | [inactive-users-screen.tsx](../../src/components/inactive-users-screen.tsx) |
 | `dashboard/users` | [page.tsx](../../src/app/dashboard/users/page.tsx) | Redireciona para `/dashboard/dp/collaborators` |
 
-Total: **189 páginas** no checkout usado para a geração.
+Total: **190 páginas** no checkout usado para a geração.

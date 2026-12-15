@@ -29,7 +29,7 @@ const issueCopy: Record<string, string> = {
 };
 
 /** One bounded request per closure, never one per operator or per keystroke. */
-export function CashWithdrawalsPanel({ data, editable, operatorId: operatorScopeId }: { data: CashClosureWithLines; editable: boolean; operatorId?: string }) {
+export function CashWithdrawalsPanel({ data, editable, operatorId: operatorScopeId, initialSourceId }: { data: CashClosureWithLines; editable: boolean; operatorId?: string; initialSourceId?: string }) {
   const { permissions, isDefaultAdmin } = useAuth();
   const api = useAuthenticatedApi();
   const expensePermissions = permissions.financial?.expenses;
@@ -77,13 +77,18 @@ export function CashWithdrawalsPanel({ data, editable, operatorId: operatorScope
     const controller = new AbortController();
     setLoading(true); setError(""); setPayload(null); setSelected(null);
     void api<Payload>(path, { signal: controller.signal, fallbackError: "Não foi possível consultar as sangrias." })
-      .then(result => { if (!controller.signal.aborted) setPayload(result); })
+      .then(result => { if (!controller.signal.aborted) { setPayload(result); if (initialSourceId && result.sources.some(row => row.sourceId === initialSourceId)) setSelected(initialSourceId); } })
       .catch(caught => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Falha na consulta."); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [api, path, canView, reload, data.closure.sourceHash]);
+  }, [api, path, canView, reload, data.closure.sourceHash, initialSourceId]);
 
   const source = payload?.sources.find(row => row.sourceId === selected && (!operatorScopeId || row.operatorId === operatorScopeId));
+  useEffect(() => {
+    if (!payload || !initialSourceId || !payload.sources.some(row => row.sourceId === initialSourceId)) return;
+    const frame = requestAnimationFrame(() => document.getElementById("sangria-da-auditoria")?.scrollIntoView({ block: "center" }));
+    return () => cancelAnimationFrame(frame);
+  }, [payload, initialSourceId]);
   const classification = payload?.classifications.find(row => row.sourceId === selected && (!operatorScopeId || row.operatorId === operatorScopeId));
   const active = classification?.active === true;
   const operatorId = source?.operatorId ?? classification?.operatorId;
@@ -123,7 +128,7 @@ export function CashWithdrawalsPanel({ data, editable, operatorId: operatorScope
           const localPurchaseId = link?.localPurchaseId ?? preLink?.expenseId ?? null;
           const name = data.operators.find(operator => operator.operatorId === row.operatorId)?.operatorName ?? row.operatorId;
           const pdvReason = "pdvReason" in row && typeof row.pdvReason === "string" ? row.pdvReason : null;
-          return <div key={row.sourceId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+          return <div key={row.sourceId} id={row.sourceId === initialSourceId ? "sangria-da-auditoria" : undefined} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm">
             <div><p className="font-medium">{name} · <span className="font-ds-mono font-bold tabular-nums">{formatBRL(row.amountCents)}</span></p><p className="text-muted-foreground">{row.removed ? "Removida do PDV: desfaça o vínculo anterior" : !row.identityVerified ? "Identificador ainda não comprovado: sincronize o PDV" : link?.fingerprint === row.fingerprint ? `${link.accountPlanName} · ${link.resultCenterName}` : preLink ? `Compra local de ${preLink.supplierName} aguardando conciliação` : "Classificação pendente ou origem alterada"}</p>
               {!row.removed && <p className="text-muted-foreground"><span className="font-medium text-foreground">Justificativa informada no PDV:</span> {pdvReason ?? "Não informada"}</p>}</div>
             <div className="flex gap-2">{localPurchaseId && <Button asChild variant="outline" size="sm"><Link href={`/dashboard/purchasing/orders?localPurchase=${encodeURIComponent(localPurchaseId)}`}>Ver compra</Link></Button>}

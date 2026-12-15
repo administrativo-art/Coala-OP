@@ -273,6 +273,7 @@ export type CashClosure = {
   submittedBy: string | null;
   approvedAt: string | null;
   approvedBy: string | null;
+  approvedByNamespace?: "main.users" | "system.executors";
   approvalReason: string | null;
   reopenedAt: string | null;
   reopenedBy: string | null;
@@ -314,6 +315,7 @@ export type CashClosureOperator = {
   approvedWithDivergence: boolean;
   approvedAt: string | null;
   approvedBy: string | null;
+  approvedByNamespace?: "main.users" | "system.executors";
   reopenedAt: string | null;
   reopenedBy: string | null;
   reopenedReason: string | null;
@@ -403,6 +405,7 @@ export type CashClosureAuditLog = {
   newValue?: unknown;
   reason?: string | null;
   userId: string;
+  actorNamespace?: "main.users" | "system.executors";
   userName: string;
   createdAt: string;
 };
@@ -410,6 +413,7 @@ export type CashClosureAuditLog = {
 export type CashClosureActor = {
   userId: string;
   userName: string;
+  namespace?: "main.users" | "system.executors";
 };
 
 export type CashClosureDraftLineInput = {

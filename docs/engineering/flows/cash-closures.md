@@ -1,5 +1,7 @@
 # Fechamento de caixa: sincronização PDV e contagem
 
+**Auditoria quinzenal candidata de 14/12/2026.** O [executor da fase 2](cash-audit.md) usa a foto original da fase 1, classifica apenas com regra aprovada e prova suficiente, e tenta finalizar o operador usando as guardas existentes. Efeito incerto, falta de prova ou pendência da contagem preserva o fechamento aberto. O código local ainda não foi implantado nem ativado; as notas históricas abaixo descrevem o comportamento anterior.
+
 ## Nota da sangria no aplicativo — candidata de 14/12/2026
 
 A foto passa a ser evidência documental vinculada à identidade canônica da sangria em `cashWithdrawalEvidence`, com original no Acervo e OCR separado. `awaiting_audit` significa tratamento financeiro pendente: não é compra, despesa paga, estoque ou classificação concluída. Esta entrega não muda as guardas de finalização/aprovação, snapshot PDV, contagem nem a classificação manual. O aplicativo não confirma uma compra nesse ramo.
@@ -265,3 +267,7 @@ UI focal dos achados7/8: a consulta usa o hash original do apply, nunca o GET do
 
 
 Os endpoints PDV `getSangria/{dataApartirDe}` e `getSuprimento/{dataApartirDe}` devolvem lote **a partir** da data, podendo incluir dias posteriores. No modo estrito, o parser primeiro comprova filial, data/calendário/horário e valor interpretáveis de todos os registros da filial solicitada, e deduplica por identidade antes de selecionar o dia exato. Conflitos até em outro dia impedem certificar cobertura; data desconhecida nunca é descartada como se fosse outro dia. Registros de outra filial só são ignorados antes dos dados quando sua filial é válida e distinta. Catálogo/envelope/limites estritos continuam vigentes; suprimento com forma0 continua aceito. A coleta de uma janela de dois dias filtra cada resposta cumulativa pelo respectivo dia, sem duplicar movimentos/receita nem incorporar o dia seguinte. Não há novos requests, índices ou escritas por essa seleção, apenas validação local do lote já limitado. O modo permissivo legado conserva o recorte prévio; não certifica cobertura estrita.
+
+## Recuperação da auditoria quinzenal (14/12/2026)
+
+Quando a compra de uma sangria já pagou a despesa, mas a prova de entrada da contagem mudou após o commit financeiro, `cashAuditSagas` fica `uncertain` e a guarda de fechamento continua bloqueando. A [auditoria quinzenal](cash-audit.md) expõe consulta e recuperação administrativa versionada, com revalidação de prova única, claims históricos impedidos e log transacional; não estorna a despesa nem escreve estoque.

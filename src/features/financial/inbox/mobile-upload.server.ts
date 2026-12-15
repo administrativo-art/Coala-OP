@@ -480,7 +480,7 @@ export async function cancelFinancialMobileUpload(params: { actor: ServerUserCon
     }
     if (snapshot.get("mobilePurchaseWorkflow") === CASH_WITHDRAWAL_WORKFLOW) {
       assertCashEvidenceReadAccess(snapshot.data()!, actor);
-      return { ...cashEvidenceResponse(reference.id, snapshot.data()!), cancellation: "already_received" as const };
+      return { ...await cashEvidenceResponse(reference.id, snapshot.data()!), cancellation: "already_received" as const };
     }
     if (snapshot.get("localPurchaseId")) {
       throw new AppError({ code: "FINANCIAL_INBOX_MOBILE_CANCEL_CONFIRMED", kind: "CONFLICT", safeMessage: "A compra já foi confirmada; peça o estorno em Compras." });
