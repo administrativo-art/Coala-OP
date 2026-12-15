@@ -95,7 +95,7 @@ test("CLI recusa comandos aposentados antes de autenticar e preserva ajuda dos c
     const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', '--import', preload,
       'scripts/financial/coala-authenticated-payment.mts', ...args], {
       cwd: fileURLToPath(new URL('../../../', import.meta.url)), encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024,
-      env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: directory, TMPDIR: directory, USER: 'offline-test' },
+      env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: directory, TMPDIR: directory, USER: 'offline-test', NODE_ENV: 'test' },
     });
     for (const command of ['ccg-gtin-lookup', 'ccg-wsdl-discovery']) {
       const result = run([command, '--email', 'operator@example.invalid']);
