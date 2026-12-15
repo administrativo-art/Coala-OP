@@ -15,7 +15,8 @@ import { safeInterPaymentError } from "@/lib/integrations/inter/payment-error";
 import { cancelInterBarcodePayment, findInterBarcodePaymentsByCode, getInterBarcodePayment, mapInterBarcodeStatus, submitInterBarcodePayment } from "@/lib/integrations/inter/barcode-payments.server";
 import { getInterPixStatus, mapInterPixStatus, submitInterPix } from "@/lib/integrations/inter/pix-payments.server";
 import { listInterStatementEntries } from "@/lib/integrations/inter/statements.server";
-import { maskPaymentBarcode, normalizePaymentBarcode, normalizedBankSlipLine } from "@/features/financial/inbox/parser";
+import { maskPaymentBarcode, normalizePaymentBarcode } from "@/features/financial/inbox/parser";
+import { evaluateReplacementBankPreflight, type ReplacementBankObservation } from "./replacement-preflight";
 import { paymentBarcodeHash } from "@/features/financial/inbox/document-identity";
 import { assertExpenseBoletoTarget, expenseBoletoAttachmentId, expenseBoletoSchema } from "./expense-boleto";
 import { governmentCollectionBarcode, inboxBarcodePaymentPreparationSchema, validatedCollectionBarcode } from "./inbox-barcode";
@@ -855,6 +856,33 @@ function assertExpenseBoletoCancellationTarget(request: BankPaymentRequest, repl
   }
 }
 
+async function observeExpenseBoletoReplacementBank(request: BankPaymentRequest, scheduledFor: string) {
+  if (request.paymentRail !== "barcode" || !request.interRequestId) {
+    throw new PaymentRequestCancellationError("A solicitação não possui boleto e código bancário para conferência.");
+  }
+  let observation: ReplacementBankObservation;
+  try {
+    const payment = await getInterBarcodePayment(request.interRequestId);
+    observation = payment ? { state: "observed", payment } : { state: "not_found" };
+  } catch {
+    observation = { state: "unavailable" };
+  }
+  return evaluateReplacementBankPreflight({
+    requestId: request.id, interRequestId: request.interRequestId, amount: request.amount,
+    barcode: request.barcodeSnapshot.code, beneficiaryDocument: request.barcodeSnapshot.beneficiaryDocument,
+    dueDate: request.barcodeSnapshot.dueDate, scheduledFor,
+  }, observation, new Date().toISOString());
+}
+
+/** Live read only. The replacement still revalidates this evidence before its journal. */
+export async function preflightExpenseBoletoReplacement(request: BankPaymentRequest, scheduledFor: string, workspaceId: string) {
+  if (request.workspaceId !== workspaceId || request.workspaceId !== WORKSPACE_ID) {
+    throw new PaymentRequestCancellationError("A solicitação não pertence ao ambiente financeiro ativo.");
+  }
+  assertExpenseBoletoCancellationTarget(request, scheduledFor);
+  return observeExpenseBoletoReplacementBank(request, scheduledFor);
+}
+
 export async function cancelAndReplaceExpenseBoletoPaymentRequest(
   id: string,
   replacementScheduledFor: string,
@@ -880,19 +908,8 @@ export async function cancelAndReplaceExpenseBoletoPaymentRequest(
   const replaceAlreadyCancelled = initial.bankCancellation?.alreadyCancelledAtStart === true
     || (rejectedCancelledExpenseBoleto(initial) && !initial.bankCancellation);
   if (replaceAlreadyCancelled) {
-    const observed = await getInterBarcodePayment(initial.interRequestId!).catch(() => null);
-    const expectedLine = normalizedBankSlipLine(initial.barcodeSnapshot!.code);
-    const observedLine = normalizedBankSlipLine(String(observed?.codigoBarra ?? ""));
-    if (!observed || String(observed.statusPagamento ?? "").trim().toUpperCase() !== "CANCELADO"
-      || observed.codigoTransacao !== initial.interRequestId
-      || !expectedLine || observedLine !== expectedLine
-      || !Number.isFinite(observed.valorNominal)
-      || Math.round(Number(observed.valorNominal) * 100) !== Math.round(initial.amount * 100)
-      || (observed.valorPago != null && (!Number.isFinite(observed.valorPago) || observed.valorPago !== 0))
-      || !initial.barcodeSnapshot!.beneficiaryDocument
-      || normalizeBrazilianDocument(observed.cpfCnpjBeneficiario) !== initial.barcodeSnapshot!.beneficiaryDocument
-      || (observed.dataVencimentoTitulo && observed.dataVencimentoTitulo.slice(0, 10) !== initial.barcodeSnapshot!.dueDate)
-      || (observed.dataVencimentoDigitada && observed.dataVencimentoDigitada.slice(0, 10) !== initial.barcodeSnapshot!.dueDate)) {
+    const preflight = await observeExpenseBoletoReplacementBank(initial, replacementScheduledFor);
+    if (!preflight.eligible) {
       throw new PaymentRequestCancellationError("O Inter não confirmou a ordem cancelada com a mesma identidade e valor. Nenhuma nova solicitação foi criada.");
     }
   }
