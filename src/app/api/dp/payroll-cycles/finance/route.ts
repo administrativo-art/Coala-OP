@@ -13,7 +13,7 @@ import { rethrowServerAuthenticationFailure } from '@/lib/server-authentication-
 
 export const runtime = 'nodejs'; export const dynamic = 'force-dynamic';
 const getSchema = z.union([payrollFinanceStatusSchema, payrollFinancePreviewSchema]);
-const getContract = defineSecurityContract({ schemaVersion: 1, id: 'dp.payroll-cycles.finance.read', version: 1,
+const getContract = defineSecurityContract({ schemaVersion: 1, id: 'dp.payroll-cycles.finance.read', version: 2,
   surface: { method: 'GET', path: '/api/dp/payroll-cycles/finance' }, exposure: 'authenticated', identity: { kind: 'active-user' },
   authorization: { kind: 'custom', strategy: 'payroll-regional-payment-status' }, resourceScope: { kind: 'workspace' },
   input: { kind: 'schema', schema: 'dp.payroll-finance.status', unknownFields: 'reject' },
