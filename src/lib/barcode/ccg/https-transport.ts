@@ -8,6 +8,7 @@ import type { CcgIssuerScope, CcgManagedCredential, CcgManagedIdentityResolver, 
 import { CCG_PUBLIC_AUTHORITIES } from './public-trust';
 import { serializeCcgRequest } from './soap';
 import { parseCcgSoapResponse } from './response';
+import { ccgMimeCategory } from './response-details';
 
 export const CCG_WSDL_URL = `${CCG_ENDPOINT}?WSDL`;
 const host = new URL(CCG_ENDPOINT).hostname;
@@ -64,24 +65,26 @@ function boundedRequest(agent: Agent, signal: AbortSignal, request: typeof nativ
       minVersion: 'TLSv1.2', checkServerIdentity, headers };
     const req = request(new URL(soap ? CCG_ENDPOINT : CCG_WSDL_URL), options, response => {
       const status = response.statusCode ?? 0;
-      if (status >= 300 && status < 400) { safeReject(new CcgError('REDIRECT_REFUSED')); req.destroy(); return; }
-      if (status < 100 || status > 599) { safeReject(new CcgError('TRANSPORT_FAILED')); req.destroy(); return; }
-      const length = response.headers['content-length'], encoding = response.headers['content-encoding'];
-      if ((length && (!/^\d+$/.test(length) || Number(length) > CCG_MAX_RESPONSE_BYTES)) || (encoding && encoding !== 'identity')) {
-        safeReject(new CcgError('RESPONSE_TOO_LARGE')); req.destroy(); return;
-      }
       const contentType = String(response.headers['content-type'] ?? '');
+      const details = { stage: 'http' as const, statusCode: status, mime: ccgMimeCategory(contentType) };
+      if (status >= 300 && status < 400) { safeReject(new CcgError('REDIRECT_REFUSED', undefined, { ...details, reason: 'status' })); req.destroy(); return; }
+      if (status < 100 || status > 599) { safeReject(new CcgError('TRANSPORT_FAILED', undefined, { ...details, reason: 'status' })); req.destroy(); return; }
+      const length = response.headers['content-length'], encoding = response.headers['content-encoding'];
+      if (length && (!/^\d+$/.test(length) || Number(length) > CCG_MAX_RESPONSE_BYTES)) {
+        safeReject(new CcgError('RESPONSE_TOO_LARGE', undefined, { ...details, reason: /^\d+$/.test(length) ? 'size' : 'length' })); req.destroy(); return;
+      }
+      if (encoding && encoding !== 'identity') { safeReject(new CcgError('RESPONSE_TOO_LARGE', undefined, { ...details, reason: 'encoding' })); req.destroy(); return; }
       if (soap && status === 200 && !/^application\/soap\+xml(?:;|$)/i.test(contentType)) {
-        safeReject(new CcgError('XML_INVALID')); req.destroy(); return;
+        safeReject(new CcgError('XML_INVALID', undefined, { ...details, reason: 'mime' })); req.destroy(); return;
       }
       const chunks: Buffer[] = []; let size = 0;
       response.on('data', (chunk: Buffer) => {
         size += chunk.length;
-        if (size > CCG_MAX_RESPONSE_BYTES) { safeReject(new CcgError('RESPONSE_TOO_LARGE')); req.destroy(); return; }
+        if (size > CCG_MAX_RESPONSE_BYTES) { safeReject(new CcgError('RESPONSE_TOO_LARGE', undefined, { ...details, reason: 'size' })); req.destroy(); return; }
         chunks.push(chunk);
       });
-      response.on('error', () => safeReject(new CcgError('TRANSPORT_FAILED')));
-      response.on('aborted', () => safeReject(new CcgError('TRANSPORT_FAILED')));
+      response.on('error', () => safeReject(new CcgError('TRANSPORT_FAILED', undefined, { ...details, reason: 'stream' })));
+      response.on('aborted', () => safeReject(new CcgError('TRANSPORT_FAILED', undefined, { ...details, reason: 'aborted' })));
       response.on('end', () => { if (!settled) { settled = true; resolve({ status, contentType, body: Buffer.concat(chunks, size) }); } });
     });
     const abort = () => { safeReject(new CcgError('TIMEOUT')); req.destroy(); };
@@ -142,7 +145,7 @@ export function createCcgHttpsAdapter(resolver: CcgManagedIdentityResolver, opti
           try { parseCcgSoapResponse(response.body, request.gtin, now().toISOString()); }
           catch (error) { if (error instanceof CcgError && error.code === 'SOAP_FAULT') throw error; }
         }
-        throw new CcgError('HTTP_REFUSED', response.status);
+        throw new CcgError('HTTP_REFUSED', response.status, { stage: 'http', reason: 'status', statusCode: response.status, mime: ccgMimeCategory(response.contentType) });
       }
       return response.body;
     },
