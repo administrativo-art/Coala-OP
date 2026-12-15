@@ -359,4 +359,35 @@ class ApiContractTest {
         assertTrue(shift.coverage)
         assertEquals(480, shift.referenceMinutes)
     }
+
+    @Test fun rubricActionsUseTheStrictServerShapes() {
+        val conversation = PayrollConversationSummary("c".repeat(64), "open", "employee", null, null, null, null, 4)
+        val id = "d033b3e8-dbc4-4c34-8cb7-0cdb5f61293e"
+        val summary = "e".repeat(64)
+        val open = payrollActionPayload("open", "2026-11", "a".repeat(64), null, " Dúvida sobre as horas extras. ", "", id, listOf("R010", "R010", "R020"))
+        assertEquals(listOf("R010", "R020"), (open["rubricCodes"] as kotlinx.serialization.json.JsonArray).map { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        assertEquals("Dúvida sobre as horas extras.", (open["message"] as kotlinx.serialization.json.JsonPrimitive).content)
+        val confirm = payrollActionPayload("confirmSummary", "2026-11", "a".repeat(64), conversation, "", "", id, summaryId = summary)
+        assertEquals(setOf("action", "competence", "operationId", "conversationId", "expectedRevision", "summaryId"), confirm.keys)
+        val doubt = payrollActionPayload("requestReview", "2026-11", "a".repeat(64), conversation, " Ainda tenho dúvida. ", "", id, summaryId = summary)
+        assertEquals(setOf("action", "competence", "operationId", "message", "conversationId", "expectedRevision", "summaryId"), doubt.keys)
+        val add = payrollActionPayload("addRubric", "2026-11", "a".repeat(64), conversation, "", "", id, listOf("R020"))
+        assertEquals("R020", (add["rubricCode"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertFalse(add.containsKey("rubricCodes"))
+    }
+
+    @Test fun conversationReadsAcceptTheRubricAndSummaryFieldsFromTheServer() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = true }
+        val detail = json.decodeFromString<PayrollConversationDetail>("""{"conversation":{"id":"c","status":"open","waitingFor":"employee",
+            "deadlineAt":"2026-12-02T09:00:00.000Z","revision":3,"result":null,"closeReason":null,"closeKind":null,
+            "rubrics":[{"key":"k","code":"R010","name":"Horas extras 50%","side":"earning","amountCents":20000,"raisedAt":"2026-12-01T00:00:00Z"}],
+            "pendingSummaryId":"s"},"messages":{"items":[{"id":"s","sequence":2,"kind":"summary","authorRole":"hr","authorName":"Isabela",
+            "authorPhotoUrl":null,"text":"Resumo do RH","at":"2026-12-01T12:00:00Z","state":"pending",
+            "summary":{"items":[{"key":"k","code":"R010","name":"Horas extras 50%","status":"rectify","conclusion":"Será ajustado."}]}}],"nextCursor":null}}""")
+        assertEquals("s", detail.conversation.pendingSummaryId)
+        assertEquals("R010", detail.conversation.rubrics.single().code)
+        assertEquals("rectify", detail.messages.items.single().summary?.items?.single()?.status)
+        val status = json.decodeFromString<PayrollSignature>("""{"status":"not_started","previewHash":"h","rectificationPending":true}""")
+        assertTrue(status.rectificationPending)
+    }
 }

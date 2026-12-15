@@ -23,14 +23,17 @@ import javax.inject.Inject
 
 /** Strict server action shapes: optional keys are omitted instead of serialized as null. */
 internal fun payrollActionPayload(kind: String, competence: String, hash: String, conversation: PayrollConversationSummary?,
-    text: String, result: String, operationId: String): JsonObject {
-    require(kind in setOf("sign", "refuse", "open", "message", "close"))
+    text: String, result: String, operationId: String, rubricCodes: List<String> = emptyList(), summaryId: String? = null): JsonObject {
+    require(kind in setOf("sign", "refuse", "open", "message", "close", "confirmSummary", "requestReview", "addRubric"))
     val fields = mutableMapOf<String, kotlinx.serialization.json.JsonElement>(
         "action" to JsonPrimitive(kind), "competence" to JsonPrimitive(competence), "operationId" to JsonPrimitive(operationId))
     if (kind in setOf("sign", "refuse", "open")) fields["expectedPreviewHash"] = JsonPrimitive(hash)
     if (kind == "refuse" || kind == "close") fields["reason"] = JsonPrimitive(text.trim())
-    if (kind == "open" || kind == "message") fields["message"] = JsonPrimitive(text.trim())
-    if (kind == "message" || kind == "close") {
+    if (kind == "open" || kind == "message" || kind == "requestReview") fields["message"] = JsonPrimitive(text.trim())
+    if (kind == "open" && rubricCodes.isNotEmpty()) fields["rubricCodes"] = kotlinx.serialization.json.JsonArray(rubricCodes.distinct().map { JsonPrimitive(it) })
+    if (kind == "addRubric") fields["rubricCode"] = JsonPrimitive(requireNotNull(rubricCodes.firstOrNull()))
+    if (kind == "confirmSummary" || kind == "requestReview") fields["summaryId"] = JsonPrimitive(requireNotNull(summaryId))
+    if (kind in setOf("message", "close", "confirmSummary", "requestReview", "addRubric")) {
         requireNotNull(conversation)
         fields["conversationId"] = JsonPrimitive(conversation.id)
         fields["expectedRevision"] = JsonPrimitive(conversation.revision)
@@ -262,16 +265,17 @@ fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHom
                 nextMessageCursor = result.messages.nextCursor)
         }
     }
-    fun action(kind: String, text: String = "", result: String = "", onLink: ((String) -> Unit)? = null) {
+    fun action(kind: String, text: String = "", result: String = "", onLink: ((String) -> Unit)? = null,
+        rubricCodes: List<String> = emptyList(), summaryId: String? = null) {
         val current = mutable.value
         val owner = current.owner ?: return
         val competence = current.competence ?: return
         val hash = current.detail?.previewHash ?: return
         val convo = current.conversation?.conversation
-        val key = "$owner:$competence:$hash:$kind:${convo?.id}:${convo?.revision}:$text:$result"
-        if (kind in setOf("message", "close") && convo == null) return
+        val key = "$owner:$competence:$hash:$kind:${convo?.id}:${convo?.revision}:$text:$result:$rubricCodes:$summaryId"
+        if (kind in setOf("message", "close", "confirmSummary", "requestReview", "addRubric") && convo == null) return
         val body = attempts.getOrPut(key) {
-            hash to payrollActionPayload(kind, competence, hash, convo, text, result, UUID.randomUUID().toString())
+            hash to payrollActionPayload(kind, competence, hash, convo, text, result, UUID.randomUUID().toString(), rubricCodes, summaryId)
         }.second
         launch(owner, competence) { version ->
             val signatureResult = if (kind == "sign" || kind == "refuse") api().payrollSignatureAction(body, owner) else null
@@ -286,6 +290,8 @@ fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHom
                     "sign" -> "Link pessoal solicitado. Assine no provedor para concluir."
                     "refuse" -> "Recusa definitiva registrada."
                     "close" -> "Conversa encerrada com seu resultado."
+                    "confirmSummary" -> "Resumo confirmado. A conversa foi encerrada."
+                    "addRubric" -> "Rubrica incluída na conversa."
                     else -> PAYROLL_MESSAGE_NOTICE
                 })
                 // A fresh read verifies the server result; the stable attempt remains for a retry after an uncertain response.

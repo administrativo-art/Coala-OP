@@ -2,6 +2,8 @@ package com.coalaone.go.ui
 
 import com.coalaone.go.data.PayrollAmount
 import com.coalaone.go.data.PayrollConversationList
+import com.coalaone.go.data.PayrollConversationSummary
+import com.coalaone.go.data.PayrollMessage
 import com.coalaone.go.data.PayrollMonth
 import com.coalaone.go.data.PayrollNotice
 import com.coalaone.go.data.PayrollPaymentStatus
@@ -112,19 +114,22 @@ internal fun payrollNoticeBarTitle(count: Int, hasMore: Boolean): String = when 
     else -> "$count avisos"
 }
 
-internal enum class PayrollFooterState { Loading, Decide, ConversationOpen, ContinueSignature, InProgress, Signed, Refused }
+internal enum class PayrollFooterState { Loading, Decide, ConversationOpen, RectificationPending, ContinueSignature, InProgress, Signed, Refused }
 
 /**
  * Ações do rodapé do mês. A recusa não exige conversa anterior: o servidor só a bloqueia enquanto
  * houver conversa aberta. Sem a situação e as conversas carregadas, nenhuma decisão é oferecida.
  */
-internal fun payrollFooterState(signatureStatus: String?, conversations: PayrollConversationList?): PayrollFooterState = when {
+internal fun payrollFooterState(signatureStatus: String?, conversations: PayrollConversationList?,
+    rectificationPending: Boolean = false): PayrollFooterState = when {
     signatureStatus == null || conversations == null -> PayrollFooterState.Loading
     signatureStatus == "signed" -> PayrollFooterState.Signed
     signatureStatus == "refused" -> PayrollFooterState.Refused
     signatureStatus == "sent" -> PayrollFooterState.ContinueSignature
     signatureStatus != "not_started" -> PayrollFooterState.InProgress
     conversations.activeConversationId != null -> PayrollFooterState.ConversationOpen
+    // Rubrica reconhecida como errada: nem assinar nem recusar até chegar o recibo corrigido (o servidor também bloqueia).
+    rectificationPending -> PayrollFooterState.RectificationPending
     else -> PayrollFooterState.Decide
 }
 
@@ -162,3 +167,37 @@ internal fun payrollPaymentView(payment: PayrollPaymentStatus): PayrollPaymentVi
     "not_available" -> PayrollPaymentView("Andamento indisponível", null, PayrollPaymentTone.Waiting)
     else -> PayrollPaymentView("Em processamento", "O comprovante aparece aqui após o pagamento.", PayrollPaymentTone.Waiting)
 }
+
+/** Resumo do RH que ainda espera a resposta: só o apontado pela conversa e ainda pendente, numa conversa aberta. */
+internal fun payrollPendingSummary(conversation: PayrollConversationSummary, messages: List<PayrollMessage>): PayrollMessage? =
+    messages.firstOrNull { it.kind == "summary" && it.state == "pending" && it.id == conversation.pendingSummaryId }
+        ?.takeIf { conversation.status == "open" }
+
+internal fun payrollRubricStatusLabel(status: String): String = when (status) {
+    "clarified" -> "Esclarecida"
+    "rectify" -> "Será corrigida"
+    else -> "Em análise"
+}
+
+internal fun payrollSummaryStateLabel(state: String?): String? = when (state) {
+    "confirmed" -> "Você confirmou este resumo"
+    "review_requested" -> "Você pediu revisão"
+    "superseded" -> "Substituído por uma versão mais nova"
+    else -> null
+}
+
+/** Prazo de 12 horas corridas, contadas da resposta do RH; encerramento explica quem ou o que encerrou. */
+internal fun payrollConversationHint(conversation: PayrollConversationSummary): String = when {
+    conversation.status != "open" -> listOfNotNull("Conversa encerrada", payrollConversationResultLabel(conversation.result),
+        when (conversation.closeKind) {
+            "summary_confirmed" -> "ao confirmar o resumo"
+            "inactivity" -> "sem resposta em 12 horas"
+            else -> null
+        }).joinToString(" · ")
+    conversation.waitingFor == "hr" -> "O prazo de 12 horas está pausado enquanto o RH responde."
+    else -> "Aguardando sua resposta.${payrollDateTime(conversation.deadlineAt)?.let { " Prazo: $it." } ?: " Confira o prazo com o RH."}"
+}
+
+/** Rubricas com código ainda fora da conversa, para incluir depois de aberta. */
+internal fun payrollRubricsAvailable(lines: List<com.coalaone.go.data.PayrollLine>, raised: List<String>): List<com.coalaone.go.data.PayrollLine> =
+    lines.filter { !it.code.isNullOrBlank() && it.code !in raised }
