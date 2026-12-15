@@ -19,6 +19,7 @@ import { paymentLookupQuery, decodeFirestoreValue } from "./payment-cli-query-co
 import { mainPaymentLookupQuery, summarizeMainPaymentLookup } from "./payment-cli-main-query-contract";
 import { isCatalogLookupKind, mainCatalogReadRequest, readMainCatalog } from "./payment-cli-catalog-read";
 import { PaymentCliError, paymentCliErrorMessage, paymentCliFetch, paymentCliJson } from "./payment-cli-transport";
+import { readPublicPaymentFailure, readReplacementPreflight } from "./payment-cli-replacement-preflight";
 import { catalogProductCreate } from "./payment-cli-catalog-product-create";
 import { catalogProductRename } from "./payment-cli-catalog-product-rename";
 import { loadCatalogCreateManifest } from "./payment-cli-catalog-product-journal";
@@ -135,6 +136,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts status --email EMAIL --id REQUEST_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts refresh --email EMAIL --id REQUEST_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts cancel-replace --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --current-scheduled-for AAAA-MM-DD --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --confirm-financial-actions
+  npx tsx scripts/financial/coala-authenticated-payment.mts replacement-preflight --email EMAIL --id REQUEST_ID --scheduled-for AAAA-MM-DD
   npx tsx scripts/financial/coala-authenticated-payment.mts prepare --email EMAIL --id INBOX_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD [--beneficiary-document CNPJ] --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO
   npx tsx scripts/financial/coala-authenticated-payment.mts authorize --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD [--beneficiary-document CPF_OU_CNPJ] --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO
   npx tsx scripts/financial/coala-authenticated-payment.mts send --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD [--beneficiary-document CPF_OU_CNPJ] --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO
@@ -245,7 +247,7 @@ async function coalaCancelAndReplace(token: string, id: string, scheduledFor: st
     body: JSON.stringify({ scheduledFor, confirmed: true }),
     cache: "no-store",
   });
-  if (!response.ok) throw new PaymentCliError(`O Coala não confirmou o cancelamento e a substituição (HTTP ${response.status}). Consulte o status antes de tentar novamente.`);
+  if (!response.ok) throw new PaymentCliError(await readPublicPaymentFailure(response, "replacement"));
   const body = await paymentCliJson<{ request?: Record<string, unknown> }>(response);
   if (!body.request || body.request.supersedesPaymentRequestId !== id) {
     throw new PaymentCliError("O Coala não confirmou a versão substituta esperada. Consulte o status; não repita automaticamente.");
@@ -763,7 +765,7 @@ function printStatus(request: Record<string, unknown>) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (!["rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-confirm", "purchase-sync-expense", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (!["rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "replacement-preflight", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -771,6 +773,11 @@ async function main() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PaymentCliError("E-mail inválido.");
   if (command === "login") return login(email);
   if (command === "session") return serveMemorySession(email);
+  if (command === "replacement-preflight") {
+    const result = await readReplacementPreflight(await commandToken(email), requireOption("id"), requireOption("scheduled-for"));
+    stdout.write(`${JSON.stringify({ preflight: result })}\n`);
+    return;
+  }
   if (command === "catalog-product-rename") {
     const dryRun = process.argv.includes("--dry-run"), apply = process.argv.includes("--apply");
     if (dryRun === apply) throw new PaymentCliError("Escolha exatamente --dry-run ou --apply.");

@@ -1,5 +1,19 @@
 # Solicitações de pagamento e Banco Inter
 
+## Prévia bancária de substituição — somente leitura
+
+`GET /api/financial/payment-requests/[id]/replacement-preflight?scheduledFor=AAAA-MM-DD` consulta o Inter pelo identificador bancário **exato** de um `expense_boleto/barcode`. Exige usuário ativo, permissões `financial.view` e `paymentRequests.view/refresh`, workspace correspondente e uma única data civil válida dentro da guarda existente da substituição. Origem incompatível, ausência de ID bancário e estado local inelegível bloqueiam antes da consulta. Não grava journal, observação, ordem, evento ou débito; não cancela, autoriza ou envia pagamento.
+
+```sh
+node --import tsx scripts/financial/coala-authenticated-payment.mts replacement-preflight --email administrativo@coalashakes.com --id REQUEST_ID --scheduled-for 2026-12-15
+```
+
+O DTO versionado informa horário da observação, status conhecido, presença/tipo/centavos de `valorNominal` e `valorPago`, booleans de correspondência, campos ausentes e razões estáveis de bloqueio. Autenticação e NSU aparecem somente como presença; aprovações como contagens válidas; `dataPagamento` somente como presença/tipo/data civil, sem chamá-la de liquidação. Não retorna payload bancário, linha completa, CPF/CNPJ, autenticação, NSU ou credenciais. Os vencimentos opcionais ausentes aparecem em `missingFields`; `dueDateConsistent` apenas indica ausência de contradição e não prova um campo ausente.
+
+A avaliação pura é a mesma usada na prova pré-journal de `cancel-replace`. Valor pago positivo e monetário em tipo incompatível **continuam bloqueados**. Banco indisponível ou resposta ausente retorna prévia bloqueada. `eligible` refere-se apenas a essa prova bancária: não certifica extrato, duplicidade externa ou todas as guardas locais e não autoriza uma escrita isolada. `requiresFreshValidationOnWrite` permanece verdadeiro; a substituição reconsulta o Inter e relê os vínculos transacionalmente.
+
+Uma falha de `cancel-replace` agora preserva somente `error.code`, `error.message` e `error.requestId` do envelope público conhecido, com limites e sem detalhes brutos. A CLI não repete o POST para diagnosticar. Os testes dirigidos cobrem DTO, tipos monetários, identidade, acesso/workspace, consulta somente de leitura e reutilização da guarda pela substituição.
+
 ## Consulta local de notas já vinculadas a despesas (CLI, 12/12/2026)
 
 No worktree de implementação, `node --import tsx scripts/financial/coala-authenticated-payment.mts expense-invoices --email EMAIL --expense-id ID` consulta somente `GET /api/financial/expenses/{expenseId}/invoice-files`, com a sessão oficial renovável da CLI e as permissões do servidor (`financial.view`, `financial.expenses.view`, `financial.inbox.view`, ou administrador padrão). `expense-invoice-download --email EMAIL --expense-id ID --message-id ID --file-id ID --output-dir DIRETORIO` consulta primeiro as referências e depois baixa exatamente um PDF pelo GET autorizado. O helper valida IDs, tipo, limite de 10 MiB, SHA-256, geração retornada, diretório 0700, arquivos 0600 e ausência de sobrescrita; não imprime bytes ou token. Não faz escrita financeira nem chama OpenAI.
