@@ -1,4 +1,4 @@
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { canAccessUnit } from '@/lib/unit-access';
 import type { StockAuditItem, StockAuditSession } from '@/types';
@@ -88,42 +88,61 @@ export async function completeStockCountSession(params: SaveParams) {
       lots.set(lotId, { lotId, quantity, reservedQuantity, baseline });
     }
     const deltas = new Map<string, number>();
-    const movements: Record<string, unknown>[] = [];
+    const movements: { reference: DocumentReference; data: Record<string, unknown> }[] = [];
     const now = new Date().toISOString();
-    for (const item of items) {
+    const completedItems = items.map(item => {
+      const measurement = item.measurement!;
       const delta = roundCount(item.finalQuantity - item.systemQuantity);
       const group = item.physicalLots!.map(lot => lots.get(lot.lotId)!);
       const apply = (quantity: number, incoming: boolean, reason: string, notes: string, entryId: string) => {
-        for (const part of allocateStockCountChange(quantity, incoming, group)) {
+        const parts = allocateStockCountChange(quantity, incoming, group);
+        // The financial reader claims one original movement for the full package entry.
+        const provable = incoming && parts.length === 1 && measurement.mode === 'package' && measurement.factor === 1
+          && Boolean(session.operationalDate);
+        let proofMovementId: string | undefined;
+        for (const part of parts) {
           const lot = lots.get(part.lotId)!;
           const change = incoming ? part.quantity : -part.quantity;
           lot.quantity = roundCount(lot.quantity + change);
           deltas.set(part.lotId, roundCount((deltas.get(part.lotId) ?? 0) + change));
-          movements.push({ lotId: part.lotId, productId: item.productId, productName: item.productName, lotNumber: item.lotNumber,
+          const reference = database.collection('movementHistory').doc();
+          if (provable) proofMovementId = reference.id;
+          movements.push({ reference, data: { lotId: part.lotId, productId: item.productId, productName: item.productName, lotNumber: item.lotNumber,
             userId: params.context.userDoc.id, username: params.context.userDoc.username, timestamp: now,
             sourceType: 'stock_count', sourceId: session.id, type: reason, quantityChange: part.quantity,
             ...(incoming ? { toKioskId: session.kioskId } : { fromKioskId: session.kioskId }),
-            notes: `Ajuste de contagem: ${notes}`.trim(), countingMeasurement: item.measurement!,
-            countingQuantity: packagesToCount(part.quantity, item.measurement!), countingGroupEntryId: entryId,
-            countingGroupQuantity: packagesToCount(quantity, item.measurement!) });
+            notes: `Ajuste de contagem: ${notes}`.trim(), countingMeasurement: measurement,
+            countingQuantity: packagesToCount(part.quantity, measurement), countingGroupEntryId: entryId,
+            countingGroupQuantity: packagesToCount(quantity, measurement),
+            ...(provable ? { operationalDate: session.operationalDate, quantityUnit: measurement.unit, sourceAdjustmentId: entryId,
+              quantityBasis: { kind: 'lot_quantity', numerator: 1, denominator: 1, countingUnitKind: 'package' } } : {}),
+          } });
         }
+        return proofMovementId;
       };
       const detailed = item.divergences.length > 0 || item.adjustments.length > 0;
       if (detailed) {
-        for (const row of item.adjustments) if (row.quantity) apply(row.quantity, true, row.reason, row.notes ?? '', row.id);
+        const adjustments = item.adjustments.map(row => {
+          const movementId = row.quantity ? apply(row.quantity, true, row.reason, row.notes ?? '', row.id) : undefined;
+          return movementId ? { ...row, movementId } : row;
+        });
         for (const row of item.divergences) if (row.quantity) apply(row.quantity, false, row.reason, row.notes ?? '', row.id);
-      } else if (delta !== 0) {
-        apply(Math.abs(delta), delta > 0, delta > 0 ? 'ENTRADA_CORRECAO' : 'SAIDA_CORRECAO', 'Quantidade física informada.', 'physical-count');
+        return { ...item, adjustments };
       }
-    }
+      if (delta === 0) return item;
+      const movementId = apply(Math.abs(delta), delta > 0, delta > 0 ? 'ENTRADA_CORRECAO' : 'SAIDA_CORRECAO',
+        'Quantidade física informada.', 'physical-count');
+      return movementId ? { ...item, adjustments: [{ id: 'physical-count', reason: 'ENTRADA_CORRECAO' as const,
+        quantity: delta, movementId }] } : item;
+    });
     const writeCount = [...deltas.values()].filter(delta => delta !== 0).length + movements.length + 1;
     if (writeCount > 450) throw new StockCountContractError('Esta conclusão excede o limite de 450 gravações atômicas. Revise o escopo da contagem antes de concluir.', 409);
     for (const [lotId, delta] of deltas) if (delta !== 0) {
       transaction.update(database.collection('lots').doc(lotId), { quantity: FieldValue.increment(delta), updatedAt: now });
     }
-    for (const movement of movements) transaction.set(database.collection('movementHistory').doc(), movement);
-    const completedSession = { ...session, items, status: 'completed' as const, completedAt: now };
-    transaction.update(sessionRef, { items, status: 'completed', completedAt: now, completedBy: params.context.userDoc.id,
+    for (const movement of movements) transaction.set(movement.reference, movement.data);
+    const completedSession = { ...session, items: completedItems, status: 'completed' as const, completedAt: now };
+    transaction.update(sessionRef, { items: completedItems, status: 'completed', completedAt: now, completedBy: params.context.userDoc.id,
       completedByUsername: params.context.userDoc.username, updatedAt: now, updatedBy: params.context.userDoc.id });
     return { session: completedSession, alreadyCompleted: false };
   });

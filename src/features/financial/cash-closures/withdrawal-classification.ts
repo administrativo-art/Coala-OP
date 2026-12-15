@@ -39,6 +39,7 @@ export type WithdrawalClassification = {
   /** Troco devolvido ao caixa por suprimento: a despesa quitada é a sangria menos este valor. */
   changeReturnedCents?: number;
   changeSupplyEvidence?: { movementId: string; movementFingerprint: string }[];
+  auditEvidence?: { messageId: string; archiveId: string; sha256: string; ruleVersion: string };
   active: boolean;
   revision: number;
   updatedAt: string;
@@ -121,7 +122,7 @@ export function changeReturnIsProven(lines: CashClosureLine[], closureDate: stri
 }
 
 /** Stronger service proof: same operator/day, provider identity, after the withdrawal, unused and not a manual fund. */
-export function selectChangeSupplyEvidence(lines: CashClosureLine[], source: WithdrawalSource, changeCents: number, classifications: WithdrawalClassification[], reservations = cashSupplyReservations(classifications.filter(row => row.source.sourceId !== source.sourceId))) {
+export function selectChangeSupplyEvidence(lines: CashClosureLine[], source: WithdrawalSource, changeCents: number, classifications: WithdrawalClassification[], reservations = cashSupplyReservations(classifications.filter(row => row.source.sourceId !== source.sourceId)), requireUnique = false) {
   if (changeCents === 0) return [];
   if (reservations.blockedOperators.has(source.operatorId) || reservations.blockedOperators.has("*")) return null;
   const candidates = lines.filter(line => line.channel === "cash" && line.operatorId === source.operatorId).flatMap(line =>
@@ -134,6 +135,7 @@ export function selectChangeSupplyEvidence(lines: CashClosureLine[], source: Wit
         && !reservations.fingerprints.has(cashSupplyMovementFingerprint(movement));
     }));
   const unique = new Map(candidates.map(movement => [cashSupplyMovementFingerprint(movement), movement]));
+  if (requireUnique && unique.size !== 1) return null;
   const movement = [...unique.values()].sort((left, right) => compareClosureTimestamps(left.occurredAt, right.occurredAt) || left.id.localeCompare(right.id))[0];
   return movement ? [{ movementId: movement.id, movementFingerprint: cashSupplyMovementFingerprint(movement) }] : null;
 }

@@ -21,6 +21,7 @@ import { FINANCIAL_COLLECTIONS } from "@/features/financial/lib/constants";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { localPurchaseWithdrawalDates, type AwaitingLocalPurchase, type OpenLocalPurchaseWithdrawal, type WithdrawalUnitAttribution } from "./local-purchase-withdrawals";
 import { CASH_WITHDRAWAL_CAPTURE_CAPABILITY } from "@/features/financial/inbox/mobile-upload";
+import { cashAuditConfiguredUnits } from "@/features/financial/cash-audit/capability.server";
 
 // The app polls this list; the cache keeps the PDV fan-out independent of how many phones are open.
 const TODAY_TTL_MS = 60_000;
@@ -145,6 +146,10 @@ export async function listOpenLocalPurchaseWithdrawals(actor: ServerUserContext)
   const units = catalog.filter(unit => unit.workspaceId === actor.workspace_id && uniquelyMappedUnit(unit, catalog)
     && canAccessUnit(actor.userDoc, unit.id, { isDefaultAdmin: actor.isDefaultAdmin }));
   if (!units.length || !dates.length) return { withdrawals: [] as OpenLocalPurchaseWithdrawal[], awaitingPurchases: [] as AwaitingLocalPurchase[], window, partial: false, cashWithdrawalCapture: CASH_WITHDRAWAL_CAPTURE_CAPABILITY };
+  const enabledUnitIds = new Set(await cashAuditConfiguredUnits(actor.workspace_id));
+  const cashWithdrawalCapture = { ...CASH_WITHDRAWAL_CAPTURE_CAPABILITY,
+    automaticAuditConfigured: units.every(unit => enabledUnitIds.has(unit.id)),
+    auditConfiguredUnitIds: units.filter(unit => enabledUnitIds.has(unit.id)).map(unit => unit.id) };
 
   const token = await getAccessToken();
   const [methods, names] = await Promise.all([paymentMethods(token), operatorNames().catch(() => ({} as Record<string, string>))]);
@@ -180,7 +185,7 @@ export async function listOpenLocalPurchaseWithdrawals(actor: ServerUserContext)
       reason: row.reason,
     }));
   // Only worth reading when there is a sangria to reconcile them with.
-  return { withdrawals, awaitingPurchases: withdrawals.length ? await awaitingPurchases(actor) : [], window, partial, cashWithdrawalCapture: CASH_WITHDRAWAL_CAPTURE_CAPABILITY };
+  return { withdrawals, awaitingPurchases: withdrawals.length ? await awaitingPurchases(actor) : [], window, partial, cashWithdrawalCapture };
 }
 
 /** Revalida no PDV a sangria escolhida no app; nada do que o aparelho envia sobre ela é confiado. */

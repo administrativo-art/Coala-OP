@@ -13,7 +13,7 @@ import type { CashClosure, CashClosureLine, CashClosureOperator, BuiltCashClosur
 import { evidenceHash } from "./import-snapshot";
 import { cashClosureLineId } from "./persistence";
 import { AppBridgeBudget, AppBridgeDeferred, APP_BRIDGE_LIMITS, type AppBridgeContinuation } from "./app-bridge-budget.server";
-import { isWithdrawalClassifiableAccount } from "./withdrawal-account-policy";
+import { isWithdrawalClassifiableAccount, WITHDRAWAL_STOCK_ACCOUNT_PARENT_IDS } from "./withdrawal-account-policy";
 import {
   MAX_WITHDRAWALS, assertEligibleWithdrawalExpense, assertWithdrawalSourceIntegrity,
   selectChangeSupplyEvidence, preLinkedChangeCents, sourceExpenseGuard, withdrawalClassificationSchema, withdrawalDocumentIdSchema,
@@ -24,6 +24,15 @@ import { classifyAutomaticCashFund } from "./supply-classification";
 import { changeSupplyDigest, cashChangeReservations } from "./change-supply-proof.server";
 import { normalizeCashClosureWithLines } from "./persistence";
 import { buildCashClosureOperators, withCashClosureOperatorAggregate } from "./operators";
+import { assertCashAuditAuthority, auditFailure, type CashAuditAuthority } from "../cash-audit/authority.server";
+import { hashAudit, type CashAuditRule } from "../cash-audit/contract";
+import type { AuditedEvidence } from "../cash-audit/evidence.server";
+import { proveCashAuditPurchase, proveFiscalIssuer, type ProvenPurchaseLine } from "../cash-audit/purchase-proof";
+import { findUniqueCountEntry, recheckCountEntry } from "@/features/stock-count/count-entry-proof.server";
+import type { CountEntryProof } from "@/features/stock-count/count-entry-proof";
+import { dbAdmin } from "@/lib/firebase-admin";
+import { isLocalPurchaseStockProduct } from "@/features/purchasing/local-purchase-stock";
+import { mobileCountDisplayUnit } from "@/features/stock-count/mobile-count";
 
 const COLLECTION = FINANCIAL_COLLECTIONS.sourceSettlements;
 export const LOCAL_PURCHASE_WITHDRAWAL_LINKS = "localPurchaseWithdrawalLinks";
@@ -40,6 +49,8 @@ const value = <T>(doc: FirebaseFirestore.DocumentSnapshot) => ({ ...doc.data(), 
  */
 export type WithdrawalAuthorization = "user" | "app-pre-link";
 type ConfirmedAppScope = { workspaceId: string; kioskId: string; date: string; fresh: FreshConfirmedAppSource; budget: AppBridgeBudget };
+type CashAuditScope = { kind: "cash-audit"; authority: CashAuditAuthority; ruleId: string; evidence: AuditedEvidence;
+  purchase?: { lines: ProvenPurchaseLine[]; countProofs: CountEntryProof[]; ocrHash: string } };
 export type FreshConfirmedAppSource = { fingerprint: string; sources: WithdrawalSource[]; movementBindings: Record<string, string> };
 function appMovementBinding(lines: CashClosureLine[], operatorId: string) {
   return evidenceHash(lines.filter(line => line.channel === "cash" && line.operatorId === operatorId).flatMap(line => line.metadata.cashMovements ?? [])
@@ -80,7 +91,8 @@ function assertCatalogWorkspace(data: Raw, workspaceId: string) {
   if ((data.workspaceId ?? WORKSPACE_ID) !== workspaceId) withdrawalFailure("CATALOG_SCOPE", "Cadastro fora do workspace.", "AUTHORIZATION");
 }
 
-export async function readClassificationCatalog(transaction: Transaction, source: Pick<WithdrawalSource, "workspaceId" | "unitId">, accountId: string, centerId: string) {
+export async function readClassificationCatalog(transaction: Transaction, source: Pick<WithdrawalSource, "workspaceId" | "unitId">,
+  accountId: string, centerId: string, auditKind?: "direct_expense" | "stock_purchase") {
   if (!withdrawalDocumentIdSchema.safeParse(accountId).success || !withdrawalDocumentIdSchema.safeParse(centerId).success) {
     withdrawalFailure("CATALOG_INVALID", "Selecione conta e centro de resultado válidos.", "VALIDATION");
   }
@@ -93,6 +105,11 @@ export async function readClassificationCatalog(transaction: Transaction, source
   const center = centerSnap.data();
   if (!account || !isWithdrawalClassifiableAccount(account) || !childSnap.empty) {
     withdrawalFailure("ACCOUNT_INVALID", "Selecione uma conta-folha ativa de despesa ou compra de insumo para estoque.", "VALIDATION");
+  }
+  if (auditKind === "stock_purchase" && (account.is_dre_account !== false
+    || !WITHDRAWAL_STOCK_ACCOUNT_PARENT_IDS.has(account.parentId ?? ""))
+    || auditKind === "direct_expense" && account.is_dre_account !== true) {
+    withdrawalFailure("ACCOUNT_RULE_MISMATCH", "A conta aprovada não corresponde à natureza desta regra de auditoria.", "VALIDATION");
   }
   assertCatalogWorkspace(account, source.workspaceId);
   if (!center || center.active === false || !Array.isArray(center.unitIds) || center.unitIds.length !== 1 || center.unitIds[0] !== source.unitId) {
@@ -152,14 +169,17 @@ function assertOpenOperator(closure: CashClosure, operators: CashClosureOperator
   }
 }
 
-async function loadTransactionClosure(transaction: Transaction, id: string, context: ServerUserContext | undefined, action: "view" | "create" | "link" | "unlink", authorization: WithdrawalAuthorization = "user", serviceScope?: ConfirmedAppScope) {
+async function loadTransactionClosure(transaction: Transaction, id: string, context: ServerUserContext | undefined, action: "view" | "create" | "link" | "unlink", authorization: WithdrawalAuthorization = "user", serviceScope?: ConfirmedAppScope | CashAuditScope) {
   const ref = closureRef(id);
   const header = await transaction.get(ref);
   if (!header.exists) withdrawalFailure("NOT_FOUND", "Fechamento não encontrado.", "NOT_FOUND");
   if (context) assertWithdrawalAccess(context, value<CashClosure>(header), action, authorization);
-  else if (!serviceScope || action !== "link" || authorization !== "app-pre-link" || header.get("workspaceId") !== serviceScope.workspaceId
-    || header.get("kioskId") !== serviceScope.kioskId || header.get("date") !== serviceScope.date)
-    withdrawalFailure("FORBIDDEN", "A autoridade de serviço só confirma pré-vínculo na origem exata.", "AUTHORIZATION");
+  else if (!serviceScope || ("kind" in serviceScope ? action !== "create" || header.get("workspaceId") !== serviceScope.authority.workspaceId
+    || header.get("kioskId") !== serviceScope.authority.unitId || header.get("date") < serviceScope.authority.window.from
+    || header.get("date") >= serviceScope.authority.window.through
+    : action !== "link" || authorization !== "app-pre-link" || header.get("workspaceId") !== serviceScope.workspaceId
+      || header.get("kioskId") !== serviceScope.kioskId || header.get("date") !== serviceScope.date))
+    withdrawalFailure("FORBIDDEN", "Autoridade de serviço fora da origem exata.", "AUTHORIZATION");
   const [lines, operators, classifications] = await Promise.all([
     transaction.get(ref.collection("lines").limit(351)),
     transaction.get(ref.collection("cashClosureOperators").limit(51)),
@@ -217,8 +237,68 @@ export async function listWithdrawalClassifications(id: string, context: ServerU
 export async function classifyCashWithdrawal(id: string, raw: unknown, context: ServerUserContext, authorization: WithdrawalAuthorization = "user") {
   return executeWithdrawalClassification(id, raw, context, authorization);
 }
+/** Private product executor; public routes cannot construct this authority. */
+export async function classifyAuditedWithdrawal(scope: CashAuditScope, sourceId: string, fingerprint: string,
+  recheck: typeof recheckCountEntry = recheckCountEntry) {
+  const config = await db.collection("cashAuditConfigs").doc(scope.authority.workspaceId).get();
+  const rule = (config.get("config.approvedRules") as CashAuditRule[] | undefined)
+    ?.find(row => row.id === scope.ruleId);
+  if (!rule) auditFailure("RULE_MISSING");
+  let prepared = scope;
+  if (rule.kind === "stock_purchase") {
+    const message = await db.collection("financialInboxMessages").doc(scope.evidence.messageId).get();
+    const ocr = message.get("mobilePurchaseAnalysis") ?? null;
+    const lines = proveCashAuditPurchase(rule, scope.evidence.analysis, ocr, message.get("ocrSnapshot.text") ?? null);
+    if (!lines || !scope.evidence.analysis.purchaseDate) auditFailure("PURCHASE_NOT_PROVEN");
+    const products = await dbAdmin.getAll(...lines.map(line => dbAdmin.collection("products").doc(line.productId)));
+    if (products.some((doc, index) => !doc.exists || (doc.get("workspaceId") ?? scope.authority.workspaceId) !== scope.authority.workspaceId
+      || !isLocalPurchaseStockProduct(doc.data()) || (doc.get("defaultCountingUnit") ?? "package") !== "package"
+      || mobileCountDisplayUnit(doc.data() as never, undefined) !== lines[index].quantityUnit)) auditFailure("PRODUCT_INACTIVE");
+    const countProofs = await Promise.all(lines.map(line => findUniqueCountEntry({ workspaceId: scope.authority.workspaceId,
+      unitId: scope.authority.unitId, operationalDate: scope.evidence.analysis.purchaseDate!, productId: line.productId,
+      quantity: line.countQuantity, quantityUnit: line.quantityUnit })));
+    if (countProofs.some(proof => !proof) || new Set(countProofs.map(proof => proof!.movementId)).size !== lines.length)
+      auditFailure("COUNT_ENTRY_NOT_UNIQUE");
+    prepared = { ...scope, purchase: { lines, countProofs: countProofs as CountEntryProof[], ocrHash: hashAudit(ocr) } };
+  }
+  const result = await executeWithdrawalClassification(`${scope.authority.unitId}_${scope.evidence.analysis.purchaseDate ?? "invalid"}`,
+    { action: "create", sourceId, fingerprint, accountPlanId: rule.accountPlanId, resultCenterId: rule.resultCenterId,
+      description: rule.description }, undefined, "user", prepared);
+  if (prepared.purchase) {
+    const valid = await Promise.all(prepared.purchase.countProofs.map(proof => recheck(scope.authority.workspaceId, proof)));
+    if (valid.some(value => !value)) {
+      await db.runTransaction(async tx => {
+        const sagaRef = db.collection("cashAuditSagas").doc(sourceId);
+        const saga = await tx.get(sagaRef);
+        if (saga.get("expenseId") === result.classification.expenseId && saga.get("status") === "stock_recheck_required")
+          tx.update(sagaRef, { status: "uncertain", reason: "COUNT_RECHECK_UNCERTAIN", version: 1,
+            updatedAt: new Date().toISOString() });
+      });
+      auditFailure("COUNT_RECHECK_UNCERTAIN");
+    }
+    await db.runTransaction(async tx => {
+      const sagaRef = db.collection("cashAuditSagas").doc(sourceId);
+      const saga = await tx.get(sagaRef);
+      if (saga.get("expenseId") !== result.classification.expenseId || saga.get("workspaceId") !== scope.authority.workspaceId
+        || saga.get("unitId") !== scope.authority.unitId) auditFailure("SAGA_CHANGED");
+      const purchaseRef = db.collection("localPurchases").doc(result.classification.expenseId);
+      const purchase = await tx.get(purchaseRef);
+      if (purchase.get("withdrawalSettlement.sourceId") !== sourceId) auditFailure("PURCHASE_CHANGED");
+      const allocations = await Promise.all(prepared.purchase!.countProofs.map(proof => tx.get(db.collection("cashAuditCountAllocations").doc(proof.movementId))));
+      if (allocations.some((row, index) => row.get("sourceId") !== sourceId
+        || JSON.stringify(row.get("proof")) !== JSON.stringify(prepared.purchase!.countProofs[index]))) auditFailure("ALLOCATION_CHANGED");
+      if (saga.get("status") !== "verified") {
+        const now = new Date().toISOString();
+        tx.update(sagaRef, { status: "verified", version: Number(saga.get("version") ?? 0) + 1, verifiedAt: now, updatedAt: now });
+        tx.update(purchaseRef, { cashAuditSagaStatus: "verified", updatedAt: now });
+        for (const proof of prepared.purchase!.countProofs) tx.update(db.collection("cashAuditCountAllocations").doc(proof.movementId), { status: "verified", verifiedAt: now });
+      }
+    });
+  }
+  return result;
+}
 
-async function executeWithdrawalClassification(id: string, raw: unknown, context: ServerUserContext | undefined, authorization: WithdrawalAuthorization, serviceScope?: ConfirmedAppScope) {
+async function executeWithdrawalClassification(id: string, raw: unknown, context: ServerUserContext | undefined, authorization: WithdrawalAuthorization, serviceScope?: ConfirmedAppScope | CashAuditScope) {
   const parsed = withdrawalClassificationSchema.safeParse(raw);
   if (!withdrawalDocumentIdSchema.safeParse(id).success || !parsed.success) {
     withdrawalFailure("INPUT_INVALID", "Dados de classificação inválidos.", "VALIDATION");
@@ -232,7 +312,63 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     const { closure } = current;
     let actor = context ? { userId: context.decoded.uid, userName: String(context.userDoc.username || "Usuário") } : null;
     let confirmedPreLink: Raw | null = null;
-    if (!context) {
+    let auditRule: CashAuditRule | null = null;
+    let fiscalClaim: FirebaseFirestore.DocumentReference | null = null;
+    let fiscalClaimExisting: Raw | null = null;
+    let auditMessageRef: FirebaseFirestore.DocumentReference | null = null;
+    let countAllocations: FirebaseFirestore.DocumentReference[] = [];
+    if (serviceScope && "kind" in serviceScope) {
+      const audit = serviceScope;
+      const config = await assertCashAuditAuthority(transaction, audit.authority, closure.date);
+      auditRule = config.approvedRules.find(rule => rule.id === audit.ruleId) ?? null;
+      const proof = audit.evidence;
+      if (!auditRule || auditRule.unitId !== closure.kioskId || input.action !== "create"
+        || auditRule.kind === "direct_expense" && auditRule.sourceId !== input.sourceId
+        || input.accountPlanId !== auditRule.accountPlanId || input.resultCenterId !== auditRule.resultCenterId
+        || input.description !== auditRule.description || proof.analysis.supplierTaxId !== auditRule.supplierTaxId
+        || proof.analysis.purchaseDate !== closure.date || !proof.fiscalProtocol) auditFailure("RULE_NOT_PROVEN");
+      if (auditRule.kind === "stock_purchase" && (!audit.purchase || audit.purchase.lines.length !== auditRule.items.length
+        || audit.purchase.countProofs.length !== audit.purchase.lines.length)
+        || auditRule.kind === "direct_expense" && audit.purchase) auditFailure("PURCHASE_NOT_PROVEN");
+      const [sourceEvidence, message, archive] = await Promise.all([
+        transaction.get(db.collection("cashWithdrawalEvidence").doc(input.sourceId)),
+        transaction.get(db.collection("financialInboxMessages").doc(proof.messageId)),
+        transaction.get(db.collection("cashWithdrawalDocuments").doc(proof.archiveId)),
+      ]);
+      auditMessageRef = message.ref;
+      if (sourceEvidence.get("workspaceId") !== closure.workspaceId || sourceEvidence.get("unitId") !== closure.kioskId
+        || sourceEvidence.get("businessDate") !== closure.date || sourceEvidence.get("source.fingerprint") !== input.fingerprint
+        || !((sourceEvidence.get("submissionIds") as string[] | undefined) ?? []).includes(proof.messageId)
+        || message.get("cashAuditAnalysis.analysisHash") !== proof.analysisHash
+        || hashAudit(proof.analysis) !== proof.analysisHash || message.get("cashAuditAnalysis.fiscalProtocol") !== proof.fiscalProtocol
+        || message.get("cashAuditAnalysis.sha256") !== proof.sha256
+        || message.get("cashAuditAnalysis.verificationMethod") !== "dual_multimodal"
+        || JSON.stringify(message.get("cashAuditAnalysis.verificationReceiptSha256s")) !== JSON.stringify([proof.sha256])
+        || archive.get("sha256") !== proof.sha256
+        || archive.get("status") !== "stored" || archive.get("sourceId") !== input.sourceId) auditFailure("EVIDENCE_CHANGED");
+      if (audit.purchase && (hashAudit(message.get("mobilePurchaseAnalysis") ?? null) !== audit.purchase.ocrHash
+        || !proveCashAuditPurchase(auditRule, proof.analysis, message.get("mobilePurchaseAnalysis") ?? null,
+          message.get("ocrSnapshot.text") ?? null))) auditFailure("PURCHASE_CHANGED");
+      if (!proveFiscalIssuer(proof.analysis.supplierTaxId, message.get("ocrSnapshot.text") ?? null))
+        auditFailure("ISSUER_IDENTITY_NOT_PROVEN");
+      if (audit.purchase) {
+        countAllocations = audit.purchase.countProofs.map(row => db.collection("cashAuditCountAllocations").doc(row.movementId));
+        const allocations = await Promise.all(countAllocations.map(ref => transaction.get(ref)));
+        if (allocations.some((row, index) => row.exists && (row.get("sourceId") !== input.sourceId
+          || JSON.stringify(row.get("proof")) !== JSON.stringify(audit.purchase!.countProofs[index])))) auditFailure("COUNT_ALREADY_ALLOCATED");
+      }
+      // Protocol numbers are scoped by the proven issuer and fiscal model. The extractor does not
+      // expose a verified series/number or access key, so those fields cannot be inferred here.
+      if (!/^\d{14}$/.test(proof.analysis.supplierTaxId ?? "")
+        || !["nfe_or_danfe", "nfce"].includes(proof.analysis.purchaseDocumentKind)
+        || !/^\d{15}$/.test(proof.fiscalProtocol)) auditFailure("FISCAL_IDENTITY_INCOMPLETE");
+      fiscalClaim = db.collection("cashAuditFiscalClaims").doc(hashAudit([
+        closure.workspaceId, proof.analysis.supplierTaxId, proof.analysis.purchaseDocumentKind, proof.fiscalProtocol]));
+      const fiscal = await transaction.get(fiscalClaim);
+      if (fiscal.exists && fiscal.get("sourceId") !== input.sourceId) auditFailure("DOCUMENT_DUPLICATE");
+      fiscalClaimExisting = fiscal.data() ?? null;
+      actor = { userId: "system:cash-audit-service", userName: "Auditoria automática do caixa" };
+    } else if (!context) {
       if (input.action !== "link") withdrawalFailure("FORBIDDEN", "Serviço não cria nem desfaz despesas.", "AUTHORIZATION");
       const preLink = await transaction.get(db.collection(LOCAL_PURCHASE_WITHDRAWAL_LINKS).doc(input.sourceId));
       confirmedPreLink = preLink.data() ?? null;
@@ -245,6 +381,7 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     if (!actor) withdrawalFailure("FORBIDDEN", "Autor da confirmação não comprovado.", "AUTHORIZATION");
     const reference = closureRef(id).collection("withdrawals").doc(input.sourceId);
     const previous = current.classifications.find(row => row.source.sourceId === input.sourceId);
+    if (fiscalClaimExisting && (!previous?.active || previous.expenseId !== fiscalClaimExisting.expenseId)) auditFailure("DOCUMENT_ALREADY_CLAIMED");
     const claimSnapshot = await transaction.get(claimRef(input.sourceId));
     const claim = claimSnapshot.data() as WithdrawalClassification | undefined;
     if (claim?.active && claim.source.closureId !== id) withdrawalFailure("CLAIM_CONFLICT", "A sangria já está vinculada em outro fechamento. Desfaça o vínculo anterior antes de classificar a origem corrigida.");
@@ -254,7 +391,8 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
       id: audit.id, workspaceId: closure.workspaceId, closureId: id, action,
       sourceId: input.sourceId, expenseId, userId: actor.userId,
       userName: actor.userName, createdAt: now, reason: input.reason ?? null,
-      ...(!context ? { executor: "confirmed-app-pre-link-v1" } : {}),
+      ...(!context ? { executor: serviceScope && "kind" in serviceScope ? "cash-closure-audit-v1" : "confirmed-app-pre-link-v1",
+        actorNamespace: serviceScope && "kind" in serviceScope ? "system.executors" : "main.users" } : {}),
     });
     if (input.action === "unlink") {
       if (previous && !previous.active && claim?.source.closureId === id && !claim.active) {
@@ -268,6 +406,7 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
       if (!snapshot.exists || sourceExpenseGuard(snapshot.data()!) !== previous.expenseGuard) {
         withdrawalFailure("EXPENSE_CHANGED", "A despesa foi alterada por outro processo. Não é seguro desfazer automaticamente.");
       }
+      if (snapshot.get("cashAuditProof")) withdrawalFailure("AUDIT_CORRECTION_REQUIRED", "A compra auditada exige correção financeira acompanhada antes de desfazer o vínculo.");
       await assertNoOtherSettlement(transaction, previous.expenseId, snapshot.data()!);
       const localPurchaseRef = snapshot.get("originModule") === "local_purchase"
         ? db.collection("localPurchases").doc(String(snapshot.get("localPurchaseId")))
@@ -304,13 +443,18 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     const source = result.sources.find(row => row.sourceId === input.sourceId);
     if (!source || !source.identityVerified) withdrawalFailure("IDENTITY_UNVERIFIED", "A sangria precisa de um identificador confirmado pelo PDV. Sincronize novamente; se o PDV não o fornecer, corrija a origem.");
     if (source.fingerprint !== input.fingerprint) withdrawalFailure("SOURCE_CHANGED", "A sangria mudou desde a consulta. Atualize antes de classificar.");
-    if (serviceScope && !serviceScope.fresh.sources.some(fresh => fresh.sourceId === source.sourceId && fresh.fingerprint === source.fingerprint
+    if (serviceScope && "fresh" in serviceScope && !serviceScope.fresh.sources.some(fresh => fresh.sourceId === source.sourceId && fresh.fingerprint === source.fingerprint
       && fresh.workspaceId === source.workspaceId && fresh.unitId === source.unitId && fresh.settledOn === source.settledOn))
       withdrawalFailure("SOURCE_CHANGED", "Movimento fresco difere da origem persistida; vínculo mantido pendente.");
-    if (serviceScope && serviceScope.fresh.movementBindings[source.operatorId] !== appMovementBinding(current.lines,source.operatorId))
+    if (serviceScope && "fresh" in serviceScope && serviceScope.fresh.movementBindings[source.operatorId] !== appMovementBinding(current.lines,source.operatorId))
       withdrawalFailure("SOURCE_CHANGED", "Movimentos ou devolução de troco diferem da coleta fresca; vínculo mantido pendente.");
     if (confirmedPreLink && (confirmedPreLink.withdrawalAmountCents !== source.amountCents || !Number.isSafeInteger(confirmedPreLink.totalCents)
       || confirmedPreLink.totalCents <= 0 || confirmedPreLink.totalCents > source.amountCents)) withdrawalFailure("APP_CONFIRMATION_INVALID", "Valores do pré-vínculo não correspondem à sangria.");
+    if (serviceScope && "kind" in serviceScope && (serviceScope.evidence.analysis.amountCents === null
+      || serviceScope.evidence.analysis.amountCents <= 0 || serviceScope.evidence.analysis.amountCents > source.amountCents
+      || auditRule?.kind === "direct_expense" && serviceScope.evidence.analysis.amountCents !== source.amountCents
+      || serviceScope.evidence.analysis.purchaseDate !== source.settledOn || serviceScope.evidence.analysis.supplierTaxId !== auditRule?.supplierTaxId))
+      auditFailure("AMOUNT_OR_SOURCE_MISMATCH");
     if (previous?.active || claim?.active) {
       const same = previous?.active && claim?.active && previous.source.fingerprint === source.fingerprint
         && previous.expenseGuard === claim.expenseGuard && previous.expenseId === claim.expenseId
@@ -329,10 +473,13 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     const expenseRef = db.collection("expenses").doc(expenseId);
     const expenseSnapshot = await transaction.get(expenseRef);
     const oldExpense = expenseSnapshot.data() ?? {};
-    const changeReturnedCents = input.action === "link" ? preLinkedChangeCents(oldExpense, source) : 0;
+    const changeReturnedCents = input.action === "link" ? preLinkedChangeCents(oldExpense, source)
+      : serviceScope && "kind" in serviceScope && serviceScope.purchase ? source.amountCents - serviceScope.evidence.analysis.amountCents! : 0;
     const changeSupplyEvidence = selectChangeSupplyEvidence(current.lines, source, changeReturnedCents, current.classifications,
-      cashChangeReservations(current.classifications.filter(row => row.source.sourceId !== source.sourceId), current.lines.flatMap(line => line.metadata.cashMovements ?? [])))
+      cashChangeReservations(current.classifications.filter(row => row.source.sourceId !== source.sourceId), current.lines.flatMap(line => line.metadata.cashMovements ?? [])),
+      Boolean(serviceScope && "kind" in serviceScope))
       ?.map(row => ({ ...row, movementFingerprint: changeSupplyDigest(row.movementFingerprint) }));
+    if (serviceScope && "kind" in serviceScope && changeReturnedCents > 0 && !changeSupplyEvidence) auditFailure("CHANGE_NOT_EXCLUSIVE");
     if (input.action === "link") {
       if (!expenseSnapshot.exists) withdrawalFailure("EXPENSE_NOT_FOUND", "Despesa não encontrada.", "NOT_FOUND");
       if (authorization === "app-pre-link" && (oldExpense.originModule !== "local_purchase" || oldExpense.localPurchaseWithdrawalSourceId !== source.sourceId)) {
@@ -349,7 +496,7 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     } else if (expenseSnapshot.exists) withdrawalFailure("EXPENSE_COLLISION", "Já existe um registro para esta revisão; confira o vínculo.");
     const catalog = await readClassificationCatalog(transaction, source,
       input.action === "create" ? input.accountPlanId : String(oldExpense.accountPlan || oldExpense.accountId || ""),
-      input.action === "create" ? input.resultCenterId : String(oldExpense.resultCenterId || ""));
+      input.action === "create" ? input.resultCenterId : String(oldExpense.resultCenterId || ""), auditRule?.kind);
     const date = Timestamp.fromDate(new Date(`${source.settledOn}T12:00:00.000Z`));
     const patch: Raw = { workspaceId: source.workspaceId, status: "paid", paidAt: date, paymentState: "paid",
       plannedPaymentMethodType: "cash", plannedPaymentMethodLabel: "Dinheiro — sangria do PDV",
@@ -360,24 +507,60 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     }
     const expense: Raw = input.action === "link" ? { ...oldExpense, ...patch, updatedAt: Timestamp.now() } : {
       ...patch, workspaceId: source.workspaceId, kioskId: source.unitId,
-      description: input.description, totalValue: source.amountCents / 100,
+      description: input.description, totalValue: (source.amountCents - changeReturnedCents) / 100,
       competenceDate: date, dueDate: date, ...financialExpenseAccountingFields({ competenceMonth: source.competenceMonth }),
       accountPlan: catalog.accountPlanId, accountId: catalog.accountPlanId, accountPlanName: catalog.accountPlanName,
       resultCenter: catalog.resultCenterName, resultCenterId: catalog.resultCenterId, resultCenterName: catalog.resultCenterName,
       referenceResultCenterId: catalog.resultCenterId, referenceResultCenterName: catalog.resultCenterName,
       paymentMethod: "single", isApportioned: false, hasAccountAllocations: false, hasPersonAllocations: false,
-      originModule: "cash_closure", supplier: "", createdBy: actor.userId, createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+      originModule: serviceScope && "kind" in serviceScope && serviceScope.purchase ? "local_purchase" : "cash_closure",
+      ...(serviceScope && "kind" in serviceScope && serviceScope.purchase ? { localPurchaseId: expenseId,
+        localPurchaseDate: source.settledOn, localPurchaseFundingSource: "cash_withdrawal", localPurchaseWithdrawalSourceId: source.sourceId } : {}),
+      supplier: serviceScope && "kind" in serviceScope ? String(serviceScope.evidence.analysis.supplierName || "") : "",
+      ...(serviceScope && "kind" in serviceScope ? { cashAuditProof: { ruleId: serviceScope.ruleId, ruleVersion: serviceScope.authority.rulesVersion,
+        evidenceId: serviceScope.evidence.archiveId, evidenceSha256: serviceScope.evidence.sha256,
+        fiscalProtocol: serviceScope.evidence.fiscalProtocol } } : {}),
+      createdBy: actor.userId, ...(serviceScope && "kind" in serviceScope ? { createdByNamespace: "system.executors" } : {}),
+      createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
     };
     const localPurchaseId = input.action === "link" && oldExpense.originModule === "local_purchase"
-      && typeof oldExpense.localPurchaseId === "string" ? oldExpense.localPurchaseId : undefined;
+      && typeof oldExpense.localPurchaseId === "string" ? oldExpense.localPurchaseId
+      : serviceScope && "kind" in serviceScope && serviceScope.purchase ? expenseId : undefined;
     const classification: WithdrawalClassification = { source, expenseId, ...catalog,
       description: String(expense.description), createdExpense: input.action === "create", changeReturnedCents, active: true, revision,
-      ...(localPurchaseId ? { localPurchaseId, localPurchaseSupplierName: String(oldExpense.supplier || oldExpense.description || "Compra local") } : {}),
+      ...(serviceScope && "kind" in serviceScope ? { auditEvidence: { messageId: serviceScope.evidence.messageId,
+        archiveId: serviceScope.evidence.archiveId, sha256: serviceScope.evidence.sha256, ruleVersion: serviceScope.authority.rulesVersion } } : {}),
+      ...(localPurchaseId ? { localPurchaseId, localPurchaseSupplierName: String(expense.supplier || expense.description || "Compra local") } : {}),
       ...(changeReturnedCents > 0 && changeSupplyEvidence ? { changeSupplyEvidence } : {}),
       updatedAt: now, updatedBy: actor.userId, expenseGuard: sourceExpenseGuard(expense),
       previousFields: Object.fromEntries(MUTATED_FIELDS.filter(key => key in oldExpense).map(key => [key, oldExpense[key]])),
       previousMissingFields: MUTATED_FIELDS.filter(key => !(key in oldExpense)) };
     transaction.set(expenseRef, expense);
+    if (serviceScope && "kind" in serviceScope && serviceScope.purchase) {
+      const purchase = serviceScope.purchase;
+      transaction.create(db.collection("localPurchases").doc(expenseId), {
+        id: expenseId, workspaceId: closure.workspaceId, unitId: closure.kioskId,
+        sourceMessageId: serviceScope.evidence.messageId, submissionId: serviceScope.evidence.messageId,
+        supplierName: String(serviceScope.evidence.analysis.supplierName || ""), supplierTaxId: serviceScope.evidence.analysis.supplierTaxId,
+        purchaseDate: source.settledOn, competenceMonth: source.competenceMonth, totalCents: source.amountCents - changeReturnedCents,
+        fundingSource: "cash_withdrawal", accountPlanId: catalog.accountPlanId, accountPlanName: catalog.accountPlanName,
+        resultCenterId: catalog.resultCenterId, resultCenterName: catalog.resultCenterName,
+        items: purchase.lines.map((line, index) => ({ ...line, resolutionStatus: "resolved", countEntryReference: purchase.countProofs[index] })),
+        stockLines: [], stockEntryStatus: "not_needed", countEntryReferences: purchase.countProofs,
+        withdrawalSettlement: { sourceId: source.sourceId, closureId: source.closureId, expenseId,
+          settledOn: source.settledOn, amountCents: source.amountCents - changeReturnedCents, changeReturnedCents },
+        status: "reconciled", cashAuditSagaStatus: "stock_recheck_required", createdBy: actor.userId,
+        createdByNamespace: "system.executors", createdAt: now, updatedAt: now,
+      });
+      for (const [index, ref] of countAllocations.entries()) transaction.set(ref, {
+        workspaceId: closure.workspaceId, unitId: closure.kioskId, operationalDate: source.settledOn,
+        movementId: purchase.countProofs[index].movementId, sourceId: source.sourceId, purchaseId: expenseId,
+        proof: purchase.countProofs[index], status: "reserved", createdAt: now,
+      });
+      transaction.set(db.collection("cashAuditSagas").doc(source.sourceId), { workspaceId: closure.workspaceId,
+        unitId: closure.kioskId, sourceId: source.sourceId, expenseId, status: "stock_recheck_required",
+        countMovementIds: purchase.countProofs.map(row => row.movementId), version: 0, updatedAt: now });
+    }
     if (input.action === "link" && oldExpense.originModule === "local_purchase"
       && typeof oldExpense.localPurchaseId === "string"
       && withdrawalDocumentIdSchema.safeParse(oldExpense.localPurchaseId).success) {
@@ -396,6 +579,12 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     }
     transaction.set(reference, classification);
     transaction.set(claimRef(source.sourceId), classification);
+    if (auditMessageRef) transaction.update(auditMessageRef, { cashAuditStatus: "financial_applied", linkedExpenseId: expenseId, updatedAt: now });
+    if (fiscalClaim && serviceScope && "kind" in serviceScope) transaction.set(fiscalClaim, { workspaceId: closure.workspaceId,
+      unitId: closure.kioskId, sourceId: source.sourceId, expenseId, evidenceId: serviceScope.evidence.archiveId,
+      sha256: serviceScope.evidence.sha256, issuerTaxId: serviceScope.evidence.analysis.supplierTaxId,
+      fiscalModel: serviceScope.evidence.analysis.purchaseDocumentKind, fiscalProtocol: serviceScope.evidence.fiscalProtocol,
+      ruleVersion: serviceScope.authority.rulesVersion, createdAt: now });
     const reservations = cashChangeReservations([...current.classifications.filter(row => row.source.sourceId !== source.sourceId), classification], current.lines.flatMap(line => line.metadata.cashMovements ?? []));
     const targetLine = current.lines.find(line => line.id === source.lineId)!;
     const supplyClassifications = classifyAutomaticCashFund({ workspaceId: closure.workspaceId, date: closure.date,
@@ -416,7 +605,7 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
       : authorization === "app-pre-link" ? "withdrawal_expense_linked_by_app" : "withdrawal_expense_linked", expenseId);
     return { classification: publicClassification(classification), idempotent: false };
   };
-  return serviceScope ? serviceScope.budget.transaction(db, execute) : db.runTransaction(execute);
+  return serviceScope && "budget" in serviceScope ? serviceScope.budget.transaction(db, execute) : db.runTransaction(execute);
 }
 
 /** Called BEFORE all writes in every finalization path, legacy included. */
@@ -443,6 +632,21 @@ export async function assertWithdrawalsClassified(transaction: Transaction, clos
       || !expense.exists || expense.data()?.status !== "paid" || expense.data()?.workspaceId !== closure.workspaceId
       || sourceExpenseGuard(expense.data()!) !== classification.expenseGuard) {
       withdrawalFailure("CLASSIFICATION_STALE", "O vínculo financeiro de uma sangria mudou. Confira a classificação antes de finalizar.");
+    }
+    if (expense.get("cashAuditProof") && classification.localPurchaseId) {
+      const saga = await transaction.get(db.collection("cashAuditSagas").doc(source.sourceId));
+      if (saga.get("status") !== "verified" || saga.get("expenseId") !== classification.expenseId)
+        withdrawalFailure("AUDIT_STOCK_PENDING", "A referência à entrada da contagem ainda não foi confirmada.");
+    }
+    if (classification.auditEvidence) {
+      const [evidence, archive] = await Promise.all([
+        transaction.get(db.collection("cashWithdrawalEvidence").doc(source.sourceId)),
+        transaction.get(db.collection("cashWithdrawalDocuments").doc(classification.auditEvidence.archiveId)),
+      ]);
+      if (evidence.get("source.fingerprint") !== source.fingerprint
+        || JSON.stringify(evidence.get("submissionIds")) !== JSON.stringify([classification.auditEvidence.messageId])
+        || archive.get("sha256") !== classification.auditEvidence.sha256 || archive.get("status") !== "stored")
+        withdrawalFailure("AUDIT_EVIDENCE_CHANGED", "A prova documental da sangria mudou; confira antes de finalizar.");
     }
     await readClassificationCatalog(transaction, source, classification.accountPlanId, classification.resultCenterId);
   }

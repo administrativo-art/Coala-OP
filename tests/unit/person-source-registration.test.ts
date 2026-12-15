@@ -63,6 +63,19 @@ test('dynamic waiver is limited to exact approved collector read call and reject
 });
 
 
+test('stock movement projection is scoped to the exact reader and rejects actor and note fields', () => {
+  const path = 'src/features/stock-count/count-entry-proof.server.ts';
+  const reader = readFileSync(path, 'utf8');
+  const fromFile = (name: string, source: string) => check(`+++ b/${name}\n` + source.split('\n').map(line => '+' + line).join('\n')).status;
+  assert.equal(fromFile(path, reader), 0);
+  for (const field of ['userId', 'username', 'notes']) {
+    assert.equal(fromFile(path, reader.replace('"sourceType",', `"sourceType", "${field}",`)), 1);
+  }
+  assert.equal(fromFile(path, reader.replace('fieldMask:', 'otherOption:')), 1);
+  assert.equal(fromFile(path, reader + '\nexport const extra = () => dbAdmin.collection("movementHistory").get();'), 1);
+  assert.equal(fromFile('src/other-reader.ts', reader), 1);
+});
+
 test('descriptor enums are validated with the same SOURCE_VALUES used by runtime', () => {
   const dir = mkdtempSync(join(tmpdir(), 'person-enum-'));
   try {

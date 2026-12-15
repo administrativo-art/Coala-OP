@@ -14,6 +14,8 @@ import { classifyFinancialEmail } from "./parser";
 import { buildFinancialInboxSearchTerms, FINANCIAL_INBOX_SEARCH_INDEX_VERSION } from "./search-index";
 import { FINANCIAL_INBOX_RESOLUTION_VERSION, pendingFinancialInboxResolution } from "./resolution-contract";
 import type { FinancialInboxMessage } from "./types";
+import { cashAuditConfiguredForUnit } from "../cash-audit/capability.server";
+import { cashAuditConfigSchema, cashAuditWindowForDay, hashAudit } from "../cash-audit/contract";
 const cashEvidenceHash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export const CASH_WITHDRAWAL_WORKFLOW = "deferred_cash_audit_v1";
@@ -55,12 +57,13 @@ function archiveCheckpoint(data: FirebaseFirestore.DocumentData, binding: Receip
   assertUnitAttribution(source);
   return { source, capture };
 }
-export function cashEvidenceResponse(id: string, data: FirebaseFirestore.DocumentData, duplicate = true) {
+export async function cashEvidenceResponse(id: string, data: FirebaseFirestore.DocumentData, duplicate = true) {
+  const auditConfigured = await cashAuditConfiguredForUnit(data.workspaceId, data.withdrawalEvidence.unitId);
   return { id, submissionId: String(data.providerEmailId), duplicate, kind: "cash_withdrawal_evidence" as const, status: data.status === "ignored" ? "ignored" : "awaiting_audit", workflow: CASH_WITHDRAWAL_WORKFLOW,
     analysis: null, analysisResult: null,
     evidence: { sourceId: data.withdrawalEvidence.sourceId, unitId: data.withdrawalEvidence.unitId,
       businessDate: data.withdrawalEvidence.date, ocrStatus: data.ocrSnapshot.status,
-      archiveDocumentId: data.archiveDocumentId, financialStatus: data.cashAuditStatus ?? "awaiting_audit", auditConfigured: false } };
+      archiveDocumentId: data.archiveDocumentId, financialStatus: data.cashAuditStatus ?? "awaiting_audit", auditConfigured } };
 }
 export function assertCashEvidenceReadAccess(data: FirebaseFirestore.DocumentData, actor: ServerUserContext) {
   if ((!actor.isDefaultAdmin && actor.permissions.app?.localPurchase?.register !== true)
@@ -106,7 +109,7 @@ export async function ingestCashWithdrawalEvidence(params: { actor: ServerUserCo
     if (existing.get("cashEvidenceIdentity") !== identity) fail("REPLAY_CONFLICT");
     if (!previousArchive.exists) fail("ARCHIVE_MISSING");
     archiveCheckpoint(previousArchive.data()!, binding, identity, documentId);
-    return cashEvidenceResponse(documentId, existing.data()!);
+    return await cashEvidenceResponse(documentId, existing.data()!);
   }
   // Recovery reuses a previously validated permanent snapshot, including beyond the new-upload recency window.
   let resolvedSource: WithdrawalSnapshot | null = null;
@@ -174,7 +177,9 @@ export async function ingestCashWithdrawalEvidence(params: { actor: ServerUserCo
     archivedAt: null, archivedBy: null, archivedFromStatus: null, retentionClass: null, purgeEligibleAt: null, retentionPolicyVersion: null };
   message.searchTerms = buildFinancialInboxSearchTerms(message);
   const saved = await db.runTransaction(async transaction => {
-    const [current, held, evidence, archive] = await Promise.all([transaction.get(messageRef), transaction.get(reservationRef), transaction.get(evidenceRef), transaction.get(archiveRef)]);
+    const configRef = db.collection("cashAuditConfigs").doc(actor.workspace_id);
+    const [current, held, evidence, archive, configDoc] = await Promise.all([
+      transaction.get(messageRef), transaction.get(reservationRef), transaction.get(evidenceRef), transaction.get(archiveRef), transaction.get(configRef)]);
     if (!archive.exists) fail("ARCHIVE_MISSING");
     const permanent = archiveCheckpoint(archive.data()!, binding, identity, documentId);
     if (sourceSnapshotHash(permanent.source) !== sourceSnapshotHash(source)) fail("SOURCE_CHANGED");
@@ -186,6 +191,13 @@ export async function ingestCashWithdrawalEvidence(params: { actor: ServerUserCo
     if (evidence.exists && evidence.get("source.fingerprint") !== source.fingerprint) fail("SOURCE_CHANGED");
     const submissions: string[] = evidence.get("submissionIds") ?? [];
     if (submissions.length >= 20 && !submissions.includes(documentId)) fail("DOCUMENT_LIMIT");
+    const auditConfig = cashAuditConfigSchema.safeParse(configDoc.get("config"));
+    const window = auditConfig.success && auditConfig.data.enabled && auditConfig.data.unitIds.includes(unitId)
+      ? cashAuditWindowForDay(auditConfig.data, date) : null;
+    const runRef = window ? db.collection("cashAuditWindows").doc(hashAudit([actor.workspace_id, unitId, window.from, window.through])) : null;
+    const run = runRef ? await transaction.get(runRef) : null;
+    const pendingRef = runRef ? db.collection("cashAuditPendingDays").doc(hashAudit([runRef.id, date])) : null;
+    const pending = run?.exists && pendingRef ? await transaction.get(pendingRef) : null;
     transaction.create(messageRef, message);
     transaction.update(archiveRef, { status: "stored", storedAt: now });
     transaction.set(evidenceRef, { workspaceId: actor.workspace_id, unitId, businessDate: date, source: evidence.exists ? evidence.get("source") : source,
@@ -195,7 +207,15 @@ export async function ingestCashWithdrawalEvidence(params: { actor: ServerUserCo
     transaction.create(messageRef.collection("events").doc("cash-evidence-received-v1"), { type: "CASH_WITHDRAWAL_PHOTO_RECEIVED", at: now, actorId: actor.userDoc.id, sourceId, sha256: hash });
     transaction.set(reservationRef, { workflow: CASH_WITHDRAWAL_WORKFLOW, cashEvidenceIdentity: identity, workspaceId: actor.workspace_id,
       ownerId: actor.userDoc.id, submissionId: metadata.submissionId, status: "completed", completedAt: now, deleteAfter: new Date(Date.now() + 180 * 86_400_000) }, { merge: true });
+    if (run?.exists && runRef && pendingRef && window) {
+      transaction.set(pendingRef, { workspaceId: actor.workspace_id, unitId, runId: runRef.id,
+        from: window.from, through: window.through, runDate: window.runDate, day: date,
+        reason: "LATE_EVIDENCE", attempts: Number(pending?.get("attempts") ?? 0), nextRetryAt: now, updatedAt: now });
+      transaction.update(runRef, { ...(run.get("status") === "complete" ? { status: "needs_review" } : {}),
+        pendingDays: Number(run.get("pendingDays") ?? 0) + (pending?.exists ? 0 : 1),
+        reason: "LATE_EVIDENCE", updatedAt: now });
+    }
     return { data: message, duplicate: false };
   });
-  return cashEvidenceResponse(documentId, saved.data, saved.duplicate);
+  return await cashEvidenceResponse(documentId, saved.data, saved.duplicate);
 }

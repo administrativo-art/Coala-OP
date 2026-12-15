@@ -1,6 +1,15 @@
 {
   "schemaVersion": 1,
   "nonPersonalCollections": [
+    "cashAuditWindows",
+    "cashAuditProgress",
+    "cashAuditFiscalClaims",
+    "cashAuditCountAllocations",
+    "cashAuditSagas",
+    "cashAuditPendingDays",
+    "cashAuditMonthlyBudgets",
+    "cashAuditCycleBudgets",
+    "modelCalls",
     "onboardingDocumentDiscardQueue",
     "accounts",
     "dailySalesRefundWatches",
@@ -95,6 +104,38 @@
     { "file": "src/features/financial/cash-closures/repository.server.ts", "name": "OPERATORS", "value": "cashClosureOperators" },
     { "file": "src/features/financial/sales-reconciliation/review-state.server.ts", "name": "SALES_REVIEW_COLLECTION", "value": "dailySalesReviews" }
   ],
+  "projectedCollectionReaders": [
+    {
+      "file": "src/features/stock-count/count-entry-proof.server.ts",
+      "function": "readCountMovementProofs",
+      "collection": "movementHistory",
+      "functionSha256": "309e20f6ac468dd591f35bcbb49b090ad873e86950f63ae86d1cd5cd1c15ece2",
+      "fieldMask": [
+        "sourceType",
+        "sourceId",
+        "type",
+        "toKioskId",
+        "operationalDate",
+        "productId",
+        "lotId",
+        "quantityChange",
+        "quantityUnit",
+        "sourceAdjustmentId",
+        "countingQuantity",
+        "countingGroupEntryId",
+        "countingGroupQuantity",
+        "quantityBasis.kind",
+        "quantityBasis.numerator",
+        "quantityBasis.denominator",
+        "quantityBasis.countingUnitKind",
+        "countingMeasurement.version",
+        "countingMeasurement.mode",
+        "countingMeasurement.factor",
+        "countingMeasurement.productId",
+        "countingMeasurement.unit"
+      ]
+    }
+  ],
   "dynamicCollectionReaders": [
     {
       "file": "src/features/dp/time-adjustments/closing-package-evidence.server.ts",
@@ -112,25 +153,25 @@
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",
-      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
+      "functionSha256": "01b766e8b381f60afe34332ec49d2c8bc8b805f907a3fa2d599f40bb50ab7049"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(\"employees\").doc(value).collection(source.collection)",
-      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
+      "functionSha256": "01b766e8b381f60afe34332ec49d2c8bc8b805f907a3fa2d599f40bb50ab7049"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collectionGroup(source.collection)",
-      "functionSha256": "d4a444e3329182826046867756b03841b5c23b233e41fdec9d612b02339fdba0"
+      "functionSha256": "01b766e8b381f60afe34332ec49d2c8bc8b805f907a3fa2d599f40bb50ab7049"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "canViewPersonSourceRow",
       "call": "financialDbAdmin.collection(parentCollection)",
-      "functionSha256": "883e634e6e9353e2d7084c6dcf31cb37e59e7a7117b568eef34f632d31efca2f"
+      "functionSha256": "c1c189615c014bdeb47876cd66e9fad43f202fd55373e351b03e5af6cfc985cc"
     },
     {
       "file": "src/features/dp/time-adjustments/closure-lock.server.ts",

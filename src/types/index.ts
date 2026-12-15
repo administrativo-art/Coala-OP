@@ -2399,6 +2399,7 @@ export type StockAuditAdjustment = {
     reason: 'ENTRADA_CORRECAO';
     quantity?: number;
     notes?: string;
+    movementId?: string;
 };
 
 export type StockCountMeasurement = {
@@ -2458,6 +2459,8 @@ export type StockAuditSession = {
         username: string;
     };
     startedAt: string; // ISO String
+    /** Civil day fixed when the session starts in the unit's business timezone. */
+    operationalDate?: string;
     completedAt?: string; // ISO String
     items: StockAuditItem[];
     taskId?: string;
