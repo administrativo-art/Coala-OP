@@ -3,6 +3,10 @@ package com.coalaone.go
 import com.coalaone.go.data.PayrollAmount
 import com.coalaone.go.data.PayrollConversationList
 import com.coalaone.go.data.PayrollConversationSummary
+import com.coalaone.go.data.PayrollLine
+import com.coalaone.go.data.PayrollMessage
+import com.coalaone.go.data.PayrollSummary
+import com.coalaone.go.data.PayrollSummaryItem
 import com.coalaone.go.data.PayrollMonth
 import com.coalaone.go.data.PayrollNotice
 import com.coalaone.go.data.PayrollPaymentStatus
@@ -12,6 +16,11 @@ import com.coalaone.go.ui.PayrollPaymentTone
 import com.coalaone.go.ui.PayrollTotalKind
 import com.coalaone.go.ui.PAYROLL_MESSAGE_NOTICE
 import com.coalaone.go.ui.payrollCanOpenConversation
+import com.coalaone.go.ui.payrollConversationHint
+import com.coalaone.go.ui.payrollPendingSummary
+import com.coalaone.go.ui.payrollRubricStatusLabel
+import com.coalaone.go.ui.payrollRubricsAvailable
+import com.coalaone.go.ui.payrollSummaryStateLabel
 import com.coalaone.go.ui.payrollChatTarget
 import com.coalaone.go.ui.payrollDate
 import com.coalaone.go.ui.payrollDateTime
@@ -156,5 +165,41 @@ class PayrollPresentationTest {
         listOf("rejected", "approval_expired", "failed", "cancelled").forEach {
             assertEquals(PayrollPaymentTone.Problem, payrollPaymentView(PayrollPaymentStatus(it)).tone)
         }
+    }
+
+    @Test fun rectificationLocksTheDecisionOnlyBeforeASignatureChoice() {
+        // Rubrica reconhecida como errada trava assinar e recusar até o recibo corrigido; o resto segue como antes.
+        assertEquals(PayrollFooterState.RectificationPending, payrollFooterState("not_started", none, rectificationPending = true))
+        assertEquals(PayrollFooterState.Decide, payrollFooterState("not_started", none, rectificationPending = false))
+        assertEquals(PayrollFooterState.Signed, payrollFooterState("signed", none, rectificationPending = true))
+        assertEquals(PayrollFooterState.ConversationOpen, payrollFooterState("not_started", open, rectificationPending = true))
+    }
+
+    @Test fun summaryStaysPendingOnlyWhileTheConversationPointsToIt() {
+        val conversation = PayrollConversationSummary("c", "open", "employee", null, null, null, null, 3, pendingSummaryId = "s2")
+        val items = PayrollSummary(listOf(PayrollSummaryItem("k", "R010", "Horas extras", "rectify", "Será ajustado.")))
+        fun summary(id: String, state: String) = PayrollMessage(id, 1, "hr", "Isabela", "Resumo do RH", "2026-12-01T12:00:00Z",
+            kind = "summary", state = state, summary = items)
+        assertEquals("s2", payrollPendingSummary(conversation, listOf(summary("s1", "superseded"), summary("s2", "pending")))?.id)
+        assertNull(payrollPendingSummary(conversation, listOf(summary("s1", "pending"))))
+        assertNull(payrollPendingSummary(conversation.copy(status = "closed"), listOf(summary("s2", "pending"))))
+        assertEquals("Esclarecida", payrollRubricStatusLabel("clarified"))
+        assertEquals("Será corrigida", payrollRubricStatusLabel("rectify"))
+        assertEquals("Você confirmou este resumo", payrollSummaryStateLabel("confirmed"))
+        assertNull(payrollSummaryStateLabel("pending"))
+    }
+
+    @Test fun conversationHintUsesTwelveHoursAndExplainsHowItEnded() {
+        val open = PayrollConversationSummary("c", "open", "hr", null, null, null, null, 1)
+        assertEquals("O prazo de 12 horas está pausado enquanto o RH responde.", payrollConversationHint(open))
+        assertTrue(payrollConversationHint(open.copy(waitingFor = "employee", deadlineAt = "2026-12-02T09:00:00-03:00")).contains("Prazo: 02/12/2026, 09:00"))
+        assertEquals("Conversa encerrada · Resolvida · ao confirmar o resumo",
+            payrollConversationHint(open.copy(status = "closed", result = "resolved", closeKind = "summary_confirmed")))
+        assertEquals("Conversa encerrada · sem resposta em 12 horas", payrollConversationHint(open.copy(status = "closed", closeKind = "inactivity")))
+    }
+
+    @Test fun onlyRubricsWithACodeOutsideTheConversationCanBeAdded() {
+        val lines = listOf(PayrollLine("R001", "Salário", "earning"), PayrollLine("R010", "Horas extras", "earning"), PayrollLine(null, "Sem código", "earning"))
+        assertEquals(listOf("R010"), payrollRubricsAvailable(lines, listOf("R001")).map { it.code })
     }
 }
