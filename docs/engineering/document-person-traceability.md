@@ -1,5 +1,11 @@
 # Rastreabilidade de pessoa em documentos
 
+## Auditoria quinzenal candidata — 14/12/2026
+
+`cashAuditConfigAuditLogs.actorId` acrescenta uma trilha imutável por revisão no workspace da configuração. O inventário consulta `workspaceId`, `actorNamespace=main.users` e o UID exato com índice no banco financeiro, ordenação por ID de documento e cursor vinculado ao solicitante e à pessoa consultada. A política `cash-audit-config-admin` exige administrador padrão sem visualização por outro usuário. A configuração abrange o workspace e o log não tem unidade própria; a permissão de leitura de caixa de uma unidade não dá acesso ao histórico. Cada referência tem papel `actor` e preserva a distinção em relação ao titular, ao operador PDV e ao executor técnico. O teste integrado em emulador demo grava as revisões pelo serviço de configuração e lê pelo coletor do inventário; verifica paginação, isolamento de workspace, namespace, outro ator e leitores restritos. O catálogo de produtos e contas é leitura de cadastros existentes, sem fonte pessoal nova.
+
+`cashAuditConfigs.updatedBy` identifica o autor da configuração vigente em `main.users`. O inventário aplica a mesma política administrativa do histórico, consulta `workspaceId`, `updatedByNamespace` e UID por igualdade e confere se o documento é o do workspace. O teste integrado demo confirmou que o UID da revisão atual encontra a configuração e que um UID presente apenas no histórico recebe resultado vazio. A consulta também confirmou o isolamento entre workspaces e namespaces e a negativa para leitores de caixa e visualização por outro usuário. No PDV, `cashAuditWindows/{runId}/decisions.operatorId` identifica o operador da origem PDV em `pdvlegal.usuariopdv`, escopado por workspace e filial/unidade. A despesa e a compra criadas pela rotina usam `createdByNamespace: system.executors`; o executor técnico não é titular, operador PDV ou usuário humano. O Acervo conserva a foto original e seus autores da fase 1, sem realocar identidade por OCR, nome ou CNPJ. A API de inventário possui entrada delimitada para `pdvlegal.usuariopdv` somente na fonte `cash-audit-decision-operators`, com `unitId` obrigatório, consulta exata, paginação e conferência do pai. Não cria equivalência com `main.users`; decisões anteriores à projeção de `workspaceId`, `operatorNamespace` e `pdvFilialId` são lacuna legada. O teste dirigido no emulador demo verificou a consulta paginada do operador e o isolamento por workspace e unidade.
+
 ## Captura documental de sangria — 14/12/2026
 
 O registro permanente do UUID preserva também o snapshot da origem validada em `cashWithdrawalDocuments.source`. A fonte `cash-photo-pdv-operators` consulta `source.operatorId` no namespace externo e com ACL de unidade; autor do binding e original permanece o `createdBy` de `main.users`. O checkpoint não muda identidades ou OCR quando a reserva temporária expira.
@@ -445,3 +451,11 @@ cadastro/contagem, nem a autoria transforma o operador em titular dos insumos.
 Busca pessoal futura exige ACL específica, escopo legado comprovado e evidência
 real readonly; fixtures não substituem isso. Leituras operacionais e gravações
 de contagem continuam sujeitas aos mesmos guards de dono/workspace/unidade.
+
+
+## Auditoria de caixa — quotas e pendências (14/12/2026)
+
+`cashAuditMonthlyBudgets`, `cashAuditCycleBudgets`, `cashAuditPendingDays` e `cashAuditWindows/{runId}/modelCalls` guardam somente workspace, unidade, datas, contadores, razões técnicas e identificadores opacos de execução. Não guardam titular, operador, emissor nominal nem conteúdo de foto/modelo; foram classificados como fontes sem pessoa em `config/person-source-classification.json`. As decisões e logs de recuperação continuam sujeitos aos vínculos de ator/operador já inventariados neste documento. A reserva fiscal preserva emissor CNPJ como identidade empresarial, sem inferir pessoa natural.
+
+
+A auditoria de caixa consulta o movimento original de contagem por IDs vinculados à sessão do workspace e da unidade. A leitura de `movementHistory` usa máscara de campos no Firestore, limitada a vínculo, produto, lote, unidade, dia, quantidades e base da contagem. `userId`, `username` e observações ficam no estoque. O check de classificação vincula a projeção ao arquivo, à função, ao hash do leitor e à lista exata de campos. A coleção conserva os dados de autoria de seus produtores. O inventário reutiliza as mesmas chamadas dinâmicas do leitor existente para as fontes live da auditoria, com filtros de namespace e workspace e validação do documento pai das decisões.

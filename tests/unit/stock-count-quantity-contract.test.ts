@@ -140,6 +140,19 @@ test('finalização real em FakeFirestore distribui redução/incremento por doc
   }
 });
 
+test('entrada V2 de embalagens dividida em dois movimentos não gera prova para uma parte', async () => {
+  const current = { ...session('package'), operationalDate: '2026-12-14' };
+  const database = fake(current);
+  const items = current.items.map(item => ({ lotId: item.lotId, counted: { finalValueInCountUnit: 12, exits: [],
+    entries: [{ id: 'split', reason: 'ENTRADA_CORRECAO', valueInCountUnit: 4 }] } }));
+  const { session: completed } = await completeStockCountSession({ context: actor, sessionId: current.id, items, database: database.db });
+  const movements = database.entries('movementHistory').map(([, data]) => data);
+  assert.equal(movements.length, 2);
+  assert.equal(movements.reduce((sum, row) => sum + Number(row.quantityChange), 0), 4);
+  assert.equal(completed.items[0].adjustments[0].movementId, undefined);
+  assert.ok(movements.every(row => row.quantityBasis === undefined && row.countingGroupQuantity === 4));
+});
+
 test('ida/volta sem ajuste não movimenta; repetição/concorrência conclui uma vez e cadastro alterado não muda snapshot', async () => {
   const unchanged = session('base'); const none = fake(unchanged);
   await completeStockCountSession({ context: actor, sessionId: unchanged.id, items: unchanged.items.map(stockCountItemForDisplay).map(measuredInputFromDisplay), database: none.db });
@@ -193,6 +206,9 @@ test('legado fica legível; reinício explícito preserva anterior e é idempote
   const results = await Promise.all([1, 2].map(() => startStockCountSession({ context: actor, kioskId: 'unit', restartSessionId: legacy.id, source: 'test', database: database.db })));
   assert.equal(results[0].session.id, results[1].session.id);
   assert.equal(results[0].session.items[0].finalQuantity, 8);
+  assert.equal(results[0].session.operationalDate, new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Belem' })
+    .format(new Date(results[0].session.startedAt)));
+  assert.equal(results[1].session.operationalDate, results[0].session.operationalDate);
   const old = database.read('stockAuditSessions/session')!;
   assert.equal(old.status, 'superseded');
   assert.deepEqual(old.items, legacy.items);

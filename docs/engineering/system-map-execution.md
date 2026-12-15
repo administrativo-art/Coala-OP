@@ -181,13 +181,15 @@
 
 2026-09-26, entrega local de sangrias: classificação/vínculo transacionais, quitação na origem protegida e gate de finalização descritos em [fechamento de caixa](flows/cash-closures.md). Testes focados sem navegador; UI, revisão integrada e publicação ainda não concluídas. Não altera o estado de homologação global abaixo.
 
+2026-12-14, auditoria quinzenal de caixa: a página web local foi localizada pelo mapa de caixa físico e conferida nas rotas `financial/cash-audit` e no [guia específico](flows/cash-audit.md). Lista e detalhe usam limites e cursores do servidor; configuração e saga usam CAS. O contrato de detalhe e seletores de regras ainda têm lacunas documentadas, e o E2E da página aguarda execução coordenada em emuladores. A associação estrutural não certifica o fluxo completo nem publicação.
+
 ## Entrega documental para a main
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Mapa curto | Preparado para consulta por linha relevante. |
 | 2. Inventários | Atualizados: 174 páginas internas, 22 externas, 544 APIs e 66 exports de Functions. |
-| 3. Guias detalhados | 61/61 grupos traçados integralmente no levantamento estático; 0/61 verificados nesta base. Há 83 guias de subfluxo. |
+| 3. Guias detalhados | 61/61 grupos traçados integralmente no levantamento estático; 0/61 verificados nesta base. Há 84 guias de subfluxo. |
 | 4. Manutenção | AGENTS.md, harness e verificadores exigem atualizar caminhos e guias com as alterações. |
 | 5. Auditoria | Referências e limites por grupo em flow-verification.md; sem transferir resultados do worktree de correções. |
 | 6. Correções locais anteriores | Preservadas somente no worktree de origem; não incluídas na integração documental. |

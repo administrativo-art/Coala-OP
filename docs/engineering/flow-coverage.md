@@ -81,7 +81,7 @@ Classificação atual: **174/174 páginas** — 126 ativas, 6 de navegação, 31
 | --- | ---: | --- | --- |
 | `assets` | 1 | Traçado | [Cadastro, manutenção e histórico](flows/assets.md) — linha do tempo, filtros e retificações com E2E funcional/visual e regras locais; homologação real pendente |
 | `card-statements` | 2 | Traçado | [Prévia, importação e fechamento](flows/card-statements.md) — projeção por compra/parcela coberta localmente; verificação integrada pendente |
-| `cash-closures` | 4 | Traçado | [Sincronização PDV e contagem](flows/cash-closures.md) — classificação/gate/UI implementados; integração e HTTP autenticado em emulador aprovados; não certifica todos os depósitos nem UI no navegador |
+| `cash-closures` | 5 | Traçado | [Sincronização PDV e contagem](flows/cash-closures.md) e [auditoria quinzenal](flows/cash-audit.md) — classificação/gate diário verificados antes; interface quinzenal em revisão local, sem execução E2E ainda |
 | `count-for-deposit` | 5 | Traçado | [Contagem para depósito](flows/count-for-deposit.md) — UI mínima e aliases; unitários e E2E demo com banco simulado; CI e promoção pendentes. |
 | `cash-deposits` | 2 | Traçado | [Lote, cobrança Inter e conciliação](flows/cash-deposits.md) — percurso complementado; verificação integrada pendente |
 | `cash-flow` | 4 | Traçado | [Realizados, previsões e lançamento](flows/cash-flow.md) — cronograma de projetos e meses futuros atualizados em 2026-09-26; unitários/integração desse subfluxo executados, homologação global pendente |

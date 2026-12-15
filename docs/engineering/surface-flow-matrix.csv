@@ -1,4 +1,11 @@
 kind,source,symbol,guide,note
+api,src/app/api/financial/cash-audit/catalog/route.ts,,docs/engineering/flows/cash-audit.md,Selecao administrativa de unidades contas centros produtos paginados e sangrias exatas por dia.
+api,src/app/api/financial/cash-audit/config/route.ts,,docs/engineering/flows/cash-audit.md,Configuracao explicita administrativa com revisao CAS e regras exatas da auditoria.
+api,src/app/api/financial/cash-audit/windows/route.ts,,docs/engineering/flows/cash-audit.md,Lista paginada e execucao manual limitada por unidade e workspace.
+api,src/app/api/financial/cash-audit/windows/[runId]/route.ts,,docs/engineering/flows/cash-audit.md,Decisoes paginadas com campos permitidos e escopo de unidade.
+api,src/app/api/financial/cash-audit/sagas/[sourceId]/route.ts,,docs/engineering/flows/cash-audit.md,Consulta e recuperacao administrativa versionada de prova de compra incerta.
+api,src/app/api/jobs/cash-audit/route.ts,,docs/engineering/flows/cash-audit.md,Entrada de maquina autenticada para descobrir unidades e executar paginas limitadas.
+function,functions/src/cash-audit-job.ts,cashAuditDaily,docs/engineering/flows/cash-audit.md,Agenda diaria que consulta estado quinzenal persistido sem fazer efeito financeiro diretamente.
 api,src/app/api/collaborator/payroll/conversations/route.ts,,docs/engineering/flows/dp-payroll.md,Conversa própria do contracheque por UID do token com mensagens imutáveis revisão CAS e encerramento explícito.
 api,src/app/api/collaborator/payroll/previews/route.ts,,docs/engineering/flows/dp-payroll.md,Prévia própria vigente por competência ou edição por ID e avisos paginados com campos públicos do titular.
 api,src/app/api/collaborator/payroll/signature/route.ts,,docs/engineering/flows/dp-payroll.md,Assinatura ou recusa pessoal com revalidação da fonte e pacote único no Acervo; download assinado por hash e titular.

@@ -14,6 +14,50 @@ function validCnpj(digits: string) {
   };
   return digit(12) === Number(digits[12]) && digit(13) === Number(digits[13]);
 }
+const cnpjPattern = /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b|\b\d{14}\b/g;
+const issuerHeading = /^(?:(?:(?:IDENTIFICA[CÇ][AÃ]O|DADOS)\s+(?:DO|DA)\s+|CNPJ\s+(?:(?:DO|DA)\s+)?))?(?:EMITENTE|REMETENTE|FORNECEDOR)\b/i;
+const recipientHeading = /^(?:(?:(?:IDENTIFICA[CÇ][AÃ]O|DADOS)\s+(?:DO|DA)\s+|CNPJ\s+(?:(?:DO|DA)\s+)?))?(?:DESTINAT[AÁ]RIO|TOMADOR|CONSUMIDOR)\b/i;
+const otherSection = /^(?:TRANSPORTADOR|DADOS (?:DOS PRODUTOS|ADICIONAIS)|C[AÁ]LCULO DO IMPOSTO|INFORMA[CÇ][ÕO]ES COMPLEMENTARES|DATA (?:DA |DE )?EMISS[AÃ]O|VALOR TOTAL|TOTAL)\b/i;
+
+const ocrLines = (text: string) => text.slice(0, 16_000).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+const cnpjMatches = (text: string) => [...text.matchAll(cnpjPattern)].map(match => match[0]);
+const taxId = (text: string) => text.replace(/\D/g, "");
+
+/** Identify parties only inside an explicit fiscal heading's bounded block. */
+export function readFiscalOcrParties(text: string) {
+  const issuer = new Set<string>();
+  const recipient = new Set<string>();
+  let issuerLines: string[] = [];
+  let hasPartyHeading = false;
+  let ambiguousHeading = false;
+  let block: Set<string> | null = null;
+  let remaining = 0;
+  for (const line of ocrLines(text)) {
+    const startsIssuer = issuerHeading.test(line);
+    const startsRecipient = recipientHeading.test(line);
+    if (startsIssuer || startsRecipient) {
+      hasPartyHeading = true;
+      // The standard DANFE heading "DESTINATÁRIO / REMETENTE" introduces the recipient.
+      const heading = line.replace(/^DESTINAT[AÁ]RIO\s*\/\s*REMETENTE\b/i, "DESTINATÁRIO");
+      if (startsIssuer ? /\b(?:DESTINAT[AÁ]RIO|TOMADOR|CONSUMIDOR)\b/i.test(heading)
+        : /\b(?:EMITENTE|REMETENTE|FORNECEDOR)\b/i.test(heading)) ambiguousHeading = true;
+      block = startsIssuer ? issuer : recipient;
+      if (block === issuer) issuerLines = [];
+      remaining = 7;
+    } else if (otherSection.test(line)) {
+      block = null;
+    }
+    if (!block || remaining-- <= 0) continue;
+    if (block === issuer) issuerLines.push(line);
+    for (const id of cnpjMatches(line)) block.add(taxId(id));
+  }
+  const singleValid = (party: Set<string>, other: Set<string>) => {
+    const [id] = party;
+    return !ambiguousHeading && party.size === 1 && id !== undefined && validCnpj(id) && !other.has(id) ? id : null;
+  };
+  return { issuerTaxId: singleValid(issuer, recipient), recipientTaxId: singleValid(recipient, issuer), issuerLines, hasPartyHeading };
+}
+
 function date(text: string) {
   const match = text.match(/\b(\d{2})[/-](\d{2})[/-](20\d{2})\b|\b(20\d{2})-(\d{2})-(\d{2})\b/);
   if (!match) return null;
@@ -24,23 +68,24 @@ function date(text: string) {
 
 /** OCR is untrusted evidence for a review draft, never fiscal authorization or a payment instruction. */
 export function parseMobilePurchaseOcr(text: string): MobilePurchaseAnalysis | null {
-  const lines = text.slice(0, 16_000).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const lines = ocrLines(text);
   if (!lines.length) return null;
   const serviceInvoice = lines.some((line) => /\bNFS[ -]?E\b|NOTA FISCAL DE SERVI[CÇ]OS|\bDPS\b/i.test(line));
   const nfce = !serviceInvoice && lines.some((line) => /\bNFC[ -]?E\b|NOTA FISCAL DE CONSUMIDOR/i.test(line));
-  const cnpjPattern = /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b|\b\d{14}\b/g;
   const providerStart = lines.findIndex((line) => /PRESTADOR(?:\s+DE\s+SERVI[CÇ]OS)?/i.test(line));
   const recipientStart = lines.findIndex((line) => /TOMADOR|DESTINAT[AÁ]RIO/i.test(line));
   const providerLines = providerStart >= 0 ? lines.slice(providerStart, recipientStart > providerStart ? recipientStart : providerStart + 8) : [];
-  const allCnpjs = [...text.matchAll(cnpjPattern)].map((match) => match[0]);
-  const cnpjText = serviceInvoice ? providerLines.flatMap((line) => [...line.matchAll(cnpjPattern)].map((match) => match[0]))[0] ?? ""
-    : allCnpjs.length === 1 ? allCnpjs[0] : "";
-  const cnpj = cnpjText.replace(/\D/g, "");
-  const supplierTaxId = validCnpj(cnpj) ? cnpj : null;
+  const parties = serviceInvoice ? null : readFiscalOcrParties(text);
+  const allCnpjs = cnpjMatches(lines.join("\n"));
+  const cnpjText = serviceInvoice ? cnpjMatches(providerLines.join("\n"))[0] ?? ""
+    : !parties?.hasPartyHeading && allCnpjs.length === 1 ? allCnpjs[0] : "";
+  const cnpj = taxId(cnpjText);
+  const supplierTaxId = parties?.issuerTaxId ?? (validCnpj(cnpj) ? cnpj : null);
   const cnpjLine = lines.findIndex((line) => line.includes(cnpjText) && cnpjText.length > 0);
   const serviceName = providerLines.find((line, index) => index > 0 && /[A-Za-zÀ-ÿ]{3}/.test(line) && !/CNPJ|CPF|INSCRI[CÇ][AÃ]O|ENDERE[CÇ]O|MUNIC[IÍ]PIO|PRESTADOR/i.test(line));
+  const merchantLines = parties?.hasPartyHeading ? parties.issuerLines.slice(1) : cnpjLine > 0 ? lines.slice(0, cnpjLine) : lines;
   const supplierName = serviceInvoice ? serviceName?.slice(0, 240) ?? null
-    : (cnpjLine > 0 ? lines.slice(0, cnpjLine) : lines).find((line) => /[A-Za-zÀ-ÿ]{3}/.test(line) && !/^(CNPJ|CUPOM|NOTA|DOCUMENTO|DANFE|NFC-E|NF-E|EMISSÃO)/i.test(line))?.slice(0, 240) ?? null;
+    : merchantLines.find((line) => /[A-Za-zÀ-ÿ]{3}/.test(line) && !/^(CNPJ|CPF|INSCRI[CÇ][AÃ]O|ENDERE[CÇ]O|CUPOM|NOTA|DOCUMENTO|DANFE|NFC-E|NF-E|EMISSÃO)/i.test(line))?.slice(0, 240) ?? null;
   const emissionLine = serviceInvoice ? lines.find((line) => /DATA\s+(?:(?:DA|DE)\s+)?EMISS[AÃ]O/i.test(line)) : null;
   const purchaseDate = serviceInvoice ? emissionLine ? date(emissionLine) : null : lines.map(date).find(Boolean) ?? null;
   const totalLine = serviceInvoice ? lines.find((line) => /VALOR\s+L[IÍ]QUIDO/i.test(line)) ?? lines.find((line) => /VALOR\s+(?:DOS?\s+)?SERVI[CÇ]OS?/i.test(line))

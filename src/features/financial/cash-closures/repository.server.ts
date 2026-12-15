@@ -11,6 +11,7 @@ import type { Transaction } from "firebase-admin/firestore";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { assertCashClosureAccess, assertCashClosureDivergenceApproval } from "./access.server";
 import { assertWithdrawalsClassified } from "./withdrawal-classification.server";
+import { assertCashAuditAuthority, type CashAuditAuthority } from "../cash-audit/authority.server";
 import { withdrawalFailure, MAX_WITHDRAWALS, type WithdrawalClassification } from "./withdrawal-classification";
 import {
   cashSupplyMovementFingerprint,
@@ -138,6 +139,7 @@ function auditPayload(input: {
     action: input.action,
     userId: input.actor.userId,
     userName: input.actor.userName,
+    ...(input.actor.namespace ? { actorNamespace: input.actor.namespace } : {}),
     createdAt: input.createdAt,
     ...(input.lineId ? { lineId: input.lineId } : {}),
     ...(input.operatorId ? { operatorId: input.operatorId } : {}),
@@ -1327,7 +1329,8 @@ export async function finalizeCashClosureOperator(
     | { countingSessionId: string; canManageSessionOfOthers?: boolean }
     | { legacyImmediateAllocation: true }
     | { independentCount: true }
-  ) & { authorizationContext?: ServerUserContext; canManageSessionOfOthers?: boolean; depositCountReference?: { key: string; version: number } },
+  ) & { authorizationContext?: ServerUserContext; auditAuthority?: CashAuditAuthority;
+    canManageSessionOfOthers?: boolean; depositCountReference?: { key: string; version: number } },
 ) {
   const ref = closureRef(id);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
@@ -1354,12 +1357,17 @@ export async function finalizeCashClosureOperator(
       closure.cashDepositPolicy,
     );
     const now = new Date().toISOString();
+    if (allocation.auditAuthority) {
+      if (!("independentCount" in allocation) || allocation.authorizationContext || closure.workspaceId !== allocation.auditAuthority.workspaceId
+        || closure.kioskId !== allocation.auditAuthority.unitId) withdrawalFailure("AUDIT_CLOSE_FORBIDDEN", "Autoridade da rotina não cobre este fechamento.", "AUTHORIZATION");
+      await assertCashAuditAuthority(transaction, allocation.auditAuthority, closure.date);
+    }
     if (allocation.authorizationContext) {
       if (closure.workspaceId !== allocation.authorizationContext.workspace_id) withdrawalFailure("WORKSPACE", "Fechamento fora do workspace.", "AUTHORIZATION");
       assertCashClosureAccess(allocation.authorizationContext, "approve", closure.kioskId);
     }
     const records = await readIndependentCashCountsForOperators(transaction, closure,
-      [...new Set(normalized.lines.map(line => line.operatorId))], allocation.authorizationContext);
+      [...new Set(normalized.lines.map(line => line.operatorId))], allocation.authorizationContext, allocation.auditAuthority);
     const auditLines = normalized.lines.map(line => projectIndependentCashCount(line, records.find(record => record.operatorId === line.operatorId)));
     const currentOperators = buildBoundedCashClosureOperators({ closure, lines: auditLines,
       existingOperators: operatorSnapshot.docs.map(document => snapshotValue<CashClosureOperator>(document)), now: closure.updatedAt }).operators;
@@ -1375,6 +1383,10 @@ export async function finalizeCashClosureOperator(
     }
     if (!independent.record && "independentCount" in allocation) countingFailure("SOURCE_REQUIRED", "Registre uma contagem independente antes desta aprovação.");
     const operatorLines = auditLines.filter((line) => line.operatorId === operatorId);
+    if (allocation.auditAuthority && operatorLines.some(line => line.channel === "cash"
+      && [line.differenceCents, line.reportedDifferenceCents, line.conferenceDifferenceCents].some(value => value !== null && value !== 0))) {
+      withdrawalFailure("AUDIT_DIVERGENCE_REVIEW", "Divergência requer aprovação humana antes de fechar.");
+    }
     if (allocation.authorizationContext) {
       const context = allocation.authorizationContext;
       if (closure.workspaceId !== context.workspace_id) withdrawalFailure("WORKSPACE", "Fechamento fora do workspace.", "AUTHORIZATION");
@@ -1426,6 +1438,7 @@ export async function finalizeCashClosureOperator(
         : currentOperator.divergentLineCount > 0 || currentOperator.reportedDivergentLineCount > 0,
       approvedAt: now,
       approvedBy: actor.userId,
+      ...(allocation.auditAuthority ? { approvedByNamespace: "system.executors" as const } : {}),
       reopenedAt: null,
       reopenedBy: null,
       reopenedReason: null,

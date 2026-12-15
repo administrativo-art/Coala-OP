@@ -6,6 +6,8 @@ Mapa transversal da etapa 8, baseado nos exports de [Functions](../../functions/
 
 ## Chamadas agendadas que atravessam Functions e API
 
+14/12/2026 — `cashAuditDaily` (Functions, 04h `America/Belem`) chama `GET/POST /api/jobs/cash-audit` com `CASH_AUDIT_JOB_SECRET` e URL configurada em `CASH_AUDIT_JOB_URL`. A agenda é diária; o estado persistido determina a janela de 15 dias. A Function drena respostas `processing` no mesmo ciclo em lotes de cinco unidades, até 15 chamadas por unidade e 460 segundos. A API continua janelas seguintes mesmo quando há dia anterior em `needs_review`; backlog usa fila limitada e backoff. Quotas transacionais por ciclo, janela e mês também limitam execução manual e scheduler; esgotamento retorna estado e retomada. Configuração ausente ou `enabled:false` retorna zero unidades. O export local não comprova segredo, implantação, agenda ativa nem execução. Ver [auditoria de sangrias](flows/cash-audit.md).
+
 | Fonte do agendamento | Destino e efeito | Contrato a preservar |
 | --- | --- | --- |
 | [cashClosureDailySync](../../functions/src/cash-closure-jobs.ts) | `/api/jobs/cash-closures/daily-sync`, [fechamentos](flows/cash-closures.md) | 06h America/Belem e D−1 por padrão; segredo próprio, 50unidades/2workers, deadline absoluto180s e até3tentativas existentes. Diagnóstico de existente não escreve parent/resumos; criação usa uma coleta atômica. Functions intactas. |

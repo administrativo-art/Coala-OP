@@ -6,6 +6,7 @@ import type { CashCountingSessionOperator, CashCountingSession } from "./types";
 import type { ServerUserContext } from "@/lib/auth-server";
 import type { CashClosureStatus } from "../cash-closures/types";
 import { assertCashCountingSessionClosureAccess, canManageCashCountingSessionsOfOthers } from "./access.server";
+import { assertCashAuditAuthority, type CashAuditAuthority } from "../cash-audit/authority.server";
 
 export const COUNT_KEYS = "cashCountingOperatorKeys";
 export const PDV_OPERATOR_NAMESPACE = "pdvlegal.usuariopdv" as const;
@@ -39,14 +40,23 @@ export function authorizeCountingSourceSession(session: Pick<CashCountingSession
     countingFailure("SESSION_FORBIDDEN", "Sem gestão da sessão de origem.", "AUTHORIZATION");
 }
 export async function readIndependentCount(tx: FirebaseFirestore.Transaction, scope: CountingScope,
-  context?: ServerUserContext, permission: "view" | "approve" | "reopen" = "view", manage = false) {
+  context?: ServerUserContext, permission: "view" | "approve" | "reopen" = "view", manage = false, auditAuthority?: CashAuditAuthority) {
+  if (auditAuthority) {
+    if (context || auditAuthority.workspaceId !== scope.workspaceId || auditAuthority.unitId !== scope.kioskId)
+      countingFailure("SERVICE_SCOPE", "Autoridade da auditoria não cobre a contagem.", "AUTHORIZATION");
+    await assertCashAuditAuthority(tx, auditAuthority, scope.refDate);
+  }
   const key = await readCountingClaim(tx, scope);
   if (!key.claim || key.claim.source !== "manual_deposit") return { ...key, record: null };
   const claim = key.claim;
   if (!claim.sessionId || !claim.sessionOperatorId) countingFailure("CLAIM_INVALID", "Contagem vinculada sem sessão identificada.");
   const sessionRef = db.collection("cashCountingSessions").doc(claim.sessionId!);
   const session = await tx.get(sessionRef);
-  authorizeCountingSourceSession(session.data() as CashCountingSession | undefined, context, permission, manage);
+  if (auditAuthority) {
+    const data = session.data();
+    if (!data || data.workspaceId !== scope.workspaceId || !Array.isArray(data.kioskIds) || !data.kioskIds.includes(scope.kioskId))
+      countingFailure("SERVICE_SCOPE", "Sessão fora do escopo da auditoria.", "AUTHORIZATION");
+  } else authorizeCountingSourceSession(session.data() as CashCountingSession | undefined, context, permission, manage);
   const ref = sessionRef.collection("operators").doc(claim.sessionOperatorId!);
   const snapshot = await tx.get(ref), record = snapshot.data() as CashCountingSessionOperator | undefined;
   if (!record || record.source !== "manual_deposit" || record.sessionId !== claim.sessionId || record.id !== claim.sessionOperatorId || record.countKey !== key.ref.id || record.version !== claim.version
