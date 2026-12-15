@@ -80,9 +80,11 @@ export function PayrollConversationQueue({ competence, cycleId }: { competence?:
   const act = async (body: Record<string, unknown>) => {
     if (!detail) return; const expectedScope = scopeEpoch.current;
     setBusy(true); setError("");
-    try { await request("/api/dp/payroll-cycles/conversations", { method: "POST", fallbackError: "Ação não confirmada. Recarregue a conversa antes de repetir.",
+    try { const result = await request<{ accountantNotice?: "sent" | "failed" | null }>("/api/dp/payroll-cycles/conversations", { method: "POST", fallbackError: "Ação não confirmada. Recarregue a conversa antes de repetir.",
       json: { conversationId: detail.conversation.id, expectedRevision: detail.conversation.revision, operationId: crypto.randomUUID(), ...body } });
-      if (expectedScope !== scopeEpoch.current) return; await open(detail.conversation.id); await load(); }
+      if (expectedScope !== scopeEpoch.current) return; await open(detail.conversation.id); await load();
+      if (expectedScope === scopeEpoch.current && result?.accountantNotice === "failed")
+        setError("O pedido já está no Portal do Contador, mas o aviso por e-mail não saiu. Avise o contador por outro meio."); }
     catch (cause) { if (expectedScope === scopeEpoch.current) { setError(errorMessageOf(cause, "Ação não confirmada.")); await open(detail.conversation.id); } }
     finally { if (expectedScope === scopeEpoch.current) setBusy(false); }
   };
