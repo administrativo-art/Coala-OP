@@ -53,6 +53,8 @@ test('consulta regional de pagamentos nomeia cada titular da página autorizada'
   ]);
   const first = await readRegionalPayrollPaymentStatus(actor, { cycleId, limit: 1 });
   assert.equal(first.people.length, 1); assert.ok(first.nextCursor);
+  assert.equal(first.people[0].tracking.phase, 'awaiting_release', 'sem ordem nem documento, a pessoa aguarda a liberação');
+  assert.equal(first.people[0].tracking.previewId, null);
   const second = await readRegionalPayrollPaymentStatus(actor, { cycleId, limit: 1, cursor: first.nextCursor });
   assert.equal(second.people.length, 1); assert.equal(second.nextCursor, null);
   assert.deepEqual(new Map([...first.people, ...second.people].map((item) => [item.uid, item.displayName])),
@@ -308,6 +310,8 @@ test('handoff salarial reconcilia provisão única, retoma falha parcial e deixa
   assert.equal(calls, 2, 'retry não emite segunda ordem');
   const status = await readRegionalPayrollPaymentStatus(actor, { cycleId });
   assert.equal(status.people[0].paymentStatus, 'awaiting_financial_authorization');
+  assert.equal(status.people[0].tracking.phase, 'payment_requested');
+  assert.equal(status.people[0].tracking.steps.find((step) => step.key === 'paid').at, null, 'sem horário gravado, nada é inventado');
   const request = { id: orderId, workspaceId, sourceType: 'salary', sourceId: expenseId,
     expenseId, paymentRail: 'pix', beneficiaryReference: { sourceType: 'employee', sourceId: employeeId },
     amount: 1800, status: 'awaiting_financial_authorization', idempotencyKey: 'demo' };
