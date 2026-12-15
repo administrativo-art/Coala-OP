@@ -116,7 +116,9 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
         status: 'approved', current: true, version: 1, netCents: 100000, receiptHash: 'c'.repeat(64), financialStatus: null, previousPaymentExists: false }] : [],
         nextCursor: null, latestVersionId: null } });
     }
-    if (url.pathname.endsWith('/finance')) return route.fulfill({ json: { people: [{ uid: 'synthetic-person', displayName: 'Pessoa Sintética', receiptStatus: 'approved', paymentStatus: 'awaiting_financial_authorization' }], nextCursor: null } });
+    if (url.pathname.endsWith('/finance')) return route.fulfill({ json: { people: [{ uid: 'synthetic-person', displayName: 'Pessoa Sintética', receiptStatus: 'approved', paymentStatus: 'awaiting_financial_authorization',
+      tracking: { phase: 'payment_requested', previewId: null, steps: [{ key: 'order', label: 'Pagamento solicitado', at: '2026-12-04T15:30:00Z', reached: true },
+        { key: 'schedule', label: 'Agendamento aceito', at: null, reached: false }, { key: 'paid', label: 'Pago', at: null, reached: false }] } }], nextCursor: null } });
     if (url.pathname.endsWith('/conversations')) { queueCycles.push(url.searchParams.get('cycleId') ?? '');
       if (url.searchParams.has('conversationId')) { if (holdConversationDetail) {
         await new Promise<void>((resolve) => { conversationDelayed.release = resolve; }); holdConversationDetail = false;
@@ -159,7 +161,7 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
     await expect(page.getByText('Contato novo')).toBeVisible();
     await expect(page.getByText('Contato antigo')).toHaveCount(0);
     const areas: Array<[string, string?]> = [['Fechamento da folha', 'Enviar ao contador'], ['Fechamento da folha', 'Extrato'], ['Fechamento da folha', 'Recibos'],
-      ['Pagamento'], ['Documentos e assinatura', 'Entrega e assinatura'], ['Documentos e assinatura', 'Conversas']];
+      ['Pagamento'], ['Documentos e assinatura', 'Entrega e assinatura'], ['Documentos e assinatura', 'Acompanhamento'], ['Documentos e assinatura', 'Conversas']];
     for (const [macro, part] of areas) {
       const label = part ?? macro;
       const current = part ? partButton(page, macro, part) : macroButton(page, macro);
@@ -173,6 +175,15 @@ test('Ponto fechado abre numa pessoa; Ponto e folha compartilham mês e regional
         await payment.getByRole('button', { name: 'Consultar situação' }).click();
         await expect(page.getByText('Aguardando autorização financeira')).toBeVisible();
         await expect(payment.getByRole('button', { name: /Pessoa Sintética/ })).toContainText('Recibo conferido');
+      }
+      if (label === 'Acompanhamento') {
+        const tracking = page.getByRole('region', { name: 'Acompanhamento de pagamento e assinatura' });
+        await expect(tracking.getByRole('button', { name: /Pessoa Sintética/ })).toContainText('Pagamento solicitado');
+        await tracking.getByRole('button', { name: /Pessoa Sintética/ }).click();
+        const timeline = page.getByRole('list', { name: 'Linha do tempo' });
+        await expect(timeline).toContainText('04/12/2026, 12:30');
+        await expect(timeline.getByText('ainda não').first()).toBeVisible();
+        await page.getByRole('dialog').getByRole('button', { name: 'Fechar' }).click();
       }
       if (label === 'Conversas') {
         await expect(page.getByRole('region', { name: 'Conversas de contracheques' }).getByRole('button', { name: /Pessoa Sintética/ })).toBeVisible();

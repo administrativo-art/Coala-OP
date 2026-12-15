@@ -18,6 +18,7 @@ import { errorMessageOf } from "@/components/patterns/panel-form";
 import type { PermissionSet } from "@/types";
 import { PayrollMacroStages, type PayrollMacroStage } from "./payroll-macro-stages";
 import { PayrollConversationQueue } from "./payroll-conversation-queue";
+import { PayrollTrackingPanel } from "./payroll-tracking-panel";
 import { competenceLabel } from "../time-adjustments/closure-year-overview";
 import { sortByTitle } from "@/lib/sort-by-title";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -617,6 +618,9 @@ export function RegionalPayrollSection({ firebaseUser, grants, externalContext, 
         {isReceiptsView(activeStage) ? cycle && (cycle.status !== "prepared" || portalEnabled && activeStage === "receipts")
           ? <PayrollReceiptsFinance key={`${firebaseUser?.uid}/${cycle.id}/${activeStage}`} view={activeStage} cycleId={cycle.id} cycleRevision={cycle.revision} competence={competence} regionName={region.name} grants={receiptGrants} portalMemberId={portalMember ?? undefined} portalReadOnlyFallback={portalReadOnlyFallback} request={request} getToken={() => firebaseUser?.getIdToken() ?? Promise.resolve(null)} />
           : <p className="rounded-ds-card border border-ds-border p-4 text-sm">Esta etapa aguarda o envio ao contador. Confira Fechamento da folha › Enviar ao contador.</p> : null}
+        {activeStage === "tracking" ? cycle && region
+          ? <PayrollTrackingPanel key={cycle.id} cycleId={cycle.id} competence={competence} regionName={region.name} request={request} onOpenConversations={() => goToStage("conversations")} />
+          : <p className="rounded-ds-card border border-ds-border p-4 text-sm">O acompanhamento fica disponível depois que os recibos forem liberados para pagamento.</p> : null}
         {activeStage === "conversations" ? cycle
           ? <PayrollConversationQueue key={cycle.id} competence={competence} cycleId={cycle.id} />
           : <p className="rounded-ds-card border border-ds-border p-4 text-sm">As conversas desta regional ficam disponíveis após a preparação da folha e a liberação individual dos contracheques.</p> : null}

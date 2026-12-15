@@ -25,6 +25,8 @@ import { assertPayrollExternalProvider } from './demo-external-guard';
 import { payrollSemanticHash } from './semantic-hash';
 import { payrollPaymentDeadline } from './payment-deadline';
 import { currentPayrollPreview } from './preview-head.server';
+import { ownerPayrollPaidAt } from './owner-payment-date';
+import { trackingPhase, trackingTimeline, type TrackingInput } from './payroll-tracking';
 import { sealedPayrollAntecedent } from './delivery.server';
 import { matchesPayrollExpense, matchesPayrollOrder, type CurrentPayrollFinanceChain } from './finance-operation';
 import { assertNoPriorPayrollEffect, payrollMaterialTreatment } from './rectification-effects.server';
@@ -555,13 +557,34 @@ export async function readRegionalPayrollPaymentStatus(actor: ServerUserContext,
   const nameOf = new Map(users.map((doc) => [doc.id,
     doc.exists && (!doc.get('workspaceId') || doc.get('workspaceId') === cycle.workspaceId)
       ? String(doc.get('username') ?? 'Pessoa da equipe').slice(0, 120) : 'Pessoa da equipe']));
+  // Documento vigente de cada pessoa (acompanhamento): uma leitura de cabeça e prévia por pessoa da página, só sob demanda.
+  const previews = await Promise.all(uids.map(async (uid) => {
+    try {
+      const { preview } = await currentPayrollPreview(deps.hrDb, cycle.workspaceId, cycle.competence, uid);
+      if (!preview.exists) return { found: false as const };
+      if (preview.get('workspaceId') !== cycle.workspaceId || preview.get('uid') !== uid || preview.get('competence') !== cycle.competence) return { inconsistent: true as const };
+      return { found: true as const, previewId: preview.id, value: { releasedAt: (preview.get('createdAt') as string | undefined) ?? null,
+        signatureStatus: String(preview.get('signatureStatus') ?? 'not_started'), conversationStatus: String(preview.get('conversationStatus') ?? 'none'),
+        sentAt: (preview.get('sentAt') as string | undefined) ?? null, signedAt: (preview.get('signedAt') as string | undefined) ?? null,
+        refusedAt: (preview.get('refusedAt') as string | undefined) ?? null, rectificationPending: Boolean(preview.get('rectificationPending')) } };
+    } catch { return { inconsistent: true as const }; }
+  }));
   const results = [];
-  for (const receipt of page) {
+  for (const [index, receipt] of page.entries()) {
     const uid = String(receipt.get('uid'));
     const displayName = nameOf.get(uid) ?? 'Pessoa da equipe';
+    const found = previews[index];
+    const trackingOf = (paymentStatus: string, request?: FirebaseFirestore.DocumentSnapshot) => {
+      const input: TrackingInput = { paymentStatus: 'inconsistent' in found ? 'source_inconsistent' : paymentStatus,
+        orderSentAt: (request?.get('submittedAt') as string | undefined) ?? null,
+        scheduledAcceptedAt: (request?.get('bankSchedulingObservedAt') as string | undefined) ?? null,
+        paidAt: request ? ownerPayrollPaidAt(paymentStatus, request.get('paidAt')) : null,
+        preview: 'value' in found && found.value ? found.value : null };
+      return { phase: trackingPhase(input), steps: trackingTimeline(input), previewId: 'previewId' in found ? found.previewId : null };
+    };
     const expenseId = String(receipt.get('expenseId') ?? ''), requestId = String(receipt.get('paymentRequestId') ?? '');
     if (!expenseId || !requestId) {
-      results.push({ uid, displayName, receiptStatus: receipt.get('status'), paymentStatus: 'not_ordered' });
+      results.push({ uid, displayName, receiptStatus: receipt.get('status'), paymentStatus: 'not_ordered', tracking: trackingOf('not_ordered') });
       continue;
     }
     const [expense, request] = await Promise.all([
@@ -573,8 +596,9 @@ export async function readRegionalPayrollPaymentStatus(actor: ServerUserContext,
       && expense.get('paymentRequestId') === request.id && request.get('sourceType') === 'salary'
       && request.get('sourceId') === expense.id && request.get('expenseId') === expense.id
       && request.get('beneficiaryReference.sourceId') === receipt.get('employeeId');
-    results.push({ uid, displayName, receiptStatus: receipt.get('status'),
-      paymentStatus: valid ? request.get('status') : 'source_inconsistent',
+    const paymentStatus = valid ? String(request.get('status')) : 'source_inconsistent';
+    results.push({ uid, displayName, receiptStatus: receipt.get('status'), paymentStatus,
+      tracking: trackingOf(paymentStatus, valid ? request : undefined),
       ...(valid ? { amount: request.get('amount'), scheduledFor: request.get('scheduledFor') ?? null } : {}) });
   }
   return { cycleId: cycle.id, stale, people: results,

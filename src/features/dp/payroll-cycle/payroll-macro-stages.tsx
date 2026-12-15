@@ -5,7 +5,7 @@ import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** Vista de conteúdo exibida. As sete vistas se agrupam em quatro etapas macro. */
-export type PayrollMacroStage = "point" | "accountant" | "statement" | "receipts" | "payment" | "documents" | "conversations";
+export type PayrollMacroStage = "point" | "accountant" | "statement" | "receipts" | "payment" | "documents" | "tracking" | "conversations";
 
 type Macro = { id: "point" | "payroll" | "payment" | "documents"; label: string; parts: Array<{ id: PayrollMacroStage; label: string }> };
 
@@ -20,6 +20,7 @@ export const PAYROLL_MACROS: Macro[] = [
   { id: "payment", label: "Pagamento", parts: [{ id: "payment", label: "Pagamento" }] },
   { id: "documents", label: "Documentos e assinatura", parts: [
     { id: "documents", label: "Entrega e assinatura" },
+    { id: "tracking", label: "Acompanhamento" },
     { id: "conversations", label: "Conversas" },
   ] },
 ];
