@@ -190,7 +190,7 @@ test("nova sessão escolhe somente unidades", () => {
   assert.doesNotMatch(sessionNewPageSource, /periods:|Competências|selectorYear/);
 });
 
-test("sessão e composição física exigem permissões e responsabilidade explícitas", () => {
+test("contagem e emissão mantêm permissões próprias enquanto o atalho de depósitos permite consulta", () => {
   assert.doesNotMatch(sessionPageSource, /ID da sessão:/);
   assert.match(sessionPageSource, /Responsável: \{session\.openedByName\}/);
   assert.match(sessionsTabSource, /Responsável: \{session\.openedByName\}/);
@@ -199,7 +199,11 @@ test("sessão e composição física exigem permissões e responsabilidade expl�
   assert.match(countingDialogSource, /Responsável pela sessão:/);
   assert.match(countingDialogSource, /session\.openedByName/);
   assert.match(sessionPageSource, /cashClosures\.approve && canManageSession/);
-  assert.match(sessionPageSource, /cashDeposits\.view\s*&& permissions\.financial\.cashDeposits\.issue\s*&& canManageSession/);
+  assert.match(sessionPageSource, /const canViewDeposits = permissions\.financial\.cashDeposits\.view === true;/);
+  assert.doesNotMatch(sessionPageSource, /canComposeDeposit/);
+  const flowSource = readFileSync("src/features/financial/cash-deposits/deposit-session-flow.tsx", "utf8");
+  assert.match(flowSource, /const canIssue = permissions\.financial\.cashDeposits\.issue === true;/);
+  assert.match(flowSource, /disabled=\{busy !== null \|\| !canIssue \|\| diff !== 0\}/);
   assert.match(depositsPageSource, /cashDeposits\.view && permissions\.financial\.cashDeposits\.issue && countingSessions\.length/);
 });
 
