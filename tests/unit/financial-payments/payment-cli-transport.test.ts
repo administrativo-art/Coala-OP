@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PaymentCliError, paymentCliErrorMessage, paymentCliFetch, paymentCliJson } from "../../../scripts/financial/payment-cli-transport";
 
 test("transporte fixa origens, rejeita redirect e limita tempo sem rede real", async () => {
@@ -57,6 +62,48 @@ test("CLI usa somente transporte protegido e mantém segredo fora de argv", () =
   assert.match(source, new RegExp(`export async function ${sessionExport}`));
   assert.doesNotMatch(source, /\bfetch\s*\(/);
   assert.match(source, /paymentCliErrorMessage\(error\)/);
-  assert.match(source, /input: command === "write" \? token : undefined/);
+  assert.match(source, /function keychain\(command: "read" \| "write" \| "replace"/);
+  assert.match(source, /input: command === "read" \? undefined : token/);
   assert.match(source, /request\?\.id !== id/);
+});
+
+test("prefixo aposentado CCG é recusado antes do fetch, inclusive variantes de operação", async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = async () => { calls++; return Response.json({ ok: true }); };
+  for (const path of ['/api/integrations/ccg', '/api/integrations/ccg/', '/api/integrations/ccg/wsdl-discovery',
+    '/api/integrations/ccg/gtin-lookup?gtin=12345678', '/api/integrations/ccg/unknown#fragment']) {
+    for (const method of ['GET', 'POST']) await assert.rejects(paymentCliFetch(`https://op.coalashakes.com${path}`, { method }, fetcher), error => {
+      assert.ok(error instanceof PaymentCliError); assert.match(error.message, /Integração CCG removida/); return true;
+    });
+  }
+  assert.equal(calls, 0);
+});
+
+test("CLI recusa comandos aposentados antes de autenticar e preserva ajuda dos comandos compartilhados", async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'coala-cli-dispatch-offline-'));
+  const marker = join(directory, 'unexpected-effect'), preload = join(directory, 'guard.mjs');
+  try {
+    await writeFile(preload, `
+      import childProcess from 'node:child_process';
+      import { writeFileSync } from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const blocked = () => { writeFileSync(${JSON.stringify(marker)}, 'blocked'); throw new Error('Offline test: external effect blocked'); };
+      for (const method of ['spawn','spawnSync','exec','execFile','execSync','execFileSync']) childProcess[method] = blocked;
+      globalThis.fetch = blocked;
+      syncBuiltinESMExports();
+    `, { mode: 0o600 });
+    const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', '--import', preload,
+      'scripts/financial/coala-authenticated-payment.mts', ...args], {
+      cwd: fileURLToPath(new URL('../../../', import.meta.url)), encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024,
+      env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: directory, TMPDIR: directory, USER: 'offline-test', NODE_ENV: 'test' },
+    });
+    for (const command of ['ccg-gtin-lookup', 'ccg-wsdl-discovery']) {
+      const result = run([command, '--email', 'operator@example.invalid']);
+      assert.equal(result.status, 1); assert.equal(result.stdout, ''); assert.match(result.stderr, /^Comando desconhecido\. Use --help\./);
+    }
+    const help = run(['--help']); assert.equal(help.status, 0); assert.equal(help.stderr, '');
+    for (const command of ['rep-p-signer-status', 'catalog-product-create', 'catalog-product-rename', 'main-lookup', 'supplier-pix-profile']) assert.ok(help.stdout.includes(command));
+    assert.doesNotMatch(help.stdout, /ccg-wsdl-discovery|ccg-gtin-lookup/);
+    await assert.rejects(stat(marker), { code: 'ENOENT' });
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

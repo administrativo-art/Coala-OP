@@ -12,6 +12,3 @@
 | Conversor de inventário e controle de validade | [`inventory/page.tsx`](../../../src/app/dashboard/inventory/page.tsx) → [`inventory-converter.tsx`](../../../src/components/inventory-converter.tsx); [`inventory-control/page.tsx`](../../../src/app/dashboard/inventory-control/page.tsx) → [`expiry-control.tsx`](../../../src/components/expiry-control.tsx) | Controle de estoque abre baixa, transferência e histórico; seguir o componente escolhido até seus dados. |
 
 **Permissões e verificação.** Em compras, leia [`purchasing-permissions.ts`](../../../src/lib/purchasing-permissions.ts) e a checagem da rota. Nos outros fluxos, inspecione as rotas e regras Firestore correspondentes. Testes de referência: [`purchase-receipt-financials.test.ts`](../../../tests/unit/purchase-receipt-financials.test.ts), [`stock-count-flow.test.ts`](../../../tests/unit/stock-count-flow.test.ts). **Lacuna:** a trilha de saldos de cada operação de estoque ainda exige inspeção pontual.
-
-
-Consulta fiscal por GTIN: [CCG e metadados do certificado gerido](../ccg-gtin.md). Nesta etapa, somente o GET de metadados existentes é disponibilizado na CLI; parser/cliente CCG são offline, com binding/transporte real pendentes. Nenhuma escrita cadastral ou mudança no lookup GS1 existente.

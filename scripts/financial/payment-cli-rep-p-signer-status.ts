@@ -3,7 +3,7 @@ import { PaymentCliError, paymentCliFetch, paymentCliJson } from './payment-cli-
 const endpoint = 'https://op.coalashakes.com/api/dp/time-recording/signer-status';
 const issues = new Set(['REP_P_ICP_CERTIFICATE_EXPIRED', 'REP_P_ICP_CERTIFICATE_MISSING', 'REP_P_ICP_CNPJ_MISMATCH',
   'REP_P_ICP_CREDENTIAL_INVALID', 'REP_P_ICP_KEY_MISSING', 'REP_P_ICP_KEY_UNSUPPORTED']);
-const origin = { source: 'rep_p_signer_status', managedBy: 'backend', purpose: 'time_recording_signature', ccgEligibility: 'not_verified' } as const;
+const origin = { source: 'rep_p_signer_status', managedBy: 'backend', purpose: 'time_recording_signature' } as const;
 
 function projectStatus(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new PaymentCliError('Resposta de status do assinador inválida.');
@@ -24,7 +24,7 @@ function projectStatus(value: unknown) {
 
 export async function readRepPSignerStatus(token: string, fetcher: typeof fetch = fetch) {
   const response = await paymentCliFetch(endpoint, { method: 'GET', headers: { Authorization: `Bearer ${token}` } }, fetcher);
-  if (!response.ok) throw new PaymentCliError(`Consulta de status do assinador recusada (HTTP ${response.status}). Nenhuma assinatura ou consulta CCG foi realizada.`);
+  if (!response.ok) throw new PaymentCliError(`Consulta de status do assinador recusada (HTTP ${response.status}). Nenhuma assinatura foi realizada.`);
   return projectStatus(await paymentCliJson<unknown>(response));
 }
 

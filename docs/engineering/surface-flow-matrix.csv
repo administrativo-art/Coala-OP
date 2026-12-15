@@ -458,7 +458,6 @@ api,src/app/api/integrations/instagram/schedule/route.ts,,docs/engineering/flows
 api,src/app/api/integrations/instagram/schedule/[id]/route.ts,,docs/engineering/flows/instagram-publishing.md,Reagendar trocar datas reordenar Stories cancelar pausar retomar ocultar da grade e excluir; workspace e estado conferidos em transacao no servidor.
 api,src/app/api/integrations/instagram/schedule/[id]/media/[index]/route.ts,,docs/engineering/flows/instagram-publishing.md,Previa protegida da imagem agendada; valida usuario workspace documento indice e caminho antes de ler o Storage.
 api,src/app/api/integrations/marketing/products/route.ts,,docs/engineering/flows/instagram-publishing.md,Projecao paginada e somente leitura de produtos para Marketing; autenticada e limitada a campos editoriais permitidos.
-api,src/app/api/integrations/ccg/wsdl-discovery/route.ts,,docs/engineering/ccg-gtin.md,Descoberta WSDL fixa com identidade gerida e flags fechadas; somente admin global; sem consulta GTIN.
 api,src/app/api/integrations/pdvlegal/filiais/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/integrations/pdvlegal/inspect/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/integrations/pdvlegal/sync/route.ts,,docs/engineering/flows/pdv-sync.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -753,4 +752,3 @@ api,src/app/api/financial/cash-closures/[closureId]/native-conference/route.ts,,
 api,src/app/api/financial/cash-closures/stone-counts/route.ts,,docs/engineering/flows/cash-closures.md,Preview somente leitura e apply por dia de bruto capturado Stone comprovado por operador canal com CAS e preservacao de humanos aprovados e dinheiro.
 api,src/app/api/financial/cash-closures/[closureId]/daily-conference/route.ts,,docs/engineering/flows/cash-closures.md,Leitura ou observação informativa autenticada por workspace e unidade sem alterar financeiro; CAS e versões no audit.
 api,src/app/api/financial/cash-closures/[closureId]/repair-import/route.ts,,docs/engineering/flows/cash-closures.md,Previa e reparo assistido coupon-only com CAS movimentos inalterados cutoff e preservacao de fontes humanas nativas Stone aprovadas e vinculos.
-api,src/app/api/integrations/ccg/gtin-lookup/route.ts,,docs/engineering/ccg-gtin.md,Consulta SOAP GTIN exato com identidade gerida e flag própria; admin global e workspace; nenhuma escrita de produto.

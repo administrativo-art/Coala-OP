@@ -347,3 +347,12 @@ Referências abaixo são do commit `c2e3001254107013769ea0e6210751bdc76ca996`; l
 | [Catálogo de agentes](../engineering/agent-names.md) e [roteamento](../engineering/nemo-routing.md) | Ausência de setor/perfil operacional dedicado no catálogo consultado. |
 
 Investigação orientada por `docs/engineering/system-map.md`, `investigation-harness.md`, `modules/commerce-stock.md` e `flows/registry.md`, conforme registro do chamado. Inspeção estática não comprova disponibilidade das integrações ou comportamento em produção.
+
+## Atualização de pendências — 15/12/2026
+
+A integração oficial CCG foi retirada por solicitação do usuário. Pesquisa e
+classificação cadastral NCM/CEST continuam com C-3PO/operador por evidência
+documental; não há pendência de consulta/ativação CCG para cadastrar ou revisar
+insumos. A retirada não modifica cadastros, imagens, vínculos, estoque/contagem
+ou o perfil do agente. Divergências fiscais ainda exigem fonte e decisão
+fundamentadas, sem preencher códigos por ausência de evidência.
