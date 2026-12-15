@@ -37,8 +37,12 @@ function valueType(value: unknown): z.infer<typeof monetaryType> {
 function integerCents(value: unknown) {
   const numeric = typeof value === "number" ? value
     : typeof value === "string" && /^-?\d+(?:\.\d{1,2})?$/.test(value) ? Number(value) : NaN;
-  const cents = Math.round(numeric * 100);
-  return Number.isFinite(numeric) && Number.isSafeInteger(cents) ? cents : null;
+  const scaled = numeric * 100;
+  const cents = Math.round(scaled);
+  // Accept binary representation noise (e.g. 0.29 * 100), never round a third decimal.
+  const tolerance = Math.min(1e-6, Number.EPSILON * Math.max(1, Math.abs(scaled)) * 4);
+  return Number.isFinite(numeric) && Number.isSafeInteger(cents)
+    && (cents !== 0 || numeric === 0) && Math.abs(scaled - cents) <= tolerance ? cents : null;
 }
 function money(payment: Record<string, unknown>, key: string) {
   return { present: Object.hasOwn(payment, key), type: valueType(payment[key]), amountCents: integerCents(payment[key]) };
@@ -53,7 +57,7 @@ function dueDateConflicts(value: unknown, expected: string) {
   return Boolean(value) && (typeof value !== "string" || value.slice(0, 10) !== expected);
 }
 
-/** Pure diagnosis of the existing guard. Never returns raw banking or identity data. */
+/** Pure replacement proof. A CANCELADO instruction amount is not evidence of settlement. */
 export function evaluateReplacementBankPreflight(
   expected: ReplacementPreflightExpected, observation: ReplacementBankObservation, observedAt: string,
 ): ReplacementPreflight {
@@ -70,9 +74,15 @@ export function evaluateReplacementBankPreflight(
     && String(payment.cpfCnpjBeneficiario ?? "").replace(/\D/g, "") === expected.beneficiaryDocument;
   const dueDateConsistent = !dueDateConflicts(payment.dataVencimentoTitulo, expected.dueDate)
     && !dueDateConflicts(payment.dataVencimentoDigitada, expected.dueDate);
-  const nominalValid = typeof payment.valorNominal === "number" && Number.isFinite(payment.valorNominal);
-  const nominalMatches = nominalValid && Math.round(Number(payment.valorNominal) * 100) === Math.round(expected.amount * 100);
-  const paidValid = payment.valorPago == null || (typeof payment.valorPago === "number" && Number.isFinite(payment.valorPago) && payment.valorPago === 0);
+  const expectedCents = integerCents(expected.amount);
+  const nominalCents = integerCents(payment.valorNominal);
+  const paidCents = integerCents(payment.valorPago);
+  const nominalValid = typeof payment.valorNominal === "number" && payment.valorNominal >= 0 && nominalCents !== null;
+  const nominalMatches = nominalValid && expected.amount > 0 && expectedCents !== null && nominalCents === expectedCents;
+  const cancelledInstructionAmount = rawStatus === "CANCELADO" && transactionMatches && barcodeMatches && beneficiaryMatches
+    && dueDateConsistent && nominalMatches && paidCents === nominalCents && paidCents === expectedCents;
+  const paidValid = payment.valorPago == null || (typeof payment.valorPago === "number" && payment.valorPago >= 0
+    && paidCents !== null && (payment.valorPago === 0 || cancelledInstructionAmount));
   const blockReasons: ReplacementPreflight["blockReasons"] = [];
   if (observation.state === "unavailable") blockReasons.push("BANK_LOOKUP_UNAVAILABLE");
   else if (!found) blockReasons.push("BANK_PAYMENT_NOT_FOUND");
@@ -94,7 +104,7 @@ export function evaluateReplacementBankPreflight(
   return {
     version: 1, requestId: expected.requestId, scheduledFor: expected.scheduledFor, observedAt,
     observationState: observation.state === "observed" && !found ? "not_found" : observation.state,
-    eligible: blockReasons.length === 0, bankStatus, expectedAmountCents: integerCents(expected.amount),
+    eligible: blockReasons.length === 0, bankStatus, expectedAmountCents: expectedCents,
     nominalAmount: money(payment, "valorNominal"), paidAmount: money(payment, "valorPago"),
     transactionMatches, barcodeMatches, beneficiaryMatches, dueDateConsistent,
     authenticationPresent: payment.autenticacao != null && String(payment.autenticacao).trim() !== "",
