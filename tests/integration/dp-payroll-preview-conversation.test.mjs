@@ -325,6 +325,10 @@ test('conversa pessoal pausa 12h enquanto RH deve responder; recusa e webhook pr
   await actOnOwnPayrollConversation(owner, { action: 'close', competence, conversationId: reopened.conversationId,
     expectedRevision: 2, result: 'unresolved', reason: 'Aguardo nova revisão fora desta conversa.',
     operationId: randomUUID() }, at('2026-12-13T01:00:00Z'));
+  const closedCase = hrDbAdmin.collection('dp_payrollCaseRecords').doc(payrollSemanticHash(['case-record', reopened.conversationId]));
+  refs.push(closedCase);
+  assert.equal((await closedCase.get()).get('outcome'), 'employee_unresolved');
+  assert.equal((await closedCase.get()).get('closedAt'), '2026-12-13T01:00:00.000Z');
   // A recusa em si (documento com tarja, Storage e Acervo) tem teste próprio; aqui só importa o estado final.
   await hrDbAdmin.collection('dp_payrollPersonPreviews').doc(previewId).update({ signatureStatus: 'refused',
     refusedAt: '2026-12-13T02:00:00Z', refusalReason: 'Não concordo com este documento.' });
@@ -583,6 +587,13 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
   const inactive = await conversationRef.get();
   assert.equal(inactive.get('closeKind'), 'inactivity');
   assert.equal(inactive.get('rectifyRubricCodes') ?? null, null);
+  const caseOf = (conversationId) => hrDbAdmin.collection('dp_payrollCaseRecords').doc(payrollSemanticHash(['case-record', conversationId]));
+  created.push(caseOf(id));
+  const inactivityCase = (await caseOf(id).get()).data();
+  assert.equal(inactivityCase.outcome, 'inactivity');
+  assert.equal(inactivityCase.daysToResolve, 0.76, 'de 01/12 00:00 a 18:10 são 18h10, ou 0,76 dia');
+  assert.deepEqual(inactivityCase.items.map((item) => [item.code, item.ruleClass, item.hrDecision]), [['R010', 'overtime', 'rectify'], ['R020', 'advance', 'clarified'], ['R001', 'other', 'clarified']]);
+  assert.equal(inactivityCase.rectifyCount, 1);
   assert.equal((await hrDbAdmin.collection('dp_payrollConversationMessages').doc(third.summaryId).get()).get('state'), 'superseded');
   assert.equal(await requestState(third.summaryId), 'superseded', 'inatividade de 12h substitui o pedido');
   // Nova conversa, mesma pessoa: traz o histórico; confirmar o resumo encerra e registra o que retificar.
@@ -608,6 +619,14 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
   const confirmed = await actOnOwnPayrollConversation(owner, confirmation, at('2026-12-02T02:00:00Z'));
   assert.deepEqual(confirmed.rectifyRubricCodes, ['R010']);
   assert.equal(await requestState(s2.summaryId), 'confirmed', 'ela confirmou: o contador pode corrigir');
+  created.push(caseOf(id2));
+  const confirmedCase = (await caseOf(id2).get()).data();
+  assert.equal(confirmedCase.outcome, 'summary_confirmed'); assert.equal(confirmedCase.rectifyCount, 1);
+  assert.equal(confirmedCase.accountantReturn, null);
+  assert.deepEqual(confirmedCase.subjectKeys, [`main.users:${uid}`, `hr.employees:${employeeId}`]);
+  // Sem nome, texto livre nem valores: só categorias, estados e números.
+  const flat = JSON.stringify(confirmedCase);
+  for (const forbidden of ['Pessoa demonstrativa', 'Horas extras', 'Retificar as horas', 'Voltei porque', '20000', 'amountCents']) assert.equal(flat.includes(forbidden), false, forbidden);
   assert.equal(emails.length, 4, 'um aviso por pedido, nenhum por substituição ou confirmação');
   const closed = await hrDbAdmin.collection('dp_payrollConversations').doc(id2).get();
   assert.equal(closed.get('status'), 'closed'); assert.equal(closed.get('closeKind'), 'summary_confirmed');
