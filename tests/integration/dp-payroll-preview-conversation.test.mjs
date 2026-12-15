@@ -474,8 +474,10 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
   const at = (iso) => ({ mainDb: dbAdmin, hrDb: hrDbAdmin, now: () => new Date(iso), coverage: async () => undefined,
     send: async (input) => { emails.push(input); return { id: `email-${emails.length}` }; } });
   const memberId = `${workspaceId}-contador`, officeId = `${workspaceId}-escritorio`;
-  const requestRef = (summaryId) => hrDbAdmin.collection('dp_payrollRubricRequests').doc(payrollSemanticHash(['rubric-request', summaryId]));
-  const requestState = async (summaryId) => (await requestRef(summaryId).get()).get('state');
+  // Um pedido por rubrica e por documento (id fixo), independente do resumo e da conversa.
+  const requestRef = (code) => hrDbAdmin.collection('dp_payrollRubricRequests').doc(payrollSemanticHash(['rubric-request', refs[3].id, code]));
+  const requestState = async (code) => (await requestRef(code).get()).get('state');
+  const lockOf = async () => (await refs[3].get()).get('rectificationPending') ?? null;
   created.push(dbAdmin.collection('providerMembers').doc(memberId));
   const track = (conversationId, ...messageIds) => {
     created.push(hrDbAdmin.collection('dp_payrollConversations').doc(conversationId));
@@ -529,11 +531,15 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
   const sent = await actOnStaffPayrollConversation(staff, { action: 'sendSummary', conversationId: id, expectedRevision: revision,
     operationId: randomUUID() }, at('2026-12-01T02:00:00Z'));
   revision = sent.revision;
-  created.push(requestRef(sent.summaryId));
-  const firstRequest = (await requestRef(sent.summaryId).get()).data();
-  assert.equal(firstRequest.state, 'awaiting_employee');
-  assert.deepEqual(firstRequest.items.map((item) => item.code), ['R010'], 'só a rubrica a corrigir vai ao contador');
+  created.push(requestRef('R010'), requestRef('R020'));
+  const firstRequest = (await requestRef('R010').get()).data();
+  assert.equal(firstRequest.state, 'open');
+  assert.equal((await requestRef('R020').get()).exists, false, 'só a rubrica a corrigir vai ao contador');
+  assert.deepEqual([firstRequest.code, firstRequest.name, firstRequest.side, firstRequest.amountCents], ['R010', 'Horas extras 50%', 'earning', 20000]);
+  assert.equal('conclusion' in firstRequest || 'items' in firstRequest, false, 'o texto livre do RH não vai para o pedido');
+  assert.equal(JSON.stringify(firstRequest).includes('espelho'), false);
   assert.equal(firstRequest.recipientMemberId, memberId); assert.equal(firstRequest.recipientOfficeId, officeId);
+  assert.deepEqual((await lockOf()).rubricCodes, ['R010'], 'o RH enviou o resumo: assinar e recusar travam sem esperar a colaboradora');
   assert.equal(firstRequest.noticeStatus, 'sent'); assert.equal(sent.accountantNotice, 'sent');
   assert.equal(emails.length, 1);
   // O aviso por e-mail não carrega nome, valor, rubrica nem identificador da pessoa.
@@ -554,7 +560,9 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
     operationId: randomUUID() }, at('2026-12-01T03:00:00Z'));
   revision = doubt.revision;
   assert.equal((await hrDbAdmin.collection('dp_payrollConversationMessages').doc(summaryMessage.id).get()).get('state'), 'review_requested');
-  assert.equal(await requestState(summaryMessage.id), 'superseded', 'dúvida da colaboradora cancela o pedido ao contador');
+  assert.equal(await requestState('R010'), 'open', 'dúvida da colaboradora não desfaz o pedido ao contador');
+  assert.deepEqual(Object.values((await conversationRef.get()).get('rubricReviews')).map((item) => item.status).sort(), ['analysis', 'rectify'],
+    'o que o RH reconheceu como errado continua assim; só o esclarecido volta para análise');
   assert.equal((await conversationRef.get()).get('status'), 'open');
   assert.equal((await conversationRef.get()).get('deadlineAt'), null);
   await assert.rejects(actOnOwnPayrollConversation(owner, { action: 'confirmSummary', competence, conversationId: id,
@@ -566,21 +574,22 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
   const second = await actOnStaffPayrollConversation(staff, { action: 'sendSummary', conversationId: id, expectedRevision: revision,
     operationId: randomUUID() }, at('2026-12-01T04:30:00Z'));
   revision = second.revision;
-  const secondId = second.summaryId; created.push(requestRef(secondId));
-  assert.equal(await requestState(secondId), 'awaiting_employee');
+  const secondId = second.summaryId;
+  assert.equal(emails.length, 1, 'a rubrica já tinha pedido aberto: não há novo aviso');
+  assert.equal(await requestState('R010'), 'open');
   const addedLate = await actOnOwnPayrollConversation(owner, { action: 'addRubric', competence, conversationId: id,
     expectedRevision: revision, rubricCode: 'R001', operationId: randomUUID() }, at('2026-12-01T05:00:00Z'));
   revision = addedLate.revision;
   assert.equal((await hrDbAdmin.collection('dp_payrollConversationMessages').doc(secondId).get()).get('state'), 'superseded');
-  assert.equal(await requestState(secondId), 'superseded', 'rubrica nova substitui o pedido pendente');
+  assert.equal(await requestState('R010'), 'open', 'rubrica nova substitui o resumo, não o pedido');
   await assert.rejects(actOnOwnPayrollConversation(owner, { action: 'confirmSummary', competence, conversationId: id,
     expectedRevision: revision, summaryId: secondId, operationId: randomUUID() }, at('2026-12-01T05:01:00Z')),
   { code: 'DP_PAYSLIP_SUMMARY_NOT_PENDING' });
   await decide('R001', 'clarified', 'Salário conforme o contrato.', '2026-12-01T06:00:00Z');
   const third = await actOnStaffPayrollConversation(staff, { action: 'sendSummary', conversationId: id, expectedRevision: revision,
     operationId: randomUUID() }, at('2026-12-01T06:10:00Z'));
-  revision = third.revision; created.push(requestRef(third.summaryId));
-  assert.equal(await requestState(third.summaryId), 'awaiting_employee');
+  revision = third.revision;
+  assert.equal(await requestState('R010'), 'open');
   // Sem resposta em 12h: encerra por inatividade, resumo substituído, retificação não inicia sozinha.
   assert.equal((await closeInactivePayrollConversations(workspaceId, at('2026-12-01T18:09:59Z'))).closed, 0);
   assert.equal((await closeInactivePayrollConversations(workspaceId, at('2026-12-01T18:10:00Z'))).closed, 1);
@@ -595,12 +604,13 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
   assert.deepEqual(inactivityCase.items.map((item) => [item.code, item.ruleClass, item.hrDecision]), [['R010', 'overtime', 'rectify'], ['R020', 'advance', 'clarified'], ['R001', 'other', 'clarified']]);
   assert.equal(inactivityCase.rectifyCount, 1);
   assert.equal((await hrDbAdmin.collection('dp_payrollConversationMessages').doc(third.summaryId).get()).get('state'), 'superseded');
-  assert.equal(await requestState(third.summaryId), 'superseded', 'inatividade de 12h substitui o pedido');
+  assert.equal(await requestState('R010'), 'open', 'conversa encerrada por falta de resposta não cancela a retificação');
+  assert.deepEqual((await lockOf()).rubricCodes, ['R010']);
   // Nova conversa, mesma pessoa: traz o histórico; confirmar o resumo encerra e registra o que retificar.
   const again = await actOnOwnPayrollConversation(owner, { action: 'open', competence, expectedPreviewHash: previewHash,
     message: 'Voltei porque as horas extras seguem erradas.', rubricCodes: ['R010'], operationId: randomUUID() },
   at('2026-12-02T00:00:00Z'));
-  const id2 = again.conversationId; track(id2, ...messageIds(id2, 3));
+  const id2 = again.conversationId; track(id2, ...messageIds(id2, 6));
   let rev2 = again.revision;
   const view2 = await readStaffPayrollConversations(staff, { conversationId: id2 }, at('2026-12-02T00:01:00Z'));
   assert.deepEqual(view2.history.map((item) => [item.id, item.closeKind]), [[id, 'inactivity']]);
@@ -609,8 +619,19 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
   rev2 = d2.revision;
   const s2 = await actOnStaffPayrollConversation(staff, { action: 'sendSummary', conversationId: id2, expectedRevision: rev2,
     operationId: randomUUID() }, at('2026-12-02T01:10:00Z'));
-  rev2 = s2.revision; created.push(requestRef(s2.summaryId));
-  assert.equal(await requestState(s2.summaryId), 'awaiting_employee');
+  rev2 = s2.revision;
+  assert.equal(emails.length, 1, 'o pedido da rubrica já estava aberto');
+  // O RH muda de ideia: rubrica esclarecida retira o pedido e libera a trava; marcar de novo reabre, com novo aviso.
+  const d3 = await actOnStaffPayrollConversation(staff, { action: 'decide', conversationId: id2, expectedRevision: rev2,
+    rubricCode: 'R010', status: 'clarified', conclusion: 'Conferido: as horas extras estão certas.', operationId: randomUUID() }, at('2026-12-02T01:11:00Z'));
+  assert.equal(await requestState('R010'), 'withdrawn'); assert.equal(await lockOf(), null);
+  const d4 = await actOnStaffPayrollConversation(staff, { action: 'decide', conversationId: id2, expectedRevision: d3.revision,
+    rubricCode: 'R010', status: 'rectify', conclusion: 'Retificar as horas extras.', operationId: randomUUID() }, at('2026-12-02T01:12:00Z'));
+  const s3 = await actOnStaffPayrollConversation(staff, { action: 'sendSummary', conversationId: id2, expectedRevision: d4.revision,
+    operationId: randomUUID() }, at('2026-12-02T01:13:00Z'));
+  rev2 = s3.revision; s2.summaryId = s3.summaryId;
+  assert.equal(await requestState('R010'), 'open'); assert.equal(emails.length, 2); assert.equal(s3.accountantNotice, 'sent');
+  assert.deepEqual((await lockOf()).rubricCodes, ['R010']);
   await assert.rejects(actOnOwnPayrollConversation({ ...owner, decoded: { uid: `${uid}-other` } }, { action: 'confirmSummary', competence,
     conversationId: id2, expectedRevision: rev2, summaryId: s2.summaryId, operationId: randomUUID() }, at('2026-12-02T01:20:00Z')),
   { code: 'DP_PAYSLIP_CONVERSATION_OWNER_DENIED' });
@@ -618,7 +639,7 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
     summaryId: s2.summaryId, operationId: randomUUID() };
   const confirmed = await actOnOwnPayrollConversation(owner, confirmation, at('2026-12-02T02:00:00Z'));
   assert.deepEqual(confirmed.rectifyRubricCodes, ['R010']);
-  assert.equal(await requestState(s2.summaryId), 'confirmed', 'ela confirmou: o contador pode corrigir');
+  assert.equal(await requestState('R010'), 'open', 'confirmar o resumo não muda o pedido: ele já valia desde o envio');
   created.push(caseOf(id2));
   const confirmedCase = (await caseOf(id2).get()).data();
   assert.equal(confirmedCase.outcome, 'summary_confirmed'); assert.equal(confirmedCase.rectifyCount, 1);
@@ -627,7 +648,7 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
   // Sem nome, texto livre nem valores: só categorias, estados e números.
   const flat = JSON.stringify(confirmedCase);
   for (const forbidden of ['Pessoa demonstrativa', 'Horas extras', 'Retificar as horas', 'Voltei porque', '20000', 'amountCents']) assert.equal(flat.includes(forbidden), false, forbidden);
-  assert.equal(emails.length, 4, 'um aviso por pedido, nenhum por substituição ou confirmação');
+  assert.equal(emails.length, 2, 'um aviso por lote de pedidos novos, nenhum por substituição, dúvida ou confirmação');
   const closed = await hrDbAdmin.collection('dp_payrollConversations').doc(id2).get();
   assert.equal(closed.get('status'), 'closed'); assert.equal(closed.get('closeKind'), 'summary_confirmed');
   assert.equal((await refs[3].get()).get('activeConversationId'), null);
@@ -638,7 +659,61 @@ test('conversa por rubrica: levantar, decidir, resumo, dúvida, confirmação, r
     await assert.rejects(actOnOwnPayrollSignature(owner, { ...body, competence, expectedPreviewHash: previewHash, operationId: randomUUID() },
       at('2026-12-02T03:00:00Z')), { code: 'DP_PAYSLIP_RECTIFICATION_PENDING' });
   assert.deepEqual((await actOnOwnPayrollConversation(owner, confirmation, at('2026-12-02T02:05:00Z'))).rectifyRubricCodes, ['R010']);
-  assert.equal(await requestState(s2.summaryId), 'confirmed'); assert.equal(emails.length, 4, 'repetir a confirmação não reenvia aviso');
+  assert.equal(await requestState('R010'), 'open'); assert.equal(emails.length, 2, 'repetir a confirmação não reenvia aviso');
+  // "Manter como está": só quem atende com permissão; encerra o pedido com motivo e libera a decisão da colaboradora.
+  const locked = await (await import('../../src/features/dp/payroll-cycle/payroll-signature.server.ts')).readOwnPayrollSignature(owner, { competence }, at('2026-12-02T03:30:00Z'));
+  assert.equal(locked.rectificationPending, true);
+  assert.deepEqual(locked.rectification.rubrics.map((item) => [item.code, item.name]), [['R010', 'Horas extras 50%']], 'ela vê o que trava a decisão');
+  const keep = { action: 'keepAsIs', requestId: requestRef('R010').id, reason: 'Conferido com o contador: o recibo está certo.', operationId: randomUUID() };
+  await assert.rejects(actOnStaffPayrollConversation({ ...staff, permissions: { dp: { view: true } } }, keep, at('2026-12-03T00:00:00Z')), { code: 'DP_PAYSLIP_RESPOND_DENIED' });
+  assert.equal(await requestState('R010'), 'open');
+  await actOnStaffPayrollConversation(staff, keep, at('2026-12-03T00:01:00Z'));
+  const kept = (await requestRef('R010').get()).data();
+  assert.equal(kept.state, 'accepted_as_is'); assert.equal(kept.acceptedReason, 'Conferido com o contador: o recibo está certo.');
+  assert.equal(kept.acceptedByName, 'Isabela'); assert.equal(await lockOf(), null, 'sem pedido aberto, assinar e recusar são liberados');
+  assert.equal((await actOnStaffPayrollConversation(staff, keep, at('2026-12-03T00:02:00Z'))).replayed, true, 'repetir a mesma operação não duplica');
+  await assert.rejects(actOnStaffPayrollConversation(staff, { ...keep, operationId: randomUUID() }, at('2026-12-03T00:03:00Z')), { code: 'DP_PAYSLIP_RUBRIC_REQUEST_CLOSED' });
+  // A colaboradora recebe a decisão e o motivo na própria conversa, com aviso.
+  const texts = (await Promise.all(messageIds(id2, 6).map((messageId) => hrDbAdmin.collection('dp_payrollConversationMessages').doc(messageId).get())))
+    .filter((doc) => doc.exists).map((doc) => doc.get('text'));
+  assert.equal(texts.some((text) => /manter o recibo como foi pago\. Motivo: Conferido com o contador/.test(String(text))), true);
+  assert.equal(texts.filter((text) => /manter o recibo como foi pago/.test(String(text))).length, 1, 'repetir não duplica a mensagem');
+  // Reabrir depois de "manter como está": o RH muda de ideia numa nova conversa. A decisão anterior e o motivo ficam guardados.
+  const fourth = await actOnOwnPayrollConversation(owner, { action: 'open', competence, expectedPreviewHash: previewHash,
+    message: 'Ainda acho que as horas extras estão erradas.', rubricCodes: ['R010'], operationId: randomUUID() }, at('2026-12-04T00:00:00Z'));
+  const id3 = fourth.conversationId; track(id3, ...messageIds(id3, 4));
+  const d5 = await actOnStaffPayrollConversation(staff, { action: 'decide', conversationId: id3, expectedRevision: fourth.revision,
+    rubricCode: 'R010', status: 'rectify', conclusion: 'Revisto: as horas extras serão corrigidas.', operationId: randomUUID() }, at('2026-12-04T01:00:00Z'));
+  const s4 = await actOnStaffPayrollConversation(staff, { action: 'sendSummary', conversationId: id3, expectedRevision: d5.revision,
+    operationId: randomUUID() }, at('2026-12-04T01:10:00Z'));
+  const reopened = (await requestRef('R010').get()).data();
+  assert.equal(reopened.state, 'open'); assert.equal(reopened.openedAt, '2026-12-04T01:10:00.000Z');
+  assert.equal('acceptedReason' in reopened, false, 'o estado atual não carrega a decisão antiga');
+  assert.deepEqual(reopened.history.map((item) => [item.state, item.acceptedReason]), [['withdrawn', undefined], ['accepted_as_is', 'Conferido com o contador: o recibo está certo.']],
+    'a decisão anterior e o motivo continuam guardados');
+  assert.equal(emails.length, 3); assert.equal(s4.accountantNotice, 'sent');
+  assert.notEqual(emails[2].idempotencyKey, emails[1].idempotencyKey, 'cada envio de resumo tem a sua chave: o aviso da reabertura não é engolido');
+  assert.deepEqual((await lockOf()).rubricCodes, ['R010']);
+  // "Manter como está" com a conversa aberta e o resumo pendente: o resumo deixa de valer, a rubrica fica esclarecida e a decisão chega à conversa que ela vê.
+  const summaryBeforeKeep = (await hrDbAdmin.collection('dp_payrollConversationMessages').doc(s4.summaryId).get()).get('state');
+  assert.equal(summaryBeforeKeep, 'pending');
+  // O pedido pode ter nascido em outra conversa: a decisão vai para a conversa que a colaboradora está vendo.
+  await requestRef('R010').update({ conversationId: id2 });
+  await actOnStaffPayrollConversation(staff, { action: 'keepAsIs', requestId: requestRef('R010').id, reason: 'Revisão final: o recibo está certo.', operationId: randomUUID() },
+    at('2026-12-04T02:00:00Z'));
+  assert.equal((await hrDbAdmin.collection('dp_payrollConversationMessages').doc(s4.summaryId).get()).get('state'), 'superseded');
+  assert.deepEqual(Object.values((await hrDbAdmin.collection('dp_payrollConversations').doc(id3).get()).get('rubricReviews')).map((item) => item.status), ['clarified']);
+  assert.equal((await hrDbAdmin.collection('dp_payrollConversations').doc(id3).get()).get('status'), 'open');
+  const fourthTexts = (await Promise.all(messageIds(id3, 4).map((messageId) => hrDbAdmin.collection('dp_payrollConversationMessages').doc(messageId).get())))
+    .filter((doc) => doc.exists).map((doc) => String(doc.get('text')));
+  assert.equal(fourthTexts.some((text) => /Motivo: Revisão final/.test(text)), true, 'a decisão vai para a conversa ativa, não para a do pedido antigo');
+  const oldTexts = (await Promise.all(messageIds(id2, 6).map((messageId) => hrDbAdmin.collection('dp_payrollConversationMessages').doc(messageId).get())))
+    .filter((doc) => doc.exists).map((doc) => String(doc.get('text')));
+  assert.equal(oldTexts.some((text) => /Revisão final/.test(text)), false);
+  // A leitura da própria colaboradora mostra a decisão e o motivo, mesmo sem conversa aberta.
+  const own = await (await import('../../src/features/dp/payroll-cycle/payroll-signature.server.ts')).readOwnPayrollSignature(owner, { competence }, at('2026-12-04T03:00:00Z'));
+  assert.equal(own.rectificationPending, false);
+  assert.deepEqual(own.decisions.map((item) => [item.code, item.reason]), [['R010', 'Revisão final: o recibo está certo.']]);
 });
 
 test('job de 12 horas escoa 101 conversas em lotes e respeita mensagem concorrente', async (t) => {

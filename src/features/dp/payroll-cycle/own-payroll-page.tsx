@@ -20,7 +20,7 @@ import { brl, canAsk, canDecide, conversationIsOpen, monthTitle, refusalReasonIs
 type ListItem = { competence: string; previewId: string; previewHash: string; signatureStatus: string; conversationStatus: string };
 type Detail = { status: string; previewId?: string; previewHash?: string; employerCnpj?: string | null; conversationStatus?: string; signatureStatus?: string;
   printed?: { lines: OwnReceiptLine[]; totals: Array<{ label: string; amountCents: number | null }>; bases: Array<{ label: string; amountCents: number | null }> } };
-type SignatureState = { status: string; rectificationPending: boolean; providerState: string | null; signedAvailable: boolean };
+type SignatureState = { status: string; rectificationPending: boolean; rectification?: { rubrics: Array<{ code: string; name: string; since: string }> } | null; decisions?: Array<{ code: string; name: string; reason: string; at: string }>; providerState: string | null; signedAvailable: boolean };
 
 /**
  * "Recibo de salário" da colaboradora: meses em acordeão; o mês aberto mostra o recibo em papel (cabeçalho rosa, rubricas que
@@ -183,7 +183,9 @@ function OwnPayrollMonth({ item, request, getIdToken, person, onChanged }: { ite
       <ol aria-label="Etapas do recibo" className="space-y-3">
         {card(1, "review", "Conferir o recibo", <p className="text-sm text-ds-ink-muted">Toque numa rubrica para ver a explicação. Se algo não bater, pergunte ao RH.</p>)}
         {card(2, "talk", "Tirar dúvidas", <>
-          <p className="text-sm text-ds-ink-muted">{conversationOpen ? "Há uma conversa aberta. Encerre a conversa para poder assinar." : rectificationPending ? "Há uma correção em andamento. Você poderá assinar quando o recibo corrigido estiver pronto." : "Sem dúvidas? Pode seguir para a assinatura."}</p>
+          <p className="text-sm text-ds-ink-muted">{conversationOpen ? "Há uma conversa aberta. Encerre a conversa para poder assinar." : rectificationPending ? `Há uma correção em andamento${signature?.rectification?.rubrics.length ? ` (${signature.rectification.rubrics.map((item) => `${item.name}, desde ${new Date(item.since).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" })}`).join("; ")})` : ""}. Você poderá assinar quando o recibo corrigido estiver pronto ou quando o RH decidir manter o recibo como está.` : "Sem dúvidas? Pode seguir para a assinatura."}</p>
+          {signature?.decisions?.length ? <ul aria-label="Decisões do RH sobre o recibo" className="space-y-1 text-sm">{signature.decisions.map((item) => <li key={item.code} className="rounded-ds-btn bg-ds-neutral-bg px-3 py-2">
+            <strong>{item.name}:</strong> o RH conferiu e decidiu manter o recibo como foi pago. Motivo: {item.reason}</li>)}</ul> : null}
           {asking ? <Button type="button" size="xs" variant="ds-secondary" onClick={() => setChatOpen(true)}><MessageCircle aria-hidden="true" className="h-3.5 w-3.5" />{conversationOpen ? "Continuar conversa" : "Falar com o RH"}</Button> : null}</>)}
         {card(3, "sign", "Assinar", <>
           {signatureStatus === "signed" ? <><p className="text-sm text-ds-ink-muted">Você assinou este recibo.</p>

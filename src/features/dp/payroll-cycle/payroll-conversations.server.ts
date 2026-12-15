@@ -1,6 +1,6 @@
 import 'server-only';
 
-import type { Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 
 import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
@@ -8,7 +8,7 @@ import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { resolveResponsibilityCoverage } from '@/features/dp/responsibility-coverage/service.server';
 import { payrollConversationActionSchema, payrollConversationReadSchema, payrollStaffActionSchema,
-  payrollStaffConversationSchema, payrollStaffQueueSchema, payrollStaffRubricActionSchema } from './model';
+  payrollStaffConversationSchema, payrollStaffKeepAsIsSchema, payrollStaffQueueSchema, payrollStaffRubricActionSchema } from './model';
 import { suggestRubricTreatment, type RubricLine } from './rubric-treatment';
 import type { MirrorSnapshot } from '@/features/dp/time-adjustments/mirror-core';
 import { assertActionablePayrollPreview, currentPayrollPreview } from './preview-head.server';
@@ -43,15 +43,13 @@ const photoOf = (user: FirebaseFirestore.DocumentSnapshot) => {
 };
 const employeeNameOf = (preview: FirebaseFirestore.DocumentSnapshot) =>
   ((preview.get('mirrorSnapshot') as { employee?: { name?: string } } | undefined)?.employee?.name ?? '').slice(0, 120) || null;
-/** Fecha o resumo pendente quando outra coisa o invalida (rubrica nova, decisão alterada, encerramento). */
+/**
+ * Fecha o resumo pendente quando outra coisa o invalida (rubrica nova, decisão alterada, encerramento).
+ * O pedido de correção ao contador NÃO acompanha o resumo: a retificação é decisão do RH, não da conversa.
+ */
 function supersedePending(tx: FirebaseFirestore.Transaction, deps: Dependencies, conversation: FirebaseFirestore.DocumentSnapshot,
   summary: FirebaseFirestore.DocumentSnapshot | null, at: string) {
-  if (summary?.exists && summary.get('state') === 'pending') {
-    tx.update(summary.ref, { state: 'superseded', supersededAt: at });
-    // O pedido ao Portal do Contador acompanha o resumo: resumo substituído, pedido substituído.
-    const requestId = summary.get('rubricRequestId');
-    if (typeof requestId === 'string' && requestId) tx.update(rubricRequests(deps).doc(requestId), { state: 'superseded', supersededAt: at });
-  }
+  if (summary?.exists && summary.get('state') === 'pending') tx.update(summary.ref, { state: 'superseded', supersededAt: at });
   return conversation.get('pendingSummaryId') ? { pendingSummaryId: null } : {};
 }
 /** Registro estruturado do caso, gravado na mesma transação que encerra a conversa (idempotente: id fixo pela conversa). */
@@ -61,6 +59,23 @@ function recordCase(tx: FirebaseFirestore.Transaction, deps: Dependencies, conve
     buildCaseRecord({ conversation: { get: (field) => field === 'id' ? conversation.id : conversation.get(field) }, preview, outcome, closedAt, decisions }));
 }
 const rubricRequests = (deps: Dependencies) => deps.hrDb.collection('dp_payrollRubricRequests');
+/** Um pedido por rubrica e por documento: reenviar o resumo não duplica, e cada rubrica tem o seu próprio estado. */
+const rubricRequestId = (previewId: string, code: string) => payrollSemanticHash(['rubric-request', previewId, code]);
+const OPEN_REQUEST_LIMIT = 50;
+async function openRubricRequests(tx: FirebaseFirestore.Transaction, deps: Dependencies, previewId: string) {
+  const open = await tx.get(rubricRequests(deps).where('previewId', '==', previewId).where('state', '==', 'open').limit(OPEN_REQUEST_LIMIT + 1));
+  // Falha fechada: com a lista cortada a trava seria recalculada errada.
+  if (open.size > OPEN_REQUEST_LIMIT) throw fail('DP_PAYSLIP_RUBRIC_REQUEST_LIMIT', 'Há pedidos de correção demais abertos neste recibo.');
+  return open;
+}
+/** Trava de assinar e recusar = existe pedido aberto neste documento. Recalculada na mesma transação que muda um pedido. */
+function rectificationLock(open: Array<{ code: string; openedAt: string; conversationId: string }>) {
+  if (!open.length) return FieldValue.delete();
+  const sorted = [...open].sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+  return { conversationId: sorted[0].conversationId, rubricCodes: sorted.map((item) => item.code), since: sorted[0].openedAt };
+}
+const openItem = (doc: FirebaseFirestore.QueryDocumentSnapshot) => ({ code: String(doc.get('code')), openedAt: String(doc.get('openedAt')),
+  conversationId: String(doc.get('conversationId')) });
 const messagesCollection = (deps: Dependencies) => deps.hrDb.collection('dp_payrollConversationMessages');
 async function pendingSummary(tx: FirebaseFirestore.Transaction, deps: Dependencies, conversation: FirebaseFirestore.DocumentSnapshot) {
   const id = String(conversation.get('pendingSummaryId') ?? '');
@@ -207,24 +222,21 @@ export async function actOnOwnPayrollConversation(actor: ServerUserContext, raw:
         tx.update(summary.ref, { state: 'confirmed', confirmedAt: at });
         recordCase(tx, deps, conversation, freshPreview, 'summary_confirmed', at, Object.fromEntries(
           ((summary.get('summary') as { items: Array<{ code: string; status: string }> }).items).map((item) => [item.code, item.status])));
-        const requestId = summary.get('rubricRequestId');
-        if (typeof requestId === 'string' && requestId) tx.update(rubricRequests(deps).doc(requestId), { state: 'confirmed', confirmedAt: at });
-        // Quem encerra é a colaboradora, ao confirmar. As rubricas a retificar ficam registradas para a retificação (P6).
+        // Quem encerra é a colaboradora, ao confirmar que ficou esclarecido. A correção já foi pedida pelo RH ao enviar o resumo.
+
         tx.update(conversationRef, { status: 'closed', waitingFor: null, deadlineAt: null, closeKind: 'summary_confirmed',
           result: 'resolved', closeReason: null, closedBy: uid, closedAt: at, pendingSummaryId: null,
           rectifyRubricCodes: rectify, revision, ...op });
-        // Reconhecido como errado pelo RH: enquanto a retificação não chega (P6), a decisão de assinar ou recusar fica travada.
-        tx.update(ref, { activeConversationId: null, conversationStatus: 'closed', noticePending: noticePending(freshPreview), updatedAt: at,
-          ...(rectify.length ? { rectificationPending: { conversationId: targetId, rubricCodes: rectify, since: at } } : {}) });
+        tx.update(ref, { activeConversationId: null, conversationStatus: 'closed', noticePending: noticePending(freshPreview), updatedAt: at });
         return { conversationId: targetId, revision, replayed: false, rectifyRubricCodes: rectify };
       }
       const sequence = appendEmployeeMessage(input.message);
       tx.update(summary.ref, { state: 'review_requested', reviewRequestedAt: at });
-      // "Ainda tenho dúvida" cancela o pedido ao contador: nada é corrigido enquanto ela não confirmar um resumo.
-      const requestId = summary.get('rubricRequestId');
-      if (typeof requestId === 'string' && requestId) tx.update(rubricRequests(deps).doc(requestId), { state: 'superseded', supersededAt: at });
-      // Dúvida: as rubricas voltam para o RH decidir de novo, mantendo a conclusão anterior como ponto de partida.
-      const reset = Object.fromEntries(rubricsOf(conversation).map((item) => [`rubricReviews.${item.key}.status`, 'analysis']));
+      // Dúvida: as rubricas esclarecidas voltam para o RH decidir de novo, mantendo a conclusão anterior como ponto de partida.
+      // O que o RH já reconheceu como errado continua assim e o pedido ao contador não é desfeito pela dúvida dela.
+      const reviewsNow = (conversation.get('rubricReviews') ?? {}) as Record<string, RubricReview>;
+      const reset = Object.fromEntries(rubricsOf(conversation).filter((item) => reviewsNow[item.key]?.status !== 'rectify')
+        .map((item) => [`rubricReviews.${item.key}.status`, 'analysis']));
       tx.update(conversationRef, { ...reset, pendingSummaryId: null, waitingFor: 'hr', deadlineAt: null,
         messageCount: sequence, revision, lastEmployeeAt: at, ...op });
       tx.update(ref, { conversationStatus: 'awaiting_hr', noticePending: noticePending(freshPreview), updatedAt: at });
@@ -315,6 +327,14 @@ async function staffRubricAction(actor: ServerUserContext, input: StaffRubricInp
     if (input.action === 'decide') {
       const entry = rubrics.find((item) => item.code === input.rubricCode);
       if (!entry) throw fail('DP_PAYSLIP_RUBRIC_UNKNOWN', 'Esta rubrica não está na conversa.');
+      // Dizer que uma rubrica está esclarecida retira o pedido de correção que o RH tinha aberto para ela.
+      const open = input.status === 'clarified' ? await openRubricRequests(tx, deps, latestPreview.id) : null;
+      const withdrawn = open?.docs.find((doc) => doc.get('code') === input.rubricCode);
+      if (open && withdrawn) {
+        tx.update(withdrawn.ref, { state: 'withdrawn', withdrawnAt: at, withdrawnBy: actor.decoded.uid,
+          actorKeys: FieldValue.arrayUnion(`main.users:${actor.decoded.uid}`) });
+        tx.update(previewRef, { rectificationPending: rectificationLock(open.docs.filter((doc) => doc.id !== withdrawn.id).map(openItem)), updatedAt: at });
+      }
       // Mudar uma decisão invalida o resumo já enviado: a colaboradora não confirma uma conclusão que deixou de valer.
       const supersede = supersedePending(tx, deps, current, summary, at);
       tx.update(conversationRef, { [`rubricReviews.${entry.key}`]: { status: input.status, conclusion: input.conclusion,
@@ -328,45 +348,127 @@ async function staffRubricAction(actor: ServerUserContext, input: StaffRubricInp
     const sequence = Number(current.get('messageCount') ?? 0) + 1, summaryId = messageId(current.id, sequence);
     const items = rubrics.map((item) => ({ key: item.key, code: item.code, name: item.name, status: reviews[item.key].status,
       conclusion: reviews[item.key].conclusion }));
-    // Rubrica a corrigir pede o Portal do Contador no mesmo clique; sem portal habilitado, nada é enviado.
-    const needsRequest = items.some((item) => item.status === 'rectify');
+    // Rubrica reconhecida como errada pede o Portal do Contador no mesmo clique, uma por rubrica; sem portal habilitado, nada é enviado.
+    // O pedido não depende do que a colaboradora fizer depois (confirmar, ter dúvida ou ficar sem responder).
+    const open = await openRubricRequests(tx, deps, latestPreview.id);
+    const openByCode = new Map(open.docs.map((doc) => [String(doc.get('code')), doc]));
+    const rectifyItems = items.filter((item) => item.status === 'rectify');
+    const newItems = rectifyItems.filter((item) => !openByCode.has(item.code));
+    const needsRequest = newItems.length > 0;
     const cycle = needsRequest ? await tx.get(cycleRef) : null;
+    // Pedido que já existiu e foi retirado ou mantido como está: reabre sem apagar a decisão anterior (fica no histórico do pedido).
+    const previous = newItems.length ? await tx.getAll(...newItems.map((item) => rubricRequests(deps).doc(rubricRequestId(previewRef.id, item.code)))) : [];
     if (needsRequest && (!cycle?.exists || cycle.get('workspaceId') !== actor.workspace_id || cycle.id !== latestPreview.get('cycleId')
       || !cycle.get('portalEnableId') || !cycle.get('portalMemberId') || !cycle.get('portalOfficeId')))
       throw fail('DP_PAYSLIP_PORTAL_REQUIRED', 'Habilite o Portal do Contador desta regional antes de enviar um resumo com rubrica a corrigir.');
     supersedePending(tx, deps, current, summary, at);
-    const requestId = needsRequest ? payrollSemanticHash(['rubric-request', summaryId]) : null;
-    if (requestId && cycle) tx.create(rubricRequests(deps).doc(requestId), {
-      workspaceId: actor.workspace_id, cycleId: cycle.id, previewId: previewRef.id, conversationId: current.id, summaryId,
-      uid: current.get('uid'), competence: latestPreview.get('competence'), state: 'awaiting_employee',
-      items: items.filter((item) => item.status === 'rectify').map((item) => ({ code: item.code, name: item.name, conclusion: item.conclusion })),
-      recipientMemberId: cycle.get('portalMemberId'), recipientOfficeId: cycle.get('portalOfficeId'),
-      createdBy: actor.decoded.uid, createdByName: authorName, createdAt: at, noticeStatus: 'pending',
-      subjectKeys: current.get('subjectKeys'), actorKeys: [`main.users:${actor.decoded.uid}`] });
+    const requestIds: string[] = [];
+    if (cycle) for (const [index, item] of newItems.entries()) {
+      const rubric = rubrics.find((entry) => entry.code === item.code)!, id = rubricRequestId(previewRef.id, item.code);
+      requestIds.push(id);
+      const before = previous[index];
+      if (before?.exists) {
+        const old = before.data() ?? {};
+        const { history: _history, ...snapshot } = old; void _history;
+        tx.update(before.ref, { state: 'open', conversationId: current.id, summaryId, openedBy: actor.decoded.uid, openedByName: authorName, openedAt: at,
+          noticeStatus: 'pending', recipientMemberId: cycle.get('portalMemberId'), recipientOfficeId: cycle.get('portalOfficeId'),
+          noticeProviderId: FieldValue.delete(), noticeAt: FieldValue.delete(),
+          withdrawnAt: FieldValue.delete(), withdrawnBy: FieldValue.delete(), acceptedAt: FieldValue.delete(), acceptedBy: FieldValue.delete(),
+          acceptedByName: FieldValue.delete(), acceptedReason: FieldValue.delete(), lastOperationId: FieldValue.delete(), lastOperationHash: FieldValue.delete(),
+          history: FieldValue.arrayUnion({ ...snapshot, closedStateSavedAt: at }), actorKeys: FieldValue.arrayUnion(`main.users:${actor.decoded.uid}`) });
+        continue;
+      }
+      // Só código, nome, lado e valor da rubrica: a conclusão do RH é texto livre e não vai para o contador.
+      tx.set(rubricRequests(deps).doc(id), { workspaceId: actor.workspace_id, cycleId: cycle.id, previewId: previewRef.id,
+        conversationId: current.id, summaryId, uid: current.get('uid'), competence: latestPreview.get('competence'), state: 'open',
+        code: rubric.code, name: rubric.name, side: rubric.side, amountCents: rubric.amountCents,
+        recipientMemberId: cycle.get('portalMemberId'), recipientOfficeId: cycle.get('portalOfficeId'),
+        openedBy: actor.decoded.uid, openedByName: authorName, openedAt: at, noticeStatus: 'pending',
+        subjectKeys: current.get('subjectKeys'), actorKeys: [`main.users:${actor.decoded.uid}`] });
+    }
+    // Rubricas que o RH agora considera esclarecidas e que tinham pedido aberto saem do pedido; a trava acompanha os pedidos abertos.
+    const clarifiedCodes = new Set(items.filter((item) => item.status === 'clarified').map((item) => item.code));
+    const withdrawn = open.docs.filter((doc) => clarifiedCodes.has(String(doc.get('code'))));
+    for (const doc of withdrawn) tx.update(doc.ref, { state: 'withdrawn', withdrawnAt: at, withdrawnBy: actor.decoded.uid,
+      actorKeys: FieldValue.arrayUnion(`main.users:${actor.decoded.uid}`) });
+    const stillOpen = [...open.docs.filter((doc) => !clarifiedCodes.has(String(doc.get('code')))).map(openItem),
+      ...newItems.map((item) => ({ code: item.code, openedAt: at, conversationId: current.id }))];
+    const lockChanged = withdrawn.length > 0 || newItems.length > 0;
     tx.create(messagesCollection(deps).doc(summaryId), {
       workspaceId: actor.workspace_id, previewId: previewRef.id, conversationId: current.id,
       uid: current.get('uid'), employeeId: current.get('employeeId'), sequence, kind: 'summary', state: 'pending',
-      ...(requestId ? { rubricRequestId: requestId } : {}),
       summary: { items }, authorUid: actor.decoded.uid, authorRole: 'hr', authorName, authorPhotoUrl: photoOf(staff),
       text: 'Resumo do RH', at, operationId: input.operationId, operationHash,
       recipientUid: current.get('uid'), notificationKind: 'hr_reply', notificationStatus: 'pending',
       subjectKeys: current.get('subjectKeys'), actorKeys: [`main.users:${actor.decoded.uid}`] });
     tx.update(conversationRef, { waitingFor: 'employee', deadlineAt: deadline(deps.now()), pendingSummaryId: summaryId,
       lastSummaryId: summaryId, messageCount: sequence, revision, lastHrReplyAt: at, lastHrName: authorName, ...op });
-    tx.update(previewRef, { conversationStatus: 'awaiting_employee', noticePending: !latestPreview.get('supersededBy'), updatedAt: at });
+    tx.update(previewRef, { conversationStatus: 'awaiting_employee', noticePending: !latestPreview.get('supersededBy'), updatedAt: at,
+      ...(lockChanged ? { rectificationPending: rectificationLock(stillOpen) } : {}) });
     return { conversationId: current.id, revision, summaryId, replayed: false,
-      request: requestId && cycle ? { id: requestId, competence: String(latestPreview.get('competence')), memberId: String(cycle.get('portalMemberId')) } : null };
+      request: requestIds.length && cycle ? { ids: requestIds, batchId: summaryId, competence: String(latestPreview.get('competence')), memberId: String(cycle.get('portalMemberId')) } : null };
   });
   if (input.action === 'sendSummary' && result.summaryId && !result.replayed)
     await deliverPayrollNotice(messagesCollection(deps).doc(result.summaryId), actor.workspace_id, String(conversation.get('uid')), 'hr_reply', deps);
+  // Um único aviso por envio de resumo, mesmo com várias rubricas novas.
   const accountantNotice = result.request && !result.replayed
     ? await sendRubricRequestNotice(deps, { ...result.request, workspaceId: actor.workspace_id }) : null;
   return { ...result, request: undefined, accountantNotice };
 }
 
+/**
+ * "Manter como está": o RH decide que a rubrica, apesar do pedido, fica como foi paga. Encerra o pedido daquela rubrica e,
+ * se não restar nenhum aberto neste documento, libera a decisão de assinar ou recusar. Mesma permissão e cobertura do atendimento.
+ */
+async function staffKeepAsIs(actor: ServerUserContext, input: Extract<ReturnType<typeof payrollStaffActionSchema.parse>, { action: 'keepAsIs' }>, deps: Dependencies) {
+  const requestRef = rubricRequests(deps).doc(input.requestId), first = await requestRef.get();
+  if (!first.exists || first.get('workspaceId') !== actor.workspace_id) throw fail('DP_PAYSLIP_RUBRIC_REQUEST_MISSING', 'Pedido de correção indisponível.');
+  const { ref: previewRef } = await staffPreview(actor, String(first.get('previewId')), deps);
+  const staff = await deps.mainDb.collection('users').doc(actor.decoded.uid).get();
+  const authorName = String(staff.get('username') ?? '').trim().slice(0, 120);
+  if (!staff.exists || !authorName || staff.get('isActive') === false) throw fail('DP_PAYSLIP_RESPONDER_INVALID', 'Nome do responsável indisponível.');
+  const at = deps.now().toISOString(), operationHash = payrollSemanticHash({ input, actorUid: actor.decoded.uid });
+  const result = await deps.hrDb.runTransaction(async (tx) => {
+    const [request, open, previewNow] = await Promise.all([tx.get(requestRef), openRubricRequests(tx, deps, previewRef.id), tx.get(previewRef)]);
+    // A decisão vai para a conversa que a colaboradora está vendo (a ativa do documento); sem conversa ativa, para a do pedido.
+    const conversationRef = deps.hrDb.collection('dp_payrollConversations').doc(String(previewNow.get('activeConversationId') ?? first.get('conversationId')));
+    const conversation = await tx.get(conversationRef);
+    if (request.get('lastOperationId') === input.operationId) {
+      if (request.get('lastOperationHash') !== operationHash) throw fail('DP_PAYSLIP_CONVERSATION_REPLAY_CONFLICT', 'A operação mudou.');
+      return { requestId: request.id, replayed: true, messageId: null as string | null, uid: '' };
+    }
+    if (request.get('state') !== 'open') throw fail('DP_PAYSLIP_RUBRIC_REQUEST_CLOSED', 'Este pedido já foi encerrado.');
+    if (!conversation.exists || conversation.get('workspaceId') !== actor.workspace_id || conversation.get('previewId') !== previewRef.id)
+      throw fail('DP_PAYSLIP_CONVERSATION_SOURCE_STALE', 'Vínculo do pedido mudou.');
+    const summary = conversation.get('status') === 'open' ? await pendingSummary(tx, deps, conversation) : null;
+    tx.update(requestRef, { state: 'accepted_as_is', acceptedBy: actor.decoded.uid, acceptedByName: authorName, acceptedAt: at,
+      acceptedReason: input.reason, lastOperationId: input.operationId, lastOperationHash: operationHash,
+      actorKeys: FieldValue.arrayUnion(`main.users:${actor.decoded.uid}`) });
+    tx.update(previewRef, { rectificationPending: rectificationLock(open.docs.filter((doc) => doc.id !== request.id).map(openItem)), keptAsIsAt: at, updatedAt: at });
+    // A colaboradora foi avisada de que a rubrica estava errada: ela recebe a decisão e o motivo, na própria conversa e por aviso.
+    const sequence = Number(conversation.get('messageCount') ?? 0) + 1, message = messageId(conversation.id, sequence);
+    tx.create(messagesCollection(deps).doc(message), { workspaceId: actor.workspace_id, previewId: previewRef.id, conversationId: conversation.id,
+      uid: conversation.get('uid'), employeeId: conversation.get('employeeId'), sequence, kind: 'text', authorUid: actor.decoded.uid, authorRole: 'hr',
+      authorName, authorPhotoUrl: photoOf(staff),
+      text: `Sobre ${String(request.get('name'))} (${String(request.get('code'))}): o RH conferiu e decidiu manter o recibo como foi pago. Motivo: ${input.reason}`,
+      at, operationId: input.operationId, operationHash, recipientUid: conversation.get('uid'), notificationKind: 'hr_reply', notificationStatus: 'pending',
+      subjectKeys: conversation.get('subjectKeys'), actorKeys: [`main.users:${actor.decoded.uid}`] });
+    const entry = rubricsOf(conversation).find((item) => item.code === request.get('code'));
+    tx.update(conversationRef, { messageCount: sequence, revision: Number(conversation.get('revision') ?? 0) + 1,
+      ...(conversation.get('status') === 'open' && entry ? { [`rubricReviews.${entry.key}`]: { status: 'clarified', conclusion: input.reason.slice(0, 1000),
+        decidedBy: actor.decoded.uid, decidedByName: authorName, decidedAt: at } } : {}),
+      // Resumo pendente que ainda mandava corrigir esta rubrica deixa de valer.
+      ...(summary?.exists && summary.get('state') === 'pending' ? { waitingFor: 'hr', deadlineAt: null, ...supersedePending(tx, deps, conversation, summary, at) } : {}) });
+    return { requestId: request.id, replayed: false, messageId: message, uid: String(conversation.get('uid')) };
+  });
+  if (result.messageId) await deliverPayrollNotice(messagesCollection(deps).doc(result.messageId), actor.workspace_id, result.uid, 'hr_reply', deps);
+  return { requestId: result.requestId, replayed: result.replayed };
+}
+
 /** Entrada única do atendimento: resposta simples (compatível com o corpo antigo) ou ação por rubrica. */
 export async function actOnStaffPayrollConversation(actor: ServerUserContext, raw: unknown, injected: Partial<Dependencies> = {}) {
   const input = payrollStaffActionSchema.parse(raw), deps = { ...defaults, ...injected };
+  if ('action' in input && input.action === 'keepAsIs') return staffKeepAsIs(actor, input, deps);
   if ('action' in input) return staffRubricAction(actor, input, deps);
   return replyPayrollConversation(actor, input, injected);
 }

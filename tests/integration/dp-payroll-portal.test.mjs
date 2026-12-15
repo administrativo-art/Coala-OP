@@ -232,19 +232,24 @@ test('portal separa concessões, titulares, destinatários e histórico, com pro
   assert.doesNotMatch(JSON.stringify(person), /12345678901|storagePath|hrEmployeeId/);
   // Pedidos de correção do RH: o contador habilitado vê os da pessoa; outro contador, outra pessoa ou outro ciclo não aparecem.
   assert.deepEqual(person.rubricRequests, []);
-  const requestBase = { workspaceId: f.workspaceId, cycleId: f.cycleId, uid: a.uid, state: 'confirmed', createdAt: '2026-12-01T12:00:00.000Z',
-    createdByName: 'RH sintético', items: [{ code: 'R010', name: 'Horas extras', conclusion: 'Retificar as horas extras.' }],
+  const requestBase = { workspaceId: f.workspaceId, cycleId: f.cycleId, uid: a.uid, state: 'open', openedAt: '2026-12-01T12:00:00.000Z',
+    openedByName: 'RH sintético', code: 'R010', name: 'Horas extras', side: 'earning', amountCents: 20000,
+    conclusion: 'Texto livre do RH que nunca pode chegar ao contador.',
     recipientMemberId: f.principal.memberId, recipientOfficeId: f.principal.officeId, previewId: 'p', summaryId: 's', conversationId: 'c' };
-  const requestIds = [`${f.workspaceId}-req-own`, `${f.workspaceId}-req-colleague`, `${f.workspaceId}-req-other-person`];
+  const requestIds = [`${f.workspaceId}-req-own`, `${f.workspaceId}-req-colleague`, `${f.workspaceId}-req-other-person`, `${f.workspaceId}-req-withdrawn`];
   await Promise.all([rh('dp_payrollRubricRequests', requestIds[0]).set(requestBase),
     rh('dp_payrollRubricRequests', requestIds[1]).set({ ...requestBase, recipientMemberId: f.colleague.memberId }),
-    rh('dp_payrollRubricRequests', requestIds[2]).set({ ...requestBase, uid: b.uid })]);
+    rh('dp_payrollRubricRequests', requestIds[2]).set({ ...requestBase, uid: b.uid }),
+    rh('dp_payrollRubricRequests', requestIds[3]).set({ ...requestBase, state: 'withdrawn', code: 'R020' })]);
   try {
     const withRequests = await readPortalPayroll(f.principal, { view: 'person', cycleId: f.cycleId, uid: a.uid }, deps);
-    assert.deepEqual(withRequests.rubricRequests.map((row) => [row.id, row.state, row.items[0].code]), [[requestIds[0], 'confirmed', 'R010']]);
-    assert.equal(withRequests.rubricRequests[0].items[0].conclusion, 'Retificar as horas extras.');
-    await rh('dp_payrollRubricRequests', requestIds[0]).update({ state: 'awaiting_employee' });
-    assert.equal((await readPortalPayroll(f.principal, { view: 'person', cycleId: f.cycleId, uid: a.uid }, deps)).rubricRequests[0].items[0].conclusion, null, 'antes da confirmação o contador não vê a conclusão');
+    assert.deepEqual(withRequests.rubricRequests.map((row) => [row.id, row.state, row.item.code, row.item.amountCents]), [[requestIds[0], 'open', 'R010', 20000]],
+      'só os pedidos desta pessoa e desta caixa; o retirado não aparece');
+    // O pedido vale desde o envio do resumo e a conclusão em texto livre do RH nunca chega ao contador.
+    assert.equal(JSON.stringify(withRequests.rubricRequests).includes('Texto livre'), false);
+    await rh('dp_payrollRubricRequests', requestIds[0]).update({ state: 'accepted_as_is', acceptedAt: '2026-12-03T12:00:00.000Z' });
+    const kept = (await readPortalPayroll(f.principal, { view: 'person', cycleId: f.cycleId, uid: a.uid }, deps)).rubricRequests[0];
+    assert.equal(kept.state, 'accepted_as_is'); assert.equal(kept.resolvedAt, '2026-12-03T12:00:00.000Z');
   } finally { await Promise.all(requestIds.map((id) => rh('dp_payrollRubricRequests', id).delete())); }
   const write = { cycleId: f.cycleId, uid: a.uid, operationId: randomUUID(), text: 'Complementar informação de lançamento.' };
   await assert.rejects(postOperatorPayrollMessage({ ...f.actor, viewAs: { uid: b.uid } }, { ...write, action: 'message', memberId: f.principal.memberId }, deps));

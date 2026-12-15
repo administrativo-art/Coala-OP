@@ -20,10 +20,11 @@ export function rubricRequestNoticeContent(competence: string) {
 export type RubricRequestNoticeDeps = { mainDb: Firestore; hrDb: Firestore; now: () => Date; send: typeof sendEmail };
 export const defaultRubricNoticeSend: typeof sendEmail = async (...args) => { assertPayrollExternalProvider('resend'); return sendEmail(...args); };
 
-/** Envia o aviso uma vez por pedido (chave de idempotência do provedor) e grava o resultado; nunca desfaz o pedido se falhar. */
+/** Envia um aviso por lote de pedidos (chave de idempotência do provedor) e grava o resultado em cada um; nunca desfaz o pedido se falhar. */
 export async function sendRubricRequestNotice(deps: RubricRequestNoticeDeps,
-  request: { id: string; competence: string; memberId: string; workspaceId: string }): Promise<'sent' | 'failed'> {
-  const ref = deps.hrDb.collection('dp_payrollRubricRequests').doc(request.id);
+  request: { ids: string[]; batchId: string; competence: string; memberId: string; workspaceId: string }): Promise<'sent' | 'failed'> {
+  const refs = request.ids.map((id) => deps.hrDb.collection('dp_payrollRubricRequests').doc(id));
+  const record = (fields: Record<string, unknown>) => Promise.all(refs.map((ref) => ref.update(fields).catch(() => undefined)));
   let sent: { id: string };
   try {
     const member = await deps.mainDb.collection('providerMembers').doc(request.memberId).get();
@@ -31,12 +32,12 @@ export async function sendRubricRequestNotice(deps: RubricRequestNoticeDeps,
     if (!member.exists || member.get('workspaceId') !== request.workspaceId || member.get('active') !== true
       || member.get('profile') !== 'accounting' || typeof email !== 'string' || !email.includes('@')) throw new Error('recipient');
     const content = rubricRequestNoticeContent(request.competence);
-    sent = await deps.send({ to: email, ...content, idempotencyKey: `payroll_rubric_request_${request.id}` });
+    sent = await deps.send({ to: email, ...content, idempotencyKey: `payroll_rubric_request_${request.batchId}` });
   } catch {
-    await ref.update({ noticeStatus: 'failed', noticeAt: deps.now().toISOString() }).catch(() => undefined);
+    await record({ noticeStatus: 'failed', noticeAt: deps.now().toISOString() });
     return 'failed';
   }
   // O e-mail já saiu: falhar só em registrar o resultado não pode virar falso aviso de falha para o RH.
-  await ref.update({ noticeStatus: 'sent', noticeProviderId: sent.id, noticeAt: deps.now().toISOString() }).catch(() => undefined);
+  await record({ noticeStatus: 'sent', noticeProviderId: sent.id, noticeAt: deps.now().toISOString() });
   return 'sent';
 }
