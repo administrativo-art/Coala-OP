@@ -23,13 +23,9 @@ export async function paymentCliFetch(url: string, init: RequestInit, fetcher: t
     if (target.href !== 'https://op.coalashakes.com/api/dp/time-recording/signer-status'
       || init.method !== 'GET' || init.body !== undefined) throw new PaymentCliError('A CLI permite somente GET exato de metadados do assinador REP-P.');
   }
-  if (target.origin === 'https://op.coalashakes.com' && target.pathname.startsWith('/api/integrations/ccg/')) {
-    const discovery = target.href === 'https://op.coalashakes.com/api/integrations/ccg/wsdl-discovery';
-    const lookup = target.pathname === '/api/integrations/ccg/gtin-lookup' && !target.hash
-      && [...target.searchParams.keys()].length === 1 && target.searchParams.getAll('gtin').length === 1
-      && /^\d{8,14}$/.test(target.searchParams.get('gtin') ?? '')
-      && target.search === `?gtin=${target.searchParams.get('gtin')}`;
-    if ((!discovery && !lookup) || init.method !== 'GET' || init.body !== undefined) throw new PaymentCliError('A CLI permite somente GET fixo de descoberta/GTIN CCG, com parâmetros limitados.');
+  if (target.origin === 'https://op.coalashakes.com'
+    && (target.pathname === '/api/integrations/ccg' || target.pathname.startsWith('/api/integrations/ccg/'))) {
+    throw new PaymentCliError('Integração CCG removida; destino indisponível na CLI.');
   }
   try {
     // No retry: a failed or timed-out submission can already have reached the server.

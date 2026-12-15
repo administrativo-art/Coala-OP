@@ -1,2 +1,0 @@
-# Preserve the pinned official WSDL bytes, including its original CRLF endings.
-docs/engineering/contracts/ccgConsGTIN.wsdl -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
