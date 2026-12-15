@@ -229,6 +229,7 @@ service cloud.firestore {
     match /providerClosureAccess/{id} { allow read, write: if false; }
     match /dp_payrollPortalMessages/{id} { allow read, write: if false; }
     match /dp_payrollRubricRequests/{id} { allow read, write: if false; }
+    match /dp_payrollCaseRecords/{id} { allow read, write: if false; }
     match /dp_payrollDeliveryGuards/{id} { allow read, write: if false; }
     match /dp_payrollPersonPreviewHeads/{id} { allow read, write: if false; }
     match /ptrp_dayCorrections/{id} { allow read, write: if false; }
