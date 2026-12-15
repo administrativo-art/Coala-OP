@@ -292,7 +292,20 @@ export async function readPortalPayroll(principal: PortalPrincipal, input: Porta
       const seal = await portalSeal(deps, tx, cycle, principal);
       const row = seal.manifest.rows.find((item) => item.uid === input.uid);
       if (!row) throw deny();
-      return { ...payrollPerson(proof), competence: cycle.competence,
+      // Pedidos de correção de rubrica enviados pelo RH para esta pessoa (só desta caixa de entrada do contador). Filtros de igualdade, sem índice composto.
+      const requests = await tx.get(deps.hrDb.collection('dp_payrollRubricRequests').where('workspaceId', '==', cycle.workspaceId)
+        .where('cycleId', '==', cycle.id).where('uid', '==', input.uid).where('recipientMemberId', '==', principal.memberId)
+        .where('recipientOfficeId', '==', principal.officeId).limit(25));
+      const rubricRequests = requests.docs.filter((doc) => doc.get('cycleId') === cycle.id && doc.get('uid') === input.uid)
+        .map((doc) => ({ id: doc.id, state: String(doc.get('state')) as 'awaiting_employee' | 'confirmed' | 'superseded',
+          createdAt: String(doc.get('createdAt')), confirmedAt: (doc.get('confirmedAt') as string | undefined) ?? null,
+          requestedBy: String(doc.get('createdByName') ?? 'RH'),
+          // Minimização (Doc Brown): a conclusão do RH, texto livre, só chega ao contador depois que a colaboradora confirma.
+          items: ((doc.get('items') ?? []) as Array<{ code: string; name: string; conclusion: string | null }>)
+            .map((item) => ({ code: String(item.code), name: String(item.name),
+              conclusion: doc.get('state') === 'confirmed' && item.conclusion ? String(item.conclusion) : null })) }))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return { ...payrollPerson(proof), competence: cycle.competence, rubricRequests,
         selectedStatementVersionId: cycle.latestStatementVersionId ?? null,
         delivery: publicDeliveryRow(row),
         launch: { schemaVersion: content.schemaVersion, payroll: content.payroll, mirror: content.mirror },

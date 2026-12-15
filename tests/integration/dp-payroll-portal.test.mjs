@@ -230,6 +230,22 @@ test('portal separa concessões, titulares, destinatários e histórico, com pro
   const person = await readPortalPayroll(f.principal, { view: 'person', cycleId: f.cycleId, uid: a.uid }, deps);
   assert.ok(person.launch.payroll.rubrics.length);
   assert.doesNotMatch(JSON.stringify(person), /12345678901|storagePath|hrEmployeeId/);
+  // Pedidos de correção do RH: o contador habilitado vê os da pessoa; outro contador, outra pessoa ou outro ciclo não aparecem.
+  assert.deepEqual(person.rubricRequests, []);
+  const requestBase = { workspaceId: f.workspaceId, cycleId: f.cycleId, uid: a.uid, state: 'confirmed', createdAt: '2026-12-01T12:00:00.000Z',
+    createdByName: 'RH sintético', items: [{ code: 'R010', name: 'Horas extras', conclusion: 'Retificar as horas extras.' }],
+    recipientMemberId: f.principal.memberId, recipientOfficeId: f.principal.officeId, previewId: 'p', summaryId: 's', conversationId: 'c' };
+  const requestIds = [`${f.workspaceId}-req-own`, `${f.workspaceId}-req-colleague`, `${f.workspaceId}-req-other-person`];
+  await Promise.all([rh('dp_payrollRubricRequests', requestIds[0]).set(requestBase),
+    rh('dp_payrollRubricRequests', requestIds[1]).set({ ...requestBase, recipientMemberId: f.colleague.memberId }),
+    rh('dp_payrollRubricRequests', requestIds[2]).set({ ...requestBase, uid: b.uid })]);
+  try {
+    const withRequests = await readPortalPayroll(f.principal, { view: 'person', cycleId: f.cycleId, uid: a.uid }, deps);
+    assert.deepEqual(withRequests.rubricRequests.map((row) => [row.id, row.state, row.items[0].code]), [[requestIds[0], 'confirmed', 'R010']]);
+    assert.equal(withRequests.rubricRequests[0].items[0].conclusion, 'Retificar as horas extras.');
+    await rh('dp_payrollRubricRequests', requestIds[0]).update({ state: 'awaiting_employee' });
+    assert.equal((await readPortalPayroll(f.principal, { view: 'person', cycleId: f.cycleId, uid: a.uid }, deps)).rubricRequests[0].items[0].conclusion, null, 'antes da confirmação o contador não vê a conclusão');
+  } finally { await Promise.all(requestIds.map((id) => rh('dp_payrollRubricRequests', id).delete())); }
   const write = { cycleId: f.cycleId, uid: a.uid, operationId: randomUUID(), text: 'Complementar informação de lançamento.' };
   await assert.rejects(postOperatorPayrollMessage({ ...f.actor, viewAs: { uid: b.uid } }, { ...write, action: 'message', memberId: f.principal.memberId }, deps));
   const staff = await postOperatorPayrollMessage(f.actor, { ...write, action: 'message', memberId: f.principal.memberId }, deps);
@@ -870,9 +886,9 @@ test('folha multirregional usa o mês completo e perde a vigência ao reabrir um
     message: 'Resposta da edição histórica.', operationId: randomUUID() }, deps);
   assert.equal(reply.revision, 2);
   const oldThread = await readOwnPayrollConversation(owner, { competence, conversationId: conversation.conversationId }, deps);
-  assert.equal(oldThread.conversation.deadlineAt, '2026-03-06T12:00:00.000Z');
-  assert.equal((await closeInactivePayrollConversations(f.workspaceId, { ...deps, now: () => new Date('2026-03-06T11:59:59Z') })).closed, 0);
-  assert.equal((await closeInactivePayrollConversations(f.workspaceId, { ...deps, now: () => new Date('2026-03-06T12:00:00Z') })).closed, 1);
+  assert.equal(oldThread.conversation.deadlineAt, '2026-03-05T00:00:00.000Z', 'prazo de 12 horas corridas a partir da resposta do RH');
+  assert.equal((await closeInactivePayrollConversations(f.workspaceId, { ...deps, now: () => new Date('2026-03-04T23:59:59Z') })).closed, 0);
+  assert.equal((await closeInactivePayrollConversations(f.workspaceId, { ...deps, now: () => new Date('2026-03-05T00:00:00Z') })).closed, 1);
   assert.equal((await readOwnPayrollPreview(owner, { competence }, deps)).conversationStatus, 'none');
   const { head } = await currentPayrollPreview(hrDbAdmin, f.workspaceId, competence, shared.uid);
   const discovered = await collectPersonSource({ actor: f.actor, sourceId: 'payroll-preview-head-subjects',
