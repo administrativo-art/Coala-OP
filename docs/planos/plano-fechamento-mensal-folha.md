@@ -371,3 +371,26 @@ Worktree `Coala-OP-prazo-pagamento`, branch `feat/dp-prazo-pagamento`, **sem com
 
 **Dependências:** P1 e P2 primeiro; P3 depende de P2; P4 e P5 dependem de P1 e P3; P6 depende de P2 e P5; P7 depende de P2; P8 a P10 por último.
 
+## 11. Fila restante (registrada em 16/12/2026)
+
+Estado: P0 a P9, a retificação independente da conversa e o motivo da recusa opcional (Coala Go 0.3.62) estão em produção. O que falta, na ordem aprovada pelo usuário. Cada item é um pacote próprio, em worktree e branch próprios, com Doc Brown quando tocar assinatura, recusa ou documento de ponto.
+
+| # | Pacote | O que resolve | Condição |
+|---|---|---|---|
+| 1 | **Assinaturas travadas (P0-reconciliação)** | Assinatura parada em `preparing`, `creating`, `uncertain` ou `storage_uncertain`, e recusa parada em `pending_storage` (B3): reconciliar com o provedor e com o Acervo, com retomada idempotente e visão para o RH. | Doc Brown. Sem escrita em produção pelo agente. |
+| 2 | **Recusa feita direto no site do Autentique** | O webhook hoje não gera o documento da recusa com tarja; passar a gerar, com o mesmo motivo opcional e o mesmo registro. | Doc Brown. |
+| 3 | **P5b** | Documento disponível automaticamente depois do Pix (hoje é ato manual do RH) e baixar o documento ainda não assinado. | Depende de decisão sobre o momento da disponibilização. |
+| 4 | **Troca de contador com pedidos abertos (P6a-5)** e **e-mail perdido após queda (P6a-6)** | Pedido aberto não pode ficar sem destinatário nem sem aviso; reenviar o aviso que a queda impediu. | Pendências "f" do Doc Brown na retificação. |
+| 5 | **Lembrete de 3 dias e "pendente de assinatura"** | Quem nunca clica em assinar recebe lembrete (marca `reminderSentAt`) e aparece como "pendente de assinatura" no Resumo do mês. | Provável índice composto em `firestore.indexes.json`; reaproveitar o gatilho do agendador que encerra conversas inativas; custo de leitura avaliado antes (sem polling). Sem alerta automático para pedidos de retificação antigos (decisão do usuário: sem prazo). |
+| 6 | **Rótulos "Em conversa" e "Em retificação" na grade do mês do Coala Go** | A lista do servidor passa a expor `rectificationPending`; o app mostra os rótulos. | Nova versão do Coala Go; conferência visual pelo usuário no emulador. |
+| 7 | **Regras do Firestore das coleções novas** | `dp_payrollRubricRequests` e `dp_payrollCaseRecords` já estão no arquivo de regras (negado por padrão); falta publicar. | Passo separado, com autorização própria; não é feito pelo agente sozinho. |
+| 8 | **Agente do 7º dia útil (P10)** | Natasha Romanoff lê os casos e propõe regras no Git. Instrução já decidida: documentar as categorias recorrentes de `dp_payrollCaseRecords` como regras candidatas, sem implementá-las. A instrução ainda não foi escrita no perfil do agente. | **Só com autorização explícita do usuário para ler produção.** |
+| 9 | **P6b (recibo corrigido)** | Comparação, versão `-v2`, recibo inteiro com a rubrica questionada em destaque, nova conversa por versão com histórico, despesa complementar, registro de desconto pendente, refinamentos de "manter como está". | Parado até revisão de contador e advogado. |
+
+**Itens de verificação e de decisão que não são pacote:**
+- **Pix de sábado no Inter (item 13):** não confirmado. Páginas públicas do Inter dizem que pagamento fora do horário ou em fim de semana é agendado para o próximo dia útil no aplicativo; a documentação de API consultada não diz nada sobre sábado. Só um caso real confirma. Alternativa: leitura (com autorização) dos estados das ordens de salário de dezembro pela CLI de consulta, dizendo o que foi lido.
+- **Linha de Pix salarial no extrato já liquidada pelo caminho do pagamento:** não verificado.
+- **Pendências do Doc Brown na retificação:** (a) sem alerta automático para pedido antigo; (d) `keepAsIs` não confere `supersededBy` nem a assinatura dentro da transação (resolver antes do P6b); (e) retenção do pedido na política de documentos versus os 5 anos decididos; (g) pergunta ao advogado: assinar depois de o RH manter uma rubrica que ele mesmo reconheceu como errada; (h) a trava também adia a ciência do espelho (J-C); (i) retificação que muda horas passa pelo ajuste de ponto, preservando o original.
+- **Ressalvas do Doc Brown no motivo opcional:** teste que confirme a frase dentro do PDF; orientação no campo de motivo do RH para não citar terceiros; retenção de 5 anos do documento da recusa ainda não verificada.
+- **Verificação visual** do Coala Go 0.3.62 e do E2E local dos pacotes P9 e da retificação (rodou só no CI) ficam com o usuário e com a próxima sessão com disco livre.
+
