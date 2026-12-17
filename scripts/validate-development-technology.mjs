@@ -33,19 +33,19 @@ assert.deepEqual(
   [...roles, ...financialRoles, ...rhRoles, ...operationalRoles, ...departmentHeads].sort(),
   'Os perfis Codex de desenvolvimento, financeiro, marketing, RH e Operacional devem coincidir',
 );
-assert.deepEqual(projectFiles('.claude/agents', '.md'), roles, 'Os oito perfis Claude devem coincidir');
+assert.deepEqual(projectFiles('.claude/agents', '.md'), projectFiles('.codex/agents', '.toml'), 'Perfis Claude e Codex devem coincidir');
 
 const codex = read('.codex/config.toml');
 assert.equal(tomlValue(codex, 'model'), '"gpt-6-sol"');
 assert.equal(tomlValue(codex, 'default_subagent_model'), '"gpt-6-sol"');
-assert.equal(tomlValue(codex, 'max_concurrent_threads_per_session'), '1');
+assert.equal(tomlValue(codex, 'max_concurrent_threads_per_session'), '3');
 assert.match(codex, /\[agents\]\s*enabled\s*=\s*true/m);
 
 const claude = JSON.parse(read('.claude/settings.json'));
 assert.equal(claude.model, 'sonnet');
 assert.deepEqual([...claude.availableModels].sort(), ['haiku', 'opus', 'sonnet']);
 assert.equal(claude.enforceAvailableModels, true);
-assert.equal(claude.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, '1');
+assert.equal(claude.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, '3');
 assert.equal(claude.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, '1');
 assert.equal(claude.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1');
 assert.equal(claude.env.CLAUDE_CODE_FORK_SUBAGENT, '0');
@@ -140,5 +140,11 @@ read(operationalGuide);
 assert.ok(read('docs/engineering/agent-names.md').includes('C-3PO'));
 assert.ok(read('docs/engineering/nemo-routing.md').includes(`](${operationalGuide.replace('docs/engineering/', '')})`));
 assert.ok(read('workspace/AGENTS.md').includes(operationalGuide));
+
+for (const role of [...financialRoles, ...departmentHeads]) {
+  const profile = read(join('.codex/agents', role + '.toml'));
+  assert.match(profile, /\[agents\]\s*enabled\s*=\s*false/m);
+  assert.match(profile, /Não delegue nem invoque outros agentes/);
+}
 
 console.log('Perfis Codex válidos: oito de desenvolvimento, oito financeiros, TARS, Nick, Natasha, Peggy e C-3PO. Validação estática; carregamento nativo não comprovado.');

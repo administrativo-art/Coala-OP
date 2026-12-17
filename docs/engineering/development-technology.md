@@ -2,9 +2,9 @@
 
 ## Finalidade e autoridade
 
-Este departamento trabalha sob chamada explícita do programador no Claude Code ou Codex. Atua sobre código, dados, testes e infraestrutura do Coala no ambiente de desenvolvimento; não é parte operacional do produto nem requer um endpoint ou integração própria com API de IA.
+Este departamento trabalha dentro da tarefa autorizada pelo programador no Claude Code ou Codex. Atua sobre código, dados, testes e infraestrutura do Coala no ambiente de desenvolvimento; não é parte operacional do produto nem requer um endpoint ou integração própria com API de IA.
 
-TARS dirige Desenvolvimento e Tecnologia e coordena oito especialistas. Na entrada geral do workspace, Nemo recebe a demanda e consulta TARS pelo perfil `tars`; esse perfil não delega, e Nemo faz os encaminhamentos sequenciais. Em sessão aberta diretamente neste repositório, TARS pode continuar como sessão principal. O programador decide escopo, questões de negócio e operações sensíveis. TARS define objetivo verificável, critérios de aceite, autorização, especialistas necessários e sequência; não é um oitavo especialista. Cada especialista recebe contexto, componentes, limites e entrega esperada. Nomes são identificadores: somente TARS pode usar um estilo direto, calmo, pragmático e humor pontual; isso não altera as regras nem a precisão.
+TARS dirige Desenvolvimento e Tecnologia e coordena oito especialistas. Na entrada geral do workspace, Nemo recebe a demanda e pode consultar TARS pelo perfil `tars`; esse perfil não delega, e Nemo decide as delegações. Em sessão aberta diretamente neste repositório, TARS pode continuar como sessão principal. O programador decide escopo, questões de negócio e operações sensíveis. TARS define objetivo verificável, critérios de aceite, autorização, especialistas necessários e sequência; não é um oitavo especialista. Cada especialista recebe contexto, componentes, limites e entrega esperada. Nomes são identificadores: somente TARS pode usar um estilo direto, calmo, pragmático e humor pontual; isso não altera as regras nem a precisão.
 
 O catálogo em `docs/engineering/agent-names.md` evita reutilizar nomes já atribuídos a outros agentes.
 
@@ -32,29 +32,29 @@ As regras gerais de `AGENTS.md` continuam valendo: worktree por tarefa, validaç
 
 Uma solicitação pode autorizar várias etapas. Alternâncias entre especialistas e correções dentro do objetivo e dos critérios aprovados não precisam de confirmação repetida. Commit, push, comentários externos, migração em banco real e deploy são autorizações distintas, exceto quando a solicitação já as incluiu explicitamente. Ampliação relevante de escopo volta ao programador.
 
-### Execução sequencial
+### Concorrência
 
-Execute no máximo um especialista por vez. Aguarde resultado ou ponto de parada, confira processos ainda ativos e só então inicie ou retome o próximo. Os especialistas não delegam. Procedimentos nativos que criem agentes adicionais entram na mesma contagem e devem ser evitados quando não for possível garantir esta regra. Enquanto o especialista trabalha, TARS pode acompanhar, sem modificar o mesmo chamado em paralelo.
+No Codex e Claude Code, até três filhos para análises independentes conforme AGENTS.md. Serialize dependências, efeitos reais e recursos compartilhados. Especialistas não delegam.
 
-O limite configurado em cada CLI vale dentro de sua sessão; duas sessões independentes não compartilham esse controle. Antes de trocar entre Claude Code e Codex, termine a execução anterior, registre o ponto de retomada e confira o estado do worktree na nova sessão. No Codex, o limite de uma thread de subagente aberta pode exigir encerrar a thread anterior antes de abrir a seguinte.
+O limite configurado em cada CLI vale dentro de sua sessão; duas sessões independentes não compartilham esse controle. Antes de trocar entre Claude Code e Codex, termine a execução anterior, registre o ponto de retomada e confira o estado do worktree na nova sessão. No Codex, o limite de três threads filhas abertas pode exigir encerrar a thread anterior antes de abrir a seguinte.
 
 ## Escolha do modelo por tarefa
 
-TARS escolhe o modelo e o esforço de raciocínio para cada encaminhamento, considerando clareza da tarefa, impacto de um erro, tamanho do contexto e custo de refazer o trabalho. O nome do especialista não impõe um modelo. O teto operacional deste departamento é **Sol no Codex e Opus no Claude Code**; o ponto de partida no Claude Code continua sendo Sonnet. Luna e Haiku são opções para tarefas delimitadas. **Opus foi liberado por decisão do programador em 2026-11-04** e é elevação justificada, não padrão: use-o quando Sonnet não concluir com confiança e registre o motivo no chamado. **Fable não é usado**, pois não integra a margem disponível informada pelo programador. Astra somente poderá ser usado se o programador o pedir explicitamente para um chamado específico. Registre no chamado o modelo solicitado, o efetivamente utilizado quando o CLI informar e o motivo da escolha.
+TARS escolhe o modelo e o esforço de raciocínio para cada encaminhamento, considerando clareza da tarefa, impacto de um erro, tamanho do contexto e custo de refazer o trabalho. O nome do especialista não impõe um modelo. O teto operacional deste departamento é **Sol no Codex e Opus no Claude Code**; o ponto de partida no Claude Code continua sendo Sonnet. Luna e Haiku são opções para tarefas delimitadas. Opus exige autorização expressa para o chamado, mesmo quando Sonnet não bastar. **Fable não é usado**, pois não integra a margem disponível informada pelo programador. Astra somente poderá ser usado se o programador o pedir explicitamente para um chamado específico. Registre no chamado o modelo solicitado, o efetivamente utilizado quando o CLI informar e o motivo da escolha.
 
 | Tipo de trabalho | Ponto de partida | Quando elevar a capacidade |
 | --- | --- | --- |
 | Inventário delimitado, leitura objetiva, classificação simples, formatação e ajuste mecânico | Codex: `gpt-6-luna`; Claude Code: `haiku`, se disponível | Quando as fontes discordarem, o escopo crescer ou a verificação falhar |
 | Implementação rotineira com contrato claro e testes locais | Codex: `gpt-6-sol`; Claude Code: `sonnet`, se disponível | Quando envolver múltiplos módulos, estado complexo ou integração sensível |
-| Arquitetura ambígua, migração real, permissões, segurança, pagamentos, revisão de alto impacto e decisão de implantação | Codex: Sol; Claude Code: Sonnet | No Claude Code, elevar para Opus quando Sonnet não concluir com confiança e registrar o motivo. Se o teto autorizado ainda não bastar, registrar o bloqueio e pedir decisão humana |
+| Arquitetura ambígua, migração real, permissões, segurança, pagamentos, revisão de alto impacto e decisão de implantação | Codex: Sol; Claude Code: Sonnet | No Claude Code, usar Opus apenas com autorização expressa específica e registrar o motivo. Se o teto autorizado ainda não bastar, registrar o bloqueio e pedir decisão humana |
 
-Gandalf, Shuri, Edna, R2-D2, Velma, Trinity, Rocket e Doc Brown podem receber modelos diferentes em chamados diferentes. Por exemplo, Edna pode usar Luna para catalogar padrões de três telas e Sol para redesenhar um fluxo inteiro; Velma pode usar Luna para conferir uma lista objetiva e Sol para investigar uma regressão complexa. A revisão continua independente e o limite de um especialista por vez continua valendo.
+Gandalf, Shuri, Edna, R2-D2, Velma, Trinity, Rocket e Doc Brown podem receber modelos diferentes em chamados diferentes. Por exemplo, Edna pode usar Luna para catalogar padrões de três telas e Sol para redesenhar um fluxo inteiro; Velma pode usar Luna para conferir uma lista objetiva e Sol para investigar uma regressão complexa. A revisão continua independente e a concorrência segue AGENTS.md.
 
 No Codex, a configuração do projeto inicia TARS e especialistas em Sol. Solicite `model = gpt-6-luna` para uma tarefa simples; um `model` fixado em `.codex/agents/<nome>.toml` teria precedência sobre o pedido de invocação, por isso os oito perfis deixam o modelo em aberto. O padrão do projeto **não é um bloqueio técnico contra uma seleção explícita de Astra**. TARS não a fará sem solicitação do programador.
 
-No Claude Code, a configuração do projeto inicia em Sonnet e inclui `availableModels: ["sonnet", "haiku", "opus"]` e `enforceAvailableModels: true`. Isso exclui Fable da seleção neste projeto, inclusive a opção Padrão, que permanece em Sonnet. Haiku serve a tarefas simples e Opus à elevação justificada. Configurações gerenciadas pelo provedor têm prioridade; listas de fontes não gerenciadas podem ser combinadas. Por isso a restrição será conferida na configuração efetiva de cada ambiente e não será apresentada como limite administrativo global. Luna pertence ao Codex/OpenAI e não é um modelo do Claude Code.
+No Claude Code, a configuração do projeto inicia em Sonnet e inclui `availableModels: ["sonnet", "haiku", "opus"]` e `enforceAvailableModels: true`. Isso exclui Fable da seleção neste projeto, inclusive a opção Padrão, que permanece em Sonnet. Haiku serve a tarefas simples e Opus somente a chamados expressamente autorizados. Configurações gerenciadas pelo provedor têm prioridade; listas de fontes não gerenciadas podem ser combinadas. Por isso a restrição será conferida na configuração efetiva de cada ambiente e não será apresentada como limite administrativo global. Luna pertence ao Codex/OpenAI e não é um modelo do Claude Code.
 
-Essa restrição da opção Padrão exige Claude Code 2.1.175 ou posterior. Nesta máquina, em 2026-09-23, o comando `claude` no `PATH` resolveu para 2.1.76, enquanto a instalação em `~/.npm-global/bin/claude` era 2.1.281. Para este departamento, use a instalação compatível e confirme sua versão antes de iniciar. Um bloqueio administrativo que abranja todos os projetos e superfícies precisa ser configurado no nível gerenciado da conta ou da instalação, fora deste repositório.
+Para concorrência e profundidade use 2.1.217 ou posterior. A restrição da opção Padrão exige Claude Code 2.1.175 ou posterior. Nesta máquina, em 2026-09-23, o comando `claude` no `PATH` resolveu para 2.1.76, enquanto a instalação em `~/.npm-global/bin/claude` era 2.1.281. Para este departamento, use a instalação compatível e confirme sua versão antes de iniciar. Um bloqueio administrativo que abranja todos os projetos e superfícies precisa ser configurado no nível gerenciado da conta ou da instalação, fora deste repositório.
 
 A economia será avaliada pelo trabalho completo: número de chamadas, tempo, qualidade, verificações e retrabalho. O menor preço por token não garante o menor custo de um chamado.
 
@@ -74,6 +74,17 @@ Um pedido de "interface moderna" deve virar critérios observáveis: tarefa mais
 
 ## Permissões e evidências
 
+### Sessão de revisão isolada
+
+Antes de Velma ou Trinity e sempre que houver exigência de bloqueio de escrita (inclusive para Diana), separe a revisão da sessão de desenvolvimento. Em ambiente descartável sem credenciais de negócio, monte artefatos sanitizados somente para leitura. Confira os perfis, instruções e regras locais antes de iniciar. Exemplo para o coordenador nessa cópia com o pedido pela entrada padrão, sem confiar automaticamente em projetos.
+
+```sh
+codex exec --ephemeral --ignore-user-config -s read-only -m gpt-6.2-sol -c 'approval_policy="never"' -c 'web_search="disabled"' -c 'features.apps=false' -c 'features.plugins=false' -c 'features.memories=false' -
+```
+
+Reaplique as restrições globais pertinentes ao ignorar configurações pessoais. Antes do parecer, confirme o catálogo nativo, a política efetiva do pai e do filho, ausência de hooks, MCP e conectores com efeitos, rede bloqueada e recusa de abertura para escrita em sentinela descartável. O comando sozinho não comprova esses controles. Sem confirmação, bloqueie a operação sensível e deixe o parecer pendente. Não use esse modo para executar operações. Leia consolida e C-3PO faz curadoria. A execução por Nemo dos helpers autorizados e a atuação de Pepper em fluxo próprio continuam separadas da revisão, com os limites e confirmações originais. Preserve o ambiente de escrita para implementação permitida.
+
+
 Instruções textuais e nomes de arquivos não são controles de segurança. Cada CLI deve carregar as definições dos oito especialistas e suas restrições reais de ferramentas. Os revisores recebem ferramentas de leitura; TARS ou o implementador executa os testes locais aprovados e entrega os resultados brutos para Velma conferir. Assim a revisão do código permanece independente. Se um teste exigir escrita, use ambiente descartável e registre o efeito.
 
 No Codex, a permissão efetiva da sessão principal pode se sobrepor ao `sandbox_mode` definido no especialista. Antes de chamar Velma ou Trinity, TARS coloca a sessão principal em modo somente leitura e verifica conectores/MCPs com capacidade de escrita; se isso não for possível, faz passagem para uma sessão isolada de leitura. O piloto de Velma foi executado com a sessão principal em modo somente leitura. No Claude Code, os revisores têm apenas `Read`, `Glob` e `Grep` na definição; TARS confere a configuração efetivamente carregada antes de tratar isso como isolamento comprovado.
@@ -85,7 +96,7 @@ O registro do chamado deve usar o modelo em `docs/engineering/development-techno
 ## Implantação e validação da estrutura
 
 1. Verificar versões, configurações efetivas e carregamento de `AGENTS.md`/`CLAUDE.md`, das oito definições e dos limites de concorrência.
-2. Em worktree descartável e sem credenciais reais, demonstrar que duas tarefas solicitadas seguem em sequência, que retomada não sobrepõe execuções e que especialistas não delegam.
+2. Em ambiente descartável, verificar independência das revisões, serialização de dependências, ausência de delegação por filhos e limite de cada cliente.
 3. Demonstrar que Velma e Trinity não escrevem por ferramentas alternativas. Verificar que procedimentos nativos não contornam os limites. Simular comandos sensíveis sem alcançar produção.
 4. Executar um chamado pequeno com implementação, revisão, correção e evidências; transferir a coordenação entre CLIs pelo registro.
 5. Marcar cada controle como comprovado, falho ou não verificado. Não anunciar isolamento efetivo onde só há instrução escrita.

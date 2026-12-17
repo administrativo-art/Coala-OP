@@ -84,3 +84,7 @@ npm run test:skills
 ```
 
 O `npm run check` também valida estrutura e testes unitários. `.ai-work/` é ignorado pelo Git.
+
+## coala-impacto
+
+Use para localizar fluxos e conferir impacto com os mapas e contratos do repositório. As evidências já válidas no mesmo estado podem ser reutilizadas. Veja [.agents/skills/coala-impacto/SKILL.md](../../.agents/skills/coala-impacto/SKILL.md).

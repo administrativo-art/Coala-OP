@@ -26,6 +26,5 @@ test("o gatilho compartilhado cobre a entrega integral sem ampliar o escopo", ()
 
 test("Claude importa a regra canônica compartilhada", () => {
   assert.match(claude, /^@AGENTS\.md$/m);
-  assert.match(claude, /"arrocha o buriti"/);
-  assert.match(claude, /definição canônica/);
+  assert.equal(claude, readFileSync("workspace/CLAUDE.md", "utf8"));
 });
