@@ -27,9 +27,16 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
   let drew = false;
   for (let round = 1; round <= 5; round++) {
     await button('Girar roleta').click();
-    await expect(page.locator('.arena-reel')).toBeVisible();
+    await expect(page.locator('.arena-wheel')).toBeVisible();
+    await expect(page.locator('.arena-wheel-disk')).toBeVisible();
+    await expect(page.locator('.arena-wheel-pointer')).toBeVisible();
+    if (round === 5) {
+      await expect.poll(() => page.locator('.arena-wheel-disk').evaluate(element =>
+        Number.parseFloat(element.style.transform.replace('rotate(', '')))).toBeGreaterThan(1400);
+    }
     if (round === 1) {
       await expect.poll(toneCount).toBeGreaterThanOrEqual(25);
+      await page.screenshot({ path: 'test-results/quiz-wheel.png', fullPage: true });
       await button('Desligar som').click();
       await expect(button('Ligar som')).toBeVisible();
       const atMute = await toneCount();
@@ -48,13 +55,23 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
     if (round === 1) {
       const previous = await tag.innerText();
       await page.reload();
-      await button('Criar sessão').click();
+      await expect(page.getByRole('heading', { name: 'Partida em andamento' })).toBeVisible();
+      await button('Retomar jogo').click();
       await expect(button('Ligar som')).toBeVisible();
-      await button('Retomar última sessão').click();
       await expect(tag).toHaveText(previous);
       await button('Ligar som').click();
     }
+    if (round === 4) {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+    }
     if (round === 5) await expect(tag).toContainText('6 pts');
+    if ((await tag.innerText()).includes('Encontre o erro')) {
+      await expect(page.getByRole('heading', { name: 'Qual destas etapas está incorreta?' })).toBeVisible();
+    }
+    if (round === 2) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: 'test-results/quiz-challenge.png', fullPage: true });
+    }
     const options = page.locator('.arena-options button');
     await options.first().click();
     if ((await tag.innerText()).includes('Monte o copo')) {

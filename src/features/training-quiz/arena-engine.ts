@@ -3,6 +3,7 @@ import { cards, sameAnswer, standings, targeted, valueOf, type Arena, type Card,
 import { shuffled, type Puzzle } from './arena-questions';
 
 export type Match = Arena & {
+  questionVersion?: number;
   bank: Puzzle[];
   current: number;
   drawn: number[];
@@ -25,7 +26,7 @@ export function newMatch(id: string, names: string[], bank: Puzzle[]): Match {
     remaining: ['quick', 'quick', 'mistake', 'order'],
   }));
   return {
-    id, revision: 0, bank, players, round: 1, seat: 0, phase: 'ready', queue: names.map((_, i) => i),
+    id, revision: 0, questionVersion: 2, bank, players, round: 1, seat: 0, phase: 'ready', queue: names.map((_, i) => i),
     cardRounds: names.map(() => shuffled([2, 3, 4])[0]), current: -1, drawn: [], started: 0,
     history: [], feedback: null, message: '', question: null, offers: [], effect: null, hint: null, reviews: [], winners: [],
   };
@@ -51,6 +52,26 @@ function draw(match: Match, format: Format) {
   match.phase = 'question';
   match.started = Date.now();
   match.hint = null;
+}
+
+/** Refresh unplayed content from older sessions while retaining the score and answers. */
+export function refreshQuestions(match: Match, bank: Puzzle[]) {
+  const previousFormat = match.bank[match.current]?.format;
+  if (!['quick', 'mistake', 'order'].every(format => bank.some(puzzle => puzzle.format === format))) {
+    invalid('As fichas atuais ainda não sustentam todos os desafios.');
+  }
+  match.bank = bank;
+  match.drawn = [];
+  match.current = previousFormat ? bank.findIndex(puzzle => puzzle.format === previousFormat) : -1;
+  if (match.phase === 'question' && previousFormat) {
+    draw(match, previousFormat);
+    if (match.effect === 'hint') {
+      const answer = bank[match.current].solution[0];
+      match.hint = previousFormat === 'order' ? answer : match.question!.options.findIndex((_, index) => index !== answer);
+    }
+  }
+  match.questionVersion = 2;
+  match.revision++;
 }
 
 function spin(match: Match, player: Player) {

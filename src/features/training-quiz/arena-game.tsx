@@ -1,57 +1,23 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
 import { Check, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuthenticatedApi } from '@/hooks/use-authenticated-api';
-import { cards, formats, type Arena, type Entry, type Move } from './arena';
+import { cards, type Arena, type Entry, type Move } from './arena';
 import { Lobby, QuestionPanel, ScorePanel } from './arena-panels';
-import { reelTimes, useArenaSound } from './arena-sound';
+import { useArenaSound } from './arena-sound';
+import { Wheel } from './arena-wheel-view';
 import './arena.css';
 
-type Sound = ReturnType<typeof useArenaSound>;
-
-function Reel({ result, sound, finish }: { result: Arena; sound: Sound; finish: () => void }) {
-  const track = useRef<HTMLDivElement>(null);
-  const [stopped, setStopped] = useState(false);
-  const callbacks = useRef({ finish, sound });
-  useEffect(() => { callbacks.current = { finish, sound }; });
-  const winner = result.phase === 'cards' ? 'Carta surpresa' : formats[result.question!.format].title;
-  const player = result.players[result.seat];
-  const labels = result.round >= 5 ? ['Monte o copo', '★'] : [...new Set(player.remaining.map(format => formats[format].title))];
-  if (!player.card && !player.used && result.round >= 2 && result.round <= 4) labels.push('Carta surpresa');
-  if (labels.length < 2) labels.push('Quiz do Shake', '★');
-  useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const animation = reduced ? null : track.current?.animate(reelTimes.map((time, i) => ({
-      transform: 'translateY(' + (-i * 72) + 'px)', offset: time / 3,
-    })), { duration: 3000, fill: 'forwards' });
-    callbacks.current.sound.play('spin');
-    const stop = window.setTimeout(() => {
-      setStopped(true);
-      callbacks.current.sound.play('stop');
-    }, 3000);
-    const open = window.setTimeout(() => callbacks.current.finish(), 3750);
-    return () => { animation?.cancel(); window.clearTimeout(stop); window.clearTimeout(open); };
-  }, []);
-  return <div className={'arena-reel ' + (stopped ? 'landed' : '')}>
-    <div className="arena-window" aria-hidden>
-      <div ref={track}>{reelTimes.map((_, index) => <div key={index}>
-        {index === 24 ? winner : labels[index % labels.length]}
-      </div>)}</div>
-    </div>
-    <span role="status" className="arena-reduced">{stopped ? winner : 'Sorteando…'}</span>
-  </div>;
-}
-
-export function ArenaGame({ uid, close }: { uid: string; close: () => void }) {
+export function ArenaGame({ uid, close, initialGame }: { uid: string; close: () => void; initialGame?: Arena | null }) {
   const api = useAuthenticatedApi();
   const sound = useArenaSound();
-  const [game, setGame] = useState<Arena | null>(null);
+  const [game, setGame] = useState<Arena | null>(initialGame ?? null);
   const [rolling, setRolling] = useState<Arena | null>(null);
   const storageKey = 'coala.quiz.session.' + uid;
   const [saved, setSaved] = useState(() => {
-    try { return sessionStorage.getItem(storageKey) ?? ''; } catch { return ''; }
+    try { return sessionStorage.getItem(storageKey) ?? localStorage.getItem(storageKey) ?? ''; } catch { return ''; }
   });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -85,7 +51,7 @@ export function ArenaGame({ uid, close }: { uid: string; close: () => void }) {
       });
       newId.current = '';
       setSaved(result.id);
-      try { sessionStorage.setItem(storageKey, result.id); } catch { /* Optional resume */ }
+      try { sessionStorage.setItem(storageKey, result.id); localStorage.setItem(storageKey, result.id); } catch { /* Optional resume */ }
       if (action?.type === 'spin' || (action?.type === 'use' && result.effect === 'spin')) setRolling(result);
       else if (action?.type === 'use' || action?.type === 'pick') {
         sound.play('power');
@@ -117,7 +83,7 @@ export function ArenaGame({ uid, close }: { uid: string; close: () => void }) {
           <strong>{round > 5 ? 'Desempate' : round === 5 ? 'Rodada de Ouro · 5/5' : 'Rodada ' + round + '/5'}</strong>
           {game.phase !== 'board' && <span>{player?.name} · {player?.points} pts</span>}
         </div>}
-        {rolling ? <Reel result={rolling} sound={sound} finish={() => present(rolling)} /> :
+        {rolling ? <Wheel result={rolling} sound={sound} finish={() => present(rolling)} /> :
           <div className="arena-scene" key={game.phase + game.seat + round}>
             {game.phase === 'ready' && <>
               <Sparkles className="mx-auto text-ds-accent" size={36} />
