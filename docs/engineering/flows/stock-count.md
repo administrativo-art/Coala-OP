@@ -120,6 +120,17 @@ scan global, polling ou listener novo. Finalização lê sessão + até 1.500 ID
 físicos por tentativa e limita lote/movimento/sessão a 450 gravações atômicas;
 excesso recusa sem escrita parcial. Retries transacionais repetem essas leituras.
 
+16/12/2026, correção local do início: web e app compartilham a seleção de lotes
+com saldo numérico finito positivo. Saldos históricos numéricos finitos iguais a
+zero ou negativos continuam na consulta limitada por unidade, mas não pedem
+cadastro de produto, não compõem itens nem o snapshot da sessão. Se não restar
+lote contável, o início recusa sem criar sessão. Saldo em texto, NaN, infinito e
+positivo acima do teto continuam inválidos; a contagem final continua não
+negativa. Nenhum lote é alterado ao iniciar. O limite de 1.500 considera todos
+os lotes consultados, inclusive os excluídos da contagem. A causa foi reproduzida
+localmente com dados projetados; publicação e validação no destino permanecem
+pendentes.
+
 Testes locais dirigidos cobrem contrato e FakeFirestore transacional (saldos,
 movimentos por documento, reservas, concorrência, reinício e adulteração), além
 das regras/ViewModels JVM offline. Homologação web↔aparelho e publicação seguem
