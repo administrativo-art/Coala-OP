@@ -94,7 +94,9 @@ const child = spawn(
     process.argv.includes("--cash-native") ? "firebase.cash-native.test.json" : (inboxTreatmentOnly || payrollPortalOnly) ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
     "--only",
     "auth,firestore",
-    payrollPortalOnly
+    process.argv.includes('--quiz')
+      ? 'npm run test:e2e:playwright -- tests/e2e/quiz.spec.ts'
+      : payrollPortalOnly
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-payroll-portal-ui.spec.ts tests/e2e/hr/dp-payroll-portal-journey.spec.ts'
       : process.argv.includes('--data-demand-returns')
       ? 'npm run test:e2e:playwright -- tests/e2e/stock/data-demand.spec.ts --grep "avarias paginam"'
