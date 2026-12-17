@@ -10,7 +10,7 @@ import { AppError } from '@/lib/observability/app-error';
 import { loadMilkshakeSheets } from './quiz-sheets.server';
 import { cards, formats, type Entry } from './arena';
 import { buildPuzzles } from './arena-questions';
-import { invalid, newMatch, play, publicMatch, type Match } from './arena-engine';
+import { invalid, newMatch, play, publicMatch, refreshQuestions, type Match } from './arena-engine';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const entry = z.union([z.strictObject({ uid: id }), z.strictObject({ guest: z.string().trim().min(1).max(40).regex(/^[^\p{Cc}]+$/u) })]);
@@ -108,6 +108,11 @@ export async function runArena(actor: ServerUserContext, input: ArenaInput) {
     }
     if (data.organizerUid !== actor.userDoc.id || data.workspaceId !== actor.workspace_id || data.expiresAt < Date.now()) denied();
     await roster(actor, data.entries);
+    if (data.match.phase !== 'finished' && data.match.questionVersion !== 2) {
+      if ('move' in input && input.move.type !== 'resume') invalid('O jogo recebeu melhorias. Retome a partida para continuar.');
+      refreshQuestions(data.match, buildPuzzles(await loadMilkshakeSheets()));
+      tx.update(ref, { match: data.match });
+    }
     if (!('move' in input) || input.move.type === 'resume') {
       return publicMatch(data.match);
     }

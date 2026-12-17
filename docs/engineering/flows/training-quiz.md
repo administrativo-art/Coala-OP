@@ -2,11 +2,11 @@
 
 ## Sessões por rodadas · implementação local em 17/12/2026
 
-Em [QuizGame](../../../src/features/training-quiz/quiz-game.tsx), Criar sessão abre o [jogo por turnos](../../../src/features/training-quiz/arena-game.tsx). O [plano](../../planos/plano-quiz-milkshakes-em-rodadas.md) detalha os desafios e as cartas. A tela usa o diretório de colaboradores ativos autorizado, permite nomes de convidados e guarda só o identificador da sessão por operador na aba e a preferência de áudio no navegador.
+Em [QuizGame](../../../src/features/training-quiz/quiz-game.tsx), Criar sessão abre o [jogo por turnos](../../../src/features/training-quiz/arena-game.tsx). O [plano](../../planos/plano-quiz-milkshakes-em-rodadas.md) detalha os desafios e as cartas. A tela usa o diretório de colaboradores ativos autorizado, permite nomes de convidados e guarda o identificador da sessão por operador no navegador e na aba, além da preferência de áudio. A tela inicial recupera esse identificador por consulta pontual à mesma API e oferece retomada direta com rodada e jogador da vez.
 
 A [API de sessões](../../../src/app/api/treinamento/quiz/sessions/route.ts) usa POST e valida o corpo estrito. A [operação](../../../src/features/training-quiz/arena.server.ts) exige colaborador ativo, workspace correto e identidade do organizador. Criar ou retomar com terceiros exige acesso ao diretório e às unidades dos participantes. A autorização usa as permissões existentes. Convidados têm UUID limitado à partida. O servidor confere a revisão a cada ação e guarda uma cópia dos desafios com o gabarito. O [motor](../../../src/features/training-quiz/arena-engine.ts) revela o resultado da vez e libera a revisão detalhada no encerramento. O placar de competição pertence à sessão.
 
-A coleção principal `trainingQuizSessions` tem acesso exclusivo do servidor, consulta por ID, expiração de acesso em duas horas e retenção pela política da fonte. A expiração lógica não exclui o documento. O relatório de treino usa respostas de cada sabor e a revanche acontece na tela de revisão. O custo de uma sessão de quatro pessoas sem empate inclui 1 criação, 60 transições para 20 perguntas, 8 para cartas, 4 avanços de rodada e até 4 usos de cartas, em geral 77 leituras de sessão e 77 escritas. Cada operação também revalida os colaboradores selecionados, com até três leituras adicionais por operação no exemplo com organizador e três colegas, além de autenticação, diretório e fichas. Não há polling.
+A coleção principal `trainingQuizSessions` tem acesso exclusivo do servidor, consulta por ID, expiração de acesso em duas horas e retenção pela política da fonte. A expiração lógica não exclui o documento. O relatório de treino usa respostas de cada sabor e a revanche acontece na tela de revisão. O custo de uma sessão de quatro pessoas sem empate inclui 1 criação, 60 transições para 20 perguntas, 8 para cartas, 4 avanços de rodada e até 4 usos de cartas, em geral 77 leituras de sessão e 77 escritas. Cada operação também revalida os colaboradores selecionados, com até três leituras adicionais por operação no exemplo com organizador e três colegas, além de autenticação, diretório e fichas. Não há polling. Sessões antigas recebem atualização do banco de questões ao retomar, preservando pontuação e histórico. A primeira retomada dessas sessões pode carregar as fichas novamente pelo cache existente e gravar uma revisão do jogo.
 
 ## Quiz individual publicado em 17/12/2026
 
@@ -116,3 +116,9 @@ Commit, push e publicação exigem autorização própria e não foram feitos.
 ## Arquivos
 
 `src/features/training-quiz/{quiz-generator,quiz-scoreboard,quiz-keys}.ts`, `quiz-sheets.server.ts`, `quiz-attempts.server.ts`, `quiz-route-support.server.ts`, `quiz-game.tsx`; `src/app/treinamento/quiz/`; `src/app/api/treinamento/quiz/`; `firestore.rules`, `firestore.indexes.json`, `src/features/privacy/person-inventory.ts`.
+
+## Roleta circular e qualidade do desafio
+
+O componente `arena-wheel-view.tsx` mostra setores, pinos e seletor, usando a trajetória de `arena-wheel.ts` por três segundos. As interseções dos pinos geram o pulso visual do seletor e o som mecânico em `arena-sound.ts`. A preferência de movimento reduzido e o controle de áudio continuam disponíveis.
+
+Encontre o erro usa quatro instruções com medidas e enunciado neutro, evitando destacar a única alternativa com quantidade. Só uma instrução diverge da ficha. Quando faltam quatro etapas com medidas, o desafio usa quatro sequências de duas etapas, com uma única inversão. A pergunta e alternativas usam o painel central com tipografia maior e cartões responsivos.

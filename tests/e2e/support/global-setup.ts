@@ -105,7 +105,7 @@ export default async function seedE2E() {
   const mainDb = getFirestore(app, "coala");
   for (const [index, flavor] of ['Oreo', 'Nutella', 'Ninhomaltine', 'Leite Ninho'].entries()) {
     const steps = ['Pegue o copo de 300 ml.', 'Segure pela base.', 'Adicione ' + (10 + index) + ' g de ' + flavor + '.',
-      'Bata por ' + (11 + index) + ' segundos.', 'Finalize o copo.', 'Entregue com canudo.'];
+      'Bata por ' + (11 + index) + ' segundos.', 'Finalize com 5 g de cobertura.', 'Entregue com canudo.'];
     await mainDb.collection('productSimulations').doc('e2e-quiz-' + index).set({
       name: 'MILKSHAKE ' + flavor.toUpperCase() + ' 300ML', lineId: 'Rj8fwTZMWyTFB9OatpJk',
       isArchived: false, ppo: { assemblyInstructions: [{ name: 'Montagem', etapas: steps.map(text => ({ text })) }] },
