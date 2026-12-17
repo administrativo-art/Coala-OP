@@ -331,6 +331,12 @@ Ações continuam por registro físico, selecionado no painel; ver
 [stock-control](flows/stock-control.md). Testes dirigidos não substituem a
 verificação integrada pendente do fluxo.
 
+16/12/2026 — Contagem de estoque, correção local: início web e móvel exclui
+saldos históricos numéricos finitos não positivos antes de buscar cadastros ou
+montar o snapshot, preservando limite da consulta, validação dos demais saldos e
+ausência de escrita nos lotes ao iniciar. Ver [stock-count](flows/stock-count.md).
+Cobertura dirigida em FakeFirestore; implantação e validação no destino pendentes.
+
 27/11/2026 — Patrimônio: agendamento separado do registro de serviço realizado,
 peças opcionais, conclusão vinculada por versão e histórico com ordem/documento
 reunidos por referências verificadas. Datas civis de serviço e timestamps do
