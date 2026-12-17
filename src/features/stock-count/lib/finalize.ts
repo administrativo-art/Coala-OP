@@ -3,7 +3,7 @@ import type { ServerUserContext } from '@/lib/auth-server';
 import { canAccessUnit } from '@/lib/unit-access';
 import type { StockAuditItem, StockAuditSession } from '@/types';
 import { allocateStockCountChange, countNumber, normalizeStockCountItems, packagesToCount, roundCount, StockCountContractError } from '../quantity-contract';
-import { stockCountWebUpdateSchema } from '../input-contract';
+import { describeStockCountInputError, stockCountWebUpdateSchema } from '../input-contract';
 
 export function getStockCountOwnerId(session: Pick<StockAuditSession, 'auditedBy'>) {
   return String(session.auditedBy?.userId ?? '').trim();
@@ -26,7 +26,7 @@ type SaveParams = { context: ServerUserContext; sessionId: string; items: unknow
 /** The HTTP route and tests share this strict boundary; GET items cannot be replayed as input. */
 export async function saveWebStockCount(params: Omit<SaveParams, 'items' | 'basis'> & { body: unknown }) {
   const parsed = stockCountWebUpdateSchema.safeParse(params.body);
-  if (!parsed.success) throw new StockCountContractError('Atualize a tela e envie measuredItems com os valores na medida de contagem. O DTO de leitura e o payload antigo não são aceitos.', 409);
+  if (!parsed.success) throw new StockCountContractError(describeStockCountInputError(parsed.error, params.body), 409);
   const input = { context: params.context, sessionId: params.sessionId, database: params.database, items: parsed.data.measuredItems };
   if (parsed.data.status === 'completed') return completeStockCountSession(input);
   return { session: await saveStockCountDraft(input), alreadyCompleted: false };
