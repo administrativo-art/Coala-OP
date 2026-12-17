@@ -7,12 +7,18 @@ import { isMobileCountProduct, mobileCountProductName } from './mobile-count';
 import { countNumber, isStockCountV2, roundCount, STOCK_COUNT_MAX_LOTS, StockCountContractError, stockCountMeasurement } from './quantity-contract';
 import { OWN_OPEN_STOCK_COUNT_SESSION_LIMIT } from './lib/visibility';
 
+function countableLotQuantity(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value <= 0) return null;
+  return countNumber(value, 'Saldo do lote');
+}
+
 export function buildCountItemsFromSources(lots: LotEntry[], products: Map<string, Product>, bases: Map<string, BaseProduct>): StockAuditItem[] {
   const grouped = new Map<string, StockAuditItem>();
   for (const lot of [...lots].sort((a, b) => a.id.localeCompare(b.id))) {
-    const quantity = countNumber(lot.quantity, 'Saldo do lote');
+    const quantity = countableLotQuantity(lot.quantity);
+    if (quantity === null) continue;
     const product = products.get(lot.productId);
-    if (quantity === 0 || !isMobileCountProduct(product)) continue;
+    if (!isMobileCountProduct(product)) continue;
     const key = JSON.stringify([lot.productId, lot.lotNumber, lot.expiryDate || '']);
     const existing = grouped.get(key);
     if (existing) {
@@ -34,7 +40,7 @@ export async function buildStockCountItems(kioskId: string, database: Firestore)
   const snapshot = await database.collection('lots').where('kioskId', '==', kioskId).limit(STOCK_COUNT_MAX_LOTS + 1).get();
   if (snapshot.size > STOCK_COUNT_MAX_LOTS) throw new StockCountContractError('Esta unidade excede o limite de 1.500 lotes por contagem. Revise o escopo antes de iniciar.');
   const lots = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }) as LotEntry);
-  const productIds = [...new Set(lots.filter(lot => countNumber(lot.quantity) > 0).map(lot => lot.productId))];
+  const productIds = [...new Set(lots.flatMap(lot => countableLotQuantity(lot.quantity) === null ? [] : [lot.productId]))];
   const productDocs = productIds.length ? await database.getAll(...productIds.map(id => database.collection('products').doc(id))) : [];
   const products = new Map(productDocs.filter(doc => doc.exists).map(doc => [doc.id, { ...doc.data(), id: doc.id } as Product]));
   const baseIds = [...new Set([...products.values()].flatMap(product => product.defaultCountingUnit === 'base' && product.baseProductId ? [product.baseProductId] : []))];
