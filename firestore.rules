@@ -791,6 +791,7 @@ service cloud.firestore {
     }
 
     // Quiz de treinamento: gabarito, respostas e placar só passam pela API autenticada.
+    match /trainingQuizSessions/{id} { allow read, write: if false; }
     match /trainingQuizAttempts/{id} { allow read, write: if false; }
     match /trainingQuizScores/{id} { allow read, write: if false; }
 
