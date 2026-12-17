@@ -1,0 +1,134 @@
+.arena {
+  --prize: #ffc857;
+  --berry: var(--ds-accent);
+  position: relative;
+  margin: 0 auto;
+  width: 100%;
+  padding-bottom: 2rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.arena header, .arena-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.arena header {
+  position: sticky;
+  top: 0;
+  background: var(--ds-surface-dark);
+  padding: .65rem 0;
+  z-index: 4;
+}
+.arena fieldset {
+  background: var(--ds-surface-warm);
+  color: var(--ds-ink);
+  border-radius: 30px;
+  min-width: 0;
+  overflow: hidden;
+  padding: clamp(1rem, 4vw, 2.3rem);
+  margin: 3vh auto;
+  box-shadow: 0 10px 0 #08081140;
+}
+.arena fieldset, .arena-scene, .arena-rematch, .arena-result {
+  display: grid;
+  gap: 1rem;
+  align-content: center;
+  grid-template-columns: minmax(0,1fr);
+  position: relative;
+}
+.arena-scene { min-height: 270px; animation: arena-in .32s ease-out both; }
+.arena h1, .arena h2, .arena-reel, .arena-card strong, .arena-result strong {
+  font-family: 'Baloo 2', system-ui, sans-serif;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.arena h1 { font-size: clamp(2rem,5vw,3.4rem); }
+.arena h2, .arena-card strong { font-size: 1.4rem; }
+.arena fieldset button { min-height: 44px; font-weight: 800; }
+.arena button:disabled { opacity: .48; }
+.arena button:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: 2px; }
+.arena button:not(:disabled):active { transform: scale(.98); }
+.arena-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; }
+.arena-columns section { text-align: left; font-size: .9rem; }
+.arena input, .arena-options button, .arena-list li, .arena-list > button, .arena-scores li, .arena details {
+  padding: .8rem 1rem;
+  border: 1px solid #19152021;
+  background: var(--ds-surface);
+  width: 100%;
+  border-radius: 15px;
+  text-align: left;
+}
+.arena-list, .arena-scores, .arena-options { display: grid; gap: .5rem; margin: .5rem 0; }
+.arena-list { max-height: 280px; overflow: auto; }
+.arena-list li, .arena-scores li, .arena-options button {
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+  line-height: 1.3;
+}
+.arena span { min-width: 0; }
+.arena-list li span, .arena-scores li span { flex: 1; font-weight: 800; }
+.arena-list li { padding-block: .1rem; }
+.arena-list li button { min-width: 28px; }
+.arena-status, .arena-tag { font-weight: 800; color: var(--ds-accent-ink); }
+.arena-status { border-bottom: 1px solid #19152020; padding-bottom: .8rem; }
+.arena-options b, .arena-scores li > b:first-child {
+  display: grid; place-items: center; flex: none; height: 2rem; width: 2rem; border-radius: 50%;
+  background: var(--ds-accent-soft); color: var(--ds-accent-ink);
+}
+.arena-options button[aria-pressed=true] { background: var(--ds-surface-dark); color: white; }
+.arena-options button:hover, .arena-list button:hover { border-color: var(--berry); }
+.arena summary { cursor: pointer; font-weight: 800; }
+.arena details > * + * { margin-top: .8rem; }
+.arena small { display: block; font-weight: 600; }
+.arena-power { border-radius: 18px; background: var(--ds-accent-soft); padding: .4rem; }
+.arena-power button { margin: .12rem; color: var(--ds-accent-ink); padding-inline: .75rem; }
+.arena-card {
+  display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 1rem;
+  min-height: 220px; padding: 1rem; border-radius: 22px; border: 4px double var(--prize);
+  background: linear-gradient(145deg,#752955,#301e38); color: white;
+  animation: arena-flip .55s ease-out both;
+}
+.arena-card:nth-child(2) { animation-delay: .1s; }
+.arena-card svg, .arena-card strong { color: var(--prize); }
+.arena-card:hover { box-shadow: 0 6px 0 var(--prize); }
+.arena-reel { margin: 4rem 0; padding: 1.3rem; border-radius: 28px; background: var(--ds-surface-dark); box-shadow: 0 7px 0 var(--berry); }
+.arena-window { height: 72px; overflow: hidden; border-radius: 14px; background: var(--ds-surface); }
+.arena-window > div > div { height: 72px; display: grid; place-items: center; font-size: clamp(1.4rem,5vw,2.25rem); }
+.arena-reel.landed { animation: arena-land .75s both; }
+.arena-reel.landed .arena-window { background: var(--prize); color: #241807; }
+.arena-reduced { position: absolute; clip-path: inset(50%); }
+.arena.gold fieldset { border: 4px solid var(--prize); background: linear-gradient(150deg,#ffe3a1,var(--ds-surface-warm) 55%); box-shadow: 0 0 48px #ffbd393d; }
+.arena-result svg { margin: auto; color: white; padding: 16px; width: 80px; height: 80px; border-radius: 50%; }
+.arena-result.hit svg { background: #14704b; animation: arena-in .4s ease-out; }
+.arena-result.miss svg { background: #b32c4b; animation: arena-shake .36s ease-out; }
+.arena-result strong { font-size: 2rem; animation: arena-rise .6s ease-out; }
+.arena-scores li { animation: arena-shift .65s ease-out both; }
+.arena-scores li:first-child { background: #ffebba; color: #241807; }
+.arena-confetti { position: absolute; inset: -2rem; overflow: hidden; pointer-events: none; z-index: 2; }
+.arena-confetti i { position: absolute; top: -20px; background: var(--berry); width: 8px; height: 14px; animation: arena-fall 2.5s ease-in both; }
+.arena-confetti i:nth-child(even) { background: var(--prize); }
+.arena-confetti i:nth-child(3n) { background: #3eab89; }
+@keyframes arena-fall { to { transform: translate(-32px,110vh) rotate(620deg); } }
+@keyframes arena-shift { from { transform: translateY(calc(var(--shift) * 54px)); } }
+@keyframes arena-land {
+  0%, 50% { box-shadow: 0 0 48px 8px #ffb61cca; transform: scale(1.04); }
+  100% { opacity: 0; transform: translateY(-90px) scale(.84); }
+}
+@keyframes arena-shake { 30% { transform: translateX(-8px); } 70% { transform: translateX(8px); } }
+@keyframes arena-rise { from { opacity: 0; transform: translateY(32px); } }
+@keyframes arena-in { from { opacity: 0; transform: translateY(20px) scale(.96); } }
+@keyframes arena-flip { from { transform: perspective(600px) rotateY(90deg); } }
+@media (max-width: 560px) {
+  .arena-columns { grid-template-columns: minmax(0,1fr); }
+  .arena-list { max-height: 180px; }
+  .arena-card { min-height: 140px; gap: .5rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arena *, .arena *::before, .arena *::after { animation: none !important; transition: none !important; }
+  .arena-window, .arena-confetti { display: none; }
+  .arena-reduced { position: static; clip-path: none; color: white; }
+}

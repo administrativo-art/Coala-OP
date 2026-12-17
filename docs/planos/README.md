@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Quiz de milkshakes em rodadas](plano-quiz-milkshakes-em-rodadas.md) | Treinamento em uma máquina, com seleção de jogadores, roleta, desempate e revanche |
 | [Criação limitada de derivados no catálogo](plano-cadastro-derivados-catalogo.md) | Operacional; helper local validado no cadastro de dois derivados Daus por Nemo, sem deploy de API |
 | [Setor Operacional — cadastro e curadoria de insumos](plano-setor-operacional-cadastro-insumos.md) | Operações e Estoque; C-3PO e roteiro validados, helpers restritos executados por Nemo |
 | [Correção da conversão nas contagens de estoque](plano-correcao-contagem-unidades.md) | Estoque; código web/API/Android validado localmente, integrado à publicação autorizada em preparação |
@@ -64,6 +65,6 @@
 
 | [Garantia de pastas documentais](plano-garantia-pastas-documentais.md) | Acervo, gerados, editor e recebidos a classificar |
 | [Responsáveis do DP definidos uma vez (Coberturas)](plano-responsaveis-dp-coberturas.md) | Decisão registrada em 08/12/2026; sem código |
-| [Fechamento mensal da folha: pagamento, documento, conversa e retificação](plano-fechamento-mensal-folha.md) | DP, Financeiro, documentos e assinatura; P0 pronto, P1 em caracterização |
+| [Fechamento mensal da folha: pagamento, documento, conversa e retificação](plano-fechamento-mensal-folha.md) | DP, Financeiro, documentos e assinatura; P0 a P9 e a retificação independente em produção; fila restante na seção 11 do plano |
 
 - [Contagem para depósito](plano-contagem-para-deposito.md) — navegação mínima Contagens/Depósitos e Auditoria separada; corte histórico; backend e interface progressiva implementados; revisão/CI/habilitação da UI pendentes, sem operação financeira real na validação.

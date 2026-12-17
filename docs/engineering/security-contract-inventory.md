@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **660**
-- Totalmente contratados: **373**
+- Arquivos de rota: **661**
+- Totalmente contratados: **374**
 - Legados congelados: **286**
 - Exceções temporárias: **1**
 - Violações: **0**
@@ -655,6 +655,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/treinamento/quiz/attempts` | POST ✓ | `CONTRACTED` | [src/app/api/treinamento/quiz/attempts/route.ts](../../src/app/api/treinamento/quiz/attempts/route.ts) |
 | `/api/treinamento/quiz/attempts/[attemptId]/submit` | POST ✓ | `CONTRACTED` | [src/app/api/treinamento/quiz/attempts/[attemptId]/submit/route.ts](../../src/app/api/treinamento/quiz/attempts/[attemptId]/submit/route.ts) |
 | `/api/treinamento/quiz/ranking` | GET ✓ | `CONTRACTED` | [src/app/api/treinamento/quiz/ranking/route.ts](../../src/app/api/treinamento/quiz/ranking/route.ts) |
+| `/api/treinamento/quiz/sessions` | POST ✓ | `CONTRACTED` | [src/app/api/treinamento/quiz/sessions/route.ts](../../src/app/api/treinamento/quiz/sessions/route.ts) |
 | `/api/uniforms` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/uniforms/route.ts](../../src/app/api/uniforms/route.ts) |
 | `/api/uniforms/deliver` | POST | `LEGACY_BASELINE` | [src/app/api/uniforms/deliver/route.ts](../../src/app/api/uniforms/deliver/route.ts) |
 | `/api/uniforms/exchange` | POST | `LEGACY_BASELINE` | [src/app/api/uniforms/exchange/route.ts](../../src/app/api/uniforms/exchange/route.ts) |
