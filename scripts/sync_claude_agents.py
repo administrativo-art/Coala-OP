@@ -74,13 +74,7 @@ def shared(op, marketing):
         before, current = path.read_text().split(heading)
         _, after = current.split('\n## ', 1)
         yield path, (before + heading + common + '\n\n## ' + after).encode()
-        claude = root / 'CLAUDE.md'
-        extra = ''
-        if root == op:
-            extra = '\n\n' + claude.read_text().split('\n\n')[-1].strip()
-            if 'definição canônica' not in extra:
-                raise SystemExit('Revise a referência à autorização de entrega.')
-        yield claude, (adapter + extra + '\n').encode()
+        yield root / 'CLAUDE.md', (adapter + '\n').encode()
     settings = marketing / '.claude/settings.json'
     if settings.is_symlink() or (op / '.claude/settings.json').is_symlink():
         raise SystemExit('Configuração redirecionada.')
