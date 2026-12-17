@@ -221,4 +221,8 @@ test('sessão protege o organizador, revisões e descoberta dos participantes', 
   assert.equal(resumed.revision, 1);
   assert.equal(resumed.phase, 'question');
   assert.equal('solution' in resumed.question, false);
+  const snapshot = (await sessions.doc(id).get()).get('match');
+  await dbAdmin.collection('users').doc(participant).update({ isActive: false });
+  await assert.rejects(() => runArena(owner, { id, revision: resumed.revision, move: { type: 'answer', answer: snapshot.bank[snapshot.current].solution } }), { kind: 'NOT_FOUND' });
+  assert.equal((await sessions.doc(id).get()).get('match.revision'), resumed.revision);
 });

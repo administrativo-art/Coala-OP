@@ -107,8 +107,8 @@ export async function runArena(actor: ServerUserContext, input: ArenaInput) {
       return publicMatch(match);
     }
     if (data.organizerUid !== actor.userDoc.id || data.workspaceId !== actor.workspace_id || data.expiresAt < Date.now()) denied();
+    await roster(actor, data.entries);
     if (!('move' in input) || input.move.type === 'resume') {
-      await roster(actor, data.entries);
       return publicMatch(data.match);
     }
     if (input.revision !== data.match.revision) invalid();
