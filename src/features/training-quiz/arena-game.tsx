@@ -15,6 +15,7 @@ export function ArenaGame({ uid, close, initialGame }: { uid: string; close: () 
   const sound = useArenaSound();
   const [game, setGame] = useState<Arena | null>(initialGame ?? null);
   const [rolling, setRolling] = useState<Arena | null>(null);
+  const [spinning, setSpinning] = useState(false);
   const storageKey = 'coala.quiz.session.' + uid;
   const [saved, setSaved] = useState(() => {
     try { return sessionStorage.getItem(storageKey) ?? localStorage.getItem(storageKey) ?? ''; } catch { return ''; }
@@ -26,6 +27,7 @@ export function ArenaGame({ uid, close, initialGame }: { uid: string; close: () 
 
   function present(result: Arena) {
     setRolling(null);
+    setSpinning(false);
     setGame(result);
     lock.current = false;
     const cues = { ready: result.round === 5 ? 'gold' : 'turn', cards: 'flip', question: 'open',
@@ -41,11 +43,14 @@ export function ArenaGame({ uid, close, initialGame }: { uid: string; close: () 
     setError('');
     if ('entries' in input) sound.play('enter');
     const action = 'move' in input ? input.move : null;
+    const willSpin = action?.type === 'spin' || (action?.type === 'use' && game?.players[game.seat].card === 'spin');
+    if (willSpin) setSpinning(true);
     try {
       if (!action && !newId.current) newId.current = crypto.randomUUID();
       const result = await api<Arena>('/api/treinamento/quiz/sessions', {
         method: 'POST', cache: 'no-store',
-        json: action ? { id: game?.id ?? saved, revision: game?.revision ?? 0, move: action }
+        json: action ? { id: game?.id ?? saved, revision: game?.revision ?? 0, move: action,
+          ...(action.type === 'answer' ? { autoAdvance: true } : {}) }
           : 'focus' in input ? { id: newId.current, from: game?.id } : { id: newId.current, ...input },
         fallbackError: 'Não foi possível atualizar a partida.',
       });
@@ -60,16 +65,21 @@ export function ArenaGame({ uid, close, initialGame }: { uid: string; close: () 
       } else present(result);
     } catch (failure) {
       lock.current = false;
+      setSpinning(false);
+      setRolling(null);
       setError(failure instanceof Error ? failure.message : 'Falha ao salvar a vez.');
     } finally { setBusy(false); }
   }
-  const move = (action: Move) => void send({ move: action });
+  const move = (action: Move) => {
+    if (action.type === 'next' && game?.continuation && !lock.current) present(game.continuation);
+    else void send({ move: action });
+  };
   const resume = () => move({ type: 'resume' });
   const player = game?.players[game.seat];
   const round = game?.round ?? 0;
   return <div className={'arena ' + (round === 5 ? 'gold' : '')} onPointerDownCapture={() => sound.unlock()} onKeyDownCapture={() => sound.unlock()}>
     <header>
-      <Button variant="on-dark-secondary" disabled={busy || !!rolling} onClick={close}>← Quiz do Shake</Button>
+      <Button variant="on-dark-secondary" disabled={busy || spinning} onClick={close}>← Quiz do Shake</Button>
       <Button variant="on-dark-secondary" onClick={sound.toggle} aria-pressed={sound.enabled} aria-label={sound.enabled ? 'Desligar som' : 'Ligar som'}>
         {sound.enabled ? <Volume2 /> : <VolumeX />} {sound.enabled ? 'Som ligado' : 'Som desligado'}
       </Button>
@@ -83,15 +93,13 @@ export function ArenaGame({ uid, close, initialGame }: { uid: string; close: () 
           <strong>{round > 5 ? 'Desempate' : round === 5 ? 'Rodada de Ouro · 5/5' : 'Rodada ' + round + '/5'}</strong>
           {game.phase !== 'board' && <span>{player?.name} · {player?.points} pts</span>}
         </div>}
-        {rolling ? <Wheel result={rolling} sound={sound} finish={() => present(rolling)} /> :
+        {spinning || game.phase === 'ready' ? <div className="arena-scene">
+          <h1>Vez de {player?.name}</h1>
+          {round === 5 && <p>Monte o copo vale 6 pontos!</p>}
+          {player?.card && round <= 5 && <p>Carta na mão · {cards[player.card][0]}</p>}
+          <Wheel game={game} result={rolling} active={spinning} sound={sound} start={() => move({ type: 'spin' })} finish={present} />
+        </div> :
           <div className="arena-scene" key={game.phase + game.seat + round}>
-            {game.phase === 'ready' && <>
-              <Sparkles className="mx-auto text-ds-accent" size={36} />
-              <h1>Vez de {player?.name}</h1>
-              {round === 5 && <p>Monte o copo vale 6 pontos!</p>}
-              {game.players[game.seat].card && round <= 5 && <p>Carta na mão · {cards[game.players[game.seat].card!][0]}</p>}
-              <Button onClick={() => move({ type: 'spin' })}>Girar roleta</Button>
-            </>}
             {game.phase === 'cards' && <>
               <h1>Escolha uma carta</h1>
               <div className="arena-columns">{game.offers.map(card => <button className="arena-card" key={card} onClick={() => move({ type: 'pick', card })}>

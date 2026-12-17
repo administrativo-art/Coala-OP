@@ -81,3 +81,11 @@ Em 17/12/2026, o operador identificou que o enunciado de Encontre o erro indicav
 A roleta circular substitui o carretel. A trajetória do disco, as batidas do seletor e o som usam os mesmos tempos. A tela inicial mostra a sessão aberta com rodada, participante da vez e retomada direta. O identificador da sessão fica no navegador por operador e o servidor verifica seu acesso e validade antes de retornar o jogo.
 
 O painel de desafio centraliza o enunciado e alternativas maiores em cartões, com duas colunas no computador e uma no celular. Ao retomar uma sessão da versão anterior, o servidor atualiza as questões restantes e preserva os pontos e as respostas já registradas.
+
+## Ajuste autorizado: fluidez e perguntas
+
+- Somente milkshakes ativos. Mix/Supermix e uma lista separada foram retirados do escopo pelo usuário.
+- Roleta circular sempre visível e clicável no início da vez; giro começa em paralelo ao servidor, por três segundos, com seletor e som sincronizados e saída curta com brilho.
+- Correção e preparação da continuação na mesma transação para que Continuar abra a etapa localmente. Segunda chance mantém avanço explícito. Estado, gabarito e autorização permanecem no servidor.
+- Remover perguntas cujo nome do sabor entrega o ingrediente; explicitar milkshake em todos os enunciados e conferir alternativas/gabaritos contra a ficha.
+- Banco balanceado por sabor, com deduplicação por conteúdo e capacidade dirigida ao limite de vinte jogadores, sem contar embaralhamento como pergunta nova.

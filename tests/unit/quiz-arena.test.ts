@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newMatch, play, publicMatch } from '../../src/features/training-quiz/arena-engine';
-import { buildPuzzles } from '../../src/features/training-quiz/arena-questions';
+import { buildPuzzles, puzzleKey } from '../../src/features/training-quiz/arena-questions';
 import { cards, type Card } from '../../src/features/training-quiz/arena';
 import { PERSON_SOURCES } from '../../src/features/privacy/person-inventory';
-import { wheelSpin, WHEEL_DURATION_MS } from '../../src/features/training-quiz/arena-wheel';
+import { wheelLanding, wheelSpin, WHEEL_DURATION_MS } from '../../src/features/training-quiz/arena-wheel';
 
 const bank = buildPuzzles(['Oreo', 'Nutella', 'Paçoca', 'Limão'].map((name, index) => ({
   id: String(index), name: 'MILKSHAKE ' + name + ' 300ML',
   ingredients: [{ name, quantity: 10 + index, unit: 'g' }],
   steps: ['Segure o copo de 300 ml.', 'Abra a válvula.', 'Adicione ' + (index + 4) + ' g de ' + name + '.',
-    'Complete com 250 ml de base.', 'Bata por 11 segundos.', 'Entregue o copo.'].map(text => ({ text, phaseName: 'Montagem' })),
+    'Complete com 250 ml de base.', 'Bata por 11 segundos.', 'Misture por 2 voltas.', 'Entregue o copo.'].map(text => ({ text, phaseName: 'Montagem' })),
 })));
 
 test('cinco rodadas rotativas, um sorteio de cartas e final em dobro, com desempate', () => {
@@ -81,10 +81,11 @@ test('encontre o erro não destaca a única alternativa que contém uma medida',
   const mistakes = bank.filter(puzzle => puzzle.format === 'mistake');
   assert.ok(mistakes.length > 0);
   for (const puzzle of mistakes) {
-    assert.equal(puzzle.prompt, 'Qual destas etapas está incorreta?');
+    assert.match(puzzle.prompt, /^No Milkshake .+, qual destas etapas está incorreta\?$/);
     assert.equal(puzzle.options.length, 4);
     assert.equal(new Set(puzzle.options).size, 4);
     assert.ok(puzzle.options.every(option => /\d+(?:[.,]\d+)?\s*(ml|g|segundos?|voltas?)\b/i.test(option)));
+    assert.ok(puzzle.options.every(option => !option.includes('Segure o copo')));
     assert.equal(puzzle.solution.length, 1);
     assert.ok(puzzle.explanation.includes('Na ficha, a etapa correta'));
   }
@@ -106,6 +107,37 @@ test('a roleta para no setor escolhido e o seletor desacelera em três segundos'
       assert.ok(intervals.slice(1).every((duration, index) => duration > intervals[index]));
     }
   }
+});
+
+test('a roleta absorve a latência do servidor e continua até conhecer o setor real', () => {
+  for (const elapsed of [0, 500, 1800, 2900, 4500]) {
+    for (let selected = 0; selected < 6; selected++) {
+      const angle = -30 + elapsed * 1.2;
+      const landing = wheelLanding(angle, selected, 60, elapsed);
+      assert.ok(landing.end > angle);
+      assert.ok(Math.abs((landing.end + (selected + 0.5) * 60) % 360) < 0.000001);
+      assert.equal(landing.duration, Math.max(280, 3000 - elapsed));
+    }
+  }
+});
+
+test('a sessão amplia a variedade, limita o tamanho e não conta opções embaralhadas como perguntas novas', () => {
+  const sheets = Array.from({ length: 14 }, (_, i) => ({
+    id: String(i), name: `MILKSHAKE SABOR ${i}`,
+    ingredients: [{ name: 'Sorvete', quantity: 250, unit: 'ml' }, { name: `Cobertura ${i}`, quantity: 20 + i, unit: 'g' }],
+    steps: Array.from({ length: 15 }, (_, step) => ({ text: `Etapa ${step}: adicione ${10 + step} g do ingrediente ${i}.`, phaseName: 'Montagem' })),
+  }));
+  const puzzles = buildPuzzles(sheets);
+  assert.equal(new Set(puzzles.map(puzzleKey)).size, puzzles.length);
+  assert.ok(puzzles.filter(puzzle => puzzle.format === 'quick').length >= 60);
+  assert.ok(puzzles.filter(puzzle => puzzle.format === 'mistake').length >= 40);
+  assert.ok(puzzles.filter(puzzle => puzzle.format === 'order').length >= 80);
+  assert.ok(puzzles.length <= 220);
+  assert.ok(Buffer.byteLength(JSON.stringify(puzzles)) < 250000);
+  assert.equal(new Set(puzzles.map(puzzle => puzzle.product)).size, 14);
+  assert.ok(puzzles.every(puzzle => /milkshake/i.test(puzzle.prompt)));
+  assert.ok(puzzles.every(puzzle => puzzle.options.length === new Set(puzzle.options).size));
+  assert.ok(puzzles.every(puzzle => !/^Qual sabor leva /i.test(puzzle.prompt)));
 });
 
 test('fichas com poucas medidas continuam oferecendo quatro alternativas comparáveis', () => {
