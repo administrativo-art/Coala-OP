@@ -72,6 +72,10 @@
       { "fieldPath": "metadata.period_id", "order": "ASCENDING" },
       { "fieldPath": "timestamp", "order": "ASCENDING" }
     ] },
+    { "collectionGroup": "trainingQuizScores", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" },
+      { "fieldPath": "bestPercent", "order": "DESCENDING" }
+    ] },
     { "collectionGroup": "dp_schedules", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "unitId", "order": "ASCENDING" },
       { "fieldPath": "year", "order": "ASCENDING" },
