@@ -14,7 +14,7 @@ Este rollout ativa regras de trabalho e oito perfis locais no Codex e no Claude 
 ## Ativação
 
 1. Integrar este commit pela rotina normal de revisão do repositório. Push, merge e deploy requerem autorização própria.
-2. Iniciar um chamado pequeno pelo Codex ou Claude Code, declarando objetivo e escopo. TARS escolhe os especialistas e modelos apropriados, um especialista por vez.
+2. Iniciar um chamado pequeno pelo Codex ou Claude Code, declarando objetivo e escopo. TARS escolhe os especialistas e modelos apropriados, conforme o limite e a independência definidos em AGENTS.md.
 3. Criar o registro em `.ai-work/development-technology/<id>/record.md` a partir do modelo versionado. Esse diretório é ignorado pelo Git; não colocar segredos nele.
 4. Se trocar de CLI, encerrar a execução anterior, registrar a entrega ou ponto de retomada e conferir arquivos e processos antes de a nova sessão continuar.
 
@@ -22,7 +22,7 @@ Este rollout ativa regras de trabalho e oito perfis locais no Codex e no Claude 
 
 - Os oito perfis aparecem em cada CLI; `npm run agents:validate` e `npm run check` passam.
 - O chamado registra especialista, modelo solicitado e efetivo quando disponível, alterações, testes executados, resultados e pendências.
-- Nenhum especialista delega; as passagens ocorrem depois de encerrar o anterior. A coordenação entre duas sessões independentes depende do registro e da disciplina operacional, pois os limites técnicos são por sessão.
+- Nenhum especialista delega; as passagens dependentes ocorrem depois de encerrar o anterior. A coordenação entre duas sessões independentes depende do registro e da disciplina operacional, pois os limites técnicos são por sessão.
 - A configuração de projeto evita Fable na seleção normal do Claude Code compatível e inicia o Codex em Sol. Ela não impede que configurações de maior precedência ou uma seleção explícita alterem o modelo. Um limite obrigatório para toda a conta exige política gerenciada fora do repositório.
 - As restrições de leitura declaradas para revisores precisam ser conferidas na sessão efetiva e nos conectores externos. Se não houver isolamento verificável, a revisão deve ocorrer em ambiente de leitura isolado.
 

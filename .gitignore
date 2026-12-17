@@ -54,6 +54,9 @@
 !.claude/skills/coala-security-audit
 !.claude/skills/coala-security-supply-chain
 !.claude/skills/coala-reposicao
+!.claude/skills/coala-impacto
+!.claude/skills/inteligencia-comercial
+!.claude/skills/metas-faturamento
 
 # artefatos locais de agentes
 .ai-work/

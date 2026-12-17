@@ -42,3 +42,7 @@ Copiar para `.ai-work/development-technology/<id>/record.md`. Não registrar seg
 - Próxima ação e responsável:
 - Sessão anterior encerrada em:
 - Nova sessão assumiu em:
+
+## Eficiência do chamado
+
+Registre somente agregados disponíveis no cliente. Por etapa, anote duração, quantidade e nomes técnicos das delegações, modelo e esforço efetivos, tokens de entrada, cache e saída, rodadas, retrabalho e chamadas redundantes. Use indisponível quando faltar medição. Compare medianas de tarefas de mesmo nível, cliente e aceite, preservando a taxa de falhas. Omita conversas, identificadores pessoais, dados de clientes, segredos e conteúdo bancário ou financeiro.

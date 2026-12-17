@@ -38,7 +38,7 @@ assert.deepEqual(projectFiles('.claude/agents', '.md'), roles, 'Os oito perfis C
 const codex = read('.codex/config.toml');
 assert.equal(tomlValue(codex, 'model'), '"gpt-6-sol"');
 assert.equal(tomlValue(codex, 'default_subagent_model'), '"gpt-6-sol"');
-assert.equal(tomlValue(codex, 'max_concurrent_threads_per_session'), '1');
+assert.equal(tomlValue(codex, 'max_concurrent_threads_per_session'), '3');
 assert.match(codex, /\[agents\]\s*enabled\s*=\s*true/m);
 
 const claude = JSON.parse(read('.claude/settings.json'));
@@ -140,5 +140,11 @@ read(operationalGuide);
 assert.ok(read('docs/engineering/agent-names.md').includes('C-3PO'));
 assert.ok(read('docs/engineering/nemo-routing.md').includes(`](${operationalGuide.replace('docs/engineering/', '')})`));
 assert.ok(read('workspace/AGENTS.md').includes(operationalGuide));
+
+for (const role of [...financialRoles, ...departmentHeads]) {
+  const profile = read(join('.codex/agents', role + '.toml'));
+  assert.match(profile, /\[agents\]\s*enabled\s*=\s*false/m);
+  assert.match(profile, /Não delegue nem invoque outros agentes/);
+}
 
 console.log('Perfis Codex válidos: oito de desenvolvimento, oito financeiros, TARS, Nick, Natasha, Peggy e C-3PO. Validação estática; carregamento nativo não comprovado.');

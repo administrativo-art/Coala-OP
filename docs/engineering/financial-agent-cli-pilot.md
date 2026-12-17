@@ -4,8 +4,8 @@
 
 Os arquivos em `.codex/agents/` são agentes personalizados do **Codex CLI para desenvolvimento**.
 Eles podem ler o repositório e devolver revisão de domínio; todos usam `sandbox_mode = "read-only"`.
-Herdam o modelo GPT da sessão principal, exceto Pepper Potts, configurada em `gpt-6-luna` com esforço `high` para trabalho delimitado. A operação assistida por boleto tem contrato próprio em `pepper-payment-operations.md`; os critérios abaixo continuam aplicáveis ao piloto e não comprovam uma automação bancária validada.
-O limite inicial é de um subagente por vez na sessão. O nome de personagem identifica o papel,
+Seguem a invocação, os padrões do projeto e a herança do pai, exceto Pepper Potts, configurada em `gpt-6-luna` com esforço `high` para trabalho delimitado. A operação assistida por boleto tem contrato próprio em `pepper-payment-operations.md`; os critérios abaixo continuam aplicáveis ao piloto e não comprovam uma automação bancária validada.
+No Codex, até três filhos para análises independentes conforme AGENTS.md. Serialize dependências, efeitos reais e recursos compartilhados. Especialistas não delegam. O Claude mantém seu limite próprio de um por vez. O nome de personagem identifica o papel,
 sem imitação de personalidade. Nenhum desses arquivos instala agente no Coala publicado, fornece
 credenciais, concede acesso ao Firestore ou habilita os prompts `draft` do produto.
 
@@ -16,7 +16,7 @@ Em uma nova sessão CLI iniciada na raiz deste repositório, pedir explicitament
 > segregação de aprovação. Traga arquivos, estados, lacunas e testes faltantes; não acesse produção.
 
 Leia coordena respostas de Sherlock, Hermione, Tony, Mônica, Pepper e Spock quando a tarefa
-exigir esses domínios. O agente principal chama os especialistas sequencialmente e pode pedir
+exigir esses domínios. O agente principal serializa o fluxo financeiro dependente e pode pedir
 à Leia uma síntese depois de receber os resultados. Diana responde diretamente à gestão ou ao
 solicitante e consulta fontes originais; sua conclusão não passa pela edição da Leia. Se
 especialistas forem executar tarefas independentes em paralelo ou editar código futuramente,
