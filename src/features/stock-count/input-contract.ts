@@ -25,10 +25,43 @@ export const stockCountWebUpdateSchema = z.object({
 export type StockCountMeasuredItemInput = z.infer<typeof stockCountMeasuredItemsSchema>[number];
 export type StockCountWebUpdate = z.infer<typeof stockCountWebUpdateSchema>;
 
+/** O formulário (input type=number) entrega texto; aceita vírgula decimal e descarta vazio/inválido. */
+export function parseCountQuantity(raw: unknown): number | undefined {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined;
+  if (typeof raw !== 'string') return undefined;
+  const text = raw.trim().replace(',', '.');
+  if (text === '') return undefined;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 /** Caller first converts canonical values for display, or uses values typed in that measure. */
 export function measuredInputFromDisplay(item: Pick<StockAuditItem, 'lotId' | 'finalQuantity' | 'divergences' | 'adjustments'>): StockCountMeasuredItemInput {
-  const rows = (values: StockAuditItem['divergences'] | StockAuditItem['adjustments']) => values
-    .filter(row => row.quantity !== undefined)
-    .map(row => ({ id: row.id, reason: row.reason, valueInCountUnit: row.quantity!, ...(row.notes === undefined ? {} : { notes: row.notes }) }));
+  const rows = (values: StockAuditItem['divergences'] | StockAuditItem['adjustments']) => values.flatMap(row => {
+    const quantity = parseCountQuantity(row.quantity);
+    return quantity === undefined ? [] : [{ id: row.id, reason: row.reason, valueInCountUnit: quantity, ...(row.notes === undefined ? {} : { notes: row.notes }) }];
+  });
   return { lotId: item.lotId, counted: { finalValueInCountUnit: item.finalQuantity, exits: rows(item.divergences), entries: rows(item.adjustments) } };
+}
+
+export type StockCountInputProblem = { lotId: string; message: string };
+
+/** Confere, antes de enviar, o que o servidor recusaria, apontando o item. */
+export function findStockCountInputProblems(items: Array<Pick<StockAuditItem, 'lotId' | 'productName' | 'lotNumber' | 'systemQuantity' | 'finalQuantity'>>): StockCountInputProblem[] {
+  return items.flatMap(item => {
+    if (Number.isFinite(item.finalQuantity) && item.finalQuantity >= 0) return [];
+    const lot = item.lotNumber && item.lotNumber.trim() && item.lotNumber.trim() !== '-' ? ` (lote ${item.lotNumber.trim()})` : '';
+    return [{ lotId: item.lotId, message: `${item.productName}${lot}: as saídas passam do saldo do sistema (${item.systemQuantity}). Reduza a saída ou registre uma entrada.` }];
+  });
+}
+
+/** Mensagem para o operador: tela antiga só quando o envelope do contrato está errado; senão, o item e o campo. */
+export function describeStockCountInputError(error: z.ZodError | undefined, body: unknown): string {
+  const envelope = typeof body === 'object' && body !== null && (body as Record<string, unknown>).quantityContractVersion === 2 && Array.isArray((body as Record<string, unknown>).measuredItems);
+  const issue = error?.issues.find(i => i.path[0] === 'measuredItems' && typeof i.path[1] === 'number' && i.path[2] === 'counted' && i.path.length > 3);
+  if (envelope && issue) {
+    const field = issue.path.slice(3).map(String).join('.');
+    return `Contagem recusada no item ${Number(issue.path[1]) + 1} (campo ${field}): ${issue.message}. Revise a quantidade e tente de novo.`;
+  }
+  return 'Atualize a tela e envie measuredItems com os valores na medida de contagem. O DTO de leitura e o payload antigo não são aceitos.';
 }
