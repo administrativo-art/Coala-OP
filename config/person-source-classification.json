@@ -30,7 +30,8 @@
     "providerPortalLoginAttempts",
     "lots",
     "dp_calendars",
-    "holidays"
+    "holidays",
+    "productSimulationItems"
   ],
   "approvedLegacyGaps": [
     "cash-app-prelink-confirmers",
@@ -88,7 +89,8 @@
     "catalog-product-creators-gap",
     "catalog-product-updaters-gap",
     "catalog-base-creators-gap",
-    "catalog-base-updaters-gap"
+    "catalog-base-updaters-gap",
+    "product-simulation-authors-gap"
   ],
   "staticCollectionConstants": [
     { "file": "src/features/financial/beneficiaries/repository.server.ts", "name": "PROFILE_COLLECTION", "value": "supplierPaymentProfiles" },

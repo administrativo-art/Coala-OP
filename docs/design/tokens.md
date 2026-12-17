@@ -92,6 +92,14 @@ Seleção usa rosa em páginas e índigo em modais, conforme `decisoes/0001-cor-
 | `accent-ink` sobre `accent-soft` / `bg-page` | 5,51 / 5,61 |
 | branco sobre `modal-accent` | 5,37:1 |
 | `ink-on-dark-muted` sobre `surface-dark` | 5,55:1 |
+| `ink-muted` sobre `surface-warm` | 5,86:1 |
+| `accent-ink` sobre `surface-warm` (kicker 10,5px) | 6,40:1 |
+| `accent` sobre `surface-warm` (só texto grande, 56px) | 4,62:1 |
+| `danger` sobre `surface-warm` | 6,19:1 |
+| `ink-on-dark` / `ink-on-dark-2` sobre `surface-dark` | 16,22 / 10,85 |
+| `accent-kicker-dark` sobre `surface-dark` | 7,81:1 |
+| `ink-on-dark-2` / `ink-on-dark` sobre branco 10–15% em `surface-dark` | 8,27 / 10,40 |
+| **Reprovado:** branco a 85% sobre `accent` | 3,79:1 (não usar transparência sobre o rosa; use branco pleno, 4,70:1) |
 | `indicator-zero` sobre `surface-dark` | 4,10:1; permitido porque o indicador tem 34px e peso 800 |
 
 Qualquer par novo deve ser calculado e registrado antes da adoção.
