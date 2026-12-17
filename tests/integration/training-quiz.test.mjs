@@ -231,8 +231,77 @@ test('sessão protege o organizador, revisões e descoberta dos participantes', 
   assert.equal(refreshed.phase, 'question');
   assert.equal(refreshed.revision, resumed.revision + 1);
   const snapshot = (await sessions.doc(id).get()).get('match');
-  assert.equal(snapshot.questionVersion, 2);
+  assert.equal(snapshot.questionVersion, 3);
   await dbAdmin.collection('users').doc(participant).update({ isActive: false });
   await assert.rejects(() => runArena(owner, { id, revision: refreshed.revision, move: { type: 'answer', answer: snapshot.bank[snapshot.current].solution } }), { kind: 'NOT_FOUND' });
   assert.equal((await sessions.doc(id).get()).get('match.revision'), refreshed.revision);
+});
+
+test('resposta pode preparar a próxima fase atomicamente, preservando revisão e clientes antigos', async () => {
+  const { runArena } = await import('../../src/features/training-quiz/arena.server.ts');
+  const owner = { userDoc: { id: RUN + '-fast-host', username: 'Host' }, workspace_id: 'coala', isDefaultAdmin: true };
+  const id = randomUUID();
+  const ref = dbAdmin.collection('trainingQuizSessions').doc(id);
+  let view = await runArena(owner, { id, entries: [{ guest: 'Ana' }, { guest: 'Bia' }] });
+  const move = (action, autoAdvance) => runArena(owner, { id, revision: view.revision, move: action, ...(autoAdvance ? { autoAdvance: true } : {}) });
+  view = await move({ type: 'spin' });
+  let match = (await ref.get()).get('match');
+  const oldRevision = view.revision;
+  const feedback = await move({ type: 'answer', answer: match.bank[match.current].solution }, true);
+  assert.equal(feedback.phase, 'feedback');
+  assert.equal(feedback.continuation.phase, 'ready');
+  assert.equal(feedback.continuation.seat, 1);
+  assert.equal(feedback.revision, oldRevision + 2);
+  assert.equal(feedback.continuation.revision, feedback.revision);
+  assert.equal('bank' in feedback.continuation, false);
+  assert.deepEqual(feedback.continuation.reviews, []);
+  match = (await ref.get()).get('match');
+  assert.equal(match.phase, 'ready');
+  assert.equal(match.history.length, 1);
+  assert.equal(match.players[0].points, feedback.players[0].points);
+  await assert.rejects(() => runArena(owner, { id, revision: oldRevision, move: { type: 'answer', answer: [0] }, autoAdvance: true }), { kind: 'CONFLICT' });
+  const resumed = await runArena(owner, { id, revision: 0, move: { type: 'resume' } });
+  assert.deepEqual(resumed, feedback.continuation);
+  view = resumed;
+  view = await move({ type: 'spin' });
+  match = (await ref.get()).get('match');
+  // Older clients still receive feedback and advance explicitly.
+  view = await move({ type: 'answer', answer: match.bank[match.current].solution });
+  assert.equal(view.phase, 'feedback');
+  assert.equal(view.continuation, undefined);
+  assert.equal((await ref.get()).get('match.phase'), 'feedback');
+  view = await move({ type: 'next' });
+  assert.equal(view.phase, 'board');
+  view = await move({ type: 'next' });
+  if ((view = await move({ type: 'spin' })).phase === 'cards') {
+    view = await move({ type: 'pick', card: view.offers[0] });
+    view = await move({ type: 'spin' });
+  }
+  match = (await ref.get()).get('match');
+  match.effect = 'retry';
+  await ref.update({ match });
+  const solution = match.bank[match.current].solution;
+  const wrong = solution.length === 1 ? [(solution[0] + 1) % view.question.options.length] : [...solution].reverse();
+  view = await move({ type: 'answer', answer: wrong }, true);
+  assert.equal(view.feedback.retry, true);
+  assert.equal(view.continuation, undefined, 'segunda chance começa somente após o clique');
+  assert.equal((await ref.get()).get('match.phase'), 'feedback');
+  view = await move({ type: 'next' });
+  assert.equal(view.phase, 'question');
+  assert.equal(view.seat, match.seat);
+  match = (await ref.get()).get('match');
+  view = await move({ type: 'answer', answer: match.bank[match.current].solution }, true);
+  view = view.continuation;
+  view = await move({ type: 'spin' });
+  if (view.phase === 'cards') {
+    view = await move({ type: 'pick', card: view.offers[0] });
+    view = await move({ type: 'spin' });
+  }
+  match = (await ref.get()).get('match');
+  view = await move({ type: 'answer', answer: match.bank[match.current].solution }, true);
+  assert.equal(view.continuation.phase, 'board');
+  assert.equal(view.continuation.round, 2);
+  assert.equal(view.continuation.continuation.phase, 'ready');
+  assert.equal(view.continuation.continuation.round, 3);
+  assert.deepEqual((await runArena(owner, { id, revision: 0, move: { type: 'resume' } })), view.continuation.continuation);
 });

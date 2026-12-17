@@ -49,6 +49,7 @@ export type Player = {
   remaining: Format[];
 };
 export type Arena = {
+  continuation?: Arena;
   id: string;
   revision: number;
   players: Player[];

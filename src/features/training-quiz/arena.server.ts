@@ -9,7 +9,7 @@ import { WORKSPACE_ID } from '@/lib/workspace';
 import { AppError } from '@/lib/observability/app-error';
 import { loadMilkshakeSheets } from './quiz-sheets.server';
 import { cards, formats, type Entry } from './arena';
-import { buildPuzzles } from './arena-questions';
+import { buildPuzzles, QUIZ_QUESTION_VERSION } from './arena-questions';
 import { invalid, newMatch, play, publicMatch, refreshQuestions, type Match } from './arena-engine';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -28,7 +28,7 @@ function formatsKeys() {
 export const arenaInput = z.union([
   z.strictObject({ id: z.string().uuid(), from: z.string().uuid() }),
   z.strictObject({ id: z.string().uuid(), entries: z.array(entry).min(1).max(20) }),
-  z.strictObject({ id: z.string().uuid(), revision: z.number().int().nonnegative(), move }),
+  z.strictObject({ id: z.string().uuid(), revision: z.number().int().nonnegative(), move, autoAdvance: z.literal(true).optional() }),
 ]);
 export type ArenaInput = z.infer<typeof arenaInput>;
 
@@ -108,7 +108,7 @@ export async function runArena(actor: ServerUserContext, input: ArenaInput) {
     }
     if (data.organizerUid !== actor.userDoc.id || data.workspaceId !== actor.workspace_id || data.expiresAt < Date.now()) denied();
     await roster(actor, data.entries);
-    if (data.match.phase !== 'finished' && data.match.questionVersion !== 2) {
+    if (data.match.phase !== 'finished' && data.match.questionVersion !== QUIZ_QUESTION_VERSION) {
       if ('move' in input && input.move.type !== 'resume') invalid('O jogo recebeu melhorias. Retome a partida para continuar.');
       refreshQuestions(data.match, buildPuzzles(await loadMilkshakeSheets()));
       tx.update(ref, { match: data.match });
@@ -117,7 +117,15 @@ export async function runArena(actor: ServerUserContext, input: ArenaInput) {
       return publicMatch(data.match);
     }
     if (input.revision !== data.match.revision) invalid();
-    const result = play(data.match, input.move);
+    let result = structuredClone(play(data.match, input.move));
+    if (input.autoAdvance && input.move.type === 'answer' && result.phase === 'feedback' && !result.feedback?.retry) {
+      let continuation = structuredClone(play(data.match, { type: 'next' }));
+      if (continuation.phase === 'board') {
+        const ready = play(data.match, { type: 'next' });
+        continuation = { ...continuation, revision: ready.revision, continuation: ready };
+      }
+      result = { ...result, revision: continuation.revision, continuation };
+    }
     tx.update(ref, { match: data.match });
     return result;
   });

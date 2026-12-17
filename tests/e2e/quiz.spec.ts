@@ -24,12 +24,34 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
   await page.getByText('+ Convidado · Jogador teste').click();
   await button('Iniciar partida').click();
   await expect(page.getByRole('heading', { name: 'Vez de Jogador teste' })).toBeVisible();
+  await expect(button('Girar roleta')).toBeVisible();
+  let posts = 0;
+  let releaseSpin: (() => void) | undefined;
+  let responseBlocked = false;
+  const gate = new Promise<void>(resolve => { releaseSpin = resolve; });
+  await page.route('**/api/treinamento/quiz/sessions', async route => {
+    posts++;
+    const data = route.request().postDataJSON();
+    if (posts === 1 && data.move?.type === 'spin') {
+      responseBlocked = true;
+      const response = await route.fetch();
+      await gate;
+      responseBlocked = false;
+      await route.fulfill({ response });
+    } else await route.continue();
+  });
   let drew = false;
   for (let round = 1; round <= 5; round++) {
     await button('Girar roleta').click();
     await expect(page.locator('.arena-wheel')).toBeVisible();
     await expect(page.locator('.arena-wheel-disk')).toBeVisible();
     await expect(page.locator('.arena-wheel-pointer')).toBeVisible();
+    if (round === 1) {
+      await expect.poll(() => page.locator('.arena-wheel-disk').evaluate(element =>
+        Number.parseFloat(element.style.transform.replace('rotate(', '')))).toBeGreaterThan(100);
+      expect(responseBlocked).toBeTruthy();
+      releaseSpin!();
+    }
     if (round === 5) {
       await expect.poll(() => page.locator('.arena-wheel-disk').evaluate(element =>
         Number.parseFloat(element.style.transform.replace('rotate(', '')))).toBeGreaterThan(1400);
@@ -66,7 +88,7 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
     }
     if (round === 5) await expect(tag).toContainText('6 pts');
     if ((await tag.innerText()).includes('Encontre o erro')) {
-      await expect(page.getByRole('heading', { name: 'Qual destas etapas está incorreta?' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: /No Milkshake .+, qual destas (etapas está incorreta|sequências troca a ordem das etapas)\?/i })).toBeVisible();
     }
     if (round === 2) {
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -81,8 +103,15 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
     await button('Confirmar resposta').click();
     await expect(page.locator('.arena-result')).toBeVisible();
     expect(await toneCount()).toBeGreaterThan(beforeAnswer);
+    const beforeContinue = posts;
     await button('Continuar').click();
-    if (round < 5) await button(round === 4 ? 'Rodada de Ouro' : 'Próxima rodada').click();
+    await expect(page.locator('.arena-result')).toBeHidden();
+    expect(posts).toBe(beforeContinue);
+    if (round < 5) {
+      await button(round === 4 ? 'Rodada de Ouro' : 'Próxima rodada').click();
+      await expect(button('Girar roleta')).toBeVisible();
+      expect(posts).toBe(beforeContinue);
+    }
   }
   expect(drew).toBeTruthy();
   await expect(page.getByText('Treino concluído')).toBeVisible();
