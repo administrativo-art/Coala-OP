@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { BaseProduct, Product, StockAuditSession } from '../../src/types';
 import type { ServerUserContext } from '../../src/lib/auth-server';
 import { allocateStockCountChange, countToPackages, normalizeStockCountItems, packagesToCount, stockCountItemForDisplay, stockCountMeasurement, StockCountContractError, stockCountPublicError } from '../../src/features/stock-count/quantity-contract';
-import { buildCountItemsFromSources, startStockCountSession } from '../../src/features/stock-count/session-builder.server';
+import { buildCountItemsFromSources, buildStockCountItems, startStockCountSession } from '../../src/features/stock-count/session-builder.server';
 import { applyMobileCountEntries, toMobileCountItem } from '../../src/features/stock-count/mobile-count';
 import { cancelStockCountSession, completeStockCountSession, saveStockCountDraft, saveWebStockCount } from '../../src/features/stock-count/lib/finalize';
 import { measuredInputFromDisplay } from '../../src/features/stock-count/input-contract';
@@ -25,6 +25,51 @@ function fake(current = session()) { return new StockCountFakeFirestore({
 const proposedExit = (current: StockAuditSession, quantity: number) => current.items.map(item => ({ ...item,
   finalQuantity: packagesToCount(item.systemQuantity, item.measurement!) - quantity,
   divergences: [{ id: 'out', reason: 'SAIDA_CONSUMO' as const, quantity, notes: 'Consumo' }], adjustments: [] }));
+
+test('início web e móvel ignoram saldos históricos não positivos sem alterar lotes', async () => {
+  const historical = [
+    { ...lots[0], id: 'negative', productId: 'missing', quantity: -11 },
+    { ...lots[0], id: 'zero', productId: 'missing', quantity: 0 },
+  ];
+  const records = {
+    'kiosks/unit': { name: 'Unidade' }, 'products/product': product as unknown as Record<string, unknown>,
+    ...Object.fromEntries([...historical, ...lots].map(lot => [`lots/${lot.id}`, lot])),
+  };
+  const grouped = buildCountItemsFromSources([...historical, ...lots], new Map([['product', product]]), new Map());
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].systemQuantity, 8);
+  assert.deepEqual(grouped[0].physicalLots!.map(row => row.lotId), ['a', 'b']);
+  for (const source of ['web', 'coala-notas-android']) {
+    const database = new StockCountFakeFirestore(records);
+    const result = await startStockCountSession({ context: actor, kioskId: 'unit', source, database: database.db });
+    assert.equal(result.resumed, false);
+    assert.deepEqual(result.session.items, grouped);
+    assert.equal(database.reads.includes('products/missing'), false);
+    assert.deepEqual(database.entries('lots').map(([path, data]) => [path, data]),
+      new StockCountFakeFirestore(records).entries('lots').map(([path, data]) => [path, data]));
+    assert.equal(database.entries('stockAuditSessions').length, 1);
+    assert.equal(database.entries('movementHistory').length, 0);
+  }
+  const empty = new StockCountFakeFirestore({ 'kiosks/unit': { name: 'Unidade' },
+    ...Object.fromEntries(historical.map(lot => [`lots/${lot.id}`, lot])) });
+  assert.deepEqual(await buildStockCountItems('unit', empty.db), []);
+  await assert.rejects(startStockCountSession({ context: actor, kioskId: 'unit', source: 'web', database: empty.db }), /Não há lotes/);
+  assert.equal(empty.entries('stockAuditSessions').length, 0);
+});
+
+test('saldos inválidos e limite físico continuam impedindo início sem escrita', async () => {
+  for (const quantity of ['3', Number.NaN, Number.POSITIVE_INFINITY, 1_000_000_000_001]) {
+    const database = new StockCountFakeFirestore({ 'kiosks/unit': { name: 'Unidade' },
+      'lots/invalid': { ...lots[0], id: 'invalid', quantity } });
+    await assert.rejects(startStockCountSession({ context: actor, kioskId: 'unit', source: 'web', database: database.db }), StockCountContractError);
+    assert.equal(database.entries('stockAuditSessions').length, 0);
+  }
+  const many = new StockCountFakeFirestore({ 'kiosks/unit': { name: 'Unidade' },
+    ...Object.fromEntries(Array.from({ length: 1501 }, (_, index) => [`lots/${index}`, { ...lots[0], quantity: -1 }])) });
+  await assert.rejects(startStockCountSession({ context: actor, kioskId: 'unit', source: 'web', database: many.db }), /1.500 lotes/);
+  assert.equal(many.queries.find(query => query.collection === 'lots')?.limit, 1501);
+  assert.equal(many.entries('stockAuditSessions').length, 0);
+});
 
 test('erros públicos de iniciar/cancelar preservam status do domínio e instruções sem expor dados internos', async () => {
   const foreign = { ...actor, decoded: { ...actor.decoded, uid: 'SECRET_OTHER' }, userDoc: { ...actor.userDoc, id: 'SECRET_OTHER' } };
@@ -94,6 +139,7 @@ test('rascunho/finalização rejeitam alteração de baseline, fator, refs, conj
     await assert.rejects(saveStockCountDraft({ context: actor, sessionId: current.id, database: database.db, items: [{ ...canonical[0], ...change }], basis: 'packages' }));
   }
   assert.throws(() => normalizeStockCountItems(current, []));
+  assert.throws(() => normalizeStockCountItems(current, [{ ...current.items[0], finalQuantity: -1 }]));
   assert.throws(() => normalizeStockCountItems(current, [{ ...proposedExit(current, 5)[0], finalQuantity: 40 }].map(measuredInputFromDisplay)));
   await assert.rejects(saveStockCountDraft({ context: { ...actor, userDoc: { ...actor.userDoc, id: 'other' }, decoded: { ...actor.decoded, uid: 'other' } } as ServerUserContext, sessionId: current.id, items: proposedExit(current, 5).map(measuredInputFromDisplay), database: database.db }));
   await assert.rejects(completeStockCountSession({ context: { ...actor, userDoc: { ...actor.userDoc, assignedKioskIds: ['another'] } }, sessionId: current.id, items: proposedExit(current, 5).map(measuredInputFromDisplay), database: database.db }));
