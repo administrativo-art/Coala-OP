@@ -101,7 +101,20 @@ export function displayName(name: string) {
 }
 
 function shortProductName(name: string) {
-  return displayName(name.replace(/\s+\d+\s*ml\s*$/i, '').trim());
+  return quizProductName(name.replace(/\s+\d+\s*ml\s*$/i, '').trim());
+}
+
+export function quizProductName(name: string) {
+  const title = displayName(name);
+  return /^milkshake\b/i.test(title) ? title.replace(/^milkshake\b/i, 'Milkshake') : 'Milkshake ' + title;
+}
+
+/** Avoid ingredient questions whose answer is already written in the product name. */
+export function hasAnswerClue(prompt: string, answer: string) {
+  const generic = new Set(['milkshake', 'shake', 'sabor', 'bebida', 'lactea', 'base', 'creme', 'sorvete']);
+  const words = normalize(answer).split(/[^a-z0-9]+/).filter(word => word.length >= 4 && !generic.has(word));
+  const text = normalize(prompt);
+  return words.some(word => text.includes(word));
 }
 
 const DISCRETE_UNITS = new Set(['un', 'und', 'unid', 'unidade', 'unidades']);
@@ -159,7 +172,9 @@ function ingredientWhich(sheet: QuizSheet, all: QuizSheet[], rng: Rng): Draft | 
   // acerto por eliminação. A certa é sempre um insumo que identifica poucos produtos.
   const frequency = ingredientFrequency(all);
   const limit = Math.max(2, Math.floor(all.length / 3));
-  const distinctive = sheet.ingredients.filter((item) => (frequency.get(normalize(item.name)) ?? 0) <= limit);
+  const distinctive = sheet.ingredients.filter((item) => (frequency.get(normalize(item.name)) ?? 0) <= limit
+    && !/copo|tampa|canudo|guardanapo|embalagem|colher/i.test(item.name)
+    && !hasAnswerClue(sheet.name, item.name));
   if (distinctive.length === 0) return null;
   const own = new Set(sheet.ingredients.map((item) => normalize(item.name)));
   const foreign = new Map<string, string>();
@@ -221,11 +236,15 @@ function ingredientQuantity(sheet: QuizSheet, all: QuizSheet[], rng: Rng): Draft
 
 function stepNext(sheet: QuizSheet, rng: Rng): Draft | null {
   if (sheet.steps.length < QUIZ_OPTION_COUNT + 1) return null;
-  const index = Math.floor(rng() * (sheet.steps.length - 1));
+  const indices = sheet.steps.slice(0, -1).flatMap((step, index) =>
+    sheet.steps.filter(other => normalize(other.text) === normalize(step.text)).length === 1 ? [index] : []);
+  if (!indices.length) return null;
+  const index = pick(indices, rng);
   const current = sheet.steps[index];
   const next = sheet.steps[index + 1];
   const others = sheet.steps.filter((_, i) => i !== index + 1 && i !== index);
-  const distinct = others.filter((step) => normalize(step.text) !== normalize(next.text));
+  const distinct = [...new Map(others.filter((step) => normalize(step.text) !== normalize(next.text))
+    .map(step => [normalize(step.text), step])).values()];
   if (distinct.length < QUIZ_OPTION_COUNT - 1) return null;
   return {
     type: 'step-next',

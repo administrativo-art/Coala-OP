@@ -7,6 +7,7 @@ import {
   generateQuiz,
   gradeQuiz,
   usableSheets,
+  hasAnswerClue,
   type QuizSheet,
 } from '../../src/features/training-quiz/quiz-generator';
 import { applyAttemptToAggregate, buildRanking, toPublicRanking } from '../../src/features/training-quiz/quiz-scoreboard';
@@ -43,6 +44,36 @@ const SHEETS = [
   sheet('d', 'Ovomaltine', 15, 13),
   sheet('e', 'Brigadeiro', 20, 14),
 ];
+
+test('o nome do milkshake não entrega a resposta de perguntas sobre o ingrediente', () => {
+  assert.equal(hasAnswerClue('Milkshake Farinha Láctea', 'Farinha Láctea'), true);
+  assert.equal(hasAnswerClue('Milkshake Ninhomaltine', 'Leite Ninho'), true);
+  const sheets = [...SHEETS, sheet('f', 'Farinha Láctea', 25, 11)];
+  for (let seed = 0; seed < 100; seed++) {
+    const quiz = generateQuiz(sheets, seed);
+    for (const question of quiz.questions) {
+      assert.match(question.prompt, /milkshake/i);
+      if (question.type === 'ingredient-which') {
+        assert.equal(hasAnswerClue(question.productName, quiz.answerKey[question.id].optionText), false);
+      }
+    }
+  }
+});
+
+test('próximo passo não usa uma etapa repetida com sucessores diferentes', () => {
+  const sheets = SHEETS.map(item => ({ ...item, steps: [
+    ...item.steps, { text: 'Feche a válvula.', phaseName: 'Montagem' },
+    { text: 'Adicione a cobertura.', phaseName: 'Montagem' },
+    { text: 'Feche a válvula.', phaseName: 'Montagem' },
+    { text: 'Entregue o copo.', phaseName: 'Finalização' },
+  ] }));
+  for (let seed = 0; seed < 100; seed++) {
+    for (const question of generateQuiz(sheets, seed).questions.filter(item => item.type === 'step-next')) {
+      assert.equal(question.prompt.includes('depois de "Feche a válvula."'), false);
+      assert.equal(new Set(question.options.map(option => option.text)).size, 4);
+    }
+  }
+});
 
 test('a geração é determinística para a mesma semente e muda com outra', () => {
   const one = generateQuiz(SHEETS, 42);

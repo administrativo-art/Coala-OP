@@ -1,6 +1,6 @@
 import { AppError } from '@/lib/observability/app-error';
 import { cards, sameAnswer, standings, targeted, valueOf, type Arena, type Card, type Format, type Move, type Player, type Review } from './arena';
-import { shuffled, type Puzzle } from './arena-questions';
+import { QUIZ_QUESTION_VERSION, shuffled, type Puzzle } from './arena-questions';
 
 export type Match = Arena & {
   questionVersion?: number;
@@ -26,7 +26,7 @@ export function newMatch(id: string, names: string[], bank: Puzzle[]): Match {
     remaining: ['quick', 'quick', 'mistake', 'order'],
   }));
   return {
-    id, revision: 0, questionVersion: 2, bank, players, round: 1, seat: 0, phase: 'ready', queue: names.map((_, i) => i),
+    id, revision: 0, questionVersion: QUIZ_QUESTION_VERSION, bank, players, round: 1, seat: 0, phase: 'ready', queue: names.map((_, i) => i),
     cardRounds: names.map(() => shuffled([2, 3, 4])[0]), current: -1, drawn: [], started: 0,
     history: [], feedback: null, message: '', question: null, offers: [], effect: null, hint: null, reviews: [], winners: [],
   };
@@ -47,7 +47,7 @@ function draw(match: Match, format: Format) {
   match.current = index;
   match.drawn.push(index);
   const puzzle = match.bank[index];
-  match.question = { format, product: puzzle.photo || puzzle.prompt.startsWith('Qual sabor leva') ? '' : puzzle.product,
+  match.question = { format, product: puzzle.photo ? '' : puzzle.product,
     options: puzzle.options, prompt: puzzle.prompt, photo: puzzle.photo };
   match.phase = 'question';
   match.started = Date.now();
@@ -70,7 +70,7 @@ export function refreshQuestions(match: Match, bank: Puzzle[]) {
       match.hint = previousFormat === 'order' ? answer : match.question!.options.findIndex((_, index) => index !== answer);
     }
   }
-  match.questionVersion = 2;
+  match.questionVersion = QUIZ_QUESTION_VERSION;
   match.revision++;
 }
 
