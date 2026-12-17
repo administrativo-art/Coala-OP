@@ -15,7 +15,7 @@ Nemo decide entre execução direta, procedimento e especialistas conforme AGENT
 
 1. Leia a fonte inicial do domínio antes de procurar ferramentas ou dados. Confira o procedimento específico e o estado atual; não escolha uma ferramenta apenas porque seu nome parece adequado.
 2. Acione qualquer especialista pertinente diretamente. Passe apenas resultados verificados às etapas dependentes.
-3. No Codex, até três filhos para análises independentes conforme AGENTS.md. Serialize dependências, efeitos reais e recursos compartilhados. Especialistas não delegam. O Claude mantém seu limite próprio de um por vez. TARS, Leia e Nick como filhos são consultivos.
+3. No Codex e Claude Code, até três filhos para análises independentes conforme AGENTS.md. Serialize dependências, efeitos reais e recursos compartilhados. Especialistas não delegam. TARS, Leia e Nick como filhos são consultivos.
 4. Diga ao usuário quem recebeu o chamado e qual resultado foi obtido. Não atribua trabalho a um agente que não foi efetivamente acionado.
 5. Preserve a autorização original durante correções e retomadas. Login não autoriza publicação, pagamento ou ampliação de acesso. A aprovação final de uma ordem no Inter pertence ao usuário.
 

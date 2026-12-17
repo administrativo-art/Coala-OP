@@ -33,7 +33,7 @@ assert.deepEqual(
   [...roles, ...financialRoles, ...rhRoles, ...operationalRoles, ...departmentHeads].sort(),
   'Os perfis Codex de desenvolvimento, financeiro, marketing, RH e Operacional devem coincidir',
 );
-assert.deepEqual(projectFiles('.claude/agents', '.md'), roles, 'Os oito perfis Claude devem coincidir');
+assert.deepEqual(projectFiles('.claude/agents', '.md'), projectFiles('.codex/agents', '.toml'), 'Perfis Claude e Codex devem coincidir');
 
 const codex = read('.codex/config.toml');
 assert.equal(tomlValue(codex, 'model'), '"gpt-6-sol"');
@@ -45,7 +45,7 @@ const claude = JSON.parse(read('.claude/settings.json'));
 assert.equal(claude.model, 'sonnet');
 assert.deepEqual([...claude.availableModels].sort(), ['haiku', 'opus', 'sonnet']);
 assert.equal(claude.enforceAvailableModels, true);
-assert.equal(claude.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, '1');
+assert.equal(claude.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS, '3');
 assert.equal(claude.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, '1');
 assert.equal(claude.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1');
 assert.equal(claude.env.CLAUDE_CODE_FORK_SUBAGENT, '0');

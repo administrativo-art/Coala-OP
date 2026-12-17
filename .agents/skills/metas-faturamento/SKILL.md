@@ -1,6 +1,6 @@
 ---
 name: metas-faturamento
-description: Plano-mestre de inteligência comercial do Coala Shakes — análise de vendas por unidade/produto/hora/dia, leitura de metas do sistema (Meta Alvo + UP), e estratégias de up-sell e cross-sell por unidade. Use para análise comercial, diagnóstico de desempenho/metas, ou estratégias de aumento de vendas. FONTES CORRETAS (não erre): receita = salesReports.items (quantity×unitPrice); custo/margem = productSimulations.grossCost; HORA = productHourlySales (NUNCA item.timestamp); metas = goalPeriods. Regras: operação ≠ venda fraca; lacuna ≠ venda zero; horário fechado ≠ fraco. Linha "Extra" só monitorada.
+description: "Plano-mestre de inteligência comercial do Coala Shakes — análise de vendas por unidade/produto/hora/dia, leitura de metas do sistema (Meta Alvo + UP), e estratégias de up-sell e cross-sell por unidade. Use para análise comercial, diagnóstico de desempenho/metas, ou estratégias de aumento de vendas. FONTES CORRETAS (não erre): receita = salesReports.items (quantity×unitPrice); custo/margem = productSimulations.grossCost; HORA = productHourlySales (NUNCA item.timestamp); metas = goalPeriods. Regras: operação ≠ venda fraca; lacuna ≠ venda zero; horário fechado ≠ fraco. Linha \"Extra\" só monitorada."
 ---
 
 # Plano-mestre de Inteligência Comercial — Coala Shakes

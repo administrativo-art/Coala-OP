@@ -2,7 +2,7 @@
 
 ## Escopo desta entrega
 
-Este rollout ativa regras de trabalho e oito perfis locais no Codex e no Claude Code. Não altera o produto em execução, banco de dados, permissões de usuários finais ou infraestrutura de produção. O coordenador é a sessão principal, TARS; o programador pode apresentar o objetivo sem escolher um especialista.
+Este rollout abrange os oito especialistas tecnológicos entre 21 perfis locais no Codex e no Claude Code. Não altera o produto em execução, banco de dados, permissões de usuários finais ou infraestrutura de produção. O coordenador é a sessão principal, TARS; o programador pode apresentar o objetivo sem escolher um especialista.
 
 ## Pré-requisitos no ambiente de cada programador
 
@@ -10,6 +10,22 @@ Este rollout ativa regras de trabalho e oito perfis locais no Codex e no Claude 
 2. Conferir a versão do Claude Code. `enforceAvailableModels` exige 2.1.175 ou posterior. Nesta máquina, em 2026-09-23, `claude` no `PATH` apontava para 2.1.76; `/Users/imated/.npm-global/bin/claude` era 2.1.281. Usar a instalação compatível até corrigir o `PATH`. Conferir a versão também no editor, caso ele use instalação própria.
 3. Conferir a configuração efetiva e os oito perfis carregados em cada CLI. No Claude Code, verificar a seleção disponível de modelos sem iniciar Fable; no Codex, conferir o modelo efetivo do chamado. As configurações do projeto são padrão e restrições locais, não um limite administrativo global de consumo.
 4. Antes do primeiro chamado, conferir permissões da sessão e conectores disponíveis. Velma e Trinity só atuam como revisores de leitura quando a sessão efetiva também impede escrita.
+
+## Instalação compartilhada
+
+Requer Python 3.11+, links simbólicos, Git e Claude Code 2.1.217+ para o teto de concorrência. Use caminhos absolutos OP, MKT e WS para as revisões selecionadas e a raiz. Execute os comandos na ordem abaixo. Não materialize a instalação dentro dos repositórios fonte.
+
+```sh
+python3.13 "$OP/scripts/sync_claude_agents.py" "$MKT"
+python3.13 "$OP/scripts/install-agent-workspace.py" "$WS" "$MKT"
+python3.13 "$OP/scripts/install-agent-workspace.py" "$WS" "$MKT" --apply
+python3.13 "$OP/scripts/check-agent-workspace.py" "$WS" "$MKT"
+python3.13 "$MKT/codex-marketing.py" --check
+```
+
+Edite o bloco comum em workspace/AGENTS.md, o adaptador em workspace/CLAUDE.md e a política de modelos Claude em .claude/settings.json do OP. Mantenha o restante de cada AGENTS.md no repositório respectivo. Edite responsabilidades no TOML canônico de cada área e as listas de ferramentas Claude em scripts/sync_claude_agents.py. Para projetar uma mudança revisada, use o primeiro comando com --apply sobre destinos limpos e confira os dois diffs antes de instalar. Ele recusa edições locais nos destinos e perfis sem política definida. Uma atualização intencional do contrato de modelos requer revisão do instalador e dos validadores. Não edite cópias instaladas. Em caso de conflito, salve e reconcilie as alterações na fonte.
+
+Use .agents/skills como origem e .claude/skills como alias. Na entrada de Marketing ficam os três perfis locais. Inicie na raiz instalada para o catálogo completo. No Claude, mantenha Pepper em revisão local sem CLI. No Codex, preserve o fluxo segregado. Ao trocar de cliente, retome o registro do chamado. Preserve as versões instaladas e o manifesto anterior para reversão. Reinicie as sessões e valide ferramentas e modelo antes de operar.
 
 ## Ativação
 

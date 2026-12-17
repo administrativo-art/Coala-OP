@@ -4,6 +4,10 @@ import hashlib
 import json
 from pathlib import Path
 import tomllib
+import sys
+
+sys.dont_write_bytecode = True
+from sync_claude_agents import shared, sources
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("workspace", type=Path)
@@ -11,6 +15,9 @@ parser.add_argument("marketing", type=Path)
 args = parser.parse_args()
 workspace = args.workspace.resolve()
 marketing = args.marketing.resolve()
+for entry, expected in shared(Path(__file__).resolve().parents[1], marketing):
+    if entry.read_bytes() != expected:
+        raise SystemExit(f'Entrada divergente: {entry}')
 op = Path(__file__).resolve().parents[1]
 issues = []
 profiles = {}
@@ -72,6 +79,25 @@ if len(profiles) < 24 or len(list((op / '.agents/skills').glob('*/SKILL.md'))) <
 for alias in (op / ".claude/skills").iterdir():
     if not alias.samefile(op / ".agents/skills" / alias.name):
         issues.append(f"Alias divergente: {alias.name}")
+for dest, data in sources(op, marketing):
+    if dest.read_bytes() != data or (workspace / '.claude/agents' / dest.name).read_bytes() != data:
+        issues.append(f'Claude divergente: {dest.name}')
+if {p.stem for p in (workspace / '.claude/agents').glob('*.md')} != {Path(n).stem for n in profiles}:
+    issues.append('Inventário Claude divergente')
+if (workspace / 'CLAUDE.md').read_bytes() != (op / 'workspace/CLAUDE.md').read_bytes():
+    issues.append('Entrada Claude divergente')
+for root in (op, marketing, workspace):
+    if (root / 'CLAUDE.md').read_text().splitlines().count('@AGENTS.md') != 1:
+        issues.append('Importação Claude inválida')
+    cfg = json.loads((root / '.claude/settings.json').read_bytes())
+    for k, v in json.loads((op / '.claude/settings.json').read_bytes()).items():
+        if (k == 'env' and not v.items() <= cfg[k].items()) or (k != 'env' and cfg[k] != v):
+            issues.append('Política Claude divergente: ' + k)
+for root in (op, workspace):
+    for entry in (op / '.agents/skills').glob('*/SKILL.md'):
+        alias = root / '.claude/skills' / entry.parent.name / 'SKILL.md'
+        if not alias.samefile(root / '.agents/skills' / entry.parent.name / 'SKILL.md'):
+            issues.append(f'Skill Claude divergente: {alias}')
 if issues:
     raise SystemExit("\n".join(issues))
 print(f"{len(profiles)} perfis sincronizados. Instruções, limites e aliases conferidos.")

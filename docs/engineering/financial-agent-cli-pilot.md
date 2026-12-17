@@ -2,10 +2,12 @@
 
 ## O que está ativo
 
+No Claude Code os equivalentes de leitura usam arquivos locais autorizados sem terminal, APIs ou MCP. Pepper mantém a análise e o procedimento, sem execução operacional neste cliente. Preserve a segregação do fluxo original e o limite financeiro específico de um especialista por vez quando aplicável.
+
 Os arquivos em `.codex/agents/` são agentes personalizados do **Codex CLI para desenvolvimento**.
 Eles podem ler o repositório e devolver revisão de domínio; todos usam `sandbox_mode = "read-only"`.
 Seguem a invocação, os padrões do projeto e a herança do pai, exceto Pepper Potts, configurada em `gpt-6-luna` com esforço `high` para trabalho delimitado. A operação assistida por boleto tem contrato próprio em `pepper-payment-operations.md`; os critérios abaixo continuam aplicáveis ao piloto e não comprovam uma automação bancária validada.
-No Codex, até três filhos para análises independentes conforme AGENTS.md. Serialize dependências, efeitos reais e recursos compartilhados. Especialistas não delegam. O Claude mantém seu limite próprio de um por vez. O nome de personagem identifica o papel,
+No Codex e Claude Code, até três filhos para análises independentes conforme AGENTS.md. Serialize dependências, efeitos reais e recursos compartilhados. Especialistas não delegam. O nome de personagem identifica o papel,
 sem imitação de personalidade. Nenhum desses arquivos instala agente no Coala publicado, fornece
 credenciais, concede acesso ao Firestore ou habilita os prompts `draft` do produto.
 

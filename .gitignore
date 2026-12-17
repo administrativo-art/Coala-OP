@@ -48,6 +48,19 @@
 !.claude/agents/trinity.md
 !.claude/agents/rocket.md
 !.claude/agents/doc.md
+!.claude/agents/c3po.md
+!.claude/agents/diana.md
+!.claude/agents/hermione.md
+!.claude/agents/leia.md
+!.claude/agents/monica.md
+!.claude/agents/natasha.md
+!.claude/agents/nick.md
+!.claude/agents/peggy.md
+!.claude/agents/pepper.md
+!.claude/agents/sherlock.md
+!.claude/agents/spock.md
+!.claude/agents/tars.md
+!.claude/agents/tony.md
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/coala-error-triage
@@ -55,6 +68,7 @@
 !.claude/skills/coala-security-supply-chain
 !.claude/skills/coala-reposicao
 !.claude/skills/coala-impacto
+!.claude/skills/coala-recrutamento
 !.claude/skills/inteligencia-comercial
 !.claude/skills/metas-faturamento
 

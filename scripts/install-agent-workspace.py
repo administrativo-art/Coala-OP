@@ -7,6 +7,10 @@ from pathlib import Path
 import shutil
 import tempfile
 import tomllib
+import sys
+
+sys.dont_write_bytecode = True
+from sync_claude_agents import shared, sources
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('workspace', type=Path)
@@ -16,10 +20,13 @@ parser.add_argument('--adopt', action='store_true', help='Migrar a instalação 
 args = parser.parse_args()
 op = Path(__file__).resolve().parents[1]
 marketing = args.marketing.resolve()
+for entry, expected in shared(Path(__file__).resolve().parents[1], marketing):
+    if entry.read_bytes() != expected:
+        raise SystemExit(f'Entrada divergente: {entry}')
 workspace = args.workspace.resolve()
 storage = workspace / '.koala-governanca'
 state = storage / 'manifest.json'
-for path in (storage, state, workspace / '.codex', workspace / '.codex/agents', workspace / '.agents'):
+for path in (storage, state, workspace / '.claude', workspace / '.claude/agents', workspace / '.codex', workspace / '.codex/agents', workspace / '.agents'):
     if path.is_symlink():
         raise SystemExit(f'Diretório ou manifesto redirecionado: {path}')
 previous = json.loads(state.read_text()) if state.exists() else {}
@@ -45,6 +52,38 @@ for root, label in ((op, 'Coala-OP'), (marketing, 'Marketing')):
         files[name] = profile.read_bytes()
 if len(files) < 24:
     raise SystemExit('Conjunto incompleto de perfis.')
+for dest, rendered in sources(op, marketing):
+    if dest.read_bytes() != rendered:
+        raise SystemExit(f'Execute sync_claude_agents.py após revisão: {dest.name}')
+    files['.claude/agents/' + dest.name] = rendered
+claude_link = workspace / '.claude/skills'
+claude_target = '../.agents/skills'
+if claude_link.is_symlink() or claude_link.exists():
+    if not claude_link.is_symlink() or str(claude_link.readlink()) != claude_target:
+        raise SystemExit('Skills Claude locais preservadas.')
+files['CLAUDE.md'] = (op / 'workspace/CLAUDE.md').read_bytes()
+settings_key = '.claude/settings.json'
+settings_file = workspace / settings_key
+if settings_file.is_symlink():
+    raise SystemExit('Configuração Claude redirecionada.')
+settings = json.loads((op / settings_key).read_bytes())
+if settings != json.loads((marketing / settings_key).read_bytes()) or set(settings) != {
+        '$schema', 'model', 'availableModels', 'enforceAvailableModels', 'env'}:
+    raise SystemExit('Configurações de projeto Claude incompatíveis.')
+if (settings['model'] != 'sonnet' or settings['availableModels'] != ['sonnet', 'haiku', 'opus']
+        or settings['enforceAvailableModels'] is not True or settings['env'] != {
+            'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS': '3', 'CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH': '1',
+            'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS': '1', 'CLAUDE_CODE_FORK_SUBAGENT': '0'}):
+    raise SystemExit('Política Claude não aprovada.')
+local = json.loads(settings_file.read_bytes()) if settings_file.exists() else {}
+managed = previous.get('files', {})
+if settings_key not in managed and any(k in local and local[k] != v for k, v in settings.items() if k != 'env'):
+    raise SystemExit('Configuração Claude local preservada.')
+env = local.get('env', {})
+if settings_key not in managed and any(k in env and env[k] != v for k, v in settings['env'].items()):
+    raise SystemExit('Ambiente Claude local preservado.')
+merged = {**local, **settings, 'env': {**env, **settings['env']}}
+files[settings_key] = (json.dumps(merged, indent=2, ensure_ascii=False) + '\n').encode()
 for path in (op / '.agents/skills').rglob('*'):
     if path.is_symlink():
         raise SystemExit(f'Link inesperado: {path}')
@@ -58,7 +97,8 @@ for name in required:
         raise SystemExit(f'Skill ausente ou vazia: {name}')
 for name in ('coala-error-triage', 'coala-security-audit', 'coala-security-supply-chain'):
     policy = bundle[f'Coala-OP/.agents/skills/{name}/agents/openai.yaml']
-    if b'allow_implicit_invocation: false' not in policy:
+    if (b'allow_implicit_invocation: false' not in policy or
+            b'disable-model-invocation: true' not in bundle[f'Coala-OP/.agents/skills/{name}/SKILL.md'].split(b'---', 2)[1]):
         raise SystemExit('Skill sensível sem política explícita.')
 guides = ['nemo-routing', 'agent-names', 'agent-skills', 'development-technology',
           'development-technology-work-record', 'natasha-schedule-agent', 'operational-department',
@@ -110,6 +150,9 @@ for key, content in files.items():
         if current == content:
             continue
         if digest(current) != previous.get('files', {}).get(key):
+            if key not in managed and (key == settings_key or (key == 'CLAUDE.md' and current == b'@AGENTS.md\n')):
+                changes.append(key)
+                continue
             if not (args.adopt and not previous and key == 'AGENTS.md' and current == original.encode()):
                 raise SystemExit(f'Edição local preservada: {key}')
     changes.append(key)
@@ -146,5 +189,7 @@ if not link.is_symlink() or str(link.readlink()) != target:
         candidate = Path(temp) / 'skills'
         candidate.symlink_to(target)
         os.replace(candidate, link)
+if not claude_link.is_symlink():
+    claude_link.symlink_to(claude_target)
 if previous != manifest:
     replace(state, json.dumps(manifest, sort_keys=True, indent=2).encode())
