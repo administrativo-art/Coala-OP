@@ -11,7 +11,7 @@ Base `70aaab65`. Inventários regenerados contra o código desta versão; mapas 
 | Grupos com ao menos um guia | 61/61 |
 | Grupos marcados `Traçado` | 61/61 |
 | Grupos marcados `Verificado` | 0/61 |
-| Guias de subfluxo | 84 |
+| Guias de subfluxo | 85 |
 
 A [matriz de páginas](flow-matrix.csv), [matriz de superfícies](surface-flow-matrix.csv) e verificadores exigem caminhos e classificação atuais. Os [limites por grupo](flow-verification.md) não foram resolvidos por documentação. O [relatório de integração](main-map-integration.md) distingue a main das correções locais anteriores.
 
