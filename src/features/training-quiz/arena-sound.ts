@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-// The reel and the audio share each crossing time, including the last slow clicks.
-export const reelTimes = Array.from({ length: 25 }, (_, i) => 3 * (1 - Math.sqrt(1 - i / 24)));
 const melodies = {
   enter: [392, 523, 659],
   turn: [440, 587],
@@ -18,7 +16,7 @@ const melodies = {
   gold: [392, 523, 659, 784, 1047, 1319],
   win: [523, 659, 784, 1047, 784, 1047, 1319, 1568],
 };
-type Cue = keyof typeof melodies | 'spin';
+type Cue = keyof typeof melodies;
 const key = 'coala.quiz.sound';
 
 export function useArenaSound() {
@@ -57,12 +55,42 @@ export function useArenaSound() {
       oscillator.start(start);
       oscillator.stop(start + duration);
     }
-    if (cue === 'spin') {
-      reelTimes.forEach((time, index) => tone(index % 3 === 0 ? 1160 : 850, time, 0.047, true));
-    } else {
-      const interval = cue === 'win' ? 0.125 : cue === 'wrong' ? 0.14 : 0.08;
-      melodies[cue].forEach((note, index) => tone(note, index * interval, cue === 'select' ? 0.085 : 0.32));
-    }
+    const interval = cue === 'win' ? 0.125 : cue === 'wrong' ? 0.14 : 0.08;
+    melodies[cue].forEach((note, index) => tone(note, index * interval, cue === 'select' ? 0.085 : 0.32));
+  }
+
+  function spin(times: readonly number[]) {
+    const audio = context.current;
+    if (!audio || audio.state === 'closed') return;
+    const now = audio.currentTime;
+    const noise = audio.createBuffer(1, Math.ceil(audio.sampleRate * 0.022), audio.sampleRate);
+    const samples = noise.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    times.forEach((offset, index) => {
+      const start = now + offset;
+      const click = audio.createBufferSource();
+      const filter = audio.createBiquadFilter();
+      const volume = audio.createGain();
+      click.buffer = noise;
+      filter.type = 'bandpass';
+      filter.frequency.value = 1600 + index % 3 * 180;
+      filter.Q.value = 1.2;
+      volume.gain.setValueAtTime(0.38, start);
+      volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.022);
+      click.connect(filter).connect(volume).connect(audio.destination);
+      click.start(start);
+      click.stop(start + 0.022);
+      const knock = audio.createOscillator();
+      const body = audio.createGain();
+      knock.type = 'triangle';
+      knock.frequency.setValueAtTime(560, start);
+      knock.frequency.exponentialRampToValueAtTime(110, start + 0.025);
+      body.gain.setValueAtTime(0.085, start);
+      body.gain.exponentialRampToValueAtTime(0.0001, start + 0.03);
+      knock.connect(body).connect(audio.destination);
+      knock.start(start);
+      knock.stop(start + 0.03);
+    });
   }
 
   function toggle() {
@@ -76,5 +104,5 @@ export function useArenaSound() {
     setEnabled(!enabled);
     try { localStorage.setItem(key, enabled ? 'off' : 'on'); } catch { /* Preference lasts until reload. */ }
   }
-  return { enabled, toggle, unlock, play };
+  return { enabled, toggle, unlock, play, spin };
 }

@@ -35,11 +35,11 @@ async function seedSheets() {
       name: `MILKSHAKE ${flavor.toUpperCase()} 300ML`, lineId: QUIZ_LINE_ID, isArchived: false,
       userId: 'autor-que-nao-deve-ser-lido', updatedBy: 'editor', historicoAlteracoes: [{ username: 'Nome Privado' }],
       ppo: { assemblyInstructions: [
-        { id: 'p', name: 'Preparo', etapas: [{ id: '1', text: 'Pegue o copo padrão para milk-shake, segurando pela parte inferior' }, { id: '2', text: 'Verifique se o copo está limpo, seco e sem rachaduras' }] },
+        { id: 'p', name: 'Preparo', etapas: [{ id: '1', text: 'Pegue o copo padrão de 300 ml para milk-shake, segurando pela parte inferior' }, { id: '2', text: 'Verifique se o copo está limpo, seco e sem rachaduras' }] },
         { id: 'm', name: 'Montagem', etapas: [
           { id: '3', text: 'Dirija-se à máquina de sorvete soft' },
           { id: '4', text: `Adicione 1 colher de sopa (${grams}g) de ${flavor}, sobre o sorvete` },
-          { id: '5', text: 'Complete com mais sorvete até atingir a marcação' },
+          { id: '5', text: 'Complete com 250 ml de sorvete até atingir a marcação' },
           { id: '6', text: `Bata o sorvete por aproximadamente ${seconds} segundos, até ficar cremoso` },
         ] },
       ] },
@@ -221,8 +221,18 @@ test('sessão protege o organizador, revisões e descoberta dos participantes', 
   assert.equal(resumed.revision, 1);
   assert.equal(resumed.phase, 'question');
   assert.equal('solution' in resumed.question, false);
+  const oldGame = (await sessions.doc(id).get()).get('match');
+  delete oldGame.questionVersion;
+  oldGame.players[0].points = 4;
+  await sessions.doc(id).update({ match: oldGame });
+  await assert.rejects(() => runArena(owner, { id, revision: oldGame.revision, move: { type: 'answer', answer: oldGame.bank[oldGame.current].solution } }), { kind: 'CONFLICT' });
+  const refreshed = await runArena(owner, { id, revision: 0, move: { type: 'resume' } });
+  assert.equal(refreshed.players[0].points, 4);
+  assert.equal(refreshed.phase, 'question');
+  assert.equal(refreshed.revision, resumed.revision + 1);
   const snapshot = (await sessions.doc(id).get()).get('match');
+  assert.equal(snapshot.questionVersion, 2);
   await dbAdmin.collection('users').doc(participant).update({ isActive: false });
-  await assert.rejects(() => runArena(owner, { id, revision: resumed.revision, move: { type: 'answer', answer: snapshot.bank[snapshot.current].solution } }), { kind: 'NOT_FOUND' });
-  assert.equal((await sessions.doc(id).get()).get('match.revision'), resumed.revision);
+  await assert.rejects(() => runArena(owner, { id, revision: refreshed.revision, move: { type: 'answer', answer: snapshot.bank[snapshot.current].solution } }), { kind: 'NOT_FOUND' });
+  assert.equal((await sessions.doc(id).get()).get('match.revision'), refreshed.revision);
 });

@@ -91,7 +91,7 @@ export function QuestionPanel({ game, move, sound }: { game: Arena; move: (actio
   const base = valueOf(question.format, game.round);
   const score = game.effect === 'double' ? 2 * base : game.effect === 'bonus' ? base + 2 : base;
   const alternatives = [...new Set(player.remaining.filter(format => format !== question.format))];
-  return <>
+  return <section className="arena-challenge">
     <p className="arena-tag">{formats[question.format].title} · {game.round > 5 ? 'Desempate' : score + ' pts'}</p>
     {question.product && <h1>{question.product}</h1>}
     {card && game.round <= 5 && <section className="arena-power">
@@ -109,7 +109,7 @@ export function QuestionPanel({ game, move, sound }: { game: Arena; move: (actio
     {game.message && <p role="status">{game.message}</p>}
     <Options key={question.prompt + question.options.join() + String(game.hint)} question={question} hint={game.hint}
       sound={sound} submit={answer => move({ type: 'answer', answer })} />
-  </>;
+  </section>;
 }
 
 function Rematch({ questions, sound }: { questions: Review[]; sound: PlaySound }) {
