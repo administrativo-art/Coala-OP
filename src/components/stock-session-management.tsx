@@ -41,7 +41,7 @@ import { useItemAddition } from '@/hooks/use-item-addition';
 import { formatStockExpiryDate, getStockExpiryAlert, getStockExpirySummary, type StockExpiryAlertLevel } from '@/lib/stock-expiry-alert';
 import { canAccessUnit } from '@/lib/unit-access';
 import { isStockCountV2, stockCountItemForDisplay, STOCK_COUNT_LEGACY_MESSAGE } from '@/features/stock-count/quantity-contract';
-import { measuredInputFromDisplay, type StockCountMeasuredItemInput } from '@/features/stock-count/input-contract';
+import { findStockCountInputProblems, measuredInputFromDisplay, parseCountQuantity, type StockCountMeasuredItemInput } from '@/features/stock-count/input-contract';
 import { LegacyCountRecords } from '@/features/stock-count/legacy-count-records';
 import {
   filterVisibleOpenStockCountSessions,
@@ -211,8 +211,8 @@ function AuditForm({
   const getUpdatedItems = (values: AuditFormValues): StockCountMeasuredItemInput[] => {
     return session.items.map((originalItem, index) => {
       const formItem = values.items[index];
-      const totalDivergence = (formItem?.divergences || []).reduce((sum, d) => sum + (Number(d.quantity) || 0), 0);
-      const totalAdjustment = (formItem?.adjustments || []).reduce((sum, d) => sum + (Number(d.quantity) || 0), 0);
+      const totalDivergence = (formItem?.divergences || []).reduce((sum, d) => sum + (parseCountQuantity(d.quantity) ?? 0), 0);
+      const totalAdjustment = (formItem?.adjustments || []).reduce((sum, d) => sum + (parseCountQuantity(d.quantity) ?? 0), 0);
       const finalQuantity = displayItems[index].systemQuantity - totalDivergence + totalAdjustment;
       
       return measuredInputFromDisplay({ lotId: originalItem.lotId, finalQuantity,
@@ -220,7 +220,25 @@ function AuditForm({
     });
   };
 
+  const currentProblems = () => {
+    const values = form.getValues();
+    return findStockCountInputProblems(session.items.map((originalItem, index) => {
+      const formItem = values.items[index];
+      const out = (formItem?.divergences || []).reduce((sum, d) => sum + (parseCountQuantity(d.quantity) ?? 0), 0);
+      const inn = (formItem?.adjustments || []).reduce((sum, d) => sum + (parseCountQuantity(d.quantity) ?? 0), 0);
+      return { ...originalItem, productName: displayItems[index].productName, systemQuantity: displayItems[index].systemQuantity, finalQuantity: displayItems[index].systemQuantity - out + inn };
+    }));
+  };
+
+  const blockOnProblems = () => {
+    const problems = currentProblems();
+    if (problems.length === 0) return false;
+    toast({ variant: 'destructive', title: 'Quantidade acima do saldo', description: problems.slice(0, 3).map(p => p.message).join(' · ') + (problems.length > 3 ? ` · e mais ${problems.length - 3}` : '') });
+    return true;
+  };
+
   const handleSaveAndExit = async () => {
+    if (blockOnProblems()) return;
     setIsSaving(true);
     try { await onSave(getUpdatedItems(form.getValues())); }
     catch (error) { toast({ variant: 'destructive', title: 'Não foi possível salvar', description: error instanceof Error ? error.message : 'Revise a contagem.' }); }
@@ -237,6 +255,7 @@ function AuditForm({
       });
       return;
     }
+    if (blockOnProblems()) return;
     setIsConfirmFinalizeOpen(true);
   };
 
@@ -302,8 +321,8 @@ function AuditForm({
                               );
                               
                               const formItem = watchedItems?.[index];
-                              const totalDivergence = (formItem?.divergences || []).reduce((sum, d) => sum + (Number(d.quantity) || 0), 0);
-                              const totalAdjustment = (formItem?.adjustments || []).reduce((sum, d) => sum + (Number(d.quantity) || 0), 0);
+                              const totalDivergence = (formItem?.divergences || []).reduce((sum, d) => sum + (parseCountQuantity(d.quantity) ?? 0), 0);
+                              const totalAdjustment = (formItem?.adjustments || []).reduce((sum, d) => sum + (parseCountQuantity(d.quantity) ?? 0), 0);
                               const adjustedQuantity = item.systemQuantity - totalDivergence + totalAdjustment;
                               
                               const displayUnit = item.displayUnit || 'un';
