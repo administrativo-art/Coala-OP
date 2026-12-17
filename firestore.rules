@@ -790,6 +790,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Quiz de treinamento: gabarito, respostas e placar só passam pela API autenticada.
+    match /trainingQuizAttempts/{id} { allow read, write: if false; }
+    match /trainingQuizScores/{id} { allow read, write: if false; }
+
     // Referências históricas da escala incluem vínculo, cargo e CNPJ; somente servidor.
     match /dp_shiftReferenceHistory/{id} {
       allow read, write: if false;
