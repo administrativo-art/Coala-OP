@@ -10,7 +10,7 @@ const bank = buildPuzzles(['Oreo', 'Nutella', 'Paçoca', 'Limão'].map((name, in
   id: String(index), name: 'MILKSHAKE ' + name + ' 300ML',
   ingredients: [{ name, quantity: 10 + index, unit: 'g' }],
   steps: ['Segure o copo de 300 ml.', 'Abra a válvula.', 'Adicione ' + (index + 4) + ' g de ' + name + '.',
-    'Complete com 250 ml de base.', 'Bata por 11 segundos.', 'Entregue o copo.'].map(text => ({ text, phaseName: 'Montagem' })),
+    'Complete com 250 ml de base.', 'Bata por 11 segundos.', 'Misture por 2 voltas.', 'Entregue o copo.'].map(text => ({ text, phaseName: 'Montagem' })),
 })));
 
 test('cinco rodadas rotativas, um sorteio de cartas e final em dobro, com desempate', () => {
@@ -85,6 +85,7 @@ test('encontre o erro não destaca a única alternativa que contém uma medida',
     assert.equal(puzzle.options.length, 4);
     assert.equal(new Set(puzzle.options).size, 4);
     assert.ok(puzzle.options.every(option => /\d+(?:[.,]\d+)?\s*(ml|g|segundos?|voltas?)\b/i.test(option)));
+    assert.ok(puzzle.options.every(option => !option.includes('Segure o copo')));
     assert.equal(puzzle.solution.length, 1);
     assert.ok(puzzle.explanation.includes('Na ficha, a etapa correta'));
   }

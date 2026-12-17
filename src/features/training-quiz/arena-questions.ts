@@ -1,4 +1,4 @@
-import { displayName, generateQuiz, quizProductName, usableSheets, type QuizSheet } from './quiz-generator';
+import { displayName, generateQuiz, hasProductMeasureClue, quizProductName, usableSheets, type QuizSheet } from './quiz-generator';
 import { photos, type Challenge } from './arena';
 
 export type Puzzle = Challenge & { solution: number[]; explanation: string };
@@ -37,26 +37,27 @@ function choices(product: string, prompt: string, texts: string[], explanation: 
   return { format: 'quick', product, prompt, options, explanation, photo, solution: [options.indexOf(texts[0])] };
 }
 
-const measurePattern = /(?<![\d⁄/.,])(\d+(?:[.,]\d+)?)(?=\s*(?:segundos?|ml|g|voltas?)\b)/i;
+const measurePattern = /(?<![\d⁄/.,])(\d+(?:[.,]\d+)?)(?=\s*(segundos?|ml|g|voltas?)\b)/i;
 
 function sequenceMistake(product: string, steps: string[]): Puzzle[] {
   const pairs = [...new Set(steps.slice(0, -1).map((step, i) => step + ' → ' + steps[i + 1]))];
   if (pairs.length < 3) return [];
+  const puzzles: Puzzle[] = [];
   for (let i = 0; i < steps.length - 1; i++) {
     const reversed = steps[i + 1] + ' → ' + steps[i];
     if (pairs.includes(reversed)) continue;
     const correct = steps[i] + ' → ' + steps[i + 1];
     const options = shuffled([reversed, ...shuffled(pairs).slice(0, 3)]);
-    return [{ format: 'mistake', product, prompt: `No ${product}, qual destas sequências troca a ordem das etapas?`, options,
-      solution: [options.indexOf(reversed)], explanation: 'A sequência correta é “' + correct + '”.', photo: null }];
+    puzzles.push({ format: 'mistake', product, prompt: `No ${product}, qual destas sequências troca a ordem das etapas?`, options,
+      solution: [options.indexOf(reversed)], explanation: 'A sequência correta é “' + correct + '”.', photo: null });
   }
-  return [];
+  return puzzles;
 }
 
 function mistakePuzzles(product: string, steps: string[]): Puzzle[] {
   const measured = [...new Set(steps)].filter(text => {
     const match = text.match(measurePattern);
-    return match && Number(match[1].replace(',', '.')) > 0;
+    return match && Number(match[1].replace(',', '.')) > 0 && !hasProductMeasureClue(product, match[1], match[2]);
   });
   if (measured.length < 4) return sequenceMistake(product, steps);
   return measured.flatMap(correct => {

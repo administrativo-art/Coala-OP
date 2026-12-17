@@ -117,6 +117,11 @@ export function hasAnswerClue(prompt: string, answer: string) {
   return words.some(word => text.includes(word));
 }
 
+export function hasProductMeasureClue(name: string, raw: string, unit: string) {
+  return [...name.matchAll(/(\d+(?:[.,]\d+)?)\s*(ml|g|segundos?|voltas?)\b/gi)].some(match =>
+    Number(match[1].replace(',', '.')) === Number(raw.replace(',', '.')) && unitKey(match[2]) === unitKey(unit));
+}
+
 const DISCRETE_UNITS = new Set(['un', 'und', 'unid', 'unidade', 'unidades']);
 
 // ─── Preparação das fichas ───────────────────────────────────────────────────
@@ -281,7 +286,8 @@ function countToken(text: string, raw: string) {
 function stepNumber(sheet: QuizSheet, all: QuizSheet[], rng: Rng): Draft | null {
   const candidates = sheet.steps.flatMap((step, index) =>
     [...step.text.matchAll(NUMBER_WITH_UNIT)]
-      .filter((match) => numericValue(match[1]) !== null && countToken(step.text, match[1]) === 1)
+      .filter((match) => numericValue(match[1]) !== null && countToken(step.text, match[1]) === 1
+        && !hasProductMeasureClue(sheet.name, match[1], match[3]))
       .map((match) => ({ step, index, match })),
   );
   // Se o mesmo número aparece duas vezes no passo, a resposta ficaria visível: só passos sem repetição.

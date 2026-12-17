@@ -75,6 +75,18 @@ test('próximo passo não usa uma etapa repetida com sucessores diferentes', () 
   }
 });
 
+test('a capacidade escrita no nome não vira resposta de uma lacuna numérica', () => {
+  const sheets = SHEETS.map(item => ({ ...item, steps: [
+    { text: 'Pegue o copo de 300 ml.', phaseName: 'Preparo' }, ...item.steps,
+  ] }));
+  for (let seed = 0; seed < 100; seed++) {
+    const quiz = generateQuiz(sheets, seed);
+    for (const question of quiz.questions.filter(item => item.type === 'step-number')) {
+      assert.equal(question.prompt.includes('Pegue o copo de _____ ml'), false);
+    }
+  }
+});
+
 test('a geração é determinística para a mesma semente e muda com outra', () => {
   const one = generateQuiz(SHEETS, 42);
   const two = generateQuiz(SHEETS, 42);
