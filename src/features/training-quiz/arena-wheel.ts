@@ -1,4 +1,15 @@
 export const WHEEL_DURATION_MS = 3000;
+export const WHEEL_EXIT_MS = 160;
+export const WHEEL_SPEED = 1.2; // degrees per millisecond while awaiting the server
+
+/** Land on the authoritative sector within the time left in the three-second spin. */
+export function wheelLanding(angle: number, selected: number, slice: number, elapsed: number) {
+  const duration = Math.max(280, WHEEL_DURATION_MS - elapsed);
+  const target = -(selected + 0.5) * slice;
+  const distance = WHEEL_SPEED * duration / 2;
+  const end = target + 360 * Math.ceil((angle + distance - target) / 360);
+  return { end, duration };
+}
 
 /** One trajectory drives the wheel, the pointer and the mechanical clicks. */
 export function wheelSpin(labels: string[], winner: string) {

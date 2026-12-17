@@ -4,58 +4,77 @@ import Image from 'next/image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formats, type Arena } from './arena';
 import type { useArenaSound } from './arena-sound';
-import { wheelSpin, WHEEL_DURATION_MS } from './arena-wheel';
+import { wheelLanding, wheelSpin, WHEEL_DURATION_MS, WHEEL_EXIT_MS, WHEEL_SPEED } from './arena-wheel';
 
 const colors = ['var(--ds-accent-soft)', 'var(--ds-caution-tile)', 'var(--ds-modal-accent-soft)', 'var(--ds-ok-bg)'];
 
-export function Wheel({ result, sound, finish }: {
-  result: Arena;
+export function Wheel({ game, result, active, sound, start, finish }: {
+  game: Arena;
+  result: Arena | null;
+  active: boolean;
   sound: ReturnType<typeof useArenaSound>;
-  finish: () => void;
+  start: () => void;
+  finish: (result: Arena) => void;
 }) {
   const disk = useRef<HTMLDivElement>(null);
-  const pointer = useRef<HTMLDivElement>(null);
+  const pointer = useRef<HTMLSpanElement>(null);
   const [stopped, setStopped] = useState(false);
-  const callbacks = useRef({ finish, sound });
-  useEffect(() => { callbacks.current = { finish, sound }; });
-  const winner = result.phase === 'cards' ? 'Carta surpresa' : formats[result.question!.format].title;
+  const callbacks = useRef({ finish, sound, result });
+  useEffect(() => { callbacks.current = { finish, sound, result }; });
   const spin = useMemo(() => {
-    const player = result.players[result.seat];
-    const labels = result.round >= 5 ? ['Monte o copo'] : player.remaining.map(format => formats[format].title);
-    if (!player.card && !player.used && result.round >= 2 && result.round <= 4) labels.push('Carta surpresa');
-    return wheelSpin(labels, winner);
-  }, [result, winner]);
+    const player = game.players[game.seat];
+    const labels = game.round >= 5 ? ['Monte o copo'] : player.remaining.map(format => formats[format].title);
+    if (!player.card && !player.used && game.round >= 2 && game.round <= 4) labels.push('Carta surpresa');
+    return wheelSpin(labels, labels[0]);
+  }, [game]);
 
   useEffect(() => {
+    if (disk.current) disk.current.style.transform = `rotate(${spin.start}deg)`;
+    if (!active) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced && disk.current) disk.current.style.transform = `rotate(${spin.end}deg)`;
-    const animation = reduced ? null : disk.current?.animate([
-      { transform: `rotate(${spin.start}deg)` }, { transform: `rotate(${spin.end}deg)` },
-    ], { duration: WHEEL_DURATION_MS, easing: 'cubic-bezier(0.333333, 0.666667, 0.666667, 1)', fill: 'forwards' });
-    callbacks.current.sound.spin(spin.ticks);
-    const impacts = reduced ? [] : spin.ticks.map(time => window.setTimeout(() => {
-      pointer.current?.animate([
-        { transform: 'rotate(0deg)' }, { transform: 'rotate(-24deg)', offset: 0.25 }, { transform: 'rotate(0deg)' },
-      ], { duration: 70, easing: 'ease-out' });
-    }, time * 1000));
-    const stop = window.setTimeout(() => {
-      setStopped(true);
-      callbacks.current.sound.play('stop');
-    }, WHEEL_DURATION_MS);
-    const open = window.setTimeout(() => callbacks.current.finish(), WHEEL_DURATION_MS + 750);
-    return () => {
-      animation?.cancel();
-      impacts.forEach(window.clearTimeout);
-      window.clearTimeout(stop);
-      window.clearTimeout(open);
+    const began = performance.now();
+    let frame = 0;
+    let open = 0;
+    let angle = spin.start;
+    let landing: { from: number; at: number; end: number; duration: number } | null = null;
+    const tick = (now: number) => {
+      const elapsed = now - began;
+      const resolved = callbacks.current.result;
+      if (resolved && !landing) {
+        const winner = resolved.phase === 'cards' ? 'Carta surpresa' : formats[resolved.question!.format].title;
+        const selected = spin.sectors.indexOf(winner);
+        landing = { from: angle, at: elapsed, ...wheelLanding(angle, selected, spin.slice, elapsed) };
+      }
+      const previous = angle;
+      let done = false;
+      if (landing) {
+        const progress = Math.min(1, (elapsed - landing.at) / landing.duration);
+        angle = reduced ? landing.end : landing.from + (landing.end - landing.from) * (1 - (1 - progress) ** 2);
+        done = reduced ? elapsed >= WHEEL_DURATION_MS : progress === 1;
+      } else if (!reduced) angle = spin.start + WHEEL_SPEED * elapsed;
+      if (disk.current) disk.current.style.transform = `rotate(${angle}deg)`;
+      if (!reduced && Math.floor(angle / spin.slice) !== Math.floor(previous / spin.slice)) {
+        callbacks.current.sound.spin([0]);
+        pointer.current?.animate([
+          { transform: 'rotate(0deg)' }, { transform: 'rotate(-24deg)', offset: 0.25 }, { transform: 'rotate(0deg)' },
+        ], { duration: 70, easing: 'ease-out' });
+      }
+      if (done && resolved) {
+        setStopped(true);
+        callbacks.current.sound.play('stop');
+        open = window.setTimeout(() => callbacks.current.finish(resolved), WHEEL_EXIT_MS);
+      } else frame = window.requestAnimationFrame(tick);
     };
-  }, [spin]);
+    frame = window.requestAnimationFrame(tick);
+    return () => { window.cancelAnimationFrame(frame); window.clearTimeout(open); };
+  }, [active, spin]);
 
+  const winner = result ? result.phase === 'cards' ? 'Carta surpresa' : formats[result.question!.format].title : '';
   const gradient = spin.sectors.map((_, i) => `${colors[i % colors.length]} ${i * spin.slice}deg ${(i + 1) * spin.slice}deg`).join(', ');
   return <div className={'arena-wheel ' + (stopped ? 'landed' : '')}>
-    <div className="arena-wheel-frame" aria-hidden>
-      <div className="arena-wheel-pointer" ref={pointer} />
-      <div className="arena-wheel-disk" ref={disk} style={{ background: `conic-gradient(${gradient})`, transform: `rotate(${spin.start}deg)` }}>
+    <button type="button" className="arena-wheel-frame" disabled={active} aria-label="Girar roleta" onClick={start}>
+      <span className="arena-wheel-pointer" ref={pointer} aria-hidden />
+      <div className="arena-wheel-disk" ref={disk} aria-hidden style={{ background: `conic-gradient(${gradient})` }}>
         {spin.sectors.map((label, i) => {
           const center = (i + 0.5) * spin.slice * Math.PI / 180;
           const boundary = i * spin.slice * Math.PI / 180;
@@ -65,8 +84,8 @@ export function Wheel({ result, sound, finish }: {
           </div>;
         })}
       </div>
-      <div className="arena-wheel-hub"><Image src="/logosidebar.png" alt="" width={60} height={60} /></div>
-    </div>
-    <p role="status" className="arena-wheel-caption">{stopped ? winner : 'Girando a roleta…'}</p>
+      <span className="arena-wheel-hub" aria-hidden><Image src="/logosidebar.png" alt="" width={60} height={60} /></span>
+    </button>
+    <p role="status" className="arena-wheel-caption">{stopped ? winner : active ? 'Girando a roleta…' : 'Toque na roleta para girar'}</p>
   </div>;
 }
