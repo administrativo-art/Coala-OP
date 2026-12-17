@@ -12,7 +12,7 @@ O cadastro de produção tem 14 milkshakes ativos com etapas de montagem. A fich
 
 1. **Criar sessão.** O organizador busca e seleciona um ou mais colaboradores cadastrados. Também pode adicionar um convidado pelo nome e ajustar a ordem inicial da fila. Cada participante cadastrado fica vinculado ao próprio registro no Coala One. O organizador e os jogadores usam a mesma máquina.
 2. **Chamar o jogador.** A tela mostra a rodada e o nome de quem vai jogar, por exemplo, “Rodada 2 de 5 · Vez de Bruno”. Cada jogador responde a uma pergunta por rodada.
-3. **Girar a roleta.** Na vez do jogador, um carretel vertical no estilo caça-níquel passa pelos desafios e pela opção **Carta surpresa**, quando disponível, e desacelera até parar no resultado sorteado. Cada giro dura **3 segundos**. Se cair em um desafio, a pergunta abre automaticamente e o cronômetro, se houver, começa quando ela aparece. Se cair em Carta surpresa, o jogador escolhe a carta e volta à roleta para sortear o desafio da vez.
+3. **Girar a roleta.** Na vez do jogador, uma roleta circular com setores coloridos, pinos e seletor fixo sorteia os desafios e a opção **Carta surpresa**, quando disponível, e desacelera até parar no resultado sorteado. Cada giro dura **3 segundos**. Se cair em um desafio, a pergunta abre automaticamente e o cronômetro, se houver, começa quando ela aparece. Se cair em Carta surpresa, o jogador escolhe a carta e volta à roleta para sortear o desafio da vez.
 4. **Responder e passar a vez.** O jogo registra a resposta e chama o próximo jogador. Ao completar a fila, inicia a rodada seguinte com o próximo jogador da ordem inicial. Com Ana, Bruno e Carla, a primeira rodada começa com Ana, a segunda com Bruno e a terceira com Carla. São cinco rodadas, com cinco perguntas por pessoa.
 5. **Fechar o placar.** Os acertos valem pontos conforme o desafio. Com as cartas, a proposta é mostrar o placar parcial ao fim de cada rodada e revelar o gabarito no encerramento. Uma sessão com uma pessoa apresenta o resultado e a revisão ao término de suas cinco perguntas.
 
@@ -61,7 +61,7 @@ O jogo registra o efeito da carta com o turno. Os giros e tentativas extras ocup
 
 Em 17/12/2026, o jogo recebeu uma abertura com quatro fotos do acervo Coala e desafios rápidos de identificação do sabor, memória com imagem, verdadeiro ou falso, intruso e medidas. As perguntas usam fichas ativas.
 
-O carretel gira por 3 segundos com cliques sincronizados, desacelera, brilha e sai de cena. Sons diferentes acompanham a passagem da vez, abertura da pergunta, escolha da carta, resposta certa ou errada, placar, Rodada de Ouro e vitória. O botão de som no topo silencia os efeitos imediatamente e guarda a preferência no navegador. A opção de movimento reduzido do dispositivo simplifica as animações.
+A roleta circular gira por 3 segundos. O seletor bate nos pinos com som mecânico sincronizado, desacelera, o resultado brilha e sai de cena. Sons diferentes acompanham a passagem da vez, abertura da pergunta, escolha da carta, resposta certa ou errada, placar, Rodada de Ouro e vitória. O botão de som no topo silencia os efeitos imediatamente e guarda a preferência no navegador. A opção de movimento reduzido do dispositivo simplifica as animações.
 
 O placar mostra as mudanças de posição e as cartas usadas. O relatório final exibe o aproveitamento por pessoa e sabor, com uma opção de iniciar nova sessão priorizando os sabores com erros. O desempenho considera as respostas técnicas, inclusive as tentativas extras, e exclui o duelo. As cartas afetam o placar da sessão. O quiz individual tem classificação própria.
 
@@ -70,6 +70,14 @@ A primeira versão local admite de 1 a 20 jogadores, permite retomar a sessão p
 ## Ordem de implementação
 
 1. Criar a seleção dos participantes e a sessão com avanço de turno e rodada. Identificar o jogador pelo registro de origem ou pela identidade de convidado da sessão. Validar no servidor a vez atual e o registro da resposta, inclusive após recarregar a página ou clicar duas vezes.
-2. Gerar os três formatos a partir das fichas ativas, distribuir cinco desafios por participante e conectar o sorteio ao carretel de 3 segundos. Manter o gabarito no servidor até o encerramento.
+2. Gerar os três formatos a partir das fichas ativas, distribuir cinco desafios por participante e conectar o sorteio à roleta circular de 3 segundos. Manter o gabarito no servidor até o encerramento.
 3. Entregar a pontuação por dificuldade e o placar da sessão. Implementar as cartas e seus efeitos no servidor, com consumo único. Fechar com duelo de desempate e revanche. Aplicar as regras de visibilidade do cadastro de colaboradores e dos resultados.
 4. Testar em ambiente local com uma pessoa e com várias na mesma máquina. Conferir rotação, distribuição dos formatos, tempo do giro, avanço por rodada, pontuação e cartas, empate, revanche, recuperação após recarga e exclusão de fichas arquivadas.
+
+## Ajustes após a primeira publicação
+
+Em 17/12/2026, o operador identificou que o enunciado de Encontre o erro indicava a categoria da resposta e que apenas uma alternativa continha quantidade. O desafio agora usa uma pergunta neutra e quatro instruções com medidas, com uma única instrução alterada. Fichas com poucas medidas oferecem quatro sequências comparáveis, com uma inversão de etapas para identificar.
+
+A roleta circular substitui o carretel. A trajetória do disco, as batidas do seletor e o som usam os mesmos tempos. A tela inicial mostra a sessão aberta com rodada, participante da vez e retomada direta. O identificador da sessão fica no navegador por operador e o servidor verifica seu acesso e validade antes de retornar o jogo.
+
+O painel de desafio centraliza o enunciado e alternativas maiores em cartões, com duas colunas no computador e uma no celular. Ao retomar uma sessão da versão anterior, o servidor atualiza as questões restantes e preserva os pontos e as respostas já registradas.

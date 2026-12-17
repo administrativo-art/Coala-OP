@@ -17,6 +17,42 @@ function choices(product: string, prompt: string, texts: string[], explanation: 
   return { format: 'quick', product, prompt, options, explanation, photo, solution: [options.indexOf(texts[0])] };
 }
 
+const measurePattern = /(?<![\d⁄/.,])(\d+(?:[.,]\d+)?)(?=\s*(?:segundos?|ml|g|voltas?)\b)/i;
+
+function sequenceMistake(product: string, steps: string[]): Puzzle[] {
+  const pairs = [...new Set(steps.slice(0, -1).map((step, i) => step + ' → ' + steps[i + 1]))];
+  if (pairs.length < 3) return [];
+  for (let i = 0; i < steps.length - 1; i++) {
+    const reversed = steps[i + 1] + ' → ' + steps[i];
+    if (pairs.includes(reversed)) continue;
+    const correct = steps[i] + ' → ' + steps[i + 1];
+    const options = shuffled([reversed, ...shuffled(pairs).slice(0, 3)]);
+    return [{ format: 'mistake', product, prompt: 'Qual destas sequências troca a ordem das etapas?', options,
+      solution: [options.indexOf(reversed)], explanation: 'A sequência correta é “' + correct + '”.', photo: null }];
+  }
+  return [];
+}
+
+function mistakePuzzles(product: string, steps: string[]): Puzzle[] {
+  const measured = [...new Set(steps)].filter(text => {
+    const match = text.match(measurePattern);
+    return match && Number(match[1].replace(',', '.')) > 0;
+  });
+  if (measured.length < 4) return sequenceMistake(product, steps);
+  return measured.flatMap(correct => {
+    const altered = correct.replace(measurePattern, value => {
+      const quantity = Number(value.replace(',', '.'));
+      const factor = shuffled([0.5, 1.5, 2])[0];
+      return String(Math.round(quantity * factor * 100) / 100).replace('.', ',');
+    });
+    if (altered === correct || steps.includes(altered)) return [];
+    const alternatives = shuffled(measured.filter(text => text !== correct)).slice(0, 3);
+    const options = shuffled([altered, ...alternatives]);
+    return [{ format: 'mistake' as const, product, prompt: 'Qual destas etapas está incorreta?', options,
+      solution: [options.indexOf(altered)], explanation: 'Na ficha, a etapa correta é “' + correct + '”.', photo: null }];
+  });
+}
+
 export function buildPuzzles(raw: QuizSheet[]): Puzzle[] {
   const sheets = usableSheets(raw).filter(sheet => sheet.steps.length >= 4);
   const puzzles: Puzzle[] = [];
@@ -57,6 +93,7 @@ export function buildPuzzles(raw: QuizSheet[]): Puzzle[] {
         displayName(intruder.name) + ' fica fora dessa ficha.'));
     }
     const steps = sheet.steps.map(step => step.text);
+    puzzles.push(...mistakePuzzles(product, steps));
     for (let start = 0; start <= steps.length - 4; start++) {
       const ordered = steps.slice(start, start + 4);
       if (new Set(ordered).size !== 4) continue;
@@ -64,13 +101,6 @@ export function buildPuzzles(raw: QuizSheet[]): Puzzle[] {
       if (options.every((text, i) => text === ordered[i])) options.reverse();
       puzzles.push({ format: 'order', product, prompt: 'Toque nas etapas na ordem da ficha.', options,
         solution: ordered.map(text => options.indexOf(text)), explanation: ordered.join(' → '), photo: null });
-      const wrong = ordered.findIndex(text => /\b[1-9]\d*\s*(?:segundos?|ml|g|voltas?)\b/i.test(text));
-      if (wrong < 0) continue;
-      const altered = ordered[wrong].replace(/\b[1-9]\d*(?=\s*(?:segundos?|ml|g|voltas?)\b)/i, value => String(Number(value) + 2));
-      if (steps.includes(altered)) continue;
-      const mixed = shuffled(ordered.map((text, i) => i === wrong ? altered : text));
-      puzzles.push({ format: 'mistake', product, prompt: 'Qual etapa tem uma medida diferente da ficha?', options: mixed,
-        solution: [mixed.indexOf(altered)], explanation: 'Na ficha, a etapa correta é “' + ordered[wrong] + '”.', photo: null });
     }
   });
   return puzzles;

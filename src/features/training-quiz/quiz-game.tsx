@@ -1,7 +1,8 @@
 'use client';
 
 import { ArenaGame } from './arena-game';
-import { photos } from './arena';
+import { photos, type Arena } from './arena';
+import { AuthenticatedApiError } from '@/lib/authenticated-api-client';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -51,7 +52,7 @@ function Stage({ children }: { children: React.ReactNode }) {
     <main className="relative min-h-screen overflow-x-clip bg-ds-dark font-ds text-ds-on-dark">
       <div aria-hidden="true" className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rotate-12 rounded-[48px] bg-ds-accent/25" />
       <div aria-hidden="true" className="pointer-events-none absolute -bottom-28 -right-20 h-80 w-80 -rotate-12 rounded-[56px] bg-ds-modal/30" />
-      <div className="relative mx-auto flex min-h-screen w-full max-w-[760px] flex-col px-4 pb-10 pt-5 sm:px-6">{children}</div>
+      <div className="relative mx-auto flex min-h-screen w-full max-w-[1080px] flex-col px-4 pb-10 pt-5 sm:px-6">{children}</div>
     </main>
   );
 }
@@ -126,7 +127,9 @@ function Notice({ tone, children }: { tone: 'danger' | 'info'; children: React.R
 
 // ─── Telas ────────────────────────────────────────────────────────────────────
 
-function Home({ onStart, onArena, starting }: { onStart: () => void; onArena: () => void; starting: boolean }) {
+function Home({ onStart, onArena, onResume, activeSession, starting }: {
+  onStart: () => void; onArena: () => void; onResume: () => void; activeSession: Arena | null; starting: boolean;
+}) {
   return (
     <section aria-labelledby="quiz-title" className="flex flex-1 flex-col justify-center">
       <div className="rounded-ds-modal bg-ds-warm p-6 text-ds-ink shadow-ds-modal sm:p-9">
@@ -134,6 +137,13 @@ function Home({ onStart, onArena, starting }: { onStart: () => void; onArena: ()
         <h1 id="quiz-title" style={GAME_FONT} className="text-[44px] font-extrabold leading-[0.95] tracking-tight sm:text-[56px]">
           Quiz do <span className="text-ds-accent">Shake</span>
         </h1>
+        {activeSession && <section className="quiz-resume" aria-labelledby="resume-title">
+          <div><h2 id="resume-title">Partida em andamento</h2>
+            <p>{activeSession.round > 5 ? 'Desempate' : 'Rodada ' + activeSession.round + ' de 5'} · {activeSession.players.length} jogador(es)</p>
+            <strong>{activeSession.phase === 'board' ? 'Placar da rodada' : 'Vez de ' + activeSession.players[activeSession.seat].name}</strong>
+          </div>
+          <Button onClick={onResume}>Retomar jogo <ArrowRight size={18} /></Button>
+        </section>}
         <div className="my-4 flex justify-center -space-x-4" aria-hidden>
           {Object.values(photos).map((src, index) => <Image key={src} src={src} width={150} height={180} alt=""
             className="max-h-48 w-1/4 object-contain" style={{ transform: `rotate(${index * 6 - 9}deg)` }} />)}
@@ -404,6 +414,34 @@ export function QuizGame() {
   const { firebaseUser, loading: authLoading } = useAuth();
   const api = useAuthenticatedApi();
   const [view, setView] = useState<View>('home');
+  const [savedSession, setSavedSession] = useState<{ uid: string; game: Arena } | null>(null);
+  const [arenaInitial, setArenaInitial] = useState<Arena | null>(null);
+  const activeSession = savedSession?.uid === firebaseUser?.uid ? savedSession?.game ?? null : null;
+  useEffect(() => {
+    if (!firebaseUser || view !== 'home') return;
+    const uid = firebaseUser.uid;
+    const key = 'coala.quiz.session.' + uid;
+    let id: string | null;
+    try { id = sessionStorage.getItem(key) ?? localStorage.getItem(key); } catch { return; }
+    if (!id) return;
+    let cancelled = false;
+    void api<Arena>('/api/treinamento/quiz/sessions', {
+      method: 'POST', json: { id, revision: 0, move: { type: 'resume' } },
+    }).then(game => {
+      if (cancelled) return;
+      if (game.phase === 'finished') {
+        setSavedSession(null);
+        try { sessionStorage.removeItem(key); localStorage.removeItem(key); } catch { /* Optional resume */ }
+      } else setSavedSession({ uid, game });
+    }).catch(failure => {
+      if (cancelled) return;
+      setSavedSession(null);
+      if (failure instanceof AuthenticatedApiError && failure.status === 404) {
+        try { sessionStorage.removeItem(key); localStorage.removeItem(key); } catch { /* Optional resume */ }
+      }
+    });
+    return () => { cancelled = true; };
+  }, [api, firebaseUser, view]);
   const [quiz, setQuiz] = useState<Started | null>(null);
   const [grade, setGrade] = useState<Grade | null>(null);
   const [busy, setBusy] = useState(false);
@@ -503,13 +541,14 @@ export function QuizGame() {
     );
   }
 
-  if (view === 'arena') return <Stage><ArenaGame key={firebaseUser.uid} uid={firebaseUser.uid} close={() => navigate('home')} /></Stage>;
+  if (view === 'arena') return <Stage><ArenaGame key={firebaseUser.uid} uid={firebaseUser.uid} initialGame={arenaInitial} close={() => { setSavedSession(null); navigate('home'); }} /></Stage>;
 
   return (
     <Stage>
       <TopBar view={view} onNavigate={navigate} />
       {error && <Notice tone="danger">{error}</Notice>}
-      {view === 'home' && <Home onArena={() => navigate('arena')} onStart={start} starting={busy} />}
+      {view === 'home' && <Home activeSession={activeSession} onResume={() => { setArenaInitial(activeSession); navigate('arena'); }}
+        onArena={() => { setArenaInitial(null); navigate('arena'); }} onStart={start} starting={busy} />}
       {view === 'play' && quiz && <Play key={quiz.attemptId} questions={quiz.questions} onFinish={finish} submitting={busy} />}
       {view === 'result' && grade && quiz && (
         <Result grade={grade} questions={quiz.questions} onAgain={start} onRanking={() => navigate('ranking')} />

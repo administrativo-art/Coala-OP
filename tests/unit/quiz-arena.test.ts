@@ -4,12 +4,13 @@ import { newMatch, play, publicMatch } from '../../src/features/training-quiz/ar
 import { buildPuzzles } from '../../src/features/training-quiz/arena-questions';
 import { cards, type Card } from '../../src/features/training-quiz/arena';
 import { PERSON_SOURCES } from '../../src/features/privacy/person-inventory';
+import { wheelSpin, WHEEL_DURATION_MS } from '../../src/features/training-quiz/arena-wheel';
 
 const bank = buildPuzzles(['Oreo', 'Nutella', 'Paçoca', 'Limão'].map((name, index) => ({
   id: String(index), name: 'MILKSHAKE ' + name + ' 300ML',
   ingredients: [{ name, quantity: 10 + index, unit: 'g' }],
-  steps: ['Segure o copo.', 'Abra a válvula.', 'Adicione ' + (index + 4) + ' g de ' + name + '.',
-    'Feche a válvula.', 'Bata por 11 segundos.', 'Entregue o copo.'].map(text => ({ text, phaseName: 'Montagem' })),
+  steps: ['Segure o copo de 300 ml.', 'Abra a válvula.', 'Adicione ' + (index + 4) + ' g de ' + name + '.',
+    'Complete com 250 ml de base.', 'Bata por 11 segundos.', 'Entregue o copo.'].map(text => ({ text, phaseName: 'Montagem' })),
 })));
 
 test('cinco rodadas rotativas, um sorteio de cartas e final em dobro, com desempate', () => {
@@ -74,4 +75,55 @@ test('a descoberta separa o organizador dos participantes por UID exato', () => 
   assert.deepEqual(sources.map(source => [source.role, source.field, source.queryMode]), [
     ['actor', 'organizerUid', undefined], ['participant', 'participantUids', 'array-contains'],
   ]);
+});
+
+test('encontre o erro não destaca a única alternativa que contém uma medida', () => {
+  const mistakes = bank.filter(puzzle => puzzle.format === 'mistake');
+  assert.ok(mistakes.length > 0);
+  for (const puzzle of mistakes) {
+    assert.equal(puzzle.prompt, 'Qual destas etapas está incorreta?');
+    assert.equal(puzzle.options.length, 4);
+    assert.equal(new Set(puzzle.options).size, 4);
+    assert.ok(puzzle.options.every(option => /\d+(?:[.,]\d+)?\s*(ml|g|segundos?|voltas?)\b/i.test(option)));
+    assert.equal(puzzle.solution.length, 1);
+    assert.ok(puzzle.explanation.includes('Na ficha, a etapa correta'));
+  }
+});
+
+test('a roleta para no setor escolhido e o seletor desacelera em três segundos', () => {
+  const labels = ['Pergunta rápida', 'Monte o copo', 'Carta surpresa', 'Encontre o erro'];
+  for (const available of [labels, labels.slice(0, 2), labels.slice(0, 1)]) {
+    for (const winner of available) {
+      const spin = wheelSpin(available, winner);
+      assert.equal(WHEEL_DURATION_MS, 3000);
+      assert.equal(spin.sectors[spin.selected], winner);
+      const centerAtRest = (spin.end + (spin.selected + 0.5) * spin.slice) % 360;
+      assert.ok(Math.abs(centerAtRest) < 0.000001);
+      assert.ok(spin.end - spin.start >= 4 * 360);
+      assert.ok(spin.ticks.length >= 25);
+      assert.ok(spin.ticks[0] > 0 && spin.ticks.at(-1)! < 3);
+      const intervals = spin.ticks.map((time, index) => time - (spin.ticks[index - 1] ?? 0));
+      assert.ok(intervals.slice(1).every((duration, index) => duration > intervals[index]));
+    }
+  }
+});
+
+test('fichas com poucas medidas continuam oferecendo quatro alternativas comparáveis', () => {
+  const steps = ['Pegue o copo.', 'Verifique a limpeza.', 'Adicione o ingrediente.', 'Bata a mistura.', 'Entregue o copo.'];
+  const simple = ['Oreo', 'Nutella', 'Paçoca', 'Limão'].map((name, i) => ({
+    id: String(i), name, ingredients: [{ name, quantity: 10, unit: 'g' }],
+    steps: steps.map(text => ({ text, phaseName: 'Montagem' })),
+  }));
+  const puzzles = buildPuzzles(simple);
+  assert.doesNotThrow(() => newMatch('legacy', ['Ana'], puzzles));
+  const mistakes = puzzles.filter(puzzle => puzzle.format === 'mistake');
+  assert.ok(mistakes.length > 0);
+  const realPairs = new Set(steps.slice(0, -1).map((step, i) => step + ' → ' + steps[i + 1]));
+  for (const puzzle of mistakes) {
+    assert.equal(puzzle.options.length, 4);
+    assert.equal(new Set(puzzle.options).size, 4);
+    assert.ok(puzzle.options.every(option => option.includes(' → ')));
+    assert.equal(puzzle.options.filter(option => !realPairs.has(option)).length, 1);
+    assert.equal(realPairs.has(puzzle.options[puzzle.solution[0]]), false);
+  }
 });
