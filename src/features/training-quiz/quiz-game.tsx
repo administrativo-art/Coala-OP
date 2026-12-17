@@ -1,5 +1,7 @@
 'use client';
 
+import { ArenaGame } from './arena-game';
+import { photos } from './arena';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,7 +32,7 @@ type RankingEntry = {
   attempts: number;
 };
 
-type View = 'home' | 'play' | 'result' | 'ranking';
+type View = 'arena' | 'home' | 'play' | 'result' | 'ranking';
 
 const GAME_FONT = { fontFamily: "'Baloo 2', system-ui, sans-serif" } as const;
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -46,7 +48,7 @@ function levelFor(percent: number) {
 
 function Stage({ children }: { children: React.ReactNode }) {
   return (
-    <main className="relative min-h-screen overflow-hidden bg-ds-dark font-ds text-ds-on-dark">
+    <main className="relative min-h-screen overflow-x-clip bg-ds-dark font-ds text-ds-on-dark">
       <div aria-hidden="true" className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rotate-12 rounded-[48px] bg-ds-accent/25" />
       <div aria-hidden="true" className="pointer-events-none absolute -bottom-28 -right-20 h-80 w-80 -rotate-12 rounded-[56px] bg-ds-modal/30" />
       <div className="relative mx-auto flex min-h-screen w-full max-w-[760px] flex-col px-4 pb-10 pt-5 sm:px-6">{children}</div>
@@ -124,7 +126,7 @@ function Notice({ tone, children }: { tone: 'danger' | 'info'; children: React.R
 
 // ─── Telas ────────────────────────────────────────────────────────────────────
 
-function Home({ onStart, starting }: { onStart: () => void; starting: boolean }) {
+function Home({ onStart, onArena, starting }: { onStart: () => void; onArena: () => void; starting: boolean }) {
   return (
     <section aria-labelledby="quiz-title" className="flex flex-1 flex-col justify-center">
       <div className="rounded-ds-modal bg-ds-warm p-6 text-ds-ink shadow-ds-modal sm:p-9">
@@ -132,18 +134,17 @@ function Home({ onStart, starting }: { onStart: () => void; starting: boolean })
         <h1 id="quiz-title" style={GAME_FONT} className="text-[44px] font-extrabold leading-[0.95] tracking-tight sm:text-[56px]">
           Quiz do <span className="text-ds-accent">Shake</span>
         </h1>
-        <p className="mt-4 max-w-[46ch] text-[15px] text-ds-ink-muted">
-          Ingredientes, quantidades e a ordem da montagem, tudo tirado das fichas técnicas. Acerte o máximo e suba no placar.
-        </p>
-        <ul className="mt-5 flex flex-wrap gap-2 text-[12.5px] font-bold">
-          {['10 perguntas', '4 alternativas', 'Nota no placar'].map((chip) => (
-            <li key={chip} className="rounded-ds-pill bg-ds-accent-soft px-3 py-1.5 text-ds-accent-ink">{chip}</li>
-          ))}
-        </ul>
-        <Button type="button" onClick={onStart} disabled={starting} className="mt-8 h-12 w-full rounded-ds-btn-lg text-[15px] font-extrabold sm:w-auto sm:px-10">
-          {starting ? 'Preparando as perguntas…' : 'Começar quiz'}
-          <ArrowRight aria-hidden="true" size={18} />
-        </Button>
+        <div className="my-4 flex justify-center -space-x-4" aria-hidden>
+          {Object.values(photos).map((src, index) => <Image key={src} src={src} width={150} height={180} alt=""
+            className="max-h-48 w-1/4 object-contain" style={{ transform: `rotate(${index * 6 - 9}deg)` }} />)}
+        </div>
+        <p className="mb-5 text-ds-ink-muted">5 rodadas de desafios com roleta, cartas e uma final em dobro. Joguem na mesma máquina.</p>
+        <div className="flex flex-wrap gap-3">
+          <Button disabled={starting} onClick={onArena} className="h-12 px-8">Criar sessão <ArrowRight size={18} /></Button>
+          <Button variant="ds-secondary" onClick={onStart} disabled={starting} className="h-12">
+            {starting ? 'Preparando…' : 'Quiz individual · 10 perguntas'}
+          </Button>
+        </div>
       </div>
     </section>
   );
@@ -502,11 +503,13 @@ export function QuizGame() {
     );
   }
 
+  if (view === 'arena') return <Stage><ArenaGame key={firebaseUser.uid} uid={firebaseUser.uid} close={() => navigate('home')} /></Stage>;
+
   return (
     <Stage>
       <TopBar view={view} onNavigate={navigate} />
       {error && <Notice tone="danger">{error}</Notice>}
-      {view === 'home' && <Home onStart={start} starting={busy} />}
+      {view === 'home' && <Home onArena={() => navigate('arena')} onStart={start} starting={busy} />}
       {view === 'play' && quiz && <Play key={quiz.attemptId} questions={quiz.questions} onFinish={finish} submitting={busy} />}
       {view === 'result' && grade && quiz && (
         <Result grade={grade} questions={quiz.questions} onAgain={start} onRanking={() => navigate('ranking')} />

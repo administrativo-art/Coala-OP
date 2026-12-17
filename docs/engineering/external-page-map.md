@@ -8,7 +8,7 @@ Este mapa manual liga as **22 páginas** do [inventário gerado](surface-invento
 | [`/aso/candidato/[token]`](../../src/app/aso/candidato/%5Btoken%5D/page.tsx) | [ASO de integração](flows/onboarding-aso.md) | Consulta e upload por token via `/api/hr/aso/candidate/[token]`. |
 | [`/aso/clinica/[token]`](../../src/app/aso/clinica/%5Btoken%5D/page.tsx) | [ASO de integração](flows/onboarding-aso.md) | Agendamento por clínica via `/api/hr/aso/clinic/[token]`. |
 | [`/catalogo`](../../src/app/catalogo/page.tsx) | [Catálogo](flows/catalog.md) | `CatalogoView`; conferir acesso à API. |
-| [`/treinamento/quiz`](../../src/app/treinamento/quiz/page.tsx) | [Quiz de treinamento](flows/training-quiz.md) | `QuizGame`; login do colaborador e APIs em `/api/treinamento/quiz`. |
+| [`/treinamento/quiz`](../../src/app/treinamento/quiz/page.tsx) | [Quiz de treinamento](flows/training-quiz.md) | `QuizGame` e `ArenaGame` com login do colaborador, quiz individual e competição por turnos em `/api/treinamento/quiz/sessions`. |
 | [`/contador/ficha-registro/[token]`](../../src/app/contador/ficha-registro/%5Btoken%5D/page.tsx) | [Contador da integração](flows/onboarding-accountant.md) | Upload da ficha via `/api/hr/accountant/[token]`. |
 | [`/desligamento/contabilidade/[token]`](../../src/app/desligamento/contabilidade/%5Btoken%5D/page.tsx) | [Contador do desligamento](flows/termination-notice-accountant.md) | Resposta externa por token. |
 | [`/desligamento/documentos/[token]`](../../src/app/desligamento/documentos/%5Btoken%5D/page.tsx) | [Documentos do desligamento](flows/termination-audit-payment-closure.md) | Entrega/consulta externa de documentos. |

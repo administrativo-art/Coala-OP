@@ -193,3 +193,32 @@ test('o ranking ordena pela melhor nota e só mostra o workspace consultado', as
   assert.ok(ranking[0].bestPercent > ranking[1].bestPercent && ranking[1].bestPercent > ranking[2].bestPercent);
   assert.equal(ranking.some((entry) => entry.displayName === 'Zed'), false);
 });
+
+test('sessão protege o organizador, revisões e descoberta dos participantes', async () => {
+  const { runArena } = await import('../../src/features/training-quiz/arena.server.ts');
+  const owner = { userDoc: { id: RUN + '-host', username: 'Host' }, workspace_id: 'coala', isDefaultAdmin: true };
+  const participant = RUN + '-participant';
+  const id = randomUUID();
+  await dbAdmin.collection('users').doc(participant).set({ username: 'Outro', isActive: true, workspaceId: 'coala' });
+  const entries = [{ uid: participant }, { guest: 'Convidado' }];
+  const restricted = { ...owner, isDefaultAdmin: false, permissions: { settings: { manageUsers: false } } };
+  await assert.rejects(() => runArena(restricted, { id, entries }), { kind: 'NOT_FOUND' });
+  const initial = await runArena(owner, { id, entries });
+  assert.equal(initial.players.length, 2);
+  assert.equal(initial.phase, 'ready');
+  assert.equal('bank' in initial, false);
+  const sessions = dbAdmin.collection('trainingQuizSessions');
+  const found = await sessions.where('participantUids', 'array-contains', participant).limit(1).get();
+  assert.equal(found.docs[0].id, id);
+  assert.equal(found.docs[0].get('organizerUid'), owner.userDoc.id);
+  assert.deepEqual(found.docs[0].get('participantUids'), [participant]);
+  const command = { id, revision: 0, move: { type: 'spin' } };
+  const other = { ...owner, userDoc: { id: participant, username: 'Outro' } };
+  await assert.rejects(() => runArena(other, command), { kind: 'NOT_FOUND' });
+  const concurrent = await Promise.allSettled([runArena(owner, command), runArena(owner, command)]);
+  assert.equal(concurrent.filter(result => result.status === 'fulfilled').length, 1);
+  const resumed = await runArena(owner, { id, revision: 0, move: { type: 'resume' } });
+  assert.equal(resumed.revision, 1);
+  assert.equal(resumed.phase, 'question');
+  assert.equal('solution' in resumed.question, false);
+});

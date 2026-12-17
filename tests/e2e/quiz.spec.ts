@@ -1,0 +1,74 @@
+import { expect, test } from '@playwright/test';
+import { E2E_USER } from './support/global-setup';
+
+test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.addInitScript(() => {
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (when = 0) {
+      const count = Number(document.documentElement.dataset.quizTones || 0);
+      document.documentElement.dataset.quizTones = String(count + 1);
+      start.call(this, when);
+    };
+  });
+  const toneCount = () => page.evaluate(() => Number(document.documentElement.dataset.quizTones || 0));
+  await page.goto('/login');
+  await page.getByLabel('E-mail').fill(E2E_USER.email);
+  await page.getByLabel('Senha').fill(E2E_USER.password);
+  await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+  await expect(page.getByRole('button', { name: 'Entrar no sistema' })).toBeHidden();
+  await page.goto('/treinamento/quiz');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Criar sessão').click();
+  await page.getByLabel('Buscar colaborador ou incluir convidado').fill('Jogador teste');
+  await page.getByText('+ Convidado · Jogador teste').click();
+  await button('Iniciar partida').click();
+  await expect(page.getByRole('heading', { name: 'Vez de Jogador teste' })).toBeVisible();
+  let drew = false;
+  for (let round = 1; round <= 5; round++) {
+    await button('Girar roleta').click();
+    await expect(page.locator('.arena-reel')).toBeVisible();
+    if (round === 1) {
+      await expect.poll(toneCount).toBeGreaterThanOrEqual(25);
+      await button('Desligar som').click();
+      await expect(button('Ligar som')).toBeVisible();
+      const atMute = await toneCount();
+      await expect(page.locator('.arena-tag')).toBeVisible();
+      expect(await toneCount()).toBe(atMute);
+    }
+    await expect(page.locator('.arena-card, .arena-tag').first()).toBeVisible();
+    if (await page.locator('.arena-card').count()) {
+      expect(drew).toBeFalsy();
+      drew = true;
+      await page.locator('.arena-card').first().click();
+      await button('Girar roleta').click();
+    }
+    const tag = page.locator('.arena-tag');
+    await expect(tag).toBeVisible();
+    if (round === 1) {
+      const previous = await tag.innerText();
+      await page.reload();
+      await button('Criar sessão').click();
+      await expect(button('Ligar som')).toBeVisible();
+      await button('Retomar última sessão').click();
+      await expect(tag).toHaveText(previous);
+      await button('Ligar som').click();
+    }
+    if (round === 5) await expect(tag).toContainText('6 pts');
+    const options = page.locator('.arena-options button');
+    await options.first().click();
+    if ((await tag.innerText()).includes('Monte o copo')) {
+      for (let i = 1; i < 4; i++) await options.nth(i).click();
+    }
+    const beforeAnswer = await toneCount();
+    await button('Confirmar resposta').click();
+    await expect(page.locator('.arena-result')).toBeVisible();
+    expect(await toneCount()).toBeGreaterThan(beforeAnswer);
+    await button('Continuar').click();
+    if (round < 5) await button(round === 4 ? 'Rodada de Ouro' : 'Próxima rodada').click();
+  }
+  expect(drew).toBeTruthy();
+  await expect(page.getByText('Treino concluído')).toBeVisible();
+  await page.getByText('Desempenho por milkshake').click();
+  await expect(page.getByText(/\d+\/\d+ \(\d+%\)/).first()).toBeVisible();
+});

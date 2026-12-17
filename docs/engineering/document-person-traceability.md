@@ -10,6 +10,8 @@
 
 `trainingQuizAttempts` e `trainingQuizScores` (banco principal) pertencem ao colaborador autenticado: `userRef = { namespace: "main.users", id: <UID do token> }`, papel `subject`, ambas `live` no inventário (`training-quiz-attempt-subjects`, `training-quiz-score-subjects`), com consulta exata por `userRef.id`, política `people` e escopo `record-workspace`. Escrita só pela API; regras do Firestore negam o SDK. `displayName` do placar é cópia de exibição, não identidade. Retenção sem TTL: prazo de guarda e efeito do desligamento ficam como pendência de decisão. Guia: [Quiz de treinamento](flows/training-quiz.md).
 
+A sessão de treinamento usa `trainingQuizSessions` no banco principal. O organizador é ator em `organizerUid`. Colaboradores são participantes em `participantUids` por consulta exata array-contains. As duas fontes usam `main.users`, política people, workspace do registro e retenção da fonte. Convidados recebem identificador aleatório local à sessão, por vaga, sem associação de nome a conta. O acesso à partida expira em duas horas.
+
 O quiz lê `productSimulations`, cujo autor (`userId`, `updatedBy`, `historicoAlteracoes[].userId/username`) é pessoa legada sem consulta exata: registrada como lacuna `product-simulation-authors-gap` (`legacy_gap`). A leitura do quiz usa projeção (`name`, `isArchived`, `ppo.assemblyInstructions`) e não traz esses campos. `productSimulationItems` foi classificada como não pessoal (só IDs de ficha e insumo, quantidade e unidade).
 
 ## Captura documental de sangria — 14/12/2026

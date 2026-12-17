@@ -1,6 +1,16 @@
 # Quiz de treinamento (milkshakes)
 
-**Estado:** implementação local em 17/12/2026, sem commit e sem deploy. Serviço e transações testados no emulador do Firestore; as rotas HTTP com token real e a tela no navegador ainda não foram verificadas (ver *Verificação*).
+## Sessões por rodadas · implementação local em 17/12/2026
+
+Em [QuizGame](../../../src/features/training-quiz/quiz-game.tsx), Criar sessão abre o [jogo por turnos](../../../src/features/training-quiz/arena-game.tsx). O [plano](../../planos/plano-quiz-milkshakes-em-rodadas.md) detalha os desafios e as cartas. A tela usa o diretório de colaboradores ativos autorizado, permite nomes de convidados e guarda só o identificador da sessão por operador na aba e a preferência de áudio no navegador.
+
+A [API de sessões](../../../src/app/api/treinamento/quiz/sessions/route.ts) usa POST e valida o corpo estrito. A [operação](../../../src/features/training-quiz/arena.server.ts) exige colaborador ativo, workspace correto e identidade do organizador. Criar ou retomar com terceiros exige acesso ao diretório e às unidades dos participantes. A autorização usa as permissões existentes. Convidados têm UUID limitado à partida. O servidor confere a revisão a cada ação e guarda uma cópia dos desafios com o gabarito. O [motor](../../../src/features/training-quiz/arena-engine.ts) revela o resultado da vez e libera a revisão detalhada no encerramento. O placar de competição pertence à sessão.
+
+A coleção principal `trainingQuizSessions` tem acesso exclusivo do servidor, consulta por ID, expiração de acesso em duas horas e retenção pela política da fonte. A expiração lógica não exclui o documento. O relatório de treino usa respostas de cada sabor e a revanche acontece na tela de revisão. O custo de uma sessão de quatro pessoas sem empate inclui 1 criação, 60 transições para 20 perguntas, 8 para cartas, 4 avanços de rodada e até 4 usos de cartas, em geral 77 leituras de sessão e 77 escritas além de autenticação, diretório e fichas. Não há polling.
+
+## Quiz individual publicado em 17/12/2026
+
+A publicação do quiz individual foi confirmada no registro de promoção de produção `e7d9e07d2`. A conferência das fichas em 17/12 após o cadastro da montagem de Limão confirmou etapas nos 14 sabores ativos. Os números abaixo registram o levantamento inicial.
 
 ## Decisões de Tiago (17/12/2026)
 

@@ -1,5 +1,9 @@
 # Acesso, privacidade e entradas compartilhadas
 
+## Sessões de treinamento
+
+O [quiz por rodadas](flows/training-quiz.md) aceita convidados locais à sessão e colaboradores ativos visíveis ao organizador pelo diretório e pelas unidades autorizadas. Apenas o organizador autenticado no workspace da partida recebe a sessão. A API controla ações e revisões. Resultados de convidados ficam limitados à partida.
+
 15/12/2026 — A [prévia de substituição de boleto](flows/payment-requests.md#prévia-bancária-de-substituição--somente-leitura) exige sessão ativa, leitura financeira/de pedidos e permissão de refresh, com workspace e ID exato. O GET consulta a observação bancária e devolve somente DTO limitado; não persiste journal ou observação e não cancela/envia. A CLI reutiliza sua sessão oficial e imprime o DTO validado, sem payload, linha/CNPJ completos, autenticação ou NSU. Falhas de cancel-and-replace preservam apenas os campos limitados do envelope público conhecido, sem repetir POST para diagnóstico.
 
 ## Originais de sangria — candidata de 14/12/2026
