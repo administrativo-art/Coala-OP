@@ -127,7 +127,7 @@ function Notice({ tone, children }: { tone: 'danger' | 'info'; children: React.R
 function Home({ onStart, starting }: { onStart: () => void; starting: boolean }) {
   return (
     <section aria-labelledby="quiz-title" className="flex flex-1 flex-col justify-center">
-      <div className="rounded-ds-modal bg-ds-surface-warm p-6 text-ds-ink shadow-ds-modal sm:p-9">
+      <div className="rounded-ds-modal bg-ds-warm p-6 text-ds-ink shadow-ds-modal sm:p-9">
         <p className="mb-2 text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-ds-accent-ink">Linha Milkshake</p>
         <h1 id="quiz-title" style={GAME_FONT} className="text-[44px] font-extrabold leading-[0.95] tracking-tight sm:text-[56px]">
           Quiz do <span className="text-ds-accent">Shake</span>
@@ -203,7 +203,7 @@ function Play({
       </div>
       <ProgressSegments total={questions.length} answered={answered} current={index} />
 
-      <div className="mt-6 rounded-ds-modal bg-ds-surface-warm p-5 text-ds-ink shadow-ds-modal sm:p-8">
+      <div className="mt-6 rounded-ds-modal bg-ds-warm p-5 text-ds-ink shadow-ds-modal sm:p-8">
         <p className="mb-2 text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-ds-accent-ink">{question.productName}</p>
         <h2 id="question-title" style={GAME_FONT} className="text-[24px] font-extrabold leading-[1.1] sm:text-[30px]">
           {question.prompt}
@@ -263,7 +263,7 @@ function ScoreRing({ percent }: { percent: number }) {
   return (
     <div className="relative h-36 w-36 shrink-0">
       <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90" aria-hidden="true">
-        <circle cx="64" cy="64" r={radius} fill="none" strokeWidth="12" className="stroke-ds-surface-seg" />
+        <circle cx="64" cy="64" r={radius} fill="none" strokeWidth="12" className="stroke-ds-seg" />
         <circle
           cx="64"
           cy="64"
@@ -288,7 +288,7 @@ function Result({ grade, questions, onAgain, onRanking }: { grade: Grade; questi
   const byId = useMemo(() => new Map(questions.map((q) => [q.id, q])), [questions]);
   return (
     <section aria-labelledby="result-title" className="space-y-5">
-      <div className="rounded-ds-modal bg-ds-surface-warm p-6 text-ds-ink shadow-ds-modal sm:p-8">
+      <div className="rounded-ds-modal bg-ds-warm p-6 text-ds-ink shadow-ds-modal sm:p-8">
         <div className="flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
           <ScoreRing percent={grade.percent} />
           <div>
@@ -315,7 +315,7 @@ function Result({ grade, questions, onAgain, onRanking }: { grade: Grade; questi
           const question = byId.get(detail.questionId);
           const selectedText = question?.options.find((option) => option.id === detail.selectedOptionId)?.text ?? 'Sem resposta';
           return (
-            <li key={detail.questionId} className="rounded-ds-card bg-ds-surface-warm p-4 text-ds-ink">
+            <li key={detail.questionId} className="rounded-ds-card bg-ds-warm p-4 text-ds-ink">
               <div className="flex items-start gap-3">
                 <span
                   className={cn(
@@ -377,7 +377,7 @@ function Ranking({ entries, loading, error }: { entries: RankingEntry[] | null; 
                 key={entry.position}
                 className={cn(
                   'flex items-center gap-3 rounded-ds-btn-lg px-4 py-3',
-                  mine ? 'bg-ds-accent text-white' : 'bg-ds-surface-warm text-ds-ink',
+                  mine ? 'bg-ds-accent text-white' : 'bg-ds-warm text-ds-ink',
                 )}
               >
                 <span style={GAME_FONT} className="w-8 text-[20px] font-extrabold">{entry.position}º</span>
@@ -491,7 +491,7 @@ export function QuizGame() {
   if (!firebaseUser) {
     return (
       <Stage>
-        <div className="m-auto max-w-[420px] rounded-ds-modal bg-ds-surface-warm p-7 text-center text-ds-ink">
+        <div className="m-auto max-w-[420px] rounded-ds-modal bg-ds-warm p-7 text-center text-ds-ink">
           <h1 style={GAME_FONT} className="text-[30px] font-extrabold leading-none">Entre para jogar</h1>
           <p className="mt-3 text-[14px] text-ds-ink-muted">O quiz registra sua nota no placar, por isso precisa do seu login do Coala One.</p>
           <Button asChild className="mt-6 h-12 w-full rounded-ds-btn-lg font-extrabold">
