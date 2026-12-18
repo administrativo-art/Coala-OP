@@ -19,6 +19,9 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
   await expect(page.getByRole('button', { name: 'Entrar no sistema' })).toBeHidden();
   await page.goto('/treinamento/quiz');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Guia do jogo').click();
+  await expect(page.getByRole('dialog', { name: 'Guia do Quiz do Shake' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await button('Criar sessão').click();
   await page.getByLabel('Buscar colaborador ou incluir convidado').fill('Jogador teste');
   await page.getByText('+ Convidado · Jogador teste').click();
@@ -117,4 +120,9 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
   await expect(page.getByText('Treino concluído')).toBeVisible();
   await page.getByText('Desempenho por milkshake').click();
   await expect(page.getByText(/\d+\/\d+ \(\d+%\)/).first()).toBeVisible();
+  await button('← Quiz do Shake').click();
+  await button('Placar').click();
+  await expect(page.getByRole('heading', { name: 'Partidas que você organizou' })).toBeVisible();
+  await expect(page.getByText(/Jogador teste · \d+ pts · Vitória/)).toBeVisible();
+  await expect(page.getByText('Nenhum quiz individual concluído.')).toBeVisible();
 });

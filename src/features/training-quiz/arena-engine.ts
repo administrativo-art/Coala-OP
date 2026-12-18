@@ -9,6 +9,7 @@ export type Match = Arena & {
   drawn: number[];
   queue: number[];
   cardRounds: number[];
+  duelists?: number[];
   started: number;
   history: Review[];
 };
@@ -89,6 +90,13 @@ function spin(match: Match, player: Player) {
   draw(match, match.round >= 5 ? 'order' : shuffled(player.remaining)[0]);
 }
 
+function removePoints(match: Match, target: Player) {
+  const amount = Math.min(2, target.points);
+  target.points -= amount;
+  match.message = target.name + ' perdeu ' + amount + ' ponto(s).';
+  return amount;
+}
+
 function activateCard(match: Match, player: Player, move: Extract<Move, { type: 'use' }>) {
   const card = player.card;
   if (match.phase !== 'question' || !card || player.frozen || match.round > 5 || !match.question) invalid();
@@ -102,10 +110,8 @@ function activateCard(match: Match, player: Player, move: Extract<Move, { type: 
       target.frozen = true;
       match.message = 'Carta de ' + target.name + ' bloqueada por uma vez.';
     } else {
-      const amount = Math.min(2, target.points);
-      target.points -= amount;
+      const amount = removePoints(match, target);
       if (card === 'steal') player.points += amount;
-      match.message = target.name + ' perdeu ' + amount + ' ponto(s).';
     }
   } else if (card === 'swap' || card === 'spin') {
     const options = player.remaining.filter(item => item !== format);
@@ -172,13 +178,20 @@ function advance(match: Match) {
       }
       if (match.round >= 5) {
         const leaders = results.filter(item => item.rank === 1).map(item => item.seat);
-        if (match.round === 5 && leaders.length > 1) {
-          match.queue = leaders;
+        let finalists = leaders;
+        if (match.round > 5) {
+          // Older sessions entering their first duel may only have the original leaders.
+          const entrants = match.duelists ?? leaders;
+          const hits = match.history.slice(-entrants.length).filter(turn => turn.correct).map(turn => turn.seat);
+          finalists = hits.length ? hits : entrants;
+        }
+        if (finalists.length > 1) {
+          match.duelists = [...finalists];
+          match.queue = [...finalists];
           match.phase = 'board';
           return;
         }
-        const successful = match.history.filter(item => item.duel && item.correct).map(item => item.seat);
-        match.winners = successful.length ? successful : leaders;
+        match.winners = finalists;
         match.phase = 'finished';
         return;
       }
@@ -201,7 +214,16 @@ export function play(match: Match, move: Move): Arena {
     case 'spin': spin(match, player); break;
     case 'pick':
       if (match.phase !== 'cards' || !match.offers.includes(move.card)) invalid();
-      player.card = move.card;
+      if (move.target !== undefined) {
+        const target = match.players[move.target];
+        if (move.card !== 'remove' || !target || target === player || player.used || player.frozen) invalid('Selecione outro jogador.');
+        removePoints(match, target);
+        player.used = move.card;
+        match.effect = move.card;
+      } else {
+        if (move.card === 'remove' && !player.frozen) invalid('Selecione de quem tirar os pontos.');
+        player.card = move.card;
+      }
       match.offers = [];
       match.phase = 'ready';
       break;

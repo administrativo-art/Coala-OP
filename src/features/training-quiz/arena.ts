@@ -67,7 +67,7 @@ export type Arena = {
 };
 export type Move =
   | { type: 'spin' | 'next' | 'resume' }
-  | { type: 'pick'; card: Card }
+  | { type: 'pick'; card: Card; target?: number }
   | { type: 'use'; target?: number; format?: Format }
   | { type: 'answer'; answer: number[] };
 export const photos: Record<string, string> = {

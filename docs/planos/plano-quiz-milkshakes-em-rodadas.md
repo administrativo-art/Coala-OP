@@ -54,7 +54,7 @@ O jogo registra o efeito da carta com o turno. Os giros e tentativas extras ocup
 
 ## Desempate e revanche
 
-- **Duelo de desempate.** Se houver empate pela liderança, os empatados fazem um desafio extra na mesma máquina, um de cada vez. O jogo mostra o acerto ou erro de cada jogador e anuncia a vitória ao terminar o duelo. Persistindo o empate, os líderes que acertaram dividem a vitória. Se todos errarem, todos os líderes dividem a vitória.
+- **Duelo de desempate.** Os empatados na liderança giram e respondem uma vez por rodada. Se todos acertarem ou todos errarem, os mesmos jogadores giram novamente. Se apenas parte deles acertar, só quem acertou continua. O duelo termina quando uma única pessoa acerta na rodada.
 - **Revanche dos erros.** Depois do resultado, cada pessoa pode refazer as próprias questões erradas e conferir a explicação da ficha. A pontuação final é preservada.
 
 ## Apresentação, som e aprendizado

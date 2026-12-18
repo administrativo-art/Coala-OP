@@ -1,4 +1,5 @@
 import 'server-only';
+import { FieldPath } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { canReadUsersDirectory } from '@/features/auth/users-directory-access';
@@ -19,7 +20,7 @@ const move = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('resume') }),
   z.strictObject({ type: z.literal('next') }),
   z.strictObject({ type: z.literal('use'), target: z.number().int().min(0).max(19).optional(), format: z.enum(formatsKeys()).optional() }),
-  z.strictObject({ type: z.literal('pick'), card: z.enum(Object.keys(cards) as [keyof typeof cards, ...(keyof typeof cards)[]]) }),
+  z.strictObject({ type: z.literal('pick'), target: z.number().int().min(0).max(19).optional(), card: z.enum(Object.keys(cards) as [keyof typeof cards, ...(keyof typeof cards)[]]) }),
   z.strictObject({ type: z.literal('answer'), answer: z.array(z.number().int().min(0).max(3)).min(1).max(4) }),
 ]);
 function formatsKeys() {
@@ -66,6 +67,37 @@ type RecordData = {
   match: Match;
   expiresAt: number;
 };
+
+/** Read scoreboard fields only. The organizer and roster checks also apply to historical results. */
+export async function loadArenaScores(actor: ServerUserContext, cursor?: string) {
+  if (actor.workspace_id !== WORKSPACE_ID) denied();
+  const pageSize = 12;
+  const query = dbAdmin.collection('trainingQuizSessions')
+    .where('organizerUid', '==', actor.userDoc.id)
+    .where('workspaceId', '==', actor.workspace_id)
+    .where('match.phase', '==', 'finished')
+    .orderBy(FieldPath.documentId())
+    .select('entries', 'match.players', 'match.winners');
+  const snapshot = await (cursor ? query.startAfter(cursor) : query).limit(pageSize + 1).get();
+  const page = snapshot.docs.slice(0, pageSize);
+  const scores = [];
+  for (const doc of page) {
+    const data = doc.data() as Pick<RecordData, 'entries'> & { match: Pick<Match, 'players' | 'winners'> };
+    try {
+      await roster(actor, data.entries);
+    } catch (error) {
+      if (error instanceof AppError && (error.code === 'TRAINING_QUIZ_SESSION_MISSING' || error.code === 'TRAINING_QUIZ_INVALID_TURN')) continue;
+      throw error;
+    }
+    scores.push({
+      id: doc.id,
+      startedAt: doc.createTime.toMillis(),
+      players: data.match.players.map(({ name, points }, seat) => ({ name, points, winner: data.match.winners.includes(seat) }))
+        .sort((a, b) => Number(b.winner) - Number(a.winner) || b.points - a.points),
+    });
+  }
+  return { scores, nextCursor: snapshot.size > pageSize ? page.at(-1)!.id : null };
+}
 
 export async function runArena(actor: ServerUserContext, input: ArenaInput) {
   if (actor.workspace_id !== WORKSPACE_ID) denied();
