@@ -33,9 +33,18 @@ export function newMatch(id: string, names: string[], bank: Puzzle[]): Match {
   };
 }
 
+function canFreeze(match: Match, seat: number) {
+  const target = match.players[seat];
+  return Boolean(target && seat !== match.seat && !target.used && !target.frozen &&
+    (match.round < 5 || match.queue.includes(seat)));
+}
+
 export function publicMatch(match: Match): Arena {
   const { id, revision, players, round, seat, phase, offers, question, hint, effect, message, feedback, winners } = match;
   return { id, revision, players, round, seat, phase, offers, question, hint, effect, message, feedback, winners,
+    ...(phase === 'question' && players[seat].card === 'freeze'
+      ? { freezeTargets: players.flatMap((_, index) => canFreeze(match, index) ? [index] : []) }
+      : {}),
     reviews: phase === 'finished' ? match.history : [] };
 }
 
@@ -79,7 +88,7 @@ function spin(match: Match, player: Player) {
   if (match.phase !== 'ready') invalid();
   if (match.round === match.cardRounds[match.seat] && !player.card && !player.used) {
     const pool = (Object.keys(cards) as Card[]).filter(card => {
-      if (match.players.length === 1 && (targeted.includes(card) || card === 'help')) return false;
+      if (match.players.length === 1 && targeted.includes(card)) return false;
       if (card === 'swap' && new Set(player.remaining).size < 2) return false;
       return true;
     });
@@ -106,9 +115,11 @@ function activateCard(match: Match, player: Player, move: Extract<Move, { type: 
     const target = match.players[move.target ?? -1];
     if (!target || target === player) invalid('Selecione outro jogador.');
     if (card === 'freeze') {
-      if (target.used || target.frozen || (match.round === 5 && !match.queue.includes(move.target!))) invalid('Escolha alguém que ainda possa usar uma carta.');
+      if (!canFreeze(match, move.target ?? -1)) invalid('Escolha alguém que ainda possa usar uma carta.');
       target.frozen = true;
       match.message = 'Carta de ' + target.name + ' bloqueada por uma vez.';
+    } else if (card === 'help') {
+      match.message = target.name + ' pode ajudar. Conversem sobre a resposta e confirme sua escolha.';
     } else {
       const amount = removePoints(match, target);
       if (card === 'steal') player.points += amount;

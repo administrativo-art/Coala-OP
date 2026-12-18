@@ -5,6 +5,7 @@ import { Check, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuthenticatedApi } from '@/hooks/use-authenticated-api';
 import { cards, standings, type Arena, type Entry, type Move } from './arena';
+import { CancelArenaButton } from './arena-cancel';
 import { ArenaGuide } from './arena-guide';
 import { Lobby, QuestionPanel, ScorePanel } from './arena-panels';
 import { useArenaSound } from './arena-sound';
@@ -85,7 +86,9 @@ export function ArenaGame({ uid, close, initialGame }: { uid: string; close: () 
   return <div className={'arena ' + (round === 5 ? 'gold' : '')} onPointerDownCapture={() => sound.unlock()} onKeyDownCapture={() => sound.unlock()}>
     <header>
       <Button variant="ds-secondary" disabled={busy || spinning} onClick={close}>← Quiz do Shake</Button>
-      <div className="arena-toolbar-actions"><ArenaGuide />
+      <div className="arena-toolbar-actions">
+      {game && game.phase !== 'finished' && game.continuation?.phase !== 'finished' && <CancelArenaButton game={game} uid={uid} disabled={busy || spinning} onCancelled={close} />}
+      <ArenaGuide />
       <Button variant="ds-secondary" onClick={sound.toggle} aria-pressed={sound.enabled} aria-label={sound.enabled ? 'Desligar som' : 'Ligar som'}>
         {sound.enabled ? <Volume2 /> : <VolumeX />} {sound.enabled ? 'Som ligado' : 'Som desligado'}
       </Button></div>
