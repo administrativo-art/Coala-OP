@@ -1,5 +1,7 @@
 # Acesso, privacidade e entradas compartilhadas
 
+18/12/2026 — A substituição de Pix salarial cancelado reutiliza `POST /api/financial/payment-requests/[id]/cancel-and-replace`. Exige sessão ativa, workspace da ordem e permissões de visualizar o Financeiro e de visualizar, criar e enviar solicitações, salvo administrador padrão. As rotas de autorização financeira e envio mantêm as permissões próprias e conferem o workspace da ordem. As respostas do Pix substituto omitem os dados do favorecido e a chave de idempotência. A substituição recebe a nova data e a confirmação. O vínculo e os hashes existentes permitem ao servidor conferir a identidade e o destino Pix. As permissões atuais cobrem o fluxo.
+
 ## Sessões de treinamento
 
 O [quiz por rodadas](flows/training-quiz.md) aceita convidados locais à sessão e colaboradores ativos visíveis ao organizador pelo diretório e pelas unidades autorizadas. Apenas o organizador autenticado no workspace da partida recebe a sessão. A API controla ações e revisões. Resultados de convidados ficam limitados à partida.

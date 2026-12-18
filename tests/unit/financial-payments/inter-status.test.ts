@@ -27,6 +27,7 @@ test("maps approval, rejection and expiration without inventing paid", () => {
 });
 
 test("mantém Pix futuro como agendado até a confirmação bancária", () => {
+  assert.equal(mapInterPixStatus("AGENDAMENTO_CANCELADO", "2099-12-15"), "rejected");
   assert.equal(mapInterPixStatus("AGENDADO", "2099-09-03"), "scheduled");
   assert.equal(mapInterPixStatus("EM_PROCESSAMENTO", "2099-09-03"), "scheduled");
   assert.equal(mapInterPixStatus("PAGO", "2099-09-03"), "paid");

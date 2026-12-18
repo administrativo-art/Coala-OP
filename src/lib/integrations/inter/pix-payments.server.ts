@@ -74,10 +74,15 @@ export async function getInterPixStatus(requestId: string) {
   return response.data as InterPixStatusResponse;
 }
 
+export function isInterPixCancelled(rawStatus: unknown) {
+  const status = String(rawStatus ?? "").trim().toUpperCase();
+  return status === "CANCELADO" || status === "AGENDAMENTO_CANCELADO";
+}
+
 export function mapInterPixStatus(rawStatus: string | undefined, scheduledFor?: string | null) {
   const status = (rawStatus ?? "").trim().toUpperCase();
   if (["PROCESSADO", "PAGO", "EFETIVADO", "CONCLUIDO", "CONCLUÍDO", "LIQUIDADO"].includes(status)) return "paid" as const;
-  if (["REJEITADO", "RECUSADO", "CANCELADO"].includes(status)) return "rejected" as const;
+  if (["REJEITADO", "RECUSADO"].includes(status) || isInterPixCancelled(status)) return "rejected" as const;
   if (["EXPIRADO", "EXPIRADA", "PRAZO_EXPIRADO"].includes(status)) return "approval_expired" as const;
   if (["AGUARDANDO_APROVACAO", "EM_APROVACAO", "PENDENTE_APROVACAO"].includes(status)) return "awaiting_bank_approval" as const;
   if (["AGENDADO", "PROGRAMADO"].includes(status) || (scheduledFor && scheduledFor > new Date().toISOString().slice(0, 10))) return "scheduled" as const;

@@ -18,7 +18,8 @@ export type SourceSettlement = {
   unitId: string;
 };
 
-export function assertExpenseAllowsNewPayment(expense: Record<string, unknown>, context?: "supplier_installment_pix") {
+export function assertExpenseAllowsNewPayment(expense: Record<string, unknown>,
+  context?: "supplier_installment_pix" | { requestId: string; reservationId?: string }) {
   // Even malformed evidence must not reopen a settled expense for payment.
   if (Object.prototype.hasOwnProperty.call(expense, "sourceSettlement")) {
     throw new AppError({ code: "EXPENSE_SETTLED_AT_SOURCE", kind: "CONFLICT",
@@ -27,6 +28,12 @@ export function assertExpenseAllowsNewPayment(expense: Record<string, unknown>, 
   if (Object.prototype.hasOwnProperty.call(expense, "supplierPixInstallmentLock") && context !== "supplier_installment_pix") {
     throw new AppError({ code: "EXPENSE_SUPPLIER_PIX_INSTALLMENT_LOCKED", kind: "CONFLICT",
       safeMessage: "Esta despesa está reservada para Pix por parcela. Confira o pedido Pix original." });
+  }
+  const dispatch = expense.salaryPixDispatch as { requestId?: string; reservationId?: string } | undefined;
+  if (dispatch && (typeof context !== "object" || dispatch.requestId !== context.requestId
+    || !context.reservationId || dispatch.reservationId !== context.reservationId)) {
+    throw new AppError({ code: "EXPENSE_SALARY_PIX_IN_FLIGHT", kind: "CONFLICT",
+      safeMessage: "A despesa possui um Pix salarial em acompanhamento. Confira a ordem bancária antes de registrar outro pagamento." });
   }
 }
 

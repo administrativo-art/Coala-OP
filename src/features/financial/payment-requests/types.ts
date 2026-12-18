@@ -100,6 +100,7 @@ type BankPaymentRequestBase = {
   submissionStartedAt?: string;
   submissionAttemptCount?: number;
   submissionReservationId?: string;
+  salaryPixDispatchedAt?: string;
   submittedAt?: string;
   bankApprovalObservedAt?: string;
   bankSchedulingObservedAt?: string;
@@ -189,4 +190,4 @@ export type PixCopyPasteBankPaymentRequest = BankPaymentRequestBase & {
 
 export type BankPaymentRequest = PixBankPaymentRequest | BarcodeBankPaymentRequest | PixCopyPasteBankPaymentRequest;
 
-export type PaymentActor = { uid: string; email?: string | null; name?: string | null };
+export type PaymentActor = { uid: string; email?: string | null; name?: string | null; workspaceId?: string };
