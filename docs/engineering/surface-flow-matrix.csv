@@ -561,6 +561,7 @@ api,src/app/api/webhooks/inter/cobranca/route.ts,,docs/engineering/runtime-surfa
 api,src/app/api/webhooks/resend/route.ts,,docs/engineering/flows/dp-payroll.md,Webhook Svix preserva Financeiro e ASO; token regional correlaciona extrato da folha com versão e Acervo restrito.
 api,src/app/api/webhooks/stone/conciliation/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 function,functions/src/cash-closure-jobs.ts,cashClosureDailySync,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
+function,functions/src/cash-closure-jobs.ts,cashClosureSyncRecovery,docs/engineering/runtime-surfaces.md,onSchedule para recuperar pendências de sincronização do PDV.
 function,functions/src/cash-closure-summaries.ts,cashClosureSummaryReinforcement,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/cash-closure-summaries.ts,cashClosureSummaryWritten,docs/engineering/runtime-surfaces.md,onDocumentWritten; consultar familia e consumidores no guia; deploy nao confirmado.
 function,functions/src/cash-deposit-reconciliation-job.ts,cashDepositDailyReconciliation,docs/engineering/runtime-surfaces.md,onSchedule; consultar familia e consumidores no guia; deploy nao confirmado.
