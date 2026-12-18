@@ -15,7 +15,7 @@ type Context = { params: Promise<Record<string, never>> };
 const contract = defineSecurityContract({
   schemaVersion: 1,
   id: 'training.quiz.sessions',
-  version: 2,
+  version: 3,
   surface: { method: 'POST', path: '/api/treinamento/quiz/sessions' },
   exposure: 'authenticated',
   identity: { kind: 'active-user' },

@@ -23,7 +23,7 @@ test('cinco rodadas rotativas, um sorteio de cartas e final em dobro, com desemp
       if (view.phase === 'cards') {
         draws[game.seat]++;
         assert.equal(new Set(view.offers).size, 2);
-        play(game, { type: 'pick', card: view.offers[0] });
+        play(game, { type: 'pick', card: view.offers.find(card => card !== 'remove')! });
         view = play(game, { type: 'spin' });
       }
       assert.ok(view.question);
@@ -158,4 +158,60 @@ test('fichas com poucas medidas continuam oferecendo quatro alternativas compar�
     assert.equal(puzzle.options.filter(option => !realPairs.has(option)).length, 1);
     assert.equal(realPairs.has(puzzle.options[puzzle.solution[0]]), false);
   }
+});
+
+test('tirar pontos na escolha da carta afeta somente o adversário indicado', () => {
+  const game = newMatch('test', ['Ana', 'Bia', 'Caio'], bank);
+  game.round = 2;
+  game.cardRounds[0] = 2;
+  assert.equal(play(game, { type: 'spin' }).phase, 'cards');
+  game.offers = ['remove', 'bonus'];
+  game.players.forEach(player => { player.points = 3; });
+  assert.throws(() => play(game, { type: 'pick', card: 'remove' }));
+  assert.throws(() => play(game, { type: 'pick', card: 'remove', target: 0 }));
+  assert.throws(() => play(game, { type: 'pick', card: 'bonus', target: 2 }));
+  assert.equal(game.phase, 'cards');
+  assert.equal(game.players[2].points, 3);
+  const view = play(game, { type: 'pick', card: 'remove', target: 2 });
+  assert.deepEqual(view.players.map(player => player.points), [3, 3, 1]);
+  assert.equal(view.phase, 'ready');
+  assert.equal(view.players[0].used, 'remove');
+  assert.throws(() => play(game, { type: 'pick', card: 'remove', target: 2 }));
+  const challenge = play(game, { type: 'spin' });
+  assert.equal(challenge.phase, 'question');
+  assert.equal(challenge.seat, 0);
+  assert.ok(challenge.question);
+  const feedback = play(game, { type: 'answer', answer: bank[game.current].solution });
+  assert.equal(feedback.feedback?.correct, true);
+  assert.equal(play(game, { type: 'next' }).seat, 1);
+});
+
+test('desempate segue após todos acertarem ou errarem até sobrar um campeão', () => {
+  const game = newMatch('final', ['Ana', 'Bia', 'Caio', 'Dani'], bank);
+  game.round = 6;
+  game.players[3].points = 0;
+  for (const player of game.players.slice(0, 3)) player.points = 10;
+  game.queue = [0, 1, 2];
+  const stages = [
+    [[0, true], [1, true], [2, false]],
+    [[0, false], [1, false]],
+    [[0, true], [1, true]],
+    [[0, false], [1, true]],
+  ] as const;
+  for (const [index, turns] of stages.entries()) {
+    for (const [seat, hit] of turns) {
+      assert.equal(game.seat, seat);
+      assert.equal(play(game, { type: 'spin' }).phase, 'question');
+      const answer = [...bank[game.current].solution];
+      play(game, { type: 'answer', answer: hit ? answer : answer.reverse() });
+      play(game, { type: 'next' });
+    }
+    if (index < stages.length - 1) {
+      assert.equal(game.phase, 'board');
+      play(game, { type: 'next' });
+    }
+  }
+  assert.equal(game.phase, 'finished');
+  assert.deepEqual(game.winners, [1]);
+  assert.deepEqual(game.players.map(player => player.points), [10, 10, 10, 0]);
 });

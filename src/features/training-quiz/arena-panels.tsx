@@ -137,6 +137,15 @@ export function ScorePanel({ game, sound, next, restart, focus }: {
   const [replay, setReplay] = useState<number | null>(null);
   const final = game.phase === 'finished';
   const ranking = standings(game.players);
+  if (final && game.winners.length === 1) {
+    const champion = ranking.find(player => player.seat === game.winners[0]);
+    if (champion) {
+      for (const player of ranking) {
+        if (player !== champion && player.rank === 1) player.rank = 2;
+      }
+      ranking.sort((a, b) => a.rank - b.rank);
+    }
+  }
   const results = game.reviews.filter(row => !row.duel);
   const products = [...new Set(results.map(row => row.product))].map(product => {
     const attempts = results.filter(row => row.product === product);
@@ -172,7 +181,7 @@ export function ScorePanel({ game, sound, next, restart, focus }: {
         <b>{player.points} pts</b>
       </li>;
     })}</ol>
-    {!final ? <Button onClick={next}>{game.round === 5 ? 'Disputar desempate' : game.round === 4 ? 'Rodada de Ouro' : 'Próxima rodada'}</Button> : <>
+    {!final ? <Button onClick={next}>{game.round > 5 ? 'Continuar desempate' : game.round === 5 ? 'Disputar desempate' : game.round === 4 ? 'Rodada de Ouro' : 'Próxima rodada'}</Button> : <>
       <details><summary>Desempenho por milkshake</summary>
         {products.map(row => <p key={row.product}>{row.product} · {row.correct}/{row.count} ({Math.round(row.correct * 100 / row.count)}%)</p>)}
         {missed.length > 0 && <Button variant="ds-secondary" onClick={() => focus(missed)}>Treinar sabores com erros</Button>}

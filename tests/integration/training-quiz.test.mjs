@@ -274,7 +274,7 @@ test('resposta pode preparar a próxima fase atomicamente, preservando revisão 
   assert.equal(view.phase, 'board');
   view = await move({ type: 'next' });
   if ((view = await move({ type: 'spin' })).phase === 'cards') {
-    view = await move({ type: 'pick', card: view.offers[0] });
+    view = await move({ type: 'pick', card: view.offers.find(card => card !== 'remove') });
     view = await move({ type: 'spin' });
   }
   match = (await ref.get()).get('match');
@@ -294,7 +294,7 @@ test('resposta pode preparar a próxima fase atomicamente, preservando revisão 
   view = view.continuation;
   view = await move({ type: 'spin' });
   if (view.phase === 'cards') {
-    view = await move({ type: 'pick', card: view.offers[0] });
+    view = await move({ type: 'pick', card: view.offers.find(card => card !== 'remove') });
     view = await move({ type: 'spin' });
   }
   match = (await ref.get()).get('match');
@@ -304,4 +304,39 @@ test('resposta pode preparar a próxima fase atomicamente, preservando revisão 
   assert.equal(view.continuation.continuation.phase, 'ready');
   assert.equal(view.continuation.continuation.round, 3);
   assert.deepEqual((await runArena(owner, { id, revision: 0, move: { type: 'resume' } })), view.continuation.continuation);
+});
+
+test('histórico de partidas concluídas inclui sessões vencidas, pagina e respeita o organizador', async () => {
+  const { runArena, loadArenaScores } = await import('../../src/features/training-quiz/arena.server.ts');
+  const owner = { userDoc: { id: RUN + '-history', username: 'Host' }, workspace_id: 'coala', isDefaultAdmin: true };
+  const participant = RUN + '-history-player';
+  await dbAdmin.collection('users').doc(participant).set({ username: 'Jogador', isActive: true, workspaceId: 'coala' });
+  const id = randomUUID();
+  await runArena(owner, { id, entries: [{ uid: participant }, { guest: 'Convidado' }] });
+  const collection = dbAdmin.collection('trainingQuizSessions');
+  const record = (await collection.doc(id).get()).data();
+  const completed = {
+    ...record,
+    expiresAt: Date.now() - 1_000,
+    match: { ...record.match, phase: 'finished', winners: [1] },
+  };
+  const batch = dbAdmin.batch();
+  for (let i = 0; i < 13; i++) batch.create(collection.doc(randomUUID()), completed);
+  batch.create(collection.doc(randomUUID()), { ...completed, workspaceId: 'other' });
+  await batch.commit();
+  const first = await loadArenaScores(owner);
+  assert.equal(first.scores.length, 12);
+  const second = await loadArenaScores(owner, first.nextCursor);
+  assert.equal(second.scores.length, 1);
+  assert.equal(second.nextCursor, null);
+  assert.equal(new Set([...first.scores, ...second.scores].map(score => score.id)).size, 13);
+  assert.notEqual(second.scores[0].id, id);
+  assert.deepEqual(second.scores[0].players, [
+    { name: 'Convidado', points: 0, winner: true },
+    { name: 'Jogador', points: 0, winner: false },
+  ]);
+  const other = { ...owner, userDoc: { id: participant, username: 'Jogador' } };
+  assert.deepEqual(await loadArenaScores(other), { scores: [], nextCursor: null });
+  await dbAdmin.collection('users').doc(participant).update({ isActive: false });
+  assert.deepEqual((await loadArenaScores(owner)).scores, []);
 });
