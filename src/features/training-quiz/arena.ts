@@ -6,20 +6,20 @@ export const formats = {
 export type Format = keyof typeof formats;
 
 export const cards = {
-  remove: ['Tire 2 pontos', 'Retire até 2 pontos de outro jogador.'],
-  steal: ['Roubo', 'Transfira até 2 pontos de outro jogador para você.'],
-  freeze: ['Congelamento', 'Bloqueie a carta de um adversário na próxima vez dele.'],
-  spin: ['Gire de novo', 'Sorteie outra pergunta na mesma vez.'],
-  swap: ['Troca de desafio', 'Escolha um dos formatos restantes desta partida.'],
-  bonus: ['Vale +2', 'Acertou? Ganhe mais 2 pontos.'],
-  double: ['Dobro ou nada', 'Dobre o valor do acerto ou perca 1 ponto se errar.'],
-  hint: ['Pista', 'Revele o primeiro passo ou elimine uma opção errada.'],
-  retry: ['Segunda chance', 'Se errar, tente outra questão do mesmo valor.'],
-  help: ['Ajuda do público', 'Chame alguém da turma para ajudar na resposta.'],
-  luck: ['Sorte grande', 'Ganhe 2 pontos agora.'],
+  remove: ['Tire 2 pontos', 'Escolha um adversário. Ele perde até 2 pontos. Depois, gire para receber sua pergunta.'],
+  steal: ['Roubo', 'Escolha um adversário. Até 2 pontos saem do placar dele e entram no seu. Depois, responda à pergunta.'],
+  freeze: ['Congelamento', 'Escolha um adversário que ainda pode usar uma carta. Ele fica impedido de usar a carta na próxima vez dele.'],
+  spin: ['Gire de novo', 'Use a carta para girar outra vez e responder a uma nova pergunta na sua vez.'],
+  swap: ['Troca de desafio', 'Escolha um dos tipos disponíveis. O quiz troca a pergunta pela desse tipo. Se só restar o tipo atual, você recebe outra pergunta dele.'],
+  bonus: ['Vale +2', 'Use a carta antes de responder. Se acertar, ganhe 2 pontos além do valor da pergunta.'],
+  double: ['Dobro ou nada', 'Use a carta antes de responder. Se acertar, ganhe o dobro dos pontos. Se errar, perca 1 ponto, até o saldo chegar a zero.'],
+  hint: ['Pista', 'Use a carta para eliminar uma opção errada. Em Monte o copo, a pista marca a primeira etapa.'],
+  retry: ['Segunda chance', 'Use a carta antes de responder. Se errar, você recebe outra pergunta do mesmo tipo na sua vez.'],
+  help: ['Ajuda do público', 'Escolha uma pessoa da partida. Ela pode conversar com você sobre a resposta. Você confirma a escolha final.'],
+  luck: ['Sorte grande', 'Use a carta para ganhar 2 pontos imediatamente. Depois, responda à pergunta.'],
 };
 export type Card = keyof typeof cards;
-export const targeted: Card[] = ['remove', 'steal', 'freeze'];
+export const targeted: Card[] = ['remove', 'steal', 'freeze', 'help'];
 export type Entry = { uid: string } | { guest: string };
 export type Challenge = {
   format: Format;
@@ -57,6 +57,7 @@ export type Arena = {
   seat: number;
   phase: 'ready' | 'cards' | 'question' | 'feedback' | 'board' | 'finished';
   offers: Card[];
+  freezeTargets?: number[];
   question: Challenge | null;
   hint: number | null;
   effect: Card | null;

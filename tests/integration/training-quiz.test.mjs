@@ -340,3 +340,27 @@ test('histórico de partidas concluídas inclui sessões vencidas, pagina e resp
   await dbAdmin.collection('users').doc(participant).update({ isActive: false });
   assert.deepEqual((await loadArenaScores(owner)).scores, []);
 });
+
+test('cancelamento exige organizador e revisão, encerra a retomada e preserva o histórico concluído', async () => {
+  const { arenaInput, runArena, loadArenaScores } = await import('../../src/features/training-quiz/arena.server.ts');
+  const owner = { userDoc: { id: RUN + '-cancel', username: 'Host' }, workspace_id: 'coala', isDefaultAdmin: true };
+  const other = { ...owner, userDoc: { id: RUN + '-cancel-other', username: 'Outro' } };
+  const id = randomUUID();
+  await runArena(owner, { id, entries: [{ guest: 'Convidado' }] });
+  const command = arenaInput.parse({ id, revision: 0, cancel: true });
+  assert.equal(arenaInput.safeParse({ ...command, move: { type: 'spin' } }).success, false);
+  await assert.rejects(() => runArena(other, command), { kind: 'NOT_FOUND' });
+  await assert.rejects(() => runArena(owner, { ...command, revision: 1 }), { kind: 'CONFLICT' });
+  assert.deepEqual(await runArena(owner, command), { cancelled: true });
+  assert.deepEqual(await runArena(owner, command), { cancelled: true });
+  for (const type of ['resume', 'spin']) {
+    await assert.rejects(() => runArena(owner, { id, revision: 0, move: { type } }), { kind: 'NOT_FOUND' });
+  }
+  assert.deepEqual((await loadArenaScores(owner)).scores, []);
+  const finished = randomUUID();
+  await runArena(owner, { id: finished, entries: [{ guest: 'Convidado' }] });
+  const ref = dbAdmin.collection('trainingQuizSessions').doc(finished);
+  await ref.update({ 'match.phase': 'finished', 'match.winners': [0] });
+  await assert.rejects(() => runArena(owner, { ...command, id: finished }), { kind: 'CONFLICT' });
+  assert.equal((await loadArenaScores(owner)).scores[0].id, finished);
+});

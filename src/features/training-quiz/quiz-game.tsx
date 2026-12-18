@@ -1,5 +1,6 @@
 'use client';
 
+import { CancelArenaButton } from './arena-cancel';
 import { ArenaGuide } from './arena-guide';
 import { ArenaGame } from './arena-game';
 import { photos, type Arena } from './arena';
@@ -130,7 +131,8 @@ function Notice({ tone, children }: { tone: 'danger' | 'info'; children: React.R
 
 // ─── Telas ────────────────────────────────────────────────────────────────────
 
-function Home({ onStart, onArena, onResume, activeSession, starting }: {
+function Home({ onStart, onArena, onResume, activeSession, starting, cancelSession }: {
+  cancelSession: React.ReactNode;
   onStart: () => void; onArena: () => void; onResume: () => void; activeSession: Arena | null; starting: boolean;
 }) {
   return (
@@ -145,7 +147,10 @@ function Home({ onStart, onArena, onResume, activeSession, starting }: {
             <p>{activeSession.round > 5 ? 'Desempate' : 'Rodada ' + activeSession.round + ' de 5'} · {activeSession.players.length} jogador(es)</p>
             <strong>{activeSession.phase === 'board' ? 'Placar da rodada' : 'Vez de ' + activeSession.players[activeSession.seat].name}</strong>
           </div>
-          <Button onClick={onResume}>Retomar jogo <ArrowRight size={18} /></Button>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={onResume}>Retomar jogo <ArrowRight size={18} /></Button>
+            {cancelSession}
+          </div>
         </section>}
         <div className="my-4 flex justify-center -space-x-4" aria-hidden>
           {Object.values(photos).map((src, index) => <Image key={src} src={src} width={150} height={180} alt=""
@@ -581,7 +586,12 @@ export function QuizGame() {
     <Stage>
       <TopBar view={view} onNavigate={navigate} />
       {error && <Notice tone="danger">{error}</Notice>}
-      {view === 'home' && <Home activeSession={activeSession} onResume={() => { setArenaInitial(activeSession); navigate('arena'); }}
+      {view === 'home' && <Home activeSession={activeSession}
+        cancelSession={activeSession && <CancelArenaButton game={activeSession} uid={firebaseUser.uid} onCancelled={() => {
+          setSavedSession(null);
+          setArenaInitial(null);
+        }} />}
+        onResume={() => { setArenaInitial(activeSession); navigate('arena'); }}
         onArena={() => { setArenaInitial(null); navigate('arena'); }} onStart={start} starting={busy} />}
       {view === 'play' && quiz && <Play key={quiz.attemptId} questions={quiz.questions} onFinish={finish} submitting={busy} />}
       {view === 'result' && grade && quiz && (

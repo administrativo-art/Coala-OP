@@ -20,10 +20,10 @@ export function ArenaGuide() {
         <section><h3>Quando a roleta para em Carta surpresa</h3><p>Entre a segunda e a quarta rodada, cada jogador tem uma oportunidade de escolher entre duas cartas. A vez continua com ele. Depois da escolha, ele gira novamente para receber uma pergunta. Nesse giro só aparecem desafios.</p>
           <p><strong>Exemplo.</strong> Ana escolhe Tire 2 pontos e toca no nome de Bia, que tem 5. Bia passa para 3, o placar aparece e Ana gira de novo. Se Bia tivesse apenas 1 ponto, ficaria com zero.</p>
           <details className="mt-2"><summary className="cursor-pointer font-bold">O que faz cada carta?</summary><ul>{Object.entries(cards).map(([id, [name, effect]]) => <li key={id}><strong>{name}.</strong> {effect}</li>)}</ul></details>
-          <p>Se sua carta ficar na mão, toque em Usar carta na tela da pergunta, antes de confirmar a resposta.</p></section>
+          <p>Se sua carta ficar na mão, toque nela na tela da pergunta. Leia as instruções e escolha quem participa ou confirme o uso da carta, conforme o efeito.</p></section>
         <section><h3>Quem vence?</h3><p>Depois das cinco rodadas, vence quem somou mais pontos. Se houver empate na liderança, cada finalista gira e responde uma vez, sem cartas. O jogo espera todos responderem. Se todos acertarem ou todos errarem, os mesmos jogadores giram de novo. Se só parte do grupo acertar, quem acertou continua até sobrar um campeão.</p>
           <p><strong>Exemplo.</strong> Ana e Bia chegam com 10 pontos. As duas acertam e giram de novo. Desta vez Ana erra e Bia acerta. Bia vence o desempate.</p></section>
-        <section><h3>Som e retomada</h3><p>Use o botão de som na barra superior para ligar ou desligar o áudio. A partida salva cada jogada. Para continuar depois, abra o quiz com a mesma conta no mesmo navegador e toque em Retomar jogo. A sessão fica disponível por duas horas a partir da criação.</p></section>
+        <section><h3>Som e retomada</h3><p>Use o botão de som na barra superior para ligar ou desligar o áudio. A partida salva cada jogada. Para continuar depois, abra o quiz com a mesma conta no mesmo navegador e toque em Retomar jogo. Para encerrar, toque em Cancelar partida e confirme. A sessão fica disponível por duas horas a partir da criação.</p></section>
       </article>
     </DialogContent>
   </Dialog>;
