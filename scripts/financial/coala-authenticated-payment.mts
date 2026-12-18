@@ -136,6 +136,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts status --email EMAIL --id REQUEST_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts refresh --email EMAIL --id REQUEST_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts cancel-replace --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --current-scheduled-for AAAA-MM-DD --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --confirm-financial-actions
+  npx tsx scripts/financial/coala-authenticated-payment.mts salary-pix-replace|salary-pix-authorize|salary-pix-send --email EMAIL --previous-id ORIGINAL --expense-id EXPENSE_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts replacement-preflight --email EMAIL --id REQUEST_ID --scheduled-for AAAA-MM-DD
   npx tsx scripts/financial/coala-authenticated-payment.mts prepare --email EMAIL --id INBOX_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD [--beneficiary-document CNPJ] --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO
   npx tsx scripts/financial/coala-authenticated-payment.mts authorize --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD [--beneficiary-document CPF_OU_CNPJ] --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO
@@ -754,7 +755,7 @@ function printStatus(request: Record<string, unknown>) {
     interMinimumAmountCents: interOverdueMinimumCents(request.lastError as { code?: string; details?: string } | null),
     submissionAttemptCount: request.submissionAttemptCount ?? null,
     sourceId: request.sourceId ?? null, expenseId: request.expenseId ?? null,
-    scheduledFor: barcode?.scheduledFor ?? null,
+    scheduledFor: barcode?.scheduledFor ?? request.scheduledFor ?? null,
     barcodeLast8: typeof barcode?.code === "string" ? barcode.code.slice(-8) : null,
     interRequestId: request.interRequestId ?? null, bankStatus: request.bankStatus ?? null,
     bankScheduledFor: request.bankScheduledFor ?? null,
@@ -762,10 +763,49 @@ function printStatus(request: Record<string, unknown>) {
   })}\n`);
 }
 
+const salaryPixCommands = ["salary-pix-replace", "salary-pix-authorize", "salary-pix-send"];
+
+async function runSalaryPixCommand(command: string, email: string) {
+  const previousId = requireOption("previous-id");
+  const expenseId = requireOption("expense-id");
+  const scheduledFor = requireOption("scheduled-for");
+  const amountCents = Number(requireOption("amount-cents"));
+  if (!process.argv.includes("--confirm-financial-actions") || !Number.isSafeInteger(amountCents) || amountCents <= 0
+    || !/^\d{4}-\d{2}-\d{2}$/.test(scheduledFor)) {
+    throw new PaymentCliError("Confirme a ação e informe o valor em centavos e a data da nova ordem salarial.");
+  }
+  const token = await commandToken(email);
+  const requests = await coalaGet(token);
+  const previous = requests.find((item) => item.id === previousId);
+  if (!previous || previous.sourceType !== "salary" || previous.expenseId !== expenseId
+    || Math.round(Number(previous.amount) * 100) !== amountCents || !previous.interRequestId
+    || !["AGENDAMENTO_CANCELADO", "CANCELADO"].includes(String(previous.bankStatus))) {
+    throw new PaymentCliError("A ordem salarial original não corresponde aos dados confirmados ou o cancelamento ainda não foi observado.");
+  }
+  const matchesReplacement = (item: Record<string, unknown>) => item.sourceType === "salary"
+    && item.supersedesPaymentRequestId === previousId && item.expenseId === expenseId
+    && Math.round(Number(item.amount) * 100) === amountCents && item.scheduledFor === scheduledFor;
+  if (command === "salary-pix-replace") {
+    const created = await coalaCancelAndReplace(token, previousId, scheduledFor);
+    if (!matchesReplacement(created)) throw new PaymentCliError("A ordem substituta não corresponde aos dados confirmados. Consulte o estado antes de repetir.");
+    return printStatus(created);
+  }
+  const replacement = requests.find((item) => item.id === previous.supersededByPaymentRequestId && matchesReplacement(item));
+  const authorize = command === "salary-pix-authorize";
+  if (!replacement || replacement.status !== (authorize ? "awaiting_financial_authorization" : "ready_to_submit")) {
+    throw new PaymentCliError("A ordem substituta não está no estado esperado para esta ação. Consulte o status.");
+  }
+  const result = await coalaPost(token, String(replacement.id), authorize ? "authorize" : "submit");
+  if (!matchesReplacement(result) || (!authorize && !result.interRequestId)) {
+    throw new PaymentCliError("O backend não confirmou a ação na ordem esperada. Consulte o status antes de repetir.");
+  }
+  return printStatus(result);
+}
+
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (!["rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "replacement-preflight", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (![...salaryPixCommands, "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "replacement-preflight", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -773,6 +813,7 @@ async function main() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PaymentCliError("E-mail inválido.");
   if (command === "login") return login(email);
   if (command === "session") return serveMemorySession(email);
+  if (salaryPixCommands.includes(command)) return runSalaryPixCommand(command, email);
   if (command === "replacement-preflight") {
     const result = await readReplacementPreflight(await commandToken(email), requireOption("id"), requireOption("scheduled-for"));
     stdout.write(`${JSON.stringify({ preflight: result })}\n`);
