@@ -1,10 +1,10 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { formats, type Arena } from './arena';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { challengeFormats, formats, type Arena } from './arena';
 import type { useArenaSound } from './arena-sound';
-import { wheelLanding, wheelSpin, WHEEL_DURATION_MS, WHEEL_EXIT_MS, WHEEL_SPEED } from './arena-wheel';
+import { wheelLanding, wheelSpin, WHEEL_DURATION_MS, WHEEL_EXIT_MS, WHEEL_REVEAL_MS, WHEEL_SPEED } from './arena-wheel';
 
 const colors = ['var(--ds-accent-soft)', 'var(--ds-caution-tile)', 'var(--ds-modal-accent-soft)', 'var(--ds-ok-bg)'];
 
@@ -23,7 +23,7 @@ export function Wheel({ game, result, active, sound, start, finish }: {
   useEffect(() => { callbacks.current = { finish, sound, result }; });
   const spin = useMemo(() => {
     const player = game.players[game.seat];
-    const labels = game.round >= 5 ? ['Monte o copo'] : player.remaining.map(format => formats[format].title);
+    const labels = challengeFormats.map(format => formats[format].title);
     if (!player.card && !player.used && game.round >= 2 && game.round <= 4) labels.push('Carta surpresa');
     return wheelSpin(labels, labels[0]);
   }, [game]);
@@ -62,7 +62,7 @@ export function Wheel({ game, result, active, sound, start, finish }: {
       if (done && resolved) {
         setStopped(true);
         callbacks.current.sound.play('stop');
-        open = window.setTimeout(() => callbacks.current.finish(resolved), WHEEL_EXIT_MS);
+        open = window.setTimeout(() => callbacks.current.finish(resolved), WHEEL_REVEAL_MS + WHEEL_EXIT_MS);
       } else frame = window.requestAnimationFrame(tick);
     };
     frame = window.requestAnimationFrame(tick);
@@ -70,8 +70,16 @@ export function Wheel({ game, result, active, sound, start, finish }: {
   }, [active, spin]);
 
   const winner = result ? result.phase === 'cards' ? 'Carta surpresa' : formats[result.question!.format].title : '';
-  const gradient = spin.sectors.map((_, i) => `${colors[i % colors.length]} ${i * spin.slice}deg ${(i + 1) * spin.slice}deg`).join(', ');
-  return <div className={'arena-wheel ' + (stopped ? 'landed' : '')}>
+  const selected = stopped ? spin.sectors.indexOf(winner) : -1;
+  const gradient = spin.sectors.map((_, i) => {
+    const color = i === selected ? 'var(--prize)' : colors[i % colors.length];
+    return `${color} ${i * spin.slice}deg ${(i + 1) * spin.slice}deg`;
+  }).join(', ');
+  return <div className={'arena-wheel ' + (stopped ? 'landed' : '')} style={{
+    '--wheel-reveal': WHEEL_REVEAL_MS + 'ms',
+    '--wheel-exit': WHEEL_EXIT_MS + 'ms',
+  } as CSSProperties}>
+    <p role="status" className="arena-wheel-caption">{stopped ? winner : active ? 'Girando a roleta…' : 'Toque na roleta para girar'}</p>
     <button type="button" className="arena-wheel-frame" disabled={active} aria-label="Girar roleta" onClick={start}>
       <span className="arena-wheel-pointer" ref={pointer} aria-hidden />
       <div className="arena-wheel-disk" ref={disk} aria-hidden style={{ background: `conic-gradient(${gradient})` }}>
@@ -79,13 +87,12 @@ export function Wheel({ game, result, active, sound, start, finish }: {
           const center = (i + 0.5) * spin.slice * Math.PI / 180;
           const boundary = i * spin.slice * Math.PI / 180;
           return <div key={i}>
-            <span className="arena-wheel-label" style={{ left: `${50 + Math.sin(center) * 33}%`, top: `${50 - Math.cos(center) * 33}%`, transform: `translate(-50%, -50%) rotate(${(i + 0.5) * spin.slice}deg)` }}>{label}</span>
+            <span className="arena-wheel-label" data-selected={i === selected || undefined} style={{ left: `${50 + Math.sin(center) * 33}%`, top: `${50 - Math.cos(center) * 33}%`, transform: `translate(-50%, -50%) rotate(${(i + 0.5) * spin.slice}deg)` }}>{label}</span>
             <i className="arena-wheel-peg" style={{ left: `${50 + Math.sin(boundary) * 48}%`, top: `${50 - Math.cos(boundary) * 48}%` }} />
           </div>;
         })}
       </div>
       <span className="arena-wheel-hub" aria-hidden><Image src="/logosidebar.png" alt="" width={60} height={60} /></span>
     </button>
-    <p role="status" className="arena-wheel-caption">{stopped ? winner : active ? 'Girando a roleta…' : 'Toque na roleta para girar'}</p>
   </div>;
 }

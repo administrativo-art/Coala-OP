@@ -6,7 +6,7 @@ import { ArrowUp, Check, Crown, Plus, Sparkles, X } from 'lucide-react';
 import { PersonAvatar } from '@/components/patterns/person-avatar';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/use-auth';
-import { cards, formats, sameAnswer, standings, targeted, valueOf, type Arena, type Challenge, type Entry, type Move, type Review } from './arena';
+import { cards, challengeFormats, formats, sameAnswer, standings, targeted, valueOf, type Arena, type Challenge, type Entry, type Move, type Review } from './arena';
 import type { useArenaSound } from './arena-sound';
 
 type PlaySound = ReturnType<typeof useArenaSound>['play'];
@@ -117,7 +117,7 @@ export function QuestionPanel({ game, move, sound }: { game: Arena; move: (actio
   const question = game.question!;
   const base = valueOf(question.format, game.round);
   const score = game.effect === 'double' ? 2 * base : game.effect === 'bonus' ? base + 2 : base;
-  const alternatives = [...new Set(player.remaining.filter(format => format !== question.format))];
+  const alternatives = challengeFormats.filter(format => format !== question.format);
   return <section className="arena-challenge">
     <p className="arena-tag">{formats[question.format].title} · {game.round > 5 ? 'Desempate' : score + ' pts'}</p>
     {question.product && <h1>{question.product}</h1>}
@@ -137,11 +137,11 @@ export function QuestionPanel({ game, move, sound }: { game: Arena; move: (actio
               onClick={() => move({ type: 'use', target })}>
               {other.name}{(card === 'remove' || card === 'steal') && ' · ' + other.points + ' pts'}
             </Button>)}
-          </div> : card === 'swap' && alternatives.length ? <div className="arena-card-targets">
+          </div> : card === 'swap' ? <div className="arena-card-targets">
             {alternatives.map(format => <Button key={format} variant="ds-secondary"
               onClick={() => move({ type: 'use', format })}>{formats[format].title}</Button>)}
-          </div> : <Button onClick={() => move(card === 'swap' ? { type: 'use', format: question.format } : { type: 'use' })}>
-            {card === 'spin' ? 'Girar novamente' : card === 'swap' ? 'Trocar a pergunta' : 'Usar esta carta'}
+          </div> : <Button onClick={() => move({ type: 'use' })}>
+            {card === 'spin' ? 'Girar novamente' : 'Usar esta carta'}
           </Button>}
       </div>
     </section>}

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newMatch, play, publicMatch } from '../../src/features/training-quiz/arena-engine';
 import { buildPuzzles, puzzleKey } from '../../src/features/training-quiz/arena-questions';
-import { cards, type Card } from '../../src/features/training-quiz/arena';
+import { cards, challengeFormats, valueOf, type Card } from '../../src/features/training-quiz/arena';
 import { PERSON_SOURCES } from '../../src/features/privacy/person-inventory';
 import { wheelLanding, wheelSpin, WHEEL_DURATION_MS } from '../../src/features/training-quiz/arena-wheel';
 
@@ -13,7 +13,13 @@ const bank = buildPuzzles(['Oreo', 'Nutella', 'Paçoca', 'Limão'].map((name, in
     'Complete com 250 ml de base.', 'Bata por 11 segundos.', 'Misture por 2 voltas.', 'Entregue o copo.'].map(text => ({ text, phaseName: 'Montagem' })),
 })));
 
-test('cinco rodadas rotativas, um sorteio de cartas e final em dobro, com desempate', () => {
+function wrongAnswer(solution: number[], options: string[]) {
+  return solution.length === 1 ? [(solution[0] + 1) % options.length] : [...solution].reverse();
+}
+
+test('cinco rodadas rotativas, um sorteio de cartas e final em dobro, com desempate', t => {
+  t.mock.method(Math, 'random', () => 0.999);
+
   const game = newMatch('test', ['Ana', 'Bia', 'Caio'], bank);
   const draws = [0, 0, 0];
   for (let round = 1; round <= 6; round++) {
@@ -32,15 +38,16 @@ test('cinco rodadas rotativas, um sorteio de cartas e final em dobro, com desemp
       assert.deepEqual(view.reviews, []);
       assert.throws(() => play(game, { type: 'spin' }));
       const answer = [...bank[game.current].solution];
-      if (round === 6 && game.seat !== 1) answer.reverse();
-      play(game, { type: 'answer', answer });
+      const picked = round === 6 && game.seat !== 1 ? wrongAnswer(answer, view.question.options) : answer;
+      const feedback = play(game, { type: 'answer', answer: picked }).feedback;
+      if (round === 5) assert.equal(feedback?.points, 2);
       assert.throws(() => play(game, { type: 'answer', answer }));
       play(game, { type: 'next' });
     }
     if (round < 6) play(game, { type: 'next' });
   }
   assert.deepEqual(draws, [1, 1, 1]);
-  assert.deepEqual(game.players.map(player => player.points), [13, 13, 13]);
+  assert.deepEqual(game.players.map(player => player.points), [6, 6, 6]);
   assert.deepEqual(game.winners, [1]);
   assert.equal(publicMatch(game).reviews.length, 18);
 });
@@ -51,7 +58,7 @@ test('efeitos são consumidos uma vez, com saldo mínimo e recuperação após e
     game.players[0].card = card;
     game.players[1].points = 1;
     play(game, { type: 'spin' });
-    const format = game.players[0].remaining.find(item => item !== game.question?.format);
+    const format = challengeFormats.find(item => item !== game.question?.format);
     play(game, { type: 'use', target: 1, format });
     assert.throws(() => play(game, { type: 'use', target: 1 }));
     if (card === 'remove' || card === 'steal') assert.equal(game.players[1].points, 0);
@@ -201,9 +208,10 @@ test('desempate segue após todos acertarem ou errarem até sobrar um campeão',
   for (const [index, turns] of stages.entries()) {
     for (const [seat, hit] of turns) {
       assert.equal(game.seat, seat);
-      assert.equal(play(game, { type: 'spin' }).phase, 'question');
-      const answer = [...bank[game.current].solution];
-      play(game, { type: 'answer', answer: hit ? answer : answer.reverse() });
+      const challenge = play(game, { type: 'spin' });
+      assert.ok(challenge.question);
+      const answer = bank[game.current].solution;
+      play(game, { type: 'answer', answer: hit ? answer : wrongAnswer(answer, challenge.question.options) });
       play(game, { type: 'next' });
     }
     if (index < stages.length - 1) {
@@ -242,4 +250,22 @@ test('Congelamento na rodada final oferece só quem ainda vai jogar e pode usar 
   assert.throws(() => play(game, { type: 'use', target: 0 }));
   assert.throws(() => play(game, { type: 'use', target: 3 }));
   assert.equal(play(game, { type: 'use', target: 2 }).players[2].frozen, true);
+});
+
+test('qualquer desafio pode sair na Rodada de Ouro e no desempate, mesmo após usar todos os formatos', t => {
+  const outcomes = [['quick', 0.999], ['mistake', 0.1], ['order', 0.4]] as const;
+  const random = t.mock.method(Math, 'random', () => 0.999);
+  for (const [format, value] of outcomes) {
+    random.mock.mockImplementation(() => value);
+    for (const round of [5, 6]) {
+      const game = newMatch('all-formats', ['Ana'], bank);
+      game.round = round;
+      game.players[0].remaining = [];
+      const challenge = play(game, { type: 'spin' });
+      assert.equal(challenge.question?.format, format);
+      const answer = bank[game.current].solution;
+      const feedback = play(game, { type: 'answer', answer }).feedback;
+      assert.equal(feedback?.points, round === 5 ? valueOf(format, 5) : 0);
+    }
+  }
 });

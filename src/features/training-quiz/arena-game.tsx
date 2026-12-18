@@ -111,7 +111,7 @@ export function ArenaGame({ uid, close, initialGame }: { uid: string; close: () 
         </section>}
         {spinning || game.phase === 'ready' ? <div className="arena-scene">
           <h1>Vez de {player?.name}</h1>
-          {round === 5 && <p>Monte o copo vale 6 pontos!</p>}
+          {round === 5 && <p>Nesta rodada, os acertos valem o dobro!</p>}
           {player?.card && round <= 5 && <p>Carta na mão · {cards[player.card][0]}</p>}
           <Wheel game={game} result={rolling} active={spinning} sound={sound} start={() => move({ type: 'spin' })} finish={present} />
         </div> :
