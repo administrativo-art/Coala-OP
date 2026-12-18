@@ -5,6 +5,7 @@
     {"collectionGroup": "cashAuditWindows", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}, {"fieldPath": "runDate", "order": "DESCENDING"}, {"fieldPath": "__name__", "order": "DESCENDING"}]},
     {"collectionGroup": "cashAuditPendingDays", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}, {"fieldPath": "reason", "order": "ASCENDING"}, {"fieldPath": "nextRetryAt", "order": "ASCENDING"}]},
     {"collectionGroup": "cashAuditPendingDays", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}, {"fieldPath": "nextRetryAt", "order": "ASCENDING"}]},
+    {"collectionGroup": "cashClosureSyncUnits", "queryScope": "COLLECTION", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "nextAttemptAt", "order": "ASCENDING"}]},
     {"collectionGroup": "decisions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "scanId", "order": "ASCENDING"}, {"fieldPath": "sourceId", "order": "ASCENDING"}]},
     {"collectionGroup": "decisions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "scanId", "order": "ASCENDING"}, {"fieldPath": "operatorId", "order": "ASCENDING"}, {"fieldPath": "sourceId", "order": "ASCENDING"}]},
     {"collectionGroup": "decisions", "queryScope": "COLLECTION_GROUP", "fields": [{"fieldPath": "workspaceId", "order": "ASCENDING"}, {"fieldPath": "unitId", "order": "ASCENDING"}, {"fieldPath": "operatorNamespace", "order": "ASCENDING"}, {"fieldPath": "operatorId", "order": "ASCENDING"}, {"fieldPath": "__name__", "order": "ASCENDING"}]},
@@ -311,6 +312,16 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "workspaceId", "order": "ASCENDING" },
+        { "fieldPath": "year", "order": "ASCENDING" },
+        { "fieldPath": "month", "order": "ASCENDING" },
+        { "fieldPath": "date", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "cashClosures",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workspaceId", "order": "ASCENDING" },
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "date", "order": "DESCENDING" }
       ]
@@ -607,6 +618,8 @@
     {"collectionGroup":"interCobrancas","queryScope":"COLLECTION","fields":[{"fieldPath":"workspaceId","order":"ASCENDING"},{"fieldPath":"batchId","order":"ASCENDING"}]}
   ],
   "fieldOverrides": [
+    { "collectionGroup": "pdvOperatorReviewSources", "fieldPath": "projection", "indexes": [] },
+    { "collectionGroup": "pdvOperatorReviewSources", "fieldPath": "native", "indexes": [] },
     { "collectionGroup": "lines", "fieldPath": "countedBy", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }, { "order": "DESCENDING", "queryScope": "COLLECTION" }, { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" }, { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
     { "collectionGroup": "operators", "fieldPath": "approvedBy", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }, { "order": "DESCENDING", "queryScope": "COLLECTION" }, { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" }, { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
     { "collectionGroup": "cashClosureOperators", "fieldPath": "approvedBy", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }, { "order": "DESCENDING", "queryScope": "COLLECTION" }, { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" }, { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
