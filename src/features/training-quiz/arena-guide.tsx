@@ -13,10 +13,10 @@ export function ArenaGuide() {
       </DialogHeader>
       <article className="grid gap-5 text-sm leading-relaxed text-ds-ink [&_h3]:font-bold [&_h3]:text-base [&_li]:mt-1">
         <section><h3>Como começar</h3><p>Na tela inicial, clique em Criar sessão. Selecione os jogadores cadastrados ou adicione convidados pelo nome. Dá para treinar sozinho ou disputar com a turma. Todos usam a mesma tela, uma pessoa por vez.</p></section>
-        <section><h3>O que fazer na sua vez</h3><p>Quando seu nome aparecer, toque na roleta. Ela escolhe o tipo de desafio e o jogo abre uma pergunta. Selecione sua resposta e confirme. Veja o resultado e o placar antes de passar a vez.</p>
+        <section><h3>O que fazer na sua vez</h3><p>Quando seu nome aparecer, toque na roleta. Ela escolhe o tipo de desafio, destaca o resultado e abre uma pergunta. Selecione sua resposta e confirme. Veja o resultado e o placar antes de passar a vez.</p>
           <ul className="list-disc pl-5">{Object.entries(formats).map(([key, format]) => <li key={key}><strong>{format.title} · {format.points} {format.points === 1 ? 'ponto' : 'pontos'}. </strong>
             {key === 'quick' ? 'Marque a alternativa correta sobre a receita.' : key === 'mistake' ? 'Identifique a opção que diverge da montagem.' : 'Toque nas etapas na ordem em que você montaria o milkshake.'}</li>)}</ul>
-          <p>Na quinta rodada, todos jogam Monte o copo. Um acerto vale 6 pontos.</p></section>
+          <p>Os três tipos aparecem em todas as rodadas e podem sair mais de uma vez. Na quinta rodada, um acerto vale o dobro do desafio sorteado.</p></section>
         <section><h3>Quando a roleta para em Carta surpresa</h3><p>Entre a segunda e a quarta rodada, cada jogador tem uma oportunidade de escolher entre duas cartas. A vez continua com ele. Depois da escolha, ele gira novamente para receber uma pergunta. Nesse giro só aparecem desafios.</p>
           <p><strong>Exemplo.</strong> Ana escolhe Tire 2 pontos e toca no nome de Bia, que tem 5. Bia passa para 3, o placar aparece e Ana gira de novo. Se Bia tivesse apenas 1 ponto, ficaria com zero.</p>
           <details className="mt-2"><summary className="cursor-pointer font-bold">O que faz cada carta?</summary><ul>{Object.entries(cards).map(([id, [name, effect]]) => <li key={id}><strong>{name}.</strong> {effect}</li>)}</ul></details>

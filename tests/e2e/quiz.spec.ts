@@ -54,6 +54,25 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
   let sawInstructions = false;
   const offers = page.locator(".arena-columns > .arena-card");
   for (let round = 1; round <= 5; round++) {
+    const labels = page.locator('.arena-wheel-label');
+    for (const type of ['Pergunta rápida', 'Encontre o erro', 'Monte o copo']) {
+      await expect(labels.filter({ hasText: type }).first()).toBeVisible();
+    }
+    if (round === 5) {
+      await page.locator('.arena').evaluate(arena => {
+        let revealedAt: number | undefined;
+        const observer = new MutationObserver(() => {
+          if (revealedAt === undefined && arena.querySelector('.arena-wheel.landed')) {
+            revealedAt = performance.now();
+          }
+          if (revealedAt !== undefined && arena.querySelector('.arena-tag')) {
+            arena.setAttribute('data-reveal-ms', String(performance.now() - revealedAt));
+            observer.disconnect();
+          }
+        });
+        observer.observe(arena, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
+      });
+    }
     await button('Girar roleta').click();
     await expect(page.locator('.arena-wheel')).toBeVisible();
     await expect(page.locator('.arena-wheel-disk')).toBeVisible();
@@ -67,6 +86,11 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
     if (round === 5) {
       await expect.poll(() => page.locator('.arena-wheel-disk').evaluate(element =>
         Number.parseFloat(element.style.transform.replace('rotate(', '')))).toBeGreaterThan(1400);
+      await expect(page.locator('.arena-wheel.landed .arena-wheel-caption')).toHaveText(/^(Pergunta rápida|Encontre o erro|Monte o copo)$/);
+      await expect(page.locator('.arena-wheel-label[data-selected=true]')).toHaveCount(1);
+      await expect(page.locator('.arena-tag')).toHaveCount(0);
+      await page.evaluate(() => scrollTo(0, 0));
+      await page.screenshot({ path: 'test-results/quiz-wheel-reveal.png', fullPage: true });
     }
     if (round === 1) {
       await expect.poll(toneCount).toBeGreaterThanOrEqual(25);
@@ -107,7 +131,11 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
     if (round === 4) {
       await page.emulateMedia({ reducedMotion: 'reduce' });
     }
-    if (round === 5) await expect(tag).toContainText('6 pts');
+    if (round === 5) {
+      await expect(tag).toHaveText(/ · (2|4|6) pts$/);
+      await expect.poll(async () => Number(await page.locator('.arena').getAttribute('data-reveal-ms')))
+        .toBeGreaterThanOrEqual(2000);
+    }
     if ((await tag.innerText()).includes('Encontre o erro')) {
       await expect(page.getByRole('heading', { name: /No Milkshake .+, qual destas (etapas está incorreta|sequências troca a ordem das etapas)\?/i })).toBeVisible();
     }

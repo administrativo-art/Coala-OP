@@ -1,5 +1,5 @@
 import { AppError } from '@/lib/observability/app-error';
-import { cards, sameAnswer, standings, targeted, valueOf, type Arena, type Card, type Format, type Move, type Player, type Review } from './arena';
+import { cards, challengeFormats, sameAnswer, standings, targeted, valueOf, type Arena, type Card, type Format, type Move, type Player, type Review } from './arena';
 import { QUIZ_QUESTION_VERSION, shuffled, type Puzzle } from './arena-questions';
 
 export type Match = Arena & {
@@ -24,7 +24,7 @@ export function newMatch(id: string, names: string[], bank: Puzzle[]): Match {
   }
   const players = names.map((name): Player => ({
     name, points: 0, used: null, card: null, frozen: false, previous: 1, climb: 0,
-    remaining: ['quick', 'quick', 'mistake', 'order'],
+    remaining: [...challengeFormats],
   }));
   return {
     id, revision: 0, questionVersion: QUIZ_QUESTION_VERSION, bank, players, round: 1, seat: 0, phase: 'ready', queue: names.map((_, i) => i),
@@ -89,14 +89,13 @@ function spin(match: Match, player: Player) {
   if (match.round === match.cardRounds[match.seat] && !player.card && !player.used) {
     const pool = (Object.keys(cards) as Card[]).filter(card => {
       if (match.players.length === 1 && targeted.includes(card)) return false;
-      if (card === 'swap' && new Set(player.remaining).size < 2) return false;
       return true;
     });
     match.offers = shuffled(pool).slice(0, 2);
     match.phase = 'cards';
     return;
   }
-  draw(match, match.round >= 5 ? 'order' : shuffled(player.remaining)[0]);
+  draw(match, shuffled(challengeFormats)[0]);
 }
 
 function removePoints(match: Match, target: Player) {
@@ -125,9 +124,8 @@ function activateCard(match: Match, player: Player, move: Extract<Move, { type: 
       if (card === 'steal') player.points += amount;
     }
   } else if (card === 'swap' || card === 'spin') {
-    const options = player.remaining.filter(item => item !== format);
-    const next = card === 'swap' ? move.format : shuffled(options)[0] ?? format;
-    if (!next || (card === 'swap' && !options.includes(next) && !(options.length === 0 && next === format))) invalid();
+    const next = card === 'swap' ? move.format : shuffled(challengeFormats)[0];
+    if (!next || !challengeFormats.includes(next) || (card === 'swap' && next === format)) invalid();
     draw(match, next);
     match.message = 'Novo desafio!';
   } else if (card === 'luck') {
@@ -162,10 +160,6 @@ function answerTurn(match: Match, player: Player, answer: number[]) {
   match.question = null;
   match.message = '';
   if (retry) return;
-  if (match.round < 5) {
-    player.remaining.splice(player.remaining.indexOf(puzzle.format), 1);
-
-  }
   player.frozen = false;
 }
 

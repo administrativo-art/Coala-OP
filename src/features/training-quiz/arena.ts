@@ -4,13 +4,14 @@ export const formats = {
   order: { title: 'Monte o copo', points: 3 },
 };
 export type Format = keyof typeof formats;
+export const challengeFormats = Object.keys(formats) as Format[];
 
 export const cards = {
   remove: ['Tire 2 pontos', 'Escolha um adversário. Ele perde até 2 pontos. Depois, gire para receber sua pergunta.'],
   steal: ['Roubo', 'Escolha um adversário. Até 2 pontos saem do placar dele e entram no seu. Depois, responda à pergunta.'],
   freeze: ['Congelamento', 'Escolha um adversário que ainda pode usar uma carta. Ele fica impedido de usar a carta na próxima vez dele.'],
   spin: ['Gire de novo', 'Use a carta para girar outra vez e responder a uma nova pergunta na sua vez.'],
-  swap: ['Troca de desafio', 'Escolha um dos tipos disponíveis. O quiz troca a pergunta pela desse tipo. Se só restar o tipo atual, você recebe outra pergunta dele.'],
+  swap: ['Troca de desafio', 'Escolha um dos outros tipos de desafio. O quiz abre uma pergunta do tipo escolhido.'],
   bonus: ['Vale +2', 'Use a carta antes de responder. Se acertar, ganhe 2 pontos além do valor da pergunta.'],
   double: ['Dobro ou nada', 'Use a carta antes de responder. Se acertar, ganhe o dobro dos pontos. Se errar, perca 1 ponto, até o saldo chegar a zero.'],
   hint: ['Pista', 'Use a carta para eliminar uma opção errada. Em Monte o copo, a pista marca a primeira etapa.'],
@@ -46,7 +47,7 @@ export type Player = {
   frozen: boolean;
   previous: number;
   climb: number;
-  remaining: Format[];
+  remaining: Format[]; // Kept in saved games for clients from before the wheel opened all formats.
 };
 export type Arena = {
   continuation?: Arena;
