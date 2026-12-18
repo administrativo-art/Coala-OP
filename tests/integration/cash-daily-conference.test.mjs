@@ -374,12 +374,21 @@ test("review: existing scheduled Function sends the exact accepted service heade
     const { cashClosureDailySync } = exports;
     assert.equal(cashClosureDailySync.options.schedule, "0 6 * * *");
     assert.equal(cashClosureDailySync.options.timeZone, "America/Belem");
-    assert.equal(cashClosureDailySync.options.retryCount, 2);
+    assert.equal(cashClosureDailySync.options.retryCount, 0);
+    const { cashClosureSyncRecovery } = exports;
+    assert.equal(cashClosureSyncRecovery.options.schedule, "0 9,12,18,23 * * *");
+    assert.equal(cashClosureSyncRecovery.options.timeZone, "America/Belem");
+    assert.equal(cashClosureSyncRecovery.options.retryCount, 0);
     const before = await raw();
     await cashClosureDailySync.run({ jobName: "demo-daily", scheduleTime: "2026-11-29T09:00:00Z" });
     assert.equal(sent.body, "{}"); assert.equal(sent.headers.Authorization, `Bearer ${environment.CASH_CLOSURE_JOB_SECRET}`);
     assert.deepEqual(await raw(), before);
     assert.equal((await readCashConferenceBase(id)).diagnostic.state, "diverge");
+    calls.length = 0;
+    t.mock.timers.setTime(new Date("2026-11-29T12:00:00Z").getTime());
+    await cashClosureSyncRecovery.run({ jobName: "demo-recovery", scheduleTime: "2026-11-29T12:00:00Z" });
+    assert.deepEqual(JSON.parse(sent.body), { mode: "recover" });
+    assert.equal(calls.length, 0);
   } finally {
     t.mock.timers.reset(); globalThis.fetch = currentFetch;
     if (previousUrl === undefined) delete process.env.CASH_CLOSURE_JOB_URL; else process.env.CASH_CLOSURE_JOB_URL = previousUrl;

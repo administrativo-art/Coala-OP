@@ -245,3 +245,10 @@ test("depósitos listam malotes por etapa e abrem o detalhe no painel lateral", 
   assert.match(depositsPageSource, /window\.location\.hash\.startsWith\("#deposit-"\)/);
   assert.doesNotMatch(depositsPageSource, /cobranca\.situacao \?\? cobranca\.status/);
 });
+
+test("an open operator under PDV review uses full recovery before the native-only path", () => {
+  const source = dayPageSource.slice(dayPageSource.indexOf("const sync = useCallback"), dayPageSource.indexOf("async function finalizeCount"));
+  assert.match(source, /operator\.status !== "approved"/);
+  assert.match(source, /pdvOperatorSourceReviews\?\.some/);
+  assert.match(source, /if \(recoverPdvReview\) \{[\s\S]*?\/api\/financial\/cash-closures\/sync[\s\S]*?recoverPdvReview: true[\s\S]*?else if[\s\S]*?hydrateNativeOperator/);
+});

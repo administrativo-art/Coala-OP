@@ -9,7 +9,9 @@ import {
 import type { ServerUserContext } from "@/lib/auth-server";
 import { buildCashClosureFromPdv } from "./build-cash-closure";
 import { autoLinkAppPreLinks } from "./withdrawal-classification.server";
-import { getCashClosure, importNativeCashConference, recordCashClosureSyncError, upsertClosureFromPdv } from "./repository.server";
+import { cashClosureId } from "./persistence";
+import { rejectPendingOperatorSource } from "./operator-source-review.server";
+import { getCashClosure, getCashClosureHeader, importNativeCashConference, recordCashClosureSyncError, upsertClosureFromPdv } from "./repository.server";
 import { assertCashClosureAccess } from "./access.server";
 import type { CashClosureActor } from "./types";
 import { createCashConferenceCollector } from "./daily-conference.server";
@@ -54,11 +56,19 @@ export async function syncCashClosure(input: {
   kioskId: string;
   date: string;
   createOnly?: boolean;
+  recoverPdvReview?: boolean;
   actor: CashClosureActor;
   /** Quando presente, as notas vinculadas no aplicativo são conciliadas assim que o dia é sincronizado. */
   context?: ServerUserContext;
 }) {
+  const observedAt = new Date().toISOString();
   const kiosk = await resolveKiosk(input.kioskId);
+  if (input.recoverPdvReview) {
+    const header = await getCashClosureHeader(cashClosureId(kiosk.id, input.date));
+    if (!header || header.workspaceId !== input.workspaceId || header.kioskId !== kiosk.id
+      || header.date !== input.date || header.pdvFilialId !== kiosk.pdvFilialId
+      || !header.pdvOperatorSourceReviews?.length) rejectPendingOperatorSource();
+  }
   try {
     const deadlineAt = Date.now() + 150_000, signal = AbortSignal.timeout(150_000);
     const collector = createCashConferenceCollector();
@@ -73,12 +83,12 @@ export async function syncCashClosure(input: {
       operatorNameById,
       cashMovements: source.cashMovements, collectedDates: source.collectedDates, movementDates: source.movementDates, nativeConferences: source.officialRaw,
     });
-    const result = await upsertClosureFromPdv(built, input.actor, { nativeConferences: source.officialRaw, createOnly: input.createOnly });
+    const result = await upsertClosureFromPdv(built, input.actor, { nativeConferences: source.officialRaw, createOnly: input.createOnly, recoverPdvReview: input.recoverPdvReview, observedAt, openRegisterOperatorIds: source.openRegisterOperatorIds });
     // Best effort: a sangria that cannot be reconciled automatically stays open for the finance panel.
-    if (!input.createOnly && input.context) await autoLinkAppPreLinks(result.closure.id, input.context).catch(() => undefined);
+    if (!input.createOnly && !input.recoverPdvReview && input.context) await autoLinkAppPreLinks(result.closure.id, input.context).catch(() => undefined);
     return { ...result, nativeSourceStatus: source.nativeStatus };
   } catch (error) {
-    if (!input.createOnly) await recordCashClosureSyncError({
+    if (!input.createOnly && !input.recoverPdvReview) await recordCashClosureSyncError({
       workspaceId: input.workspaceId,
       kioskId: kiosk.id,
       kioskName: kiosk.name,

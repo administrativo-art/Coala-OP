@@ -14,6 +14,9 @@ import { analyzeCashAuditEvidence } from "./evidence.server";
 import { proveCashAuditPurchase, proveFiscalIssuer } from "./purchase-proof";
 import { findCashAuditRecipient, planCashAuditOccurrence, type OccurrencePlanner } from "./occurrence.server";
 import { normalizedIdentity, occurrencePolicyVersion, occurrenceReceipt, type OccurrenceBinding } from "./occurrence";
+import { operatorPdvSourceHash } from "../cash-closures/operator-source-review.server";
+import { isStoneCashChannel } from "../cash-closures/stone-count-proof";
+import { auditElectronicBinding, closeCashAuditElectronicChannels } from "./electronic-close.server";
 import { assertCashAuditAuthority, type CashAuditAuthority } from "./authority.server";
 import { addDays, belemDate, cashAuditConfigSchema, dueCashAuditWindow, hashAudit } from "./contract";
 import { AuditBudgetExhausted, cycleRef, monthKey, monthRef, nextMonth } from "./budget.server";
@@ -136,7 +139,7 @@ async function acquire(unitId: string, now = new Date()): Promise<{ authority: C
 }
 
 async function inspectDay(authority: CashAuditAuthority, day: string,
-  analyze: typeof analyzeCashAuditEvidence, classify: typeof classifyAuditedWithdrawal, sourceIndex: number, existingEffectChecks: Map<string, { expense: string; evidence: string }>, planner?: OccurrencePlanner): Promise<{ decisions: Decision[]; blocked: string | null; nextSourceIndex: number; sourceSetHash?: string; closurePending?: boolean; resumeAt?: string | null }> {
+  analyze: typeof analyzeCashAuditEvidence, classify: typeof classifyAuditedWithdrawal, sourceIndex: number, existingEffectChecks: Map<string, { expense: string; evidence: string }>, planner?: OccurrencePlanner): Promise<{ decisions: Decision[]; blocked: string | null; nextSourceIndex: number; sourceSetHash?: string; closurePending?: boolean; electronicPending?: boolean; pdvSourcePending?: boolean; registerOpen?: boolean; resumeAt?: string | null }> {
   const closureId = `${authority.unitId}_${day}`;
   const ref = db.collection("cashClosures").doc(closureId);
   const [header, lineDocs, classifications] = await Promise.all([ref.get(), ref.collection("lines").limit(351).get(),
@@ -146,6 +149,10 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
   if (lineDocs.size > 350 || classifications.size > MAX_WITHDRAWALS) return { decisions: [], blocked: "CLOSURE_LIMIT", nextSourceIndex: 0 };
   const closure = { id: header.id, ...header.data() } as CashClosure;
   const lines = lineDocs.docs.map(row => ({ id: row.id, ...row.data() }) as CashClosureLine);
+  if (closure.status === "sync_error") return { decisions: [], blocked: "SOURCE_INCOMPLETE", nextSourceIndex: 0 };
+  const electronic = closure.pdvChangedAfterApproval || closure.pdvOperatorSourceReviews?.length || lines.some(line => isStoneCashChannel(line.channel))
+    ? await closeCashAuditElectronicChannels(authority, day) : null;
+  const pendingElectronicOperators = electronic?.pendingOperators ?? new Set<string>();
   const sources = withdrawalSources(closure, lines);
   if (sources.issues.length) return { decisions: [], blocked: "SOURCE_INCOMPLETE", nextSourceIndex: 0 };
   const sourceSetHash = hashAudit(sources.sources.map(row => [row.sourceId, row.fingerprint]));
@@ -162,6 +169,7 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
   for (let index = sourceIndex; index < sources.sources.length; index++) {
     if (Date.now() + 90_000 > deadline) return { decisions, blocked: "PAGE_TIME_BUDGET", nextSourceIndex: index, sourceSetHash };
     const source = sources.sources[index];
+    if (electronic?.staleSourceOperators.has(source.operatorId) || electronic?.staleSourceOperators.has("")) continue;
     const basis = { sourceId: source.sourceId, scanId: authority.scanId, fingerprint: source.fingerprint, closureId, operatorId: source.operatorId,
       workspaceId: authority.workspaceId, operatorNamespace: "pdvlegal.usuariopdv" as const, pdvFilialId: authority.unitId, unitId: authority.unitId,
       day, evidenceId: null, evidenceSha256: null, ruleId: null, ruleVersion: authority.rulesVersion,
@@ -313,17 +321,24 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
   let closurePending = false;
   for (const operator of operatorDocs.docs) {
     const operatorId = String(operator.get("operatorId") || "");
-    if (operator.get("status") === "approved" && operator.get("depositCountAuditState") !== "stale") continue;
-    if (!operatorId || allDecisions.some(row => row.operatorId === operatorId && row.state !== "verified")) { closurePending = true; continue; }
+    if (operator.get("status") === "approved" && operator.get("depositCountAuditState") !== "stale") {
+      if (closure.pdvOperatorSourceReviews?.some(row => row.operatorId === operatorId)) closurePending = true;
+      continue;
+    }
+    if (!operatorId || pendingElectronicOperators.has(operatorId) || pendingElectronicOperators.has("") || allDecisions.some(row => row.operatorId === operatorId && row.state !== "verified")) { closurePending = true; continue; }
     const record = records.find(row => row.operatorId === operatorId);
     if (!record?.countKey || !Number.isSafeInteger(record.version)) { closurePending = true; continue; }
     try {
       await finalizeCashClosureOperator(closureId, operatorId,
         { userId: "system:cash-audit-service", userName: "Auditoria automática do caixa", namespace: "system.executors" },
-        { independentCount: true, auditAuthority: authority, depositCountReference: { key: record.countKey, version: record.version! } });
+        { independentCount: true, auditAuthority: authority,
+          electronicAuditBinding: electronic?.bindings.get(operatorId) ?? auditElectronicBinding([], operatorId),
+          expectedPdvOperatorSourceHash: operatorPdvSourceHash(lines, operatorId),
+          depositCountReference: { key: record.countKey, version: record.version! } });
     } catch (error) { closurePending = true; reportUnexpected(error, authority.unitId, day, "operator-finalize"); }
   }
-  return { decisions, blocked: null, nextSourceIndex: sources.sources.length, sourceSetHash, closurePending };
+  return { decisions, blocked: null, nextSourceIndex: sources.sources.length, sourceSetHash, closurePending, electronicPending: pendingElectronicOperators.size > 0,
+    pdvSourcePending: !!electronic?.staleSourceOperators.size, registerOpen: electronic?.registerOpen };
 }
 
 /** One bounded day per invocation. Discovery advances independently from financial resolution. */
@@ -344,6 +359,9 @@ export async function runCashAuditPage(unitId: string, analyze: typeof analyzeCa
     const progress = await tx.get(progressRef);
     const pendingRef = db.collection("cashAuditPendingDays").doc(hashAudit([authority.runId, day]));
     const priorPending = await tx.get(pendingRef);
+    const latestClosure = (await tx.get(db.collection("cashClosures").doc(`${authority.unitId}_${day}`))).data() as CashClosure | undefined;
+    const unresolvedPdv = latestClosure?.pdvChangedAfterApproval && (!latestClosure.pdvOperatorSourceReviews?.length
+      || latestClosure.pdvOperatorSourceReviews.some(review => !review.observedHash || review.observedHash !== review.appliedHash));
     // Recheck before committing a verified documentary decision for an existing effect.
     await Promise.all(inspected.decisions.map(async decision => {
       if (decision.reason !== "FINANCIAL_ALREADY_APPLIED_PHOTO_VERIFIED" || !decision.evidenceId) return;
@@ -384,7 +402,7 @@ export async function runCashAuditPage(unitId: string, analyze: typeof analyzeCa
       return { status: "processing" as const, runId: authority.runId, day, reason: inspected.blocked, processed: inspected.decisions.length };
     }
     const reason = concurrentLateEvidence ? "LATE_EVIDENCE" : inspected.blocked ?? (inspected.decisions.find(row => row.state !== "verified")?.reason
-      ?? (inspected.closurePending ? "CLOSURE_GUARD_PENDING" : null));
+      ?? (inspected.registerOpen ? "PDV_REGISTER_OPEN" : unresolvedPdv || inspected.pdvSourcePending ? "PDV_SOURCE_REVIEW_REQUIRED" : inspected.electronicPending ? "ELECTRONIC_SOURCE_MISSING" : inspected.closurePending ? "CLOSURE_GUARD_PENDING" : null));
     const pendingDay = !!reason;
     const pendingDays = Number(run.get("pendingDays") ?? 0) + (pendingDay && !priorPending.exists ? 1 : 0)
       - (!pendingDay && priorPending.exists ? 1 : 0);

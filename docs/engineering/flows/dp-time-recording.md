@@ -84,6 +84,21 @@ Com `REP_P_HLB_NTP_ENABLED=true`, [`hlb-ntp-clock.server.ts`](../../../src/featu
 
 Uma atestação válida é reutilizada por 60 s para não consultar a rede a cada batida. Em falha transitória, a última atestação pode sustentar leituras on-line por no máximo 5 min; depois disso o serviço falha fechado. Cada evento guarda o ID/hash da atestação, modo `fresh|cached|fallback`, quórum e amostras por servidor (aceita, descartada ou falha; com offset, RTT e stratum quando recebida). O monitor diário exige consulta `fresh`; cache/fallback não resolve incidente. Sem a variável de ativação retorna `REP_P_TIME_PROVIDER_UNCONFIGURED`; respostas insuficientes, ambíguas, divergentes, vencidas ou com desvio absoluto superior a 30 s retornam `REP_P_TIME_UNAVAILABLE`, sem inserir nada na ARP. Não há fallback para relógio civil do celular nem hora digitada pelo usuário.
 
+### Diagnóstico operacional da disponibilidade
+
+No Logs Explorer, selecione o serviço App Hosting do ambiente em análise, delimite o intervalo do incidente e filtre `jsonPayload.event="rep_p_diagnostic"`. Use `minuteUtc` para agrupar os eventos pelo minuto UTC de início de cada operação e compare a distribuição de `durationMs` por `operation`, `outcome` e `reason`.
+
+| Operação | Como interpretar |
+| --- | --- |
+| `probe_fresh_clock_read` | Tempo e resultado da leitura da Hora Legal com exigência de consulta nova. |
+| `probe_firestore_read` | Tempo e resultado da leitura do banco dedicado feita pela sonda. |
+| `probe_clock_validation` | Tempo e resultado da validação da leitura após as duas operações anteriores. Uma leitura pode retornar e ser rejeitada nesta etapa. Se alguma leitura falhar, esta etapa não roda. |
+| `marking_post` | Resultado da marcação que chegou ao processamento da rota. `recorded` corresponde a 201 e `replayed` a 200. `failed` distingue falha no processamento do pedido (`stage=request`) da etapa de marcação (`stage=marking`). |
+
+Cruze a janela do uptime check com as falhas e latências das duas leituras e, na mesma janela, conte separadamente os resultados de `marking_post`. A sonda responde 503 assim que uma leitura falha e a outra ainda pode terminar depois. Ao interpretar os horários, lembre que a marcação pode reutilizar uma referência de hora ainda válida. Uma coincidência de horário orienta a investigação, mas não prova a causa nem quantifica tentativas que não chegaram à aplicação. Um resultado de falha no POST indica o desfecho da execução observada, sem confirmar ausência de gravação.
+
+Os eventos vão para a coleta de logs existente, com campos fixos de operação, etapa, resultado e motivo. O diagnóstico usa o minuto do servidor apenas para correlação operacional e a duração usa relógio monotônico. Os eventos não incluem dados pessoais, identificadores do pedido, da pessoa ou da marcação, nem conteúdo, erros brutos, atestações ou credenciais.
+
 ### Contingência offline do Coala Go
 
 Enquanto conectado, o app pede uma autorização legada v1 de no máximo 12 horas (a candidata v2 usa o ciclo descrito ao fim deste guia) com uma âncora da Hora Legal e do relógio monotônico do Android, unidades/fusos permitidos, identidade da instalação, contador de inicializações e chave P-256 protegida por TEE/StrongBox. A rota exige `REP_P_OFFLINE_ATTESTATION_MODE=enforce` e passe válido do aplicativo oficial. A distribuição por APK direto foi confirmada em 27/10/2026: o passe é obtido por [atestação da chave e da instalação Android](../android-direct-apk-attestation.md), sem depender de publicação em loja. A verificação anterior recusava a emissão no Galaxy. Abrir Ponto online não basta se essa verificação falhar; a tela deve informar o motivo e distinguir dados não consultados de escala/batidas vazias.

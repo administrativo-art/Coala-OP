@@ -45,3 +45,17 @@ test("change evidence requires same operator, provider identity, time and unique
   assert.equal(selectChangeSupplyEvidence([line], source, 4000, [{ source: { sourceId: "other", operatorId: "42" }, active: true, changeReturnedCents: 4000, changeSupplyEvidence: proof! }] as never), null);
   assert.equal(selectChangeSupplyEvidence([{ ...line, metadata: { cashMovements: [before] } }], source, 4000, []), null);
 });
+
+test("monthly closure has an ordered index with and without the unit filter", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { indexes } = JSON.parse(await readFile(new URL("../../firestore.financial.indexes.json", import.meta.url), "utf8"));
+  for (const fields of [
+    ["workspaceId", "year", "month", "date"],
+    ["workspaceId", "kioskId", "year", "month", "date"],
+  ]) {
+    assert.ok(indexes.some((index: { collectionGroup: string; queryScope: string; fields: unknown }) =>
+      index.collectionGroup === "cashClosures" && index.queryScope === "COLLECTION"
+      && JSON.stringify(index.fields) === JSON.stringify(fields.map(fieldPath =>
+        ({ fieldPath, order: fieldPath === "date" ? "DESCENDING" : "ASCENDING" })))));
+  }
+});

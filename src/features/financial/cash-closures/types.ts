@@ -214,6 +214,12 @@ export type CashDepositPeriodPolicy = {
   updatedBy: string;
 };
 
+export type CashClosureOperatorSourceReview = {
+  operatorId: string;
+  observedHash: string | null;
+  appliedHash: string | null;
+};
+
 export type CashClosure = {
   /** Read-only audit projection; never an approval, reconciliation or financial state. */
   auditDisposition?: import("./audit-disposition").CashClosureAuditDisposition;
@@ -267,6 +273,9 @@ export type CashClosure = {
   cashDeposit: CashClosureDepositState;
   approvedWithDivergence: boolean;
   pdvChangedAfterApproval: boolean;
+  pdvOperatorSourceReviews?: CashClosureOperatorSourceReview[];
+  pdvObservedAt?: string;
+  pdvOpenRegisterOperatorIds?: string[];
   syncedAt: string | null;
   syncError: string | null;
   submittedAt: string | null;
@@ -309,6 +318,9 @@ export type CashClosureOperator = {
   countingSessionId?: string | null;
   countingSessionFinalizedAt?: string | null;
   approvedSourceHash?: string | null;
+  approvedPdvOperatorSourceHash?: string;
+  /** Read projection for binding approval to the source the operator saw. */
+  pdvApprovalSourceVersion?: string;
   /** Approval remains historical at its referenced version; current source can require a new audit. */
   depositCountAuditState?: "current" | "stale" | "unknown";
   approvedDepositCountReference?: { key: string; sessionId: string; recordId: string; version: number };

@@ -47,3 +47,5 @@ export class AppBridgeBudget {
 }
 
 export type AppBridgeContinuation = { version: 1; orderedSetFingerprint: string; afterByUnit: Record<string, string>; uncertainByUnit: Record<string, string> };
+
+export type AppBridgeUnitCheckpoint = { fingerprint: string; after?: string; uncertain?: string };

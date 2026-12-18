@@ -32,24 +32,29 @@ export async function readPersonCursor(token: string, actor: ServerUserContext, 
   return state.position as string;
 }
 
+function pdvCursorSubject(unitId: string, operatorId: string, filialId?: string) {
+  return filialId === undefined ? `pdvlegal.usuariopdv:${unitId}:${operatorId}`
+    : JSON.stringify(["pdvlegal.usuariopdv", unitId, filialId, operatorId]);
+}
+
 /** The PDV identity is scoped by the provider filial, not a main.users alias. */
-export async function savePdvPersonCursor(actor: ServerUserContext, unitId: string, operatorId: string, limit: number, position: string) {
+export async function savePdvPersonCursor(actor: ServerUserContext, unitId: string, operatorId: string, limit: number, position: string, sourceId = "cash-audit-decision-operators", filialId?: string) {
   const token = `pc1_${randomBytes(32).toString('base64url')}`;
   const now = Date.now();
   await dbAdmin.collection('privacyPersonCursorStates').doc(token).create({ schemaVersion: 1,
     realActorUid: actor.authenticatedActor?.uid ?? actor.decoded.uid, effectiveActorUid: actor.decoded.uid,
     viewAsTargetUserId: actor.viewAs?.targetUserId ?? null, workspaceId: actor.workspace_id,
-    subjectKey: `pdvlegal.usuariopdv:${unitId}:${operatorId}`, sourceId: 'cash-audit-decision-operators', limit, position,
+    subjectKey: pdvCursorSubject(unitId, operatorId, filialId), sourceId, limit, position,
     createdAt: Timestamp.fromMillis(now), expiresAt: Timestamp.fromMillis(now + PERSON_CURSOR_TTL_MS) });
   return token;
 }
-export async function readPdvPersonCursor(token: string, actor: ServerUserContext, unitId: string, operatorId: string, limit: number) {
+export async function readPdvPersonCursor(token: string, actor: ServerUserContext, unitId: string, operatorId: string, limit: number, sourceId = "cash-audit-decision-operators", filialId?: string) {
   if (!/^pc1_[A-Za-z0-9_-]{43}$/.test(token)) throw invalid();
   const state = (await dbAdmin.collection('privacyPersonCursorStates').doc(token).get()).data();
   if (!state || state.schemaVersion !== 1 || state.realActorUid !== (actor.authenticatedActor?.uid ?? actor.decoded.uid)
     || state.effectiveActorUid !== actor.decoded.uid || state.viewAsTargetUserId !== (actor.viewAs?.targetUserId ?? null)
-    || state.workspaceId !== actor.workspace_id || state.subjectKey !== `pdvlegal.usuariopdv:${unitId}:${operatorId}`
-    || state.sourceId !== 'cash-audit-decision-operators' || state.limit !== limit
+    || state.workspaceId !== actor.workspace_id || state.subjectKey !== pdvCursorSubject(unitId, operatorId, filialId)
+    || state.sourceId !== sourceId || state.limit !== limit
     || !(state.expiresAt instanceof Timestamp) || state.expiresAt.toMillis() <= Date.now()
     || typeof state.position !== 'string' || !state.position || state.position.includes('/')) throw invalid();
   return state.position as string;

@@ -11,6 +11,9 @@ import type { Transaction } from "firebase-admin/firestore";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { assertCashClosureAccess, assertCashClosureDivergenceApproval } from "./access.server";
 import { assertWithdrawalsClassified } from "./withdrawal-classification.server";
+import { hasIncompleteCashImport } from "./daily-conference";
+import { cashSyncUnitRef } from "./daily-sync-attempts.server";
+import { auditElectronicBinding } from "../cash-audit/electronic-close.server";
 import { assertCashAuditAuthority, type CashAuditAuthority } from "../cash-audit/authority.server";
 import { withdrawalFailure, MAX_WITHDRAWALS, type WithdrawalClassification } from "./withdrawal-classification";
 import {
@@ -47,9 +50,11 @@ import {
   withCashClosureOperatorAggregate,
 } from "./operators";
 import { refreshCashClosureSummaries } from "./summaries.server";
-import { applyNativeConference, missingNativeConference, newNativeConferenceLine, nativeConferenceHash, nativeConferenceLines } from "./native-conference";
+import { applyNativeConference, missingNativeConference, newNativeConferenceLine, nativeConferenceHash, nativeConferenceLines, parseNativeConferences } from "./native-conference";
 import { importedSourceReference, officialSourceReference, approvalSourceReference } from "./daily-conference";
 import { CONFERENCE_LIMITS, evidenceHash } from "./import-snapshot";
+import { operatorCandidate, operatorPdvSourceHash, operatorSourceReviews, pdvApprovalSourceVersion, projectOperatorCandidate,
+  rejectPendingOperatorSource, stageOperatorCandidate, validOperatorCandidate } from "./operator-source-review.server";
 import { applyNativeProjection, seedNativeOperatorTemplates } from "./native-projection";
 import type { CashConferenceDiagnostic } from "./conference-types";
 import type { StoneCashCollection } from "./stone-cash-service.server";
@@ -191,7 +196,13 @@ export async function getCashClosure(id: string, options: { includeIndependent?:
   return {
     closure: withCashClosureOperatorAggregate(recomputeCashClosureFromLines(normalized.closure, displayLines, normalized.closure.updatedAt), operators),
     lines: displayLines,
-    operators,
+    operators: operators.map(operator => {
+      const review = normalized.closure.pdvOperatorSourceReviews?.find(row => row.operatorId === operator.operatorId);
+      if (!review?.observedHash || review.appliedHash !== review.observedHash) return operator;
+      const hash = operatorPdvSourceHash(normalized.lines, operator.operatorId);
+      return review.observedHash === hash
+        ? { ...operator, pdvApprovalSourceVersion: pdvApprovalSourceVersion(normalized.closure, operator.operatorId, hash) } : operator;
+    }),
     depositCountEvidence,
     electronicChannels: electronicChannelAudits(displayLines),
   };
@@ -440,7 +451,9 @@ export async function listCashClosureAuditLogs(workspaceId: string, closureId: s
   return snapshot.docs.map((document) => snapshotValue<CashClosureAuditLog>(document));
 }
 
-export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashClosureActor, options: { createOnly?: boolean; nativeConferences?: unknown } = {}) {
+export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashClosureActor, options: { createOnly?: boolean; recoverIncomplete?: boolean; recoverPdvReview?: boolean; nativeConferences?: unknown; observedAt?: string;
+  openRegisterOperatorIds?: string[] } = {}) {
+  const observedAt = options.observedAt ?? new Date().toISOString();
   const id = cashClosureId(built.kioskId, built.date);
   const ref = closureRef(id);
   const periodPolicyRef = financialDbAdmin.collection(CASH_DEPOSIT_PERIOD_POLICIES).doc(
@@ -448,7 +461,7 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
   );
 
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
-    if (options.createOnly) {
+    if (options.createOnly || options.recoverIncomplete) {
       const [metadata] = await transaction.getAll(ref, { fieldMask: ["workspaceId", "kioskId", "date", "pdvFilialId"] });
       if (metadata.exists && (metadata.get("workspaceId") !== built.workspaceId || metadata.get("kioskId") !== built.kioskId
         || metadata.get("date") !== built.date || metadata.get("pdvFilialId") !== built.pdvFilialId)) {
@@ -469,22 +482,60 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
     const existingClosure = closureSnapshot.exists
       ? snapshotValue<CashClosure>(closureSnapshot)
       : null;
+    if (existingClosure && (existingClosure.workspaceId !== built.workspaceId || existingClosure.kioskId !== built.kioskId
+      || existingClosure.date !== built.date || existingClosure.pdvFilialId !== built.pdvFilialId))
+      throw new AppError({ code: "CASH_CLOSURE_PDV_SCOPE_CHANGED", kind: "CONFLICT", safeMessage: "A origem informada diverge da unidade ou data do fechamento." });
     const existingLines = lineSnapshot.docs.map((document) => snapshotValue<CashClosureLine>(document));
     const existingOperators = operatorSnapshot.docs.map(document => snapshotValue<CashClosureOperator>(document));
+    if (options.recoverPdvReview && !existingOperators.some(operator => operator.status !== "approved"
+      && existingClosure?.pdvOperatorSourceReviews?.some(review => review.operatorId === operator.operatorId))) rejectPendingOperatorSource();
     const approvedOperatorIds = new Set(existingOperators.filter(operator => operator.status === "approved").map(operator => operator.operatorId));
     const frozenOperators = new Set(existingLines.filter(line => existingClosure?.status === "approved"
       || approvedOperatorIds.has(line.operatorId)).map(line => line.operatorId));
     const now = new Date().toISOString();
-    if (options.createOnly && existingClosure) return { closure: existingClosure, lines: existingLines,
+    const recoverable = options.recoverIncomplete && existingClosure?.status !== "approved" && !!existingClosure
+      && hasIncompleteCashImport(existingClosure, existingLines, approvedOperatorIds);
+    if (existingClosure && (options.createOnly || (options.recoverIncomplete && !recoverable) || (existingClosure.pdvObservedAt ?? "") > observedAt)) return { closure: existingClosure, lines: existingLines,
       operators: operatorSnapshot.docs.map(document => snapshotValue<CashClosureOperator>(document)), created: false, didImport: false, sourceChanged: false };
     const projection = options.nativeConferences !== undefined ? seedNativeOperatorTemplates(built, options.nativeConferences) : built;
+    const native = options.nativeConferences === undefined ? null : parseNativeConferences(options.nativeConferences, built.pdvFilialId, built.date);
+    const openOperators = new Set([...(existingClosure?.pdvOpenRegisterOperatorIds ?? [])
+      .filter(operatorId => !native?.some(row => String(row.codusuario) === operatorId)), ...(options.openRegisterOperatorIds ?? [])]);
+    const supplyReservations = cashChangeReservations(withdrawalSnapshot.docs.map(row => row.data() as WithdrawalClassification),
+      existingLines.flatMap(line => line.metadata.cashMovements ?? []));
+    const priorApprovedIds = new Set(existingOperators.filter(operator => operator.status === "approved" || operator.reopenedAt)
+      .map(operator => operator.operatorId));
+    if (existingClosure?.status === "approved") for (const line of existingLines) priorApprovedIds.add(line.operatorId);
+    const previousReviews = existingClosure ? operatorSourceReviews(existingClosure, priorApprovedIds) : [];
+    const protectedOperators = new Set(approvedOperatorIds);
+    const affectedIds = new Set([...previousReviews.map(review => review.operatorId), ...priorApprovedIds]);
+    if (priorApprovedIds.size || existingClosure?.status === "approved") {
+      for (const line of [...existingLines, ...projection.lines]) affectedIds.add(line.operatorId);
+    }
+    const observations = existingClosure ? [...affectedIds].flatMap(operatorId => {
+      const candidate = operatorCandidate(projection, operatorId, native);
+      const predicted = projectOperatorCandidate(candidate, existingClosure, existingLines, now, supplyReservations);
+      const currentHash = operatorPdvSourceHash(existingLines, operatorId);
+      const observedHash = operatorPdvSourceHash(predicted.lines, operatorId);
+      const valid = !openOperators.has(operatorId) && validOperatorCandidate(candidate, existingClosure, existingLines, predicted.lines);
+      const existingReview = previousReviews.find(review => review.operatorId === operatorId);
+      const approvedHash = existingOperators.find(operator => operator.operatorId === operatorId && operator.status === "approved")
+        ?.approvedPdvOperatorSourceHash;
+      if (!existingReview && !openOperators.has(operatorId) && (!approvedHash || approvedHash === observedHash) && (currentHash === observedHash || !valid && !candidate.projection.lines.length
+        && !existingLines.some(line => line.operatorId === operatorId))) return [];
+      if (!valid) protectedOperators.add(operatorId);
+      const frozen = protectedOperators.has(operatorId) || existingClosure.status === "approved" && existingLines.some(line => line.operatorId === operatorId);
+      const stage = valid && frozen && currentHash !== observedHash ? stageOperatorCandidate(ref, transaction, candidate, observedHash) : valid;
+      return [{ operatorId, observedHash: stage ? observedHash : null, appliedHash: frozen ? currentHash : observedHash }];
+    }) : [];
     const merged = mergeBuiltClosureForPersistence({
       built: projection,
       existingClosure,
       existingLines,
-      approvedOperatorIds,
+      approvedOperatorIds: protectedOperators,
       now,
-      supplyReservations: cashChangeReservations(withdrawalSnapshot.docs.map(row => row.data() as WithdrawalClassification), existingLines.flatMap(line => line.metadata.cashMovements ?? [])),
+      supplyReservations,
+      preserveManualElectronicOperators: new Set(observations.map(review => review.operatorId)),
     });
     merged.closure = {
       ...merged.closure,
@@ -497,16 +548,16 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
         : merged.closure.cashDepositPolicyReason,
     };
     if (options.nativeConferences !== undefined) {
-      const protectedOperators = new Set(operatorSnapshot.docs.filter(document => document.get("status") === "approved").map(document => String(document.get("operatorId"))));
       merged.lines = applyNativeProjection(merged.closure, merged.lines, options.nativeConferences, protectedOperators, now);
       merged.closure = recomputeCashClosureFromLines({ ...merged.closure, nativeConferenceUpdatedAt: now }, merged.lines, now);
     }
 
     const transition = existingClosure ? financialSourceTransition(existingClosure, existingLines, merged.closure, merged.lines) : null;
     if (transition) {
-      merged.sourceChanged = transition.changed;
+      merged.sourceChanged = transition.changed || observations.some(review => !previousReviews.some(prior =>
+        prior.operatorId === review.operatorId && prior.observedHash === review.observedHash && prior.appliedHash === review.appliedHash));
       merged.closure.sourceHash = transition.hash;
-      merged.closure.pdvChangedAfterApproval = existingClosure!.pdvChangedAfterApproval || ((existingClosure!.status === "approved" || approvedOperatorIds.size > 0) && transition.changed);
+      merged.closure.pdvChangedAfterApproval = observations.length > 0 || (existingClosure!.pdvChangedAfterApproval && priorApprovedIds.size === 0);
     } else merged.closure.sourceHash = nativeConferenceHash(merged.closure, merged.lines);
     const operatorResult = buildBoundedCashClosureOperators({
       closure: merged.closure,
@@ -514,9 +565,15 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
       existingOperators,
       now,
     });
-    operatorResult.operators = operatorResult.operators.map(operator => frozenOperators.has(operator.operatorId)
-      ? existingOperators.find(existing => existing.operatorId === operator.operatorId) ?? operator : operator);
-    merged.closure = withCashClosureOperatorAggregate(merged.closure, operatorResult.operators, now);
+    operatorResult.operators = operatorResult.operators.map(operator => {
+      if (frozenOperators.has(operator.operatorId)) return existingOperators.find(existing => existing.operatorId === operator.operatorId) ?? operator;
+      if (existingClosure?.status === "approved" && !existingOperators.some(existing => existing.operatorId === operator.operatorId)) {
+        return { ...operator, status: "draft", approvedAt: null, approvedBy: null, cashDeposit: emptyCashClosureDepositState() };
+      }
+      return operator;
+    });
+    merged.closure = withCashClosureOperatorAggregate({ ...merged.closure, pdvObservedAt: observedAt,
+      pdvOperatorSourceReviews: observations, pdvOpenRegisterOperatorIds: [...openOperators].sort() }, operatorResult.operators, now);
     // Collection manifest only. Applied line evidence is authoritative across mixed imports.
     if (built.importSnapshot) merged.closure.importSnapshot = { ...built.importSnapshot, kind: "collection-manifest", windows: [], committedAt: now };
     const documents = [merged.closure, ...merged.lines];
@@ -524,13 +581,13 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
       || Buffer.byteLength(JSON.stringify(documents)) > 8_000_000) throw new Error("Projeção excede os limites documentais do fechamento.");
     transaction.set(ref, merged.closure);
     for (const line of merged.lines) {
-      transaction.set(ref.collection("lines").doc(line.id), line);
+      if (!frozenOperators.has(line.operatorId) && !protectedOperators.has(line.operatorId)) transaction.set(ref.collection("lines").doc(line.id), line);
     }
     for (const deletedLineId of merged.deletedLineIds) {
       transaction.delete(ref.collection("lines").doc(deletedLineId));
     }
     for (const operator of operatorResult.operators) {
-      if (frozenOperators.has(operator.operatorId)) continue;
+      if (frozenOperators.has(operator.operatorId) || protectedOperators.has(operator.operatorId)) continue;
       transaction.set(ref.collection(OPERATORS).doc(operator.id), operator);
     }
     for (const deletedOperatorId of operatorResult.deletedOperatorIds) {
@@ -553,6 +610,7 @@ export async function upsertClosureFromPdv(built: BuiltCashClosure, actor: CashC
         sourceHash: merged.closure.sourceHash,
         expectedTotalCents: merged.closure.expectedTotalCents,
         sourceChanged: merged.sourceChanged,
+        operatorPdvReviews: observations,
       },
     });
 
@@ -593,9 +651,12 @@ export async function recordCashClosureSyncError(input: {
     const snapshot = await transaction.get(ref);
     if (snapshot.exists) {
       const current = snapshotValue<CashClosure>(snapshot);
+      if (current.workspaceId !== input.workspaceId || current.kioskId !== input.kioskId
+        || current.date !== input.date || current.pdvFilialId !== input.pdvFilialId
+        || !["sync_error", "not_synced"].includes(current.status) || current.syncedAt) return null;
       const next: CashClosure = {
         ...current,
-        status: canEditCashClosure(current.status) ? "sync_error" : current.status,
+        status: "sync_error",
         syncError: input.error,
         updatedAt: now,
       };
@@ -675,7 +736,7 @@ export async function recordCashClosureSyncError(input: {
     transaction.set(ref, closure);
     return closure;
   });
-  await refreshCashClosureSummaries(result);
+  if (result) await refreshCashClosureSummaries(result);
 }
 
 export async function saveCashClosureDraft(
@@ -1291,6 +1352,7 @@ export async function finalizeCashClosure(id: string, actor: CashClosureActor) {
       ]);
       if (!snapshot.exists) throw new Error("Fechamento não encontrado.");
       const closure = snapshotValue<CashClosure>(snapshot);
+      if (closure.pdvChangedAfterApproval || closure.pdvOperatorSourceReviews?.length) rejectPendingOperatorSource();
       if (!linesSnapshot.empty) withdrawalFailure("SOURCE_CHANGED", "O fechamento recebeu movimentos. Atualize a consulta antes de finalizar.");
       await assertWithdrawalsClassified(transaction, closure, []);
       assertCashClosureTransition(closure.status, "approved");
@@ -1316,7 +1378,8 @@ export async function finalizeCashClosure(id: string, actor: CashClosureActor) {
   }
   let closure = current.closure;
   for (const operator of current.operators.filter((item) => item.status !== "approved")) {
-    closure = (await finalizeCashClosureOperator(id, operator.operatorId, actor, { legacyImmediateAllocation: true })).closure;
+    closure = (await finalizeCashClosureOperator(id, operator.operatorId, actor, { legacyImmediateAllocation: true,
+      expectedPdvOperatorSourceHash: operatorPdvSourceHash(current.lines, operator.operatorId) })).closure;
   }
   return closure;
 }
@@ -1330,7 +1393,8 @@ export async function finalizeCashClosureOperator(
     | { legacyImmediateAllocation: true }
     | { independentCount: true }
   ) & { authorizationContext?: ServerUserContext; auditAuthority?: CashAuditAuthority;
-    canManageSessionOfOthers?: boolean; depositCountReference?: { key: string; version: number } },
+    canManageSessionOfOthers?: boolean; depositCountReference?: { key: string; version: number }; electronicAuditBinding?: string; expectedPdvOperatorSourceHash?: string;
+    requirePresentedPdvVersion?: boolean; presentedPdvSourceVersion?: string },
 ) {
   const ref = closureRef(id);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
@@ -1361,11 +1425,28 @@ export async function finalizeCashClosureOperator(
       if (!("independentCount" in allocation) || allocation.authorizationContext || closure.workspaceId !== allocation.auditAuthority.workspaceId
         || closure.kioskId !== allocation.auditAuthority.unitId) withdrawalFailure("AUDIT_CLOSE_FORBIDDEN", "Autoridade da rotina não cobre este fechamento.", "AUTHORIZATION");
       await assertCashAuditAuthority(transaction, allocation.auditAuthority, closure.date);
+      const currentElectronicBinding = auditElectronicBinding(lineSnapshot.docs.map(row => snapshotValue<CashClosureLine>(row)), operatorId);
+      if (allocation.electronicAuditBinding !== currentElectronicBinding)
+        withdrawalFailure("AUDIT_ELECTRONIC_SOURCE_CHANGED", "Conclua a revisão da fonte eletrônica atual antes de finalizar.");
     }
     if (allocation.authorizationContext) {
       if (closure.workspaceId !== allocation.authorizationContext.workspace_id) withdrawalFailure("WORKSPACE", "Fechamento fora do workspace.", "AUTHORIZATION");
       assertCashClosureAccess(allocation.authorizationContext, "approve", closure.kioskId);
     }
+    const sourceAttempt = await transaction.get(cashSyncUnitRef({ workspaceId: closure.workspaceId, kioskId: closure.kioskId, date: closure.date }));
+    const openOperators = sourceAttempt.get("openRegisterOperatorIds");
+    if (closure.pdvOpenRegisterOperatorIds?.includes(operatorId) || Array.isArray(openOperators) && openOperators.includes(operatorId))
+      rejectPendingOperatorSource();
+    const historicalOperators = operatorSnapshot.docs.filter(row => row.get("status") === "approved" || row.get("reopenedAt"))
+      .map(row => String(row.get("operatorId")));
+    const reviews = operatorSourceReviews(closure, new Set(historicalOperators));
+    const appliedPdvHash = operatorPdvSourceHash(normalized.lines, operatorId);
+    const review = reviews.find(row => row.operatorId === operatorId);
+    if ((allocation.presentedPdvSourceVersion || review && allocation.requirePresentedPdvVersion)
+      && allocation.presentedPdvSourceVersion !== pdvApprovalSourceVersion(closure, operatorId, appliedPdvHash)) rejectPendingOperatorSource();
+    if (allocation.expectedPdvOperatorSourceHash && allocation.expectedPdvOperatorSourceHash !== appliedPdvHash) rejectPendingOperatorSource();
+    if (review && (review.appliedHash !== appliedPdvHash || review.observedHash !== appliedPdvHash)
+      || closure.pdvChangedAfterApproval && !closure.pdvOperatorSourceReviews && !reviews.length) rejectPendingOperatorSource();
     const records = await readIndependentCashCountsForOperators(transaction, closure,
       [...new Set(normalized.lines.map(line => line.operatorId))], allocation.authorizationContext, allocation.auditAuthority);
     const auditLines = normalized.lines.map(line => projectIndependentCashCount(line, records.find(record => record.operatorId === line.operatorId)));
@@ -1422,6 +1503,7 @@ export async function finalizeCashClosureOperator(
     const finalizedOperator: CashClosureOperator = {
       ...evaluatedOperator,
       approvedSourceHash: closure.sourceHash,
+      approvedPdvOperatorSourceHash: appliedPdvHash,
       ...(independent.record ? { depositCountAuditState: "current" as const, approvedDepositCountReference: { key: independent.ref.id, sessionId: independent.record.sessionId, recordId: independent.record.id, version: independent.record.version! } } : {}),
       status: "approved",
       cashDeposit: independent.record ? { ...emptyCashClosureDepositState() } : cashDepositAfterFinalization(
@@ -1448,8 +1530,8 @@ export async function finalizeCashClosureOperator(
     const next = withCashClosureOperatorAggregate(
       {
         ...recomputeCashClosureFromLines(closure, auditLines, now),
-        pdvChangedAfterApproval: closure.pdvChangedAfterApproval && !operators.every(operator =>
-          operator.status === "approved" && operator.approvedSourceHash === closure.sourceHash),
+        pdvOperatorSourceReviews: reviews.filter(row => row.operatorId !== operatorId),
+        pdvChangedAfterApproval: reviews.some(row => row.operatorId !== operatorId),
         cashDepositPolicy,
         cashDepositPolicyReason: periodPolicySnapshot.exists
           ? String(periodPolicySnapshot.data()?.reason ?? "Competência usada somente na DRE")
