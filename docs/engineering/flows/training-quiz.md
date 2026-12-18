@@ -140,3 +140,5 @@ O placar lê resultados de partidas concluídas da conta que as organizou. A con
 Na seleção de jogadores, o lobby usa o diretório autorizado para exibir a foto e o primeiro e último nome, com iniciais de reserva. As fotos vêm do cadastro já carregado e ficam na seleção local. A carta na mão abre instruções e opções de uso antes de ser consumida. Ajuda do público exige escolher outro jogador da partida.
 
 Cancelar partida aparece na arena e no cartão de retomada da tela inicial. Após a confirmação, o POST de sessões verifica organizador, workspace, validade e revisão na transação, e marca `cancelledAt` na sessão aberta. A sessão cancelada fica indisponível para novas jogadas ou retomada. A operação repetida confirma o cancelamento existente. Resultados concluídos mantêm seu estado.
+
+Os três desafios ficam disponíveis em todos os giros, inclusive na Rodada de Ouro, no desempate e no giro após uma carta. A Rodada de Ouro dobra o valor do formato sorteado. A roleta destaca o setor e mostra o nome do resultado acima da roda por 2 segundos após o giro. A saída dura 160 ms e então o desafio abre.

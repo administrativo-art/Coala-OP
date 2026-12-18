@@ -124,12 +124,26 @@
   display: grid; place-items: center; border: 5px solid var(--prize); box-shadow: 0 3px 9px #15151c40;
 }
 .arena-wheel-hub img { width: 85%; height: 85%; border-radius: 50%; object-fit: cover; }
-.arena-wheel-caption { font: 800 1.4rem 'Baloo 2', system-ui, sans-serif; color: var(--ds-accent-ink); }
-.arena-wheel.landed { animation: arena-wheel-exit .16s both; }
+.arena-wheel-caption {
+  display: grid;
+  place-items: center;
+  min-height: 3.25rem;
+  padding: .35rem 1rem;
+  font: 800 1.4rem/1.1 'Baloo 2', system-ui, sans-serif;
+  color: var(--ds-accent-ink);
+}
+.arena-wheel.landed { animation: arena-wheel-exit var(--wheel-exit) ease-in var(--wheel-reveal) forwards; }
 .arena-wheel.landed .arena-wheel-frame { box-shadow: 0 0 45px 10px #ffc857a0; }
+.arena-wheel.landed .arena-wheel-caption {
+  background: var(--prize);
+  color: var(--ds-ink);
+  border: 2px solid var(--ds-ink);
+  border-radius: 14px;
+  font-size: clamp(1.55rem, 5vw, 2.15rem);
+  box-shadow: 0 5px 0 var(--ds-ink);
+}
 @keyframes arena-wheel-exit {
-  0%, 45% { transform: scale(1.03); }
-  100% { opacity: 0; transform: translateY(-60px) scale(.86); }
+  to { opacity: 0; transform: translateY(-22px) scale(.96); }
 }
 .arena-challenge {
   position: relative; display: grid; gap: clamp(.75rem, 1.8vh, 1.1rem); justify-items: center;

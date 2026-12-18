@@ -18,13 +18,13 @@ O cadastro de produção tem 14 milkshakes ativos com etapas de montagem. A fich
 
 ## O que a roleta sorteia
 
-| Formato | Quantidade por jogador | Pontos propostos por acerto | Exemplo |
+| Formato | Pontos por acerto | Rodada de Ouro | Exemplo |
 | --- | --- | --- | --- |
-| Pergunta rápida | 2 | 1 | Qual é o tempo de batimento do Milkshake de Limão? |
-| Monte o copo | 2 | 3 | Coloque as etapas do Limão em ordem, da adição do suco à finalização com as raspas. |
-| Encontre o erro | 1 | 2 | Um colega colocou todas as raspas de limão antes de bater. O que ele deve corrigir? |
+| Pergunta rápida | 1 | 2 | Qual é o tempo de batimento do Milkshake de Limão? |
+| Encontre o erro | 2 | 4 | Um colega colocou todas as raspas de limão antes de bater. O que ele deve corrigir? |
+| Monte o copo | 3 | 6 | Coloque as etapas do Limão em ordem, da adição do suco à finalização com as raspas. |
 
-A roleta sorteia o desafio entre os formatos que ainda faltam para aquele jogador. A ordem é aleatória e todos recebem a mesma combinação de formatos, com até 13 pontos por acertos antes do efeito das cartas. As primeiras quatro rodadas distribuem duas perguntas rápidas, um Encontre o erro e um Monte o copo. A quinta é a Rodada de Ouro, com Monte o copo valendo 6 pontos para todos. O valor aparece na pergunta. As perguntas devem ter dificuldade comparável entre jogadores. No Monte o copo, a pontuação exige a sequência correta.
+Os três formatos participam de cada giro, inclusive na Rodada de Ouro e no desempate. Um tipo pode voltar a sair, e a seleção de perguntas prioriza as que ainda não apareceram. O acerto vale o dobro na quinta rodada. No desempate, o acerto decide a disputa sem alterar o saldo das cinco rodadas. Ao parar, a roleta destaca o setor e mostra o nome do desafio acima da roda por 2 segundos antes da transição para a pergunta.
 
 ## Cartas de efeito
 
