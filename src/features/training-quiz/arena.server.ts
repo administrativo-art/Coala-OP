@@ -27,6 +27,7 @@ function formatsKeys() {
   return Object.keys(formats) as [keyof typeof formats, ...(keyof typeof formats)[]];
 }
 export const arenaInput = z.union([
+  z.strictObject({ id: z.string().uuid(), revision: z.number().int().nonnegative(), cancel: z.literal(true) }),
   z.strictObject({ id: z.string().uuid(), from: z.string().uuid() }),
   z.strictObject({ id: z.string().uuid(), entries: z.array(entry).min(1).max(20) }),
   z.strictObject({ id: z.string().uuid(), revision: z.number().int().nonnegative(), move, autoAdvance: z.literal(true).optional() }),
@@ -66,6 +67,7 @@ type RecordData = {
   entries: (Entry & { guestId?: string })[];
   match: Match;
   expiresAt: number;
+  cancelledAt?: number;
 };
 
 /** Read scoreboard fields only. The organizer and roster checks also apply to historical results. */
@@ -139,6 +141,15 @@ export async function runArena(actor: ServerUserContext, input: ArenaInput) {
       return publicMatch(match);
     }
     if (data.organizerUid !== actor.userDoc.id || data.workspaceId !== actor.workspace_id || data.expiresAt < Date.now()) denied();
+    if ('cancel' in input) {
+      if (data.cancelledAt !== undefined) return { cancelled: true };
+      if (data.match.phase === 'finished' || data.match.revision !== input.revision) {
+        invalid('A partida mudou. Volte ao quiz para atualizar antes de cancelar.');
+      }
+      tx.update(ref, { cancelledAt: Date.now() });
+      return { cancelled: true };
+    }
+    if (data.cancelledAt !== undefined) denied();
     await roster(actor, data.entries);
     if (data.match.phase !== 'finished' && data.match.questionVersion !== QUIZ_QUESTION_VERSION) {
       if ('move' in input && input.move.type !== 'resume') invalid('O jogo recebeu melhorias. Retome a partida para continuar.');

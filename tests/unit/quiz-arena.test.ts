@@ -215,3 +215,31 @@ test('desempate segue após todos acertarem ou errarem até sobrar um campeão',
   assert.deepEqual(game.winners, [1]);
   assert.deepEqual(game.players.map(player => player.points), [10, 10, 10, 0]);
 });
+
+test('Ajuda do público pede outro participante e mantém a pergunta e os pontos', () => {
+  const game = newMatch('help', ['Ana', 'Bia'], bank);
+  game.players[0].card = 'help';
+  const question = play(game, { type: 'spin' }).question;
+  assert.throws(() => play(game, { type: 'use' }));
+  assert.throws(() => play(game, { type: 'use', target: 0 }));
+  const view = play(game, { type: 'use', target: 1 });
+  assert.equal(view.seat, 0);
+  assert.equal(view.question, question);
+  assert.equal(view.players[0].used, 'help');
+  assert.match(view.message, /^Bia pode ajudar/);
+  assert.deepEqual(view.players.map(player => player.points), [0, 0]);
+});
+
+test('Congelamento na rodada final oferece só quem ainda vai jogar e pode usar carta', () => {
+  const game = newMatch('freeze', ['Ana', 'Bia', 'Caio', 'Dani'], bank);
+  game.round = 5;
+  game.seat = 1;
+  game.queue = [1, 2, 3];
+  game.players[1].card = 'freeze';
+  game.players[3].used = 'luck';
+  const view = play(game, { type: 'spin' });
+  assert.deepEqual(view.freezeTargets, [2]);
+  assert.throws(() => play(game, { type: 'use', target: 0 }));
+  assert.throws(() => play(game, { type: 'use', target: 3 }));
+  assert.equal(play(game, { type: 'use', target: 2 }).players[2].frozen, true);
+});

@@ -85,7 +85,7 @@
 .arena details > * + * { margin-top: .8rem; }
 .arena small { display: block; font-weight: 600; }
 .arena-power { border-radius: 18px; background: var(--ds-accent-soft); padding: .4rem; }
-.arena-power button { margin: .12rem; color: var(--ds-accent-ink); padding-inline: .75rem; }
+
 .arena-card {
   display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 1rem;
   min-height: 220px; padding: 1rem; border-radius: 22px; border: 4px double var(--prize);
@@ -205,4 +205,56 @@
 @media (max-width: 520px) {
   .arena header { position: static; justify-content: center; }
   .arena-toolbar-actions { justify-content: center; }
+}
+
+.arena-roster {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid #19152020;
+  border-radius: 18px;
+  background: var(--ds-surface);
+}
+.arena-roster h2 { margin-bottom: .65rem; }
+.arena-roster label { display: block; margin-bottom: .25rem; }
+.arena-roster-picked { background: #fff3f7; border-color: #a42a5430; }
+.arena-roster-picked h2 span {
+  display: inline-grid;
+  min-width: 1.75rem;
+  min-height: 1.65rem;
+  place-items: center;
+  padding-inline: .35rem;
+  border-radius: 1rem;
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent-ink);
+  font-size: .9rem;
+}
+.arena-people { display: grid; gap: .5rem; max-height: 19rem; overflow-y: auto; margin-top: .6rem; padding: 4px; }
+.arena-person {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  width: 100%;
+  min-width: 0;
+  padding: .5rem;
+  border: 1px solid #19152024;
+  border-radius: 13px;
+  background: var(--ds-surface);
+  text-align: left;
+}
+.arena-person strong { flex: 1; }
+.arena-person[aria-pressed=true] { border-color: var(--ds-accent-ink); background: var(--ds-accent-soft); }
+.arena-person button { padding-inline: .25rem; display: grid; place-items: center; }
+.arena-selected-people .arena-person { border-color: #a42a5442; animation: arena-player-join .38s ease-out both; }
+@keyframes arena-player-join {
+  from { transform: translateX(-.8rem); opacity: .35; background: var(--ds-accent-soft); }
+  to { transform: translateX(0); opacity: 1; background: var(--ds-surface); }
+}
+.arena-held-card { display: grid; justify-items: center; gap: .6rem; margin: .85rem 0; }
+.arena-held-card .arena-card { min-height: 100px; padding: .65rem 1.1rem; gap: .3rem; }
+.arena-held-card .arena-card:disabled { opacity: .65; }
+.arena-held-card .arena-power { width: min(100%, 36rem); padding: .8rem; }
+.arena-held-card .arena-power p { margin-bottom: .45rem; }
+.arena-card-targets { display: flex; flex-wrap: wrap; justify-content: center; gap: .35rem; }
+@media (prefers-reduced-motion: reduce) {
+  .arena-selected-people .arena-person { animation: none; }
 }

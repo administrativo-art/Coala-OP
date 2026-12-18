@@ -45,7 +45,7 @@ Cada carta pode ser usada uma vez, na vez do jogador e antes de enviar a respost
 | Dobro ou nada | Dobre o valor da questão em caso de acerto ou perca 1 ponto se errar, com saldo mínimo de zero. |
 | Troca de desafio | Escolha outro formato que ainda falte antes da Rodada de Ouro. |
 | Congelamento | Bloqueie a carta de um adversário durante a próxima vez dele. |
-| Ajuda do público | Peça ajuda à turma antes de responder. |
+| Ajuda do público | Escolha outra pessoa da partida para conversar sobre a resposta antes de confirmar. |
 | Sorte grande | Receba 2 pontos imediatamente. |
 | Pista | Na pergunta rápida, elimine uma alternativa errada. No Monte o copo, revele a primeira etapa da sequência. No Encontre o erro, elimine uma alternativa incorreta. |
 | Segunda chance | Ative antes de responder. Se errar, ganhe outra pergunta do mesmo formato e valor para disputar os pontos daquela vez. |
