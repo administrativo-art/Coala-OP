@@ -23,6 +23,13 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
   await expect(page.getByRole('dialog', { name: 'Guia do Quiz do Shake' })).toBeVisible();
   await page.keyboard.press('Escape');
   await button('Criar sessão').click();
+  await expect(page.getByRole('heading', { name: 'Escolha os participantes' })).toBeVisible();
+  const organizer = button('Administrador E2E');
+  await organizer.click();
+  await expect(organizer).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('region', { name: 'Jogadores 1' }).getByText('Administrador E2E')).toBeVisible();
+  await page.screenshot({ path: 'test-results/quiz-participants.png', fullPage: true });
+  await button('Remover Administrador E2E').click();
   await page.getByLabel('Buscar colaborador ou incluir convidado').fill('Jogador teste');
   await page.getByText('+ Convidado · Jogador teste').click();
   await button('Iniciar partida').click();
@@ -44,6 +51,8 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
     } else await route.continue();
   });
   let drew = false;
+  let sawInstructions = false;
+  const offers = page.locator(".arena-columns > .arena-card");
   for (let round = 1; round <= 5; round++) {
     await button('Girar roleta').click();
     await expect(page.locator('.arena-wheel')).toBeVisible();
@@ -68,15 +77,24 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
       await expect(page.locator('.arena-tag')).toBeVisible();
       expect(await toneCount()).toBe(atMute);
     }
-    await expect(page.locator('.arena-card, .arena-tag').first()).toBeVisible();
-    if (await page.locator('.arena-card').count()) {
+    await expect(offers.or(page.locator('.arena-tag')).first()).toBeVisible();
+    if (await offers.count()) {
       expect(drew).toBeFalsy();
       drew = true;
-      await page.locator('.arena-card').first().click();
+      await offers.first().click();
       await button('Girar roleta').click();
     }
     const tag = page.locator('.arena-tag');
     await expect(tag).toBeVisible();
+    if (drew && !sawInstructions) {
+      const held = page.locator('.arena-held-card button[aria-expanded]');
+      await expect(page.locator('#arena-card-instructions')).toBeHidden();
+      await held.click();
+      await expect(page.locator('#arena-card-instructions')).toBeVisible();
+      await page.screenshot({ path: 'test-results/quiz-card-instructions.png', fullPage: true });
+      await held.click();
+      sawInstructions = true;
+    }
     if (round === 1) {
       const previous = await tag.innerText();
       await page.reload();
@@ -117,6 +135,7 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
     }
   }
   expect(drew).toBeTruthy();
+  expect(sawInstructions).toBeTruthy();
   await expect(page.getByText('Treino concluído')).toBeVisible();
   await page.getByText('Desempenho por milkshake').click();
   await expect(page.getByText(/\d+\/\d+ \(\d+%\)/).first()).toBeVisible();
@@ -125,4 +144,21 @@ test('sessão do quiz preserva o turno, o som e as cinco rodadas', async ({ page
   await expect(page.getByRole('heading', { name: 'Partidas que você organizou' })).toBeVisible();
   await expect(page.getByText(/Jogador teste · \d+ pts · Vitória/)).toBeVisible();
   await expect(page.getByText('Nenhum quiz individual concluído.')).toBeVisible();
+
+  await button('Jogar').click();
+  await button('Criar sessão').click();
+  await button('Administrador E2E').click();
+  await button('Iniciar partida').click();
+  await button('Cancelar partida').click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await button('Manter partida').click();
+  await expect(button('Girar roleta')).toBeVisible();
+  await button('← Quiz do Shake').click();
+  await expect(button('Retomar jogo')).toBeVisible();
+  await button('Cancelar partida').click();
+  await button('Confirmar cancelamento').click();
+  await expect(button('Retomar jogo')).toBeHidden();
+  await page.reload();
+  await expect(button('Criar sessão')).toBeVisible();
+  await expect(button('Retomar jogo')).toBeHidden();
 });

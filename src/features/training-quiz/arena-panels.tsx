@@ -2,14 +2,21 @@
 
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { ArrowUp, Crown, X } from 'lucide-react';
+import { ArrowUp, Check, Crown, Plus, Sparkles, X } from 'lucide-react';
+import { PersonAvatar } from '@/components/patterns/person-avatar';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/use-auth';
 import { cards, formats, sameAnswer, standings, targeted, valueOf, type Arena, type Challenge, type Entry, type Move, type Review } from './arena';
 import type { useArenaSound } from './arena-sound';
 
 type PlaySound = ReturnType<typeof useArenaSound>['play'];
-type Choice = { entry: Entry; label: string };
+type Choice = { key: string; entry: Entry; label: string; avatarUrl?: string };
+
+function shortName(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return parts.length > 1 ? parts[0] + ' ' + parts.at(-1) : parts[0];
+}
+
 export function Lobby({ start, resume, sound }: { start: (entries: Entry[]) => void; resume?: () => void; sound: PlaySound }) {
   const { activeUsers, user } = useAuth({ directory: true });
   const [search, setSearch] = useState('');
@@ -18,36 +25,56 @@ export function Lobby({ start, resume, sound }: { start: (entries: Entry[]) => v
   const users = activeUsers.length ? activeUsers : user ? [user] : [];
   const matches = users.filter(person => person.username?.toLocaleLowerCase('pt-BR').includes(query))
     .sort((a, b) => a.username.localeCompare(b.username, 'pt-BR'));
-  function add(choice: Choice) {
+  const guestKey = 'guest:' + query;
+
+  function toggle(choice: Choice) {
     sound('select');
-    setSelected([...selected, choice]);
-    setSearch('');
+    setSelected(current => current.some(item => item.key === choice.key)
+      ? current.filter(item => item.key !== choice.key)
+      : current.length < 20 ? [...current, choice] : current);
   }
+
   return <>
     <h1>Quem vai jogar?</h1>
     <p>5 rodadas · Uma pergunta por pessoa a cada rodada</p>
     {resume && <Button onClick={resume} variant="ds-secondary">Retomar última sessão</Button>}
-    <div className="arena-columns">
-      <section>
+    <div className="arena-columns arena-lobby">
+      <section className="arena-roster" aria-labelledby="arena-select-players">
+        <h2 id="arena-select-players">Escolha os participantes</h2>
         <label htmlFor="find-player">Buscar colaborador ou incluir convidado</label>
         <input id="find-player" maxLength={40} value={search} placeholder="Digite um nome" onChange={event => setSearch(event.target.value)} />
-        <div className="arena-list">
-          {query && <button disabled={selected.length >= 20} onClick={() => add({ entry: { guest: search.trim() }, label: search.trim() })}>+ Convidado · {search.trim()}</button>}
-          {matches.map(person => <button key={person.id} disabled={selected.length >= 20 || selected.some(item => 'uid' in item.entry && item.entry.uid === person.id)}
-            onClick={() => add({ entry: { uid: person.id }, label: person.username })}>+ {person.username}</button>)}
+        <div className="arena-people">
+          {query && <button className="arena-person" disabled={selected.length >= 20 || selected.some(item => item.key === guestKey)}
+            onClick={() => {
+              toggle({ key: guestKey, entry: { guest: search.trim() }, label: search.trim() });
+              setSearch('');
+            }}>+ Convidado · {search.trim()}</button>}
+          {matches.map(person => {
+            const key = 'user:' + person.id;
+            const picked = selected.some(item => item.key === key);
+            return <button className="arena-person" key={key} disabled={!picked && selected.length >= 20}
+              title={person.username} aria-label={person.username} aria-pressed={picked}
+              onClick={() => toggle({ key, entry: { uid: person.id }, label: person.username, avatarUrl: person.avatarUrl })}>
+              <PersonAvatar name={person.username} avatarUrl={person.avatarUrl} />
+              <strong>{shortName(person.username)}</strong>
+              {picked ? <Check size={16} aria-hidden /> : <Plus size={16} aria-hidden />}
+            </button>;
+          })}
         </div>
       </section>
-      <section>
-        <h2>Ordem de jogo · {selected.length}</h2>
-        {!selected.length && <p>Selecione uma pessoa para treinar ou várias para competir.</p>}
-        <ol className="arena-list">{selected.map(({ label }, i) => <li key={i}>
-          <span>{i + 1}. {label}</span>
-          {i > 0 && <button aria-label={'Subir ' + label} onClick={() => {
+      <section className="arena-roster arena-roster-picked" aria-labelledby="arena-picked-players">
+        <h2 id="arena-picked-players">Jogadores <span aria-live="polite">{selected.length}</span></h2>
+        <p>{selected.length ? 'A lista define a ordem da primeira rodada.' : 'Selecione uma pessoa para treinar ou várias para competir.'}</p>
+        <ol className="arena-people arena-selected-people">{selected.map((choice, i) => <li className="arena-person" key={choice.key}>
+          <b>{i + 1}.</b>
+          <PersonAvatar name={choice.label} avatarUrl={choice.avatarUrl} size={32} />
+          <strong title={choice.label}>{shortName(choice.label)}</strong>
+          {i > 0 && <button aria-label={'Subir ' + choice.label} onClick={() => {
             const list = [...selected];
             list.splice(i - 1, 0, ...list.splice(i, 1));
             setSelected(list);
           }}><ArrowUp size={16} /></button>}
-          <button aria-label={'Remover ' + label} onClick={() => setSelected(selected.filter((_, index) => index !== i))}><X size={16} /></button>
+          <button aria-label={'Remover ' + choice.label} onClick={() => toggle(choice)}><X size={16} /></button>
         </li>)}</ol>
       </section>
     </div>
@@ -84,7 +111,7 @@ function Options({ question, hint, submit, sound }: {
 }
 
 export function QuestionPanel({ game, move, sound }: { game: Arena; move: (action: Move) => void; sound: PlaySound }) {
-  const [choosing, setChoosing] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
   const player = game.players[game.seat];
   const card = player.card;
   const question = game.question!;
@@ -94,17 +121,29 @@ export function QuestionPanel({ game, move, sound }: { game: Arena; move: (actio
   return <section className="arena-challenge">
     <p className="arena-tag">{formats[question.format].title} · {game.round > 5 ? 'Desempate' : score + ' pts'}</p>
     {question.product && <h1>{question.product}</h1>}
-    {card && game.round <= 5 && <section className="arena-power">
-      <button disabled={player.frozen} onClick={() => {
-        if (card === 'swap' && !alternatives.length) move({ type: 'use', format: question.format });
-        else if (targeted.includes(card) || card === 'swap') setChoosing(!choosing);
-        else move({ type: 'use' });
-      }}>{player.frozen ? 'Carta congelada' : 'Usar carta'} · {cards[card][0]}</button>
-      <small>{card === 'swap' && !alternatives.length ? 'Último formato disponível. Troque a pergunta.' : cards[card][1]}</small>
-      {choosing && (card === 'swap' ? alternatives.map(format =>
-        <button key={format} onClick={() => move({ type: 'use', format })}>{formats[format].title}</button>)
-        : game.players.map((other, target) => target !== game.seat &&
-          <button key={target} onClick={() => move({ type: 'use', target })}>{other.name} · {other.points} pts</button>))}
+    {card && game.round <= 5 && <section className="arena-held-card" aria-label="Carta na mão">
+      <button className="arena-card" aria-expanded={cardOpen} aria-controls="arena-card-instructions"
+        onClick={() => { sound('select'); setCardOpen(current => !current); }}>
+        <Sparkles aria-hidden /><strong>{cards[card][0]}</strong>
+        <span>{player.frozen ? 'Carta congelada' : cardOpen ? 'Recolher instruções' : 'Ver como usar'}</span>
+      </button>
+      <div id="arena-card-instructions" hidden={!cardOpen} className="arena-power">
+        <p>{card === 'remove' ? 'Escolha um adversário. Ele perde até 2 pontos e você responde ao desafio desta vez.' : cards[card][1]}</p>
+        {player.frozen ? <p>O congelamento impede usar esta carta nesta vez.</p>
+          : card === 'freeze' && !game.freezeTargets?.length ? <p>Nesta vez, nenhum adversário pode receber o congelamento.</p>
+          : targeted.includes(card) ? <div className="arena-card-targets">
+            {game.players.map((other, target) => target !== game.seat && <Button key={target} variant="ds-secondary"
+              disabled={card === 'freeze' && !game.freezeTargets?.includes(target)}
+              onClick={() => move({ type: 'use', target })}>
+              {other.name}{(card === 'remove' || card === 'steal') && ' · ' + other.points + ' pts'}
+            </Button>)}
+          </div> : card === 'swap' && alternatives.length ? <div className="arena-card-targets">
+            {alternatives.map(format => <Button key={format} variant="ds-secondary"
+              onClick={() => move({ type: 'use', format })}>{formats[format].title}</Button>)}
+          </div> : <Button onClick={() => move(card === 'swap' ? { type: 'use', format: question.format } : { type: 'use' })}>
+            {card === 'spin' ? 'Girar novamente' : card === 'swap' ? 'Trocar a pergunta' : 'Usar esta carta'}
+          </Button>}
+      </div>
     </section>}
     {game.message && <p role="status">{game.message}</p>}
     <Options key={question.prompt + question.options.join() + String(game.hint)} question={question} hint={game.hint}
