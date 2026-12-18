@@ -23,6 +23,10 @@ export const PERSON_SOURCES: readonly Source[] = [
   { id: "cash-audit-config-actors", database: "financial", collection: "cashAuditConfigs", field: "updatedBy", role: "actor", namespace: "main.users", permissionPolicy: "cash-audit-config-admin", scopePolicy: "record-workspace", retention: "financial-policy", coverage: "live" },
   { id: "cash-audit-config-history-actors", database: "financial", collection: "cashAuditConfigAuditLogs", field: "actorId", role: "actor", namespace: "main.users", permissionPolicy: "cash-audit-config-admin", scopePolicy: "record-workspace", retention: "financial-policy", coverage: "live" },
   { id: "cash-audit-decision-operators", database: "financial", parentCollection: "cashAuditWindows", collection: "decisions", field: "operatorId", role: "subject", namespace: "pdvlegal.usuariopdv", permissionPolicy: "cash-closures", scopePolicy: "record-workspace-unit", retention: "financial-policy", coverage: "live", reason: "Consulta exata por workspace, filial PDV e ID imutável do operador, paginada e conferida com a janela pai. Registros anteriores à projeção de namespace e escopo ficam como lacuna legada." },
+  { id: "cash-electronic-closure-operators", database: "financial", collection: "cashAuditElectronicClosures", field: "operatorId", role: "subject", namespace: "pdvlegal.usuariopdv", permissionPolicy: "cash-closures", scopePolicy: "record-workspace-unit", retention: "financial-policy", coverage: "live" },
+  { id: "cash-sync-unit-open-operators", database: "financial", collection: "cashClosureSyncUnits", field: "pdvOperatorScopeKeys", queryMode: "array-contains", role: "subject", namespace: "pdvlegal.usuariopdv", permissionPolicy: "cash-closures", scopePolicy: "record-workspace-unit", retention: "financial-policy", coverage: "live", reason: "Chaves de filial e operador projetadas dos estados de caixa aberto, inclusive do resultado da coleta." },
+  { id: "cash-sync-attempt-open-operators", database: "financial", parentCollection: "cashClosureSyncUnits", collection: "attempts", field: "pdvOperatorScopeKeys", queryMode: "array-contains", role: "subject", namespace: "pdvlegal.usuariopdv", permissionPolicy: "cash-closures", scopePolicy: "record-workspace-unit", retention: "financial-policy", coverage: "live", reason: "Chaves de filial e operador projetadas do resultado da tentativa, com validação do escopo pai." },
+  { id: "cash-pdv-review-operators", database: "financial", parentCollection: "cashClosures", collection: "pdvOperatorReviewSources", field: "operatorId", role: "subject", namespace: "pdvlegal.usuariopdv", permissionPolicy: "cash-closures", scopePolicy: "record-workspace-unit", retention: "financial-policy", coverage: "live" },
   { id: "cash-evidence-creators", database: "financial", collection: "cashWithdrawalEvidence", field: "createdBy", role: "actor", namespace: "main.users", permissionPolicy: "cash-closures", scopePolicy: "record-workspace-unit", retention: "financial-policy", coverage: "live", reason: "Autor humano da captura documental, separado do operador da sangria no PDV; não registra compra, pagamento ou estoque." },
   { id: "cash-evidence-pdv-operators", database: "financial", collection: "cashWithdrawalEvidence", field: "source.operatorId", role: "subject", namespace: "pdvlegal.usuariopdv", permissionPolicy: "cash-closures", scopePolicy: "record-workspace-unit", retention: "financial-policy", coverage: "live", reason: "Operador externo identificado pelo movimento canônico; não equivale ao autor da foto nem a main.users por nome." },
   { id: "cash-photo-creators", database: "financial", collection: "cashWithdrawalDocuments", field: "createdBy", role: "actor", namespace: "main.users", permissionPolicy: "cash-closures", scopePolicy: "record-workspace-unit", retention: "document-policy", coverage: "live", reason: "Fonte do original privado no Acervo, inclusive pending_storage; descoberta por UID não lê bytes da foto/OCR." },
@@ -379,3 +383,11 @@ export const PERSON_SOURCES: readonly Source[] = [
 ];
 
 export function sourceById(id: string): Source | undefined { return PERSON_SOURCES.find((source) => source.id === id); }
+
+
+export const PDV_CASH_SOURCE_IDS = ["cash-audit-decision-operators", "cash-electronic-closure-operators",
+  "cash-sync-unit-open-operators", "cash-sync-attempt-open-operators", "cash-pdv-review-operators"] as const;
+export type PdvCashSourceId = typeof PDV_CASH_SOURCE_IDS[number];
+export function isPdvCashSourceId(value: unknown): value is PdvCashSourceId {
+  return PDV_CASH_SOURCE_IDS.some(id => id === value);
+}

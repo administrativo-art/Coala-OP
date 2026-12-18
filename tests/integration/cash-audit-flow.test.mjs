@@ -1563,3 +1563,53 @@ test("personal discovery uses exact namespaced IDs and keeps operator, human act
   const auditRows = await db.collection("cashClosureAuditLogs").where("closureId", "==", s.closureId).limit(10).get();
   assert.equal(auditRows.docs.filter(row => row.get("userId") === "system:cash-audit-service").length, 1);
 });
+
+test("PDV source inventory isolates exact operator, unit, filial, cursor and parent", async () => {
+  const { collectPdvCashAuditDecisions: collect } = await import("../../src/features/privacy/person-inventory.server.ts");
+  const { pdvOperatorScopeKey } = await import("../../src/features/privacy/pdv-operator-scope.ts");
+  const unitId = `${prefix}-inventory-unit`, pdvFilialId = "101", operatorId = "42";
+  const scope = { workspaceId: WORKSPACE_ID, unitId, operatorNamespace: "pdvlegal.usuariopdv", operatorId, pdvFilialId };
+  const closure = own(db.collection("cashClosures").doc(`${unitId}_${day}`));
+  await closure.set({ workspaceId: WORKSPACE_ID, kioskId: unitId, pdvFilialId, date: day });
+  const electronic = [];
+  for (const [suffix, extra] of [["a", {}], ["b", {}], ["other-filial", { pdvFilialId: "202" }],
+    ["other-unit", { unitId: "other" }], ["other-operator", { operatorId: "43" }], ["other-workspace", { workspaceId: "other" }]]) {
+    const ref = own(db.collection("cashAuditElectronicClosures").doc(`${unitId}-${suffix}`));
+    await ref.set({ ...scope, day, closureId: closure.id, ...extra });
+    if (suffix === "a" || suffix === "b") electronic.push(ref.path);
+  }
+  const keys = [pdvOperatorScopeKey(pdvFilialId, operatorId)];
+  const sync = own(db.collection("cashClosureSyncUnits").doc(`${unitId}-sync`));
+  const queue = { workspaceId: WORKSPACE_ID, kioskId: unitId, date: day, pdvOperatorScopeKeys: keys };
+  const result = { openRegisterOperatorIds: [operatorId] };
+  await sync.set({ ...queue, result, resultPdvFilialId: pdvFilialId });
+  const attempt = sync.collection("attempts").doc("allowed");
+  await attempt.set({ ...queue, pdvFilialId, result });
+  const falseParent = own(db.collection("cashClosureSyncUnits").doc(`${unitId}-forged`));
+  await falseParent.set({ ...queue, workspaceId: "wrong-parent" });
+  await falseParent.collection("attempts").doc("denied").set({ ...queue, pdvFilialId, result });
+  const candidate = closure.collection("pdvOperatorReviewSources").doc(operatorId);
+  await candidate.set({ ...scope, projection: { workspaceId: WORKSPACE_ID, kioskId: unitId, pdvFilialId, date: day } });
+  const base = { actor: context, unitId, operatorId, pdvFilialId, limit: 5, sourceDb: db };
+  for (const [sourceId, ref] of [["cash-sync-unit-open-operators", sync], ["cash-sync-attempt-open-operators", attempt],
+    ["cash-pdv-review-operators", candidate]]) {
+    const response = await collect({ ...base, sourceId });
+    assert.deepEqual(response.items.map(item => item.recordPath), [ref.path]);
+    assert.deepEqual((await collect({ ...base, sourceId, pdvFilialId: "202" })).items, []);
+  }
+  const first = await collect({ ...base, sourceId: "cash-electronic-closure-operators", limit: 1 });
+  try {
+    assert.equal(first.status, "partial");
+    for (const changed of [{ pdvFilialId: "202" }, { sourceId: "cash-pdv-review-operators" }]) {
+      await assert.rejects(collect({ ...base, sourceId: "cash-electronic-closure-operators", limit: 1, cursor: first.nextCursor, ...changed }),
+        { code: "PERSON_CURSOR_INVALID" });
+    }
+    const second = await collect({ ...base, sourceId: "cash-electronic-closure-operators", limit: 1, cursor: first.nextCursor });
+    assert.deepEqual([...first.items, ...second.items].map(item => item.recordPath), electronic);
+    const restricted = { ...context, isDefaultAdmin: false, permissions: { financial: { view: true, cashClosures: { view: true } } },
+      userDoc: { unitAccessScope: "selected", unitAccessUnitIds: ["other"] } };
+    await assert.rejects(collect({ ...base, sourceId: "cash-electronic-closure-operators", actor: restricted }), { code: "PERSON_UNIT_FORBIDDEN" });
+  } finally {
+    if (first.nextCursor) await stockDb.collection("privacyPersonCursorStates").doc(first.nextCursor).delete();
+  }
+});

@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
+import { pdvOperatorScopeKey } from "@/features/privacy/pdv-operator-scope";
 import { FieldValue } from "firebase-admin/firestore";
 import { financialDbAdmin as db } from "@/lib/firebase-financial-admin";
 import type { AppBridgeUnitCheckpoint } from "./app-bridge-budget.server";
@@ -58,7 +59,7 @@ export async function seedCashSyncUnits(scopes: Scope[], now: string) {
   });
 }
 
-export async function finishCashSyncAttempt(attempt: NonNullable<Awaited<ReturnType<typeof beginCashSyncAttempt>>>, result: Result, now: string) {
+export async function finishCashSyncAttempt(attempt: NonNullable<Awaited<ReturnType<typeof beginCashSyncAttempt>>>, result: Result, now: string, pdvFilialId?: string) {
   const reasons: Record<string, string> = {
     REGISTER_OPEN: "PDV_REGISTER_END",
     OFFICIAL_CONFERENCE_MISSING: "PDV_OFFICIAL_CONFERENCE",
@@ -73,13 +74,21 @@ export async function finishCashSyncAttempt(attempt: NonNullable<Awaited<ReturnT
   await db.runTransaction(async tx => {
     const current = await tx.get(attempt.ref);
     if (current.get("attemptId") !== attempt.attemptId || current.get("status") !== "running") return;
+    const observedIds = result.openRegisterOperatorIds ?? [];
+    const keys = (filial: unknown, ids: unknown) => typeof filial === "string" && /^\d+$/.test(filial) && Array.isArray(ids)
+      ? ids.filter((id): id is string => typeof id === "string").map(id => pdvOperatorScopeKey(filial, id)) : [];
+    const observedKeys = keys(pdvFilialId, observedIds);
+    const clearOpen = result.status === "success" || result.pendingReason === "COALA_APP_BRIDGE_PENDING";
+    const retainedKeys = observedIds.length || clearOpen ? [] : keys(current.get("openRegisterPdvFilialId"), current.get("openRegisterOperatorIds"));
     const completion = { status: result.status, completedAt: now, reason,
       missingInformation: reason === "PDV_UNAVAILABLE" ? result.stage ?? "PDV_COLLECTION" : reason ? reasons[reason] ?? null : null,
       result };
-    tx.update(attempt.history, completion);
+    tx.update(attempt.history, { ...completion, ...(pdvFilialId ? { pdvFilialId } : {}), pdvOperatorScopeKeys: observedKeys });
     tx.update(attempt.ref, { ...completion,
-      ...(result.openRegisterOperatorIds?.length ? { openRegisterOperatorIds: result.openRegisterOperatorIds }
-        : result.status === "success" || result.pendingReason === "COALA_APP_BRIDGE_PENDING" ? { openRegisterOperatorIds: FieldValue.delete() } : {}),
+      pdvOperatorScopeKeys: [...new Set([...observedKeys, ...retainedKeys])],
+      ...(pdvFilialId ? { resultPdvFilialId: pdvFilialId } : { resultPdvFilialId: FieldValue.delete() }),
+      ...(observedIds.length ? { openRegisterOperatorIds: observedIds, openRegisterPdvFilialId: pdvFilialId ?? FieldValue.delete() }
+        : clearOpen ? { openRegisterOperatorIds: FieldValue.delete(), openRegisterPdvFilialId: FieldValue.delete() } : {}),
       ...(result.bridgeCheckpoint ? { bridgeCheckpoint: result.bridgeCheckpoint } : {}),
       nextAttemptAt: result.status === "success"
       ? FieldValue.delete() : new Date(Date.parse(now) + RETRY_DELAY_MS).toISOString() });
