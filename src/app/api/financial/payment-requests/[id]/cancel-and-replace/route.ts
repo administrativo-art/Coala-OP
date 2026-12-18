@@ -6,6 +6,8 @@ import {
   PaymentRequestCancellationError,
 } from "@/features/financial/payment-requests/service.server";
 import { getPaymentRequest } from "@/features/financial/payment-requests/repository.server";
+import { PaymentRequestRuleError } from "@/features/financial/payment-requests/business-error";
+import { paymentRequestWriteResponse, replaceCancelledSalaryPix } from "@/features/financial/payment-requests/salary-pix-replacement.server";
 import type { BankPaymentRequest } from "@/features/financial/payment-requests/types";
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { safeInterPaymentError } from "@/lib/integrations/inter/payment-error";
@@ -92,21 +94,20 @@ const enforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unkno
 export const POST = secureRoute({
   contract,
   enforcer,
-  observability: { source: "api-financial", operation: "cancel-and-replace-inter-barcode-payment" },
+  observability: { source: "api-financial", operation: "replace-inter-payment-request" },
 }, async ({ security }) => {
   try {
-    const request = await cancelAndReplaceExpenseBoletoPaymentRequest(
-      security.resource.id,
-      security.input.scheduledFor,
-      {
-        uid: security.actor.decoded.uid,
-        email: security.actor.decoded.email,
-        name: security.actor.userDoc.username,
-      },
-    );
-    return NextResponse.json({ request }, { headers: { "Cache-Control": "private, no-store" } });
+    const actor = {
+      uid: security.actor.decoded.uid,
+      email: security.actor.decoded.email,
+      name: security.actor.userDoc.username,
+    };
+    const request = security.resource.sourceType === "salary"
+      ? await replaceCancelledSalaryPix(security.resource, security.input.scheduledFor, actor)
+      : await cancelAndReplaceExpenseBoletoPaymentRequest(security.resource.id, security.input.scheduledFor, actor);
+    return NextResponse.json({ request: paymentRequestWriteResponse(request) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (cause) {
-    if (cause instanceof PaymentRequestCancellationError) {
+    if (cause instanceof PaymentRequestCancellationError || cause instanceof PaymentRequestRuleError) {
       throw new AppError({
         code: "PAYMENT_CANCELLATION_CONFLICT",
         kind: "CONFLICT",
