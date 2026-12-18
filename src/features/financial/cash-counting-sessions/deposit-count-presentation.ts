@@ -54,9 +54,17 @@ export function currentDepositAuditReference(data: import("../cash-closures/type
     ? { key: record.countKey, version: record.version! } : null;
 }
 
-export function depositAuditFinalizeInput(data: import("../cash-closures/types").CashClosureWithLines, operatorId: string, countingSessionId: string | null | undefined) {
+export function depositAuditFinalizeInput(data: import("../cash-closures/types").CashClosureWithLines, operatorId: string,
+  countingSessionId: string | null | undefined): {
+    operatorId: string;
+    countingSessionId?: string;
+    depositCountReference?: { key: string; version: number };
+    pdvApprovalSourceVersion?: string;
+  } {
   const depositCountReference = currentDepositAuditReference(data, operatorId);
-  return depositCountReference ? { operatorId, depositCountReference } : { operatorId, countingSessionId };
+  const pdvApprovalSourceVersion = data.operators.find(operator => operator.operatorId === operatorId)?.pdvApprovalSourceVersion;
+  return { operatorId, ...(depositCountReference ? { depositCountReference } : countingSessionId ? { countingSessionId } : {}),
+    ...(pdvApprovalSourceVersion ? { pdvApprovalSourceVersion } : {}) };
 }
 
 export function createDepositSessionReadGuard() {

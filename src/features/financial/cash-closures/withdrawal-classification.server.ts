@@ -12,7 +12,7 @@ import { canEditCashClosure } from "./state-machine";
 import type { CashClosure, CashClosureLine, CashClosureOperator, BuiltCashClosure } from "./types";
 import { evidenceHash } from "./import-snapshot";
 import { cashClosureLineId } from "./persistence";
-import { AppBridgeBudget, AppBridgeDeferred, APP_BRIDGE_LIMITS, type AppBridgeContinuation } from "./app-bridge-budget.server";
+import { AppBridgeBudget, AppBridgeDeferred, APP_BRIDGE_LIMITS, type AppBridgeContinuation, type AppBridgeUnitCheckpoint } from "./app-bridge-budget.server";
 import { isWithdrawalClassifiableAccount, WITHDRAWAL_STOCK_ACCOUNT_PARENT_IDS } from "./withdrawal-account-policy";
 import {
   MAX_WITHDRAWALS, assertEligibleWithdrawalExpense, assertWithdrawalSourceIntegrity,
@@ -24,6 +24,7 @@ import { classifyAutomaticCashFund } from "./supply-classification";
 import { changeSupplyDigest, cashChangeReservations } from "./change-supply-proof.server";
 import { normalizeCashClosureWithLines } from "./persistence";
 import { buildCashClosureOperators, withCashClosureOperatorAggregate } from "./operators";
+import { operatorPdvReviewIsStale } from "./operator-source-review.server";
 import { assertCashAuditAuthority, auditFailure, type CashAuditAuthority } from "../cash-audit/authority.server";
 import { hashAudit, type CashAuditRule } from "../cash-audit/contract";
 import type { AuditedEvidence } from "../cash-audit/evidence.server";
@@ -461,6 +462,8 @@ async function executeWithdrawalClassification(id: string, raw: unknown, context
     assertWithdrawalSourceIntegrity(result);
     const source = result.sources.find(row => row.sourceId === input.sourceId);
     if (!source || !source.identityVerified) withdrawalFailure("IDENTITY_UNVERIFIED", "A sangria precisa de um identificador confirmado pelo PDV. Sincronize novamente; se o PDV não o fornecer, corrija a origem.");
+    if (serviceScope && "kind" in serviceScope && operatorPdvReviewIsStale(closure, current.lines, source.operatorId))
+      auditFailure("PDV_SOURCE_REVIEW_REQUIRED");
     if (source.fingerprint !== input.fingerprint) withdrawalFailure("SOURCE_CHANGED", "A sangria mudou desde a consulta. Atualize antes de classificar.");
     if (serviceScope && "fresh" in serviceScope && !serviceScope.fresh.sources.some(fresh => fresh.sourceId === source.sourceId && fresh.fingerprint === source.fingerprint
       && fresh.workspaceId === source.workspaceId && fresh.unitId === source.unitId && fresh.settledOn === source.settledOn))
@@ -718,7 +721,7 @@ export type AppBridgeResult = { kioskId: string; state: "complete" | "pending" |
   reason?: "unit_budget" | "fresh_source_unavailable" | "deadline" | "read_budget" | "link_budget" | "source_not_proven" | "verify_commit" | "proof_pending"; linked: number; pending: number | null };
 export async function runConfirmedAppBridge(input: {
   workspaceId: string; date: string; units: { id: string; fresh?: FreshConfirmedAppSource }[];
-  deadlineAt: number; continuation?: AppBridgeContinuation; now?: () => number;
+  deadlineAt: number; continuation?: AppBridgeContinuation; checkpoints?: Record<string, AppBridgeUnitCheckpoint>; now?: () => number;
 }) {
   const budget = new AppBridgeBudget(input.deadlineAt, input.now), contexts: PreparedAppBridge[] = [], results: AppBridgeResult[] = [];
   const selected = [...input.units].sort((a, b) => a.id.localeCompare(b.id));
@@ -732,9 +735,10 @@ export async function runConfirmedAppBridge(input: {
   const previous = input.continuation?.version === 1 && input.continuation.orderedSetFingerprint === fingerprint ? input.continuation : undefined;
   const continuation: AppBridgeContinuation = { version: 1, orderedSetFingerprint: fingerprint, afterByUnit: {}, uncertainByUnit: {} };
   for (const context of contexts) {
-    const unitId = context.scope.kioskId, after = previous?.afterByUnit?.[unitId];
+    const unitId = context.scope.kioskId, checkpoint = input.checkpoints?.[unitId];
+    const after = checkpoint?.fingerprint === context.fingerprint ? checkpoint?.after : previous?.afterByUnit?.[unitId];
     if (typeof after === "string" && /^[a-f0-9]{64}$/.test(after)) continuation.afterByUnit[unitId] = after;
-    const uncertain = previous?.uncertainByUnit?.[unitId];
+    const uncertain = checkpoint?.uncertain ?? previous?.uncertainByUnit?.[unitId];
     if (typeof uncertain === "string" && context.rows.some(row => row.source.sourceId === uncertain)) {
       continuation.uncertainByUnit[unitId] = uncertain; results.push({ kioskId: unitId, state: "uncertain", reason: "verify_commit", linked: 0, pending: context.rows.length }); continue;
     }
@@ -753,7 +757,13 @@ export async function runConfirmedAppBridge(input: {
       }
     }
   }
-  return { results, continuation, budget: budget.stats() };
+  const checkpoints = Object.fromEntries(contexts.map(context => {
+    const unitId = context.scope.kioskId;
+    return [unitId, { fingerprint: context.fingerprint,
+      ...(continuation.afterByUnit[unitId] ? { after: continuation.afterByUnit[unitId] } : {}),
+      ...(continuation.uncertainByUnit[unitId] ? { uncertain: continuation.uncertainByUnit[unitId] } : {}) }];
+  }));
+  return { results, continuation, checkpoints, budget: budget.stats() };
 }
 export async function autoLinkConfirmedAppPreLinks(scope: Omit<ConfirmedAppScope, "budget"> & { deadlineAt?: number }) {
   return runConfirmedAppBridge({ workspaceId: scope.workspaceId, date: scope.date, units: [{ id: scope.kioskId, fresh: scope.fresh }], deadlineAt: scope.deadlineAt ?? Date.now() + 30_000 });
