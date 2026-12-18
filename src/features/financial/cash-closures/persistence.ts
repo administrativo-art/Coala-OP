@@ -104,9 +104,10 @@ function lineStatus(countedCents: number | null, differenceCents: number | null)
   return differenceCents === 0 ? "matched" : "divergent";
 }
 
-function normalizeExistingLine(line: CashClosureLine, closureStatus: CashClosure["status"]): CashClosureLine {
+function normalizeExistingLine(line: CashClosureLine, closureStatus: CashClosure["status"], preserveManualElectronic = false): CashClosureLine {
   const pdvSales = linePdvSalesSource(line);
-  const automatic = isPdvAutoCountedChannel(line.channel) && !line.nativeConference && !line.nativeConferenceMissing;
+  const humanCount = preserveManualElectronic && line.countedCents != null && !!line.countedBy && !line.countedBy.startsWith("system:");
+  const automatic = isPdvAutoCountedChannel(line.channel) && !line.nativeConference && !line.nativeConferenceMissing && !humanCount;
   const legacy = line.reportedCents === undefined;
   const calculatedExpectedCents = line.calculatedExpectedCents ?? line.expectedCents;
   const expectedAdjustmentCents = line.expectedAdjustmentCents ?? line.expectedCents - calculatedExpectedCents;
@@ -153,9 +154,11 @@ function builtLineToPersistent(
   existing: CashClosureLine | undefined,
   now: string,
   reservations?: CashSupplyReservations,
+  preserveManualElectronic = false,
 ): CashClosureLine {
   const id = cashClosureLineId(line.operatorId, line.channel);
-  const automaticallyCounted = isPdvAutoCountedChannel(line.channel) && !existing?.nativeConference && !existing?.nativeConferenceMissing;
+  const humanCount = preserveManualElectronic && existing?.countedCents != null && !!existing.countedBy && !existing.countedBy.startsWith("system:");
+  const automaticallyCounted = isPdvAutoCountedChannel(line.channel) && !existing?.nativeConference && !existing?.nativeConferenceMissing && !humanCount;
   const calculatedExpectedCents = existing?.nativeConference?.expectedCents ?? line.calculatedExpectedAmountCents ?? line.expectedAmountCents;
   const hasExpectedAdjustment = existing?.expectedAdjustedAt != null;
   const expectedCents = hasExpectedAdjustment ? existing.expectedCents : calculatedExpectedCents;
@@ -389,12 +392,14 @@ export function mergeBuiltClosureForPersistence(input: {
   approvedOperatorIds?: ReadonlySet<string>;
   now: string;
   supplyReservations?: CashSupplyReservations;
+  preserveManualElectronicOperators?: ReadonlySet<string>;
 }): MergeCashClosureResult {
   const { built, existingClosure, existingLines = [], now } = input;
   const frozenOperators = new Set(existingLines.filter(line => existingClosure?.status === "approved"
     || input.approvedOperatorIds?.has(line.operatorId)).map(line => line.operatorId));
   const normalizedExistingLines = existingLines.map((line) =>
-    frozenOperators.has(line.operatorId) ? line : normalizeExistingLine(line, existingClosure?.status ?? "draft"),
+    frozenOperators.has(line.operatorId) ? line : normalizeExistingLine(line, existingClosure?.status ?? "draft",
+      input.preserveManualElectronicOperators?.has(line.operatorId)),
   );
   const existingById = new Map(normalizedExistingLines.map((line) => [line.id, line]));
   const nextLines = built.lines.flatMap((line) => {
@@ -402,7 +407,8 @@ export function mergeBuiltClosureForPersistence(input: {
     const existing = existingById.get(id);
     existingById.delete(id);
     if (frozenOperators.has(line.operatorId)) return existing ? [existing] : [];
-    return [builtLineToPersistent(built, line, existing, now, input.supplyReservations)];
+    return [builtLineToPersistent(built, line, existing, now, input.supplyReservations,
+      input.preserveManualElectronicOperators?.has(line.operatorId))];
   });
 
   const deletedLineIds: string[] = [];

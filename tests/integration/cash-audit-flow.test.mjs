@@ -355,6 +355,111 @@ test("complete human count lets the audit service finalize the operator; stale c
   assert.equal((await db.collection("cashAuditWindows").doc(stale.runId).get()).get("reason"), "CLOSURE_GUARD_PENDING");
 });
 
+test("electronic closure preserves independent evidence while cash waits and on replay", async () => {
+  const s = await scenario();
+  const ref = db.collection("cashClosures").doc(s.closureId);
+  const cash = (await ref.collection("lines").doc("operator_cash").get()).data();
+  const evidence = db.collection("cashAuditElectronicClosures").where("unitId", "==", s.unit);
+  const credit = { ...cash, id: "operator_credit_card", channel: "credit_card", expectedCents: 1000,
+    countedCents: 900, countedBy: "finance-synthetic", pdvSales: { version: 1, amountCents: 1000 } };
+  const debit = { ...cash, id: "operator_debit_card", channel: "debit_card", expectedCents: 1500,
+    countedCents: 1500, countedBy: "system:pdv", pdvSales: { version: 1, amountCents: 1500 } };
+  const pix = { ...cash, id: "operator_pix", channel: "pix", countedCents: null, countedBy: null,
+    pdvSales: { version: 1, amountCents: null }, metadata: {} };
+  await Promise.all([credit, debit, pix].map(line => ref.collection("lines").doc(line.id).set(line)));
+  try {
+    const first = await s.run();
+    assert.equal(first.reason, "ELECTRONIC_SOURCE_MISSING");
+    const records = (await evidence.get()).docs.map(row => row.data());
+    assert.equal(records.length, 2);
+    const manual = records.find(row => row.channel === "credit_card"), legacy = records.find(row => row.channel === "debit_card");
+    assert.equal(manual.differenceCents, -100);
+    assert.equal(manual.comparisonSource, "finance_manual");
+    assert.equal(manual.reconciliation, "pending");
+    assert.equal(legacy.proofState, "legacy_pdv");
+    assert.equal(legacy.differenceCents, null);
+    assert.equal((await ref.collection("cashClosureOperators").get()).docs[0].get("status"), "draft");
+    assert.deepEqual((await ref.collection("lines").doc(credit.id).get()).data(), credit);
+    assert.deepEqual((await ref.collection("lines").doc(debit.id).get()).data(), debit);
+    await ref.collection("lines").doc("duplicate-pix").set({ ...pix, id: "duplicate-pix", pdvSales: { version: 1, amountCents: 2700 } });
+    await ref.collection("lines").doc(pix.id).update({ pdvSales: { version: 1, amountCents: 2600 } });
+    const pendingRef = db.collection("cashAuditPendingDays").doc(hashAudit([s.runId, day]));
+    await pendingRef.update({ nextRetryAt: new Date(0).toISOString() });
+    await db.collection("cashAuditProgress").doc(hashAudit([WORKSPACE_ID, s.unit])).set({ examinedWindows: 1 }, { merge: true });
+    const replay = await s.run();
+    assert.equal(replay.day, day);
+    assert.equal(replay.reason, "ELECTRONIC_SOURCE_MISSING");
+    assert.deepEqual((await evidence.get()).docs.map(row => row.data()), records);
+  } finally {
+    await Promise.all((await evidence.get()).docs.map(row => row.ref.delete()));
+  }
+});
+
+test("an explicit open PDV register prevents electronic closure until the scoped observation clears", async () => {
+  const s = await scenario();
+  const { cashSyncUnitRef } = await import("../../src/features/financial/cash-closures/daily-sync-attempts.server.ts");
+  const sync = own(cashSyncUnitRef({ workspaceId: WORKSPACE_ID, kioskId: s.unit, date: day }));
+  const ref = db.collection("cashClosures").doc(s.closureId);
+  const cash = (await ref.collection("lines").doc("operator_cash").get()).data();
+  await ref.collection("lines").doc("operator_pix").set({ ...cash, id: "operator_pix", channel: "pix",
+    pdvSales: { version: 1, amountCents: 4000 } });
+  const evidence = db.collection("cashAuditElectronicClosures").where("unitId", "==", s.unit);
+  await sync.set({ workspaceId: WORKSPACE_ID, kioskId: s.unit, date: day, openRegisterOperatorIds: ["operator"] });
+  try {
+    const first = await s.run();
+    assert.equal(first.reason, "PDV_REGISTER_OPEN");
+    assert.equal((await evidence.get()).empty, true);
+    await sync.update({ openRegisterOperatorIds: [] });
+    await db.collection("cashAuditPendingDays").doc(hashAudit([s.runId, day])).update({ nextRetryAt: new Date(0).toISOString() });
+    await db.collection("cashAuditProgress").doc(hashAudit([WORKSPACE_ID, s.unit])).set({ examinedWindows: 1 }, { merge: true });
+    const replay = await s.run();
+    assert.equal(replay.day, day);
+    const [record] = (await evidence.get()).docs;
+    assert.equal(record.get("channel"), "pix");
+    assert.equal(record.get("differenceCents"), null);
+    assert.equal(record.get("reconciliation"), "pending");
+  } finally {
+    await Promise.all((await evidence.get()).docs.map(row => row.ref.delete()));
+  }
+});
+
+test("cash audit skips frozen electronic source under review and resumes only after the observed version is applied", async () => {
+  const s = await scenario();
+  const { operatorPdvSourceHash } = await import("../../src/features/financial/cash-closures/operator-source-review.server.ts");
+  const ref = db.collection("cashClosures").doc(s.closureId), rows = ref.collection("lines");
+  const cash = (await rows.doc("operator_cash").get()).data();
+  const pix = { ...cash, id: "operator_pix", operatorId: "operator", channel: "pix", pdvSales: { version: 1, amountCents: 4000 } };
+  const other = { ...pix, id: "other_pix", operatorId: "other", pdvSales: { version: 1, amountCents: 5000 } };
+  const updated = { ...pix, pdvSales: { version: 1, amountCents: 4500 } };
+  await rows.doc(pix.id).set(pix);
+  await rows.doc(other.id).set(other);
+  await ref.collection("cashClosureOperators").doc("operator").update({ status: "approved" });
+  const nextHash = operatorPdvSourceHash([cash, updated, other], "operator");
+  await ref.update({ pdvChangedAfterApproval: true, pdvOperatorSourceReviews: [{ operatorId: "operator",
+    observedHash: nextHash, appliedHash: operatorPdvSourceHash([cash, pix, other], "operator") }] });
+  const evidence = db.collection("cashAuditElectronicClosures").where("unitId", "==", s.unit);
+  const retry = async () => {
+    await db.collection("cashAuditPendingDays").doc(hashAudit([s.runId, day])).update({ nextRetryAt: new Date(0).toISOString() });
+    await db.collection("cashAuditProgress").doc(hashAudit([WORKSPACE_ID, s.unit])).set({ examinedWindows: 1 }, { merge: true });
+    return s.run();
+  };
+  try {
+    const first = await s.run();
+    assert.equal(first.reason, "PDV_SOURCE_REVIEW_REQUIRED");
+    assert.deepEqual((await evidence.get()).docs.map(row => row.get("operatorId")), ["other"]);
+    assert.equal((await retry()).reason, "PDV_SOURCE_REVIEW_REQUIRED");
+    assert.equal((await evidence.get()).size, 1);
+    await rows.doc(pix.id).set(updated);
+    await ref.update({ pdvOperatorSourceReviews: [{ operatorId: "operator", observedHash: nextHash, appliedHash: nextHash }] });
+    await retry();
+    const records = (await evidence.get()).docs;
+    assert.equal(records.length, 2);
+    assert.equal(records.find(record => record.get("operatorId") === "operator").get("couponCents"), 4500);
+  } finally {
+    await Promise.all((await evidence.get()).docs.map(row => row.ref.delete()));
+  }
+});
+
 test("stock purchase claims one positive completed count and never writes stock", async () => {
   const s = await scenario({ kind: "stock_purchase", countQuantity: 4, countUnit: "pct", multiplier: 2 });
   const beforeSession = (await stockDb.collection("stockAuditSessions").doc(s.sessionId).get()).data();

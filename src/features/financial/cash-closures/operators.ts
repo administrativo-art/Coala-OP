@@ -139,6 +139,7 @@ export function buildCashClosureOperators(input: {
       countingSessionId: existing?.countingSessionId ?? null,
       countingSessionFinalizedAt: existing?.countingSessionFinalizedAt ?? null,
       approvedSourceHash: existing?.approvedSourceHash ?? null,
+      ...(existing?.approvedPdvOperatorSourceHash ? { approvedPdvOperatorSourceHash: existing.approvedPdvOperatorSourceHash } : {}),
       ...(depositCountAuditState ? { depositCountAuditState } : {}),
       ...(existing?.approvedDepositCountReference ? { approvedDepositCountReference: existing.approvedDepositCountReference } : {}),
       approvedWithDivergence: approved

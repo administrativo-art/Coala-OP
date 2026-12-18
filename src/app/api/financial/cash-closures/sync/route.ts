@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { assertCashClosureAccess, cashClosureActor } from "@/features/financial/cash-closures/access.server";
+import { getCashClosure } from "@/features/financial/cash-closures/repository.server";
 import { syncCashClosureSchema } from "@/features/financial/cash-closures/schemas";
 import { syncCashClosure } from "@/features/financial/cash-closures/service.server";
 import { AppError } from "@/lib/observability";
@@ -62,10 +63,17 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security }) => 
     kioskId: security.input.kioskId,
     date: security.input.date,
     createOnly: security.input.createOnly,
+    recoverPdvReview: security.input.recoverPdvReview,
     actor: cashClosureActor(security.actor),
     // Notes the operators attached to sangrias in the app are reconciled as soon as the day is in.
     context: security.actor,
   });
+  if (security.input.recoverPdvReview) {
+    const current = await getCashClosure(result.closure.id, { includeIndependent: true, authorizationContext: security.actor });
+    if (!current) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
+    return NextResponse.json({ ...current, created: result.created, didImport: result.didImport,
+      sourceChanged: result.sourceChanged, nativeSourceStatus: result.nativeSourceStatus });
+  }
   return NextResponse.json({
     closure: result.closure,
     lines: result.lines,

@@ -8,6 +8,7 @@ import {
   cashClosureActor,
 } from "@/features/financial/cash-closures/access.server";
 import { finalizeCashClosureOperator, getCashClosure } from "@/features/financial/cash-closures/repository.server";
+import { operatorPdvSourceHash } from "@/features/financial/cash-closures/operator-source-review.server";
 import { finalizeCashClosureOperatorSchema } from "@/features/financial/cash-closures/schemas";
 import { AppError } from "@/lib/observability";
 import { createStandardSecurityEnforcer } from "@/lib/security/enforcer";
@@ -147,6 +148,9 @@ export const POST = secureRoute({
     {
       ...(security.input.countingSessionId ? { countingSessionId: security.input.countingSessionId } : { independentCount: true as const }),
       depositCountReference: security.input.depositCountReference,
+      requirePresentedPdvVersion: true,
+      presentedPdvSourceVersion: security.input.pdvApprovalSourceVersion,
+      expectedPdvOperatorSourceHash: operatorPdvSourceHash(security.resource.lines, security.input.operatorId),
       authorizationContext: security.actor,
       canManageSessionOfOthers: security.actor.isDefaultAdmin || security.actor.permissions.financial?.cashClosures?.reopen === true,
     },

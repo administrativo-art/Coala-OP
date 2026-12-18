@@ -16,16 +16,27 @@ const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.en
 let providerCalls = 0;
 let providerUsers = [{ codigo: 42, nome: "Demo operador", codFilial: 101, ativo: true }];
 globalThis.fetch = async (input, init) => {
-  const url = String(input);
-  if (url.startsWith("https://api.tabletcloud.com.br")) { providerCalls++; if (url.endsWith("/token")) return Response.json({ access_token: "demo" });
-    if (url.endsWith("/usuariopdv/get")) return Response.json(providerUsers);
-    throw Error("Unexpected mocked provider route"); }
-  return originalFetch(input, init);
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.origin !== "https://api.tabletcloud.com.br") return originalFetch(input, init);
+  providerCalls++;
+  if (url.pathname.endsWith("/token")) return Response.json({ access_token: "demo" });
+  if (url.pathname.endsWith("/usuariopdv/get")) return Response.json(providerUsers);
+  const scope = url.pathname.match(/\/(conferenciacaixa|cupom)\/get\/(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})\/(\d+)$/);
+  if (!scope) throw new Error("Unexpected mocked provider route");
+  const [, endpoint, from, to, filial] = scope;
+  assert.equal(from, to);
+  const operators = providerUsers.filter(user => user.codFilial === Number(filial));
+  if (endpoint === "cupom") return Response.json(operators.map(user => ({ codcupom: user.codigo,
+    usuariorecebimento_id: user.codigo, terminal_id: "T", dtrecebimento: `${from}T15:00:00`,
+    valortotal: 81, formaPgtos: [{ nome: "DINHEIRO", valortotal: 81 }] })));
+  return Response.json(operators.map(user => ({ codigo: user.codigo, codloja: user.codFilial, codusuario: user.codigo,
+    terminal_id: "T", dt_inicial: `${from}T12:00:00`, dt_final: `${from}T21:00:00`,
+    itens: [{ codformapgto: 1, descricaoformapgto: "DINHEIRO", valorpdv: 81, valorinformado: 81, diferenca: 0 }] })));
 };
 test.before(() => Object.assign(process.env, env));
-async function setup(name) {
+async function setup(name, pdvFilialId = "101") {
   const unit = `count-deposit-${name}`; units.add(unit);
-  await main.collection("kiosks").doc(unit).set({ name: "Demo", pdvFilialId: "101" }); // permitted default-workspace legacy
+  await main.collection("kiosks").doc(unit).set({ name: "Demo", pdvFilialId }); // permitted default-workspace legacy
   const session = await sessions.createCashCountingSession({ workspaceId: "coala", units: [{ id: unit, name: "Demo" }], actor }); ids.add(session.id);
   return { unit, session, body: { kioskId: unit, refDate: date, operatorId: "42", countedCashCents: 8100 } };
 }
@@ -241,12 +252,13 @@ test("personal count rows require canonical parent, exact workspace and every se
 });
 
 test("sequential approvals preserve approved independent snapshots; a correction requires a fresh audit CAS", async () => {
-  const { unit, session, body } = await setup("approval-snapshots");
-  const savedUsers = providerUsers; providerUsers = [...savedUsers, { codigo: 43, nome: "Other demo", codFilial: 101, ativo: true }];
+  const { unit, session, body } = await setup("approval-snapshots", "102");
+  const savedUsers = providerUsers;
+  providerUsers = [...savedUsers.map(user => ({ ...user, codFilial: 102 })), { codigo: 43, nome: "Other demo", codFilial: 102, ativo: true }];
   try {
     const a = await sessions.registerManualDepositCount(session.id, body, context);
     const b = await sessions.registerManualDepositCount(session.id, { ...body, operatorId: "43", countedCashCents: 5000 }, context);
-    const built = buildCashClosureFromPdv([42,43].map(id => ({ codcupom: id, usuariorecebimento_id: id, terminal_id: "T", dtrecebimento: `${date}T15:00:00`, valortotal: id === 42 ? 92 : 50, formaPgtos: [{ nome: "DINHEIRO", valortotal: id === 42 ? 92 : 50 }] })), { workspaceId: "coala", kioskId: unit, kioskName: "Demo", pdvFilialId: "101", date });
+    const built = buildCashClosureFromPdv([42,43].map(id => ({ codcupom: id, usuariorecebimento_id: id, terminal_id: "T", dtrecebimento: `${date}T15:00:00`, valortotal: id === 42 ? 92 : 50, formaPgtos: [{ nome: "DINHEIRO", valortotal: id === 42 ? 92 : 50 }] })), { workspaceId: "coala", kioskId: unit, kioskName: "Demo", pdvFilialId: "102", date });
     await cash.upsertClosureFromPdv(built, actor);
     const ref = db.collection("cashClosures").doc(`${unit}_${date}`), line = ref.collection("lines").doc("42_cash");
     await line.update({ reportedCents: 9200, countedCents: 8200, countedBy: "older-human", countedAt: `${date}T10:00:00Z` });
