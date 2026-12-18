@@ -4,6 +4,7 @@ import { PaymentRequestRuleError } from "@/features/financial/payment-requests/b
 import { listPaymentRequests } from "@/features/financial/payment-requests/repository.server";
 import { createPaymentRequestSchema, type CreatePaymentRequestInput } from "@/features/financial/payment-requests/schemas";
 import { createPaymentRequest } from "@/features/financial/payment-requests/service.server";
+import { paymentRequestWriteResponse } from "@/features/financial/payment-requests/salary-pix-replacement.server";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { getInterBankingStatusProxyUrl, isInterConfigured } from "@/lib/integrations/inter/config.server";
 import { AppError } from "@/lib/observability/app-error";
@@ -96,5 +97,5 @@ export const POST = secureRoute({
       if (!(cause instanceof PaymentRequestRuleError)) throw cause;
       throw new AppError({ code: "PAYMENT_REQUEST_REJECTED", kind: "VALIDATION", safeMessage: cause.message, cause });
     });
-  return NextResponse.json({ request: created }, { status: 201 });
+  return NextResponse.json({ request: paymentRequestWriteResponse(created) }, { status: 201 });
 });

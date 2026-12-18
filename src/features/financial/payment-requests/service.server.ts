@@ -13,7 +13,7 @@ import type { PaymentBeneficiaryReference } from "../beneficiaries/types";
 import { createAndStoreConfirmedPaymentProof } from "@/lib/integrations/inter/proof.server";
 import { safeInterPaymentError } from "@/lib/integrations/inter/payment-error";
 import { cancelInterBarcodePayment, findInterBarcodePaymentsByCode, getInterBarcodePayment, mapInterBarcodeStatus, submitInterBarcodePayment } from "@/lib/integrations/inter/barcode-payments.server";
-import { getInterPixStatus, mapInterPixStatus, submitInterPix } from "@/lib/integrations/inter/pix-payments.server";
+import { getInterPixStatus, isInterPixCancelled, mapInterPixStatus, submitInterPix } from "@/lib/integrations/inter/pix-payments.server";
 import { listInterStatementEntries } from "@/lib/integrations/inter/statements.server";
 import { maskPaymentBarcode, normalizePaymentBarcode } from "@/features/financial/inbox/parser";
 import { evaluateReplacementBankPreflight, type ReplacementBankObservation } from "./replacement-preflight";
@@ -31,6 +31,7 @@ import {
 } from "./inbox-pix-copy-paste";
 import { matchesPayrollOperation, type PayrollFinanceOperation } from "@/features/dp/payroll-cycle/finance-operation";
 import { assertSalaryPaymentTarget } from "./salary-payment";
+import { assertSalaryReplacementCurrent, assertSalaryReplacementDestination, beginSalaryReplacementBankDispatch, isSalaryReplacement, ownsSalaryReplacementDispatch, verifySalaryReplacementBankCancellation } from "./salary-pix-replacement.server";
 import { assertPayrollSalarySourceCurrent, PayrollSalarySourceStaleError, recordStalePayrollSalarySource } from "./payroll-salary-source.server";
 import { assertArchivedBoletoUnused, assertExpenseSupplierPixTarget, assertSupplierPixInstallmentHistory, assertSupplierPixBankClosed, assertSupplierPixBeneficiary, hasConflictingSupplierPixHistory, supplierPixDestinationUnchanged, supplierPixSourceFingerprint, SUPPLIER_PIX_HISTORY_LIMIT } from "./expense-supplier-pix.server";
 import { assertPurchasePixIndication, assertPurchasePixSource, loadPurchasePixSource } from "./purchase-supplier-pix.server";
@@ -132,6 +133,7 @@ export async function createPaymentRequest(input: {
   const salaryEmployee = input.sourceType === "salary" && input.beneficiaryReference.sourceType === "employee"
     ? await hrDbAdmin.collection("employees").doc(input.beneficiaryReference.sourceId).get() : null;
   let salaryOperation: PayrollFinanceOperation | undefined;
+  let linkedSalaryRequestId: string | undefined;
   const assertOperation = (value: unknown) => {
     if (salaryOperation ? !matchesPayrollOperation(value, salaryOperation) : value != null)
       throw paymentRequestError("A operação da folha não corresponde à despesa salarial.");
@@ -139,13 +141,16 @@ export async function createPaymentRequest(input: {
   if (input.sourceType === "salary") {
     const salaryExpense = input.expenseId ? await financialDbAdmin.collection("expenses").doc(input.expenseId).get() : null;
     salaryOperation = salaryExpense?.get('payrollFinanceOperation');
+    linkedSalaryRequestId = salaryExpense?.get("paymentRequestId");
     assertSalaryPaymentTarget(input, salaryExpense?.exists ? salaryExpense.data()! : null,
       salaryEmployee?.exists ? { id: salaryEmployee.id, authUid: salaryEmployee.get("auth_uid"),
         sourceUserId: salaryEmployee.get("source_user_id") } : null, WORKSPACE_ID);
     await assertPayrollSalarySourceCurrent(input, salaryExpense?.exists ? salaryExpense.data()! : null,
       { requireOrderLink: false });
   }
-  const existing = await findPaymentRequestBySource(input.sourceType, input.sourceId, WORKSPACE_ID);
+  const existing = linkedSalaryRequestId
+    ? await getPaymentRequest(linkedSalaryRequestId)
+    : await findPaymentRequestBySource(input.sourceType, input.sourceId, WORKSPACE_ID);
   if (existing) {
     await onExistingFound?.();
     return financialDbAdmin.runTransaction(async (transaction) => {
@@ -1297,7 +1302,10 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor,
           const otherExpense = await transaction.get(financialDbAdmin.collection("expenses").doc(current.expenseId));
           if (!otherExpense.exists) throw new Error("A despesa vinculada não foi encontrada.");
           assertExpenseAllowsNewPayment(otherExpense.data()!);
-          if (current.sourceType === "salary") await assertPayrollSalarySourceCurrent(current, otherExpense.data()!);
+          if (current.sourceType === "salary") {
+            if (isSalaryReplacement(current)) await assertSalaryReplacementCurrent(transaction, current, otherExpense.data(), actor.workspaceId);
+            else await assertPayrollSalarySourceCurrent(current, otherExpense.data()!);
+          }
         }
         return;
       }
@@ -1532,7 +1540,7 @@ export async function submitPaymentRequest(
   actor: PaymentActor | "system",
   onReserved?: () => Promise<void>,
   sendPix: typeof submitInterPix = submitInterPix,
-  options: { receiptVerified?: true } = {},
+  options: { receiptVerified?: true; readSalaryReplacementBank?: typeof getInterPixStatus } = {},
 ) {
   const requestRef = paymentRequestRef(id);
   const preflightRequest = await getPaymentRequest(id);
@@ -1543,6 +1551,9 @@ export async function submitPaymentRequest(
   if (preflightRequest.expenseId) { const target = await financialDbAdmin.collection("expenses").doc(preflightRequest.expenseId).get(); if (target.exists) assertExpenseAllowsNewPayment(target.data()!, preflightRequest.sourceType === "expense_supplier_pix" && preflightRequest.installmentNumber != null ? "supplier_installment_pix" : undefined); }
   if (preflightRequest.sourceType === "salary") {
     if (actor === "system") throw paymentRequestError("Salário exige envio humano autorizado.");
+    if (isSalaryReplacement(preflightRequest) && actor.workspaceId !== preflightRequest.workspaceId) {
+      throw paymentRequestError("A ordem salarial não pertence ao workspace da sessão.");
+    }
     const target = preflightRequest.expenseId ? await financialDbAdmin.collection("expenses").doc(preflightRequest.expenseId).get() : null;
     try { await assertPayrollSalarySourceCurrent(preflightRequest, target?.exists ? target.data()! : null); }
     catch (cause) {
@@ -1550,6 +1561,7 @@ export async function submitPaymentRequest(
         await recordStalePayrollSalarySource(preflightRequest, target?.exists ? target.data()! : null, actor.uid);
       throw cause;
     }
+    await verifySalaryReplacementBankCancellation(preflightRequest, options.readSalaryReplacementBank);
   }
   if (preflightRequest.sourceType === "consultancy_provision") {
     if (preflightRequest.beneficiaryReference?.sourceType !== "employee" || !preflightRequest.scheduledFor) throw new Error("A consultoria perdeu favorecido ou data programada.");
@@ -1583,7 +1595,8 @@ export async function submitPaymentRequest(
     if (target?.exists) assertExpenseAllowsNewPayment(target.data()!, current.sourceType === "expense_supplier_pix" && current.installmentNumber != null ? "supplier_installment_pix" : undefined);
     if (current.sourceType === "salary") {
       if (actor === "system") throw paymentRequestError("Salário exige envio humano autorizado.");
-      await assertPayrollSalarySourceCurrent(current, target?.exists ? target.data()! : null);
+      if (isSalaryReplacement(current)) await assertSalaryReplacementCurrent(transaction, current, target?.data(), actor.workspaceId);
+      else await assertPayrollSalarySourceCurrent(current, target?.exists ? target.data()! : null);
     }
     if (current.sourceType === "generated_receipt") {
       if (current.workspaceId !== WORKSPACE_ID) throw new Error("A solicitação do recibo pertence a outro ambiente financeiro.");
@@ -1822,7 +1835,8 @@ export async function submitPaymentRequest(
       lastError: null,
       submissionStartedAt,
       submissionAttemptCount: paymentSubmissionAttemptCount(current) + 1,
-      ...(["generated_receipt", "expense_supplier_pix"].includes(current.sourceType) ? { submissionReservationId: submissionEventId } : {}),
+      ...(["generated_receipt", "expense_supplier_pix"].includes(current.sourceType) || isSalaryReplacement(current)
+        ? { submissionReservationId: submissionEventId } : {}),
       ...(current.sourceType === "financial_inbox" ? {
         duplicateCheck: {
           checkedAt: submissionStartedAt,
@@ -1858,9 +1872,10 @@ export async function submitPaymentRequest(
   });
   const { pending, prior } = reserved;
   await projectExpenseBoletoInboxAfterCommit(pending);
+  const restoreBeforeBank = pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix" || isSalaryReplacement(pending);
   let bankCallStarted = false;
   try {
-    if (pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") await onReserved?.();
+    if (restoreBeforeBank) await onReserved?.();
     if (pending.paymentRail === "barcode") {
       if (!pending.barcodeSnapshot) throw new Error("Os dados da linha digitável não estão disponíveis.");
       const bankCandidates = (await findInterBarcodePaymentsByCode(pending.barcodeSnapshot.code, true))
@@ -2046,6 +2061,7 @@ export async function submitPaymentRequest(
     if (beneficiary.sourceUpdatedAt !== pending.beneficiarySnapshot.sourceUpdatedAt) {
       throw new Error("Os dados do favorecido mudaram após a criação. Crie uma nova solicitação para revalidar o pagamento.");
     }
+    if (isSalaryReplacement(pending)) assertSalaryReplacementDestination(pending, beneficiary);
     if (pending.sourceType === "expense_supplier_pix") {
       const document = assertSupplierPixBeneficiary(beneficiary);
       const scope = await supplierPixActorScope(actor);
@@ -2105,7 +2121,11 @@ export async function submitPaymentRequest(
       && (!isValidIsoDate(pending.scheduledFor) || pending.scheduledFor < todayInBelem())) {
       throw new Error("A data programada do Pix passou; prepare nova solicitação.");
     }
-    if (pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") bankCallStarted = true;
+    if (isSalaryReplacement(pending)) {
+      if (actor === "system") throw paymentRequestError("Salário exige envio humano autorizado.");
+      await beginSalaryReplacementBankDispatch(pending, submissionEventId, actor.workspaceId);
+    }
+    if (restoreBeforeBank) bankCallStarted = true;
     const result = await (["generated_receipt", "expense_supplier_pix", "salary"].includes(pending.sourceType) ? sendPix : submitInterPix)({
       idempotencyKey: pending.idempotencyKey,
       amount: pending.amount,
@@ -2141,13 +2161,15 @@ export async function submitPaymentRequest(
       interRequestId,
       submittedAt,
       ...(pending.sourceType === "salary" ? { bankScheduledFor } : {}),
+      ...(isSalaryReplacement(pending) ? { lastError: null } : {}),
       ...observation.patch,
     };
     const requestRef = paymentRequestRef(id);
     const eventId = randomUUID();
     const request = await financialDbAdmin.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(requestRef);
-      if (!snapshot.exists || snapshot.get("status") !== "submitting") {
+      if (!snapshot.exists || (isSalaryReplacement(pending)
+        ? !ownsSalaryReplacementDispatch(snapshot, submissionEventId) : snapshot.get("status") !== "submitting")) {
         throw new Error("A solicitação mudou enquanto o Banco Inter processava o envio.");
       }
       transaction.set(requestRef, requestPatch, { merge: true });
@@ -2164,7 +2186,7 @@ export async function submitPaymentRequest(
     });
     return request;
   } catch (error) {
-    if ((pending.sourceType === "generated_receipt" || pending.sourceType === "expense_supplier_pix") && !bankCallStarted) {
+    if (restoreBeforeBank && !bankCallStarted) {
       const at = new Date().toISOString();
       await financialDbAdmin.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(requestRef);
@@ -2185,9 +2207,9 @@ export async function submitPaymentRequest(
           updatedAt: at,
         }, { merge: true });
         transaction.create(requestRef.collection("events").doc(), {
-          type: pending.sourceType === "expense_supplier_pix"
-            ? "LOCAL_SUPPLIER_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
-            : "LOCAL_RECEIPT_VALIDATION_BLOCKED_BEFORE_INTER",
+          type: isSalaryReplacement(pending) ? "LOCAL_SALARY_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
+            : pending.sourceType === "expense_supplier_pix" ? "LOCAL_SUPPLIER_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
+              : "LOCAL_RECEIPT_VALIDATION_BLOCKED_BEFORE_INTER",
           at,
           actorId: actor === "system" ? "system" : actor.uid,
           actorEmail: actor === "system" ? null : actor.email ?? null,
@@ -2201,7 +2223,8 @@ export async function submitPaymentRequest(
     await financialDbAdmin.runTransaction(async (transaction) => {
       const requestRef = paymentRequestRef(id);
       const snapshot = await transaction.get(requestRef);
-      if (!snapshot.exists || snapshot.get("status") !== "submitting") {
+      if (!snapshot.exists || (isSalaryReplacement(pending)
+        ? !ownsSalaryReplacementDispatch(snapshot, submissionEventId) : snapshot.get("status") !== "submitting")) {
         throw new Error("A solicitação mudou enquanto a falha bancária era registrada.");
       }
       const current = { id: snapshot.id, ...snapshot.data() } as BankPaymentRequest;
@@ -2308,7 +2331,9 @@ export async function completeSource(request: BankPaymentRequest) {
         transaction.get(expenseRef), transaction.get(paymentRef), transaction.get(transactionRef),
       ]);
       if (!expense.exists) throw paymentRequestError("A despesa vinculada à solicitação não foi encontrada.");
-      assertExpenseAllowsNewPayment(expense.data()!, request.sourceType === "expense_supplier_pix" && request.installmentNumber != null ? "supplier_installment_pix" : undefined);
+      const settlementContext = isSalaryReplacement(request) ? { requestId: request.id, reservationId: request.submissionReservationId }
+        : request.sourceType === "expense_supplier_pix" && request.installmentNumber != null ? "supplier_installment_pix" : undefined;
+      assertExpenseAllowsNewPayment(expense.data()!, settlementContext);
       const expenseData = expense.data()!;
       const installments = Array.isArray(expenseData.installments) ? expenseData.installments : [];
       if (request.sourceType === "salary") {
@@ -2428,6 +2453,7 @@ export async function completeSource(request: BankPaymentRequest) {
         }, { merge: true });
       } else {
         transaction.set(expenseRef, { status: "paid", paidAt: request.paidAt, paymentRequestId: request.id, paymentProofStoragePath: request.proofStoragePath,
+          ...(isSalaryReplacement(request) ? { salaryPixDispatch: FieldValue.delete() } : {}),
           ...(request.proofSha256 && request.proofGeneration
             ? { paymentProofSha256: request.proofSha256, paymentProofGeneration: request.proofGeneration } : {}),
           ...supplierPixProof, updatedAt: now }, { merge: true });
@@ -2674,13 +2700,15 @@ export async function markStalePaymentSubmissionForReview(
     if (!snapshot.exists || snapshot.get("status") !== "submitting") return null;
     const startedAt = new Date(String(snapshot.get("submissionStartedAt") || snapshot.get("updatedAt") || ""));
     if (Number.isNaN(startedAt.getTime()) || startedAt > staleBefore) return null;
+    const current = { id: snapshot.id, ...snapshot.data() } as BankPaymentRequest;
     const occurredAt = new Date().toISOString();
     const lastError = {
       code: "INTER_SUBMISSION_RESULT_UNKNOWN",
-      safeMessage: "O envio ao banco foi interrompido antes da confirmação interna. Revise a solicitação; um novo envio usará a mesma chave idempotente ou recuperará o boleto no Inter.",
+      safeMessage: isSalaryReplacement(current)
+        ? "O resultado do envio salarial ainda não foi confirmado. Confira a ordem no Inter antes de qualquer nova tentativa."
+        : "O envio ao banco foi interrompido antes da confirmação interna. Revise a solicitação; um novo envio usará a mesma chave idempotente ou recuperará o boleto no Inter.",
       occurredAt,
     };
-    const current = { id: snapshot.id, ...snapshot.data() } as BankPaymentRequest;
     const messageRef = current.sourceType === "financial_inbox"
       ? financialDbAdmin.collection("financialInboxMessages").doc(current.sourceId)
       : null;
@@ -3020,6 +3048,15 @@ async function persistPixBankObservation(params: {
     }
     if (!observation.changed && Object.keys(patch).length === 0) return current;
     const updatedAt = params.observedAt;
+    if (isSalaryReplacement(current) && current.expenseId && current.interRequestId && !current.paidAt
+      && params.nextStatus === "rejected" && isInterPixCancelled(params.rawBankStatus)) {
+      const expenseRef = financialDbAdmin.collection("expenses").doc(current.expenseId);
+      const expense = await transaction.get(expenseRef);
+      if (expense.get("paymentRequestId") === current.id && expense.get("salaryPixDispatch.requestId") === current.id
+        && current.submissionReservationId && expense.get("salaryPixDispatch.reservationId") === current.submissionReservationId) {
+        transaction.update(expenseRef, { salaryPixDispatch: FieldValue.delete(), updatedAt });
+      }
+    }
     transaction.set(requestRef, {
       status: params.nextStatus,
       updatedAt,
@@ -3059,6 +3096,7 @@ async function blockBankReconciliationDivergence(params: {
     const snapshot = await transaction.get(requestRef);
     if (!snapshot.exists || snapshot.get("status") === "paid") return;
     const current = { id: snapshot.id, ...snapshot.data() } as BankPaymentRequest;
+    if (current.sourceType === "salary" && current.status === "cancelled" && current.supersededByPaymentRequestId) return;
     const sameDivergenceAlreadyRecorded = current.status === "failed"
       && current.statementReconciliationStatus === "divergent"
       && current.lastError?.code === "BANK_RECONCILIATION_DIVERGENCE"
@@ -3109,6 +3147,7 @@ async function blockBankReconciliationDivergence(params: {
 export async function refreshPaymentRequest(id: string, actor: PaymentActor | "system",
   readPixBank: typeof getInterPixStatus = getInterPixStatus) {
   let current = await getPaymentRequest(id);
+  if (current.sourceType === "salary" && current.status === "cancelled" && current.supersededByPaymentRequestId) return current;
   if (current.paymentRail === "pix_copy_paste") {
     if (current.status === "paid") return finishPaidPaymentRequest(current);
     if (!current.interRequestId) throw new Error("A solicitação ainda não foi enviada ao Banco Inter.");
@@ -3202,6 +3241,11 @@ export async function refreshPaymentRequest(id: string, actor: PaymentActor | "s
   const rawStatus = String(transaction.status ?? "");
   const bankScheduleForObservation = current.sourceType === "salary" ? observedPixPaymentDate(current.bankScheduledFor) : current.scheduledFor;
   const next = mapInterPixStatus(rawStatus, bankScheduleForObservation);
+  if (isSalaryReplacement(current) && transaction.codigoSolicitacao !== interRequestId) {
+    const safeMessage = "O identificador do Pix salarial retornado pelo Inter diverge da ordem.";
+    await blockBankReconciliationDivergence({ id, actor, field: "beneficiary_source", rawBankStatus: rawStatus, safeMessage });
+    throw new Error(safeMessage);
+  }
   if (Number(transaction.valor ?? 0).toFixed(2) !== Number(current.amount).toFixed(2)) {
     const safeMessage = "O valor confirmado pelo banco diverge da solicitação. O pagamento não foi baixado.";
     await blockBankReconciliationDivergence({ id, actor, field: "amount", rawBankStatus: rawStatus, safeMessage });
