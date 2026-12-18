@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
+import { loadArenaScores } from '@/features/training-quiz/arena.server';
 import { loadQuizRanking } from '@/features/training-quiz/quiz-attempts.server';
 import { toPublicRanking } from '@/features/training-quiz/quiz-scoreboard';
 import { quizAuthenticate } from '@/features/training-quiz/quiz-route-support.server';
@@ -19,7 +20,7 @@ type StaticRouteContext = { params: Promise<Record<string, never>> };
 const contract = defineSecurityContract({
   schemaVersion: 1,
   id: 'training.quiz.ranking',
-  version: 1,
+  version: 2,
   surface: { method: 'GET', path: '/api/treinamento/quiz/ranking' },
   exposure: 'authenticated',
   identity: { kind: 'active-user' },
@@ -40,10 +41,17 @@ const enforcer = createStandardSecurityEnforcer<NextRequest, StaticRouteContext,
   },
 });
 
-export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
-  const ranking = await loadQuizRanking(security.actor.workspace_id);
+export const GET = secureRoute({ contract, enforcer }, async ({ request, security }) => {
+  const cursor = request.nextUrl.searchParams.get('sessionCursor') ?? undefined;
+  if (cursor !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(cursor)) {
+    throw new AppError({ code: 'TRAINING_QUIZ_INVALID_CURSOR', kind: 'VALIDATION' });
+  }
+  const [ranking, sessions] = await Promise.all([
+    cursor ? [] : loadQuizRanking(security.actor.workspace_id),
+    loadArenaScores(security.actor, cursor),
+  ]);
   return NextResponse.json(
-    { ranking: toPublicRanking(ranking, security.actor.userDoc.id) },
+    { sessions, ranking: toPublicRanking(ranking, security.actor.userDoc.id) },
     { headers: { 'Cache-Control': 'private, no-store' } },
   );
 });

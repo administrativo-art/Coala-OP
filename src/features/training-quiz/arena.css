@@ -186,3 +186,23 @@
   .arena-confetti { display: none; }
 
 }
+
+.quiz-arena-stage {
+  background: radial-gradient(ellipse at top left, #f7d9e5, transparent 55%),
+    linear-gradient(130deg, #fff4e8, #f5edf6 62%, #e5e3f4);
+}
+.quiz-arena-stage > [aria-hidden] { display: none; }
+.arena header {
+  top: .5rem;
+  border: 1px solid #59364a24;
+  border-radius: 20px;
+  padding: .55rem;
+  background: #fffcf9;
+  box-shadow: 0 3px 14px #53223812;
+}
+.arena-toolbar-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.quiz-arena-stage .arena fieldset { box-shadow: 0 8px 28px #53223816; }
+@media (max-width: 520px) {
+  .arena header { position: static; justify-content: center; }
+  .arena-toolbar-actions { justify-content: center; }
+}

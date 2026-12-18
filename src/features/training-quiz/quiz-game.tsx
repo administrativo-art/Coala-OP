@@ -1,5 +1,6 @@
 'use client';
 
+import { ArenaGuide } from './arena-guide';
 import { ArenaGame } from './arena-game';
 import { photos, type Arena } from './arena';
 import { AuthenticatedApiError } from '@/lib/authenticated-api-client';
@@ -22,6 +23,8 @@ type Grade = {
   percent: number;
   details: { questionId: string; correct: boolean; selectedOptionId: string | null; correctOptionText: string; explanation: string }[];
 };
+type SessionScore = { id: string; startedAt: number; players: { name: string; points: number; winner: boolean }[] };
+
 type RankingEntry = {
   isMe: boolean;
   displayName: string;
@@ -47,9 +50,9 @@ function levelFor(percent: number) {
 
 // ─── Peças ────────────────────────────────────────────────────────────────────
 
-function Stage({ children }: { children: React.ReactNode }) {
+function Stage({ children, arena = false }: { children: React.ReactNode; arena?: boolean }) {
   return (
-    <main className="relative min-h-screen overflow-x-clip bg-ds-dark font-ds text-ds-on-dark">
+    <main className={cn("relative min-h-screen overflow-x-clip bg-ds-dark font-ds text-ds-on-dark", arena && "quiz-arena-stage")}>
       <div aria-hidden="true" className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rotate-12 rounded-[48px] bg-ds-accent/25" />
       <div aria-hidden="true" className="pointer-events-none absolute -bottom-28 -right-20 h-80 w-80 -rotate-12 rounded-[56px] bg-ds-modal/30" />
       <div className="relative mx-auto flex min-h-screen w-full max-w-[1080px] flex-col px-4 pb-10 pt-5 sm:px-6">{children}</div>
@@ -154,6 +157,7 @@ function Home({ onStart, onArena, onResume, activeSession, starting }: {
           <Button variant="ds-secondary" onClick={onStart} disabled={starting} className="h-12">
             {starting ? 'Preparando…' : 'Quiz individual · 10 perguntas'}
           </Button>
+          <ArenaGuide />
         </div>
       </div>
     </section>
@@ -352,18 +356,26 @@ function Result({ grade, questions, onAgain, onRanking }: { grade: Grade; questi
   );
 }
 
-function Ranking({ entries, loading, error }: { entries: RankingEntry[] | null; loading: boolean; error: string | null }) {
+function Ranking({ entries, sessions, loadMore, loading, error }: { sessions: SessionScore[]; loadMore?: () => void; entries: RankingEntry[] | null; loading: boolean; error: string | null }) {
   const podium = entries?.slice(0, 3) ?? [];
   const order = [podium[1], podium[0], podium[2]];
   const heights = ['h-24', 'h-32', 'h-20'];
   return (
     <section aria-labelledby="ranking-title">
       <h1 id="ranking-title" style={GAME_FONT} className="mb-1 text-[34px] font-extrabold leading-none">Placar geral</h1>
+      <h2 className="mt-5 font-bold">Partidas que você organizou</h2>
+      {!loading && !error && sessions.length === 0 && !loadMore && <p>Nenhuma partida concluída por aqui.</p>}
+      {sessions.map(session => <section className="my-3 rounded-ds-card bg-white/10 p-4" key={session.id}>
+        <h3 className="font-bold">Partida de {new Date(session.startedAt).toLocaleString('pt-BR')}</h3>
+        <ul>{session.players.map((player, seat) => <li key={seat}>{player.name} · {player.points} pts{player.winner && ' · Vitória'}</li>)}</ul>
+      </section>)}
+      {loadMore && <Button variant="on-dark-secondary" onClick={loadMore} disabled={loading}>Ver mais partidas</Button>}
+      <h2 className="mt-6 font-bold">Quiz individual</h2>
       <p className="mb-5 text-[13px] text-ds-on-dark-2">Ordenado pela melhor nota de cada colaborador. Empate vence quem chegou primeiro.</p>
       {error && <Notice tone="danger">{error}</Notice>}
       {loading && <Notice tone="info">Carregando o placar…</Notice>}
       {!loading && !error && entries && entries.length === 0 && (
-        <Notice tone="info">Ninguém jogou ainda. Que tal abrir o placar?</Notice>
+        <Notice tone="info">Nenhum quiz individual concluído.</Notice>
       )}
       {entries && entries.length >= 3 && (
         <div className="mb-6 flex items-end justify-center gap-3">
@@ -448,24 +460,42 @@ export function QuizGame() {
   const sendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [ranking, setRanking] = useState<RankingEntry[] | null>(null);
+  const [sessionPage, setSessionPage] = useState<{ uid: string; scores: SessionScore[]; nextCursor: string | null }>();
+  const history = sessionPage?.uid === firebaseUser?.uid ? sessionPage : undefined;
+  const rankingRequest = useRef(0);
   const [rankingLoading, setRankingLoading] = useState(false);
   const [rankingError, setRankingError] = useState<string | null>(null);
 
-  const loadRanking = useCallback(async () => {
+  const loadRanking = useCallback(async (cursor?: string) => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    const request = ++rankingRequest.current;
+    if (!cursor) setSessionPage(undefined);
     setRankingLoading(true);
     setRankingError(null);
     try {
-      const data = await api<{ ranking: RankingEntry[] }>('/api/treinamento/quiz/ranking', {
+      const path = '/api/treinamento/quiz/ranking' + (cursor ? '?sessionCursor=' + encodeURIComponent(cursor) : '');
+      const data = await api<{ ranking: RankingEntry[]; sessions?: { scores: SessionScore[]; nextCursor: string | null } }>(path, {
         cache: 'no-store',
         fallbackError: 'Não foi possível carregar o placar.',
       });
-      setRanking(data.ranking);
+      if (request !== rankingRequest.current) return;
+      const scores = data.sessions?.scores ?? [];
+      setSessionPage(previous => ({
+        uid,
+        scores: [...(cursor && previous?.uid === uid ? previous.scores : []), ...scores]
+          .sort((a, b) => b.startedAt - a.startedAt),
+        nextCursor: data.sessions?.nextCursor ?? null,
+      }));
+      if (!cursor) setRanking(data.ranking);
     } catch (e) {
+      if (request !== rankingRequest.current) return;
+      setSessionPage(undefined);
       setRankingError(e instanceof Error ? e.message : 'Não foi possível carregar o placar.');
     } finally {
-      setRankingLoading(false);
+      if (request === rankingRequest.current) setRankingLoading(false);
     }
-  }, [api]);
+  }, [api, firebaseUser?.uid]);
 
   const start = useCallback(async () => {
     setBusy(true);
@@ -514,6 +544,10 @@ export function QuizGame() {
     (next: View) => {
       setError(null);
       if (next === 'ranking') void loadRanking();
+      else {
+        rankingRequest.current++;
+        setSessionPage(undefined);
+      }
       setView(next);
     },
     [loadRanking],
@@ -541,7 +575,7 @@ export function QuizGame() {
     );
   }
 
-  if (view === 'arena') return <Stage><ArenaGame key={firebaseUser.uid} uid={firebaseUser.uid} initialGame={arenaInitial} close={() => { setSavedSession(null); navigate('home'); }} /></Stage>;
+  if (view === 'arena') return <Stage arena><ArenaGame key={firebaseUser.uid} uid={firebaseUser.uid} initialGame={arenaInitial} close={() => { setSavedSession(null); navigate('home'); }} /></Stage>;
 
   return (
     <Stage>
@@ -553,7 +587,7 @@ export function QuizGame() {
       {view === 'result' && grade && quiz && (
         <Result grade={grade} questions={quiz.questions} onAgain={start} onRanking={() => navigate('ranking')} />
       )}
-      {view === 'ranking' && <Ranking entries={ranking} loading={rankingLoading} error={rankingError} />}
+      {view === 'ranking' && <Ranking sessions={history?.scores ?? []} loadMore={history?.nextCursor ? () => void loadRanking(history.nextCursor!) : undefined} entries={ranking} loading={rankingLoading} error={rankingError} />}
     </Stage>
   );
 }
