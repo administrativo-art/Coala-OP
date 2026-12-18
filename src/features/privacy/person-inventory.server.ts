@@ -12,7 +12,8 @@ import { hasFormalizationPermission } from "@/lib/hr-formalization-permissions";
 import { firestorePersonLookup } from "./person-lookup.server";
 import { matchesPersonWorkspace } from "./person-workspace";
 import { decodeGroupPosition, encodeGroupPosition, isPersonSourceGroup, ownedGroupParent } from "./person-source-group";
-import { PERSON_SOURCES, SOURCE_VALUES, sourceById, type Source } from "./person-inventory";
+import { pdvOperatorScopeKey } from "./pdv-operator-scope";
+import { PERSON_SOURCES, SOURCE_VALUES, sourceById, type PdvCashSourceId, type Source } from "./person-inventory";
 import { canReadSalaryHistory } from "@/features/hr/compensation/salary-history";
 import { resolveStrictPersonRefs, subjectKey, type SubjectRef } from "./person-subject";
 
@@ -284,30 +285,82 @@ export const PERSON_SOURCE_READ_BUDGET = 100;
 export const PERSON_SOURCE_QUERY_BUDGET = 5;
 function invalid(code: string) { return new AppError({ code, kind: "VALIDATION", safeMessage: "Consulta pessoal inválida." }); }
 
-/** Exact external identity: workspace + PDV filial + immutable provider operator ID. */
+async function ownsPdvCashRow(actor: ServerUserContext, source: Source, row: FirebaseFirestore.QueryDocumentSnapshot,
+  unitId: string, pdvFilialId: string, operatorId: string) {
+  if (source.id === "cash-audit-decision-operators") return canViewPersonSourceRow(actor, source, row);
+  const hasId = (field: string) => {
+    const values = row.get(field);
+    return Array.isArray(values) && values.includes(operatorId);
+  };
+  if (source.id === "cash-sync-unit-open-operators" || source.id === "cash-sync-attempt-open-operators") {
+    const history = source.id === "cash-sync-attempt-open-operators";
+    if (row.get("kioskId") !== unitId) return false;
+    const parent = history ? ownedGroupParent(source, row.ref) : row.ref;
+    if (!parent || parent.path.split("/").length !== 2 || typeof row.get("date") !== "string") return false;
+    if (history) {
+      const [match] = await parent.firestore.getAll(parent, { fieldMask: ["workspaceId", "kioskId", "date"] });
+      if (match.get("workspaceId") !== actor.workspace_id || match.get("kioskId") !== unitId || match.get("date") !== row.get("date")) return false;
+      return row.get("pdvFilialId") === pdvFilialId && hasId("result.openRegisterOperatorIds");
+    }
+    return row.get("openRegisterPdvFilialId") === pdvFilialId && hasId("openRegisterOperatorIds")
+      || row.get("resultPdvFilialId") === pdvFilialId && hasId("result.openRegisterOperatorIds");
+  }
+  const staged = source.id === "cash-pdv-review-operators";
+  let closureRef: FirebaseFirestore.DocumentReference | null;
+  if (staged) closureRef = ownedGroupParent(source, row.ref);
+  else {
+    const id = row.get("closureId");
+    closureRef = typeof id === "string" && !!id && !id.includes("/") ? row.ref.firestore.collection("cashClosures").doc(id) : null;
+  }
+  if (!closureRef) return false;
+  const [closure] = await closureRef.firestore.getAll(closureRef, { fieldMask: ["workspaceId", "kioskId", "date", "pdvFilialId"] });
+  return closure.get("workspaceId") === actor.workspace_id && closure.get("kioskId") === unitId && closure.get("pdvFilialId") === pdvFilialId
+    && closure.get("date") === row.get(staged ? "projection.date" : "day")
+    && (!staged || row.get("projection.workspaceId") === actor.workspace_id
+      && row.get("projection.kioskId") === unitId && row.get("projection.pdvFilialId") === pdvFilialId);
+}
+
+/** Exact external identity, with the unit independent from the provider filial. */
 export async function collectPdvCashAuditDecisions(params: { actor: ServerUserContext; unitId: string; operatorId: string;
-  limit: number; cursor?: string; sourceDb?: FirebaseFirestore.Firestore }) {
-  const { actor, unitId, operatorId } = params;
-  const source = sourceById("cash-audit-decision-operators")!;
+  sourceId?: PdvCashSourceId; pdvFilialId?: string; limit: number; cursor?: string; sourceDb?: FirebaseFirestore.Firestore }) {
+  const { actor, unitId, operatorId, pdvFilialId, sourceId = "cash-audit-decision-operators" } = params;
+  const source = sourceById(sourceId)!;
   if (!canViewPersonSource(actor, source)) return { source: { id: source.id }, status: "restricted" as const, items: [], nextCursor: null };
   if (!unitId || !operatorId || unitId.includes("/") || operatorId.includes("/")
     || unitId.length > 200 || operatorId.length > 180 || !canAccessUnit(actor.userDoc, unitId, { isDefaultAdmin: actor.isDefaultAdmin }))
     throw new AppError({ code: "PERSON_UNIT_FORBIDDEN", kind: "AUTHORIZATION" });
+  if (sourceId === "cash-audit-decision-operators" ? pdvFilialId !== undefined : !pdvFilialId || !/^\d{1,30}$/.test(pdvFilialId))
+    throw invalid("PERSON_INVENTORY_QUERY_INVALID");
   const limit = Math.min(LIMIT_MAX, Math.max(1, Math.trunc(params.limit)));
   const database = params.sourceDb ?? financialDbAdmin;
-  const stored = params.cursor ? await readPdvPersonCursor(params.cursor, actor, unitId, operatorId, limit) : null;
-  const position = stored ? decodeGroupPosition(source, stored) : null;
+  const stored = params.cursor ? await readPdvPersonCursor(params.cursor, actor, unitId, operatorId, limit, sourceId, pdvFilialId) : null;
+  const group = isPersonSourceGroup(source);
+  const position = stored && group ? decodeGroupPosition(source, stored) : stored;
   if (stored && !position) throw invalid("PERSON_CURSOR_INVALID");
-  let query = database.collectionGroup("decisions").where("workspaceId", "==", actor.workspace_id)
-    .where("unitId", "==", unitId).where("operatorNamespace", "==", "pdvlegal.usuariopdv")
-    .where("operatorId", "==", operatorId).orderBy(FieldPath.documentId());
-  if (position) query = query.startAfter(database.doc(position));
-  const snapshot = await query.limit(limit + 1).get();
+  const query = sourceId === "cash-audit-decision-operators" ? database.collectionGroup("decisions")
+    : sourceId === "cash-electronic-closure-operators" ? database.collection("cashAuditElectronicClosures")
+    : sourceId === "cash-sync-unit-open-operators" ? database.collection("cashClosureSyncUnits")
+    : sourceId === "cash-sync-attempt-open-operators" ? database.collectionGroup("attempts")
+    : database.collectionGroup("pdvOperatorReviewSources");
+  let scoped = query.where("workspaceId", "==", actor.workspace_id);
+  if (source.queryMode === "array-contains") {
+    scoped = scoped.where("kioskId", "==", unitId).where("pdvOperatorScopeKeys", "array-contains", pdvOperatorScopeKey(pdvFilialId!, operatorId));
+  } else {
+    scoped = scoped.where("unitId", "==", unitId).where("operatorNamespace", "==", "pdvlegal.usuariopdv").where("operatorId", "==", operatorId);
+    if (pdvFilialId !== undefined) scoped = scoped.where("pdvFilialId", "==", pdvFilialId);
+  }
+  scoped = scoped.orderBy(FieldPath.documentId());
+  if (position) scoped = scoped.startAfter(group ? database.doc(position) : position);
+  if (sourceId !== "cash-audit-decision-operators") scoped = scoped.select("workspaceId", "kioskId", "date", "day", "closureId",
+    "version", "pdvFilialId", "projection.workspaceId", "projection.kioskId", "projection.pdvFilialId", "projection.date",
+    "openRegisterPdvFilialId", "openRegisterOperatorIds", "resultPdvFilialId", "result.openRegisterOperatorIds");
+  const snapshot = await scoped.limit(limit + 1).get();
   const rows = snapshot.docs.slice(0, limit);
   const items = [];
-  for (const row of rows) if (await canViewPersonSourceRow(actor, source, row)) items.push(referenceItem(row, source));
-  const nextCursor = snapshot.size > limit && rows.length
-    ? await savePdvPersonCursor(actor, unitId, operatorId, limit, encodeGroupPosition(rows.at(-1)!.ref.path)) : null;
+  for (const row of rows) if (await ownsPdvCashRow(actor, source, row, unitId, pdvFilialId ?? unitId, operatorId)) items.push(referenceItem(row, source));
+  const last = rows.at(-1);
+  const nextCursor = snapshot.size > limit && last
+    ? await savePdvPersonCursor(actor, unitId, operatorId, limit, group ? encodeGroupPosition(last.ref.path) : last.id, sourceId, pdvFilialId) : null;
   return { source, status: nextCursor ? "partial" as const : "complete" as const, items, nextCursor };
 }
 

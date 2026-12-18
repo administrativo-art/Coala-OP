@@ -50,7 +50,7 @@ export async function closeCashAuditElectronicChannels(authority: CashAuditAutho
       ...Array.isArray(openFromImport) ? openFromImport.filter(id => typeof id === "string") : []]);
     const pendingOperators = new Set([...openOperators, ...staleSourceOperators]);
     const records = lines.flatMap((line, index) => {
-      const identity = { workspaceId: authority.workspaceId, unitId: authority.unitId, day, closureId,
+      const identity = { workspaceId: authority.workspaceId, unitId: authority.unitId, day, closureId, pdvFilialId: closure.pdvFilialId,
         operatorId: line.operatorId, operatorNamespace: "pdvlegal.usuariopdv", channel: line.channel };
       const native = line.nativeConferenceMissing ? null : line.nativeConference;
       const officialExpectedCents = cents(native?.expectedCents);

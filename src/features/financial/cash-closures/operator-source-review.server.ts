@@ -81,7 +81,9 @@ export function validOperatorCandidate(candidate: Candidate, closure: CashClosur
 
 export function stageOperatorCandidate(ref: FirebaseFirestore.DocumentReference, tx: FirebaseFirestore.Transaction, candidate: Candidate, observedHash: string) {
   const payloadHash = evidenceHash(candidate);
-  const doc = JSON.parse(JSON.stringify({ ...candidate, observedHash, payloadHash }));
+  const { workspaceId, kioskId: unitId, pdvFilialId } = candidate.projection;
+  const doc = JSON.parse(JSON.stringify({ ...candidate, observedHash, payloadHash, workspaceId, unitId, pdvFilialId,
+    operatorNamespace: "pdvlegal.usuariopdv" }));
   if (Buffer.byteLength(JSON.stringify(doc)) > MAX_CANDIDATE_BYTES) return false;
   tx.set(ref.collection("pdvOperatorReviewSources").doc(cashClosureOperatorId(candidate.operatorId)), doc);
   return true;
@@ -93,7 +95,8 @@ export async function readOperatorReviewCandidate(ref: FirebaseFirestore.Documen
   const evidence = await tx.get(ref.collection("pdvOperatorReviewSources").doc(cashClosureOperatorId(review.operatorId)));
   const state = evidence.data();
   if (!state || state.version !== 1 || state.operatorId !== review.operatorId || state.observedHash !== review.observedHash) return null;
-  const { payloadHash, observedHash: _observedHash, ...candidate } = state as Candidate & { payloadHash: string; observedHash: string };
+  const { payloadHash, observedHash: _observedHash, workspaceId: _workspaceId, unitId: _unitId,
+    pdvFilialId: _pdvFilialId, operatorNamespace: _namespace, ...candidate } = state as Candidate & Record<string, unknown>;
   const projection = candidate.projection;
   if (!projection || projection.workspaceId !== closure.workspaceId || projection.kioskId !== closure.kioskId
     || projection.pdvFilialId !== closure.pdvFilialId || projection.date !== closure.date || !Array.isArray(projection.lines)

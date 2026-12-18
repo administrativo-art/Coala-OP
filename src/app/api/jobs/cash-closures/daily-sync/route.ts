@@ -83,7 +83,7 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security, obser
       for (const attempt of attempts) {
         const row = rows.find(result => result.kioskId === attempt.scope.kioskId)
           ?? { kioskId: attempt.scope.kioskId, status: "failed" as const, pendingReason: "COALA_UNIT_UNCONFIGURED" };
-        await finishCashSyncAttempt(attempt, row, new Date().toISOString());
+        await finishCashSyncAttempt(attempt, row, new Date().toISOString(), chosen.find(unit => unit.id === row.kioskId)?.pdvFilialId);
         results.push({ date: day, ...row });
       }
     }
@@ -108,7 +108,8 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security, obser
     signal: request.signal, observation, deadlineAt, bridgeContinuation: previousRun.data()?.bridgeContinuation,
     onBridgeState: state => { bridge = state; }, onError: unit => onError(unit, date) });
   await Promise.all(attempts.map(attempt => finishCashSyncAttempt(attempt,
-    results.find(result => result.kioskId === attempt.scope.kioskId)!, new Date().toISOString())));
+    results.find(result => result.kioskId === attempt.scope.kioskId)!, new Date().toISOString(),
+    chosen.find(unit => unit.id === attempt.scope.kioskId)?.pdvFilialId)));
   const failed = empty ? 1 : results.filter(result => result.status !== "success").length;
   const technicalFailure = empty || (failed > 0 && results.every(result => result.status === "failed"));
   await runRef.set({ id: runRef.id, type: "daily_sync", version: 2, workspaceId, date,
