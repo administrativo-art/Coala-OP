@@ -12,6 +12,7 @@ import type { RepPSensitiveEvent } from './afd';
 import { planRepPAvailabilityTransition, type RepPAvailabilityState } from './availability';
 import { assertTrustedRepPClockReading, formatRepPAfdTimestamp, unconfiguredRepPClock, type RepPClock,
   type RepPClockReading } from './clock';
+import { observeRepPProbeClockValidation, observeRepPProbeRead } from './diagnostics.server';
 import { configuredRepPClock } from './hlb-ntp-clock.server';
 import { repPOfficialMarkingEnabled } from './runtime-config';
 
@@ -128,10 +129,10 @@ function createAvailabilityEvent(params: {
 export async function checkRepPCollectorAvailability(injected: Partial<Dependencies> = {}) {
   const deps = { ...defaults, ...injected };
   const [reading] = await Promise.all([
-    deps.clock.read({ requireFresh: true }),
-    deps.repDb.collection(ESTABLISHMENTS).limit(1).get(),
+    observeRepPProbeRead('probe_fresh_clock_read', () => deps.clock.read({ requireFresh: true })),
+    observeRepPProbeRead('probe_firestore_read', () => deps.repDb.collection(ESTABLISHMENTS).limit(1).get()),
   ]);
-  assertTrustedRepPClockReading(reading);
+  observeRepPProbeClockValidation(() => assertTrustedRepPClockReading(reading));
   return { status: 'ok' as const, checkedAt: reading.instant.toISOString(), attestationId: reading.attestationId };
 }
 
