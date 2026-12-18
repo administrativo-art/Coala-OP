@@ -1,4 +1,5 @@
 export const WHEEL_DURATION_MS = 3000;
+export const WHEEL_REVEAL_MS = 2000;
 export const WHEEL_EXIT_MS = 160;
 export const WHEEL_SPEED = 1.2; // degrees per millisecond while awaiting the server
 
