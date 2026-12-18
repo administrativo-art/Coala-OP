@@ -10,9 +10,10 @@ export const closureDateSchema = z
 
 export const syncCashClosureSchema = z.object({
   createOnly: z.boolean().optional().default(false),
+  recoverPdvReview: z.literal(true).optional(),
   kioskId: z.string().trim().min(1).max(160),
   date: closureDateSchema,
-});
+}).refine(value => !value.createOnly || !value.recoverPdvReview);
 
 export const saveCashClosureDraftSchema = z.object({
   countingSessionId: z.string().uuid().optional(),
@@ -34,6 +35,7 @@ export const cashClosureReasonSchema = z.object({
 export const finalizeCashClosureOperatorSchema = z.object({
   operatorId: z.string().trim().min(1).max(300),
   countingSessionId: z.string().uuid().optional(),
+  pdvApprovalSourceVersion: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   depositCountReference: z.object({ key: z.string().regex(/^[a-f0-9]{64}$/), version: z.number().int().positive().safe() }).strict().optional(),
 }).strict();
 

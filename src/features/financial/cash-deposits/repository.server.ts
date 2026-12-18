@@ -1,6 +1,13 @@
 import "server-only";
 import type { ServerUserContext } from "@/lib/auth-server";
 import { assertCashClosureAccess } from "../cash-closures/access.server";
+import { cashSyncUnitRef } from "../cash-closures/daily-sync-attempts.server";
+import { cashChangeReservations } from "../cash-closures/change-supply-proof.server";
+import { financialSourceTransition } from "../cash-closures/financial-source";
+import { operatorPdvSourceHash, operatorSourceReviews, projectOperatorCandidate, readOperatorReviewCandidate,
+  validOperatorCandidate } from "../cash-closures/operator-source-review.server";
+import { recomputeCashClosureFromLines } from "../cash-closures/persistence";
+import { MAX_WITHDRAWALS, type WithdrawalClassification } from "../cash-closures/withdrawal-classification";
 import { readCountingClaim, prepareLegacyCountingClaim, prepareLegacyClosureClaims, countingFailure } from "../cash-counting-sessions/deposit-source.server";
 
 import { randomUUID } from "node:crypto";
@@ -17,6 +24,7 @@ import type {
   CashClosureOperator,
 } from "@/features/financial/cash-closures/types";
 import {
+  buildCashClosureOperators,
   emptyCashClosureDepositState,
   withCashClosureOperatorAggregate,
 } from "@/features/financial/cash-closures/operators";
@@ -835,6 +843,36 @@ export async function reopenCashClosureWithDepositHandling(input: {
     }
     const targetOperatorIds = new Set(targetOperators.map((operator) => operator.operatorId));
     const now = new Date().toISOString();
+    const reviews = operatorSourceReviews(closure, new Set(operators.filter(operator =>
+      operator.status === "approved" || operator.reopenedAt).map(operator => operator.operatorId)));
+    const targets = reviews.filter(review => targetOperatorIds.has(review.operatorId));
+    const applications = new Map<string, ReturnType<typeof projectOperatorCandidate>>();
+    let rawLines: CashClosureLine[] = [];
+    if (targets.length) {
+      const [lineDocs, withdrawalDocs, candidates, sourceAttempt] = await Promise.all([
+        transaction.get(closureRef.collection("lines").limit(351)),
+        transaction.get(closureRef.collection("withdrawals").limit(MAX_WITHDRAWALS + 1)),
+        Promise.all(targets.map(review => readOperatorReviewCandidate(closureRef, transaction, closure, review))),
+        transaction.get(cashSyncUnitRef({ workspaceId: closure.workspaceId, kioskId: closure.kioskId, date: closure.date })),
+      ]);
+      const openOperators = sourceAttempt.get("openRegisterOperatorIds");
+      if (lineDocs.size > 350 || withdrawalDocs.size > MAX_WITHDRAWALS) throw new Error("Limite da revisão da fonte do caixa excedido.");
+      rawLines = lineDocs.docs.map(row => snapshotValue<CashClosureLine>(row));
+      const reservations = cashChangeReservations(withdrawalDocs.docs.map(row => row.data() as WithdrawalClassification),
+        rawLines.flatMap(line => line.metadata.cashMovements ?? []));
+      targets.forEach((review, index) => {
+        const candidate = candidates[index];
+        if (!candidate || closure.pdvOpenRegisterOperatorIds?.includes(review.operatorId)
+          || Array.isArray(openOperators) && openOperators.includes(review.operatorId) || review.appliedHash === review.observedHash) return;
+        const projected = projectOperatorCandidate(candidate, closure, rawLines, now, reservations);
+        if (!validOperatorCandidate(candidate, closure, rawLines, projected.lines)
+          || operatorPdvSourceHash(projected.lines, review.operatorId) !== review.observedHash) return;
+        applications.set(review.operatorId, projected);
+      });
+    }
+    const nextLines = [...rawLines.filter(line => !applications.has(line.operatorId)),
+      ...[...applications.values()].flatMap(value => value.lines)];
+    if (nextLines.length > 350) throw new Error("Limite de linhas após atualizar a fonte do caixa.");
     const sessionDetachments = await Promise.all(targetOperators
       .filter((operator) => !manualIds.has(operator.operatorId) && !!operator.countingSessionId)
       .map((operator) => prepareCashCountingSessionOperatorDetachment(transaction, {
@@ -950,7 +988,7 @@ export async function reopenCashClosureWithDepositHandling(input: {
       };
     }
 
-    const reopenedOperators = operators.map((operator): CashClosureOperator => targetOperatorIds.has(operator.operatorId)
+    let reopenedOperators = operators.map((operator): CashClosureOperator => targetOperatorIds.has(operator.operatorId)
       ? {
           ...operator,
           status: "reopened",
@@ -968,7 +1006,7 @@ export async function reopenCashClosureWithDepositHandling(input: {
           updatedAt: now,
         }
       : operator);
-    const nextClosure = withCashClosureOperatorAggregate({
+    let reopenedClosure: CashClosure = {
       ...closure,
       status: "reopened",
       cashDeposit,
@@ -976,10 +1014,24 @@ export async function reopenCashClosureWithDepositHandling(input: {
       reopenedBy: input.actor.userId,
       reopenedReason: reason,
       updatedAt: now,
-    }, reopenedOperators, now);
+      pdvOperatorSourceReviews: reviews.map(review => applications.has(review.operatorId)
+        ? { ...review, appliedHash: review.observedHash } : review),
+    };
+    if (applications.size) {
+      reopenedClosure = recomputeCashClosureFromLines(reopenedClosure, nextLines, now);
+      reopenedClosure.sourceHash = financialSourceTransition(closure, rawLines, reopenedClosure, nextLines).hash;
+      const rebuilt = buildCashClosureOperators({ closure: reopenedClosure, lines: nextLines, existingOperators: reopenedOperators, now }).operators;
+      reopenedOperators = reopenedOperators.map(operator => applications.has(operator.operatorId)
+        ? rebuilt.find(item => item.operatorId === operator.operatorId) ?? operator : operator);
+      for (const application of applications.values()) {
+        for (const line of application.lines) transaction.set(closureRef.collection("lines").doc(line.id), line);
+        for (const id of application.deletedLineIds) transaction.delete(closureRef.collection("lines").doc(id));
+      }
+    }
+    const nextClosure = withCashClosureOperatorAggregate(reopenedClosure, reopenedOperators, now);
     transaction.set(closureRef, nextClosure);
     for (const operator of reopenedOperators) {
-      transaction.set(closureRef.collection(CLOSURE_OPERATORS).doc(operator.id), operator);
+      if (targetOperatorIds.has(operator.operatorId)) transaction.set(closureRef.collection(CLOSURE_OPERATORS).doc(operator.id), operator);
     }
     for (const detachment of sessionDetachments) {
       for (const itemRef of detachment.compositionItemRefs) transaction.delete(itemRef);
@@ -1000,7 +1052,9 @@ export async function reopenCashClosureWithDepositHandling(input: {
       ...(input.operatorId ? { operatorId: input.operatorId } : {}),
       action: "reopened",
       previousValue: closure.status,
-      newValue: { status: "reopened", operatorIds: [...targetOperatorIds] },
+      newValue: { status: "reopened", operatorIds: [...targetOperatorIds],
+        appliedPdvVersions: targets.filter(review => applications.has(review.operatorId)).map(review =>
+          ({ operatorId: review.operatorId, sourceHash: review.observedHash })) },
       reason,
       userId: input.actor.userId,
       userName: input.actor.userName,

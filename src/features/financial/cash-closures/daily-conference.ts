@@ -5,6 +5,16 @@ import { toCents } from "./money";
 import type { CashClosure, CashClosureLine, CashClosureOperator, BuiltCashClosure } from "./types";
 import type { CashConferenceDiagnostic, ConferenceComparison, ConferenceState, SourceAmounts } from "./conference-types";
 
+export function hasIncompleteCashImport(closure: CashClosure, lines: CashClosureLine[], approvedOperators: Set<string>) {
+  if (closure.status === "approved" && lines.length) return false;
+  const mutable = lines.filter(line => !approvedOperators.has(line.operatorId));
+  if (!mutable.length && lines.length) return false;
+  return closure.status === "sync_error" || closure.status === "not_synced" || !lines.length
+    || !!closure.pdvOpenRegisterOperatorIds?.length || !!closure.source?.integrityWarnings?.length || !!closure.importSnapshot?.limitations?.length
+    || mutable.some(line => line.nativeConferenceMissing || !line.nativeConference && !line.importEvidence?.windows.some(window => window.complete)
+      || line.importEvidence?.windows.some(window => !window.complete));
+}
+
 function cents(value: unknown): number | null { return typeof value === "number" && Number.isSafeInteger(value) ? value : null; }
 /** Never falls back to expectedCents: that field can already be the native total. */
 export function legacyImportedAmounts(line: CashClosureLine): SourceAmounts {

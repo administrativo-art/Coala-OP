@@ -390,7 +390,14 @@ export function CashClosureDayPage({ kioskId, date, sessionId, sourceId }: Props
       };
       let created = false;
       const current = latestData.current;
-      if (current && current.operators.some(operator => operator.status !== "approved")) {
+      const recoverPdvReview = current?.operators.some(operator => operator.status !== "approved"
+        && current.closure.pdvOperatorSourceReviews?.some(review => review.operatorId === operator.operatorId));
+      if (recoverPdvReview) {
+        const payload = await api<CashClosureApiPayload>("/api/financial/cash-closures/sync", {
+          method: "POST", json: { kioskId, date, recoverPdvReview: true },
+        });
+        if (!accept(payload)) return;
+      } else if (current && current.operators.some(operator => operator.status !== "approved")) {
         for (const operator of current.operators.filter(item => item.status !== "approved")) {
           nativeHydrationAttempted.current.add(`${closureId}:${operator.operatorId}`);
           const payload = await hydrateNativeOperator(operator.operatorId);

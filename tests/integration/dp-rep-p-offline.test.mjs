@@ -43,6 +43,14 @@ test('Coala Go preserva offline, servidor valida a corrente e só então atribui
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const devicePublicKey = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
   const deviceKeyId = repPDeviceKeyId(devicePublicKey);
+  const closerId = `${prefix}-closer`;
+  const closer = dbAdmin.collection('users').doc(closerId);
+  const closerProfile = dbAdmin.collection('profiles').doc(`${closerId}-profile`);
+  const closureUnits = [employerUnitId, executionUnitId];
+  const coverageRefs = closureUnits.map((unitId) => dbAdmin.collection('dp_responsibilityCoverages').doc(
+    createHash('sha256').update(`${workspaceId}:time:unit:${unitId}`).digest('hex')));
+  const closureActor = { ...context, decoded: { uid: closerId }, profileId: closerProfile.id,
+    userDoc: { id: closerId, unitIds: closureUnits } };
   const closureRef = repPDbAdmin.collection('repP_competenceFences').doc(`${workspaceId}_2026-10`);
   const ptrpClosureRef = hrDbAdmin.collection('ptrp_competenceClosures').doc(`${workspaceId}_2026-10`);
   let permitId = '';
@@ -151,14 +159,22 @@ test('Coala Go preserva offline, servidor valida a corrente e só então atribui
       offline: { permitId, deviceKeyId, elapsedRealtimeMs: secondEvent.elapsedRealtimeMs, bootCount: 7, sequence: 2,
         previousLocalHash: localHash, markedAt: secondEvent.markedAt, localHash: secondHash,
         signature: sign('sha256', Buffer.from(secondCanonical), privateKey).toString('base64') } };
+    await Promise.all([
+      closer.set({ isActive: true, profileId: closerProfile.id, unitIds: closureUnits }),
+      closerProfile.set({ isDefaultAdmin: true, permissions: structuredClone(defaultAdminPermissions) }),
+      ...coverageRefs.map((ref, index) => ref.set({ workspaceId, activity: 'time',
+        scope: { kind: 'unit', id: closureUnits[index] }, levels: [{ kind: 'people', personIds: [closerId] }],
+        state: 'active', version: 1 })),
+    ]);
     clockInstant = '2026-11-02T12:00:00.000Z';
     let releaseClosure;
     let confirmFence;
     const fenceAcquired = new Promise((resolve) => { confirmFence = resolve; });
     const continueClosure = new Promise((resolve) => { releaseClosure = resolve; });
-    const closureDeps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, clock, readRoster: async () => [],
+    const closureDeps = { mainDb: dbAdmin, hrDb: hrDbAdmin, repDb: repPDbAdmin, clock,
+      readRoster: async () => [{ uid: userId, name: 'Maria Offline', rosterReason: 'registered' }],
       afterFenceAcquired: async () => { confirmFence(); await continueClosure; } };
-    const closing = closeCompetence(context, { competence: '2026-10', expectedVersion: 0 }, closureDeps);
+    const closing = closeCompetence(closureActor, { competence: '2026-10', expectedVersion: 0 }, closureDeps);
     await fenceAcquired;
     assert.equal((await closureRef.get()).get('status'), 'closing');
     await assert.rejects(recordOwnRepPMarking(context, secondRequest, dependencies),
@@ -170,7 +186,7 @@ test('Coala Go preserva offline, servidor valida a corrente e só então atribui
     assert.equal(closed.status, 'closed');
     assert.equal((await closureRef.get()).get('status'), 'closed');
     assert.equal((await repPDbAdmin.collection('repP_offlinePermits').doc(permitId).get()).get('lastAcceptedSequence'), 1);
-    await reopenCompetence(context, '2026-10', { action: 'reopen', expectedVersion: closed.version,
+    await reopenCompetence(closureActor, '2026-10', { action: 'reopen', expectedVersion: closed.version,
       reason: 'Ensaio de retomada da sincronização offline após reabertura.' }, closureDeps);
     assert.equal((await closureRef.get()).get('status'), 'open');
     assert.equal((await recordOwnRepPMarking(context, secondRequest, dependencies)).status, 'recorded');
@@ -442,9 +458,13 @@ test('Coala Go preserva offline, servidor valida a corrente e só então atribui
     await Promise.all(collections.flatMap((snapshot) => snapshot.docs.filter((doc) =>
       doc.get('employeeId') === userId || doc.get('establishmentId') === establishmentId).map((doc) => doc.ref.delete())));
     const closureVersions = await ptrpClosureRef.collection('versions').get();
-    await Promise.all(closureVersions.docs.map((doc) => doc.ref.delete()));
+    await Promise.all(closureVersions.docs.map(async (doc) => {
+      await doc.ref.collection('people').doc(userId).delete();
+      await doc.ref.delete();
+    }));
     await Promise.all([repPDbAdmin.collection('repP_employees').doc(repPIdentifiersForTest.employeeKey(establishmentId, userId)), closureRef,
-      repPDbAdmin.collection('repP_establishments').doc(establishmentId), cpfField, employee, employer, execution, user]
+      repPDbAdmin.collection('repP_establishments').doc(establishmentId), cpfField, employee, employer, execution, user,
+      closer, closerProfile, ...coverageRefs]
       .map((ref) => ref.delete().catch(() => undefined)));
     await ptrpClosureRef.delete().catch(() => undefined);
     const headId = createHash('sha256').update(JSON.stringify([workspaceId, userId])).digest('hex');

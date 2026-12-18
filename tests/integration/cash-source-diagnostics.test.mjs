@@ -167,7 +167,8 @@ test("daily job logs a returned source failure once and correlates result/event 
   const response = await JOB(new NextRequest("http://localhost/api/jobs/cash-closures/daily-sync", { method: "POST", headers: { Authorization: `Bearer ${fakeEnv.CASH_CLOSURE_JOB_SECRET}`, "Content-Type": "application/json" }, body: JSON.stringify({ date }) }), {});
   assert.equal(response.status, 503);
   const body = await response.json(); jobs.push(body.runId);
-  assert.equal(body.results.length, 1); assert.equal(body.results[0].status, "failed");
+  assert.equal(body.results.length, 1); assert.equal(body.results[0].status, "partial");
+  assert.equal(body.results[0].pendingReason, "SOURCE_INCOMPLETE");
   assert.equal(body.results[0].stage, "payment_methods_validate"); assert.equal(body.results[0].reasonCode, "PAYMENT_CATALOG_INCOMPLETE");
   assert.equal(events.length, 1); assert.equal(events[0].source, "job"); assert.equal(events[0].eventId, body.results[0].eventId);
   assert.deepEqual(await raw(), baseline);

@@ -8,13 +8,13 @@ import { buildCashClosureFromPdv } from "./build-cash-closure";
 import { conferenceWindows } from "./import-snapshot";
 import { closureDateFromIso, shiftClosureDate } from "./date";
 import { parsePdvCashMovements } from "./pdv-cash-movements";
-import { buildCashConferenceDiagnostic, importedSourceReference, officialSourceReference, approvalSourceReference } from "./daily-conference";
+import { buildCashConferenceDiagnostic, hasIncompleteCashImport, officialConferenceRows, importedSourceReference, officialSourceReference, approvalSourceReference } from "./daily-conference";
 import { cashConferenceDto } from "./conference-dto";
 import { persistCashConferenceDiagnostic, readCashConferenceBase, upsertClosureFromPdv } from "./repository.server";
 import type { CashClosureActor } from "./types";
 import { assertCashClosureAccess } from "./access.server";
 import { runConfirmedAppBridge, freshConfirmedAppSource, type FreshConfirmedAppSource } from "./withdrawal-classification.server";
-import type { AppBridgeContinuation } from "./app-bridge-budget.server";
+import type { AppBridgeContinuation, AppBridgeUnitCheckpoint } from "./app-bridge-budget.server";
 
 export const DAILY_CONFERENCE_LIMITS = { units: 50, workers: 2, durationMs: 180_000, totalBytes: 64_000_000, collection: { timeoutMs: 25_000, maxBytes: 8_000_000, maxRows: 20_000 } } as const;
 export type CashConferenceProvider = {
@@ -48,8 +48,21 @@ export function createCashConferenceCollector(provider: CashConferenceProvider =
     limits.signal?.throwIfAborted(); apiCalls++;
     let officialRaw: unknown = undefined, nativeStatus: "available" | "unavailable" = "available";
     let windows: ReturnType<typeof conferenceWindows> = [];
+    let openRegisterOperatorIds: string[] = [];
     try {
       officialRaw = await pdvSourceBoundary("native_fetch", () => provider.conferences(auth, date, filialId, limits), limits);
+      if (Array.isArray(officialRaw) && officialRaw.length <= 500) {
+        // A scoped native shift with an explicit empty end is open. An empty result proves no such thing.
+        const open = (row: unknown) => !!row && typeof row === "object" && "dt_final" in row && row.dt_final === null
+          && "codloja" in row && String(row.codloja) === filialId
+          && "codusuario" in row && Number.isSafeInteger(row.codusuario) && Number(row.codusuario) > 0
+          && "terminal_id" in row && typeof row.terminal_id === "string" && !!row.terminal_id.trim()
+          && "dt_inicial" in row && typeof row.dt_inicial === "string"
+          && Number.isFinite(Date.parse(row.dt_inicial)) && [date, shiftClosureDate(date, -1)].includes(closureDateFromIso(row.dt_inicial));
+        const registers = officialRaw.filter(open) as Array<{ codusuario: number }>;
+        openRegisterOperatorIds = [...new Set(registers.map(row => String(row.codusuario)))].sort();
+        if (registers.length) officialRaw = officialRaw.filter(row => !open(row));
+      }
       windows = pdvSourceValidation("native_validate", () => conferenceWindows(officialRaw, filialId, date));
     } catch (error) {
       if (requireNative) throw error;
@@ -68,7 +81,7 @@ export function createCashConferenceCollector(provider: CashConferenceProvider =
       return { coupons, movements: pdvSourceValidation("movement_validate", () => parsePdvCashMovements({ ...source, date: day, filialId, strict: true })) };
     }));
     limits.signal?.throwIfAborted();
-    return { officialRaw, nativeStatus, collectedDates, movementDates: collectedDates, coupons: records.flatMap(record => record.coupons), cashMovements: records.flatMap(record => record.movements) };
+    return { officialRaw, nativeStatus, openRegisterOperatorIds, collectedDates, movementDates: collectedDates, coupons: records.flatMap(record => record.coupons), cashMovements: records.flatMap(record => record.movements) };
   }
   return {
     collect(filialId: string, date: string, signal: AbortSignal, deadlineAt: number, options: { requireNative?: boolean } = {}) {
@@ -90,14 +103,24 @@ export function createCashConferenceCollector(provider: CashConferenceProvider =
   };
 }
 
+function classifyPdvAttempt(failure: PdvSourceFailure) {
+  if (["EVIDENCE_DEADLINE", "CANCELLED", "BUDGET_EXCEEDED"].includes(failure.reasonCode))
+    return { status: "deferred" as const, pendingReason: "INVOCATION_LIMIT" };
+  if (failure.stage.endsWith("_validate") || /_INCOMPLETE$|_INVALID$|_BAD_JSON$/.test(failure.reasonCode)
+    || failure.reasonCode === "EVIDENCE_LIMIT" || failure.reasonCode === "BAD_JSON")
+    return { status: "partial" as const, pendingReason: "SOURCE_INCOMPLETE" };
+  return { status: "failed" as const, pendingReason: "PDV_UNAVAILABLE" };
+}
+
 export type CashConferenceUnit = { id: string; name: string; pdvFilialId: string };
 type Collector = ReturnType<typeof createCashConferenceCollector>;
 
 /** One collection, one candidate. Existing imports are never resynced just to diagnose them. */
 export async function observeCashConference(input: {
   workspaceId: string; unit: CashConferenceUnit; date: string; actor?: CashClosureActor; context?: ServerUserContext;
-  collector?: Collector; createIfMissing?: boolean; signal?: AbortSignal; deadlineAt?: number; observation?: CashSourceObservation;
+  collector?: Collector; createIfMissing?: boolean; recoverIncomplete?: boolean; signal?: AbortSignal; deadlineAt?: number; observation?: CashSourceObservation;
 }) {
+  const observedAt = new Date().toISOString();
   const deadlineAt = input.deadlineAt ?? Date.now() + 150_000;
   const signal = AbortSignal.any([AbortSignal.timeout(Math.max(1, deadlineAt - Date.now())), ...(input.signal ? [input.signal] : [])]);
   const collector = input.collector ?? createCashConferenceCollector();
@@ -121,14 +144,23 @@ export async function observeCashConference(input: {
   }
   // Names are not fetched for read-only diagnostics. Provider IDs are explicit,
   // never treated as employee/account identity or inferred from a display name.
-  const operatorNameById = input.createIfMissing && !base ? await collector.names(signal, deadlineAt) : {};
+  const operatorNameById = input.createIfMissing && (!base || base.closure.status === "sync_error") ? await collector.names(signal, deadlineAt) : {};
   const candidate = buildCashClosureFromPdv(collection.coupons, { workspaceId: input.workspaceId, kioskId: input.unit.id, kioskName: input.unit.name,
     pdvFilialId: input.unit.pdvFilialId, date: input.date, operatorNameById, cashMovements: collection.cashMovements,
     nativeConferences: collection.officialRaw, collectedDates: collection.collectedDates, movementDates: collection.movementDates });
+  const official = officialConferenceRows(collection.officialRaw, candidate);
+  const inputGap = collection.openRegisterOperatorIds.length ? "REGISTER_OPEN"
+    : !official.length ? "OFFICIAL_CONFERENCE_MISSING"
+    : candidate.source.integrityWarnings.length || candidate.importSnapshot?.limitations.length
+      || candidate.importSnapshot?.windows.some(window => !window.complete)
+      || candidate.lines.some(line => !official.some(row => row.window.operatorId === line.operatorId && row.channel === line.channel))
+      ? "SOURCE_INCOMPLETE" : null;
+  const recoverableBase = base && input.recoverIncomplete && hasIncompleteCashImport(base.closure, base.lines,
+    new Set(base.operators.filter(operator => operator.status === "approved").map(operator => operator.operatorId)));
   signal.throwIfAborted();
-  if (!base) {
+  if (!base || (recoverableBase && !inputGap)) {
     if (!input.actor) throw new Error("Fonte oficial inválida ou limitada; dia vazio não confirmado.");
-    await upsertClosureFromPdv(candidate, input.actor, { createOnly: true, nativeConferences: collection.officialRaw });
+    await upsertClosureFromPdv(candidate, input.actor, { createOnly: !input.recoverIncomplete || !!inputGap, recoverIncomplete: input.recoverIncomplete && !inputGap, nativeConferences: collection.officialRaw, observedAt, openRegisterOperatorIds: collection.openRegisterOperatorIds });
     base = await readCashConferenceBase(id);
   }
   if (!base) throw new Error("Fechamento não encontrado após importação.");
@@ -139,22 +171,26 @@ export async function observeCashConference(input: {
     previousDiagnostic: base.diagnostic?.fingerprint ?? null, diagnostic });
   const latest = await readCashConferenceBase(id);
   if (!latest) throw new Error("Fechamento removido durante diagnóstico.");
-  return { status: result.status, dto: cashConferenceDto(latest.closure, latest.lines, latest.diagnostic, latest.operators),
+  const persistedGap = input.recoverIncomplete && hasIncompleteCashImport(latest.closure, latest.lines,
+    new Set(latest.operators.filter(operator => operator.status === "approved").map(operator => operator.operatorId)));
+  return { status: result.status, inputGap: inputGap ?? (persistedGap ? "PERSISTED_IMPORT_INCOMPLETE" : null),
+    openRegisterOperatorIds: collection.openRegisterOperatorIds, dto: cashConferenceDto(latest.closure, latest.lines, latest.diagnostic, latest.operators),
     attempt: { state: result.status === "superseded" ? "superseded" as const : "completed" as const, attemptedAt: new Date().toISOString() } };
 }
 
 /** Bounded D−1 runner, grouped by filial to reuse the same fetched records. */
 export async function runDailyCashConferences(input: {
   workspaceId: string; date: string; units: CashConferenceUnit[]; collector?: Collector; now?: () => number; signal?: AbortSignal;
+  recoverIncomplete?: boolean; deadlineAt?: number;
   onError?: (unit: CashConferenceUnit, error: unknown) => string; observation?: Omit<CashSourceObservation, "source">;
-  bridgeContinuation?: AppBridgeContinuation; onBridgeState?: (state: Awaited<ReturnType<typeof runConfirmedAppBridge>>) => void;
+  bridgeContinuation?: AppBridgeContinuation; bridgeCheckpoints?: Record<string, AppBridgeUnitCheckpoint>; onBridgeState?: (state: Awaited<ReturnType<typeof runConfirmedAppBridge>>) => void;
 }) {
   if (input.units.length > DAILY_CONFERENCE_LIMITS.units) throw new Error("Limite diário de unidades excedido.");
   const collector = input.collector ?? createCashConferenceCollector(), now = input.now ?? Date.now;
-  const started = now(), deadlineAt = Date.now() + DAILY_CONFERENCE_LIMITS.durationMs;
-  const signal = AbortSignal.any([AbortSignal.timeout(DAILY_CONFERENCE_LIMITS.durationMs), ...(input.signal ? [input.signal] : [])]);
+  const started = now(), deadlineAt = Math.min(input.deadlineAt ?? Infinity, Date.now() + DAILY_CONFERENCE_LIMITS.durationMs);
+  const signal = AbortSignal.any([AbortSignal.timeout(Math.max(1, deadlineAt - Date.now())), ...(input.signal ? [input.signal] : [])]);
   const groups = [...new Set(input.units.map(unit => unit.pdvFilialId))].map(filial => ({ filial, units: input.units.filter(unit => unit.pdvFilialId === filial) }));
-  const results: Array<{ kioskId: string; status: "success" | "failed" | "superseded" | "deferred"; state?: string; eventId?: string; stage?: PdvSourceFailure["stage"]; reasonCode?: PdvSourceFailure["reasonCode"];
+  const results: Array<{ kioskId: string; status: "success" | "failed" | "superseded" | "deferred" | "partial"; pendingReason?: string; openRegisterOperatorIds?: string[]; bridgeCheckpoint?: AppBridgeUnitCheckpoint; state?: string; eventId?: string; stage?: PdvSourceFailure["stage"]; reasonCode?: PdvSourceFailure["reasonCode"];
     appPreLinks?: Awaited<ReturnType<typeof runConfirmedAppBridge>>["results"][number] }> = [];
   const fresh = new Map<string, FreshConfirmedAppSource>();
   let cursor = 0;
@@ -162,16 +198,19 @@ export async function runDailyCashConferences(input: {
     while (cursor < groups.length) {
       const group = groups[cursor++];
       for (const unit of group.units) {
-        if (signal.aborted || now() - started >= DAILY_CONFERENCE_LIMITS.durationMs) { results.push({ kioskId: unit.id, status: "deferred" }); continue; }
+        if (signal.aborted || now() - started >= DAILY_CONFERENCE_LIMITS.durationMs) { results.push({ kioskId: unit.id, status: "deferred", pendingReason: "INVOCATION_LIMIT" }); continue; }
         try {
-          const result = await observeCashConference({ workspaceId: input.workspaceId, unit, date: input.date, collector, createIfMissing: true, signal, deadlineAt,
+          const result = await observeCashConference({ workspaceId: input.workspaceId, unit, date: input.date, collector, createIfMissing: true, recoverIncomplete: input.recoverIncomplete, signal, deadlineAt,
             actor: { userId: "system:cash-closure-daily-sync", userName: "Job diário de fechamento" }, observation: { ...input.observation, source: "job" } });
           if (result.status === "source_unavailable") {
-            results.push({ kioskId: unit.id, status: "failed", eventId: result.attempt.eventId, stage: result.attempt.stage, reasonCode: result.attempt.reasonCode });
+            results.push({ kioskId: unit.id, ...classifyPdvAttempt(result.attempt), eventId: result.attempt.eventId, stage: result.attempt.stage, reasonCode: result.attempt.reasonCode });
           } else {
-            results.push({ kioskId: unit.id, status: result.status === "superseded" ? "superseded" : "success", ...(result.dto.diagnostic?.state ? { state: result.dto.diagnostic.state } : {}) });
+            results.push({ kioskId: unit.id, status: result.status === "superseded" ? "superseded" : result.inputGap ? "partial" : "success",
+              ...(result.inputGap ? { pendingReason: result.inputGap } : {}),
+              ...(result.openRegisterOperatorIds.length ? { openRegisterOperatorIds: result.openRegisterOperatorIds } : {}), ...(result.dto.diagnostic?.state ? { state: result.dto.diagnostic.state } : {}) });
             // Same invocation cache: no extra PDV request and no financial refresh.
             try {
+              if (result.inputGap || result.status === "superseded") continue;
               const collected = await collector.collect(unit.pdvFilialId, input.date, signal, deadlineAt);
               fresh.set(unit.id, freshConfirmedAppSource(buildCashClosureFromPdv(collected.coupons, { workspaceId: input.workspaceId,
                 kioskId: unit.id, kioskName: unit.name, pdvFilialId: unit.pdvFilialId, date: input.date, cashMovements: collected.cashMovements,
@@ -182,8 +221,8 @@ export async function runDailyCashConferences(input: {
           if (isPdvSourceStageError(error)) {
             const failure = pdvSourceFailure(error, "collection");
             const eventId = reportCashSourceFailure(failure, { workspaceId: input.workspaceId, closureId: `${unit.id}_${input.date}` }, { ...input.observation, source: "job" });
-            results.push({ kioskId: unit.id, status: "failed", eventId, ...failure });
-          } else results.push({ kioskId: unit.id, status: "failed", ...(input.onError ? { eventId: input.onError(unit, new AppError({ code: "CASH_CONFERENCE_UNIT_FAILED", kind: "TRANSIENT_EXTERNAL", safeMessage: "Não foi possível concluir a conferência desta unidade." })) } : {}) });
+            results.push({ kioskId: unit.id, ...classifyPdvAttempt(failure), eventId, ...failure });
+          } else results.push({ kioskId: unit.id, status: "failed", pendingReason: "COALA_INTERNAL", ...(input.onError ? { eventId: input.onError(unit, new AppError({ code: "CASH_CONFERENCE_UNIT_FAILED", kind: "TRANSIENT_EXTERNAL", safeMessage: "Não foi possível concluir a conferência desta unidade." })) } : {}) });
         }
 
       }
@@ -191,12 +230,17 @@ export async function runDailyCashConferences(input: {
     }
   }));
   const bridge = await runConfirmedAppBridge({ workspaceId: input.workspaceId, date: input.date,
-    units: input.units.map(unit => ({ id: unit.id, fresh: fresh.get(unit.id) })), deadlineAt, continuation: input.bridgeContinuation });
+    units: input.units.map(unit => ({ id: unit.id, fresh: fresh.get(unit.id) })), deadlineAt, continuation: input.bridgeContinuation, checkpoints: input.bridgeCheckpoints });
   input.onBridgeState?.(bridge);
   for (const row of results) {
     const linked = bridge.results.find(item => item.kioskId === row.kioskId); if (!linked) continue;
     row.appPreLinks = linked;
-    if (row.status === "success" && linked.state !== "complete") row.status = linked.state === "deferred" ? "deferred" : "failed";
+    if (row.status === "success" && linked.state !== "complete") {
+      row.status = input.recoverIncomplete ? "partial" : linked.state === "deferred" ? "deferred" : "failed";
+      if (input.recoverIncomplete) row.pendingReason = "COALA_APP_BRIDGE_PENDING";
+    }
+    const checkpoint = bridge.checkpoints[row.kioskId];
+    if (input.recoverIncomplete && checkpoint) row.bridgeCheckpoint = checkpoint;
   }
   return results.sort((a, b) => a.kioskId.localeCompare(b.kioskId));
 }

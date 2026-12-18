@@ -68,14 +68,18 @@ test("a frozen independent operator never enters autosave, including its electro
 
 test("audit CAS retains the displayed revision across a concurrent autosave response", async () => {
   const displayed = demoCountAudit();
+  const displayedPdvVersion = "a".repeat(64);
+  displayed.operators[0].pdvApprovalSourceVersion = displayedPdvVersion;
   const input = depositAuditFinalizeInput(displayed, "101", null);
   let release!: () => void;
   const autosave = new Promise<void>(resolve => { release = resolve; });
   const pending = autosave.then(() => input);
   displayed.depositCountEvidence![0].version = 3;
   displayed.depositCountEvidence![0].countedCashCents = 9900;
+  displayed.operators[0].pdvApprovalSourceVersion = "b".repeat(64);
   release();
-  assert.deepEqual(await pending, { operatorId: "101", depositCountReference: { key: "demo-count-101", version: 2 } });
+  assert.deepEqual(await pending, { operatorId: "101", depositCountReference: { key: "demo-count-101", version: 2 },
+    pdvApprovalSourceVersion: displayedPdvVersion });
   assert.equal(currentDepositAuditReference(displayed, "101")!.version, 3);
   const source = readFileSync("src/features/financial/cash-closures/components/cash-closure-day-page.tsx", "utf8");
   const finalize = source.slice(source.indexOf("async function finalizeCount("), source.indexOf("function handleFinalizeOperator("));
