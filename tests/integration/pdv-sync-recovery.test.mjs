@@ -359,7 +359,11 @@ test("scheduled recovery resumes only unfinished unit dates and retains attempt 
   let phase = "open";
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (!url.startsWith("https://api.tabletcloud.com.br")) return originalFetch(input, init);
+    const target = new URL(input instanceof Request ? input.url : url);
+    if (target.origin !== "https://api.tabletcloud.com.br") {
+      assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(target.hostname), "Destino externo inesperado no teste");
+      return originalFetch(input, init);
+    }
     if (url.endsWith("/token")) return Response.json({ access_token: "demo" });
     if (url.includes("/conferenciacaixa/get/")) {
       const value = tracked.find(item => url.endsWith("/" + item.scope.pdvFilialId));
