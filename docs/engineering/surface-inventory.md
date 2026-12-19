@@ -2,7 +2,7 @@
 
 Inventário estrutural gerado de `src/app`: **661 rotas de API** e **25 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
-Inclui **74 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
+Inclui **75 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
 ## Páginas fora do dashboard
 
@@ -726,6 +726,7 @@ Inclui **74 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `cleanupExpiredActionLogs` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `cleanupExpiredEmployeeDocumentBatches` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `createUser` | `onCall` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `dailyAlertsEmail` | `onSchedule` | [functions/src/daily-alerts-email.ts](../../functions/src/daily-alerts-email.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `deleteUser` | `onCall` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `discardLateOnboardingEmployeeDocument` | `onDocumentWritten` | [functions/src/onboarding-document-discard.ts](../../functions/src/onboarding-document-discard.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `discardLateOnboardingObject` | `onObjectFinalized` | [functions/src/onboarding-document-discard.ts](../../functions/src/onboarding-document-discard.ts) | [runtime-surfaces](runtime-surfaces.md) |
