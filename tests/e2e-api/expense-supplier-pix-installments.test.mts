@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { initializeApp } from "firebase-admin/app";
+import { getStorage } from "firebase-admin/storage";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { encryptPaymentDestination } from "../../src/features/financial/beneficiaries/security.server";
@@ -15,6 +17,9 @@ import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-saf
 
 const projectId = "demo-coala-boleto";
 assertFirestoreEmulatorSafety({ projectId });
+for (const key of ["FIREBASE_AUTH_EMULATOR_HOST", "FIREBASE_STORAGE_EMULATOR_HOST"]) {
+  assert.match(process.env[key] ?? "", /^(127\.0\.0\.1|localhost):\d+$/);
+}
 const app = initializeApp({ projectId });
 const mainDb = getFirestore(app, "coala");
 const financialDb = getFirestore(app, "coala-financeiro");
@@ -278,13 +283,15 @@ test("API Pix parcelado: criação, revalidação, baixa parcial, segunda parcel
     actor: { uid: "installments-admin", name: "Operador fictício" },
   }), /EXPENSE_SUPPLIER_PIX_INSTALLMENT_LOCKED/);
   assert.equal((await financialDb.collection("payments").doc("bank_generic-before-partial").get()).exists, false);
-  const manual = await post(`/api/financial/expenses/${expenseId}/payments`, admin, {
+  const manualInput = {
     idempotencyKey: "manual-fictitious-265", paidAt: "2026-11-28T18:00:00.000Z",
     splits: [{ accountId: "test-bank", accountName: "Banco teste", paymentMethodId: "pix",
       paymentMethodLabel: "Pix", amount: 265 }],
-  });
+  };
+  const manualPath = `/api/financial/expenses/${expenseId}/payments`;
+  const manual = await post(manualPath, admin, manualInput);
   assert.equal(manual.status, 400);
-  assert.match((await manual.json()).error, /Pix bancário vinculado/);
+  assert.match((await manual.json()).error.message, /Pix bancário vinculado/);
   assert.equal((await post(`/api/financial/payment-requests/${part1Id}/authorize`, admin)).status, 200);
   let sentCents = 0;
   await submitPaymentRequest(part1Id, actor, undefined, async payment => {
@@ -292,7 +299,100 @@ test("API Pix parcelado: criação, revalidação, baixa parcial, segunda parcel
     return { codigoSolicitacao: "demo-order-part-1", tipoRetorno: "APROVACAO" };
   });
   assert.equal(sentCents, 26500);
-  await request1.update({ status: "paid", paidAt: "2026-11-28T18:00:00.000Z", proofStoragePath: "test-only/part-1.pdf" });
+  const proofStoragePath = `financial/payment-proofs/${part1Id}/comprovante-pagamento.pdf`;
+  const proof = Buffer.from("%PDF-1.4\ncomprovante-sintetico\n%%EOF");
+  await getStorage(app).bucket(`${projectId}.firebasestorage.app`).file(proofStoragePath)
+    .save(proof, { contentType: "application/pdf" });
+  await request1.update({ status: "paid", paidAt: "2026-11-28T18:00:00.000Z", proofStoragePath });
+
+  const paymentPath = `/api/financial/payment-requests/${part1Id}`;
+  const readProof = (access: string) => fetch(origin + paymentPath + "/proof", {
+    headers: { Authorization: `Bearer ${access}` },
+  });
+  const otherUnit = await token("installments-other-unit", false);
+  await mainDb.collection("profiles").doc("installments-other-unit").update({
+    permissions: { financial: { view: true, expenses: { view: true, pay: true },
+      paymentRequests: { view: true, refresh: true, viewProof: true } } },
+  });
+  const beforeRequest = await request1.get();
+  const beforeExpense = await expenseRef.get();
+  for (const access of [restricted, otherUnit]) {
+    for (const response of [
+      await readProof(access),
+      await post(paymentPath + "/refresh", access),
+      await post(manualPath, access, manualInput),
+    ]) {
+      assert.ok([403, 404].includes(response.status), `Recusa esperada, recebido HTTP ${response.status}`);
+      const body = await response.text();
+      assert.ok(!body.includes(part1Id) && !body.includes(expenseId) && !body.includes("comprovante-sintetico"));
+      assert.equal(Object.hasOwn(JSON.parse(body), "error"), true);
+    }
+    assert.deepEqual((await request1.get()).updateTime, beforeRequest.updateTime);
+    assert.deepEqual((await expenseRef.get()).updateTime, beforeExpense.updateTime);
+    assert.equal((await financialDb.collection("payments").doc(`inter_${part1Id}`).get()).exists, false);
+  }
+  const operator = await token("installments-operator", false);
+  await mainDb.collection("users").doc("installments-operator").update({ unitAccessUnitIds: ["unit-a"] });
+  const operatorProfile = mainDb.collection("profiles").doc("installments-operator");
+  await operatorProfile.update({
+    permissions: { financial: { view: true, paymentRequests: { view: true, viewProof: true } } },
+  });
+  const authorizedProof = await readProof(operator);
+  assert.equal(authorizedProof.status, 200);
+  assert.deepEqual(Buffer.from(await authorizedProof.arrayBuffer()), proof);
+  const [metadata] = await getStorage(app).bucket(`${projectId}.firebasestorage.app`)
+    .file(proofStoragePath).getMetadata();
+  assert.match(String(metadata.generation), /^[1-9][0-9]*$/);
+  await request1.update({ proofGeneration: String(metadata.generation), proofSha256: "0".repeat(64) });
+  const corruptSnapshot = await request1.get();
+  const mismatch = await readProof(operator);
+  assert.equal(mismatch.status, 404);
+  assert.deepEqual(Object.keys(await mismatch.json()), ["error"]);
+  assert.deepEqual((await request1.get()).updateTime, corruptSnapshot.updateTime);
+  await request1.update({ proofSha256: createHash("sha256").update(proof).digest("hex") });
+  const pinned = await readProof(operator);
+  assert.equal(pinned.status, 200);
+  assert.deepEqual(Buffer.from(await pinned.arrayBuffer()), proof);
+  await request1.update({ proofGeneration: FieldValue.delete(), proofSha256: FieldValue.delete() });
+  assert.equal((await post(paymentPath + "/refresh", operator)).status, 403);
+  const independentExpense = financialDb.collection("expenses").doc("manual-unit-a");
+  await independentExpense.set({
+    workspaceId: "coala", unitId: "unit-a", description: "Despesa sintética",
+    totalValue: 265, status: "pending", paymentMethod: "single", provisionType: "actual",
+  });
+  const registerPath = `/api/financial/expenses/${independentExpense.id}/payments`;
+  const receipts = financialDb.collection("payments").where("expenseId", "==", independentExpense.id);
+  const originalExpense = await independentExpense.get();
+  assert.equal((await post(registerPath, operator, manualInput)).status, 403);
+  assert.ok([403, 404].includes((await post(registerPath, otherUnit, manualInput)).status));
+  assert.deepEqual((await independentExpense.get()).updateTime, originalExpense.updateTime);
+  assert.equal((await receipts.get()).size, 0);
+  await operatorProfile.update({
+    permissions: { financial: { view: true, expenses: { view: true, pay: true } } },
+  });
+  assert.equal((await readProof(operator)).status, 403);
+  const wrongAccount = financialDb.collection("bankAccounts").doc("test-bank");
+  await wrongAccount.set({ workspaceId: "other", name: "Banco restrito", active: true,
+    paymentMethods: [{ id: "pix", label: "Pix", type: "pix" }] });
+  const rejected = await post(registerPath, operator, manualInput);
+  assert.equal(rejected.status, 400);
+  assert.deepEqual(Object.keys(await rejected.json()), ["error"]);
+  assert.deepEqual((await independentExpense.get()).updateTime, originalExpense.updateTime);
+  assert.equal((await receipts.get()).size, 0);
+  await wrongAccount.update({ workspaceId: "coala" });
+  assert.equal((await post(registerPath, operator, manualInput)).status, 201);
+  const replay = await post(registerPath, operator, manualInput);
+  assert.equal(replay.status, 200);
+  const confirmation = await replay.json();
+  assert.equal(confirmation.idempotent, true);
+  assert.doesNotMatch(JSON.stringify(confirmation), /test-bank|Banco restrito|splits/);
+  const reported = await receipts.get();
+  assert.equal(reported.size, 1);
+  assert.equal(reported.docs[0].get("createdBy"), "installments-operator");
+  assert.equal(reported.docs[0].get("status"), "REPORTED");
+  await operatorProfile.update({
+    permissions: { financial: { view: true, paymentRequests: { view: true, refresh: true } } },
+  });
   await expenseRef.update({ paymentMethod: "single" });
   assert.ok((await post(`/api/financial/payment-requests/${part1Id}/refresh`, admin)).status >= 400);
   assert.equal((await financialDb.collection("payments").doc(`inter_${part1Id}`).get()).exists, false);
@@ -300,14 +400,16 @@ test("API Pix parcelado: criação, revalidação, baixa parcial, segunda parcel
   assert.ok((await post(`/api/financial/payment-requests/${part1Id}/refresh`, admin)).status >= 400);
   assert.equal((await financialDb.collection("payments").doc(`inter_${part1Id}`).get()).exists, false);
   await expenseRef.update({ supplierId: supplierEntityId });
-  assert.equal((await post(`/api/financial/payment-requests/${part1Id}/refresh`, admin)).status, 200);
+  const refreshed = await post(paymentPath + "/refresh", operator);
+  assert.equal(refreshed.status, 200);
+  assert.equal((await refreshed.json()).request.id, part1Id);
   let expense = (await expenseRef.get()).data()!;
   assert.equal(expense.status, "pending");
   assert.equal(expense.paidAt, undefined);
   assert.equal(expense.installments[0].status, "paid");
   assert.equal(expense.installments[1].status, "pending");
   assert.equal(expense.installments[1].paymentProofStoragePath, undefined);
-  assert.equal(expense.installments[0].paymentProofStoragePath, "test-only/part-1.pdf");
+  assert.equal(expense.installments[0].paymentProofStoragePath, proofStoragePath);
   await assert.rejects(queueMatchedBankPayment({
     batch: financialDb.batch(), expenseId, expense, bankTransactionId: "generic-forged",
     principalAmount: 265, cashAmount: 265, paidAt: (await expenseRef.get()).get("createdAt"),

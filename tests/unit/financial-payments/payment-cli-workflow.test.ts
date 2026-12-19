@@ -365,20 +365,49 @@ test("dispatcher autoriza e envia em etapas separadas sem Chaves ou rede reais",
   assert.equal(JSON.parse(submission.stdout).status, "awaiting_bank_approval");
 });
 
-test("dispatcher de refresh consulta a ordem sem aceitar parâmetros de reenvio", () => {
+test("dispatcher de refresh passa pela autorização da rota e pelo proxy simulado sem reenviar", () => {
   const source = `
     import assert from 'node:assert/strict';
     import childProcess from 'node:child_process';
     import {syncBuiltinESMExports} from 'node:module';
     import {pathToFileURL} from 'node:url';
     const order = ${JSON.stringify(order)};
-    let posts = 0;
+    let posts = 0, forwarded = 0;
+    const { registerHooks } = await import('node:module');
+    const { NextRequest } = await import('next/server');
+    globalThis.fixtureOrder = order;
+    const modules = new Map([
+      ['server-only', 'export {};'],
+      ['@/lib/auth-server', "export const requireUser = async () => ({decoded:{uid:'demo'}, workspace_id:'coala', isDefaultAdmin:false, userDoc:{unitAccessScope:'selected',unitAccessUnitIds:['unit-a']}, permissions:{financial:{view:true,paymentRequests:{view:true,refresh:true}}}})"],
+      ['@/lib/firebase-financial-admin', "export const financialDbAdmin = {collection:()=>({doc:id=>({get:async()=>({data:()=>id===globalThis.fixtureOrder.expenseId ? {workspaceId:'coala',unitId:'unit-a',paymentRequestId:globalThis.fixtureOrder.id} : undefined})})})}"],
+      ['@/lib/firebase-rh-admin', 'export const hrDbAdmin = {}'],
+      ['@/lib/integrations/inter/config.server', "export const getInterBankingStatusProxyUrl = () => 'https://proxy.invalid'"],
+      ['@/features/financial/payment-requests/service.server', "export const refreshPaymentRequest = () => { throw Error('unexpected'); }"],
+      ['./reporter', 'export function reportSystemError() { return {eventId:"demo"}; }'],
+    ]);
+    const hooks = registerHooks({resolve(name, ctx, next) {
+      const body = name === './repository.server' && ctx.parentURL?.endsWith('/payment-requests/workspace-scope.server.ts')
+        ? 'export const getPaymentRequest = async id => id === globalThis.fixtureOrder.id ? globalThis.fixtureOrder : null'
+        : modules.get(name);
+      return body ? {url:'data:text/javascript,' + encodeURIComponent(body),shortCircuit:true} : next(name,ctx);
+    }});
+    const {POST} = await import('./src/app/api/financial/payment-requests/[id]/refresh/route.ts');
+    hooks.deregister();
     childProcess.spawnSync = () => ({status:0, stdout:'REFRESH_FICTICIO', stderr:''});
     syncBuiltinESMExports();
     globalThis.fetch = async (url, init) => {
       const target = new URL(url);
       if (target.hostname === 'securetoken.googleapis.com') return Response.json({id_token:'ID_TOKEN_FICTICIO', refresh_token:'REFRESH_FICTICIO', user_id:'demo'});
       if (target.hostname === 'identitytoolkit.googleapis.com') return Response.json({users:[{email:'demo@example.invalid'}]});
+      if (target.hostname === 'proxy.invalid') {
+        assert.equal(target.pathname, '/api/financial/payment-requests/' + order.id + '/refresh');
+        assert.equal(init.method, 'POST');
+        assert.equal(init.headers.Authorization, 'Bearer ID_TOKEN_FICTICIO');
+        assert.equal(init.body, undefined);
+        forwarded++;
+        return Response.json({request:{...order,status:'failed',submissionAttemptCount:2,
+          bankPreflight:{checkedAt:'2026-10-21T12:00:00.000Z',outcome:'clear',bankTransactionCode:null}}});
+      }
       assert.equal(target.hostname, 'op.coalashakes.com');
       assert.equal(init.headers.Authorization, 'Bearer ID_TOKEN_FICTICIO');
       if (target.pathname === '/api/financial/payment-requests') {
@@ -389,10 +418,9 @@ test("dispatcher de refresh consulta a ordem sem aceitar parâmetros de reenvio"
       assert.equal(init.method, 'POST');
       assert.equal(init.body, undefined);
       posts++;
-      return Response.json({request:{...order,status:'failed',submissionAttemptCount:2,
-        bankPreflight:{checkedAt:'2026-10-21T12:00:00.000Z',outcome:'clear',bankTransactionCode:null}}});
+      return POST(new NextRequest(target, init), {params: Promise.resolve({id:order.id})});
     };
-    process.on('exit', () => assert.equal(posts, 1));
+    process.on('exit', () => assert.deepEqual([posts, forwarded], [1, 1]));
     process.argv = [process.execPath, ${JSON.stringify(cli)}, 'refresh', '--email', 'demo@example.invalid', '--id', order.id];
     await import(pathToFileURL(${JSON.stringify(cli)}).href);
   `;

@@ -3,8 +3,8 @@
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
 - Arquivos de rota: **662**
-- Totalmente contratados: **378**
-- Legados congelados: **283**
+- Totalmente contratados: **381**
+- Legados congelados: **280**
 - Exceções temporárias: **1**
 - Violações: **0**
 
@@ -327,7 +327,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/expenses/[expenseId]/consultancy-pix` | POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/consultancy-pix/route.ts](../../src/app/api/financial/expenses/[expenseId]/consultancy-pix/route.ts) |
 | `/api/financial/expenses/[expenseId]/invoice-files` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/invoice-files/route.ts](../../src/app/api/financial/expenses/[expenseId]/invoice-files/route.ts) |
 | `/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]` | GET ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]/route.ts](../../src/app/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]/route.ts) |
-| `/api/financial/expenses/[expenseId]/payments` | POST | `LEGACY_BASELINE` | [src/app/api/financial/expenses/[expenseId]/payments/route.ts](../../src/app/api/financial/expenses/[expenseId]/payments/route.ts) |
+| `/api/financial/expenses/[expenseId]/payments` | POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/payments/route.ts](../../src/app/api/financial/expenses/[expenseId]/payments/route.ts) |
 | `/api/financial/expenses/[expenseId]/reconcile-provision` | POST | `LEGACY_BASELINE` | [src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts](../../src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts) |
 | `/api/financial/expenses/[expenseId]/settlement` | GET ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/settlement/route.ts](../../src/app/api/financial/expenses/[expenseId]/settlement/route.ts) |
 | `/api/financial/expenses/[expenseId]/supplier-pix` | POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/supplier-pix/route.ts](../../src/app/api/financial/expenses/[expenseId]/supplier-pix/route.ts) |
@@ -358,9 +358,9 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/payment-requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/route.ts](../../src/app/api/financial/payment-requests/route.ts) |
 | `/api/financial/payment-requests/[id]/authorize` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/authorize/route.ts](../../src/app/api/financial/payment-requests/[id]/authorize/route.ts) |
 | `/api/financial/payment-requests/[id]/cancel-and-replace` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/cancel-and-replace/route.ts](../../src/app/api/financial/payment-requests/[id]/cancel-and-replace/route.ts) |
-| `/api/financial/payment-requests/[id]/proof` | GET | `LEGACY_BASELINE` | [src/app/api/financial/payment-requests/[id]/proof/route.ts](../../src/app/api/financial/payment-requests/[id]/proof/route.ts) |
+| `/api/financial/payment-requests/[id]/proof` | GET ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/proof/route.ts](../../src/app/api/financial/payment-requests/[id]/proof/route.ts) |
 | `/api/financial/payment-requests/[id]/recover` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/recover/route.ts](../../src/app/api/financial/payment-requests/[id]/recover/route.ts) |
-| `/api/financial/payment-requests/[id]/refresh` | POST | `LEGACY_BASELINE` | [src/app/api/financial/payment-requests/[id]/refresh/route.ts](../../src/app/api/financial/payment-requests/[id]/refresh/route.ts) |
+| `/api/financial/payment-requests/[id]/refresh` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/refresh/route.ts](../../src/app/api/financial/payment-requests/[id]/refresh/route.ts) |
 | `/api/financial/payment-requests/[id]/replacement-preflight` | GET ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/replacement-preflight/route.ts](../../src/app/api/financial/payment-requests/[id]/replacement-preflight/route.ts) |
 | `/api/financial/payment-requests/[id]/submit` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/submit/route.ts](../../src/app/api/financial/payment-requests/[id]/submit/route.ts) |
 | `/api/financial/payment-requests/adopt-inter` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/adopt-inter/route.ts](../../src/app/api/financial/payment-requests/adopt-inter/route.ts) |

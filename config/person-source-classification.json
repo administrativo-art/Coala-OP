@@ -146,6 +146,12 @@
   ],
   "dynamicCollectionReaders": [
     {
+      "file": "src/features/financial/payment-requests/sensitive-action-access.server.ts",
+      "function": "checkUnlinkedSource",
+      "call": "hrDbAdmin.collection(isAso ? \"onboardingProcesses\" : \"terminationProcesses\")",
+      "functionSha256": "ee8b0e9a6d3248a492da5344bd6f9073c187dcc41fbd0abbd1932e092cf0a2e2"
+    },
+    {
       "file": "src/features/dp/time-adjustments/closing-package-evidence.server.ts",
       "function": "closingPackageVersion",
       "call": "db.collection(CLOSURES)",
