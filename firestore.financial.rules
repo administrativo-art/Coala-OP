@@ -453,12 +453,44 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function isInterServerLedger(data) {
+      return data.get('createdBy', null) in ['inter-reconciliation', 'bank-reconciliation'];
+    }
+
+    function preservesInterLedgerEvidence() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return !changed.hasAny(['interCreditDecisionIds'])
+        && (resource.data.get('createdBy', null) != 'system:inter-statement'
+          || (!changed.hasAny(['direction'])
+            && (resource.data.get('direction', null) != 'in' || !changed.hasAny(['type']))))
+        && (!(isInterServerLedger(resource.data) || resource.data.get('createdBy', null) == 'system:inter-statement')
+          || !changed.hasAny(['accountId', 'bankStatementData', 'bankReferences', 'externalTransactionIds',
+            'idTransacao', 'codigoTransacao', 'identificador', 'endToEndId', 'codigoAutenticacao',
+            'codigoSolicitacao', 'interRequestId', 'details', 'detalhes']))
+        && (!isInterServerLedger(resource.data) || !changed.hasAny([
+          'accountId', 'direction', 'type', 'sourceType', 'sourceId', 'cashDepositBatchId', 'interCobrancaId',
+          'expenseId', 'linkedExpenseId', 'paymentRequestId', 'paidAt', 'endToEndId', 'codigoSolicitacao',
+          'interRequestId', 'bankStatementData', 'bankReferences', 'externalTransactionIds'
+        ]));
+    }
+
+    match /interStatementLedgerIndex/{id} { allow read, write: if false; }
+    match /interStatementLedgerCoverage/{id} { allow read, write: if false; }
+    match /interStatementCreditControl/{id} { allow read, write: if false; }
+    match /interStatementCreditDecisions/{id} { allow read, write: if false; }
+    match /bankStatementIdentities/{id} { allow read, write: if false; }
+    match /interStatementSyncRuns/{id} { allow read, write: if false; }
+    match /integrationState/{id} { allow read, write: if false; }
+
     match /transactions/{transactionId} {
       allow read: if canViewCashFlow() || canViewFinancialFlow() || canViewDre() || canViewDashboard()
         || canViewAudits() || canReconcileCardStatements();
       allow create: if !transactionId.matches('^inter_(expense_supplier_pix_|supplier_pix_retry_).*')
+        && !transactionId.matches('^cash_deposit_inter_.*') && !isInterServerLedger(request.resource.data)
+        && request.resource.data.get('createdBy', null) != 'system:inter-statement'
+        && !request.resource.data.keys().hasAny(['interCreditDecisionIds'])
         && (canCreateCashFlow() || canEffectuateAudits() || canPayExpenses());
-      allow update: if !transactionId.matches('^inter_(expense_supplier_pix_|supplier_pix_retry_).*') && isBankStatementAuditUpdate();
+      allow update: if !transactionId.matches('^inter_(expense_supplier_pix_|supplier_pix_retry_).*') && isBankStatementAuditUpdate() && preservesInterLedgerEvidence();
       allow delete: if false;
     }
 
