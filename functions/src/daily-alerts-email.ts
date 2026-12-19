@@ -68,6 +68,22 @@ export async function prepareDigest(scheduleTime: string, read = readPage) {
   };
 }
 
+// X-CloudScheduler-JobName contains JOB_ID, not the resource path.
+// https://docs.cloud.google.com/scheduler/docs/configuring/deduplicate-job-requests
+export function digestCutoff(jobName: string | undefined, scheduleTime: string) {
+  if (jobName !== 'firebase-schedule-dailyAlertsEmail-southamerica-east1') {
+    throw new Error('Agendamento inesperado.');
+  }
+  const when = new Date(scheduleTime);
+  // A manual recovery on the same Belém day must reuse the 08:00 cutoff and key.
+  const local = new Date(when.getTime() - 3 * 60 * 60 * 1000);
+  if (!Number.isFinite(local.getTime()) || local.getUTCHours() < 8) {
+    throw new Error('Fora da janela de recuperação.');
+  }
+  local.setUTCHours(11, 0, 0, 0);
+  return local.toISOString();
+}
+
 export const dailyAlertsEmail = onSchedule({
   schedule: '0 8 * * *', timeZone: 'America/Belem', region: 'southamerica-east1',
   ingressSettings: 'ALLOW_INTERNAL_ONLY',
@@ -75,15 +91,11 @@ export const dailyAlertsEmail = onSchedule({
   secrets: [key], maxInstances: 1, concurrency: 1, retryCount: 3,
   minBackoffSeconds: 60, maxRetrySeconds: 1800, timeoutSeconds: 180,
 }, async event => {
-  const job = 'firebase-schedule-dailyAlertsEmail-southamerica-east1';
-  if (event.jobName !== `projects/${project}/locations/southamerica-east1/jobs/${job}` &&
-      event.jobName !== `projects/787876557774/locations/southamerica-east1/jobs/${job}`) {
-    throw new Error('Agendamento inesperado.');
-  }
+  const cutoff = digestCutoff(event.jobName, event.scheduleTime);
   if (process.env.GCLOUD_PROJECT !== project || process.env.FUNCTIONS_EMULATOR === 'true') {
     throw new Error('Envio restrito ao projeto Coala.');
   }
-  const { body, idempotencyKey } = await prepareDigest(event.scheduleTime);
+  const { body, idempotencyKey } = await prepareDigest(cutoff);
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST', signal: AbortSignal.timeout(20000),
     headers: { Authorization: 'Bearer ' + key.value(), 'Content-Type': 'application/json',
