@@ -32,3 +32,18 @@ test('recusa invocação sem agendamento ou com outro job e restringe ingresso',
     await assert.rejects(dailyAlertsEmail.run({jobName,scheduleTime:at}),/Agendamento inesperado/);
   }
 });
+test('Scheduler entrega JOB_ID curto e uma recuperação repete o corte original de Belém', async () => {
+  const { digestCutoff } = await import('../lib/daily-alerts-email.js');
+  const job = 'firebase-schedule-dailyAlertsEmail-southamerica-east1';
+  const original = digestCutoff(job,at);
+  assert.equal(original,'2026-12-18T11:00:00.000Z');
+  for (const time of ['2026-12-18T12:10:00Z','2026-12-19T02:59:59Z']) {
+    assert.deepEqual(await prepareDigest(digestCutoff(job,time),read),await prepareDigest(original,read));
+  }
+  for (const time of ['invalid','2026-12-18T10:59:59Z','2026-12-19T03:00:00Z']) {
+    assert.throws(()=>digestCutoff(job,time),/janela/);
+  }
+  for (const name of [undefined, 'other', 'other/'+job,job+'-copy']) {
+    assert.throws(()=>digestCutoff(name,at),/Agendamento inesperado/);
+  }
+});
