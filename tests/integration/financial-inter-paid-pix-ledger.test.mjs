@@ -1,3 +1,4 @@
+import { readyInterLedgerIndex } from "../helpers/inter-statement-ledger-index.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -8,6 +9,7 @@ import { enableServerOnlyTestImports } from "../helpers/server-only-runtime.mjs"
 assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository", databaseId: "coala-financeiro" });
 enableServerOnlyTestImports("demo-coala-repository");
 const { financialDbAdmin: db } = await import("../../src/lib/firebase-financial-admin.ts");
+const { interStatementStateId } = await import("../../src/features/financial/inter-statement-run.server.ts");
 const { registerEntry, buildSessionItem, syncInterStatement } = await import("../../src/features/financial/inter-statement-sync.server.ts");
 const { supplierPixSourceFingerprint } = await import("../../src/features/financial/payment-requests/expense-supplier-pix.server.ts");
 const { sanitizeStatementSessionItemForFirestore } = await import("../../src/features/financial/lib/inter-statement-reconciliation.ts");
@@ -66,21 +68,24 @@ async function fixture(overrides = {}, options = {}) {
     session: db.collection("importDrafts").doc(sessionId),
     ...(options.syncFirst ? {
       account: db.collection("bankAccounts").doc(accountId),
-      integrationState: db.collection("integrationState").doc("inter-statement"),
+      integrationState: db.collection("integrationState").doc(interStatementStateId(accountId)),
     } : {}),
   };
   createdRefs.push(...Object.values(refs));
   const sync = async (candidate = entry) => {
     const previous = process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
     process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = accountId;
-    try { return await syncInterStatement(async () => [candidate]); }
+    try { return await syncInterStatement(typeof candidate === "function" ? candidate : async () => [candidate]); }
     finally {
       if (previous === undefined) delete process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
       else process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = previous;
     }
   };
+  const bankAccount = db.collection("bankAccounts").doc(accountId);
+  await bankAccount.set({ name: accountName, paymentMethods: [], workspaceId: "coala" });
+  if (!options.syncFirst) createdRefs.push(bankAccount);
+  await readyInterLedgerIndex(accountId);
   if (options.syncFirst) {
-    await refs.account.set({ name: accountName, paymentMethods: [] });
     await sync();
   } else {
     await registerEntry({ entry, accountId, accountName });
@@ -125,9 +130,22 @@ test("ciclo real do sync: importa pendente, recupera após baixa, repete e conco
       expenseId: competing.expense.id, bankTransactionCode: "REFERENCIA_DIFERENTE", counterpartyName: "Outro fornecedor" }),
     competing.request.set(otherRequest), competing.expense.set(otherExpense),
   ]);
-  const [first, second] = await Promise.all([data.sync(), data.sync()]);
-  assert.equal(first.received, 1);
-  assert.equal(second.received, 1);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const first = data.sync(async () => {
+    started.resolve();
+    await release.promise;
+    return [data.entry];
+  });
+  await started.promise;
+  try {
+    const concurrent = await data.sync();
+    assert.equal(concurrent.status, "idle");
+    assert.equal(concurrent.received, 0);
+  } finally {
+    release.resolve();
+  }
+  assert.equal((await first).received, 1);
   assert.equal((await data.refs.standalone.get()).exists, false);
   assert.equal((await data.refs.event.get()).get("linkedTransactionId"), data.canonicalId);
   assert.equal((await data.refs.session.get()).get("items")[0].status, "completed");

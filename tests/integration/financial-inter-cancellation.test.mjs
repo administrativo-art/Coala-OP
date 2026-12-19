@@ -1,3 +1,4 @@
+import { readyInterLedgerIndex } from "../helpers/inter-statement-ledger-index.mjs";
 import assert from "node:assert/strict";
 import { createHash, X509Certificate } from "node:crypto";
 import { rootCertificates } from "node:tls";
@@ -630,9 +631,10 @@ for (const [sourceType, amountChanged] of [["expense_boleto", false], ["financia
         installmentNumber: null, financialState: "scheduled", reasons: ["pdf_sha256"] },
     });
     const accountId = `account-demo-${suffix}`;
-    await db.collection("bankAccounts").doc(accountId).set({ name: "Banco Inter", paymentMethods: [] });
+    await db.collection("bankAccounts").doc(accountId).set({ name: "Banco Inter", paymentMethods: [], workspaceId: "coala" });
+    await readyInterLedgerIndex(accountId);
     const entry = normalizeInterStatementEntries([{
-      dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+      idTransacao: `statement-${target.id}`, dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
       descricao: "PAGAMENTO BOLETO TESTE", detalhes: { codigoSolicitacao: interRequestId },
     }])[0];
     assert.ok(entry.references.includes(interRequestId));
@@ -678,6 +680,7 @@ for (const [sourceType, amountChanged] of [["expense_boleto", false], ["financia
     assert.deepEqual((await target.expenseRef.get()).data(), expenseBefore);
     assert.equal((await db.collection("transactions").doc(statementId).get()).get("paymentRequestId"), undefined);
     if (amountChanged) {
+      await waitForScheduledStatementRetry(accountId);
       process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = accountId;
       try {
         await syncInterStatement(async () => [entry]);
@@ -716,10 +719,11 @@ for (const stage of ["during-read", "before-commit"]) {
     const expenseBefore = (await target.expenseRef.get()).data();
     const account = `account-expected-race-${stage}`;
     const entry = normalizeInterStatementEntries([{
-      dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+      idTransacao: `statement-${target.id}`, dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
       descricao: "PAGAMENTO BOLETO TESTE", detalhes: { codigoSolicitacao: target.interRequestId },
     }])[0];
-    await db.collection("bankAccounts").doc(account).set({ name: "Inter de teste", paymentMethods: [] });
+    await db.collection("bankAccounts").doc(account).set({ name: "Inter de teste", paymentMethods: [], workspaceId: "coala" });
+    await readyInterLedgerIndex(account);
     const statementId = interStatementTransactionDocumentId(account, entry.externalId);
     let injected = false;
     if (stage === "during-read") {
@@ -770,12 +774,14 @@ for (const stage of ["during-read", "before-commit"]) {
         const eventRef = db.collection("bankStatementEvents").doc(statementId);
         for (const record of [ledgerRef, eventRef]) {
           await record.update({ workspaceId: "other" });
+          await waitForScheduledStatementRetry(account);
           assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 0);
           assert.equal((await target.requestRef.get()).get("statementReconciliationStatus"), "expected");
           assert.equal((await ledgerRef.get()).get("paymentRequestId"), undefined);
           await record.update({ workspaceId: "coala" });
         }
       }
+      await waitForScheduledStatementRetry(account);
       assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 1);
       assert.equal((await target.requestRef.get()).get("status"), "paid");
       assert.equal((await target.debitRef.get()).get("status"), "matched");
@@ -788,8 +794,18 @@ for (const stage of ["during-read", "before-commit"]) {
   });
 }
 
+async function waitForScheduledStatementRetry(accountId) {
+  const { interStatementStateId } = await import("../../src/features/financial/inter-statement-run.server.ts");
+  const state = db.collection("integrationState").doc(interStatementStateId(accountId));
+  if (typeof (await state.get()).get("nextRetryAt") === "number") {
+    // Avança a data do retry no emulador, sem esperar minutos no teste.
+    await state.update({ nextRetryAt: Date.now() - 1 });
+  }
+}
+
 async function withStatementAccount(accountId, run) {
-  await db.collection("bankAccounts").doc(accountId).set({ name: "Inter de teste", paymentMethods: [] });
+  await db.collection("bankAccounts").doc(accountId).set({ name: "Inter de teste", paymentMethods: [], workspaceId: "coala" });
+  await readyInterLedgerIndex(accountId);
   const priorAccount = process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
   process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = accountId;
   try { return await run(); } finally {
@@ -832,13 +848,14 @@ test("a baixa automática exige centavos exatos e preserva juros e multa confirm
       }]), () => refreshPaymentRequest(target.id, actor));
       const expenseBefore = (await target.expenseRef.get()).data();
       const [entry] = normalizeInterStatementEntries([{
-        dataEntrada: scheduledFor, valor: item.cashCents / 100, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+        idTransacao: `statement-${target.id}`, dataEntrada: scheduledFor, valor: item.cashCents / 100, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
         descricao: "PAGAMENTO BOLETO TESTE", detalhes: {
           codigoSolicitacao: target.interRequestId ?? `inter-statement-${item.name}`,
           ...(item.validCharges ? { juros: 0.01, multa: 0.02 } : {}),
         },
       }]);
       const id = interStatementTransactionDocumentId(account, entry.externalId);
+      await waitForScheduledStatementRetry(account);
       const importResult = await syncInterStatement(async () => [entry]);
       const [expense, request, debit, ledger] = await Promise.all([
         target.expenseRef.get(), target.requestRef.get(), target.debitRef.get(), db.collection("transactions").doc(id).get(),
@@ -888,7 +905,7 @@ test("baixa de débito legado grava o principal comprovado e concilia as duas me
           installmentNumber: null, financialState: "scheduled", reasons: [] },
       });
       const [entry] = normalizeInterStatementEntries([{
-        dataEntrada: scheduledFor, valor: amountCents / 100, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+        idTransacao: `statement-${target.id}`, dataEntrada: scheduledFor, valor: amountCents / 100, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
         descricao: "PAGAMENTO BOLETO LEGADO TESTE", detalhes: { codigoSolicitacao: target.interRequestId },
       }]);
       const statementId = interStatementTransactionDocumentId(account, entry.externalId);
@@ -933,14 +950,14 @@ test("baixa de débito legado grava o principal comprovado e concilia as duas me
   });
 });
 
-test("diagnóstico tardio não sobrescreve a baixa concluída pela tentativa concorrente", async (t) => {
+test("lease bloqueia retry concorrente após precondição e permite conciliar na próxima tentativa", async (t) => {
   const { syncInterStatement } = await import("../../src/features/financial/inter-statement-sync.server.ts");
   const { interStatementTransactionDocumentId, normalizeInterStatementEntries } = await import("../../src/lib/integrations/inter/statements.server.ts");
   const amount = 137;
   const target = await prepareScheduledInboxFixture("statement-retry-concurrent", amount);
   const account = "account-statement-retry-concurrent";
   const [entry] = normalizeInterStatementEntries([{
-    dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
+    idTransacao: `statement-${target.id}`, dataEntrada: scheduledFor, valor: amount, tipoOperacao: "DEBITO", tipoTransacao: "BOLETO",
     descricao: "PAGAMENTO BOLETO TESTE", detalhes: { codigoSolicitacao: target.interRequestId },
   }]);
   const id = interStatementTransactionDocumentId(account, entry.externalId);
@@ -951,6 +968,7 @@ test("diagnóstico tardio não sobrescreve a baixa concluída pela tentativa con
     assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 0);
     assert.equal((await eventRef.get()).get("reconciliationMode"), "expected_bank_debit_retry");
     await target.primary.update({ documentAnalysisOperation: null });
+    await waitForScheduledStatementRetry(account);
 
     let firstCommit = true;
     let preconditionError;
@@ -987,7 +1005,11 @@ test("diagnóstico tardio não sobrescreve a baixa concluída pela tentativa con
     assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 0);
     assert.match(preconditionError?.message ?? "", /precondition|version|update.time|timestamp/i);
     assert.deepEqual(stateBeforeConcurrentImport, { leaseId: null, paymentRequestId: undefined });
-    assert.equal(concurrentImport?.autoMatched, 1, concurrentImport instanceof Error ? concurrentImport.message : undefined);
+    assert.equal(concurrentImport?.status, "idle");
+    assert.equal((await ledgerRef.get()).get("paymentRequestId"), undefined);
+    assert.notEqual((await target.debitRef.get()).get("status"), "matched");
+    await waitForScheduledStatementRetry(account);
+    assert.equal((await syncInterStatement(async () => [entry])).autoMatched, 1);
     assert.equal((await eventRef.get()).get("reconciliationMode"), "expected_bank_debit");
     assert.equal((await eventRef.get()).get("reconciliationError"), undefined);
     assert.equal((await eventRef.get()).get("linkedExpenseId"), target.expenseId);

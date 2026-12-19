@@ -106,3 +106,7 @@ Ativação do ponto (30/11/2026, decisão do responsável pelo produto): `apphos
 ### CashClosureDailySync — recuperação local14/12
 
 Schedule/Function06hAmerica/Belem/retry2 não alterados. Runnerbackend acrescenta bridge confirmado explícito SOMENTE com dataset fresco completo same-run, separado de observerdiagnóstico, orçamento5379reads/3links e deadline com reserva de commit. Jobrun existente porhashworkspace/data guarda continuação/fingerprint/estado incerto; zero/cobertura/deferred não verde. É efeito de classificação da compra cash já confirmada no app, não pagamento bancário ou recebimento novo; causa/autor real/executor separados. Reparo assistido coupon-only é rota distinta com preview/CAS e semexecutarbridge/reescolherfundos. Provaslocais não são prova de Scheduler/produção; rollout/observação D−1 continuam comNemo.
+
+## Conciliação de créditos do Inter pela CLI
+
+O backend autenticado [inter-credit-decisions](../../src/app/api/financial/inter-credit-decisions/route.ts) consulta e confirma pares exatos de mesmo valor, com evidência do extrato e da Cobrança Inter. As operações da CLI reutilizam o perfil do usuário e a verificação por malote. [Fluxo de caixa](flows/cash-flow.md#confirmação-de-dois-créditos-distintos)
