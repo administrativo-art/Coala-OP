@@ -127,7 +127,8 @@ fixtureGlobals.a81Fixtures = {
   },
 };
 globalThis.fetch = async (url, options) => {
-  assert.ok(proxy && String(url).startsWith(proxy), "Qualquer rede fora do stub é proibida");
+  const target = new URL(url instanceof Request ? url.url : String(url));
+  assert.ok(proxy && target.origin === proxy, "Qualquer rede fora do stub é proibida");
   effects.push(["proxy", String(url), options?.method, new Headers(options?.headers).get("authorization") ?? undefined]);
   return Response.json({ request: { id: "order", status: "scheduled" } });
 };
