@@ -63,20 +63,19 @@ export async function prepareDigest(scheduleTime: string, read = readPage) {
     report.text = `Atenção! Políticas ausentes ou desativadas: ${missing} de 8. Confira o monitoramento.\n\n${report.text}`;
   }
   return {
-    idempotencyKey: 'coala-alertas-' + cutoff.toISOString().slice(0, 10),
+    idempotencyKey: 'coala-alertas-belem-' + cutoff.toISOString().slice(0, 10),
     body: { from: 'Coala One <relatorios@coalashakes.com>', to: ['administrativo@coalashakes.com'], ...report },
   };
 }
 
 // X-CloudScheduler-JobName contains JOB_ID, not the resource path.
 // https://docs.cloud.google.com/scheduler/docs/configuring/deduplicate-job-requests
-export function digestCutoff(jobName: string | undefined, scheduleTime: string) {
+export function digestCutoff(jobName: string | undefined, receivedAt: Date) {
   if (jobName !== 'firebase-schedule-dailyAlertsEmail-southamerica-east1') {
     throw new Error('Agendamento inesperado.');
   }
-  const when = new Date(scheduleTime);
-  // A manual recovery on the same Belém day must reuse the 08:00 cutoff and key.
-  const local = new Date(when.getTime() - 3 * 60 * 60 * 1000);
+  // A forced run can carry the next scheduled time. Only use the server clock.
+  const local = new Date(receivedAt.getTime() - 3 * 60 * 60 * 1000);
   if (!Number.isFinite(local.getTime()) || local.getUTCHours() < 8) {
     throw new Error('Fora da janela de recuperação.');
   }
@@ -91,7 +90,7 @@ export const dailyAlertsEmail = onSchedule({
   secrets: [key], maxInstances: 1, concurrency: 1, retryCount: 3,
   minBackoffSeconds: 60, maxRetrySeconds: 1800, timeoutSeconds: 180,
 }, async event => {
-  const cutoff = digestCutoff(event.jobName, event.scheduleTime);
+  const cutoff = digestCutoff(event.jobName, new Date());
   if (process.env.GCLOUD_PROJECT !== project || process.env.FUNCTIONS_EMULATOR === 'true') {
     throw new Error('Envio restrito ao projeto Coala.');
   }
