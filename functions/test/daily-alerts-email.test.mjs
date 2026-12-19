@@ -35,15 +35,45 @@ test('recusa invocação sem agendamento ou com outro job e restringe ingresso',
 test('Scheduler entrega JOB_ID curto e uma recuperação repete o corte original de Belém', async () => {
   const { digestCutoff } = await import('../lib/daily-alerts-email.js');
   const job = 'firebase-schedule-dailyAlertsEmail-southamerica-east1';
-  const original = digestCutoff(job,at);
+  const original = digestCutoff(job,new Date(at));
   assert.equal(original,'2026-12-18T11:00:00.000Z');
   for (const time of ['2026-12-18T12:10:00Z','2026-12-19T02:59:59Z']) {
-    assert.deepEqual(await prepareDigest(digestCutoff(job,time),read),await prepareDigest(original,read));
+    assert.deepEqual(await prepareDigest(digestCutoff(job,new Date(time)),read),await prepareDigest(original,read));
   }
   for (const time of ['invalid','2026-12-18T10:59:59Z','2026-12-19T03:00:00Z']) {
-    assert.throws(()=>digestCutoff(job,time),/janela/);
+    assert.throws(()=>digestCutoff(job,new Date(time)),/janela/);
   }
   for (const name of [undefined, 'other', 'other/'+job,job+'-copy']) {
-    assert.throws(()=>digestCutoff(name,at),/Agendamento inesperado/);
+    assert.throws(()=>digestCutoff(name,new Date(at)),/Agendamento inesperado/);
   }
+});
+test('execução manual com horário futuro do Scheduler usa a data do servidor em Belém',async()=>{
+  const {digestCutoff}=await import('../lib/daily-alerts-email.js');
+  const jobName='firebase-schedule-dailyAlertsEmail-southamerica-east1';
+  const event={jobName,scheduleTime:'2026-12-20T11:00:04.633Z'};
+  const today=await prepareDigest(digestCutoff(event.jobName,new Date('2026-12-19T12:25:48Z')),read);
+  assert.equal(today.idempotencyKey,'coala-alertas-belem-2026-12-19');
+  assert.match(today.body.subject,/19\/12\/2026, 08:00/);
+  const tomorrow=await prepareDigest(digestCutoff(jobName,new Date(event.scheduleTime)),read);
+  assert.equal(tomorrow.idempotencyKey,'coala-alertas-belem-2026-12-20');
+  assert.notEqual(tomorrow.idempotencyKey,'coala-alertas-2026-12-20');
+});
+test('handler real ignora scheduleTime de amanhã e envia o relatório do dia local com provedores simulados',async t=>{
+  const {dailyAlertsEmail}=await import('../lib/daily-alerts-email.js');
+  const {GoogleAuth}=await import('google-auth-library');
+  const originalEnv=process.env;
+  t.after(()=>{process.env=originalEnv});
+  process.env={GCLOUD_PROJECT:'smart-converter-752gf',RESEND_API_KEY:'test-only'};
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-19T12:25:48Z')});
+  t.mock.method(GoogleAuth.prototype,'getClient',async()=>({
+    request:async({url})=>({data:url.endsWith('/alertPolicies')?{alertPolicies}:{alerts:[]}})
+  }));
+  const sender=t.mock.method(globalThis,'fetch',async()=>({ok:true}));
+  await dailyAlertsEmail.run({jobName:'firebase-schedule-dailyAlertsEmail-southamerica-east1',scheduleTime:'2026-12-20T11:00:04.633Z'});
+  assert.equal(sender.mock.calls.length,1);
+  const input=sender.mock.calls[0].arguments[1];
+  assert.equal(input.headers['Idempotency-Key'],'coala-alertas-belem-2026-12-19');
+  const body=JSON.parse(input.body);
+  assert.match(body.subject,/19\/12\/2026, 08:00/);
+  assert.match(body.text,/18\/12\/2026, 08:00 até 19\/12\/2026, 08:00/);
 });
