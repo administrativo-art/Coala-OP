@@ -287,6 +287,7 @@ api,src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts,,doc
 api,src/app/api/financial/expenses/[expenseId]/settlement/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/expenses/provision-series/route.ts,,docs/engineering/flows/expenses.md,Ajuste assistido e transacional de valor de previsoes recorrentes com identidade e valor anterior conferidos.
 api,src/app/api/financial/import-sessions/[sessionId]/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/inter-credit-decisions/route.ts,,docs/engineering/flows/cash-flow.md,Consulta e decisão protegida de pares de créditos Inter.
 api,src/app/api/financial/inbox/[id]/analyze/route.ts,,docs/engineering/flows/financial-inbox.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/inbox/[id]/case/route.ts,,docs/engineering/flows/financial-inbox.md,Consulta segura do contexto da cobrança e correção allowlistada da leitura sem alterar a despesa.
 api,src/app/api/financial/inbox/[id]/expense/route.ts,,docs/engineering/flows/financial-inbox.md,Criação restrita e idempotente de despesa real para guia DARE arquivada antes do vínculo financeiro.
