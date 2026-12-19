@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { assertExpenseAllowsNewPayment } from "../lib/source-settlement";
 import { FieldValue, Timestamp, type WriteBatch } from "firebase-admin/firestore";
 
+import { assertFinancialExpenseScope, canAccessFinancialExpense, isFinancialResourceId } from "../lib/expense-action-scope.server";
+import type { ServerUserContext } from "@/lib/auth-server";
+import { AppError } from "@/lib/observability/app-error";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { consultExpenseProvision } from "@/features/financial/lib/expense-provisions";
@@ -598,23 +601,126 @@ export async function queueReopenedBankPayment(params: {
   return { summary, expensePatch };
 }
 
-export async function registerReportedPayment(
+function reportedPaymentRule(message: string) {
+  return new AppError({ code: "EXPENSE_PAYMENT_RULE", kind: "VALIDATION", safeMessage: message });
+}
+
+function reportedPaymentForecastId(expense: RawRecord, requestedId: string | null | undefined) {
+  const reconciledId = expense.reconciledProvisionId || null;
+  if (reconciledId && requestedId && reconciledId !== requestedId) {
+    throw reportedPaymentRule("A despesa já está relacionada a outra previsão.");
+  }
+  const id = reconciledId || requestedId || null;
+  if (id !== null && !isFinancialResourceId(id)) throw reportedPaymentRule("A previsão informada é inválida.");
+  return id;
+}
+
+function assertReportedPaymentBankLink(
+  snapshot: FirebaseFirestore.DocumentSnapshot,
   expenseId: string,
+  workspaceId: string,
+) {
+  if (!snapshot.exists) {
+    throw reportedPaymentRule("A solicitação bancária vinculada à despesa não foi encontrada; confira antes da baixa manual.");
+  }
+  if ((snapshot.get("workspaceId") ?? WORKSPACE_ID) !== workspaceId
+    || snapshot.get("expenseId") !== expenseId
+    || (snapshot.get("sourceType") === "expense_supplier_pix" && snapshot.get("sourceId") !== expenseId)) {
+    throw reportedPaymentRule("Confira a solicitação bancária vinculada antes da baixa manual.");
+  }
+}
+
+function assertReportedPaymentObligation(
+  obligation: FirebaseFirestore.DocumentData | undefined,
+  workspaceId: string,
+  expenseId: string,
+  forecastId: string | null,
+  cardStatementId: unknown,
+  context?: ServerUserContext,
+) {
+  if (!obligation) return;
+  const { sourceType, sourceId, actualExpenseId, forecastExpenseId } = obligation;
+  const linkedExpense = sourceType === "EXPENSE" && (sourceId === expenseId || (!!forecastId && sourceId === forecastId));
+  const linkedCard = sourceType === "CARD_STATEMENT" && isFinancialResourceId(cardStatementId) && sourceId === cardStatementId;
+  const linkedInbox = sourceType === "financial_inbox" && actualExpenseId === expenseId;
+  if ((obligation.workspaceId ?? WORKSPACE_ID) !== workspaceId
+    || (context && obligation.unitId != null && !canAccessFinancialExpense(context, obligation))
+    || (actualExpenseId != null && actualExpenseId !== expenseId)
+    || (forecastExpenseId != null && forecastExpenseId !== forecastId)
+    || (!linkedExpense && !linkedCard && !linkedInbox)) {
+    throw reportedPaymentRule("Confira o vínculo da obrigação antes de registrar o pagamento.");
+  }
+}
+
+async function loadReportedPaymentSplits(
+  transaction: FirebaseFirestore.Transaction,
+  splits: RegisterReportedPaymentInput["splits"],
+  workspaceId: string,
+  context?: ServerUserContext,
+) {
+  const accountIds = [...new Set(splits.map(({ accountId }) => accountId))];
+  const invalidSplit = () => reportedPaymentRule("Selecione uma conta ativa e uma forma de pagamento vinculada à conta.");
+  if (!accountIds.every(isFinancialResourceId)) throw invalidSplit();
+  const snapshots = await Promise.all(accountIds.map(id =>
+    transaction.get(financialDbAdmin.collection("bankAccounts").doc(id))));
+  const accounts = new Map(snapshots.map(snapshot => [snapshot.id, snapshot.data()]));
+  return splits.map(split => {
+    const account = accounts.get(split.accountId);
+    if (!account || (account.workspaceId ?? WORKSPACE_ID) !== workspaceId || account.active !== true
+      || (context && account.unitId != null && !canAccessFinancialExpense(context, account))
+      || typeof account.name !== "string" || !account.name.trim()) throw invalidSplit();
+    const methods = Array.isArray(account.paymentMethods) ? account.paymentMethods : [];
+    const matches = methods.filter(method => method?.id === split.paymentMethodId);
+    if (matches.length !== 1 || typeof matches[0].label !== "string" || !matches[0].label.trim()) throw invalidSplit();
+    return { ...split, accountName: account.name, paymentMethodLabel: matches[0].label };
+  });
+}
+
+export async function registerReportedPayment(expenseId: string, input: RegisterReportedPaymentInput, actor: FinancialActor) {
+  const before = await financialDbAdmin.collection("expenses").doc(expenseId).get();
+  return persistReportedPayment(before, input, actor);
+}
+
+export function registerScopedReportedPayment(
+  before: FirebaseFirestore.DocumentSnapshot,
+  input: RegisterReportedPaymentInput,
+  context: ServerUserContext,
+) {
+  const actor = { uid: context.decoded.uid, name: context.userDoc.username, email: context.decoded.email };
+  return persistReportedPayment(before, input, actor, context);
+}
+
+async function persistReportedPayment(
+  before: FirebaseFirestore.DocumentSnapshot,
   input: RegisterReportedPaymentInput,
   actor: FinancialActor,
+  context?: ServerUserContext,
 ) {
-  const expenseRef = financialDbAdmin.collection("expenses").doc(expenseId);
+  const expenseRef = before.ref;
+  const expenseId = before.id;
+  const beforeExpense = before.data();
+  if (context) assertFinancialExpenseScope(context, beforeExpense);
+  if (!beforeExpense) throw reportedPaymentRule("Despesa não encontrada.");
+  const workspaceId = context?.workspace_id ?? beforeExpense.workspaceId ?? WORKSPACE_ID;
+  const beforeForecastId = reportedPaymentForecastId(beforeExpense, input.forecastExpenseId);
+  if (context && beforeForecastId) {
+    const forecast = await financialDbAdmin.collection("expenses").doc(beforeForecastId).get();
+    assertFinancialExpenseScope(context, forecast.data());
+  }
   const paymentId = `manual_${safeKey(`${expenseId}:${input.idempotencyKey}`)}`;
   const paymentRef = financialDbAdmin.collection("payments").doc(paymentId);
 
   // A prova bancária é externa à transação. A transação relê e compara a ordem
   // antes de qualquer escrita, inclusive quando o preparo corre em paralelo.
-  const before = await expenseRef.get();
   const beforeRequestId = String(before.get("paymentRequestId") ?? "").trim();
+  if (beforeRequestId && !isFinancialResourceId(beforeRequestId)) {
+    throw reportedPaymentRule("Confira a solicitação bancária vinculada antes da baixa manual.");
+  }
   const beforeRequest = beforeRequestId
     ? await financialDbAdmin.collection("bankPaymentRequests").doc(beforeRequestId).get() : null;
+  if (beforeRequest) assertReportedPaymentBankLink(beforeRequest, expenseId, workspaceId);
   const beforePix = beforeRequest?.get("sourceType") === "expense_supplier_pix"
-    ? { id: beforeRequest!.id, ...beforeRequest!.data() } as PixBankPaymentRequest : null;
+    ? { ...beforeRequest!.data(), id: beforeRequest!.id } as PixBankPaymentRequest : null;
   let bankClosed: { id: string; status: string; interRequestId: string; updatedAt: string } | null = null;
   if (beforePix && ["rejected", "approval_expired"].includes(beforePix.status)
     && !beforePix.paidAt && !beforePix.endToEndId && beforePix.statementReconciliationStatus !== "matched") {
@@ -625,81 +731,93 @@ export async function registerReportedPayment(
 
   return financialDbAdmin.runTransaction(async (transaction) => {
     const expenseSnapshot = await transaction.get(expenseRef);
-    if (!expenseSnapshot.exists) throw new Error("Despesa não encontrada.");
-    const expense = expenseSnapshot.data() ?? {};
+    const expense = expenseSnapshot.data();
+    if (context) assertFinancialExpenseScope(context, expense);
+    if (!expense || (expense.workspaceId ?? WORKSPACE_ID) !== workspaceId) {
+      throw new AppError({ code: "EXPENSE_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Despesa não encontrada." });
+    }
     const linkedRequestId = String(expense.paymentRequestId ?? "").trim();
     if (linkedRequestId) {
+      if (!isFinancialResourceId(linkedRequestId)) throw reportedPaymentRule("Confira a solicitação bancária vinculada antes da baixa manual.");
       const linked = await transaction.get(financialDbAdmin.collection("bankPaymentRequests").doc(linkedRequestId));
-      if (!linked.exists) throw new Error("A solicitação bancária vinculada à despesa não foi encontrada; confira antes da baixa manual.");
+      assertReportedPaymentBankLink(linked, expenseId, workspaceId);
       if (linked.get("sourceType") === "expense_supplier_pix") {
         if (!bankClosed || bankClosed.id !== linked.id || bankClosed.status !== linked.get("status")
           || bankClosed.interRequestId !== linked.get("interRequestId") || bankClosed.updatedAt !== linked.get("updatedAt")
           || linked.get("sourceId") !== expenseId || linked.get("expenseId") !== expenseId
           || linked.get("workspaceId") !== expense.workspaceId || linked.get("paidAt") || linked.get("endToEndId")
           || linked.get("statementReconciliationStatus") === "matched") {
-          throw new Error("O Pix vinculado à despesa ainda não tem encerramento bancário seguro para baixa manual.");
+          throw reportedPaymentRule("O Pix vinculado à despesa ainda não tem encerramento bancário seguro para baixa manual.");
         }
       }
     }
     const installmentRequestIds = [...new Set((Array.isArray(expense.installments) ? expense.installments : [])
       .map((item: RawRecord) => String(item?.paymentRequestId ?? "").trim()).filter(Boolean))];
-    if (installmentRequestIds.length > 100) throw new Error("Há solicitações demais nas parcelas; confira a despesa.");
+    if (installmentRequestIds.some(id => !isFinancialResourceId(id))) {
+      throw reportedPaymentRule("Confira as solicitações bancárias das parcelas antes da baixa manual.");
+    }
+    if (installmentRequestIds.length > 100) throw reportedPaymentRule("Há solicitações demais nas parcelas; confira a despesa.");
     const installmentRequests = await Promise.all(installmentRequestIds.map(id =>
       transaction.get(financialDbAdmin.collection("bankPaymentRequests").doc(id))));
     if (installmentRequests.some(snapshot => !snapshot.exists || snapshot.get("sourceType") === "expense_supplier_pix")) {
-      throw new Error("A despesa parcelada possui Pix bancário vinculado; confira a baixa pelo fluxo do Inter.");
+      throw reportedPaymentRule("A despesa parcelada possui Pix bancário vinculado; confira a baixa pelo fluxo do Inter.");
     }
-    assertExpenseAllowsNewPayment(expense);
+    for (const snapshot of installmentRequests) assertReportedPaymentBankLink(snapshot, expenseId, workspaceId);
+    try {
+      assertExpenseAllowsNewPayment(expense);
+    } catch (error) {
+      if (context && error instanceof AppError) {
+        throw new AppError({ code: error.code, kind: "VALIDATION", safeMessage: error.safeMessage });
+      }
+      throw error;
+    }
     if (["draft", "cancelled", "reconciled"].includes(String(expense.status))) {
-      throw new Error("Esta despesa não pode receber um pagamento manual.");
+      throw reportedPaymentRule("Esta despesa não pode receber um pagamento manual.");
+    }
+
+    const forecastId = reportedPaymentForecastId(expense, input.forecastExpenseId);
+    const forecastSnapshot = forecastId
+      ? await transaction.get(financialDbAdmin.collection("expenses").doc(forecastId)) : null;
+    const forecast = forecastSnapshot?.data() ?? null;
+    if (forecastId) {
+      if (context) assertFinancialExpenseScope(context, forecastSnapshot?.data());
+      if (forecast?.provisionType !== "forecast") throw reportedPaymentRule("A previsão informada não foi encontrada.");
+      if ((forecast.workspaceId ?? WORKSPACE_ID) !== workspaceId) {
+        throw reportedPaymentRule("A previsão informada não pertence ao mesmo ambiente da despesa.");
+      }
     }
 
     const existingPayment = await transaction.get(paymentRef);
     if (existingPayment.exists) {
+      if (existingPayment.get("expenseId") !== expenseId
+        || (existingPayment.get("workspaceId") ?? WORKSPACE_ID) !== workspaceId) {
+        throw reportedPaymentRule("Confira o vínculo do pagamento informado.");
+      }
       return {
-        payment: { id: existingPayment.id, ...existingPayment.data() },
+        payment: { id: existingPayment.id },
         summary: existingPayment.data()?.settlementSummary ?? expense.settlementSummary ?? null,
         idempotent: true,
       };
     }
-
-    let forecastSnapshot: FirebaseFirestore.DocumentSnapshot | null = null;
-    const reconciledForecastId = typeof expense.reconciledProvisionId === "string" && expense.reconciledProvisionId
-      ? expense.reconciledProvisionId
-      : null;
-    if (reconciledForecastId && input.forecastExpenseId && reconciledForecastId !== input.forecastExpenseId) {
-      throw new Error("A despesa já está relacionada a outra previsão.");
-    }
-    const forecastId = reconciledForecastId || input.forecastExpenseId || null;
-    if (forecastId) {
-      forecastSnapshot = await transaction.get(financialDbAdmin.collection("expenses").doc(forecastId));
-    }
-    const forecast = forecastSnapshot?.data() ?? null;
-    if (forecastId) {
-      if (!forecastSnapshot?.exists || forecast?.provisionType !== "forecast") {
-        throw new Error("A previsão informada não foi encontrada.");
-      }
-      const expenseWorkspaceId = String(expense.workspaceId || "").trim();
-      if (!expenseWorkspaceId || String(forecast.workspaceId || "").trim() !== expenseWorkspaceId) {
-        throw new Error("A previsão informada não pertence ao mesmo ambiente da despesa.");
-      }
-    }
     if (input.forecastExpenseId) {
-      if (!forecastSnapshot || !forecast) throw new Error("A previsão informada não foi encontrada.");
+      if (!forecastSnapshot || !forecast) throw reportedPaymentRule("A previsão informada não foi encontrada.");
       const provisionConsultation = consultExpenseProvision(
         { id: expenseId, ...expense },
         [{ id: forecastSnapshot.id, ...forecast }],
       );
       if (!["matched", "already_reconciled"].includes(provisionConsultation.status)) {
-        throw new Error("A previsão informada não corresponde à série e à competência da despesa.");
+        throw reportedPaymentRule("A previsão informada não corresponde à série e à competência da despesa.");
       }
     }
     const rootExpenseId = forecastSnapshot?.exists ? forecastSnapshot.id : expenseId;
-    const obligationId = String(expense.obligationId || forecast?.obligationId || `obl_${safeKey(rootExpenseId)}`);
+    const obligationId = expense.obligationId || forecast?.obligationId || `obl_${safeKey(rootExpenseId)}`;
+    if (!isFinancialResourceId(obligationId)) throw reportedPaymentRule("Confira o vínculo da obrigação antes de registrar o pagamento.");
     const obligationRef = financialDbAdmin.collection("financialObligations").doc(obligationId);
     const linkId = `link_${safeKey(paymentId)}`;
     const linkRef = financialDbAdmin.collection("obligationPaymentLinks").doc(linkId);
     const obligationSnapshot = await transaction.get(obligationRef);
+    assertReportedPaymentObligation(obligationSnapshot.data(), workspaceId, expenseId, forecastId, expense.cardStatementId, context);
+    const splits = await loadReportedPaymentSplits(transaction, input.splits, workspaceId, context);
     const linksQuery = financialDbAdmin.collection("obligationPaymentLinks")
       .where("obligationId", "==", obligationId)
       .limit(500);
@@ -715,9 +833,10 @@ export async function registerReportedPayment(
       : null;
     const chargesAccount = chargesAccountSnapshot?.data() ?? null;
     if (input.chargesAccountPlanId && (
-      !chargesAccountSnapshot?.exists || chargesAccount?.active === false || chargesAccount?.isGroup === true
+      !chargesAccountSnapshot?.exists || (chargesAccount?.workspaceId ?? WORKSPACE_ID) !== workspaceId
+      || chargesAccount?.active === false || chargesAccount?.isGroup === true
     )) {
-      throw new Error("O plano de contas dos encargos é inválido.");
+      throw reportedPaymentRule("O plano de contas dos encargos é inválido.");
     }
 
     const existingAllocations = linksSnapshot.docs.map((document) => paymentAllocationFromData({
@@ -731,9 +850,9 @@ export async function registerReportedPayment(
     const interestCents = moneyToCents(input.interest);
     const fineCents = moneyToCents(input.fine);
     const chargesCents = interestCents + fineCents;
-    const cashAmountCents = input.splits.reduce((total, split) => total + moneyToCents(split.amount), 0);
+    const cashAmountCents = splits.reduce((total, split) => total + moneyToCents(split.amount), 0);
     if (cashAmountCents <= chargesCents) {
-      throw new Error("O pagamento precisa possuir valor de principal além dos encargos.");
+      throw reportedPaymentRule("O pagamento precisa possuir valor de principal além dos encargos.");
     }
     const principalAmountCents = cashAmountCents - chargesCents;
     const actualAmountCents = expense.provisionType === "forecast"
@@ -755,13 +874,13 @@ export async function registerReportedPayment(
       adjustments: existingAdjustments,
     });
     if (currentSummary.balanceAmountCents === 0) {
-      throw new Error("A obrigação já está integralmente liquidada.");
+      throw reportedPaymentRule("A obrigação já está integralmente liquidada.");
     }
     if (
       currentSummary.balanceAmountCents != null
       && principalAmountCents > currentSummary.balanceAmountCents + 1
     ) {
-      throw new Error("O principal informado excede o saldo da obrigação.");
+      throw reportedPaymentRule("O principal informado excede o saldo da obrigação.");
     }
 
     const allocation: ObligationPaymentAllocation = {
@@ -811,6 +930,7 @@ export async function registerReportedPayment(
     };
     const obligationPayload = {
       id: obligationId,
+      workspaceId,
       seriesKey: expense.provisionSeriesKey || forecast?.provisionSeriesKey || null,
       competenceKey: competenceKey(expense) || (forecast ? competenceKey(forecast) : null),
       deduplicationKey: expense.provisionSeriesKey && competenceKey(expense)
@@ -847,7 +967,7 @@ export async function registerReportedPayment(
       manualChargeExpenseId,
       totalPaid: cashAmountCents / 100,
       cashAmountCents,
-      splits: input.splits,
+      splits,
       notes: input.notes,
       evidenceSource: "MANUAL",
       status: "REPORTED",
@@ -891,6 +1011,8 @@ export async function registerReportedPayment(
     if (manualChargeExpenseId) {
       transaction.set(financialDbAdmin.collection("expenses").doc(manualChargeExpenseId), {
         ...financialExpenseAccountingFields({ competenceDate: paidAt }),
+        workspaceId,
+        unitId: expense.unitId ?? null,
         description: `Juros e multa | ${expense.description || "Despesa"}`,
         accountPlan: input.chargesAccountPlanId,
         accountId: input.chargesAccountPlanId,

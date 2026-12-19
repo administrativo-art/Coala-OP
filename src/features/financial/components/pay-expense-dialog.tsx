@@ -319,7 +319,7 @@ export function PayExpenseDialog({
         }),
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || "Falha ao informar o pagamento.");
+      if (!response.ok) throw new Error(payload.error?.message || (typeof payload.error === "string" ? payload.error : "Falha ao informar o pagamento."));
 
       toast({
         title: "Pagamento informado com sucesso.",

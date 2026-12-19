@@ -3145,8 +3145,8 @@ async function blockBankReconciliationDivergence(params: {
 }
 
 export async function refreshPaymentRequest(id: string, actor: PaymentActor | "system",
-  readPixBank: typeof getInterPixStatus = getInterPixStatus) {
-  let current = await getPaymentRequest(id);
+  readPixBank: typeof getInterPixStatus = getInterPixStatus, scopedRequest?: BankPaymentRequest) {
+  let current = scopedRequest ?? await getPaymentRequest(id);
   if (current.sourceType === "salary" && current.status === "cancelled" && current.supersededByPaymentRequestId) return current;
   if (current.paymentRail === "pix_copy_paste") {
     if (current.status === "paid") return finishPaidPaymentRequest(current);
