@@ -52,7 +52,7 @@ function bank(id) {
   };
 }
 
-test("agendamento Inter vincula despesa e débito esperado sem enviar outro pagamento", async () => {
+test("agendamento Inter vincula despesa e débito esperado sem enviar outro pagamento", async (t) => {
   const id = "e6d36b9f-842d-4f72-a842-131164568100";
   const expenseId = "adoption-test-actual";
   await db.collection("expenses").doc(expenseId).set({
@@ -62,6 +62,17 @@ test("agendamento Inter vincula despesa e débito esperado sem enviar outro paga
   });
   await withBank(bank(id), async (methods) => {
     const first = await adoptInterBarcodePayment(input(id, expenseId), actor, "coala");
+    // O cenário seguinte reutiliza o código de barras em outra obrigação.
+    // Remova somente os documentos desta fixture no emulador.
+    t.after(async () => {
+      const request = db.collection("bankPaymentRequests").doc(first.requestId);
+      const batch = db.batch();
+      batch.delete(request.collection("events").doc("adopted"));
+      batch.delete(request);
+      batch.delete(db.collection("expenses").doc(expenseId));
+      batch.delete(db.collection("expectedBankDebits").doc(`request_${first.requestId}`));
+      await batch.commit();
+    });
     const second = await adoptInterBarcodePayment(input(id, expenseId), actor, "coala");
     assert.equal(first.alreadyLinked, false);
     assert.equal(second.alreadyLinked, true);
@@ -78,7 +89,9 @@ test("agendamento Inter concilia provisão e cria despesa real vinculada", async
   await db.collection("expenses").doc(forecastId).set({
     workspaceId: "coala", description: "CESAR THIMOTHEO", supplier: "CESAR THIMOTHEO",
     provisionType: "forecast", provisionSeriesKey: "adoption-test-series", provisionCompetence: "2026-11",
-    competenceMonth: "2026-11", status: "provisioned", totalValue: 1200,
+    competenceMonth: "2026-11", competenceDate: Timestamp.fromDate(new Date("2026-11-01T12:00:00-03:00")),
+    accountPlan: "Serviços", accountId: "adoption-test-services", accountPlanName: "Serviços",
+    status: "provisioned", totalValue: 1200,
     dueDate: Timestamp.fromDate(new Date(`${dueDate}T12:00:00-03:00`)),
   });
   await withBank(bank(id), async (methods) => {

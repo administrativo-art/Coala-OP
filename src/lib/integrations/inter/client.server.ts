@@ -8,7 +8,7 @@ import {
   type InterConfig,
   type InterEnvironment,
 } from "./config.server";
-import { InterApiError, isTransientInterFailure, safeInterApiError } from "./error";
+import { InterApiError, isTransientInterFailure, safeInterApiError, safeInterStatementError } from "./error";
 
 type TokenCache = { accessToken: string; expiresAt: number };
 type InterRetryConfig = NonNullable<AxiosError["config"]> & { __interReadRetryCount?: number };
@@ -118,7 +118,7 @@ async function waitBeforeRetry(error: unknown, attempt: number) {
   await new Promise((resolve) => setTimeout(resolve, delay));
 }
 
-async function requestAccessToken(normalizedScope: string, environment: InterEnvironment) {
+async function requestAccessToken(normalizedScope: string, environment: InterEnvironment, statementManagedRetries: boolean) {
   const config = getInterConfig(environment);
   const payload = new URLSearchParams({
     client_id: config.clientId,
@@ -146,6 +146,7 @@ async function requestAccessToken(normalizedScope: string, environment: InterEnv
         expiresAt: Date.now() + Math.max(60, Number(response.data?.expires_in ?? 3600)) * 1_000,
       };
     } catch (error) {
+      if (statementManagedRetries) throw safeInterStatementError(error, "oauth-token");
       if (attempt < TOKEN_RETRY_LIMIT && isTransientInterFailure(error)) {
         await waitBeforeRetry(error, attempt);
         continue;
@@ -156,24 +157,25 @@ async function requestAccessToken(normalizedScope: string, environment: InterEnv
   throw new InterApiError({ code: "INTER_TOKEN_FAILED", operation: "oauth-token" });
 }
 
-async function accessToken(scope: string, environment: InterEnvironment) {
+async function accessToken(scope: string, environment: InterEnvironment, statementManagedRetries: boolean) {
   const normalizedScope = scope.split(/\s+/).filter(Boolean).sort().join(" ");
   const cacheKey = `${environment}:${normalizedScope}`;
   const cached = tokenCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.accessToken;
 
-  const pending = pendingTokenRequests.get(cacheKey);
+  const pendingKey = `${cacheKey}:${statementManagedRetries}`;
+  const pending = pendingTokenRequests.get(pendingKey);
   if (pending) return pending;
 
-  const request = requestAccessToken(normalizedScope, environment).then((token) => {
+  const request = requestAccessToken(normalizedScope, environment, statementManagedRetries).then((token) => {
     tokenCache.set(cacheKey, token);
     return token.accessToken;
   });
-  pendingTokenRequests.set(cacheKey, request);
+  pendingTokenRequests.set(pendingKey, request);
   try {
     return await request;
   } finally {
-    if (pendingTokenRequests.get(cacheKey) === request) pendingTokenRequests.delete(cacheKey);
+    if (pendingTokenRequests.get(pendingKey) === request) pendingTokenRequests.delete(pendingKey);
   }
 }
 
@@ -202,11 +204,11 @@ function attachSafeReadRetry(client: AxiosInstance) {
 
 export async function createInterClient(
   scope: string,
-  options: { environment?: InterEnvironment; basePath?: string } = {},
+  options: { environment?: InterEnvironment; basePath?: string; statementManagedRetries?: boolean } = {},
 ): Promise<AxiosInstance> {
   const environment = options.environment ?? getInterConfig().environment;
   const config = getInterConfig(environment);
-  const token = await accessToken(scope, environment);
+  const token = await accessToken(scope, environment, options.statementManagedRetries === true);
   const client = axios.create({
     baseURL: `${config.apiBaseUrl}${options.basePath ?? ""}`,
     httpsAgent: createAgent(config, environment),
@@ -217,7 +219,13 @@ export async function createInterClient(
       ...(config.accountNumber ? { "x-conta-corrente": config.accountNumber } : {}),
     },
   });
-  attachSafeReadRetry(client);
+  if (options.statementManagedRetries) {
+    client.interceptors.response.use(undefined, (error: unknown) => {
+      throw safeInterStatementError(error, "api-request");
+    });
+  } else {
+    attachSafeReadRetry(client);
+  }
   return client;
 }
 

@@ -1,6 +1,12 @@
 {
   "schemaVersion": 1,
   "nonPersonalCollections": [
+    "bankStatementIdentities",
+    "integrationState",
+    "interStatementSyncRuns",
+    "interStatementLedgerIndex",
+    "interStatementLedgerCoverage",
+    "interStatementCreditControl",
     "cashAuditWindows",
     "cashAuditProgress",
     "cashAuditFiscalClaims",

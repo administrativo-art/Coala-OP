@@ -114,12 +114,14 @@ export class InterApiError extends AppError {
   readonly statusCode: number | null;
   readonly operation: InterOperation;
   readonly responseDetails: string | null;
+  readonly retryNotBefore: number | null;
 
   constructor(options: {
     code: string;
     operation: InterOperation;
     statusCode?: number | null;
     retryable?: boolean;
+    retryNotBefore?: number;
     safeMessage?: string;
     responseDetails?: string | null;
   }) {
@@ -144,6 +146,7 @@ export class InterApiError extends AppError {
     this.statusCode = options.statusCode ?? null;
     this.operation = options.operation;
     this.responseDetails = options.responseDetails ?? null;
+    this.retryNotBefore = options.retryNotBefore ?? null;
   }
 
   toJSON() {
@@ -175,5 +178,31 @@ export function safeInterApiError(error: unknown, operation: InterOperation) {
     // those outside the serialized error boundary; payment API failures still
     // retain the bounded, redacted provider reason for backend diagnostics.
     responseDetails: operation === "oauth-token" ? null : interResponseDetails(error),
+  });
+}
+
+// The statement scheduler owns its retry cadence. Discard all provider text.
+export function safeInterStatementError(error: unknown, operation: InterOperation) {
+  if (error instanceof InterApiError) return error;
+  const { statusCode, networkCode } = axiosFacts(error);
+  const timeout = statusCode === 408 || statusCode === 504
+    || networkCode === "ETIMEDOUT" || networkCode === "ECONNABORTED" || networkCode === "ERR_CANCELED";
+  const expired = networkCode === "CERT_HAS_EXPIRED";
+  let retryNotBefore: number | undefined;
+  if (statusCode === 429 || statusCode === 503) {
+    const header = axios.isAxiosError(error) ? error.response?.headers?.["retry-after"] : undefined;
+    if (typeof header === "string" && header.length <= 100) {
+      const parsed = /^\d{1,8}$/.test(header.trim()) ? Date.now() + Number(header) * 1_000 : Date.parse(header);
+      if (Number.isFinite(parsed)) retryNotBefore = parsed;
+    }
+  }
+  return new InterApiError({
+    operation,
+    code: timeout ? "INTER_STATEMENT_TIMEOUT" : expired ? "INTER_CERTIFICATE_EXPIRED"
+      : statusCode === null ? "INTER_REQUEST_FAILED" : `INTER_HTTP_${statusCode}`,
+    statusCode,
+    retryable: !expired && (timeout || (statusCode !== null && statusCode >= 500 && statusCode <= 599)
+      || isTransientInterFailure(error)),
+    retryNotBefore,
   });
 }
