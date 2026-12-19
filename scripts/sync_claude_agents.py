@@ -12,6 +12,7 @@ TOOLS.update(dict.fromkeys(['doc', 'gandalf', 'strategy-research', 'c3po'], READ
 TOOLS.update(dict.fromkeys(['r2d2', 'shuri', 'marketing-ops'], READ + ', Edit, Write, Bash'))
 TOOLS.update(edna=READ + ', Edit, Write, Bash, WebSearch, WebFetch')
 TOOLS['creative-content'] = READ + ', Edit, Write'
+TOOLS['advisor'] = READ
 
 
 def render(path):
@@ -37,7 +38,8 @@ def render(path):
     else:
         body += '\n\nUse só as ferramentas listadas dentro do escopo aprovado. A disponibilidade de ferramenta não autoriza efeitos externos.'
     desc = json.dumps(data['description'], ensure_ascii=False)
-    return (f'---\nname: {name}\ndescription: {desc}\ntools: {tools}\ndisallowedTools: {deny}\n'
+    model = 'model: opus\n' if name == 'advisor' else ''
+    return (f'---\nname: {name}\ndescription: {desc}\n{model}tools: {tools}\ndisallowedTools: {deny}\n'
             f'permissionMode: default\n---\n\n{body}\n').encode()
 
 
