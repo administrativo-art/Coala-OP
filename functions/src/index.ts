@@ -1626,3 +1626,5 @@ export const checklistMarkOverdue = onSchedule(
 );
 
 export { onboardingDocumentDiscardRequested, discardLateOnboardingObject, discardLateOnboardingEmployeeDocument, retryOnboardingDocumentDiscard } from "./onboarding-document-discard.js";
+
+export { dailyAlertsEmail } from './daily-alerts-email.js';
