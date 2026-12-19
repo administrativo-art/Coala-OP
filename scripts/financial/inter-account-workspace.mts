@@ -66,6 +66,6 @@ async function main() {
   console.log(JSON.stringify(result));
 }
 main().catch(() => {
-  console.error("Vínculo do Inter interrompido na etapa " + step);
+  process.stderr.write("Vínculo do Inter interrompido na etapa " + step + "\n");
   process.exitCode = 1;
 });
