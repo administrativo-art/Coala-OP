@@ -281,3 +281,13 @@ Rollback de criação, se necessário:
 3. interromper o uptime check somente com autorização explícita;
 4. excluir recursos somente com autorização destrutiva separada;
 5. confirmar que Logging, App Hosting, production, aplicação, IAM e secrets não mudaram.
+
+## Resumo diário
+
+Em 18/12/2026, as oito políticas acima tinham envio individual ao canal administrativo. A migração para um resumo único depende de publicação e validação. O canal Pub/Sub do REP-P permanece separado.
+
+A função agendada `dailyAlertsEmail` usa o horário original do agendamento (08h de Belém). Consulta todas as páginas de políticas e incidentes com campos restritos e seleciona os oito IDs da Fase A. Inclui pendências anteriores e incidentes das últimas 24 horas, mesmo encerrados. O e-mail a administrativo@coalashakes.com reúne Banco Inter, Caixa, Estabilidade e Publicação, sem registros brutos. Mesmo sem incidentes há envio. Um incidente encerrado indica o estado do monitor, sem comprovar que a operação foi concluída. O resumo pode atrasar a ciência de uma falha em até 24 horas.
+
+Antes de ativar, confirmar leitura de políticas e incidentes pela identidade de execução, acesso autorizado ao segredo RESEND_API_KEY e remetente relatorios@coalashakes.com. Nenhuma permissão de usuário muda. Restringir a invocação ao agendador. Não conceder papéis adicionais automaticamente. Conferir o primeiro recebimento às 08h e comparar com o Monitoring antes de retirar só o canal administrativo das oito políticas. Para reverter, restaurar esses vínculos e pausar o agendamento. Não alterar condições ou o REP-P.
+
+Chave de idempotência diária no Resend, até três novas tentativas em 30 minutos. Falhas de leitura interrompem o envio. Política ausente ou desabilitada gera aviso de cobertura incompleta. Se faltar o resumo, consultar a execução do Scheduler, os logs da função e o status no Resend antes de repetir. Conferir os custos de um job, execução diária, leituras da API e um e-mail por dia.
