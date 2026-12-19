@@ -268,6 +268,38 @@ test("baixa verifica escopo antes da consulta bancária e novamente na transaç�
   await assertDenied(await invoke(report, { body: manualBody }), 404);
 });
 
+for (const target of ["expense", "forecast"]) {
+  test(`baixa com Pix elegível recusa ${target} sem workspace antes de consultar a ordem ou iniciar a transação`, async () => {
+    documents.set("bankPaymentRequests/order", { ...order, sourceType: "expense_supplier_pix", status: "rejected",
+      interRequestId: "synthetic-bank-id", updatedAt: "2026-12-19T12:00:00Z" });
+    documents.set("expenses/forecast", { ...expense, provisionType: "forecast" });
+    const key = "expenses/" + target;
+    documents.set(key, { ...documents.get(key), workspaceId: undefined });
+    const original = structuredClone(documents);
+    let started = false;
+    beforeTransaction = () => { started = true; };
+    await assertDenied(await invoke(report, { body: { ...manualBody, forecastExpenseId: "forecast" } }), 400);
+    assert.equal(started, false);
+    assert.deepEqual(documents, original);
+  });
+
+  for (const phase of ["antes da", "durante a"]) {
+    test(`baixa recusa ${target} sem workspace explícito ${phase} transação com previsão`, async () => {
+      documents.set("expenses/expense", expense);
+      documents.set("expenses/forecast", { ...expense, provisionType: "forecast" });
+      const key = "expenses/" + target;
+      const removeWorkspace = () => documents.set(key, { ...documents.get(key), workspaceId: undefined });
+      if (phase === "antes da") removeWorkspace();
+      const expected = structuredClone(documents);
+      expected.set(key, { ...expected.get(key), workspaceId: undefined });
+      if (phase === "durante a") beforeTransaction = removeWorkspace;
+      await assertDenied(await invoke(report, { body: { ...manualBody, forecastExpenseId: "forecast" } }), 400);
+      assert.deepEqual(documents, expected);
+      assert.equal(documents.get("expenses/expense")?.status, "pending");
+    });
+  }
+}
+
 test("baixa grava atomicamente e repetir a chave retorna a baixa existente", async () => {
   documents.set("expenses/expense", expense);
   const created = await invoke(report, { body: manualBody });

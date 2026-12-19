@@ -702,10 +702,16 @@ async function persistReportedPayment(
   if (context) assertFinancialExpenseScope(context, beforeExpense);
   if (!beforeExpense) throw reportedPaymentRule("Despesa não encontrada.");
   const workspaceId = context?.workspace_id ?? beforeExpense.workspaceId ?? WORKSPACE_ID;
+  function assertForecastWorkspace(expense: FirebaseFirestore.DocumentData, forecast: FirebaseFirestore.DocumentData) {
+    if (!workspaceId || expense.workspaceId !== workspaceId || (forecast.workspaceId || "") !== workspaceId) {
+      throw reportedPaymentRule("A previsão informada não pertence ao mesmo ambiente da despesa.");
+    }
+  }
   const beforeForecastId = reportedPaymentForecastId(beforeExpense, input.forecastExpenseId);
-  if (context && beforeForecastId) {
+  if (beforeForecastId) {
     const forecast = await financialDbAdmin.collection("expenses").doc(beforeForecastId).get();
-    assertFinancialExpenseScope(context, forecast.data());
+    if (context) assertFinancialExpenseScope(context, forecast.data());
+    assertForecastWorkspace(beforeExpense, forecast.data() ?? {});
   }
   const paymentId = `manual_${safeKey(`${expenseId}:${input.idempotencyKey}`)}`;
   const paymentRef = financialDbAdmin.collection("payments").doc(paymentId);
@@ -782,9 +788,7 @@ async function persistReportedPayment(
     if (forecastId) {
       if (context) assertFinancialExpenseScope(context, forecastSnapshot?.data());
       if (forecast?.provisionType !== "forecast") throw reportedPaymentRule("A previsão informada não foi encontrada.");
-      if ((forecast.workspaceId ?? WORKSPACE_ID) !== workspaceId) {
-        throw reportedPaymentRule("A previsão informada não pertence ao mesmo ambiente da despesa.");
-      }
+      assertForecastWorkspace(expense, forecast);
     }
 
     const existingPayment = await transaction.get(paymentRef);
