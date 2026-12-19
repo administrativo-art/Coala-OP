@@ -96,6 +96,35 @@
     { "collectionGroup": "financialInboxMessages", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "rawSha256", "order": "ASCENDING" }
     ] },
+    { "collectionGroup": "interStatementCreditDecisions", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "actorId", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "interStatementCreditDecisions", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "workspaceId", "order": "ASCENDING" }, { "fieldPath": "effectiveActorId", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "interStatementCreditControl", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "accountId", "order": "ASCENDING" }, { "fieldPath": "scope", "order": "ASCENDING" },
+      { "fieldPath": "kind", "order": "ASCENDING" }, { "fieldPath": "origin", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "interStatementCreditControl", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "accountId", "order": "ASCENDING" }, { "fieldPath": "scope", "order": "ASCENDING" }, { "fieldPath": "kind", "order": "ASCENDING" },
+      { "fieldPath": "origin", "order": "ASCENDING" }, { "fieldPath": "endToEndKey", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "interStatementCreditControl", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "accountId", "order": "ASCENDING" }, { "fieldPath": "scope", "order": "ASCENDING" }, { "fieldPath": "kind", "order": "ASCENDING" },
+      { "fieldPath": "origin", "order": "ASCENDING" }, { "fieldPath": "settlementVerified", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "bankStatementEvents", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "accountId", "order": "ASCENDING" }, { "fieldPath": "provider", "order": "ASCENDING" },
+      { "fieldPath": "direction", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "interStatementLedgerIndex", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "accountId", "order": "ASCENDING" }, { "fieldPath": "version", "order": "ASCENDING" },
+      { "fieldPath": "keys", "arrayConfig": "CONTAINS" }
+    ] },
+    { "collectionGroup": "bankStatementEvents", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "accountId", "order": "ASCENDING" }, { "fieldPath": "bankReferences", "arrayConfig": "CONTAINS" }
+    ] },
     { "collectionGroup": "bankStatementEvents", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "provider", "order": "ASCENDING" }, { "fieldPath": "direction", "order": "ASCENDING" },
       { "fieldPath": "amount", "order": "ASCENDING" }, { "fieldPath": "date", "order": "ASCENDING" }
