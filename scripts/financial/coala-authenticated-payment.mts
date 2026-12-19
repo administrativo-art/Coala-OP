@@ -137,6 +137,10 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts refresh --email EMAIL --id REQUEST_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts cancel-replace --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --current-scheduled-for AAAA-MM-DD --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts salary-pix-replace|salary-pix-authorize|salary-pix-send --email EMAIL --previous-id ORIGINAL --expense-id EXPENSE_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --confirm-financial-actions
+  npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-list --email EMAIL --batch-id ID [--cursor CURSOR]
+  npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-preview --email EMAIL --batch-id ID --statement-id ID
+  npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-confirm --email EMAIL --batch-id ID --statement-id ID --preview HASH --reason MOTIVO --confirm-financial-actions
+  npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-resume --email EMAIL --batch-id ID --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts replacement-preflight --email EMAIL --id REQUEST_ID --scheduled-for AAAA-MM-DD
   npx tsx scripts/financial/coala-authenticated-payment.mts prepare --email EMAIL --id INBOX_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD [--beneficiary-document CNPJ] --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO
   npx tsx scripts/financial/coala-authenticated-payment.mts authorize --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD [--beneficiary-document CPF_OU_CNPJ] --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO
@@ -805,7 +809,7 @@ async function runSalaryPixCommand(command: string, email: string) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (![...salaryPixCommands, "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "replacement-preflight", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (![...salaryPixCommands, "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -814,6 +818,45 @@ async function main() {
   if (command === "login") return login(email);
   if (command === "session") return serveMemorySession(email);
   if (salaryPixCommands.includes(command)) return runSalaryPixCommand(command, email);
+  if (command === "inter-credit-resume") {
+    if (!process.argv.includes("--confirm-financial-actions")) {
+      throw new PaymentCliError("A retomada da conciliação exige --confirm-financial-actions.");
+    }
+    const batchId = requireOption("batch-id");
+    if (!/^[a-zA-Z0-9_-]{1,200}$/.test(batchId)) throw new PaymentCliError("Identificador de malote inválido.");
+    const response = await paymentCliFetch(`${COALA_URL}/api/financial/cash-deposits/${batchId}/refresh`, {
+      method: "POST", headers: { Authorization: `Bearer ${await commandToken(email)}` },
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(285_000),
+    });
+    if (!response.ok) throw new PaymentCliError(`A retomada da conciliação está indisponível (HTTP ${response.status}).`);
+    const result = await paymentCliJson<{ cobranca?: { status?: string; ledgerTransactionId?: string } }>(response);
+    stdout.write(`${JSON.stringify({
+      batchId, status: result.cobranca?.status ?? null, ledgerTransactionId: result.cobranca?.ledgerTransactionId ?? null,
+    })}\n`);
+    return;
+  }
+  if (["inter-credit-list", "inter-credit-preview", "inter-credit-confirm"].includes(command)) {
+    const batchId = requireOption("batch-id");
+    const action = command === "inter-credit-list" ? "list" : command === "inter-credit-preview" ? "preview" : "confirm";
+    if (action === "confirm" && !process.argv.includes("--confirm-financial-actions")) {
+      throw new PaymentCliError("A confirmação do par exige --confirm-financial-actions.");
+    }
+    const input = action === "list" ? { action, batchId, ...(option("cursor") ? { cursor: option("cursor") } : {}) }
+      : { action, batchId, statementId: requireOption("statement-id"), ...(action === "confirm" ? {
+        confirmed: true, preview: requireOption("preview"), reason: requireOption("reason"),
+      } : {}) };
+    const response = await paymentCliFetch(`${COALA_URL}/api/financial/inter-credit-decisions`, {
+      method: "POST", headers: { Authorization: `Bearer ${await commandToken(email)}`, "Content-Type": "application/json" },
+      body: JSON.stringify(input), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(285_000),
+    });
+    if (!response.ok) {
+      const body = await paymentCliJson<{ error?: { message?: string } }>(response).catch(() => null);
+      const reason = typeof body?.error?.message === "string" ? body.error.message.slice(0, 300) : "";
+      throw new PaymentCliError(`A confirmação de créditos Inter está indisponível (HTTP ${response.status}). ${reason}`.trim());
+    }
+    stdout.write(`${JSON.stringify(await paymentCliJson<Record<string, unknown>>(response))}\n`);
+    return;
+  }
   if (command === "replacement-preflight") {
     const result = await readReplacementPreflight(await commandToken(email), requireOption("id"), requireOption("scheduled-for"));
     stdout.write(`${JSON.stringify({ preflight: result })}\n`);
