@@ -30,10 +30,24 @@ function projectFiles(directory, extension) {
 
 assert.deepEqual(
   projectFiles('.codex/agents', '.toml'),
-  [...roles, ...financialRoles, ...rhRoles, ...operationalRoles, ...departmentHeads].sort(),
+  [...roles, ...financialRoles, ...rhRoles, ...operationalRoles, ...departmentHeads, 'advisor'].sort(),
   'Os perfis Codex de desenvolvimento, financeiro, marketing, RH e Operacional devem coincidir',
 );
 assert.deepEqual(projectFiles('.claude/agents', '.md'), projectFiles('.codex/agents', '.toml'), 'Perfis Claude e Codex devem coincidir');
+
+const advisor = read('.codex/agents/advisor.toml');
+assert.equal(tomlValue(advisor, 'name'), '"advisor"');
+assert.match(tomlValue(advisor, 'model'), /^"gpt-[0-9]+(?:\.[0-9]+)?-astra"$/);
+assert.equal(tomlValue(advisor, 'model_reasoning_effort'), '"medium"');
+assert.equal(tomlValue(advisor, 'sandbox_mode'), '"read-only"');
+assert.match(advisor, /\[agents\]\s*enabled\s*=\s*false/m);
+assert.equal(tomlValue(advisor, 'apps'), 'false');
+assert.equal(tomlValue(advisor, 'request_permissions_tool'), 'false');
+const advisorClaude = read('.claude/agents/advisor.md').split('---')[1];
+assert.match(advisorClaude, /^name: advisor$/m);
+assert.match(advisorClaude, /^model: opus$/m);
+assert.match(advisorClaude, /^tools: Read, Glob, Grep$/m);
+assert.match(advisorClaude, /^disallowedTools: Agent, Task, Skill, PowerShell, NotebookEdit, Bash, Edit, Write$/m);
 
 const codex = read('.codex/config.toml');
 assert.equal(tomlValue(codex, 'model'), '"gpt-6-sol"');
@@ -147,4 +161,4 @@ for (const role of [...financialRoles, ...departmentHeads]) {
   assert.match(profile, /Não delegue nem invoque outros agentes/);
 }
 
-console.log('Perfis Codex válidos: oito de desenvolvimento, oito financeiros, TARS, Nick, Natasha, Peggy e C-3PO. Validação estática; carregamento nativo não comprovado.');
+console.log('Perfis Codex válidos: oito de desenvolvimento, oito financeiros, TARS, Nick, Natasha, Peggy, C-3PO e Advisor. Validação estática; carregamento nativo não comprovado.');

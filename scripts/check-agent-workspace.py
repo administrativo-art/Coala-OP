@@ -74,8 +74,17 @@ else:
         issues.append("AGENTS.md instalado diverge do modelo")
     if not (workspace / ".agents/skills").samefile(op / ".agents/skills"):
         issues.append("Skills do workspace fora da fonte selecionada")
-if len(profiles) < 24 or len(list((op / '.agents/skills').glob('*/SKILL.md'))) < 8:
+if len(profiles) < 25 or len(list((op / '.agents/skills').glob('*/SKILL.md'))) < 8:
     issues.append('Inventário incompleto')
+advisor = tomllib.loads(profiles.get("advisor.toml", b"").decode())
+if ("astra" not in advisor.get("model", "") or advisor.get("model_reasoning_effort") != "medium"
+        or advisor.get("sandbox_mode") != "read-only"):
+    issues.append("Conferir modelo, esforço e isolamento do Advisor no Codex")
+advisor_path = workspace / ".claude/agents/advisor.md"
+frontmatter = advisor_path.read_text().split("---", 2) if advisor_path.is_file() else []
+claude_advisor = frontmatter[1].splitlines() if len(frontmatter) == 3 and not frontmatter[0] else []
+if "model: opus" not in claude_advisor or "tools: Read, Glob, Grep" not in claude_advisor:
+    issues.append("Conferir modelo e ferramentas do Advisor no Claude Code")
 for alias in (op / ".claude/skills").iterdir():
     if not alias.samefile(op / ".agents/skills" / alias.name):
         issues.append(f"Alias divergente: {alias.name}")
