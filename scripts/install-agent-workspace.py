@@ -50,7 +50,7 @@ for root, label in ((op, 'Coala-OP'), (marketing, 'Marketing')):
         if profile.is_symlink() or name in files or profile.stem != data['name'] or data['agents']['enabled'] is not False:
             raise SystemExit(f'Perfil inválido ou duplicado: {name}')
         files[name] = profile.read_bytes()
-if len(files) < 24:
+if len(files) < 25 or '.codex/agents/advisor.toml' not in files:
     raise SystemExit('Conjunto incompleto de perfis.')
 for dest, rendered in sources(op, marketing):
     if dest.read_bytes() != rendered:
