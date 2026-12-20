@@ -1,23 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import {
   FinancialInboxReviewError,
   restoreArchivedFinancialInboxMessage,
 } from "@/features/financial/inbox/repository.server";
-import { requireUser } from "@/lib/auth-server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { assertInboxResponse, financialRoute } from "@/features/financial/lib/financial-route.server";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
-type RouteContext = { params: Promise<{ id: string }> };
 
-export const POST = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "restore-financial-inbox-message",
-  routeOrJob: "/api/financial/inbox/[id]/restore",
-}, async (request: NextRequest, context) => {
-  const actor = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "FINANCIAL_INBOX_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const POST = secureRoute(financialRoute("inbox.restore"), async ({ security }) => {
+  const actor = security.actor;
+
   if (!actor.isDefaultAdmin && (
     !actor.permissions.financial?.view
     || !actor.permissions.financial?.inbox?.view
@@ -29,7 +24,7 @@ export const POST = withApiErrorHandling<RouteContext>({
       safeMessage: "Sem permissão para restaurar cobranças arquivadas.",
     });
   }
-  const { id } = await context.params;
+  const id = security.resource.id;
   try {
     const message = await restoreArchivedFinancialInboxMessage({
       id,
@@ -37,6 +32,7 @@ export const POST = withApiErrorHandling<RouteContext>({
       actorId: actor.decoded.uid,
       actorEmail: actor.decoded.email,
     });
+    assertInboxResponse(actor, message);
     return NextResponse.json({ message }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (cause) {
     if (cause instanceof FinancialInboxReviewError && cause.code === "NOT_FOUND") {

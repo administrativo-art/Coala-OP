@@ -154,7 +154,7 @@ test("API Pix parcelado: criação, revalidação, baixa parcial, segunda parcel
     if (rail === "barcode") await assert.rejects(createInboxBarcodePaymentRequest({
       inboxMessageId: inboxId, workspaceId: "coala", scheduledFor: inboxDueDate,
       barcode: "1".repeat(47), beneficiaryDocument: "11222333000181",
-    }, inboxActor));
+    }, inboxActor, { workspace_id: "coala", userDoc: { id: inboxActor.uid } as import("../../src/lib/auth-server").ServerUserContext["userDoc"], isDefaultAdmin: true }));
     else await assert.rejects(createInboxPixCopyPastePaymentRequest({
       inboxMessageId: inboxId, workspaceId: "coala", scheduledFor: inboxDueDate, pixCopyPaste: fgtsPayload,
     }, inboxActor));

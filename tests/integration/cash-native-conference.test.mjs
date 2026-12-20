@@ -7,7 +7,7 @@ assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository" });
 const { financialDbAdmin: db } = await import("../../src/lib/firebase-financial-admin.ts");
 const { dbAdmin: mainDb, authAdmin } = await import("../../src/lib/firebase-admin.ts");
 const { buildCashClosureFromPdv } = await import("../../src/features/financial/cash-closures/build-cash-closure.ts");
-const { upsertClosureFromPdv, getCashClosure, importNativeCashConference, saveCashClosureDraft, adjustCashClosureExpected, finalizeCashClosureOperator } = await import("../../src/features/financial/cash-closures/repository.server.ts");
+const { upsertClosureFromPdv, getCashClosure, importNativeCashConference, saveCashClosureDraft, adjustCashClosureExpected, restoreCashClosureExpected, finalizeCashClosureOperator } = await import("../../src/features/financial/cash-closures/repository.server.ts");
 const { createCashCountingSession, cancelCashCountingSession } = await import("../../src/features/financial/cash-counting-sessions/repository.server.ts");
 const workspace = "coala", kioskId = "native-integration-unit", date = "2026-11-28", id = `${kioskId}_${date}`;
 const context = { decoded: { uid: "native-integration-user" }, userDoc: {}, workspace_id: workspace, isDefaultAdmin: true, permissions: {} };
@@ -32,6 +32,26 @@ test.after(async () => {
   for (const name of ["cashClosureAuditLogs", "cashClosureMonthlySummaries", "cashClosureUnitSummaries"]) {
     const rows = name === "cashClosureAuditLogs" ? await db.collection(name).where("closureId", "==", id).get() : await db.collection(name).where("kioskId", "==", kioskId).get();
     for (const row of rows.docs) await row.ref.delete();
+  }
+});
+
+test("A8.4 revalida ambiente e unidade para ajuste e restauração, sem efeito fora do escopo", async () => {
+  const unit = "a84-adjust", key = unit + "_" + date;
+  ownedClosures.add(key);
+  const built = buildCashClosureFromPdv([{ codcupom: 1, usuariorecebimento_id: 42,
+    dtrecebimento: date + "T16:00:00", valortotal: 80, formaPgtos: [{ nome: "DINHEIRO", valortotal: 80 }] }],
+    { workspaceId: workspace, kioskId: unit, kioskName: "Teste", pdvFilialId: "101", date });
+  await upsertClosureFromPdv(built, actor);
+  const authorized = { id: key, workspaceId: workspace, kioskId: unit };
+  const input = { lineId: "42_cash", correctedExpectedCents: 8100, reason: "Conferência sintética" };
+  for (const operation of [adjustCashClosureExpected, restoreCashClosureExpected]) {
+    const previous = await rawState(key);
+    for (const change of [{ workspaceId: "foreign" }, { kioskId: "other" }, { id: "unrelated" }]) {
+      await assert.rejects(operation(key, input, actor, { ...authorized, ...change }), /não encontrado/);
+      assert.deepEqual(await rawState(key), previous);
+    }
+    const result = await operation(key, input, actor, authorized);
+    assert.equal(result.lines.find(line => line.id === input.lineId).expectedCents, operation === adjustCashClosureExpected ? 8100 : 8000);
   }
 });
 
@@ -261,7 +281,7 @@ test("native hydration is scoped, preserves human count and is idempotent", asyn
     await cancelCashCountingSession({ workspaceId: workspace, sessionId: session.id, reason: "Limpar sessão demo do teste", actor });
     await db.recursiveDelete(db.collection("cashCountingSessions").doc(session.id));
   }
-  await assert.rejects(adjustCashClosureExpected(id, { lineId: cash.id, correctedExpectedCents: 999, reason: "Tentativa indevida" }, actor), /não pode ser editado/);
+  await assert.rejects(adjustCashClosureExpected(id, { lineId: cash.id, correctedExpectedCents: 999, reason: "Tentativa indevida" }, actor, { id, workspaceId: workspace, kioskId }), /não pode ser editado/);
   await assert.rejects(finalizeCashClosureOperator(id, "42", actor, { legacyImmediateAllocation: true, authorizationContext: context }), /Preencha/);
   await saveCashClosureDraft(id, [{ id: card.id, countedCents: 20100 }], actor, { editReported: false, editCounted: true });
   const finalized = await finalizeCashClosureOperator(id, "42", actor, { legacyImmediateAllocation: true, authorizationContext: context });
