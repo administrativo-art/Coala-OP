@@ -3,8 +3,8 @@
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
 - Arquivos de rota: **662**
-- Totalmente contratados: **387**
-- Legados congelados: **274**
+- Totalmente contratados: **388**
+- Legados congelados: **273**
 - Exceções temporárias: **1**
 - Violações: **0**
 
@@ -455,7 +455,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/hr/employee-documents/reanalyze` | POST | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/reanalyze/route.ts](../../src/app/api/hr/employee-documents/reanalyze/route.ts) |
 | `/api/hr/employee-documents/status` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/status/route.ts](../../src/app/api/hr/employee-documents/status/route.ts) |
 | `/api/hr/employee-documents/summary` | GET ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/summary/route.ts](../../src/app/api/hr/employee-documents/summary/route.ts) |
-| `/api/hr/employee-documents/visibility` | GET, PUT | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/visibility/route.ts](../../src/app/api/hr/employee-documents/visibility/route.ts) |
+| `/api/hr/employee-documents/visibility` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/visibility/route.ts](../../src/app/api/hr/employee-documents/visibility/route.ts) |
 | `/api/hr/functions` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/functions/route.ts](../../src/app/api/hr/functions/route.ts) |
 | `/api/hr/functions/[functionId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/functions/[functionId]/route.ts](../../src/app/api/hr/functions/[functionId]/route.ts) |
 | `/api/hr/functions/[functionId]/salary-history` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/functions/[functionId]/salary-history/route.ts](../../src/app/api/hr/functions/[functionId]/salary-history/route.ts) |

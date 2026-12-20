@@ -1,5 +1,13 @@
 # Cadastro de itens, insumos e entidades
 
+## A8.3 · Controle de acesso local
+
+Para projetar os níveis ou validar uma política, a API consulta até 201 unidades com workspace explícito por operação. Acima de 200 a operação é recusada. Com 20 unidades, uma consulta diária acrescenta 600 leituras em 30 dias. O recálculo por insumo limita as gravações às unidades verificadas. A criação repete a validação na transação. A gravação do recálculo confere até 200 unidades por tentativa. Produtos com ambiente divergente interrompem o cálculo e mantêm a pendência. A atualização por unidade preserva as demais prévias. A primeira data de consumo usa o primeiro registro do ambiente. Para preservar o histórico legado do Coala, se o primeiro for externo, a busca avança até quatro páginas de 25 por unidade atendida. Se o limite impedir uma conclusão, o recálculo fica pendente sem publicar um mínimo parcial. A rotina agendada continua independente.
+
+O detalhe de contagem exige workspace e unidade e devolve apenas os campos da sessão previstos pela aplicação. A autorização da web distingue rascunho de conclusão conforme o [guia de contagem](stock-count.md). A exceção do curinga continua aberta até contratar a matriz completa de recursos e métodos.
+
+Em insumos, o detalhe e a lista filtram o workspace e projetam níveis e prévias nas unidades autorizadas. Criação, exclusão e parâmetros que disparam recálculo global exigem acesso a todas as unidades, além da permissão da ação. Não há concessão automática. Conferir o impacto nos perfis restritos antes de integrar. As leituras da lista continuam proporcionais ao catálogo do workspace. Em um catálogo ilustrativo de 500 insumos, uma consulta por dia por 30 dias soma 15 mil leituras por aba. Acesso via SDK direto e migração de registros sem workspace não fazem parte deste lote.
+
 ## A8.2 · Cadastro pela API
 
 A API exige workspace explícito da entidade na leitura e na inativação, inclusive para administração. A criação usa o ambiente do servidor. A edição revalida o vínculo na transação. A criação rejeita estado inativo e metadados de inativação. A transição para inativo exige permissão de excluir e grava autor e data do servidor na transação. A edição que preserva uma entidade já inativa mantém a autoria e a data. Repetir a inativação não altera esses campos. Compras recebe identificação comercial e status pela API. Cadastro recebe os campos de ficha previstos em Entity. A verificação de duplicidade limita a consulta ao mesmo workspace. A consulta direta do provedor filtra pelo workspace configurado. Esse filtro de interface não substitui as regras do Firestore nem oferece a projeção da API. As regras e os demais leitores diretos ficam fora do aceite de rotas.
