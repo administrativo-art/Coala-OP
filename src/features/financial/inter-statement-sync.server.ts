@@ -1217,6 +1217,13 @@ async function planInterStatement(
   const transactionId = interStatementTransactionDocumentId(accountId, entry.externalId);
   const events = financialDbAdmin.collection("bankStatementEvents");
   const linkedEvents = new Set<string>();
+  // Classify only events already read by this plan. An alias alone is not evidence of a posting.
+  const pointers = new Map<string, string>();
+  const observePointer = (doc: FirebaseFirestore.DocumentSnapshot) => {
+    const pointer = doc.get("linkedTransactionId");
+    if (doc.get("accountId") === accountId && doc.get("provider") === "inter"
+      && typeof pointer === "string" && pointer.trim() && !pointer.includes("/")) pointers.set(doc.id, pointer);
+  };
   const pendingCredits = new Set<string>();
   let typedAnchor = false;
   let invalidPointer = false;
@@ -1275,6 +1282,7 @@ async function planInterStatement(
       const original = statementIdentity(bankPayload(document.get("bankStatementData")), true);
       if (references.some(([type, value]) => original.references[type] === value)) {
         linkedEvents.add(document.id);
+        observePointer(document);
         targets.push(`event:${document.id}`);
         typedAnchor = true;
       } else if ((identity.references.codigoSolicitacao
@@ -1297,6 +1305,7 @@ async function planInterStatement(
     for (const candidate of directEvents) {
       if (candidate.exists) {
         linkedEvents.add(candidate.id);
+        observePointer(candidate);
         targets.push(`event:${candidate.id}`);
         const original = statementIdentity(bankPayload(candidate.get("bankStatementData")), true);
         typedAnchor ||= references.some(([type, value]) => original.references[type] === value);
@@ -1306,7 +1315,11 @@ async function planInterStatement(
       return reject("legacy_ledger_without_event");
     }
   }
-  if (linkedEvents.size > 1) return reject("multiple_bank_events", undefined, "competing_events");
+  if (linkedEvents.size > 1) {
+    const detail = pointers.size !== linkedEvents.size ? "events_unknown_pointer"
+      : new Set(pointers.values()).size === 1 ? "events_same_pointer" : "events_distinct_pointers";
+    return reject("multiple_bank_events", undefined, detail);
+  }
   if ((linkedEvents.size || pendingCredits.size) && !typedAnchor) return reject("conflicting_bank_references");
 
   const existingEventId = [...linkedEvents][0];
@@ -1323,7 +1336,10 @@ async function planInterStatement(
   if (eventData && (!linkedData || linkedData.accountId !== accountId)) {
     const detail = linkedTransactionId === undefined || linkedTransactionId === null ? "missing_link"
       : !linkedTransaction ? "malformed_link"
-      : !linkedData ? "missing_transaction" : "different_account";
+      : !linkedData ? "missing_transaction"
+      : linkedData.accountId == null ? "account_missing"
+      : typeof linkedData.accountId !== "string" || !linkedData.accountId.trim() || linkedData.accountId.includes("/") ? "account_malformed"
+      : linkedData.accountId.trim() === accountId ? "account_whitespace" : "different_account";
     return reject("invalid_ledger_pointer", undefined, detail);
   }
   if (!compatibleBankReceiverDocuments(incomingReceiver, bankReceiverDocumentHashes(eventData?.bankStatementData),
@@ -1524,11 +1540,20 @@ export async function registerEntry(params: {
       const linkedIdentity = statementIdentity(bankPayload(linkedData.bankStatementData), Boolean(identity.references.codigoSolicitacao));
       const linkedRefs = ledgerIdentity(linkedData);
       if (mode === "existing_inter_ledger") {
-        const proof = (await transaction.get(interLedgerIndexRef(accountId, linkedTransactionId))).get("proof");
+        const indexEntry = await transaction.get(interLedgerIndexRef(accountId, linkedTransactionId));
+        const proof = indexEntry.get("proof");
         const shared = Object.entries({ ...original.references, ...identity.references }).filter(([type, value]) =>
           type !== "codigoSolicitacao" && linkedRefs.references[type] === value);
         if (!await proveInterCashDepositOrigin(transaction, accountId, linkedTransactionId, linkedData, proof, shared)) {
-          return statementReview("unproven_ledger_origin", "linked_without_proof");
+          const keys = bankPayload(proof).settlementKeys;
+          const detail = !indexEntry.exists ? "index_absent"
+            : proof == null ? "proof_absent"
+            : bankPayload(proof).origin !== "inter_cash_deposit" ? "proof_invalid"
+            : !shared.length ? "no_shared_settlement"
+            : !Array.isArray(keys) || !keys.length ? "proof_keys_missing"
+            : !shared.some(([type, value]) => keys.includes(creditIdentity(accountId, { [type]: value })[type].key))
+              ? "proof_keys_mismatch" : "deposit_not_verified";
+          return statementReview("unproven_ledger_origin", detail);
         }
       }
       if (linkedDirection !== eventData.direction || strictCreditCents(linkedData.amount) === null
