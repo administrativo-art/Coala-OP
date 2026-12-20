@@ -1,12 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
+import { NextResponse } from "next/server";
 
 import { advanceIntegrationExecution, type IntegrationProcessExecution, updateIntegrationExecution } from "@/features/hr/integration/process";
 import { evaluateIntegrationCondition, simulateIntegrationTemplate } from "@/features/hr/integration/engine";
 import { executeIntegrationActions, type ExecutableIntegrationProcess } from "@/features/hr/integration/action-executor";
 import { buildIntegrationProcessContext, createIntegrationActionAdapter, syncIntegrationProfileWrites } from "@/features/hr/integration/runtime-actions.server";
 import { integrationTemplateContentSchema } from "@/features/hr/integration/schemas";
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
-import { hrDbAdmin } from "@/lib/firebase-rh-admin";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,12 +54,8 @@ function completeIfReady(params: {
   };
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, "view").catch(() => null);
-  if (!access) return error("Sem permissão para acessar a integração.", 403);
-  const { id } = await context.params;
-  const document = await hrDbAdmin.collection("onboardingProcesses").doc(id).get();
-  if (!document.exists) return error("Integração não encontrada.", 404);
+export const GET = secureRoute(onboardingProcessRoute('integration', 'GET', 'view'), async ({ security: { resource: document } }) => {
+  const id = document.id;
   const execution = document.get("integrationV2") as IntegrationProcessExecution | undefined;
   if (!execution?.snapshot) return error("Esta integração ainda usa o fluxo legado.", 409);
   const processContext = buildIntegrationProcessContext(id, record(document.data()));
@@ -66,17 +63,13 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     execution: serializeHrValue(execution),
     simulation: simulateIntegrationTemplate(execution.snapshot, { answers: execution.answers, uploads: execution.uploads, context: processContext }),
   });
-}
+});
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, "onboarding.manage").catch(() => null);
-  if (!access) return error("Sem permissão para atualizar a integração.", 403);
-  const { id } = await context.params;
+export const PATCH = secureRoute(onboardingProcessRoute('integration', 'PATCH', 'onboarding.manage'), async ({ request, security: { actor: access, resource: document } }) => {
+  const id = document.id;
+  const reference = document.ref;
   const body = record(await request.json().catch(() => null));
   const action = typeof body.action === "string" ? body.action : "save";
-  const reference = hrDbAdmin.collection("onboardingProcesses").doc(id);
-  const document = await reference.get();
-  if (!document.exists) return error("Integração não encontrada.", 404);
   const processData = record(document.data());
   const current = document.get("integrationV2") as IntegrationProcessExecution | undefined;
   if (!current?.snapshot) return error("Esta integração ainda usa o fluxo legado.", 409);
@@ -154,4 +147,4 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     simulation,
     profileWriteResults: serializeHrValue(profileWriteResults),
   });
-}
+});

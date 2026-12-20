@@ -1,3 +1,5 @@
+import { resolveUnitAccess } from '@/lib/unit-access';
+import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { newOnboardingPerson } from "@/features/privacy/onboarding-person.server";
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
@@ -192,6 +194,7 @@ async function createPjOnboarding(params: {
   }
 
   const existing = await hrDbAdmin.collection('onboardingProcesses')
+    .where('workspaceId', '==', params.access.workspaceId)
     .where('providerCnpj', '==', providerCnpj)
     .where('status', 'in', [...ACTIVE_ONBOARDING_STATUSES])
     .limit(1)
@@ -319,10 +322,33 @@ export const GET = secureRoute({ contract: getContract, enforcer: onboardingEnfo
     const scoped = scope === 'active'
       ? collection.where('status', 'in', [...ACTIVE_ONBOARDING_STATUSES])
       : collection.where('status', '==', scope);
-    return scoped
+    return scoped.where('workspaceId', '==', access.workspaceId)
       .orderBy('createdAt', 'desc')
       .orderBy(FieldPath.documentId(), 'desc') as Query;
   };
+
+  const units = resolveUnitAccess(access.userDoc, { isDefaultAdmin: access.isDefaultAdmin });
+  async function visiblePage(scope: OnboardingScope, take: number, cursorDocument?: FirebaseFirestore.DocumentSnapshot) {
+    // Budget five components per alternative (three filters and two sort keys).
+    const size = scope === 'active' ? Math.floor(20 / ACTIVE_ONBOARDING_STATUSES.length) : 20;
+    const queries: Query[] = [];
+    if (units.allUnits) queries.push(scopedQuery(scope));
+    else for (let i = 0; i < units.unitIds.length; i += size) {
+      queries.push(scopedQuery(scope).where('unitId', 'in', units.unitIds.slice(i, i + size)));
+    }
+    const groups = await Promise.all(queries.map(async query => {
+      if (cursorDocument) query = query.startAfter(cursorDocument);
+      const batch = await query.limit(take).get();
+      return batch.docs.filter(doc => canAccessOnboardingProcess(access, doc.data()));
+    }));
+    const docs = groups.flat();
+    if (groups.length > 1) {
+      // Both creation paths persist ISO dates. Match Firestore's descending date and document ID.
+      docs.sort((a, b) => Buffer.compare(Buffer.from(String(b.get('createdAt'))), Buffer.from(String(a.get('createdAt'))))
+        || Buffer.compare(Buffer.from(b.id), Buffer.from(a.id)));
+    }
+    return { docs: docs.slice(0, take) };
+  }
 
   const requestedScope = request.nextUrl.searchParams.get('scope');
   if (requestedScope) {
@@ -331,24 +357,24 @@ export const GET = secureRoute({ contract: getContract, enforcer: onboardingEnfo
     }
     const scope = requestedScope as OnboardingScope;
     const cursorId = request.nextUrl.searchParams.get('cursorId');
-    let query = scopedQuery(scope);
+    let cursorDocument: FirebaseFirestore.DocumentSnapshot | undefined;
     if (cursorId) {
-      const cursorDocument = await collection.doc(cursorId).get();
-      if (!cursorDocument.exists) return jsonError('Cursor de paginação expirado.', 409);
+      if (cursorId.includes('/')) return jsonError('Cursor de paginação expirado.', 409);
+      cursorDocument = await collection.doc(cursorId).get();
+      if (!cursorDocument.exists || !canAccessOnboardingProcess(access, cursorDocument.data())) return jsonError('Cursor de paginação expirado.', 409);
       const cursorStatus = String(cursorDocument.get('status') ?? '');
       const cursorMatchesScope = scope === 'active'
         ? ACTIVE_ONBOARDING_STATUSES.includes(cursorStatus as (typeof ACTIVE_ONBOARDING_STATUSES)[number])
         : cursorStatus === scope;
       if (!cursorMatchesScope) return jsonError('Cursor de paginação não pertence a esta lista.', 409);
-      query = query.startAfter(cursorDocument);
     }
-    const snapshot = await query.limit(ONBOARDING_PAGE_LIMIT + 1).get();
+    const snapshot = await visiblePage(scope, ONBOARDING_PAGE_LIMIT + 1, cursorDocument);
     const pageDocuments = snapshot.docs.slice(0, ONBOARDING_PAGE_LIMIT);
     const lastDocument = pageDocuments.at(-1);
     return NextResponse.json({
       processes: pageDocuments.map(doc => redactOnboardingProcess({
-        id: doc.id,
         ...((serializeHrValue(doc.data()) as Record<string, unknown>) ?? {}),
+        id: doc.id,
       }, access)),
       pageInfo: {
         [scope]: {
@@ -360,12 +386,11 @@ export const GET = secureRoute({ contract: getContract, enforcer: onboardingEnfo
     });
   }
 
-  const overviewQuery = (scope: OnboardingScope) => scopedQuery(scope)
-    .limit(ONBOARDING_OVERVIEW_LIMITS[scope] + 1);
+  const overviewQuery = (scope: OnboardingScope) => visiblePage(scope, ONBOARDING_OVERVIEW_LIMITS[scope] + 1);
   const [activeSnapshot, completedSnapshot, cancelledSnapshot] = await Promise.all([
-    overviewQuery('active').get(),
-    overviewQuery('completed').get(),
-    overviewQuery('cancelled').get(),
+    overviewQuery('active'),
+    overviewQuery('completed'),
+    overviewQuery('cancelled'),
   ]);
   const snapshots = {
     active: activeSnapshot,
@@ -388,8 +413,8 @@ export const GET = secureRoute({ contract: getContract, enforcer: onboardingEnfo
 
   return NextResponse.json({
     processes: documents.map(doc => redactOnboardingProcess({
-      id: doc.id,
       ...((serializeHrValue(doc.data()) as Record<string, unknown>) ?? {}),
+      id: doc.id,
     }, access)),
     pageInfo,
   });
@@ -423,11 +448,14 @@ export const POST = secureRoute({ contract: postContract, enforcer: onboardingEn
   const requiresPdvAccess = asBoolean(input.requiresPdvAccess);
   const pdvProfileId = asString(input.pdvProfileId);
 
+  if (employmentRelationshipType !== 'pj' && !candidateName) return jsonError('Informe o nome da pessoa em integração.');
+  if (!canAccessOnboardingProcess(access, { workspaceId: access.workspaceId, unitId: employmentRelationshipType === 'pj' ? null : unitId })) {
+    return jsonError('Unidade indisponível para esta integração.', 403);
+  }
   if (employmentRelationshipType === 'pj') {
     return createPjOnboarding({ input, access });
   }
 
-  if (!candidateName) return jsonError('Informe o nome da pessoa em integração.');
   if (!candidateEmail || !candidateEmail.includes('@')) return jsonError('Informe um e-mail válido.');
   if (!jobRoleId) return jsonError('Selecione o cargo da integração.');
   if (!functionId) return jsonError('Selecione a função da integração.');

@@ -83,9 +83,18 @@ test('envio ao banco: 401, 403 e bloqueio fora do ambiente publicado, sem chamar
   const context = { params: Promise.resolve({ id: 'inexistente' }) };
   assert.equal((await submit.POST(request('POST', path), context)).status, 401);
   assert.equal((await submit.POST(request('POST', path, nobody), context)).status, 403);
-  const unavailable = await submit.POST(request('POST', path, admin), context);
-  assert.equal(unavailable.status, 409);
-  assert.equal((await payload(unavailable)).error.code, 'PAYMENT_SUBMISSION_ENVIRONMENT_UNAVAILABLE');
+  assert.equal((await submit.POST(request('POST', path, admin), context)).status, 404);
+  const { paymentRequestRef } = await import('../../src/features/financial/payment-requests/repository.server.ts');
+  const ref = paymentRequestRef('routes-synthetic-submit');
+  await ref.set({ workspaceId: 'coala', status: 'pending' });
+  try {
+    const unavailable = await submit.POST(request('POST', path.replace('inexistente', ref.id), admin),
+      { params: Promise.resolve({ id: ref.id }) });
+    assert.equal(unavailable.status, 409);
+    assert.equal((await payload(unavailable)).error.code, 'PAYMENT_SUBMISSION_ENVIRONMENT_UNAVAILABLE');
+  } finally {
+    await ref.delete();
+  }
 });
 
 test('cargos: permissão, regras de negócio, gravação e alteração', { timeout: 120_000 }, async () => {
@@ -149,7 +158,8 @@ test('carregamento inicial: 401, entrada, filtro por permissão e cadastro incom
 });
 
 test('documentos de admissão: permissão por tipo de ação, validações, não encontrado e regra de negócio', { timeout: 180_000 }, async () => {
-  const id = 'routes-onboarding-inexistente';
+  const id = 'routes-onboarding-signatures';
+  const parent = hrDbAdmin.collection('onboardingProcesses').doc(id);
   const context = { params: Promise.resolve({ id }) };
   const base = `/api/hr/onboarding/${id}/signature-documents`;
   const get = (query, token) => signatures.GET(request('GET', `${base}${query}`, token), context);
@@ -174,6 +184,9 @@ test('documentos de admissão: permissão por tipo de ação, validações, não
         else assert.equal(status, 403, `${action} com ${key}`);
       }
     }
+    assert.equal((await get('', admin)).status, 404);
+    assert.equal((await act(admin, { action: 'preview_bundle' })).status, 404);
+    await parent.set({ workspaceId: 'coala', unitId: 'a', status: 'pending' });
     const invalidPackage = await get('?package=zip', admin);
     assert.equal(invalidPackage.status, 400);
     assert.equal(await message(invalidPackage), 'Formato de pacote inválido.');
@@ -188,11 +201,10 @@ test('documentos de admissão: permissão por tipo de ação, validações, não
     assert.equal(await message(await act(admin, { action: 'resend_participant' })), 'Os dados da ação sobre o signatário são inválidos.');
     const badLayout = await act(admin, { action: 'save_positions' });
     assert.notEqual(badLayout.status, 403);
-    // Mensagem de regra vinda do serviço continua chegando ao usuário, com status 400.
-    const fromService = await act(admin, { action: 'preview_bundle' });
-    assert.equal(fromService.status, 400);
-    assert.equal(await message(fromService), 'Integração não encontrada.');
+    await parent.update({ status: 'cancelled' });
+    assert.equal((await get('', admin)).status, 409);
   } finally {
+    await parent.delete();
     await Promise.all(Object.keys(only).map((key) => authAdmin.deleteUser(`routes-form-${key}`).catch(() => {})));
   }
 });
@@ -365,5 +377,181 @@ test('accountant methods enforce identity and permission before privileged files
   for (const method of ['GET', 'POST', 'PATCH']) {
     assert.equal((await accountant[method](request(method, path), context)).status, 401);
     assert.equal((await accountant[method](request(method, path, nobody), context)).status, 403);
+  }
+});
+
+test('admissão interna limita lista, cursor, detalhes, documentos e alterações à unidade e ao workspace', async () => {
+  const routes = {
+    '': await import('../../src/app/api/hr/onboarding/[id]/route.ts'),
+    'aso-workflow': await import('../../src/app/api/hr/onboarding/[id]/aso-workflow/route.ts'),
+    'integration': await import('../../src/app/api/hr/onboarding/[id]/integration/route.ts'),
+    'probation': await import('../../src/app/api/hr/onboarding/[id]/probation/route.ts'),
+    'training': await import('../../src/app/api/hr/onboarding/[id]/training/route.ts'),
+    'pj-workflow': await import('../../src/app/api/hr/onboarding/[id]/pj-workflow/route.ts'),
+    'aso-guide': await import('../../src/app/api/hr/onboarding/[id]/aso-guide/route.tsx'),
+    'accountant-form': await import('../../src/app/api/hr/onboarding/[id]/accountant-form/route.tsx'),
+    'accountant-workflow': accountant,
+    'signature-documents': signatures,
+  };
+  const list = await import('../../src/app/api/hr/onboarding/route.ts');
+  const uid = 'routes-scoped-hr';
+  const token = await actor(uid, { permissions: { hr: { formalization: { view: true } } } });
+  await dbAdmin.collection('users').doc(uid).update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a', 'c', 'd', 'e'] });
+  const processes = hrDbAdmin.collection('onboardingProcesses');
+  const data = { status: 'completed', createdAt: '2026-01-01', unitId: 'a', workspaceId: 'coala', candidateName: 'Sintético' };
+  const refs = ['allowed', 'foreign', 'other', 'legacy'].map(key => processes.doc('a82-' + key));
+  const [allowed, foreign, other, legacy] = refs;
+  const base = '/api/hr/onboarding';
+  const call = (ref, path, method, body) => routes[path][method](
+    request(method, base + '/' + ref.id + '/' + path + (path === 'aso-workflow' ? '?view=workflow' : ''), token, body), { params: Promise.resolve({ id: ref.id }) });
+  try {
+    await allowed.set(data);
+    await legacy.set({ unitId: 'a', status: 'completed', createdAt: '2026-01-02' });
+    await foreign.set({ ...data, workspaceId: 'other', candidateName: 'PROTEGIDO' });
+    await other.set({ ...data, unitId: 'b', candidateName: 'PROTEGIDO' });
+    for (const ref of [foreign, other, legacy]) {
+      const original = (await ref.get()).data();
+      for (const [path, route] of Object.entries(routes)) {
+        for (const method of ['GET', 'PATCH', 'POST']) {
+          if (!route[method]) continue;
+          const body = method === 'GET' ? undefined : path === 'pj-workflow' ? { action: 'approve_registration' }
+            : !path ? { action: 'cancel' } : { action: path === 'signature-documents' ? 'send' : 'add', label: 'Treino' };
+          const response = await call(ref, path, method, body);
+          assert.equal(response.status, !path && method === 'PATCH' ? 403 : 404, method + ' ' + path);
+          assert.doesNotMatch(await response.text(), /PROTEGIDO/);
+        }
+      }
+      assert.deepEqual((await ref.get()).data(), original);
+      const cursor = await list.GET(request('GET', base + '?scope=completed&cursorId=' + ref.id, token), none);
+      assert.equal(cursor.status, 409);
+    }
+    for (const suffix of ['', '?scope=completed']) {
+      const result = await list.GET(request('GET', base + suffix, token), none);
+      assert.equal(result.status, 200);
+      const page = await result.json();
+      assert.deepEqual(page.processes.filter(p => p.id.startsWith('a82-')).map(p => p.id), [allowed.id]);
+      assert.doesNotMatch(JSON.stringify(page), /PROTEGIDO|a82-foreign|a82-other/);
+    }
+    const activeA = processes.doc('a82-active-a');
+    const activeE = processes.doc('a82-active-e');
+    refs.push(activeA, activeE);
+    await activeA.set({ ...data, status: 'active', currentStage: 'accountant' });
+    const patch = await call(activeA, '', 'PATCH', { action: 'update_expected_admission_date', expectedAdmissionDate: '2027-02-01' });
+    assert.equal(patch.status, 200);
+    assert.equal((await activeA.get()).get('expectedAdmissionDate'), '2027-02-01');
+    await activeE.set({ ...data, status: 'active', unitId: 'e' });
+    const active = await (await list.GET(request('GET', base + '?scope=active', token), none)).json();
+    assert.deepEqual(active.processes.filter(p => p.id.startsWith('a82-')).map(p => p.id), [activeE.id, activeA.id]);
+    const after = await (await list.GET(request('GET', base + '?scope=active&cursorId=' + activeE.id, token), none)).json();
+    assert.deepEqual(after.processes.filter(p => p.id.startsWith('a82-')).map(p => p.id), [activeA.id]);
+    const batch = hrDbAdmin.batch();
+    for (let i = 0; i < 43; i++) {
+      const hidden = processes.doc('a82-hidden-' + i);
+      refs.push(hidden);
+      batch.set(hidden, { ...data, workspaceId: 'other', createdAt: '2026-02-01' });
+    }
+    await batch.commit();
+    const paged = await (await list.GET(request('GET', base + '?scope=completed', token), none)).json();
+    assert.deepEqual(paged.processes.filter(p => p.id.startsWith('a82-')).map(p => p.id), [allowed.id]);
+    assert.equal(paged.pageInfo.completed.cursorId, allowed.id);
+    assert.equal(paged.pageInfo.completed.hasMore, false);
+    assert.equal((await call(allowed, '', 'GET')).status, 200);
+    assert.equal((await call(allowed, 'aso-workflow', 'GET')).status, 200);
+    assert.equal((await call(allowed, 'training', 'PATCH', { action: 'add', label: 'Treino' })).status, 200);
+    assert.equal((await allowed.get()).get('trainingItems').length, 1);
+  } finally {
+    await Promise.all(refs.map(ref => ref.delete()));
+    await authAdmin.deleteUser(uid);
+  }
+});
+
+test('cadastro limita projeção, escrita comercial e inativação por perfil e workspace', async () => {
+  const registry = await import('../../src/app/api/registry/[...path]/route.ts');
+  const token = await actor('routes-buy', { permissions: { purchasing: { view: true }, pricing: { view: true, simulate: true } } });
+  const editor = await actor('routes-editor', { permissions: { registration: { view: true, entities: { edit: true } } } });
+  const call = (method, path, who, body) => registry[method](request(method, '/api/registry/' + path, who, body),
+    { params: Promise.resolve({ path: path.split('/') }) });
+  const refs = ['local', 'foreign', 'legacy', 'missing'].map(key => dbAdmin.collection('entities').doc('a82-' + key));
+  const [local, foreign, legacy, missing] = refs;
+  try {
+    await local.set({ id: 'wrong', name: 'Local', workspaceId: 'coala', document: 'PROTEGIDO', secret: 'privado' });
+    await foreign.set({ name: 'Fora', workspaceId: 'outro' });
+    await legacy.set({ name: 'Legado' });
+    const read = await call('GET', 'entities/' + local.id, token);
+    assert.deepEqual(await read.json(), { id: local.id, name: 'Local' });
+    const all = await (await call('GET', 'entities', admin)).json();
+    assert.deepEqual(all.filter(row => row.id.startsWith('a82-')), [{ id: local.id, name: 'Local', document: 'PROTEGIDO' }]);
+    for (const ref of [foreign, legacy, missing]) {
+      const before = (await ref.get()).data();
+      for (const method of ['GET', 'DELETE']) assert.equal((await call(method, 'entities/' + ref.id, admin)).status, 404);
+      assert.deepEqual((await ref.get()).data(), before);
+    }
+    assert.equal((await call('GET', 'competitors', token)).status, 200);
+    for (const resource of ['competitors', 'products', 'base-products', 'entities']) {
+      for (const method of ['POST', 'PATCH', 'DELETE']) {
+        assert.equal((await call(method, resource + '/' + local.id, token, {})).status, 403, method + ' ' + resource);
+      }
+    }
+    assert.equal((await call('POST', 'entities', admin, { name: 'X', workspaceId: 'other' })).status, 400);
+    assert.equal((await call('PATCH', 'entities/' + local.id, admin, { workspaceId: 'other' })).status, 400);
+    assert.equal((await call('PATCH', 'entities/' + local.id, editor, { status: 'inactive' })).status, 403);
+    assert.equal((await local.get()).get('status'), undefined);
+    for (const fields of [{ status: 'inactive' }, { inactivatedBy: 'fake' }, { inactivatedAt: 'fake' }]) {
+      assert.equal((await call('POST', 'entities', admin, { name: 'X', ...fields })).status, 400);
+    }
+    const forged = { status: 'inactive', inactivatedAt: 'fake', inactivatedBy: 'fake' };
+    assert.equal((await call('PATCH', 'entities/' + local.id, admin, forged)).status, 200);
+    const inactive = (await local.get()).data();
+    assert.equal(inactive.inactivatedBy, 'routes-admin');
+    assert.ok(Number.isFinite(Date.parse(inactive.inactivatedAt)));
+    assert.equal((await call('PATCH', 'entities/' + local.id, editor, { ...forged, name: 'Editada' })).status, 200);
+    assert.equal((await local.get()).get('name'), 'Editada');
+    assert.equal((await local.get()).get('inactivatedBy'), inactive.inactivatedBy);
+    assert.equal((await call('DELETE', 'entities/' + local.id, admin)).status, 200);
+    assert.equal((await local.get()).get('inactivatedAt'), inactive.inactivatedAt);
+    await local.update({ status: 'active' });
+    assert.equal((await call('DELETE', 'entities/' + local.id, admin)).status, 200);
+    assert.equal((await local.get()).get('status'), 'inactive');
+  } finally {
+    await Promise.all(refs.map(ref => ref.delete()));
+    await authAdmin.deleteUser('routes-buy');
+    await authAdmin.deleteUser('routes-editor');
+  }
+});
+
+test('PJ sem unidade exige acesso total e só bloqueia duplicidade no workspace autenticado', async () => {
+  assert.ok(!process.env.RESEND_API_KEY);
+  const processes = hrDbAdmin.collection('onboardingProcesses');
+  const company = dbAdmin.collection('dp_units').doc('a82-company');
+  const providerCnpj = '11222333000181';
+  const data = { employmentRelationshipType: 'pj', providerCnpj, providerLegalName: 'Empresa sintética',
+    candidateEmail: 'pj@example.test', employerUnitId: company.id, contractStartDate: '2027-02-01',
+    termType: 'indefinite', monthlyValue: 100, paymentDay: 1, serviceItems: [{ front: 'Teste', deliverable: 'Simulação' }] };
+  const list = await import('../../src/app/api/hr/onboarding/route.ts');
+  const pj = await import('../../src/app/api/hr/onboarding/[id]/pj-workflow/route.ts');
+  const base = '/api/hr/onboarding';
+  const create = who => list.POST(request('POST', base, who, data), none);
+  const limited = await actor('a82-unit-only', { permissions: { hr: { formalization: { view: true } } } });
+  const user = dbAdmin.collection('users').doc('a82-unit-only');
+  await user.update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+  const refs = [company, user, dbAdmin.collection('profiles').doc(user.id), processes.doc('a82-pj-other'), processes.doc('a82-pj-legacy')];
+  try {
+    await company.set({ name: 'Sintética', cnpj: '12345678000195' });
+    await refs[3].set({ providerCnpj, workspaceId: 'other', status: 'active' });
+    await refs[4].set({ providerCnpj, status: 'active' });
+    assert.equal((await create(limited)).status, 403);
+    const response = await create(admin);
+    assert.equal(response.status, 201);
+    const { process: created } = await response.json();
+    refs.push(processes.doc(created.id));
+    assert.equal(created.workspaceId, 'coala');
+    assert.equal(created.unitId, undefined);
+    const read = who => pj.GET(request('GET', base + '/' + created.id + '/pj-workflow', who), { params: Promise.resolve({ id: created.id }) });
+    assert.equal((await read(limited)).status, 404);
+    assert.equal((await read(admin)).status, 200);
+    assert.equal((await create(admin)).status, 409);
+  } finally {
+    await Promise.all(refs.map(ref => ref.delete()));
+    await authAdmin.deleteUser(user.id);
   }
 });

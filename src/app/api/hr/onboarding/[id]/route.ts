@@ -1,5 +1,5 @@
+import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { subjectKey } from "@/features/privacy/person-subject";
-import { canAccessUnit } from "@/lib/unit-access";
 import { discardCancelledOnboardingDocuments } from "@/lib/hr/onboarding-document-discard.server";
 import { provisionOnboardingAuth, checkpointOnboardingIdentities } from "@/features/privacy/onboarding-provisioning.server";
 import { prepareOnboardingPersonForWrite } from "@/features/privacy/onboarding-person.server";
@@ -93,7 +93,7 @@ const getContract = defineSecurityContract({
   exposure: 'authenticated',
   identity: { kind: 'active-user' },
   authorization: { kind: 'custom', strategy: 'formalization-view' },
-  resourceScope: { kind: 'none' },
+  resourceScope: { kind: 'custom', strategy: 'onboarding-process-workspace-unit' },
   input: { kind: 'schema', schema: 'hr-onboarding-route-params', unknownFields: 'reject' },
   effects: { mode: 'read', audit: 'none' },
   errorExposure: 'sanitized',
@@ -113,9 +113,9 @@ const patchContract = defineSecurityContract({
   errorExposure: 'sanitized',
 });
 
-const getEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, { id: string }, undefined>({
+const getEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, { id: string }, FirebaseFirestore.DocumentSnapshot>({
   id: 'hr-onboarding-read-v1',
-  guarantees: ['authenticated-user', 'active-user', 'authorization:formalization-view', 'input-validated', 'fields-allowlisted'],
+  guarantees: ['authenticated-user', 'active-user', 'authorization:formalization-view', 'scope:onboarding-process-workspace-unit', 'input-validated', 'fields-allowlisted'],
   async enforce({ request, routeContext }) {
     const parsedId = routeIdSchema.safeParse((await routeContext.params).id);
     if (!parsedId.success) {
@@ -124,7 +124,11 @@ const getEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, A
     const actor = await assertFormalizationAccess(request, 'view').catch((cause) => {
       throw new AppError({ code: 'HR_ONBOARDING_READ_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Sem permissão para acessar onboarding.', cause, reportable: false });
     });
-    return { actor, input: { id: parsedId.data }, resource: undefined };
+    const resource = await hrDbAdmin.collection('onboardingProcesses').doc(parsedId.data).get();
+    if (!resource.exists || !canAccessOnboardingProcess(actor, resource.data())) {
+      throw new AppError({ code: 'ONBOARDING_NOT_FOUND', kind: 'NOT_FOUND', safeMessage: 'Onboarding não encontrado.' });
+    }
+    return { actor, input: { id: parsedId.data }, resource };
   },
 });
 
@@ -158,7 +162,7 @@ const patchEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown,
 });
 
 function assertOnboardingMutationScope(actor: Awaited<ReturnType<typeof assertFormalizationAccess>>, process: Record<string, unknown>) {
-  if ((process.workspaceId != null && process.workspaceId !== actor.workspaceId) || !canAccessUnit(actor.userDoc, asString(process.unitId), { isDefaultAdmin: actor.isDefaultAdmin })) throw new AppError({ code: "ONBOARDING_SCOPE_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Processo indisponível para esta unidade ou empresa." });
+  if (!canAccessOnboardingProcess(actor, process)) throw new AppError({ code: "ONBOARDING_SCOPE_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Processo indisponível para esta unidade ou empresa." });
 }
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -942,9 +946,7 @@ async function createCollaboratorFromOnboarding(params: {
 }
 
 export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer }, async ({ security }) => {
-  const { actor: access, input: { id } } = security;
-  const snapshot = await hrDbAdmin.collection('onboardingProcesses').doc(id).get();
-  if (!snapshot.exists) return jsonError('Onboarding não encontrado.', 404);
+  const { actor: access, resource: snapshot } = security;
   return NextResponse.json({
     process: redactOnboardingProcess({
       id: snapshot.id,
@@ -963,6 +965,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
   if (!snap.exists) return jsonError('Onboarding não encontrado.', 404);
 
   let process = snap.data() ?? {};
+  assertOnboardingMutationScope(access, process);
   if (process.status === 'cancelled') {
     if (action === 'retry_document_discard' || action === 'cancel') {
       if (!process.documentDiscard) await ref.set({ documentDiscard: { status: 'pending', requestedAt: new Date().toISOString(), requestedBy: access.decoded.uid, actorId: access.decoded.uid } }, { merge: true });

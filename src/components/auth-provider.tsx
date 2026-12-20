@@ -95,13 +95,10 @@ function buildBlockedLoginMessage(payload: HrLoginAccessPayload) {
 
 function applyCommercialPermissionFallbacks(permissions: PermissionSet) {
   const legacyCanViewSheets = permissions.dashboard?.technicalSheets === true;
-  const legacyCanEditSheets = permissions.pricing?.simulate === true;
+  const legacyCanSimulate = permissions.pricing?.simulate === true;
 
   permissions.commercial.technicalSheets.view ||= legacyCanViewSheets;
-  permissions.commercial.technicalSheets.create ||= legacyCanEditSheets;
-  permissions.commercial.technicalSheets.edit ||= legacyCanEditSheets;
-  permissions.commercial.technicalSheets.delete ||= legacyCanEditSheets;
-  permissions.commercial.technicalSheets.export ||= legacyCanViewSheets || legacyCanEditSheets;
+  permissions.commercial.technicalSheets.export ||= legacyCanViewSheets || legacyCanSimulate;
 }
 
 function decodeJwtHeader(token: string): Record<string, unknown> | null {

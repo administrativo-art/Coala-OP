@@ -96,13 +96,10 @@ function permissionDiff(before: unknown, after: unknown) {
 
 function applyCommercialPermissionFallbacks(permissions: PermissionSet) {
   const legacyCanViewSheets = permissions.dashboard?.technicalSheets === true;
-  const legacyCanEditSheets = permissions.pricing?.simulate === true;
+  const legacyCanSimulate = permissions.pricing?.simulate === true;
 
   permissions.commercial.technicalSheets.view ||= legacyCanViewSheets;
-  permissions.commercial.technicalSheets.create ||= legacyCanEditSheets;
-  permissions.commercial.technicalSheets.edit ||= legacyCanEditSheets;
-  permissions.commercial.technicalSheets.delete ||= legacyCanEditSheets;
-  permissions.commercial.technicalSheets.export ||= legacyCanViewSheets || legacyCanEditSheets;
+  permissions.commercial.technicalSheets.export ||= legacyCanViewSheets || legacyCanSimulate;
 }
 
 function DuplicateProfileModal({
@@ -802,7 +799,7 @@ export function ProfileManagementModal({ open, onOpenChange, canEdit, initialAct
                                       <h4 className="font-semibold text-md mb-2 flex items-center gap-1.5"><TrendingUp className="h-4 w-4" /> Comercial</h4>
                                       {renderPermissionSwitch("permissions.purchasing.view" as any, "Configurar Compras", "Permite acessar classificações e parâmetros usados pelo módulo de compras.", !settingsViewWatch)}
                                       {renderPermissionSwitch("permissions.pricing.manageParameters" as any, "Gerenciar Parâmetros de Preço", "Permite editar parâmetros de precificação e margens.", !settingsViewWatch)}
-                                      {renderPermissionSwitch("permissions.pricing.view" as any, "Gerenciar Concorrentes", "Permite acessar a gestão de concorrentes e mercadorias monitoradas.", !settingsViewWatch)}
+                                      {renderPermissionSwitch("permissions.pricing.view" as any, "Consultar concorrentes", "Permite consultar concorrentes e mercadorias monitoradas. Alterações são restritas à administração.", !settingsViewWatch)}
                                       {renderPermissionSwitch("permissions.goals.manage" as any, "Gerenciar Configurações de Metas", "Permite criar templates e configurar períodos de metas.", !settingsViewWatch)}
                                     </div>
 

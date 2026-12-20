@@ -32,6 +32,7 @@ export const dynamic = 'force-dynamic';
 const WORKSPACE_ID = process.env.NEXT_PUBLIC_WORKSPACE_ID ?? 'coala';
 
 class EntityPatchScopeChangedError extends Error {}
+class EntityInactivationDeniedError extends Error {}
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -123,7 +124,7 @@ function canUseRegistryResource(
   }
 
   if (resource === 'competitors') {
-    return permissions.pricing.view;
+    return action === 'read' && permissions.pricing.view;
   }
 
   if (resource === 'operational-categories') {
@@ -174,13 +175,13 @@ async function directUnitsExist(stockLevels: Record<string, { supplyMode?: strin
   return true;
 }
 
-async function assertUniqueEntityDocument(value: unknown, currentId?: string) {
+async function assertUniqueEntityDocument(value: unknown, workspaceId: string, currentId?: string) {
   const normalized = normalizeEntityDocument(value);
   if (!normalized) return normalized;
   if (![11, 14].includes(normalized.length)) {
     throw new Error('CPF/CNPJ inválido.');
   }
-  const snapshot = await dbAdmin.collection('entities').get();
+  const snapshot = await dbAdmin.collection('entities').where('workspaceId', '==', workspaceId).get();
   const duplicate = snapshot.docs.find((document) => {
     if (document.id === currentId) return false;
     const data = document.data();
@@ -190,11 +191,31 @@ async function assertUniqueEntityDocument(value: unknown, currentId?: string) {
   return normalized;
 }
 
+const purchasingFields = ['type', 'name', 'fantasyName', 'nickname', 'supplierGroupId', 'establishmentLabel', 'status', 'razao_social', 'nome_fantasia'];
+const registrationFields = [
+  'type', 'name', 'fantasyName', 'nickname', 'document', 'documentNormalized',
+  'supplierGroupId', 'establishmentLabel', 'address', 'contact', 'departmentEmailPurposes', 'responsible',
+  'documentSignatoryUserId', 'documentSignatoryName', 'documentSignatoryEmail', 'documentSignatoryScope', 'cnpjRoot', 'status',
+  'inactivatedAt', 'inactivatedBy', 'rg', 'birthDate', 'notes', 'imageUrl',
+  'cnpj', 'razao_social', 'nome_fantasia', 'situacao_cadastral', 'data_abertura', 'natureza_juridica',
+  'cnae_principal_codigo', 'cnae_principal_descricao', 'cnaes_secundarios_json', 'inscricao_estadual', 'contribuinte_icms', 'situacao_inscricao_estadual',
+  'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade',
+  'uf', 'telefone', 'email', 'tipo_empresa', 'origem_dados', 'data_ultima_consulta_cnpj',
+  'observacoes',
+];
+
+function entityResponse(doc: FirebaseFirestore.DocumentSnapshot, actor: ServerUserContext) {
+  const fields = actor.isDefaultAdmin || actor.permissions.registration.view ? registrationFields : purchasingFields;
+  const data = doc.data() ?? {};
+  return { id: doc.id, ...Object.fromEntries(fields.filter(key => Object.hasOwn(data, key)).map(key => [key, data[key]])) };
+}
+
 export async function GET(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
   const path = (await context.params).path ?? [];
   const [resource, id] = path;
   const userContext = await getUserContext(request);
   if (!userContext) return jsonError('Não autorizado.', 401);
+  if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
   if (!canUseRegistryResource(userContext, resource, 'read')) return permissionError();
 
   const collectionMap: Record<string, string> = {
@@ -212,6 +233,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
   if (id) {
     const doc = await dbAdmin.collection(collectionName).doc(id).get();
     if (!doc.exists) return jsonError('Documento não encontrado.', 404);
+    if (resource === 'entities') {
+      if (!entityPatchScopeAllowed(doc.get('workspaceId'), userContext.workspace_id, undefined)) {
+        return jsonError('Documento não encontrado.', 404);
+      }
+      return NextResponse.json(entityResponse(doc, userContext));
+    }
     if (resource === 'stock-audit' && !canAccessUnit(
       userContext.userDoc,
       String(doc.get('kioskId') ?? ''),
@@ -226,6 +253,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     return jsonError('Use a listagem paginada de contagens.', 400);
   }
 
+  if (resource === 'entities') {
+    const entities = await dbAdmin.collection('entities').where('workspaceId', '==', userContext.workspace_id).get();
+    return NextResponse.json(entities.docs.map(doc => entityResponse(doc, userContext)));
+  }
   const snapshot = await dbAdmin.collection(collectionName).get();
   const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
   return NextResponse.json(data);
@@ -236,6 +267,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   const [resource] = path;
   const userContext = await getUserContext(request);
   if (!userContext) return jsonError('Não autorizado.', 401);
+  if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
   if (!canUseRegistryResource(userContext, resource, 'create')) return permissionError();
   const rawBody = await request.json().catch(() => ({})) as Record<string, any>;
   if (resource === 'stock-audit') {
@@ -255,6 +287,14 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     }
   }
 
+  if (resource === 'entities' && (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)
+    || Object.keys(rawBody).some(key => key.includes('.')) || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id))) {
+    return jsonError('Dados da entidade inválidos.', 400);
+  }
+  if (resource === 'entities' && ((rawBody.status !== undefined && rawBody.status !== 'active')
+    || 'inactivatedBy' in rawBody || 'inactivatedAt' in rawBody)) {
+    return jsonError('A inativação exige uma entidade existente.', 400);
+  }
   if (resource === 'entities' && ('supplierGroupId' in rawBody || 'establishmentLabel' in rawBody)) {
     return jsonError('Vínculo comercial deve ser alterado pela rota de grupos.', 400);
   }
@@ -298,7 +338,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   let normalizedEntityDocument = '';
   if (resource === 'entities') {
     try {
-      normalizedEntityDocument = await assertUniqueEntityDocument(body.document ?? body.cnpj);
+      normalizedEntityDocument = await assertUniqueEntityDocument(body.document ?? body.cnpj, userContext.workspace_id);
     } catch (error) {
       return jsonError(error instanceof Error ? error.message : 'CPF/CNPJ inválido.');
     }
@@ -316,7 +356,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     ...(resource === 'entities' && normalizedEntityDocument
       ? { documentNormalized: normalizedEntityDocument }
       : {}),
-    workspaceId: WORKSPACE_ID,
+    workspaceId: resource === 'entities' ? userContext.workspace_id : WORKSPACE_ID,
     createdAt: new Date().toISOString(),
     createdBy: userContext.decoded.uid,
   });
@@ -339,8 +379,13 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
   const [resource, id] = path;
   const userContext = await getUserContext(request);
   if (!userContext) return jsonError('Não autorizado.', 401);
+  if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
   if (!canUseRegistryResource(userContext, resource, 'update')) return permissionError();
   const rawBody = await request.json().catch(() => ({})) as Record<string, any>;
+  if (resource === 'entities' && (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)
+    || Object.keys(rawBody).some(key => key.includes('.')) || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id))) {
+    return jsonError('Dados da entidade inválidos.', 400);
+  }
   if (resource === 'entities' && ('supplierGroupId' in rawBody || 'establishmentLabel' in rawBody)) {
     return jsonError('Vínculo comercial deve ser alterado pela rota de grupos.', 400);
   }
@@ -382,7 +427,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
       }
       normalizedEntityDocument = await assertUniqueEntityDocument(
         body.document ?? body.cnpj ?? current.get('document') ?? current.get('cnpj'),
-        id,
+        userContext.workspace_id, id,
       );
     } catch (error) {
       return jsonError(error instanceof Error ? error.message : 'CPF/CNPJ inválido.');
@@ -390,7 +435,12 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
   }
 
   const entityWritableBody = { ...body };
-  if (resource === 'entities') delete entityWritableBody.workspaceId;
+  if (resource === 'entities') {
+    delete entityWritableBody.workspaceId;
+    delete entityWritableBody.inactivatedAt;
+    delete entityWritableBody.inactivatedBy;
+    if (body.status !== undefined && !['active', 'inactive'].includes(body.status)) return jsonError('Estado inválido.', 400);
+  }
   const updatePayload = {
     ...(resource === 'entities' ? entityWritableBody : body),
     ...(resource === 'entities' && normalizedEntityDocument
@@ -418,12 +468,18 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
         if (!current.exists || !entityPatchScopeAllowed(current.get('workspaceId'), userContext.workspace_id, body.workspaceId)) {
           throw new EntityPatchScopeChangedError();
         }
+        const inactivating = body.status === 'inactive' && current.get('status') !== 'inactive';
+        if (inactivating && !canUseRegistryResource(userContext, resource, 'delete')) {
+          throw new EntityInactivationDeniedError();
+        }
         transaction.update(entityRef, {
           ...updatePayload,
+          ...(inactivating ? { inactivatedBy: userContext.decoded.uid, inactivatedAt: updatePayload.updatedAt } : {}),
           departmentEmailPurposes: companyEmailPurposeIndex(body, current.data()),
         });
       });
     } catch (error) {
+      if (error instanceof EntityInactivationDeniedError) return permissionError();
       if (error instanceof EntityPatchScopeChangedError) return jsonError('Empresa fora do workspace ou sem escopo confirmado.', 403);
       throw error;
     }
@@ -486,6 +542,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   const [resource, id] = path;
   const userContext = await getUserContext(request);
   if (!userContext) return jsonError('Não autorizado.', 401);
+  if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
   if (!canUseRegistryResource(userContext, resource, 'delete')) return permissionError();
 
   const collectionMap: Record<string, string> = {
@@ -512,13 +569,19 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   }
 
   if (resource === 'entities') {
-    await dbAdmin.collection(collectionName).doc(id).set({
-      status: 'inactive',
-      updatedAt: new Date().toISOString(),
-      updatedBy: userContext.decoded.uid,
-      inactivatedAt: new Date().toISOString(),
-      inactivatedBy: userContext.decoded.uid,
-    }, { merge: true });
+    const ref = dbAdmin.collection(collectionName).doc(id);
+    const updated = await dbAdmin.runTransaction(async transaction => {
+      const current = await transaction.get(ref);
+      if (!current.exists || !entityPatchScopeAllowed(current.get('workspaceId'), userContext.workspace_id, undefined)) return false;
+      if (current.get('status') === 'inactive') return true;
+      const now = new Date().toISOString();
+      transaction.update(ref, {
+        status: 'inactive', updatedAt: now, updatedBy: userContext.decoded.uid,
+        inactivatedAt: now, inactivatedBy: userContext.decoded.uid,
+      });
+      return true;
+    });
+    if (!updated) return jsonError('Documento não encontrado.', 404);
   } else {
     await dbAdmin.collection(collectionName).doc(id).delete();
   }
