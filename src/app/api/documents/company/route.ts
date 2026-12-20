@@ -1,9 +1,14 @@
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
 import { createHash, randomUUID } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { COMPANY_DOCUMENT_CATEGORIES, isCompanyDocumentCategory } from "@/lib/documents/company-document-categories";
@@ -35,23 +40,26 @@ function serializedObject(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/documents/company", "formalization.companyDocuments.view", formalizationPermission("companyDocuments.view"),
+), async () => {
   try {
-    await assertFormalizationAccess(request, "companyDocuments.view");
     const snap = await dbAdmin.collection(COLLECTION).get();
     const documents = snap.docs
-      .filter((doc) => !doc.get("deletedAt"))
+      .filter((doc) => localWorkspaceRecord(doc.data()) && !doc.get("deletedAt"))
       .map((doc): Record<string, unknown> & { id: string } => ({ id: doc.id, ...serializedObject(doc.data()) }))
       .sort((a, b) => String(b.uploadedAt ?? "").localeCompare(String(a.uploadedAt ?? "")));
     return NextResponse.json({ documents });
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Acesso negado.", 403);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/documents/company", "formalization.companyDocuments.manage", formalizationPermission("companyDocuments.manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "companyDocuments.manage");
+    const access = hrActor(security.actor);
     const form = await request.formData();
     const file = form.get("file");
     const title = cleanText(form.get("title"));
@@ -87,6 +95,7 @@ export async function POST(request: NextRequest) {
     const now = Timestamp.now();
     const standardizedName = buildStandardizedFileName({ category, title, uploadedAt: now.toDate(), extension });
     const payload = {
+      workspaceId: WORKSPACE_ID,
       title,
       category,
       unit: unit || null,
@@ -119,16 +128,20 @@ export async function POST(request: NextRequest) {
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao anexar documento.", 403);
   }
-}
+});
 
-export async function DELETE(request: NextRequest) {
+export const DELETE = secureRoute(employeeRoute(
+  "DELETE", "/api/documents/company", "formalization.companyDocuments.manage", formalizationPermission("companyDocuments.manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "companyDocuments.manage");
+    const access = hrActor(security.actor);
     const id = request.nextUrl.searchParams.get("id")?.trim() ?? "";
+    if (!id || id.includes("/") || id === "." || id === "..") return error("Identificador inválido.", 400);
     const ref = dbAdmin.collection(COLLECTION).doc(id);
     const snap = await ref.get();
-    if (!snap.exists || snap.get("deletedAt")) return error("Documento não encontrado.", 404);
+    if (!localWorkspaceRecord(snap.data()) || snap.get("deletedAt")) return error("Documento não encontrado.", 404);
     const storagePath = snap.get("storagePath");
+    if (typeof storagePath === "string" && !storagePath.startsWith("company-documents/" + id + "/")) return error("Arquivo indisponível.", 404);
     if (typeof storagePath === "string") {
       await getStorage(adminApp).bucket(firebaseClientConfig.storageBucket).file(storagePath).delete({ ignoreNotFound: true });
     }
@@ -149,4 +162,4 @@ export async function DELETE(request: NextRequest) {
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao excluir documento.", 403);
   }
-}
+});

@@ -1,6 +1,10 @@
-import { randomUUID } from 'crypto';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { guardedRoute } from "@/lib/security/portal-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { AppError } from "@/lib/observability/app-error";
 
-import { NextRequest, NextResponse } from 'next/server';
+
+import { NextResponse } from 'next/server';
 import { getStorage } from 'firebase-admin/storage';
 
 import { adminApp } from '@/lib/firebase-admin';
@@ -36,9 +40,9 @@ function detectAsset(buffer: Buffer) {
   return null;
 }
 
-export async function POST(req: NextRequest) {
+export const POST = secureRoute(guardedRoute("POST", "/api/signage/upload", async request => { const actor = await assertSignageAccess(request, "manage"); if (!localWorkspaceRecord(actor.user)) throw new AppError({code:"SIGNAGE_DENIED",kind:"AUTHORIZATION"}); return actor; }, true), async ({ request: req }) => {
   try {
-    await assertSignageAccess(req, 'manage');
+
 
     const formData = await req.formData();
     const file = formData.get('file');
@@ -81,8 +85,8 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error('[signage/upload][POST]', error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Falha ao enviar arquivo.' },
+      { error: 'Falha ao enviar arquivo.' },
       { status: 400 }
     );
   }
-}
+});

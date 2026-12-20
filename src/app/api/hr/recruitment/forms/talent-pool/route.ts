@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from 'next/server';
 
-import { assertHrAccess } from '@/features/hr/lib/server-access';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { logAction } from '@/lib/log-action';
 import {
@@ -36,8 +38,10 @@ function removeUndefinedDeep<T>(value: T): T {
   return value;
 }
 
-export async function GET(request: NextRequest) {
-  const access = await assertHrAccess(request, 'view').catch(() => null);
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/recruitment/forms/talent-pool", "hr.view", hrPermission("view"),
+), async ({ security }) => {
+  const access = hrActor(security.actor);
   if (!access) return jsonError('Sem permissão para acessar formulários de recrutamento.', 403);
 
   const doc = await hrDbAdmin.collection('recruitmentForms').doc(TALENT_POOL_FORM_ID).get();
@@ -46,11 +50,13 @@ export async function GET(request: NextRequest) {
   );
 
   return NextResponse.json(form);
-}
+});
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = secureRoute(employeeRoute(
+  "PATCH", "/api/hr/recruitment/forms/talent-pool", "hr.manage", hrPermission("manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertHrAccess(request, 'manage').catch(() => null);
+    const access = hrActor(security.actor);
     if (!access) return jsonError('Sem permissão para gerenciar formulários de recrutamento.', 403);
 
     const body = await request.json().catch(() => null);
@@ -95,4 +101,4 @@ export async function PATCH(request: NextRequest) {
     console.error('[recruitment.forms] Falha ao salvar banco de talentos:', error);
     return jsonError('Falha ao salvar formulário de recrutamento.', 500);
   }
-}
+});

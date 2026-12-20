@@ -1,4 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { NextResponse } from "next/server";
 
 import { syncRepositionTaskSafely } from "@/features/reposition/lib/task-sync";
 import { requireUser } from "@/lib/auth-server";
@@ -56,9 +59,12 @@ function canView(context: Awaited<ReturnType<typeof requireUser>>) {
   return canManage(context) || !!context.permissions?.reposition?.view || !!context.permissions?.reposition?.receive;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/stock/reposition-activities", "stock.reposition-activities.get",
+  canView,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canView(context)) {
       return NextResponse.json(
         { error: "Sem permissão para visualizar reposições." },
@@ -68,7 +74,7 @@ export async function GET(request: NextRequest) {
 
     const detail = request.nextUrl.searchParams.get("detail") === "full" ? "full" : "summary";
     const snap = await dbAdmin.collection("repositionActivities").get();
-    const activities = snap.docs
+    const activities = snap.docs.filter(doc => localWorkspaceRecord(doc.data()))
       .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<RepositionActivity, "id">) }))
       .filter((activity) => canAccessAnyUnit(
         context.userDoc,
@@ -91,16 +97,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao carregar reposições.",
+          "Falha ao carregar reposições.",
       },
       { status: 400 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/stock/reposition-activities", "stock.reposition-activities.post",
+  canManage,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canManage(context)) {
       return NextResponse.json(
         { error: "Sem permissão para criar reposições." },
@@ -164,6 +173,9 @@ export async function POST(request: NextRequest) {
       
       for (const item of payload.items) {
         for (const lot of item.suggestedLots) {
+          if (!Number.isFinite(lot.quantityToMove) || lot.quantityToMove <= 0 || !lot.lotId || lot.lotId.includes("/")) {
+            throw new Error("Reserva inválida.");
+          }
           const existing = lotMap.get(lot.lotId);
           if (existing) {
             existing.quantityToReserve += lot.quantityToMove;
@@ -178,6 +190,9 @@ export async function POST(request: NextRequest) {
 
       const lotEntries = Array.from(lotMap.values());
       const lotSnaps = await Promise.all(lotEntries.map(entry => tx.get(entry.ref)));
+      if (lotSnaps.some(doc => !localWorkspaceRecord(doc.data()) || doc.get("kioskId") !== payload.kioskOriginId)) {
+        throw new Error("Lote indisponível na origem.");
+      }
       const lotDataMap = new Map(lotSnaps.map((snap) => [snap.id, snap.data()]));
 
       for (const entry of lotEntries) {
@@ -196,7 +211,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      tx.set(activityRef, payload);
+      tx.set(activityRef, { ...payload, workspaceId: context.workspace_id });
       for (const entry of lotEntries) {
         tx.update(entry.ref, {
           reservedQuantity: Number(
@@ -238,9 +253,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao criar reposição.",
+          "Falha ao criar reposição.",
       },
       { status: 400 }
     );
   }
-}
+});

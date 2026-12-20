@@ -1,4 +1,7 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import {
   markImageVoiceUsageRemoved,
@@ -6,7 +9,6 @@ import {
   registerImageVoiceUsage,
 } from "@/features/hr/consents/image-voice-consent";
 import {
-  assertFormalizationAccess,
   serializeHrValue,
 } from "@/features/hr/lib/server-access";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
@@ -27,12 +29,10 @@ async function employeeReference(employeeId: string) {
   return { id: link.employeeDocument.id, ref: link.employeeDocument.ref, snapshot: link.employeeDocument };
 }
 
-export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ employeeId: string }> },
-) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ employeeId: string }> }>(
+  "GET", "/api/hr/consents/image-voice/[employeeId]", "formalization.consents.view", formalizationPermission("consents.view"),
+), async ({ routeContext: context }) => {
   try {
-    await assertFormalizationAccess(request, "consents.view");
     const { employeeId } = await context.params;
     const employee = await employeeReference(employeeId);
     return NextResponse.json({
@@ -48,14 +48,13 @@ export async function GET(
       { status: 403 },
     );
   }
-}
+});
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ employeeId: string }> },
-) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ employeeId: string }> }>(
+  "POST", "/api/hr/consents/image-voice/[employeeId]", "formalization.consents.manage", formalizationPermission("consents.manage"),
+), async ({ request, routeContext: context, security }) => {
   try {
-    const actor = await assertFormalizationAccess(request, "consents.manage");
+    const actor = hrActor(security.actor);
     const { employeeId } = await context.params;
     const employee = await employeeReference(employeeId);
     const input = await request.json() as Record<string, unknown>;
@@ -134,4 +133,4 @@ export async function POST(
       { status: 400 },
     );
   }
-}
+});

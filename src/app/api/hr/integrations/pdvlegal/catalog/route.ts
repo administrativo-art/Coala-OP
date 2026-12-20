@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from 'next/server';
 
-import { assertHrAccess } from '@/features/hr/lib/server-access';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { fetchPdvLegalFiliais, fetchPdvLegalProfiles } from '@/lib/integrations/pdv-legal-admin';
 
@@ -10,8 +12,10 @@ export const dynamic = 'force-dynamic';
 const CACHE_DOC = dbAdmin.collection('integrationCatalogs').doc('pdvlegal');
 const MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
-export async function GET(request: NextRequest) {
-  const access = await assertHrAccess(request, 'view').catch(() => null);
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/integrations/pdvlegal/catalog", "hr.view", hrPermission("view"),
+), async ({ request, security }) => {
+  const access = hrActor(security.actor);
   if (!access) return NextResponse.json({ error: 'Sem permissão para consultar o PDV Legal.' }, { status: 403 });
 
   const force = request.nextUrl.searchParams.get('refresh') === '1';
@@ -43,4 +47,4 @@ export async function GET(request: NextRequest) {
       { status: 502 },
     );
   }
-}
+});

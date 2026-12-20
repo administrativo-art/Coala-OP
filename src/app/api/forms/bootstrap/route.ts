@@ -1,14 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
 import { buildFormsBootstrap } from "@/features/forms/lib/service";
-import { requireUser } from "@/lib/auth-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/forms/bootstrap", "forms.access",
+), async ({ security }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const payload = await buildFormsBootstrap({
       workspaceId: context.workspace_id,
       permissions: context.permissions,
@@ -19,10 +22,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(payload);
   } catch (error) {
     const message =
-      error instanceof Error
-        ? error.message
-        : "Falha ao carregar o bootstrap de formulários.";
+      "Falha ao carregar o bootstrap de formulários.";
 
     return NextResponse.json({ error: message }, { status: 403 });
   }
-}
+});

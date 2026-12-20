@@ -1,6 +1,7 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
-import { requireAnalyticsContext } from "@/features/forms/analytics/api";
 import {
   retentionPolicyErrorResponse,
   updateRetentionPolicy,
@@ -9,15 +10,11 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function PATCH(
-  request: NextRequest,
-  contextArg: { params: Promise<{ policyId: string }> }
-) {
+export const PATCH = secureRoute(analyticsRoute<{ params: Promise<{ policyId: string }> }>(
+  "PATCH", "/api/forms/analytics/retention-policies/[policyId]", "manage_retention_policy",
+), async ({ request, routeContext: contextArg, security }) => {
   try {
-    const context = await requireAnalyticsContext(
-      request,
-      "manage_retention_policy"
-    );
+    const context = security.actor;
     const { policyId } = await contextArg.params;
     await updateRetentionPolicy(
       {
@@ -32,4 +29,4 @@ export async function PATCH(
   } catch (error) {
     return retentionPolicyErrorResponse(error);
   }
-}
+});

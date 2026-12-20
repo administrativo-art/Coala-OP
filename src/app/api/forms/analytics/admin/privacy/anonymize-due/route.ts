@@ -1,11 +1,12 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
   AnalyticsAdminInputError,
   analyticsAdminErrorResponse,
 } from "@/features/forms/analytics/admin-operations";
 import {
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 import { anonymizeDueOccurrences } from "@/features/forms/analytics/anonymization-service";
@@ -13,9 +14,11 @@ import { anonymizeDueOccurrences } from "@/features/forms/analytics/anonymizatio
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(analyticsRoute(
+  "POST", "/api/forms/analytics/admin/privacy/anonymize-due", "manage_retention_policy",
+), async ({ request, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "manage_retention_policy");
+    const context = security.actor;
     const body = (await request.json().catch(() => ({}))) as {
       batchLimit?: number;
       keepOriginalInVault?: boolean;
@@ -32,4 +35,4 @@ export async function POST(request: NextRequest) {
     }
     return taxonomyErrorResponse(error, "Falha ao anonimizar ocorrências vencidas.");
   }
-}
+});

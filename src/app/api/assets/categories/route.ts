@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 
-import { requireUser } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { WORKSPACE_ID } from '@/lib/workspace';
 
@@ -11,8 +12,11 @@ function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function GET(request: NextRequest) {
-  const context = await requireUser(request);
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/assets/categories", "assets.categories.get",
+  a => a.permissions.assets?.view === true,
+), async ({ security }) => {
+  const context = security.actor;
   if (!context.permissions.assets?.view) return jsonError('Sem permissão para visualizar categorias.', 403);
 
   const snap = await dbAdmin
@@ -23,10 +27,13 @@ export async function GET(request: NextRequest) {
     .map((doc) => ({ id: doc.id, ...doc.data() }))
     .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
   return NextResponse.json(data);
-}
+});
 
-export async function POST(request: NextRequest) {
-  const context = await requireUser(request);
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/assets/categories", "assets.categories.post",
+  a => !!(a.permissions.assets?.create || a.permissions.assets?.edit),
+), async ({ security, request }) => {
+  const context = security.actor;
   if (!context.permissions.assets?.create && !context.permissions.assets?.edit) {
     return jsonError('Sem permissão para cadastrar categorias.', 403);
   }
@@ -46,4 +53,4 @@ export async function POST(request: NextRequest) {
   });
 
   return NextResponse.json({ id: ref.id }, { status: 201 });
-}
+});

@@ -1,17 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import { publishIntegrationTemplate } from "@/features/hr/integration/server";
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ templateId: string }> },
-) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ templateId: string }> }>(
+  "POST", "/api/hr/integration-templates/[templateId]/publish", "formalization.onboarding.manage", formalizationPermission("onboarding.manage"),
+), async ({ routeContext: { params }, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "onboarding.manage");
+    const access = hrActor(security.actor);
     const { templateId } = await params;
     const version = await publishIntegrationTemplate(templateId, {
       userId: access.decoded.uid,
@@ -24,4 +25,4 @@ export async function POST(
       { status: 400 },
     );
   }
-}
+});

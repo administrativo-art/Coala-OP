@@ -1,3 +1,9 @@
+import { createStandardSecurityEnforcer } from '@/lib/security/enforcer';
+import { defineSecurityContract } from '@/lib/security/route-contract';
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { AppError } from '@/lib/observability/app-error';
+import { toRouteAccessError } from '@/lib/security/route-access.server';
+import { WORKSPACE_ID } from '@/lib/workspace';
 import { NextRequest, NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { requireUser, type ServerUserContext } from '@/lib/auth-server';
@@ -12,7 +18,7 @@ import {
 } from '@/features/stock-count/lib/finalize';
 import { type StockAuditSession } from '@/types';
 import { startStockCountSession } from '@/features/stock-count/session-builder.server';
-import { stockCountPublicError } from '@/features/stock-count/quantity-contract';
+import { stockCountPublicError, StockCountContractError } from '@/features/stock-count/quantity-contract';
 import { normalizeMeasurementUnit } from '@/lib/conversion';
 import { canAccessUnit, resolveUnitAccess } from '@/lib/unit-access';
 import { parseBaseProductStockLevels, BaseProductPolicyValidationError, writableBaseProductPayload } from '@/lib/base-product-stock-levels';
@@ -29,21 +35,13 @@ import { entityPatchScopeAllowed } from '@/lib/registry/entity-patch-scope';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const WORKSPACE_ID = process.env.NEXT_PUBLIC_WORKSPACE_ID ?? 'coala';
+
 
 class EntityPatchScopeChangedError extends Error {}
 class EntityInactivationDeniedError extends Error {}
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
-}
-
-async function getUserContext(request: NextRequest) {
-  try {
-    return await requireUser(request);
-  } catch {
-    return null;
-  }
 }
 
 type RegistryAction = 'read' | 'create' | 'update' | 'delete';
@@ -140,10 +138,11 @@ function permissionError() {
   return jsonError('Sem permissão para esta operação.', 403);
 }
 
-function errorStatus(error: unknown, fallback = 400) {
-  return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'number'
-    ? error.code
-    : fallback;
+class EntityDocumentError extends Error {}
+
+function documentFailure(cause: unknown) {
+  if (cause instanceof EntityDocumentError) return jsonError(cause.message);
+  return jsonError('Não foi possível verificar o documento.', 500);
 }
 
 function normalizeEntityDocument(value: unknown) {
@@ -179,7 +178,7 @@ async function assertUniqueEntityDocument(value: unknown, workspaceId: string, c
   const normalized = normalizeEntityDocument(value);
   if (!normalized) return normalized;
   if (![11, 14].includes(normalized.length)) {
-    throw new Error('CPF/CNPJ inválido.');
+    throw new EntityDocumentError('CPF/CNPJ inválido.');
   }
   const snapshot = await dbAdmin.collection('entities').where('workspaceId', '==', workspaceId).get();
   const duplicate = snapshot.docs.find((document) => {
@@ -187,7 +186,7 @@ async function assertUniqueEntityDocument(value: unknown, workspaceId: string, c
     const data = document.data();
     return normalizeEntityDocument(data.documentNormalized ?? data.document ?? data.cnpj) === normalized;
   });
-  if (duplicate) throw new Error('Já existe uma pessoa ou empresa cadastrada com este CPF/CNPJ.');
+  if (duplicate) throw new EntityDocumentError('Já existe uma pessoa ou empresa cadastrada com este CPF/CNPJ.');
   return normalized;
 }
 
@@ -239,13 +238,42 @@ function countResponse(session: StockAuditSession) {
     auditedBy: { userId: auditedBy?.userId, username: auditedBy?.username } };
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
+const registryActions = { GET: 'read', POST: 'create', PATCH: 'update', DELETE: 'delete' } as const;
+const resources = new Set(['products', 'entities', 'base-products', 'competitors', 'stock-audit', 'operational-categories']);
+type RegistryContext = { params: Promise<{ path?: string[] }> };
+
+function registryRoute(method: keyof typeof registryActions) {
+  const action = registryActions[method];
+  const contract = defineSecurityContract({
+    schemaVersion: 1, version: 1, id: 'registry.' + action, surface: { method, path: '/api/registry/[...path]' },
+    exposure: 'authenticated', identity: { kind: 'active-user' },
+    authorization: { kind: 'custom', strategy: 'registry.resource.' + action },
+    resourceScope: { kind: 'workspace' }, input: { kind: 'none' },
+    effects: { mode: action === 'read' ? 'read' : action === 'delete' ? 'delete' : 'write', audit: 'none' },
+    errorExposure: 'sanitized',
+  });
+  const enforcer = createStandardSecurityEnforcer<NextRequest, RegistryContext, unknown, ServerUserContext, undefined, string>(contract, {
+    authenticate: ({ request }) => requireUser(request).catch(cause => { throw toRouteAccessError(cause, 'REGISTRY'); }),
+    authorize: async ({ actor, routeContext }) => {
+      const { path } = await routeContext.params;
+      if (Array.isArray(path) && resources.has(path[0]) && !canUseRegistryResource(actor, path[0], action)) throw new AppError({ code: 'REGISTRY_DENIED', kind: 'AUTHORIZATION' });
+      if (!Array.isArray(path) || !resources.has(path[0]) || path.length > 2 ||
+          (method === 'POST' && path.length !== 1) || ((method === 'PATCH' || method === 'DELETE') && path.length !== 2) ||
+          path.some(id => typeof id !== 'string' || !id.trim() || id.includes('/') || id === '.' || id === '..')) {
+        throw new AppError({ code: 'REGISTRY_PATH_INVALID', kind: 'VALIDATION', httpStatus: 404 });
+      }
+    },
+    loadResource: () => WORKSPACE_ID,
+    assertScope: ({ actor, resource }) => {
+      if (!resource || actor.workspace_id !== resource) throw new AppError({ code: 'REGISTRY_SCOPE_INVALID', kind: 'AUTHORIZATION' });
+    },
+  });
+  return { contract, enforcer };
+}
+
+export const GET = secureRoute(registryRoute('GET'), async ({ routeContext: context, security: { actor: userContext } }) => {
   const path = (await context.params).path ?? [];
   const [resource, id] = path;
-  const userContext = await getUserContext(request);
-  if (!userContext) return jsonError('Não autorizado.', 401);
-  if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
-  if (!canUseRegistryResource(userContext, resource, 'read')) return permissionError();
 
   const collectionMap: Record<string, string> = {
     'products': 'products',
@@ -261,7 +289,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
 
   if (id) {
     const doc = await dbAdmin.collection(collectionName).doc(id).get();
-    if (!doc.exists) return jsonError('Documento não encontrado.', 404);
+    if (!doc.exists || doc.get('workspaceId') !== userContext.workspace_id) return jsonError('Documento não encontrado.', 404);
     if (resource === 'entities') {
       if (!entityPatchScopeAllowed(doc.get('workspaceId'), userContext.workspace_id, undefined)) {
         return jsonError('Documento não encontrado.', 404);
@@ -282,7 +310,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
       if (!kiosk.exists || (kiosk.get('workspaceId') ?? 'coala') !== userContext.workspace_id) return jsonError('Documento não encontrado.', 404);
       return NextResponse.json(countResponse({ ...doc.data(), id: doc.id } as StockAuditSession));
     }
-    return NextResponse.json({ id: doc.id, ...doc.data() });
+    return NextResponse.json({ ...doc.data(), id: doc.id });
   }
 
   if (resource === 'stock-audit') {
@@ -298,21 +326,19 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
     const units = await stockUnitIds(userContext);
     return NextResponse.json(bases.docs.map(doc => baseProductResponse(doc, units)));
   }
-  const snapshot = await dbAdmin.collection(collectionName).get();
-  const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+  const snapshot = await dbAdmin.collection(collectionName).where('workspaceId', '==', userContext.workspace_id).get();
+  const data = snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
   return NextResponse.json(data);
-}
+});
 
-export async function POST(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
+export const POST = secureRoute(registryRoute('POST'), async ({ request, routeContext: context, security: { actor: userContext } }) => {
   const path = (await context.params).path ?? [];
   const [resource] = path;
-  const userContext = await getUserContext(request);
-  if (!userContext) return jsonError('Não autorizado.', 401);
-  if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
-  if (!canUseRegistryResource(userContext, resource, 'create')) return permissionError();
   if (resource === 'base-products' && !allUnits(userContext)) return permissionError();
   const rawBody = await request.json().catch(() => null) as Record<string, any>;
   if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) return jsonError('Dados inválidos.', 400);
+  if (Object.keys(rawBody).some(key => key.includes('.') || ['__proto__', 'constructor', 'prototype'].includes(key))
+    || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id)) return jsonError('Dados inválidos.', 400);
   if (resource === 'base-products' && (Object.keys(rawBody).some(key => key.includes('.'))
     || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id))) {
     return jsonError('Dados do insumo inválidos.', 400);
@@ -388,7 +414,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     try {
       normalizedEntityDocument = await assertUniqueEntityDocument(body.document ?? body.cnpj, userContext.workspace_id);
     } catch (error) {
-      return jsonError(error instanceof Error ? error.message : 'CPF/CNPJ inválido.');
+      return documentFailure(error);
     }
   }
 
@@ -432,17 +458,15 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   }
 
   return NextResponse.json({ id: ref.id }, { status: 201 });
-}
+});
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
+export const PATCH = secureRoute(registryRoute('PATCH'), async ({ request, routeContext: context, security: { actor: userContext } }) => {
   const path = (await context.params).path ?? [];
   const [resource, id] = path;
-  const userContext = await getUserContext(request);
-  if (!userContext) return jsonError('Não autorizado.', 401);
-  if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
-  if (!canUseRegistryResource(userContext, resource, 'update')) return permissionError();
   const rawBody = await request.json().catch(() => null) as Record<string, any>;
   if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) return jsonError('Dados inválidos.', 400);
+  if (Object.keys(rawBody).some(key => key.includes('.') || ['__proto__', 'constructor', 'prototype'].includes(key))
+    || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id)) return jsonError('Dados inválidos.', 400);
   if (resource === 'base-products' && (Object.keys(rawBody).some(key => key.includes('.'))
     || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id))) {
     return jsonError('Dados do insumo inválidos.', 400);
@@ -484,7 +508,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
       await syncStockCountTaskSafely({ context: userContext, session: result.session,
         label: result.session.status === 'completed' ? 'complete' : 'update' });
       return NextResponse.json({ ok: true, session: countResponse(result.session), alreadyCompleted: result.alreadyCompleted });
-    } catch (error) { return jsonError(error instanceof Error ? error.message : 'Não foi possível salvar a contagem.', errorStatus(error)); }
+    } catch (error) {
+      const status = error instanceof StockCountContractError && [400, 403, 404, 409].includes(error.code) ? error.code : 500;
+      if (error instanceof StockCountContractError && status !== 500) return jsonError(error.message, status);
+      return jsonError('Não foi possível salvar a contagem.', 500);
+    }
   }
 
   let normalizedEntityDocument = '';
@@ -500,7 +528,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
         userContext.workspace_id, id,
       );
     } catch (error) {
-      return jsonError(error instanceof Error ? error.message : 'CPF/CNPJ inválido.');
+      return documentFailure(error);
     }
   }
 
@@ -521,15 +549,18 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
   };
 
   if (resource === 'operational-categories') {
-    await dbAdmin.collection(collectionName).doc(id).set(
-      {
-        ...updatePayload,
-        workspaceId: WORKSPACE_ID,
-        createdAt: body.createdAt ?? new Date().toISOString(),
-        createdBy: body.createdBy ?? userContext.decoded.uid,
-      },
-      { merge: true },
-    );
+    const ref = dbAdmin.collection(collectionName).doc(id);
+    const applied = await dbAdmin.runTransaction(async tx => {
+      const current = await tx.get(ref);
+      if (current.exists && current.get('workspaceId') !== userContext.workspace_id) return false;
+      const payload: Record<string, unknown> = { ...updatePayload, workspaceId: userContext.workspace_id };
+      delete payload.createdBy;
+      delete payload.createdAt;
+      if (!current.exists) Object.assign(payload, { createdAt: new Date().toISOString(), createdBy: userContext.decoded.uid });
+      tx.set(ref, payload, { merge: true });
+      return true;
+    });
+    if (!applied) return jsonError('Documento não encontrado.', 404);
   } else if (resource === 'entities') {
     const entityRef = dbAdmin.collection(collectionName).doc(id);
     try {
@@ -610,19 +641,22 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
       }
     }
   } else {
-    await dbAdmin.collection(collectionName).doc(id).update(updatePayload);
+    const ref = dbAdmin.collection(collectionName).doc(id);
+    const applied = await dbAdmin.runTransaction(async tx => {
+      const current = await tx.get(ref);
+      if (!current.exists || current.get('workspaceId') !== userContext.workspace_id) return false;
+      tx.update(ref, { ...updatePayload, workspaceId: userContext.workspace_id });
+      return true;
+    });
+    if (!applied) return jsonError('Documento não encontrado.', 404);
   }
 
   return NextResponse.json({ ok: true });
-}
+});
 
-export async function DELETE(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
+export const DELETE = secureRoute(registryRoute('DELETE'), async ({ routeContext: context, security: { actor: userContext } }) => {
   const path = (await context.params).path ?? [];
   const [resource, id] = path;
-  const userContext = await getUserContext(request);
-  if (!userContext) return jsonError('Não autorizado.', 401);
-  if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
-  if (!canUseRegistryResource(userContext, resource, 'delete')) return permissionError();
 
   const collectionMap: Record<string, string> = {
     'products': 'products',
@@ -673,8 +707,15 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     });
     if (!updated) return jsonError('Documento não encontrado.', 404);
   } else {
-    await dbAdmin.collection(collectionName).doc(id).delete();
+    const ref = dbAdmin.collection(collectionName).doc(id);
+    const applied = await dbAdmin.runTransaction(async tx => {
+      const current = await tx.get(ref);
+      if (!current.exists || current.get('workspaceId') !== userContext.workspace_id) return false;
+      tx.delete(ref);
+      return true;
+    });
+    if (!applied) return jsonError('Documento não encontrado.', 404);
   }
 
   return NextResponse.json({ ok: true });
-}
+});

@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { assertTaskPermission, assertTasksModuleEnabled } from "@/features/tasks/lib/server-access";
 import { logAction } from "@/lib/log-action";
@@ -12,9 +13,11 @@ type RouteContext = {
   params: Promise<{ subprojectId: string }>;
 };
 
-export async function PATCH(request: NextRequest, contextArg: RouteContext) {
+export const PATCH = secureRoute(projectRoute<RouteContext>(
+  "PATCH", "/api/tasks/subprojects/[subprojectId]", "tasks.manage",
+), async ({ security, request, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "manage");
 
@@ -50,15 +53,17 @@ export async function PATCH(request: NextRequest, contextArg: RouteContext) {
     return NextResponse.json({ subproject: { id: subprojectId, ...(existing.data() ?? {}), ...patch } });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao atualizar subprojeto." },
+      { error: "Falha ao atualizar subprojeto." },
       { status: 400 }
     );
   }
-}
+});
 
-export async function DELETE(request: NextRequest, contextArg: RouteContext) {
+export const DELETE = secureRoute(projectRoute<RouteContext>(
+  "DELETE", "/api/tasks/subprojects/[subprojectId]", "tasks.manage",
+), async ({ security, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "manage");
 
@@ -104,8 +109,8 @@ export async function DELETE(request: NextRequest, contextArg: RouteContext) {
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao excluir subprojeto." },
+      { error: "Falha ao excluir subprojeto." },
       { status: 400 }
     );
   }
-}
+});

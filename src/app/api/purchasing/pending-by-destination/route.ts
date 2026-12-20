@@ -1,10 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { canViewPurchasing } from "@/lib/purchasing-permissions";
+import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
-import { requireUser } from '@/lib/auth-server';
 import { ACTIVE_NOTICE_RECEIPT_STATUSES, assertNoticeAccess, pendingNoticeQuantities } from '@/lib/pending-purchase-notice-policy';
-import { withApiErrorHandling } from '@/lib/observability/api-error';
 import { AppError } from '@/lib/observability/app-error';
-import { rethrowServerAuthenticationFailure } from '@/lib/server-authentication-failure';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,10 +12,10 @@ const WORKSPACE_ID = process.env.NEXT_PUBLIC_WORKSPACE_ID ?? process.env.WORKSPA
 const ACTIVE = new Set<string>(ACTIVE_NOTICE_RECEIPT_STATUSES);
 
 /** Operational notice only. It does not modify purchase or financial state. */
-export const GET = withApiErrorHandling({ source: 'api-purchasing', operation: 'list-pending-purchase-notices',
-  routeOrJob: '/api/purchasing/pending-by-destination' }, async (request: NextRequest) => {
-  let user;
-  try { user = await requireUser(request); } catch (error) { rethrowServerAuthenticationFailure(error); }
+export const GET = secureRoute({ ...employeeRoute("GET", "/api/purchasing/pending-by-destination", "purchasing.pending-by-destination",
+  a => a.isDefaultAdmin || a.permissions.stock.view || canViewPurchasing(a.permissions),
+), observability: { source: "api-purchasing", operation: "list-pending-purchase-notices" } }, async ({ security, request }) => {
+  const user = security.actor;
   const kioskId = request.nextUrl.searchParams.get('destinationKioskId')?.trim() ?? '';
   assertNoticeAccess(user, kioskId, 'read');
   const cursor = request.nextUrl.searchParams.get('cursor')?.trim() ?? '';

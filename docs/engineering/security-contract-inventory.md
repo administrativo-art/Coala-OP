@@ -3,18 +3,18 @@
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
 - Arquivos de rota: **662**
-- Totalmente contratados: **400**
-- Legados congelados: **261**
-- Exceções temporárias: **1**
+- Totalmente contratados: **662**
+- Legados congelados: **0**
+- Exceções temporárias: **0**
 - Violações: **0**
 
 Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os métodos exportados ou possuir exceção temporária válida. Uma rota só deixa de ser legada quando seus métodos são efetivamente contratados.
 
 | Rota | Métodos | Estado | Fonte |
 | --- | --- | --- | --- |
-| `/api/admin/fix-receipts` | POST | `LEGACY_BASELINE` | [src/app/api/admin/fix-receipts/route.ts](../../src/app/api/admin/fix-receipts/route.ts) |
-| `/api/ai/analyze-consumption` | POST | `LEGACY_BASELINE` | [src/app/api/ai/analyze-consumption/route.ts](../../src/app/api/ai/analyze-consumption/route.ts) |
-| `/api/ai/analyze-goals` | POST | `LEGACY_BASELINE` | [src/app/api/ai/analyze-goals/route.ts](../../src/app/api/ai/analyze-goals/route.ts) |
+| `/api/admin/fix-receipts` | POST ✓ | `CONTRACTED` | [src/app/api/admin/fix-receipts/route.ts](../../src/app/api/admin/fix-receipts/route.ts) |
+| `/api/ai/analyze-consumption` | POST ✓ | `CONTRACTED` | [src/app/api/ai/analyze-consumption/route.ts](../../src/app/api/ai/analyze-consumption/route.ts) |
+| `/api/ai/analyze-goals` | POST ✓ | `CONTRACTED` | [src/app/api/ai/analyze-goals/route.ts](../../src/app/api/ai/analyze-goals/route.ts) |
 | `/api/app/version` | GET ✓ | `CONTRACTED` | [src/app/api/app/version/route.ts](../../src/app/api/app/version/route.ts) |
 | `/api/assets` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/assets/route.ts](../../src/app/api/assets/route.ts) |
 | `/api/assets/[assetId]` | GET ✓, PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/assets/[assetId]/route.ts](../../src/app/api/assets/[assetId]/route.ts) |
@@ -36,20 +36,20 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/assets/[assetId]/maintenance-plans` | POST ✓ | `CONTRACTED` | [src/app/api/assets/[assetId]/maintenance-plans/route.ts](../../src/app/api/assets/[assetId]/maintenance-plans/route.ts) |
 | `/api/assets/[assetId]/maintenance-plans/list` | GET ✓ | `CONTRACTED` | [src/app/api/assets/[assetId]/maintenance-plans/list/route.ts](../../src/app/api/assets/[assetId]/maintenance-plans/list/route.ts) |
 | `/api/assets/[assetId]/movements` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/assets/[assetId]/movements/route.ts](../../src/app/api/assets/[assetId]/movements/route.ts) |
-| `/api/assets/barcode-labels` | GET, POST | `LEGACY_BASELINE` | [src/app/api/assets/barcode-labels/route.ts](../../src/app/api/assets/barcode-labels/route.ts) |
-| `/api/assets/categories` | GET, POST | `LEGACY_BASELINE` | [src/app/api/assets/categories/route.ts](../../src/app/api/assets/categories/route.ts) |
+| `/api/assets/barcode-labels` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/assets/barcode-labels/route.ts](../../src/app/api/assets/barcode-labels/route.ts) |
+| `/api/assets/categories` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/assets/categories/route.ts](../../src/app/api/assets/categories/route.ts) |
 | `/api/assets/lookup` | GET ✓ | `CONTRACTED` | [src/app/api/assets/lookup/route.ts](../../src/app/api/assets/lookup/route.ts) |
 | `/api/assets/upload` | POST ✓ | `CONTRACTED` | [src/app/api/assets/upload/route.ts](../../src/app/api/assets/upload/route.ts) |
 | `/api/audit/log` | POST ✓ | `CONTRACTED` | [src/app/api/audit/log/route.ts](../../src/app/api/audit/log/route.ts) |
 | `/api/audit/logs` | GET ✓ | `CONTRACTED` | [src/app/api/audit/logs/route.ts](../../src/app/api/audit/logs/route.ts) |
 | `/api/auth/cli-read` | DELETE ✓, POST ✓ | `CONTRACTED` | [src/app/api/auth/cli-read/route.ts](../../src/app/api/auth/cli-read/route.ts) |
 | `/api/auth/first-access/[token]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/auth/first-access/[token]/route.ts](../../src/app/api/auth/first-access/[token]/route.ts) |
-| `/api/auth/forgot-password` | POST | `LEGACY_BASELINE` | [src/app/api/auth/forgot-password/route.ts](../../src/app/api/auth/forgot-password/route.ts) |
+| `/api/auth/forgot-password` | POST ✓ | `CONTRACTED` | [src/app/api/auth/forgot-password/route.ts](../../src/app/api/auth/forgot-password/route.ts) |
 | `/api/auth/last-login` | POST ✓ | `CONTRACTED` | [src/app/api/auth/last-login/route.ts](../../src/app/api/auth/last-login/route.ts) |
 | `/api/auth/password-changed` | POST ✓ | `CONTRACTED` | [src/app/api/auth/password-changed/route.ts](../../src/app/api/auth/password-changed/route.ts) |
 | `/api/auth/pdv-password` | POST ✓ | `CONTRACTED` | [src/app/api/auth/pdv-password/route.ts](../../src/app/api/auth/pdv-password/route.ts) |
 | `/api/auth/view-as` | DELETE ✓, GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/auth/view-as/route.ts](../../src/app/api/auth/view-as/route.ts) |
-| `/api/catalogo` | GET | `LEGACY_BASELINE` | [src/app/api/catalogo/route.ts](../../src/app/api/catalogo/route.ts) |
+| `/api/catalogo` | GET ✓ | `CONTRACTED` | [src/app/api/catalogo/route.ts](../../src/app/api/catalogo/route.ts) |
 | `/api/client/bootstrap` | GET ✓ | `CONTRACTED` | [src/app/api/client/bootstrap/route.ts](../../src/app/api/client/bootstrap/route.ts) |
 | `/api/collaborator/absence-requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/collaborator/absence-requests/route.ts](../../src/app/api/collaborator/absence-requests/route.ts) |
 | `/api/collaborator/absence-requests/[requestId]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/collaborator/absence-requests/[requestId]/route.ts](../../src/app/api/collaborator/absence-requests/[requestId]/route.ts) |
@@ -58,7 +58,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/collaborator/absence-requests/options` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/absence-requests/options/route.ts](../../src/app/api/collaborator/absence-requests/options/route.ts) |
 | `/api/collaborator/absence-requests/preparations` | POST ✓ | `CONTRACTED` | [src/app/api/collaborator/absence-requests/preparations/route.ts](../../src/app/api/collaborator/absence-requests/preparations/route.ts) |
 | `/api/collaborator/absence-requests/preview` | POST ✓ | `CONTRACTED` | [src/app/api/collaborator/absence-requests/preview/route.ts](../../src/app/api/collaborator/absence-requests/preview/route.ts) |
-| `/api/collaborator/dashboard` | GET | `LEGACY_BASELINE` | [src/app/api/collaborator/dashboard/route.ts](../../src/app/api/collaborator/dashboard/route.ts) |
+| `/api/collaborator/dashboard` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/dashboard/route.ts](../../src/app/api/collaborator/dashboard/route.ts) |
 | `/api/collaborator/documents` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/documents/route.ts](../../src/app/api/collaborator/documents/route.ts) |
 | `/api/collaborator/documents/access` | POST ✓ | `CONTRACTED` | [src/app/api/collaborator/documents/access/route.ts](../../src/app/api/collaborator/documents/access/route.ts) |
 | `/api/collaborator/payroll/conversations` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/collaborator/payroll/conversations/route.ts](../../src/app/api/collaborator/payroll/conversations/route.ts) |
@@ -72,23 +72,23 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/collaborator/requests/shift-swaps` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/collaborator/requests/shift-swaps/route.ts](../../src/app/api/collaborator/requests/shift-swaps/route.ts) |
 | `/api/collaborator/requests/shift-swaps/[requestId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/collaborator/requests/shift-swaps/[requestId]/route.ts](../../src/app/api/collaborator/requests/shift-swaps/[requestId]/route.ts) |
 | `/api/collaborator/requests/shift-swaps/options` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/requests/shift-swaps/options/route.ts](../../src/app/api/collaborator/requests/shift-swaps/options/route.ts) |
-| `/api/collaborator/schedule` | GET | `LEGACY_BASELINE` | [src/app/api/collaborator/schedule/route.ts](../../src/app/api/collaborator/schedule/route.ts) |
-| `/api/companies` | POST | `LEGACY_BASELINE` | [src/app/api/companies/route.ts](../../src/app/api/companies/route.ts) |
-| `/api/companies/[id]` | PUT | `LEGACY_BASELINE` | [src/app/api/companies/[id]/route.ts](../../src/app/api/companies/[id]/route.ts) |
-| `/api/companies/[id]/consultation-history` | GET | `LEGACY_BASELINE` | [src/app/api/companies/[id]/consultation-history/route.ts](../../src/app/api/companies/[id]/consultation-history/route.ts) |
-| `/api/companies/cnpj/[cnpj]` | GET | `LEGACY_BASELINE` | [src/app/api/companies/cnpj/[cnpj]/route.ts](../../src/app/api/companies/cnpj/[cnpj]/route.ts) |
-| `/api/companies/cnpj/[cnpj]/refresh` | POST | `LEGACY_BASELINE` | [src/app/api/companies/cnpj/[cnpj]/refresh/route.ts](../../src/app/api/companies/cnpj/[cnpj]/refresh/route.ts) |
-| `/api/companies/document-signatories` | GET | `LEGACY_BASELINE` | [src/app/api/companies/document-signatories/route.ts](../../src/app/api/companies/document-signatories/route.ts) |
+| `/api/collaborator/schedule` | GET ✓ | `CONTRACTED` | [src/app/api/collaborator/schedule/route.ts](../../src/app/api/collaborator/schedule/route.ts) |
+| `/api/companies` | POST ✓ | `CONTRACTED` | [src/app/api/companies/route.ts](../../src/app/api/companies/route.ts) |
+| `/api/companies/[id]` | PUT ✓ | `CONTRACTED` | [src/app/api/companies/[id]/route.ts](../../src/app/api/companies/[id]/route.ts) |
+| `/api/companies/[id]/consultation-history` | GET ✓ | `CONTRACTED` | [src/app/api/companies/[id]/consultation-history/route.ts](../../src/app/api/companies/[id]/consultation-history/route.ts) |
+| `/api/companies/cnpj/[cnpj]` | GET ✓ | `CONTRACTED` | [src/app/api/companies/cnpj/[cnpj]/route.ts](../../src/app/api/companies/cnpj/[cnpj]/route.ts) |
+| `/api/companies/cnpj/[cnpj]/refresh` | POST ✓ | `CONTRACTED` | [src/app/api/companies/cnpj/[cnpj]/refresh/route.ts](../../src/app/api/companies/cnpj/[cnpj]/refresh/route.ts) |
+| `/api/companies/document-signatories` | GET ✓ | `CONTRACTED` | [src/app/api/companies/document-signatories/route.ts](../../src/app/api/companies/document-signatories/route.ts) |
 | `/api/dashboard/layouts` | DELETE ✓, GET ✓, PATCH ✓, PUT ✓ | `CONTRACTED` | [src/app/api/dashboard/layouts/route.ts](../../src/app/api/dashboard/layouts/route.ts) |
 | `/api/dev/transport-voucher-templates/[kind]` | GET ✓ | `CONTRACTED` | [src/app/api/dev/transport-voucher-templates/[kind]/route.ts](../../src/app/api/dev/transport-voucher-templates/[kind]/route.ts) |
 | `/api/documents/archive/generated` | GET ✓ | `CONTRACTED` | [src/app/api/documents/archive/generated/route.ts](../../src/app/api/documents/archive/generated/route.ts) |
 | `/api/documents/archive/sources/[source]` | GET ✓ | `CONTRACTED` | [src/app/api/documents/archive/sources/[source]/route.ts](../../src/app/api/documents/archive/sources/[source]/route.ts) |
 | `/api/documents/archive/sources/[source]/file` | GET ✓ | `CONTRACTED` | [src/app/api/documents/archive/sources/[source]/file/route.ts](../../src/app/api/documents/archive/sources/[source]/file/route.ts) |
-| `/api/documents/collective-agreements` | GET, POST | `LEGACY_BASELINE` | [src/app/api/documents/collective-agreements/route.ts](../../src/app/api/documents/collective-agreements/route.ts) |
-| `/api/documents/collective-agreements/[id]` | PATCH | `LEGACY_BASELINE` | [src/app/api/documents/collective-agreements/[id]/route.ts](../../src/app/api/documents/collective-agreements/[id]/route.ts) |
-| `/api/documents/company` | DELETE, GET, POST | `LEGACY_BASELINE` | [src/app/api/documents/company/route.ts](../../src/app/api/documents/company/route.ts) |
-| `/api/documents/company/access` | POST | `LEGACY_BASELINE` | [src/app/api/documents/company/access/route.ts](../../src/app/api/documents/company/access/route.ts) |
-| `/api/documents/company/analyze` | POST | `LEGACY_BASELINE` | [src/app/api/documents/company/analyze/route.ts](../../src/app/api/documents/company/analyze/route.ts) |
+| `/api/documents/collective-agreements` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/collective-agreements/route.ts](../../src/app/api/documents/collective-agreements/route.ts) |
+| `/api/documents/collective-agreements/[id]` | PATCH ✓ | `CONTRACTED` | [src/app/api/documents/collective-agreements/[id]/route.ts](../../src/app/api/documents/collective-agreements/[id]/route.ts) |
+| `/api/documents/company` | DELETE ✓, GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/company/route.ts](../../src/app/api/documents/company/route.ts) |
+| `/api/documents/company/access` | POST ✓ | `CONTRACTED` | [src/app/api/documents/company/access/route.ts](../../src/app/api/documents/company/access/route.ts) |
+| `/api/documents/company/analyze` | POST ✓ | `CONTRACTED` | [src/app/api/documents/company/analyze/route.ts](../../src/app/api/documents/company/analyze/route.ts) |
 | `/api/documents/company/folder` | POST ✓ | `CONTRACTED` | [src/app/api/documents/company/folder/route.ts](../../src/app/api/documents/company/folder/route.ts) |
 | `/api/documents/company/intake` | PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/company/intake/route.ts](../../src/app/api/documents/company/intake/route.ts) |
 | `/api/documents/company/units` | GET ✓ | `CONTRACTED` | [src/app/api/documents/company/units/route.ts](../../src/app/api/documents/company/units/route.ts) |
@@ -107,25 +107,25 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/documents/editor/templates/[tid]/use` | POST ✓ | `CONTRACTED` | [src/app/api/documents/editor/templates/[tid]/use/route.ts](../../src/app/api/documents/editor/templates/[tid]/use/route.ts) |
 | `/api/documents/generate` | POST ✓ | `CONTRACTED` | [src/app/api/documents/generate/route.ts](../../src/app/api/documents/generate/route.ts) |
 | `/api/documents/generated` | GET ✓ | `CONTRACTED` | [src/app/api/documents/generated/route.ts](../../src/app/api/documents/generated/route.ts) |
-| `/api/documents/generated/[id]` | DELETE, PATCH, POST | `LEGACY_BASELINE` | [src/app/api/documents/generated/[id]/route.ts](../../src/app/api/documents/generated/[id]/route.ts) |
-| `/api/documents/generated/[id]/audit` | GET | `LEGACY_BASELINE` | [src/app/api/documents/generated/[id]/audit/route.ts](../../src/app/api/documents/generated/[id]/audit/route.ts) |
+| `/api/documents/generated/[id]` | DELETE ✓, PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/generated/[id]/route.ts](../../src/app/api/documents/generated/[id]/route.ts) |
+| `/api/documents/generated/[id]/audit` | GET ✓ | `CONTRACTED` | [src/app/api/documents/generated/[id]/audit/route.ts](../../src/app/api/documents/generated/[id]/audit/route.ts) |
 | `/api/documents/generated/[id]/file` | GET ✓ | `CONTRACTED` | [src/app/api/documents/generated/[id]/file/route.ts](../../src/app/api/documents/generated/[id]/file/route.ts) |
 | `/api/documents/generated/[id]/payment` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/generated/[id]/payment/route.ts](../../src/app/api/documents/generated/[id]/payment/route.ts) |
-| `/api/documents/generated/[id]/signature` | GET, POST | `LEGACY_BASELINE` | [src/app/api/documents/generated/[id]/signature/route.ts](../../src/app/api/documents/generated/[id]/signature/route.ts) |
+| `/api/documents/generated/[id]/signature` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/generated/[id]/signature/route.ts](../../src/app/api/documents/generated/[id]/signature/route.ts) |
 | `/api/documents/generator/parties` | GET ✓ | `CONTRACTED` | [src/app/api/documents/generator/parties/route.ts](../../src/app/api/documents/generator/parties/route.ts) |
-| `/api/documents/generator/templates` | GET | `LEGACY_BASELINE` | [src/app/api/documents/generator/templates/route.ts](../../src/app/api/documents/generator/templates/route.ts) |
+| `/api/documents/generator/templates` | GET ✓ | `CONTRACTED` | [src/app/api/documents/generator/templates/route.ts](../../src/app/api/documents/generator/templates/route.ts) |
 | `/api/documents/history` | GET ✓ | `CONTRACTED` | [src/app/api/documents/history/route.ts](../../src/app/api/documents/history/route.ts) |
-| `/api/documents/templates` | GET, POST | `LEGACY_BASELINE` | [src/app/api/documents/templates/route.ts](../../src/app/api/documents/templates/route.ts) |
-| `/api/documents/templates/[id]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/route.ts](../../src/app/api/documents/templates/[id]/route.ts) |
-| `/api/documents/templates/[id]/ai-plan` | GET, PATCH, POST | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/ai-plan/route.ts](../../src/app/api/documents/templates/[id]/ai-plan/route.ts) |
-| `/api/documents/templates/[id]/editable-version` | POST | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/editable-version/route.ts](../../src/app/api/documents/templates/[id]/editable-version/route.ts) |
-| `/api/documents/templates/[id]/editor` | GET, POST | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/editor/route.ts](../../src/app/api/documents/templates/[id]/editor/route.ts) |
-| `/api/documents/templates/[id]/file` | POST | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/file/route.ts](../../src/app/api/documents/templates/[id]/file/route.ts) |
-| `/api/documents/templates/[id]/integrity` | POST | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/integrity/route.ts](../../src/app/api/documents/templates/[id]/integrity/route.ts) |
-| `/api/documents/templates/[id]/preview` | GET | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/preview/route.ts](../../src/app/api/documents/templates/[id]/preview/route.ts) |
-| `/api/documents/templates/[id]/source` | GET | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/source/route.ts](../../src/app/api/documents/templates/[id]/source/route.ts) |
-| `/api/documents/templates/[id]/text` | GET | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/text/route.ts](../../src/app/api/documents/templates/[id]/text/route.ts) |
-| `/api/documents/templates/[id]/workflow` | PATCH | `LEGACY_BASELINE` | [src/app/api/documents/templates/[id]/workflow/route.ts](../../src/app/api/documents/templates/[id]/workflow/route.ts) |
+| `/api/documents/templates` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/templates/route.ts](../../src/app/api/documents/templates/route.ts) |
+| `/api/documents/templates/[id]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/route.ts](../../src/app/api/documents/templates/[id]/route.ts) |
+| `/api/documents/templates/[id]/ai-plan` | GET ✓, PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/ai-plan/route.ts](../../src/app/api/documents/templates/[id]/ai-plan/route.ts) |
+| `/api/documents/templates/[id]/editable-version` | POST ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/editable-version/route.ts](../../src/app/api/documents/templates/[id]/editable-version/route.ts) |
+| `/api/documents/templates/[id]/editor` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/editor/route.ts](../../src/app/api/documents/templates/[id]/editor/route.ts) |
+| `/api/documents/templates/[id]/file` | POST ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/file/route.ts](../../src/app/api/documents/templates/[id]/file/route.ts) |
+| `/api/documents/templates/[id]/integrity` | POST ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/integrity/route.ts](../../src/app/api/documents/templates/[id]/integrity/route.ts) |
+| `/api/documents/templates/[id]/preview` | GET ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/preview/route.ts](../../src/app/api/documents/templates/[id]/preview/route.ts) |
+| `/api/documents/templates/[id]/source` | GET ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/source/route.ts](../../src/app/api/documents/templates/[id]/source/route.ts) |
+| `/api/documents/templates/[id]/text` | GET ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/text/route.ts](../../src/app/api/documents/templates/[id]/text/route.ts) |
+| `/api/documents/templates/[id]/workflow` | PATCH ✓ | `CONTRACTED` | [src/app/api/documents/templates/[id]/workflow/route.ts](../../src/app/api/documents/templates/[id]/workflow/route.ts) |
 | `/api/documents/work-items` | GET ✓ | `CONTRACTED` | [src/app/api/documents/work-items/route.ts](../../src/app/api/documents/work-items/route.ts) |
 | `/api/dp/absence-availability/[requestId]/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/dp/absence-availability/[requestId]/reconcile/route.ts](../../src/app/api/dp/absence-availability/[requestId]/reconcile/route.ts) |
 | `/api/dp/absence-coverage/[requestId]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/absence-coverage/[requestId]/route.ts](../../src/app/api/dp/absence-coverage/[requestId]/route.ts) |
@@ -139,8 +139,8 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/dp/mobile-schedule` | GET ✓ | `CONTRACTED` | [src/app/api/dp/mobile-schedule/route.ts](../../src/app/api/dp/mobile-schedule/route.ts) |
 | `/api/dp/natasha/availability` | GET ✓ | `CONTRACTED` | [src/app/api/dp/natasha/availability/route.ts](../../src/app/api/dp/natasha/availability/route.ts) |
 | `/api/dp/natasha/journeys` | GET ✓ | `CONTRACTED` | [src/app/api/dp/natasha/journeys/route.ts](../../src/app/api/dp/natasha/journeys/route.ts) |
-| `/api/dp/natasha/shift-definitions` | GET | `LEGACY_BASELINE` | [src/app/api/dp/natasha/shift-definitions/route.ts](../../src/app/api/dp/natasha/shift-definitions/route.ts) |
-| `/api/dp/natasha/team` | GET | `LEGACY_BASELINE` | [src/app/api/dp/natasha/team/route.ts](../../src/app/api/dp/natasha/team/route.ts) |
+| `/api/dp/natasha/shift-definitions` | GET ✓ | `CONTRACTED` | [src/app/api/dp/natasha/shift-definitions/route.ts](../../src/app/api/dp/natasha/shift-definitions/route.ts) |
+| `/api/dp/natasha/team` | GET ✓ | `CONTRACTED` | [src/app/api/dp/natasha/team/route.ts](../../src/app/api/dp/natasha/team/route.ts) |
 | `/api/dp/payroll-contacts` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/dp/payroll-contacts/route.ts](../../src/app/api/dp/payroll-contacts/route.ts) |
 | `/api/dp/payroll-contacts/options` | GET ✓ | `CONTRACTED` | [src/app/api/dp/payroll-contacts/options/route.ts](../../src/app/api/dp/payroll-contacts/options/route.ts) |
 | `/api/dp/payroll-cycles` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/payroll-cycles/route.ts](../../src/app/api/dp/payroll-cycles/route.ts) |
@@ -167,7 +167,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/dp/schedules/[scheduleId]` | DELETE ✓, GET ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/route.ts](../../src/app/api/dp/schedules/[scheduleId]/route.ts) |
 | `/api/dp/schedules/[scheduleId]/absences` | GET ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/absences/route.ts](../../src/app/api/dp/schedules/[scheduleId]/absences/route.ts) |
 | `/api/dp/schedules/[scheduleId]/coverage-demands/[date]` | PATCH ✓, PUT ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/coverage-demands/[date]/route.ts](../../src/app/api/dp/schedules/[scheduleId]/coverage-demands/[date]/route.ts) |
-| `/api/dp/schedules/[scheduleId]/day-offs` | DELETE, POST | `LEGACY_BASELINE` | [src/app/api/dp/schedules/[scheduleId]/day-offs/route.ts](../../src/app/api/dp/schedules/[scheduleId]/day-offs/route.ts) |
+| `/api/dp/schedules/[scheduleId]/day-offs` | DELETE ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/day-offs/route.ts](../../src/app/api/dp/schedules/[scheduleId]/day-offs/route.ts) |
 | `/api/dp/schedules/[scheduleId]/day-offs/local` | DELETE ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/day-offs/local/route.ts](../../src/app/api/dp/schedules/[scheduleId]/day-offs/local/route.ts) |
 | `/api/dp/schedules/[scheduleId]/draft-shifts` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/draft-shifts/route.ts](../../src/app/api/dp/schedules/[scheduleId]/draft-shifts/route.ts) |
 | `/api/dp/schedules/[scheduleId]/draft-shifts/day-off` | PATCH ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/draft-shifts/day-off/route.ts](../../src/app/api/dp/schedules/[scheduleId]/draft-shifts/day-off/route.ts) |
@@ -177,7 +177,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/dp/schedules/[scheduleId]/shifts` | GET ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/shifts/route.ts](../../src/app/api/dp/schedules/[scheduleId]/shifts/route.ts) |
 | `/api/dp/schedules/[scheduleId]/shifts/[shiftId]` | DELETE ✓, PATCH ✓, PUT ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/shifts/[shiftId]/route.ts](../../src/app/api/dp/schedules/[scheduleId]/shifts/[shiftId]/route.ts) |
 | `/api/dp/schedules/[scheduleId]/shifts/bulk` | POST ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/shifts/bulk/route.ts](../../src/app/api/dp/schedules/[scheduleId]/shifts/bulk/route.ts) |
-| `/api/dp/schedules/[scheduleId]/vacations` | GET | `LEGACY_BASELINE` | [src/app/api/dp/schedules/[scheduleId]/vacations/route.ts](../../src/app/api/dp/schedules/[scheduleId]/vacations/route.ts) |
+| `/api/dp/schedules/[scheduleId]/vacations` | GET ✓ | `CONTRACTED` | [src/app/api/dp/schedules/[scheduleId]/vacations/route.ts](../../src/app/api/dp/schedules/[scheduleId]/vacations/route.ts) |
 | `/api/dp/schedules/manual-journey` | POST ✓ | `CONTRACTED` | [src/app/api/dp/schedules/manual-journey/route.ts](../../src/app/api/dp/schedules/manual-journey/route.ts) |
 | `/api/dp/service-providers` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/service-providers/route.ts](../../src/app/api/dp/service-providers/route.ts) |
 | `/api/dp/service-providers/closures` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/service-providers/closures/route.ts](../../src/app/api/dp/service-providers/closures/route.ts) |
@@ -229,47 +229,47 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/dp/time/overtime-policies/[id]` | DELETE ✓, GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/dp/time/overtime-policies/[id]/route.ts](../../src/app/api/dp/time/overtime-policies/[id]/route.ts) |
 | `/api/dp/time/shifts` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/time/shifts/route.ts](../../src/app/api/dp/time/shifts/route.ts) |
 | `/api/dp/time/shifts/[id]` | DELETE ✓, GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/dp/time/shifts/[id]/route.ts](../../src/app/api/dp/time/shifts/[id]/route.ts) |
-| `/api/dp/unit-groups` | POST | `LEGACY_BASELINE` | [src/app/api/dp/unit-groups/route.ts](../../src/app/api/dp/unit-groups/route.ts) |
-| `/api/dp/unit-groups/[groupId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/dp/unit-groups/[groupId]/route.ts](../../src/app/api/dp/unit-groups/[groupId]/route.ts) |
-| `/api/dp/unit-organizations` | POST | `LEGACY_BASELINE` | [src/app/api/dp/unit-organizations/route.ts](../../src/app/api/dp/unit-organizations/route.ts) |
-| `/api/dp/unit-organizations/[organizationId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/dp/unit-organizations/[organizationId]/route.ts](../../src/app/api/dp/unit-organizations/[organizationId]/route.ts) |
-| `/api/dp/units` | POST | `LEGACY_BASELINE` | [src/app/api/dp/units/route.ts](../../src/app/api/dp/units/route.ts) |
-| `/api/dp/units/[unitId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/dp/units/[unitId]/route.ts](../../src/app/api/dp/units/[unitId]/route.ts) |
+| `/api/dp/unit-groups` | POST ✓ | `CONTRACTED` | [src/app/api/dp/unit-groups/route.ts](../../src/app/api/dp/unit-groups/route.ts) |
+| `/api/dp/unit-groups/[groupId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/dp/unit-groups/[groupId]/route.ts](../../src/app/api/dp/unit-groups/[groupId]/route.ts) |
+| `/api/dp/unit-organizations` | POST ✓ | `CONTRACTED` | [src/app/api/dp/unit-organizations/route.ts](../../src/app/api/dp/unit-organizations/route.ts) |
+| `/api/dp/unit-organizations/[organizationId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/dp/unit-organizations/[organizationId]/route.ts](../../src/app/api/dp/unit-organizations/[organizationId]/route.ts) |
+| `/api/dp/units` | POST ✓ | `CONTRACTED` | [src/app/api/dp/units/route.ts](../../src/app/api/dp/units/route.ts) |
+| `/api/dp/units/[unitId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/dp/units/[unitId]/route.ts](../../src/app/api/dp/units/[unitId]/route.ts) |
 | `/api/dp/units/[unitId]/time-zone` | PATCH ✓ | `CONTRACTED` | [src/app/api/dp/units/[unitId]/time-zone/route.ts](../../src/app/api/dp/units/[unitId]/time-zone/route.ts) |
-| `/api/dp/vacations` | GET, POST | `LEGACY_BASELINE` | [src/app/api/dp/vacations/route.ts](../../src/app/api/dp/vacations/route.ts) |
+| `/api/dp/vacations` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/dp/vacations/route.ts](../../src/app/api/dp/vacations/route.ts) |
 | `/api/dp/vacations/[vacationId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/route.ts](../../src/app/api/dp/vacations/[vacationId]/route.ts) |
-| `/api/dp/vacations/[vacationId]/assets/[kind]` | GET | `LEGACY_BASELINE` | [src/app/api/dp/vacations/[vacationId]/assets/[kind]/route.ts](../../src/app/api/dp/vacations/[vacationId]/assets/[kind]/route.ts) |
-| `/api/dp/vacations/[vacationId]/events` | GET | `LEGACY_BASELINE` | [src/app/api/dp/vacations/[vacationId]/events/route.ts](../../src/app/api/dp/vacations/[vacationId]/events/route.ts) |
-| `/api/dp/vacations/[vacationId]/notice` | GET | `LEGACY_BASELINE` | [src/app/api/dp/vacations/[vacationId]/notice/route.ts](../../src/app/api/dp/vacations/[vacationId]/notice/route.ts) |
-| `/api/dp/vacations/[vacationId]/receipt-documents/[documentId]` | GET | `LEGACY_BASELINE` | [src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts](../../src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts) |
-| `/api/financial/accounts` | DELETE, PATCH, POST | `LEGACY_BASELINE` | [src/app/api/financial/accounts/route.ts](../../src/app/api/financial/accounts/route.ts) |
+| `/api/dp/vacations/[vacationId]/assets/[kind]` | GET ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/assets/[kind]/route.ts](../../src/app/api/dp/vacations/[vacationId]/assets/[kind]/route.ts) |
+| `/api/dp/vacations/[vacationId]/events` | GET ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/events/route.ts](../../src/app/api/dp/vacations/[vacationId]/events/route.ts) |
+| `/api/dp/vacations/[vacationId]/notice` | GET ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/notice/route.ts](../../src/app/api/dp/vacations/[vacationId]/notice/route.ts) |
+| `/api/dp/vacations/[vacationId]/receipt-documents/[documentId]` | GET ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts](../../src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts) |
+| `/api/financial/accounts` | DELETE ✓, PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/accounts/route.ts](../../src/app/api/financial/accounts/route.ts) |
 | `/api/financial/acquirer-fees` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/acquirer-fees/route.ts](../../src/app/api/financial/acquirer-fees/route.ts) |
-| `/api/financial/agent` | POST | `LEGACY_BASELINE` | [src/app/api/financial/agent/route.ts](../../src/app/api/financial/agent/route.ts) |
-| `/api/financial/analysis-routines` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/analysis-routines/route.ts](../../src/app/api/financial/analysis-routines/route.ts) |
-| `/api/financial/analysis-routines/scheduler` | POST | `LEGACY_BASELINE` | [src/app/api/financial/analysis-routines/scheduler/route.ts](../../src/app/api/financial/analysis-routines/scheduler/route.ts) |
+| `/api/financial/agent` | POST ✓ | `CONTRACTED` | [src/app/api/financial/agent/route.ts](../../src/app/api/financial/agent/route.ts) |
+| `/api/financial/analysis-routines` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/analysis-routines/route.ts](../../src/app/api/financial/analysis-routines/route.ts) |
+| `/api/financial/analysis-routines/scheduler` | POST ✓ | `CONTRACTED` | [src/app/api/financial/analysis-routines/scheduler/route.ts](../../src/app/api/financial/analysis-routines/scheduler/route.ts) |
 | `/api/financial/beneficiaries` | GET ✓ | `CONTRACTED` | [src/app/api/financial/beneficiaries/route.ts](../../src/app/api/financial/beneficiaries/route.ts) |
 | `/api/financial/beneficiaries/entities/[entityId]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/financial/beneficiaries/entities/[entityId]/route.ts](../../src/app/api/financial/beneficiaries/entities/[entityId]/route.ts) |
-| `/api/financial/bootstrap` | POST | `LEGACY_BASELINE` | [src/app/api/financial/bootstrap/route.ts](../../src/app/api/financial/bootstrap/route.ts) |
-| `/api/financial/budget-inputs` | GET | `LEGACY_BASELINE` | [src/app/api/financial/budget-inputs/route.ts](../../src/app/api/financial/budget-inputs/route.ts) |
-| `/api/financial/budget-projects` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/budget-projects/route.ts](../../src/app/api/financial/budget-projects/route.ts) |
-| `/api/financial/budget-projects/[id]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/financial/budget-projects/[id]/route.ts](../../src/app/api/financial/budget-projects/[id]/route.ts) |
-| `/api/financial/budget-projects/[id]/candidates` | GET | `LEGACY_BASELINE` | [src/app/api/financial/budget-projects/[id]/candidates/route.ts](../../src/app/api/financial/budget-projects/[id]/candidates/route.ts) |
-| `/api/financial/budget-projects/[id]/expenses` | DELETE, POST | `LEGACY_BASELINE` | [src/app/api/financial/budget-projects/[id]/expenses/route.ts](../../src/app/api/financial/budget-projects/[id]/expenses/route.ts) |
-| `/api/financial/budget-projects/[id]/stages` | POST | `LEGACY_BASELINE` | [src/app/api/financial/budget-projects/[id]/stages/route.ts](../../src/app/api/financial/budget-projects/[id]/stages/route.ts) |
-| `/api/financial/budget-rules` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/budget-rules/route.ts](../../src/app/api/financial/budget-rules/route.ts) |
-| `/api/financial/budget-rules/[id]` | PATCH | `LEGACY_BASELINE` | [src/app/api/financial/budget-rules/[id]/route.ts](../../src/app/api/financial/budget-rules/[id]/route.ts) |
-| `/api/financial/budget-rules/generate` | POST | `LEGACY_BASELINE` | [src/app/api/financial/budget-rules/generate/route.ts](../../src/app/api/financial/budget-rules/generate/route.ts) |
-| `/api/financial/budget-rules/preview` | POST | `LEGACY_BASELINE` | [src/app/api/financial/budget-rules/preview/route.ts](../../src/app/api/financial/budget-rules/preview/route.ts) |
-| `/api/financial/budgets` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/budgets/route.ts](../../src/app/api/financial/budgets/route.ts) |
-| `/api/financial/budgets/[id]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/financial/budgets/[id]/route.ts](../../src/app/api/financial/budgets/[id]/route.ts) |
-| `/api/financial/budgets/[id]/coverage` | POST | `LEGACY_BASELINE` | [src/app/api/financial/budgets/[id]/coverage/route.ts](../../src/app/api/financial/budgets/[id]/coverage/route.ts) |
-| `/api/financial/budgets/cash-projections` | GET | `LEGACY_BASELINE` | [src/app/api/financial/budgets/cash-projections/route.ts](../../src/app/api/financial/budgets/cash-projections/route.ts) |
-| `/api/financial/budgets/centers` | GET | `LEGACY_BASELINE` | [src/app/api/financial/budgets/centers/route.ts](../../src/app/api/financial/budgets/centers/route.ts) |
-| `/api/financial/budgets/forecast-conversion` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/budgets/forecast-conversion/route.ts](../../src/app/api/financial/budgets/forecast-conversion/route.ts) |
-| `/api/financial/budgets/person-references` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/budgets/person-references/route.ts](../../src/app/api/financial/budgets/person-references/route.ts) |
-| `/api/financial/card-statements/[statementId]/reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/financial/card-statements/[statementId]/reconcile/route.ts](../../src/app/api/financial/card-statements/[statementId]/reconcile/route.ts) |
-| `/api/financial/card-statements/import` | POST | `LEGACY_BASELINE` | [src/app/api/financial/card-statements/import/route.ts](../../src/app/api/financial/card-statements/import/route.ts) |
-| `/api/financial/card-statements/import-preview` | POST | `LEGACY_BASELINE` | [src/app/api/financial/card-statements/import-preview/route.ts](../../src/app/api/financial/card-statements/import-preview/route.ts) |
+| `/api/financial/bootstrap` | POST ✓ | `CONTRACTED` | [src/app/api/financial/bootstrap/route.ts](../../src/app/api/financial/bootstrap/route.ts) |
+| `/api/financial/budget-inputs` | GET ✓ | `CONTRACTED` | [src/app/api/financial/budget-inputs/route.ts](../../src/app/api/financial/budget-inputs/route.ts) |
+| `/api/financial/budget-projects` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/budget-projects/route.ts](../../src/app/api/financial/budget-projects/route.ts) |
+| `/api/financial/budget-projects/[id]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/financial/budget-projects/[id]/route.ts](../../src/app/api/financial/budget-projects/[id]/route.ts) |
+| `/api/financial/budget-projects/[id]/candidates` | GET ✓ | `CONTRACTED` | [src/app/api/financial/budget-projects/[id]/candidates/route.ts](../../src/app/api/financial/budget-projects/[id]/candidates/route.ts) |
+| `/api/financial/budget-projects/[id]/expenses` | DELETE ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/budget-projects/[id]/expenses/route.ts](../../src/app/api/financial/budget-projects/[id]/expenses/route.ts) |
+| `/api/financial/budget-projects/[id]/stages` | POST ✓ | `CONTRACTED` | [src/app/api/financial/budget-projects/[id]/stages/route.ts](../../src/app/api/financial/budget-projects/[id]/stages/route.ts) |
+| `/api/financial/budget-rules` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/budget-rules/route.ts](../../src/app/api/financial/budget-rules/route.ts) |
+| `/api/financial/budget-rules/[id]` | PATCH ✓ | `CONTRACTED` | [src/app/api/financial/budget-rules/[id]/route.ts](../../src/app/api/financial/budget-rules/[id]/route.ts) |
+| `/api/financial/budget-rules/generate` | POST ✓ | `CONTRACTED` | [src/app/api/financial/budget-rules/generate/route.ts](../../src/app/api/financial/budget-rules/generate/route.ts) |
+| `/api/financial/budget-rules/preview` | POST ✓ | `CONTRACTED` | [src/app/api/financial/budget-rules/preview/route.ts](../../src/app/api/financial/budget-rules/preview/route.ts) |
+| `/api/financial/budgets` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/budgets/route.ts](../../src/app/api/financial/budgets/route.ts) |
+| `/api/financial/budgets/[id]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/financial/budgets/[id]/route.ts](../../src/app/api/financial/budgets/[id]/route.ts) |
+| `/api/financial/budgets/[id]/coverage` | POST ✓ | `CONTRACTED` | [src/app/api/financial/budgets/[id]/coverage/route.ts](../../src/app/api/financial/budgets/[id]/coverage/route.ts) |
+| `/api/financial/budgets/cash-projections` | GET ✓ | `CONTRACTED` | [src/app/api/financial/budgets/cash-projections/route.ts](../../src/app/api/financial/budgets/cash-projections/route.ts) |
+| `/api/financial/budgets/centers` | GET ✓ | `CONTRACTED` | [src/app/api/financial/budgets/centers/route.ts](../../src/app/api/financial/budgets/centers/route.ts) |
+| `/api/financial/budgets/forecast-conversion` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/budgets/forecast-conversion/route.ts](../../src/app/api/financial/budgets/forecast-conversion/route.ts) |
+| `/api/financial/budgets/person-references` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/budgets/person-references/route.ts](../../src/app/api/financial/budgets/person-references/route.ts) |
+| `/api/financial/card-statements/[statementId]/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/financial/card-statements/[statementId]/reconcile/route.ts](../../src/app/api/financial/card-statements/[statementId]/reconcile/route.ts) |
+| `/api/financial/card-statements/import` | POST ✓ | `CONTRACTED` | [src/app/api/financial/card-statements/import/route.ts](../../src/app/api/financial/card-statements/import/route.ts) |
+| `/api/financial/card-statements/import-preview` | POST ✓ | `CONTRACTED` | [src/app/api/financial/card-statements/import-preview/route.ts](../../src/app/api/financial/card-statements/import-preview/route.ts) |
 | `/api/financial/cash-audit/catalog` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cash-audit/catalog/route.ts](../../src/app/api/financial/cash-audit/catalog/route.ts) |
 | `/api/financial/cash-audit/config` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/financial/cash-audit/config/route.ts](../../src/app/api/financial/cash-audit/config/route.ts) |
 | `/api/financial/cash-audit/sagas/[sourceId]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-audit/sagas/[sourceId]/route.ts](../../src/app/api/financial/cash-audit/sagas/[sourceId]/route.ts) |
@@ -300,40 +300,40 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/cash-counting-sessions/[sessionId]/finish` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/finish/route.ts) |
 | `/api/financial/cash-counting-sessions/[sessionId]/operators` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/operators/route.ts) |
 | `/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts](../../src/app/api/financial/cash-counting-sessions/[sessionId]/operators/[id]/correction/route.ts) |
-| `/api/financial/cash-deposits` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/route.ts](../../src/app/api/financial/cash-deposits/route.ts) |
-| `/api/financial/cash-deposits/[batchId]` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/[batchId]/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/route.ts) |
+| `/api/financial/cash-deposits` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/route.ts](../../src/app/api/financial/cash-deposits/route.ts) |
+| `/api/financial/cash-deposits/[batchId]` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/route.ts) |
 | `/api/financial/cash-deposits/[batchId]/assemble` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/assemble/route.ts) |
-| `/api/financial/cash-deposits/[batchId]/cancel` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts) |
-| `/api/financial/cash-deposits/[batchId]/coins` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/[batchId]/coins/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/coins/route.ts) |
+| `/api/financial/cash-deposits/[batchId]/cancel` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/cancel/route.ts) |
+| `/api/financial/cash-deposits/[batchId]/coins` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/coins/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/coins/route.ts) |
 | `/api/financial/cash-deposits/[batchId]/issue` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/issue/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/issue/route.ts) |
-| `/api/financial/cash-deposits/[batchId]/pdf` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/[batchId]/pdf/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/pdf/route.ts) |
+| `/api/financial/cash-deposits/[batchId]/pdf` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/pdf/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/pdf/route.ts) |
 | `/api/financial/cash-deposits/[batchId]/refresh` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/[batchId]/refresh/route.ts](../../src/app/api/financial/cash-deposits/[batchId]/refresh/route.ts) |
-| `/api/financial/cash-deposits/adjustments/allocate` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/adjustments/allocate/route.ts](../../src/app/api/financial/cash-deposits/adjustments/allocate/route.ts) |
-| `/api/financial/cash-deposits/coins/exchange` | POST | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/coins/exchange/route.ts](../../src/app/api/financial/cash-deposits/coins/exchange/route.ts) |
+| `/api/financial/cash-deposits/adjustments/allocate` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/adjustments/allocate/route.ts](../../src/app/api/financial/cash-deposits/adjustments/allocate/route.ts) |
+| `/api/financial/cash-deposits/coins/exchange` | POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/coins/exchange/route.ts](../../src/app/api/financial/cash-deposits/coins/exchange/route.ts) |
 | `/api/financial/cash-deposits/inter/webhook` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/inter/webhook/route.ts](../../src/app/api/financial/cash-deposits/inter/webhook/route.ts) |
-| `/api/financial/cash-deposits/reports` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/reports/route.ts](../../src/app/api/financial/cash-deposits/reports/route.ts) |
-| `/api/financial/cash-deposits/reports/export` | GET | `LEGACY_BASELINE` | [src/app/api/financial/cash-deposits/reports/export/route.ts](../../src/app/api/financial/cash-deposits/reports/export/route.ts) |
+| `/api/financial/cash-deposits/reports` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/reports/route.ts](../../src/app/api/financial/cash-deposits/reports/route.ts) |
+| `/api/financial/cash-deposits/reports/export` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cash-deposits/reports/export/route.ts](../../src/app/api/financial/cash-deposits/reports/export/route.ts) |
 | `/api/financial/cash-flow-study` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cash-flow-study/route.ts](../../src/app/api/financial/cash-flow-study/route.ts) |
 | `/api/financial/cli-provisions` | GET ✓ | `CONTRACTED` | [src/app/api/financial/cli-provisions/route.ts](../../src/app/api/financial/cli-provisions/route.ts) |
-| `/api/financial/data` | GET | `LEGACY_BASELINE` | [src/app/api/financial/data/route.ts](../../src/app/api/financial/data/route.ts) |
+| `/api/financial/data` | GET ✓ | `CONTRACTED` | [src/app/api/financial/data/route.ts](../../src/app/api/financial/data/route.ts) |
 | `/api/financial/document-counterparties` | GET ✓ | `CONTRACTED` | [src/app/api/financial/document-counterparties/route.ts](../../src/app/api/financial/document-counterparties/route.ts) |
-| `/api/financial/dre/cmv-closure` | POST | `LEGACY_BASELINE` | [src/app/api/financial/dre/cmv-closure/route.ts](../../src/app/api/financial/dre/cmv-closure/route.ts) |
+| `/api/financial/dre/cmv-closure` | POST ✓ | `CONTRACTED` | [src/app/api/financial/dre/cmv-closure/route.ts](../../src/app/api/financial/dre/cmv-closure/route.ts) |
 | `/api/financial/dre/export` | POST ✓ | `CONTRACTED` | [src/app/api/financial/dre/export/route.ts](../../src/app/api/financial/dre/export/route.ts) |
-| `/api/financial/dre/source-data` | GET | `LEGACY_BASELINE` | [src/app/api/financial/dre/source-data/route.ts](../../src/app/api/financial/dre/source-data/route.ts) |
-| `/api/financial/dre/stock-cmv` | GET | `LEGACY_BASELINE` | [src/app/api/financial/dre/stock-cmv/route.ts](../../src/app/api/financial/dre/stock-cmv/route.ts) |
-| `/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]` | PATCH | `LEGACY_BASELINE` | [src/app/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]/route.ts](../../src/app/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]/route.ts) |
+| `/api/financial/dre/source-data` | GET ✓ | `CONTRACTED` | [src/app/api/financial/dre/source-data/route.ts](../../src/app/api/financial/dre/source-data/route.ts) |
+| `/api/financial/dre/stock-cmv` | GET ✓ | `CONTRACTED` | [src/app/api/financial/dre/stock-cmv/route.ts](../../src/app/api/financial/dre/stock-cmv/route.ts) |
+| `/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]/route.ts](../../src/app/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]/route.ts) |
 | `/api/financial/expenses/[expenseId]/boleto` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/boleto/route.ts](../../src/app/api/financial/expenses/[expenseId]/boleto/route.ts) |
 | `/api/financial/expenses/[expenseId]/boleto/payment` | POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/boleto/payment/route.ts](../../src/app/api/financial/expenses/[expenseId]/boleto/payment/route.ts) |
 | `/api/financial/expenses/[expenseId]/consultancy-pix` | POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/consultancy-pix/route.ts](../../src/app/api/financial/expenses/[expenseId]/consultancy-pix/route.ts) |
 | `/api/financial/expenses/[expenseId]/invoice-files` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/invoice-files/route.ts](../../src/app/api/financial/expenses/[expenseId]/invoice-files/route.ts) |
 | `/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]` | GET ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]/route.ts](../../src/app/api/financial/expenses/[expenseId]/invoice-files/[messageId]/[fileId]/route.ts) |
 | `/api/financial/expenses/[expenseId]/payments` | POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/payments/route.ts](../../src/app/api/financial/expenses/[expenseId]/payments/route.ts) |
-| `/api/financial/expenses/[expenseId]/reconcile-provision` | POST | `LEGACY_BASELINE` | [src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts](../../src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts) |
+| `/api/financial/expenses/[expenseId]/reconcile-provision` | POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts](../../src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts) |
 | `/api/financial/expenses/[expenseId]/settlement` | GET ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/settlement/route.ts](../../src/app/api/financial/expenses/[expenseId]/settlement/route.ts) |
 | `/api/financial/expenses/[expenseId]/supplier-pix` | POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/[expenseId]/supplier-pix/route.ts](../../src/app/api/financial/expenses/[expenseId]/supplier-pix/route.ts) |
 | `/api/financial/expenses/cli-create` | PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/expenses/cli-create/route.ts](../../src/app/api/financial/expenses/cli-create/route.ts) |
 | `/api/financial/expenses/provision-series` | PATCH ✓ | `CONTRACTED` | [src/app/api/financial/expenses/provision-series/route.ts](../../src/app/api/financial/expenses/provision-series/route.ts) |
-| `/api/financial/import-sessions/[sessionId]` | PATCH | `LEGACY_BASELINE` | [src/app/api/financial/import-sessions/[sessionId]/route.ts](../../src/app/api/financial/import-sessions/[sessionId]/route.ts) |
+| `/api/financial/import-sessions/[sessionId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/financial/import-sessions/[sessionId]/route.ts](../../src/app/api/financial/import-sessions/[sessionId]/route.ts) |
 | `/api/financial/inbox` | GET ✓ | `CONTRACTED` | [src/app/api/financial/inbox/route.ts](../../src/app/api/financial/inbox/route.ts) |
 | `/api/financial/inbox/[id]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/financial/inbox/[id]/route.ts](../../src/app/api/financial/inbox/[id]/route.ts) |
 | `/api/financial/inbox/[id]/analyze` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inbox/[id]/analyze/route.ts](../../src/app/api/financial/inbox/[id]/analyze/route.ts) |
@@ -353,7 +353,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/inbox/mobile-upload/status` | GET ✓ | `CONTRACTED` | [src/app/api/financial/inbox/mobile-upload/status/route.ts](../../src/app/api/financial/inbox/mobile-upload/status/route.ts) |
 | `/api/financial/inbox/settings` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/financial/inbox/settings/route.ts](../../src/app/api/financial/inbox/settings/route.ts) |
 | `/api/financial/inter-credit-decisions` | POST ✓ | `CONTRACTED` | [src/app/api/financial/inter-credit-decisions/route.ts](../../src/app/api/financial/inter-credit-decisions/route.ts) |
-| `/api/financial/management-analysis` | POST | `LEGACY_BASELINE` | [src/app/api/financial/management-analysis/route.ts](../../src/app/api/financial/management-analysis/route.ts) |
+| `/api/financial/management-analysis` | POST ✓ | `CONTRACTED` | [src/app/api/financial/management-analysis/route.ts](../../src/app/api/financial/management-analysis/route.ts) |
 | `/api/financial/month-closing` | GET ✓ | `CONTRACTED` | [src/app/api/financial/month-closing/route.ts](../../src/app/api/financial/month-closing/route.ts) |
 | `/api/financial/payment-requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/route.ts](../../src/app/api/financial/payment-requests/route.ts) |
 | `/api/financial/payment-requests/[id]/authorize` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/authorize/route.ts](../../src/app/api/financial/payment-requests/[id]/authorize/route.ts) |
@@ -364,109 +364,109 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/payment-requests/[id]/replacement-preflight` | GET ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/replacement-preflight/route.ts](../../src/app/api/financial/payment-requests/[id]/replacement-preflight/route.ts) |
 | `/api/financial/payment-requests/[id]/submit` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/submit/route.ts](../../src/app/api/financial/payment-requests/[id]/submit/route.ts) |
 | `/api/financial/payment-requests/adopt-inter` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/adopt-inter/route.ts](../../src/app/api/financial/payment-requests/adopt-inter/route.ts) |
-| `/api/financial/pdv-stone-review` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/pdv-stone-review/route.ts](../../src/app/api/financial/pdv-stone-review/route.ts) |
+| `/api/financial/pdv-stone-review` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/pdv-stone-review/route.ts](../../src/app/api/financial/pdv-stone-review/route.ts) |
 | `/api/financial/pdv-stone-review/unlinked-resolution` | POST ✓ | `CONTRACTED` | [src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts](../../src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts) |
-| `/api/financial/stone-agenda` | GET | `LEGACY_BASELINE` | [src/app/api/financial/stone-agenda/route.ts](../../src/app/api/financial/stone-agenda/route.ts) |
-| `/api/financial/stone-anticipations` | GET | `LEGACY_BASELINE` | [src/app/api/financial/stone-anticipations/route.ts](../../src/app/api/financial/stone-anticipations/route.ts) |
+| `/api/financial/stone-agenda` | GET ✓ | `CONTRACTED` | [src/app/api/financial/stone-agenda/route.ts](../../src/app/api/financial/stone-agenda/route.ts) |
+| `/api/financial/stone-anticipations` | GET ✓ | `CONTRACTED` | [src/app/api/financial/stone-anticipations/route.ts](../../src/app/api/financial/stone-anticipations/route.ts) |
 | `/api/financial/stone-fee-expenses` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/stone-fee-expenses/route.ts](../../src/app/api/financial/stone-fee-expenses/route.ts) |
 | `/api/financial/stone-fees` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/stone-fees/route.ts](../../src/app/api/financial/stone-fees/route.ts) |
-| `/api/financial/stone-future-receivables` | POST | `LEGACY_BASELINE` | [src/app/api/financial/stone-future-receivables/route.ts](../../src/app/api/financial/stone-future-receivables/route.ts) |
-| `/api/financial/stone-mappings` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/stone-mappings/route.ts](../../src/app/api/financial/stone-mappings/route.ts) |
-| `/api/financial/stone-portfolio` | GET, POST | `LEGACY_BASELINE` | [src/app/api/financial/stone-portfolio/route.ts](../../src/app/api/financial/stone-portfolio/route.ts) |
-| `/api/financial/stone-portfolio-cron` | POST | `LEGACY_BASELINE` | [src/app/api/financial/stone-portfolio-cron/route.ts](../../src/app/api/financial/stone-portfolio-cron/route.ts) |
-| `/api/financial/stone-receipts/reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/financial/stone-receipts/reconcile/route.ts](../../src/app/api/financial/stone-receipts/reconcile/route.ts) |
-| `/api/financial/stone-wallet-position` | GET | `LEGACY_BASELINE` | [src/app/api/financial/stone-wallet-position/route.ts](../../src/app/api/financial/stone-wallet-position/route.ts) |
-| `/api/forms/analytics/admin/aggregates/recompute` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/admin/aggregates/recompute/route.ts](../../src/app/api/forms/analytics/admin/aggregates/recompute/route.ts) |
-| `/api/forms/analytics/admin/privacy/anonymize-due` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/admin/privacy/anonymize-due/route.ts](../../src/app/api/forms/analytics/admin/privacy/anonymize-due/route.ts) |
-| `/api/forms/analytics/admin/privacy/backfill` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/admin/privacy/backfill/route.ts](../../src/app/api/forms/analytics/admin/privacy/backfill/route.ts) |
-| `/api/forms/analytics/admin/reprocess/execute` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/admin/reprocess/execute/route.ts](../../src/app/api/forms/analytics/admin/reprocess/execute/route.ts) |
-| `/api/forms/analytics/admin/reprocess/simulate` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/admin/reprocess/simulate/route.ts](../../src/app/api/forms/analytics/admin/reprocess/simulate/route.ts) |
-| `/api/forms/analytics/criteria` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/criteria/route.ts](../../src/app/api/forms/analytics/criteria/route.ts) |
-| `/api/forms/analytics/criteria/[criterionId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/criteria/[criterionId]/route.ts](../../src/app/api/forms/analytics/criteria/[criterionId]/route.ts) |
-| `/api/forms/analytics/domains` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/domains/route.ts](../../src/app/api/forms/analytics/domains/route.ts) |
-| `/api/forms/analytics/domains/[domainId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/domains/[domainId]/route.ts](../../src/app/api/forms/analytics/domains/[domainId]/route.ts) |
+| `/api/financial/stone-future-receivables` | POST ✓ | `CONTRACTED` | [src/app/api/financial/stone-future-receivables/route.ts](../../src/app/api/financial/stone-future-receivables/route.ts) |
+| `/api/financial/stone-mappings` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/stone-mappings/route.ts](../../src/app/api/financial/stone-mappings/route.ts) |
+| `/api/financial/stone-portfolio` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/stone-portfolio/route.ts](../../src/app/api/financial/stone-portfolio/route.ts) |
+| `/api/financial/stone-portfolio-cron` | POST ✓ | `CONTRACTED` | [src/app/api/financial/stone-portfolio-cron/route.ts](../../src/app/api/financial/stone-portfolio-cron/route.ts) |
+| `/api/financial/stone-receipts/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/financial/stone-receipts/reconcile/route.ts](../../src/app/api/financial/stone-receipts/reconcile/route.ts) |
+| `/api/financial/stone-wallet-position` | GET ✓ | `CONTRACTED` | [src/app/api/financial/stone-wallet-position/route.ts](../../src/app/api/financial/stone-wallet-position/route.ts) |
+| `/api/forms/analytics/admin/aggregates/recompute` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/admin/aggregates/recompute/route.ts](../../src/app/api/forms/analytics/admin/aggregates/recompute/route.ts) |
+| `/api/forms/analytics/admin/privacy/anonymize-due` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/admin/privacy/anonymize-due/route.ts](../../src/app/api/forms/analytics/admin/privacy/anonymize-due/route.ts) |
+| `/api/forms/analytics/admin/privacy/backfill` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/admin/privacy/backfill/route.ts](../../src/app/api/forms/analytics/admin/privacy/backfill/route.ts) |
+| `/api/forms/analytics/admin/reprocess/execute` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/admin/reprocess/execute/route.ts](../../src/app/api/forms/analytics/admin/reprocess/execute/route.ts) |
+| `/api/forms/analytics/admin/reprocess/simulate` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/admin/reprocess/simulate/route.ts](../../src/app/api/forms/analytics/admin/reprocess/simulate/route.ts) |
+| `/api/forms/analytics/criteria` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/criteria/route.ts](../../src/app/api/forms/analytics/criteria/route.ts) |
+| `/api/forms/analytics/criteria/[criterionId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/analytics/criteria/[criterionId]/route.ts](../../src/app/api/forms/analytics/criteria/[criterionId]/route.ts) |
+| `/api/forms/analytics/domains` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/domains/route.ts](../../src/app/api/forms/analytics/domains/route.ts) |
+| `/api/forms/analytics/domains/[domainId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/analytics/domains/[domainId]/route.ts](../../src/app/api/forms/analytics/domains/[domainId]/route.ts) |
 | `/api/forms/analytics/jobs/anonymize-due` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/jobs/anonymize-due/route.ts](../../src/app/api/forms/analytics/jobs/anonymize-due/route.ts) |
 | `/api/forms/analytics/jobs/recompute-daily` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/jobs/recompute-daily/route.ts](../../src/app/api/forms/analytics/jobs/recompute-daily/route.ts) |
-| `/api/forms/analytics/occurrences` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/route.ts](../../src/app/api/forms/analytics/occurrences/route.ts) |
-| `/api/forms/analytics/occurrences/[occurrenceId]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts) |
-| `/api/forms/analytics/occurrences/[occurrenceId]/cancel` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts) |
-| `/api/forms/analytics/occurrences/[occurrenceId]/reject-resolution` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/reject-resolution/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/reject-resolution/route.ts) |
-| `/api/forms/analytics/occurrences/[occurrenceId]/resolve` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/resolve/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/resolve/route.ts) |
-| `/api/forms/analytics/occurrences/[occurrenceId]/validate-resolution` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/validate-resolution/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/validate-resolution/route.ts) |
-| `/api/forms/analytics/occurrences/export.csv` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/occurrences/export.csv/route.ts](../../src/app/api/forms/analytics/occurrences/export.csv/route.ts) |
-| `/api/forms/analytics/results` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/results/route.ts](../../src/app/api/forms/analytics/results/route.ts) |
-| `/api/forms/analytics/results/[resultId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/results/[resultId]/route.ts](../../src/app/api/forms/analytics/results/[resultId]/route.ts) |
-| `/api/forms/analytics/retention-policies` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/retention-policies/route.ts](../../src/app/api/forms/analytics/retention-policies/route.ts) |
-| `/api/forms/analytics/retention-policies/[policyId]` | PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/retention-policies/[policyId]/route.ts](../../src/app/api/forms/analytics/retention-policies/[policyId]/route.ts) |
-| `/api/forms/analytics/seed` | POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/seed/route.ts](../../src/app/api/forms/analytics/seed/route.ts) |
-| `/api/forms/analytics/summary` | GET | `LEGACY_BASELINE` | [src/app/api/forms/analytics/summary/route.ts](../../src/app/api/forms/analytics/summary/route.ts) |
-| `/api/forms/analytics/targets` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/analytics/targets/route.ts](../../src/app/api/forms/analytics/targets/route.ts) |
-| `/api/forms/analytics/targets/[targetId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/analytics/targets/[targetId]/route.ts](../../src/app/api/forms/analytics/targets/[targetId]/route.ts) |
-| `/api/forms/bootstrap` | GET | `LEGACY_BASELINE` | [src/app/api/forms/bootstrap/route.ts](../../src/app/api/forms/bootstrap/route.ts) |
-| `/api/forms/events/trigger` | POST | `LEGACY_BASELINE` | [src/app/api/forms/events/trigger/route.ts](../../src/app/api/forms/events/trigger/route.ts) |
-| `/api/forms/executions` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/executions/route.ts](../../src/app/api/forms/executions/route.ts) |
-| `/api/forms/executions/[executionId]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/executions/[executionId]/route.ts](../../src/app/api/forms/executions/[executionId]/route.ts) |
-| `/api/forms/executions/[executionId]/claim` | POST | `LEGACY_BASELINE` | [src/app/api/forms/executions/[executionId]/claim/route.ts](../../src/app/api/forms/executions/[executionId]/claim/route.ts) |
-| `/api/forms/models` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/models/route.ts](../../src/app/api/forms/models/route.ts) |
-| `/api/forms/models/[modelId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/models/[modelId]/route.ts](../../src/app/api/forms/models/[modelId]/route.ts) |
-| `/api/forms/navigation` | GET | `LEGACY_BASELINE` | [src/app/api/forms/navigation/route.ts](../../src/app/api/forms/navigation/route.ts) |
-| `/api/forms/projects` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/projects/route.ts](../../src/app/api/forms/projects/route.ts) |
-| `/api/forms/projects/[projectId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/projects/[projectId]/route.ts](../../src/app/api/forms/projects/[projectId]/route.ts) |
-| `/api/forms/projects/ensure-units` | POST | `LEGACY_BASELINE` | [src/app/api/forms/projects/ensure-units/route.ts](../../src/app/api/forms/projects/ensure-units/route.ts) |
-| `/api/forms/scheduler` | POST | `LEGACY_BASELINE` | [src/app/api/forms/scheduler/route.ts](../../src/app/api/forms/scheduler/route.ts) |
-| `/api/forms/subtypes` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/subtypes/route.ts](../../src/app/api/forms/subtypes/route.ts) |
-| `/api/forms/subtypes/[subtypeId]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/subtypes/[subtypeId]/route.ts](../../src/app/api/forms/subtypes/[subtypeId]/route.ts) |
-| `/api/forms/templates` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/templates/route.ts](../../src/app/api/forms/templates/route.ts) |
-| `/api/forms/templates/[templateId]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/templates/[templateId]/route.ts](../../src/app/api/forms/templates/[templateId]/route.ts) |
-| `/api/forms/templates/[templateId]/application` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/templates/[templateId]/application/route.ts](../../src/app/api/forms/templates/[templateId]/application/route.ts) |
-| `/api/forms/types` | GET, POST | `LEGACY_BASELINE` | [src/app/api/forms/types/route.ts](../../src/app/api/forms/types/route.ts) |
-| `/api/forms/types/[typeId]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/forms/types/[typeId]/route.ts](../../src/app/api/forms/types/[typeId]/route.ts) |
-| `/api/forms/upload` | PATCH, POST | `LEGACY_BASELINE` | [src/app/api/forms/upload/route.ts](../../src/app/api/forms/upload/route.ts) |
+| `/api/forms/analytics/occurrences` | GET ✓ | `CONTRACTED` | [src/app/api/forms/analytics/occurrences/route.ts](../../src/app/api/forms/analytics/occurrences/route.ts) |
+| `/api/forms/analytics/occurrences/[occurrenceId]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/route.ts) |
+| `/api/forms/analytics/occurrences/[occurrenceId]/cancel` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/cancel/route.ts) |
+| `/api/forms/analytics/occurrences/[occurrenceId]/reject-resolution` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/reject-resolution/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/reject-resolution/route.ts) |
+| `/api/forms/analytics/occurrences/[occurrenceId]/resolve` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/resolve/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/resolve/route.ts) |
+| `/api/forms/analytics/occurrences/[occurrenceId]/validate-resolution` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/occurrences/[occurrenceId]/validate-resolution/route.ts](../../src/app/api/forms/analytics/occurrences/[occurrenceId]/validate-resolution/route.ts) |
+| `/api/forms/analytics/occurrences/export.csv` | GET ✓ | `CONTRACTED` | [src/app/api/forms/analytics/occurrences/export.csv/route.ts](../../src/app/api/forms/analytics/occurrences/export.csv/route.ts) |
+| `/api/forms/analytics/results` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/results/route.ts](../../src/app/api/forms/analytics/results/route.ts) |
+| `/api/forms/analytics/results/[resultId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/analytics/results/[resultId]/route.ts](../../src/app/api/forms/analytics/results/[resultId]/route.ts) |
+| `/api/forms/analytics/retention-policies` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/retention-policies/route.ts](../../src/app/api/forms/analytics/retention-policies/route.ts) |
+| `/api/forms/analytics/retention-policies/[policyId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/forms/analytics/retention-policies/[policyId]/route.ts](../../src/app/api/forms/analytics/retention-policies/[policyId]/route.ts) |
+| `/api/forms/analytics/seed` | POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/seed/route.ts](../../src/app/api/forms/analytics/seed/route.ts) |
+| `/api/forms/analytics/summary` | GET ✓ | `CONTRACTED` | [src/app/api/forms/analytics/summary/route.ts](../../src/app/api/forms/analytics/summary/route.ts) |
+| `/api/forms/analytics/targets` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/analytics/targets/route.ts](../../src/app/api/forms/analytics/targets/route.ts) |
+| `/api/forms/analytics/targets/[targetId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/analytics/targets/[targetId]/route.ts](../../src/app/api/forms/analytics/targets/[targetId]/route.ts) |
+| `/api/forms/bootstrap` | GET ✓ | `CONTRACTED` | [src/app/api/forms/bootstrap/route.ts](../../src/app/api/forms/bootstrap/route.ts) |
+| `/api/forms/events/trigger` | POST ✓ | `CONTRACTED` | [src/app/api/forms/events/trigger/route.ts](../../src/app/api/forms/events/trigger/route.ts) |
+| `/api/forms/executions` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/executions/route.ts](../../src/app/api/forms/executions/route.ts) |
+| `/api/forms/executions/[executionId]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/executions/[executionId]/route.ts](../../src/app/api/forms/executions/[executionId]/route.ts) |
+| `/api/forms/executions/[executionId]/claim` | POST ✓ | `CONTRACTED` | [src/app/api/forms/executions/[executionId]/claim/route.ts](../../src/app/api/forms/executions/[executionId]/claim/route.ts) |
+| `/api/forms/models` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/models/route.ts](../../src/app/api/forms/models/route.ts) |
+| `/api/forms/models/[modelId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/models/[modelId]/route.ts](../../src/app/api/forms/models/[modelId]/route.ts) |
+| `/api/forms/navigation` | GET ✓ | `CONTRACTED` | [src/app/api/forms/navigation/route.ts](../../src/app/api/forms/navigation/route.ts) |
+| `/api/forms/projects` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/projects/route.ts](../../src/app/api/forms/projects/route.ts) |
+| `/api/forms/projects/[projectId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/projects/[projectId]/route.ts](../../src/app/api/forms/projects/[projectId]/route.ts) |
+| `/api/forms/projects/ensure-units` | POST ✓ | `CONTRACTED` | [src/app/api/forms/projects/ensure-units/route.ts](../../src/app/api/forms/projects/ensure-units/route.ts) |
+| `/api/forms/scheduler` | POST ✓ | `CONTRACTED` | [src/app/api/forms/scheduler/route.ts](../../src/app/api/forms/scheduler/route.ts) |
+| `/api/forms/subtypes` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/subtypes/route.ts](../../src/app/api/forms/subtypes/route.ts) |
+| `/api/forms/subtypes/[subtypeId]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/subtypes/[subtypeId]/route.ts](../../src/app/api/forms/subtypes/[subtypeId]/route.ts) |
+| `/api/forms/templates` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/templates/route.ts](../../src/app/api/forms/templates/route.ts) |
+| `/api/forms/templates/[templateId]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/templates/[templateId]/route.ts](../../src/app/api/forms/templates/[templateId]/route.ts) |
+| `/api/forms/templates/[templateId]/application` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/templates/[templateId]/application/route.ts](../../src/app/api/forms/templates/[templateId]/application/route.ts) |
+| `/api/forms/types` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/types/route.ts](../../src/app/api/forms/types/route.ts) |
+| `/api/forms/types/[typeId]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/forms/types/[typeId]/route.ts](../../src/app/api/forms/types/[typeId]/route.ts) |
+| `/api/forms/upload` | PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/forms/upload/route.ts](../../src/app/api/forms/upload/route.ts) |
 | `/api/goals/employee-goals` | POST ✓ | `CONTRACTED` | [src/app/api/goals/employee-goals/route.ts](../../src/app/api/goals/employee-goals/route.ts) |
 | `/api/goals/mobile` | GET ✓ | `CONTRACTED` | [src/app/api/goals/mobile/route.ts](../../src/app/api/goals/mobile/route.ts) |
 | `/api/goals/periods/[periodId]/status` | POST ✓ | `CONTRACTED` | [src/app/api/goals/periods/[periodId]/status/route.ts](../../src/app/api/goals/periods/[periodId]/status/route.ts) |
 | `/api/goals/schedule-shifts` | GET ✓ | `CONTRACTED` | [src/app/api/goals/schedule-shifts/route.ts](../../src/app/api/goals/schedule-shifts/route.ts) |
-| `/api/hr/accountant/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/accountant/[token]/route.ts](../../src/app/api/hr/accountant/[token]/route.ts) |
+| `/api/hr/accountant/[token]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/accountant/[token]/route.ts](../../src/app/api/hr/accountant/[token]/route.ts) |
 | `/api/hr/applications/[applicationId]/soft-sales-review` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/applications/[applicationId]/soft-sales-review/route.ts](../../src/app/api/hr/applications/[applicationId]/soft-sales-review/route.ts) |
 | `/api/hr/apply` | POST ✓ | `CONTRACTED` | [src/app/api/hr/apply/route.ts](../../src/app/api/hr/apply/route.ts) |
-| `/api/hr/aso-clinics` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/aso-clinics/route.ts](../../src/app/api/hr/aso-clinics/route.ts) |
-| `/api/hr/aso/candidate/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/aso/candidate/[token]/route.ts](../../src/app/api/hr/aso/candidate/[token]/route.ts) |
-| `/api/hr/aso/clinic/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/aso/clinic/[token]/route.ts](../../src/app/api/hr/aso/clinic/[token]/route.ts) |
-| `/api/hr/bootstrap` | GET | `LEGACY_BASELINE` | [src/app/api/hr/bootstrap/route.ts](../../src/app/api/hr/bootstrap/route.ts) |
+| `/api/hr/aso-clinics` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/aso-clinics/route.ts](../../src/app/api/hr/aso-clinics/route.ts) |
+| `/api/hr/aso/candidate/[token]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/aso/candidate/[token]/route.ts](../../src/app/api/hr/aso/candidate/[token]/route.ts) |
+| `/api/hr/aso/clinic/[token]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/aso/clinic/[token]/route.ts](../../src/app/api/hr/aso/clinic/[token]/route.ts) |
+| `/api/hr/bootstrap` | GET ✓ | `CONTRACTED` | [src/app/api/hr/bootstrap/route.ts](../../src/app/api/hr/bootstrap/route.ts) |
 | `/api/hr/candidates` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/candidates/route.ts](../../src/app/api/hr/candidates/route.ts) |
 | `/api/hr/candidates/[id]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/candidates/[id]/route.ts](../../src/app/api/hr/candidates/[id]/route.ts) |
-| `/api/hr/candidates/[id]/profile` | GET | `LEGACY_BASELINE` | [src/app/api/hr/candidates/[id]/profile/route.ts](../../src/app/api/hr/candidates/[id]/profile/route.ts) |
-| `/api/hr/collaborators/[userId]/pdv-access` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/collaborators/[userId]/pdv-access/route.ts](../../src/app/api/hr/collaborators/[userId]/pdv-access/route.ts) |
-| `/api/hr/consents/image-voice/[employeeId]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/consents/image-voice/[employeeId]/route.ts](../../src/app/api/hr/consents/image-voice/[employeeId]/route.ts) |
-| `/api/hr/departments` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/departments/route.ts](../../src/app/api/hr/departments/route.ts) |
-| `/api/hr/departments/[departmentId]` | PATCH | `LEGACY_BASELINE` | [src/app/api/hr/departments/[departmentId]/route.ts](../../src/app/api/hr/departments/[departmentId]/route.ts) |
+| `/api/hr/candidates/[id]/profile` | GET ✓ | `CONTRACTED` | [src/app/api/hr/candidates/[id]/profile/route.ts](../../src/app/api/hr/candidates/[id]/profile/route.ts) |
+| `/api/hr/collaborators/[userId]/pdv-access` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/collaborators/[userId]/pdv-access/route.ts](../../src/app/api/hr/collaborators/[userId]/pdv-access/route.ts) |
+| `/api/hr/consents/image-voice/[employeeId]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/consents/image-voice/[employeeId]/route.ts](../../src/app/api/hr/consents/image-voice/[employeeId]/route.ts) |
+| `/api/hr/departments` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/departments/route.ts](../../src/app/api/hr/departments/route.ts) |
+| `/api/hr/departments/[departmentId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/departments/[departmentId]/route.ts](../../src/app/api/hr/departments/[departmentId]/route.ts) |
 | `/api/hr/employee-document-folder-profile` | GET ✓ | `CONTRACTED` | [src/app/api/hr/employee-document-folder-profile/route.ts](../../src/app/api/hr/employee-document-folder-profile/route.ts) |
 | `/api/hr/employee-documents` | DELETE ✓, GET ✓, PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/route.ts](../../src/app/api/hr/employee-documents/route.ts) |
 | `/api/hr/employee-documents/access` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/access/route.ts](../../src/app/api/hr/employee-documents/access/route.ts) |
-| `/api/hr/employee-documents/analyze-upload` | POST | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/analyze-upload/route.ts](../../src/app/api/hr/employee-documents/analyze-upload/route.ts) |
-| `/api/hr/employee-documents/batches` | GET | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/batches/route.ts](../../src/app/api/hr/employee-documents/batches/route.ts) |
+| `/api/hr/employee-documents/analyze-upload` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/analyze-upload/route.ts](../../src/app/api/hr/employee-documents/analyze-upload/route.ts) |
+| `/api/hr/employee-documents/batches` | GET ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/batches/route.ts](../../src/app/api/hr/employee-documents/batches/route.ts) |
 | `/api/hr/employee-documents/classification` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/classification/route.ts](../../src/app/api/hr/employee-documents/classification/route.ts) |
-| `/api/hr/employee-documents/cleanup` | POST | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/cleanup/route.ts](../../src/app/api/hr/employee-documents/cleanup/route.ts) |
+| `/api/hr/employee-documents/cleanup` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/cleanup/route.ts](../../src/app/api/hr/employee-documents/cleanup/route.ts) |
 | `/api/hr/employee-documents/confirm` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/confirm/route.ts](../../src/app/api/hr/employee-documents/confirm/route.ts) |
-| `/api/hr/employee-documents/item` | PATCH | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/item/route.ts](../../src/app/api/hr/employee-documents/item/route.ts) |
+| `/api/hr/employee-documents/item` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/item/route.ts](../../src/app/api/hr/employee-documents/item/route.ts) |
 | `/api/hr/employee-documents/organization` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/organization/route.ts](../../src/app/api/hr/employee-documents/organization/route.ts) |
 | `/api/hr/employee-documents/publication` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/publication/route.ts](../../src/app/api/hr/employee-documents/publication/route.ts) |
 | `/api/hr/employee-documents/publication-policy` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/publication-policy/route.ts](../../src/app/api/hr/employee-documents/publication-policy/route.ts) |
-| `/api/hr/employee-documents/reanalyze` | POST | `LEGACY_BASELINE` | [src/app/api/hr/employee-documents/reanalyze/route.ts](../../src/app/api/hr/employee-documents/reanalyze/route.ts) |
+| `/api/hr/employee-documents/reanalyze` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/reanalyze/route.ts](../../src/app/api/hr/employee-documents/reanalyze/route.ts) |
 | `/api/hr/employee-documents/status` | POST ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/status/route.ts](../../src/app/api/hr/employee-documents/status/route.ts) |
 | `/api/hr/employee-documents/summary` | GET ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/summary/route.ts](../../src/app/api/hr/employee-documents/summary/route.ts) |
 | `/api/hr/employee-documents/visibility` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/hr/employee-documents/visibility/route.ts](../../src/app/api/hr/employee-documents/visibility/route.ts) |
-| `/api/hr/functions` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/functions/route.ts](../../src/app/api/hr/functions/route.ts) |
+| `/api/hr/functions` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/functions/route.ts](../../src/app/api/hr/functions/route.ts) |
 | `/api/hr/functions/[functionId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/functions/[functionId]/route.ts](../../src/app/api/hr/functions/[functionId]/route.ts) |
 | `/api/hr/functions/[functionId]/salary-history` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/functions/[functionId]/salary-history/route.ts](../../src/app/api/hr/functions/[functionId]/salary-history/route.ts) |
-| `/api/hr/integration-templates` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/integration-templates/route.ts](../../src/app/api/hr/integration-templates/route.ts) |
-| `/api/hr/integration-templates/[templateId]` | DELETE, GET, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/integration-templates/[templateId]/route.ts](../../src/app/api/hr/integration-templates/[templateId]/route.ts) |
-| `/api/hr/integration-templates/[templateId]/publish` | POST | `LEGACY_BASELINE` | [src/app/api/hr/integration-templates/[templateId]/publish/route.ts](../../src/app/api/hr/integration-templates/[templateId]/publish/route.ts) |
-| `/api/hr/integration-templates/[templateId]/versions/[version]` | GET | `LEGACY_BASELINE` | [src/app/api/hr/integration-templates/[templateId]/versions/[version]/route.ts](../../src/app/api/hr/integration-templates/[templateId]/versions/[version]/route.ts) |
-| `/api/hr/integrations/pdvlegal/catalog` | GET | `LEGACY_BASELINE` | [src/app/api/hr/integrations/pdvlegal/catalog/route.ts](../../src/app/api/hr/integrations/pdvlegal/catalog/route.ts) |
+| `/api/hr/integration-templates` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/integration-templates/route.ts](../../src/app/api/hr/integration-templates/route.ts) |
+| `/api/hr/integration-templates/[templateId]` | DELETE ✓, GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/integration-templates/[templateId]/route.ts](../../src/app/api/hr/integration-templates/[templateId]/route.ts) |
+| `/api/hr/integration-templates/[templateId]/publish` | POST ✓ | `CONTRACTED` | [src/app/api/hr/integration-templates/[templateId]/publish/route.ts](../../src/app/api/hr/integration-templates/[templateId]/publish/route.ts) |
+| `/api/hr/integration-templates/[templateId]/versions/[version]` | GET ✓ | `CONTRACTED` | [src/app/api/hr/integration-templates/[templateId]/versions/[version]/route.ts](../../src/app/api/hr/integration-templates/[templateId]/versions/[version]/route.ts) |
+| `/api/hr/integrations/pdvlegal/catalog` | GET ✓ | `CONTRACTED` | [src/app/api/hr/integrations/pdvlegal/catalog/route.ts](../../src/app/api/hr/integrations/pdvlegal/catalog/route.ts) |
 | `/api/hr/login-access` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/login-access/route.ts](../../src/app/api/hr/login-access/route.ts) |
-| `/api/hr/login-access/audit` | GET | `LEGACY_BASELINE` | [src/app/api/hr/login-access/audit/route.ts](../../src/app/api/hr/login-access/audit/route.ts) |
-| `/api/hr/navigation` | GET | `LEGACY_BASELINE` | [src/app/api/hr/navigation/route.ts](../../src/app/api/hr/navigation/route.ts) |
+| `/api/hr/login-access/audit` | GET ✓ | `CONTRACTED` | [src/app/api/hr/login-access/audit/route.ts](../../src/app/api/hr/login-access/audit/route.ts) |
+| `/api/hr/navigation` | GET ✓ | `CONTRACTED` | [src/app/api/hr/navigation/route.ts](../../src/app/api/hr/navigation/route.ts) |
 | `/api/hr/onboarding` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/onboarding/route.ts](../../src/app/api/hr/onboarding/route.ts) |
 | `/api/hr/onboarding/[id]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/onboarding/[id]/route.ts](../../src/app/api/hr/onboarding/[id]/route.ts) |
 | `/api/hr/onboarding/[id]/accountant-form` | POST ✓ | `CONTRACTED` | [src/app/api/hr/onboarding/[id]/accountant-form/route.tsx](../../src/app/api/hr/onboarding/[id]/accountant-form/route.tsx) |
@@ -478,57 +478,57 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/hr/onboarding/[id]/probation` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/onboarding/[id]/probation/route.ts](../../src/app/api/hr/onboarding/[id]/probation/route.ts) |
 | `/api/hr/onboarding/[id]/signature-documents` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/onboarding/[id]/signature-documents/route.ts](../../src/app/api/hr/onboarding/[id]/signature-documents/route.ts) |
 | `/api/hr/onboarding/[id]/training` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/onboarding/[id]/training/route.ts](../../src/app/api/hr/onboarding/[id]/training/route.ts) |
-| `/api/hr/onboarding/access-catalog` | GET | `LEGACY_BASELINE` | [src/app/api/hr/onboarding/access-catalog/route.ts](../../src/app/api/hr/onboarding/access-catalog/route.ts) |
+| `/api/hr/onboarding/access-catalog` | GET ✓ | `CONTRACTED` | [src/app/api/hr/onboarding/access-catalog/route.ts](../../src/app/api/hr/onboarding/access-catalog/route.ts) |
 | `/api/hr/onboarding/public/[token]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/onboarding/public/[token]/route.ts](../../src/app/api/hr/onboarding/public/[token]/route.ts) |
-| `/api/hr/openings` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/openings/route.ts](../../src/app/api/hr/openings/route.ts) |
-| `/api/hr/openings/[id]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/openings/[id]/route.ts](../../src/app/api/hr/openings/[id]/route.ts) |
-| `/api/hr/openings/public` | GET | `LEGACY_BASELINE` | [src/app/api/hr/openings/public/route.ts](../../src/app/api/hr/openings/public/route.ts) |
-| `/api/hr/probation/alerts` | POST | `LEGACY_BASELINE` | [src/app/api/hr/probation/alerts/route.ts](../../src/app/api/hr/probation/alerts/route.ts) |
-| `/api/hr/public-stats` | GET | `LEGACY_BASELINE` | [src/app/api/hr/public-stats/route.ts](../../src/app/api/hr/public-stats/route.ts) |
+| `/api/hr/openings` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/openings/route.ts](../../src/app/api/hr/openings/route.ts) |
+| `/api/hr/openings/[id]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/openings/[id]/route.ts](../../src/app/api/hr/openings/[id]/route.ts) |
+| `/api/hr/openings/public` | GET ✓ | `CONTRACTED` | [src/app/api/hr/openings/public/route.ts](../../src/app/api/hr/openings/public/route.ts) |
+| `/api/hr/probation/alerts` | POST ✓ | `CONTRACTED` | [src/app/api/hr/probation/alerts/route.ts](../../src/app/api/hr/probation/alerts/route.ts) |
+| `/api/hr/public-stats` | GET ✓ | `CONTRACTED` | [src/app/api/hr/public-stats/route.ts](../../src/app/api/hr/public-stats/route.ts) |
 | `/api/hr/recruitment/bank-decision` | POST ✓ | `CONTRACTED` | [src/app/api/hr/recruitment/bank-decision/route.ts](../../src/app/api/hr/recruitment/bank-decision/route.ts) |
-| `/api/hr/recruitment/forms/talent-pool` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/recruitment/forms/talent-pool/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts) |
+| `/api/hr/recruitment/forms/talent-pool` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/recruitment/forms/talent-pool/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/route.ts) |
 | `/api/hr/recruitment/forms/talent-pool/public` | GET ✓ | `CONTRACTED` | [src/app/api/hr/recruitment/forms/talent-pool/public/route.ts](../../src/app/api/hr/recruitment/forms/talent-pool/public/route.ts) |
 | `/api/hr/roles` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/roles/route.ts](../../src/app/api/hr/roles/route.ts) |
 | `/api/hr/roles/[roleId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/hr/roles/[roleId]/route.ts](../../src/app/api/hr/roles/[roleId]/route.ts) |
-| `/api/hr/roles/[roleId]/sync-profile` | POST | `LEGACY_BASELINE` | [src/app/api/hr/roles/[roleId]/sync-profile/route.ts](../../src/app/api/hr/roles/[roleId]/sync-profile/route.ts) |
+| `/api/hr/roles/[roleId]/sync-profile` | POST ✓ | `CONTRACTED` | [src/app/api/hr/roles/[roleId]/sync-profile/route.ts](../../src/app/api/hr/roles/[roleId]/sync-profile/route.ts) |
 | `/api/hr/talent` | POST ✓ | `CONTRACTED` | [src/app/api/hr/talent/route.ts](../../src/app/api/hr/talent/route.ts) |
-| `/api/hr/termination-accountant/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/termination-accountant/[token]/route.ts](../../src/app/api/hr/termination-accountant/[token]/route.ts) |
-| `/api/hr/termination-documents/[token]` | GET | `LEGACY_BASELINE` | [src/app/api/hr/termination-documents/[token]/route.ts](../../src/app/api/hr/termination-documents/[token]/route.ts) |
-| `/api/hr/terminations` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/terminations/route.ts](../../src/app/api/hr/terminations/route.ts) |
-| `/api/hr/terminations/[id]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/hr/terminations/[id]/route.ts](../../src/app/api/hr/terminations/[id]/route.ts) |
-| `/api/hr/terminations/[id]/asset` | GET | `LEGACY_BASELINE` | [src/app/api/hr/terminations/[id]/asset/route.ts](../../src/app/api/hr/terminations/[id]/asset/route.ts) |
-| `/api/hr/terminations/[id]/letter` | POST | `LEGACY_BASELINE` | [src/app/api/hr/terminations/[id]/letter/route.ts](../../src/app/api/hr/terminations/[id]/letter/route.ts) |
+| `/api/hr/termination-accountant/[token]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/termination-accountant/[token]/route.ts](../../src/app/api/hr/termination-accountant/[token]/route.ts) |
+| `/api/hr/termination-documents/[token]` | GET ✓ | `CONTRACTED` | [src/app/api/hr/termination-documents/[token]/route.ts](../../src/app/api/hr/termination-documents/[token]/route.ts) |
+| `/api/hr/terminations` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/terminations/route.ts](../../src/app/api/hr/terminations/route.ts) |
+| `/api/hr/terminations/[id]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/hr/terminations/[id]/route.ts](../../src/app/api/hr/terminations/[id]/route.ts) |
+| `/api/hr/terminations/[id]/asset` | GET ✓ | `CONTRACTED` | [src/app/api/hr/terminations/[id]/asset/route.ts](../../src/app/api/hr/terminations/[id]/asset/route.ts) |
+| `/api/hr/terminations/[id]/letter` | POST ✓ | `CONTRACTED` | [src/app/api/hr/terminations/[id]/letter/route.ts](../../src/app/api/hr/terminations/[id]/letter/route.ts) |
 | `/api/hr/upload` | POST ✓ | `CONTRACTED` | [src/app/api/hr/upload/route.ts](../../src/app/api/hr/upload/route.ts) |
-| `/api/hr/vacation-accountant/[token]` | GET, POST | `LEGACY_BASELINE` | [src/app/api/hr/vacation-accountant/[token]/route.ts](../../src/app/api/hr/vacation-accountant/[token]/route.ts) |
-| `/api/integrations/bizneo/push-schedule` | POST | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/push-schedule/route.ts](../../src/app/api/integrations/bizneo/push-schedule/route.ts) |
-| `/api/integrations/bizneo/shift-templates` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/shift-templates/route.ts](../../src/app/api/integrations/bizneo/shift-templates/route.ts) |
-| `/api/integrations/bizneo/sync-taxons` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/sync-taxons/route.ts](../../src/app/api/integrations/bizneo/sync-taxons/route.ts) |
-| `/api/integrations/bizneo/sync-users` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/bizneo/sync-users/route.ts](../../src/app/api/integrations/bizneo/sync-users/route.ts) |
-| `/api/integrations/instagram/feed` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/feed/route.ts](../../src/app/api/integrations/instagram/feed/route.ts) |
-| `/api/integrations/instagram/insights` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/insights/route.ts](../../src/app/api/integrations/instagram/insights/route.ts) |
-| `/api/integrations/instagram/media` | GET, POST | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/media/route.ts](../../src/app/api/integrations/instagram/media/route.ts) |
-| `/api/integrations/instagram/media/[id]` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/media/[id]/route.ts](../../src/app/api/integrations/instagram/media/[id]/route.ts) |
-| `/api/integrations/instagram/media/folders` | GET, POST | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/media/folders/route.ts](../../src/app/api/integrations/instagram/media/folders/route.ts) |
-| `/api/integrations/instagram/media/folders/[id]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/media/folders/[id]/route.ts](../../src/app/api/integrations/instagram/media/folders/[id]/route.ts) |
-| `/api/integrations/instagram/media/move` | POST | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/media/move/route.ts](../../src/app/api/integrations/instagram/media/move/route.ts) |
-| `/api/integrations/instagram/posts` | GET, POST | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/posts/route.ts](../../src/app/api/integrations/instagram/posts/route.ts) |
-| `/api/integrations/instagram/posts/[id]` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/posts/[id]/route.ts](../../src/app/api/integrations/instagram/posts/[id]/route.ts) |
-| `/api/integrations/instagram/posts/[id]/actions` | POST | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/posts/[id]/actions/route.ts](../../src/app/api/integrations/instagram/posts/[id]/actions/route.ts) |
-| `/api/integrations/instagram/posts/[id]/media` | POST | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/posts/[id]/media/route.ts](../../src/app/api/integrations/instagram/posts/[id]/media/route.ts) |
-| `/api/integrations/instagram/posts/[id]/media/[mediaId]` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/posts/[id]/media/[mediaId]/route.ts](../../src/app/api/integrations/instagram/posts/[id]/media/[mediaId]/route.ts) |
-| `/api/integrations/instagram/schedule` | GET, POST | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/schedule/route.ts](../../src/app/api/integrations/instagram/schedule/route.ts) |
-| `/api/integrations/instagram/schedule/[id]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/schedule/[id]/route.ts](../../src/app/api/integrations/instagram/schedule/[id]/route.ts) |
-| `/api/integrations/instagram/schedule/[id]/media/[index]` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/instagram/schedule/[id]/media/[index]/route.ts](../../src/app/api/integrations/instagram/schedule/[id]/media/[index]/route.ts) |
-| `/api/integrations/marketing/products` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/marketing/products/route.ts](../../src/app/api/integrations/marketing/products/route.ts) |
-| `/api/integrations/pdvlegal/filiais` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/pdvlegal/filiais/route.ts](../../src/app/api/integrations/pdvlegal/filiais/route.ts) |
-| `/api/integrations/pdvlegal/inspect` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/pdvlegal/inspect/route.ts](../../src/app/api/integrations/pdvlegal/inspect/route.ts) |
-| `/api/integrations/pdvlegal/sync` | GET | `LEGACY_BASELINE` | [src/app/api/integrations/pdvlegal/sync/route.ts](../../src/app/api/integrations/pdvlegal/sync/route.ts) |
+| `/api/hr/vacation-accountant/[token]` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/hr/vacation-accountant/[token]/route.ts](../../src/app/api/hr/vacation-accountant/[token]/route.ts) |
+| `/api/integrations/bizneo/push-schedule` | POST ✓ | `CONTRACTED` | [src/app/api/integrations/bizneo/push-schedule/route.ts](../../src/app/api/integrations/bizneo/push-schedule/route.ts) |
+| `/api/integrations/bizneo/shift-templates` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/bizneo/shift-templates/route.ts](../../src/app/api/integrations/bizneo/shift-templates/route.ts) |
+| `/api/integrations/bizneo/sync-taxons` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/bizneo/sync-taxons/route.ts](../../src/app/api/integrations/bizneo/sync-taxons/route.ts) |
+| `/api/integrations/bizneo/sync-users` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/bizneo/sync-users/route.ts](../../src/app/api/integrations/bizneo/sync-users/route.ts) |
+| `/api/integrations/instagram/feed` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/feed/route.ts](../../src/app/api/integrations/instagram/feed/route.ts) |
+| `/api/integrations/instagram/insights` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/insights/route.ts](../../src/app/api/integrations/instagram/insights/route.ts) |
+| `/api/integrations/instagram/media` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/media/route.ts](../../src/app/api/integrations/instagram/media/route.ts) |
+| `/api/integrations/instagram/media/[id]` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/media/[id]/route.ts](../../src/app/api/integrations/instagram/media/[id]/route.ts) |
+| `/api/integrations/instagram/media/folders` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/media/folders/route.ts](../../src/app/api/integrations/instagram/media/folders/route.ts) |
+| `/api/integrations/instagram/media/folders/[id]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/media/folders/[id]/route.ts](../../src/app/api/integrations/instagram/media/folders/[id]/route.ts) |
+| `/api/integrations/instagram/media/move` | POST ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/media/move/route.ts](../../src/app/api/integrations/instagram/media/move/route.ts) |
+| `/api/integrations/instagram/posts` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/posts/route.ts](../../src/app/api/integrations/instagram/posts/route.ts) |
+| `/api/integrations/instagram/posts/[id]` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/posts/[id]/route.ts](../../src/app/api/integrations/instagram/posts/[id]/route.ts) |
+| `/api/integrations/instagram/posts/[id]/actions` | POST ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/posts/[id]/actions/route.ts](../../src/app/api/integrations/instagram/posts/[id]/actions/route.ts) |
+| `/api/integrations/instagram/posts/[id]/media` | POST ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/posts/[id]/media/route.ts](../../src/app/api/integrations/instagram/posts/[id]/media/route.ts) |
+| `/api/integrations/instagram/posts/[id]/media/[mediaId]` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/posts/[id]/media/[mediaId]/route.ts](../../src/app/api/integrations/instagram/posts/[id]/media/[mediaId]/route.ts) |
+| `/api/integrations/instagram/schedule` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/schedule/route.ts](../../src/app/api/integrations/instagram/schedule/route.ts) |
+| `/api/integrations/instagram/schedule/[id]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/schedule/[id]/route.ts](../../src/app/api/integrations/instagram/schedule/[id]/route.ts) |
+| `/api/integrations/instagram/schedule/[id]/media/[index]` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/instagram/schedule/[id]/media/[index]/route.ts](../../src/app/api/integrations/instagram/schedule/[id]/media/[index]/route.ts) |
+| `/api/integrations/marketing/products` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/marketing/products/route.ts](../../src/app/api/integrations/marketing/products/route.ts) |
+| `/api/integrations/pdvlegal/filiais` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/pdvlegal/filiais/route.ts](../../src/app/api/integrations/pdvlegal/filiais/route.ts) |
+| `/api/integrations/pdvlegal/inspect` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/pdvlegal/inspect/route.ts](../../src/app/api/integrations/pdvlegal/inspect/route.ts) |
+| `/api/integrations/pdvlegal/sync` | GET ✓ | `CONTRACTED` | [src/app/api/integrations/pdvlegal/sync/route.ts](../../src/app/api/integrations/pdvlegal/sync/route.ts) |
 | `/api/jobs/acquirer-fees/auto` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/acquirer-fees/auto/route.ts](../../src/app/api/jobs/acquirer-fees/auto/route.ts) |
 | `/api/jobs/assets/maintenance-materialize` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/assets/maintenance-materialize/route.ts](../../src/app/api/jobs/assets/maintenance-materialize/route.ts) |
 | `/api/jobs/cash-audit` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/jobs/cash-audit/route.ts](../../src/app/api/jobs/cash-audit/route.ts) |
 | `/api/jobs/cash-closures/daily-sync` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/cash-closures/daily-sync/route.ts](../../src/app/api/jobs/cash-closures/daily-sync/route.ts) |
-| `/api/jobs/cash-deposits/reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/cash-deposits/reconcile/route.ts](../../src/app/api/jobs/cash-deposits/reconcile/route.ts) |
-| `/api/jobs/documents/retention-reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/documents/retention-reconcile/route.ts](../../src/app/api/jobs/documents/retention-reconcile/route.ts) |
+| `/api/jobs/cash-deposits/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/cash-deposits/reconcile/route.ts](../../src/app/api/jobs/cash-deposits/reconcile/route.ts) |
+| `/api/jobs/documents/retention-reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/documents/retention-reconcile/route.ts](../../src/app/api/jobs/documents/retention-reconcile/route.ts) |
 | `/api/jobs/dp-payroll/conversations` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp-payroll/conversations/route.ts](../../src/app/api/jobs/dp-payroll/conversations/route.ts) |
 | `/api/jobs/dp-payroll/reminders` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp-payroll/reminders/route.ts](../../src/app/api/jobs/dp-payroll/reminders/route.ts) |
 | `/api/jobs/dp/absences/tacit-approval` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/absences/tacit-approval/route.ts](../../src/app/api/jobs/dp/absences/tacit-approval/route.ts) |
@@ -536,41 +536,41 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/jobs/dp/time-recording/automatic-absences` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/time-recording/automatic-absences/route.ts](../../src/app/api/jobs/dp/time-recording/automatic-absences/route.ts) |
 | `/api/jobs/dp/time-recording/review-requests` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/time-recording/review-requests/route.ts](../../src/app/api/jobs/dp/time-recording/review-requests/route.ts) |
 | `/api/jobs/financial-budgets/generate` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/financial-budgets/generate/route.ts](../../src/app/api/jobs/financial-budgets/generate/route.ts) |
-| `/api/jobs/financial-inbox/maintenance` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/financial-inbox/maintenance/route.ts](../../src/app/api/jobs/financial-inbox/maintenance/route.ts) |
+| `/api/jobs/financial-inbox/maintenance` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/financial-inbox/maintenance/route.ts](../../src/app/api/jobs/financial-inbox/maintenance/route.ts) |
 | `/api/jobs/hr/onboarding-document-discard` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/hr/onboarding-document-discard/route.ts](../../src/app/api/jobs/hr/onboarding-document-discard/route.ts) |
 | `/api/jobs/inter/cobrancas/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/inter/cobrancas/reconcile/route.ts](../../src/app/api/jobs/inter/cobrancas/reconcile/route.ts) |
 | `/api/jobs/inter/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/inter/reconcile/route.ts](../../src/app/api/jobs/inter/reconcile/route.ts) |
 | `/api/jobs/inter/statements/sync` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/inter/statements/sync/route.ts](../../src/app/api/jobs/inter/statements/sync/route.ts) |
 | `/api/jobs/rep-p/availability-events` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/rep-p/availability-events/route.ts](../../src/app/api/jobs/rep-p/availability-events/route.ts) |
 | `/api/jobs/rep-p/receipts-retry` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/rep-p/receipts-retry/route.ts](../../src/app/api/jobs/rep-p/receipts-retry/route.ts) |
-| `/api/jobs/stone-pix/request` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/stone-pix/request/route.ts](../../src/app/api/jobs/stone-pix/request/route.ts) |
-| `/api/jobs/stone-sales-review/reconcile` | POST | `LEGACY_BASELINE` | [src/app/api/jobs/stone-sales-review/reconcile/route.ts](../../src/app/api/jobs/stone-sales-review/reconcile/route.ts) |
+| `/api/jobs/stone-pix/request` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/stone-pix/request/route.ts](../../src/app/api/jobs/stone-pix/request/route.ts) |
+| `/api/jobs/stone-sales-review/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/stone-sales-review/reconcile/route.ts](../../src/app/api/jobs/stone-sales-review/reconcile/route.ts) |
 | `/api/jobs/system-notices/daily` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/system-notices/daily/route.ts](../../src/app/api/jobs/system-notices/daily/route.ts) |
 | `/api/jobs/users/operational-follow-up` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/users/operational-follow-up/route.ts](../../src/app/api/jobs/users/operational-follow-up/route.ts) |
-| `/api/mercadorias` | GET | `LEGACY_BASELINE` | [src/app/api/mercadorias/route.ts](../../src/app/api/mercadorias/route.ts) |
-| `/api/mercadorias/export` | GET | `LEGACY_BASELINE` | [src/app/api/mercadorias/export/route.ts](../../src/app/api/mercadorias/export/route.ts) |
+| `/api/mercadorias` | GET ✓ | `CONTRACTED` | [src/app/api/mercadorias/route.ts](../../src/app/api/mercadorias/route.ts) |
+| `/api/mercadorias/export` | GET ✓ | `CONTRACTED` | [src/app/api/mercadorias/export/route.ts](../../src/app/api/mercadorias/export/route.ts) |
 | `/api/mobile/app-attestation` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/app-attestation/route.ts](../../src/app/api/mobile/app-attestation/route.ts) |
 | `/api/mobile/auth/google-migration` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/auth/google-migration/route.ts](../../src/app/api/mobile/auth/google-migration/route.ts) |
 | `/api/mobile/corporate-device` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/corporate-device/route.ts](../../src/app/api/mobile/corporate-device/route.ts) |
 | `/api/mobile/profile` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/profile/route.ts](../../src/app/api/mobile/profile/route.ts) |
 | `/api/mobile/profile/photo` | POST ✓ | `CONTRACTED` | [src/app/api/mobile/profile/photo/route.ts](../../src/app/api/mobile/profile/photo/route.ts) |
 | `/api/mobile/push/devices` | DELETE ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/push/devices/route.ts](../../src/app/api/mobile/push/devices/route.ts) |
-| `/api/observability/client-errors` | POST | `LEGACY_BASELINE` | [src/app/api/observability/client-errors/route.ts](../../src/app/api/observability/client-errors/route.ts) |
+| `/api/observability/client-errors` | POST ✓ | `CONTRACTED` | [src/app/api/observability/client-errors/route.ts](../../src/app/api/observability/client-errors/route.ts) |
 | `/api/privacy/incidents` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/privacy/incidents/route.ts](../../src/app/api/privacy/incidents/route.ts) |
 | `/api/privacy/incidents/[id]` | PATCH ✓ | `CONTRACTED` | [src/app/api/privacy/incidents/[id]/route.ts](../../src/app/api/privacy/incidents/[id]/route.ts) |
 | `/api/privacy/person-inventory` | GET ✓ | `CONTRACTED` | [src/app/api/privacy/person-inventory/route.ts](../../src/app/api/privacy/person-inventory/route.ts) |
 | `/api/privacy/requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/privacy/requests/route.ts](../../src/app/api/privacy/requests/route.ts) |
 | `/api/privacy/requests/[id]` | PATCH ✓ | `CONTRACTED` | [src/app/api/privacy/requests/[id]/route.ts](../../src/app/api/privacy/requests/[id]/route.ts) |
-| `/api/processes` | GET | `LEGACY_BASELINE` | [src/app/api/processes/route.ts](../../src/app/api/processes/route.ts) |
-| `/api/products` | POST | `LEGACY_BASELINE` | [src/app/api/products/route.ts](../../src/app/api/products/route.ts) |
-| `/api/products/[id]` | PUT | `LEGACY_BASELINE` | [src/app/api/products/[id]/route.ts](../../src/app/api/products/[id]/route.ts) |
-| `/api/products/barcode/[codigo]` | GET | `LEGACY_BASELINE` | [src/app/api/products/barcode/[codigo]/route.ts](../../src/app/api/products/barcode/[codigo]/route.ts) |
-| `/api/products/barcode/[codigo]/sources` | GET | `LEGACY_BASELINE` | [src/app/api/products/barcode/[codigo]/sources/route.ts](../../src/app/api/products/barcode/[codigo]/sources/route.ts) |
-| `/api/profile-compliance` | GET, POST | `LEGACY_BASELINE` | [src/app/api/profile-compliance/route.ts](../../src/app/api/profile-compliance/route.ts) |
-| `/api/profile-compliance/overview` | GET | `LEGACY_BASELINE` | [src/app/api/profile-compliance/overview/route.ts](../../src/app/api/profile-compliance/overview/route.ts) |
-| `/api/public/bio` | GET | `LEGACY_BASELINE` | [src/app/api/public/bio/route.ts](../../src/app/api/public/bio/route.ts) |
-| `/api/public/bio/analytics` | POST | `LEGACY_BASELINE` | [src/app/api/public/bio/analytics/route.ts](../../src/app/api/public/bio/analytics/route.ts) |
-| `/api/public/bio/media/[id]` | GET | `LEGACY_BASELINE` | [src/app/api/public/bio/media/[id]/route.ts](../../src/app/api/public/bio/media/[id]/route.ts) |
+| `/api/processes` | GET ✓ | `CONTRACTED` | [src/app/api/processes/route.ts](../../src/app/api/processes/route.ts) |
+| `/api/products` | POST ✓ | `CONTRACTED` | [src/app/api/products/route.ts](../../src/app/api/products/route.ts) |
+| `/api/products/[id]` | PUT ✓ | `CONTRACTED` | [src/app/api/products/[id]/route.ts](../../src/app/api/products/[id]/route.ts) |
+| `/api/products/barcode/[codigo]` | GET ✓ | `CONTRACTED` | [src/app/api/products/barcode/[codigo]/route.ts](../../src/app/api/products/barcode/[codigo]/route.ts) |
+| `/api/products/barcode/[codigo]/sources` | GET ✓ | `CONTRACTED` | [src/app/api/products/barcode/[codigo]/sources/route.ts](../../src/app/api/products/barcode/[codigo]/sources/route.ts) |
+| `/api/profile-compliance` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/profile-compliance/route.ts](../../src/app/api/profile-compliance/route.ts) |
+| `/api/profile-compliance/overview` | GET ✓ | `CONTRACTED` | [src/app/api/profile-compliance/overview/route.ts](../../src/app/api/profile-compliance/overview/route.ts) |
+| `/api/public/bio` | GET ✓ | `CONTRACTED` | [src/app/api/public/bio/route.ts](../../src/app/api/public/bio/route.ts) |
+| `/api/public/bio/analytics` | POST ✓ | `CONTRACTED` | [src/app/api/public/bio/analytics/route.ts](../../src/app/api/public/bio/analytics/route.ts) |
+| `/api/public/bio/media/[id]` | GET ✓ | `CONTRACTED` | [src/app/api/public/bio/media/[id]/route.ts](../../src/app/api/public/bio/media/[id]/route.ts) |
 | `/api/purchasing/[...path]` | DELETE ✓, GET ✓, PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/purchasing/[...path]/route.ts](../../src/app/api/purchasing/[...path]/route.ts) |
 | `/api/purchasing/local-purchases/confirm` | POST ✓ | `CONTRACTED` | [src/app/api/purchasing/local-purchases/confirm/route.ts](../../src/app/api/purchasing/local-purchases/confirm/route.ts) |
 | `/api/purchasing/local-purchases/context` | GET ✓ | `CONTRACTED` | [src/app/api/purchasing/local-purchases/context/route.ts](../../src/app/api/purchasing/local-purchases/context/route.ts) |
@@ -578,13 +578,13 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/purchasing/local-purchases/list` | GET ✓ | `CONTRACTED` | [src/app/api/purchasing/local-purchases/list/route.ts](../../src/app/api/purchasing/local-purchases/list/route.ts) |
 | `/api/purchasing/local-purchases/reverse` | POST ✓ | `CONTRACTED` | [src/app/api/purchasing/local-purchases/reverse/route.ts](../../src/app/api/purchasing/local-purchases/reverse/route.ts) |
 | `/api/purchasing/local-purchases/withdrawals` | GET ✓ | `CONTRACTED` | [src/app/api/purchasing/local-purchases/withdrawals/route.ts](../../src/app/api/purchasing/local-purchases/withdrawals/route.ts) |
-| `/api/purchasing/pending-by-destination` | GET | `LEGACY_BASELINE` | [src/app/api/purchasing/pending-by-destination/route.ts](../../src/app/api/purchasing/pending-by-destination/route.ts) |
-| `/api/purchasing/pending-by-destination/ignore` | POST | `LEGACY_BASELINE` | [src/app/api/purchasing/pending-by-destination/ignore/route.ts](../../src/app/api/purchasing/pending-by-destination/ignore/route.ts) |
-| `/api/registry/[...path]` | DELETE, GET, PATCH, POST | `EXCEPTION` | [src/app/api/registry/[...path]/route.ts](../../src/app/api/registry/[...path]/route.ts) |
-| `/api/registry/cnpj/[cnpj]` | GET | `LEGACY_BASELINE` | [src/app/api/registry/cnpj/[cnpj]/route.ts](../../src/app/api/registry/cnpj/[cnpj]/route.ts) |
+| `/api/purchasing/pending-by-destination` | GET ✓ | `CONTRACTED` | [src/app/api/purchasing/pending-by-destination/route.ts](../../src/app/api/purchasing/pending-by-destination/route.ts) |
+| `/api/purchasing/pending-by-destination/ignore` | POST ✓ | `CONTRACTED` | [src/app/api/purchasing/pending-by-destination/ignore/route.ts](../../src/app/api/purchasing/pending-by-destination/ignore/route.ts) |
+| `/api/registry/[...path]` | DELETE ✓, GET ✓, PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/registry/[...path]/route.ts](../../src/app/api/registry/[...path]/route.ts) |
+| `/api/registry/cnpj/[cnpj]` | GET ✓ | `CONTRACTED` | [src/app/api/registry/cnpj/[cnpj]/route.ts](../../src/app/api/registry/cnpj/[cnpj]/route.ts) |
 | `/api/registry/supplier-groups` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/registry/supplier-groups/route.ts](../../src/app/api/registry/supplier-groups/route.ts) |
 | `/api/rh/employee-profile/[employeeId]` | GET ✓ | `CONTRACTED` | [src/app/api/rh/employee-profile/[employeeId]/route.ts](../../src/app/api/rh/employee-profile/[employeeId]/route.ts) |
-| `/api/rh/employee-profile/[employeeId]/image-voice-consent` | POST | `LEGACY_BASELINE` | [src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts](../../src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts) |
+| `/api/rh/employee-profile/[employeeId]/image-voice-consent` | POST ✓ | `CONTRACTED` | [src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts](../../src/app/api/rh/employee-profile/[employeeId]/image-voice-consent/route.ts) |
 | `/api/rh/employee-profile/[employeeId]/salary-history` | GET ✓ | `CONTRACTED` | [src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts](../../src/app/api/rh/employee-profile/[employeeId]/salary-history/route.ts) |
 | `/api/rh/field-map` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/rh/field-map/route.ts](../../src/app/api/rh/field-map/route.ts) |
 | `/api/rh/field-visibility` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/rh/field-visibility/route.ts](../../src/app/api/rh/field-visibility/route.ts) |
@@ -596,11 +596,11 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/service-portal/payroll/upload` | POST ✓ | `CONTRACTED` | [src/app/api/service-portal/payroll/upload/route.ts](../../src/app/api/service-portal/payroll/upload/route.ts) |
 | `/api/service-portal/session` | GET ✓ | `CONTRACTED` | [src/app/api/service-portal/session/route.ts](../../src/app/api/service-portal/session/route.ts) |
 | `/api/settings/ai-management` | GET ✓ | `CONTRACTED` | [src/app/api/settings/ai-management/route.ts](../../src/app/api/settings/ai-management/route.ts) |
-| `/api/settings/public-bio` | GET, PUT | `LEGACY_BASELINE` | [src/app/api/settings/public-bio/route.ts](../../src/app/api/settings/public-bio/route.ts) |
-| `/api/settings/public-bio/media` | POST | `LEGACY_BASELINE` | [src/app/api/settings/public-bio/media/route.ts](../../src/app/api/settings/public-bio/media/route.ts) |
-| `/api/settings/public-bio/media/[id]` | GET | `LEGACY_BASELINE` | [src/app/api/settings/public-bio/media/[id]/route.ts](../../src/app/api/settings/public-bio/media/[id]/route.ts) |
+| `/api/settings/public-bio` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/settings/public-bio/route.ts](../../src/app/api/settings/public-bio/route.ts) |
+| `/api/settings/public-bio/media` | POST ✓ | `CONTRACTED` | [src/app/api/settings/public-bio/media/route.ts](../../src/app/api/settings/public-bio/media/route.ts) |
+| `/api/settings/public-bio/media/[id]` | GET ✓ | `CONTRACTED` | [src/app/api/settings/public-bio/media/[id]/route.ts](../../src/app/api/settings/public-bio/media/[id]/route.ts) |
 | `/api/signage/app/downloads` | POST ✓ | `CONTRACTED` | [src/app/api/signage/app/downloads/route.ts](../../src/app/api/signage/app/downloads/route.ts) |
-| `/api/signage/asset/[...assetPath]` | GET | `LEGACY_BASELINE` | [src/app/api/signage/asset/[...assetPath]/route.ts](../../src/app/api/signage/asset/[...assetPath]/route.ts) |
+| `/api/signage/asset/[...assetPath]` | GET ✓ | `CONTRACTED` | [src/app/api/signage/asset/[...assetPath]/route.ts](../../src/app/api/signage/asset/[...assetPath]/route.ts) |
 | `/api/signage/heartbeat` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/signage/heartbeat/route.ts](../../src/app/api/signage/heartbeat/route.ts) |
 | `/api/signage/media` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/signage/media/route.ts](../../src/app/api/signage/media/route.ts) |
 | `/api/signage/media/[mediaId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/signage/media/[mediaId]/route.ts](../../src/app/api/signage/media/[mediaId]/route.ts) |
@@ -617,10 +617,10 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/signage/screens/[screenId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/signage/screens/[screenId]/route.ts](../../src/app/api/signage/screens/[screenId]/route.ts) |
 | `/api/signage/slides` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/signage/slides/route.ts](../../src/app/api/signage/slides/route.ts) |
 | `/api/signage/slides/[slideId]` | DELETE ✓, PUT ✓ | `CONTRACTED` | [src/app/api/signage/slides/[slideId]/route.ts](../../src/app/api/signage/slides/[slideId]/route.ts) |
-| `/api/signage/upload` | POST | `LEGACY_BASELINE` | [src/app/api/signage/upload/route.ts](../../src/app/api/signage/upload/route.ts) |
-| `/api/stock/count-sessions` | GET | `LEGACY_BASELINE` | [src/app/api/stock/count-sessions/route.ts](../../src/app/api/stock/count-sessions/route.ts) |
-| `/api/stock/item-requests` | GET, POST | `LEGACY_BASELINE` | [src/app/api/stock/item-requests/route.ts](../../src/app/api/stock/item-requests/route.ts) |
-| `/api/stock/item-requests/[requestId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/stock/item-requests/[requestId]/route.ts](../../src/app/api/stock/item-requests/[requestId]/route.ts) |
+| `/api/signage/upload` | POST ✓ | `CONTRACTED` | [src/app/api/signage/upload/route.ts](../../src/app/api/signage/upload/route.ts) |
+| `/api/stock/count-sessions` | GET ✓ | `CONTRACTED` | [src/app/api/stock/count-sessions/route.ts](../../src/app/api/stock/count-sessions/route.ts) |
+| `/api/stock/item-requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/stock/item-requests/route.ts](../../src/app/api/stock/item-requests/route.ts) |
+| `/api/stock/item-requests/[requestId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/stock/item-requests/[requestId]/route.ts](../../src/app/api/stock/item-requests/[requestId]/route.ts) |
 | `/api/stock/mobile-count` | GET ✓ | `CONTRACTED` | [src/app/api/stock/mobile-count/route.ts](../../src/app/api/stock/mobile-count/route.ts) |
 | `/api/stock/mobile-count/cancel` | POST ✓ | `CONTRACTED` | [src/app/api/stock/mobile-count/cancel/route.ts](../../src/app/api/stock/mobile-count/cancel/route.ts) |
 | `/api/stock/mobile-count/photo` | GET ✓ | `CONTRACTED` | [src/app/api/stock/mobile-count/photo/route.ts](../../src/app/api/stock/mobile-count/photo/route.ts) |
@@ -629,39 +629,39 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/stock/mobile-reposition` | GET ✓ | `CONTRACTED` | [src/app/api/stock/mobile-reposition/route.ts](../../src/app/api/stock/mobile-reposition/route.ts) |
 | `/api/stock/mobile-reposition/photo` | GET ✓ | `CONTRACTED` | [src/app/api/stock/mobile-reposition/photo/route.ts](../../src/app/api/stock/mobile-reposition/photo/route.ts) |
 | `/api/stock/mobile-reposition/receive` | POST ✓ | `CONTRACTED` | [src/app/api/stock/mobile-reposition/receive/route.ts](../../src/app/api/stock/mobile-reposition/receive/route.ts) |
-| `/api/stock/movement-history` | GET | `LEGACY_BASELINE` | [src/app/api/stock/movement-history/route.ts](../../src/app/api/stock/movement-history/route.ts) |
-| `/api/stock/replenishment-policy` | GET | `LEGACY_BASELINE` | [src/app/api/stock/replenishment-policy/route.ts](../../src/app/api/stock/replenishment-policy/route.ts) |
-| `/api/stock/reposition-activities` | GET, POST | `LEGACY_BASELINE` | [src/app/api/stock/reposition-activities/route.ts](../../src/app/api/stock/reposition-activities/route.ts) |
-| `/api/stock/reposition-activities/[activityId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/stock/reposition-activities/[activityId]/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/route.ts) |
-| `/api/stock/reposition-activities/[activityId]/finalize` | POST | `LEGACY_BASELINE` | [src/app/api/stock/reposition-activities/[activityId]/finalize/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/finalize/route.ts) |
-| `/api/stock/reposition-activities/[activityId]/reopen-audit` | POST | `LEGACY_BASELINE` | [src/app/api/stock/reposition-activities/[activityId]/reopen-audit/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/reopen-audit/route.ts) |
-| `/api/stock/reposition-activities/[activityId]/reopen-dispatch` | POST | `LEGACY_BASELINE` | [src/app/api/stock/reposition-activities/[activityId]/reopen-dispatch/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/reopen-dispatch/route.ts) |
-| `/api/stock/reposition-activities/[activityId]/revert` | POST | `LEGACY_BASELINE` | [src/app/api/stock/reposition-activities/[activityId]/revert/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/revert/route.ts) |
+| `/api/stock/movement-history` | GET ✓ | `CONTRACTED` | [src/app/api/stock/movement-history/route.ts](../../src/app/api/stock/movement-history/route.ts) |
+| `/api/stock/replenishment-policy` | GET ✓ | `CONTRACTED` | [src/app/api/stock/replenishment-policy/route.ts](../../src/app/api/stock/replenishment-policy/route.ts) |
+| `/api/stock/reposition-activities` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/stock/reposition-activities/route.ts](../../src/app/api/stock/reposition-activities/route.ts) |
+| `/api/stock/reposition-activities/[activityId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/stock/reposition-activities/[activityId]/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/route.ts) |
+| `/api/stock/reposition-activities/[activityId]/finalize` | POST ✓ | `CONTRACTED` | [src/app/api/stock/reposition-activities/[activityId]/finalize/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/finalize/route.ts) |
+| `/api/stock/reposition-activities/[activityId]/reopen-audit` | POST ✓ | `CONTRACTED` | [src/app/api/stock/reposition-activities/[activityId]/reopen-audit/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/reopen-audit/route.ts) |
+| `/api/stock/reposition-activities/[activityId]/reopen-dispatch` | POST ✓ | `CONTRACTED` | [src/app/api/stock/reposition-activities/[activityId]/reopen-dispatch/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/reopen-dispatch/route.ts) |
+| `/api/stock/reposition-activities/[activityId]/revert` | POST ✓ | `CONTRACTED` | [src/app/api/stock/reposition-activities/[activityId]/revert/route.ts](../../src/app/api/stock/reposition-activities/[activityId]/revert/route.ts) |
 | `/api/stock/reposition-requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/stock/reposition-requests/route.ts](../../src/app/api/stock/reposition-requests/route.ts) |
 | `/api/stock/reposition-requests/[requestId]` | PATCH ✓ | `CONTRACTED` | [src/app/api/stock/reposition-requests/[requestId]/route.ts](../../src/app/api/stock/reposition-requests/[requestId]/route.ts) |
 | `/api/stock/return-requests` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/stock/return-requests/route.ts](../../src/app/api/stock/return-requests/route.ts) |
-| `/api/stock/return-requests/[requestId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/stock/return-requests/[requestId]/route.ts](../../src/app/api/stock/return-requests/[requestId]/route.ts) |
+| `/api/stock/return-requests/[requestId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/stock/return-requests/[requestId]/route.ts](../../src/app/api/stock/return-requests/[requestId]/route.ts) |
 | `/api/system-notices` | GET ✓ | `CONTRACTED` | [src/app/api/system-notices/route.ts](../../src/app/api/system-notices/route.ts) |
-| `/api/tasks` | GET, POST | `LEGACY_BASELINE` | [src/app/api/tasks/route.ts](../../src/app/api/tasks/route.ts) |
-| `/api/tasks/[taskId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/tasks/[taskId]/route.ts](../../src/app/api/tasks/[taskId]/route.ts) |
-| `/api/tasks/[taskId]/status` | PATCH | `LEGACY_BASELINE` | [src/app/api/tasks/[taskId]/status/route.ts](../../src/app/api/tasks/[taskId]/status/route.ts) |
-| `/api/tasks/navigation` | GET | `LEGACY_BASELINE` | [src/app/api/tasks/navigation/route.ts](../../src/app/api/tasks/navigation/route.ts) |
-| `/api/tasks/projects` | GET, POST | `LEGACY_BASELINE` | [src/app/api/tasks/projects/route.ts](../../src/app/api/tasks/projects/route.ts) |
-| `/api/tasks/projects/[projectId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/tasks/projects/[projectId]/route.ts](../../src/app/api/tasks/projects/[projectId]/route.ts) |
-| `/api/tasks/purchase-receipt-sync` | POST | `LEGACY_BASELINE` | [src/app/api/tasks/purchase-receipt-sync/route.ts](../../src/app/api/tasks/purchase-receipt-sync/route.ts) |
-| `/api/tasks/statuses` | GET, POST | `LEGACY_BASELINE` | [src/app/api/tasks/statuses/route.ts](../../src/app/api/tasks/statuses/route.ts) |
-| `/api/tasks/statuses/[statusId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/tasks/statuses/[statusId]/route.ts](../../src/app/api/tasks/statuses/[statusId]/route.ts) |
-| `/api/tasks/subprojects` | GET, POST | `LEGACY_BASELINE` | [src/app/api/tasks/subprojects/route.ts](../../src/app/api/tasks/subprojects/route.ts) |
-| `/api/tasks/subprojects/[subprojectId]` | DELETE, PATCH | `LEGACY_BASELINE` | [src/app/api/tasks/subprojects/[subprojectId]/route.ts](../../src/app/api/tasks/subprojects/[subprojectId]/route.ts) |
+| `/api/tasks` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/tasks/route.ts](../../src/app/api/tasks/route.ts) |
+| `/api/tasks/[taskId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/tasks/[taskId]/route.ts](../../src/app/api/tasks/[taskId]/route.ts) |
+| `/api/tasks/[taskId]/status` | PATCH ✓ | `CONTRACTED` | [src/app/api/tasks/[taskId]/status/route.ts](../../src/app/api/tasks/[taskId]/status/route.ts) |
+| `/api/tasks/navigation` | GET ✓ | `CONTRACTED` | [src/app/api/tasks/navigation/route.ts](../../src/app/api/tasks/navigation/route.ts) |
+| `/api/tasks/projects` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/tasks/projects/route.ts](../../src/app/api/tasks/projects/route.ts) |
+| `/api/tasks/projects/[projectId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/tasks/projects/[projectId]/route.ts](../../src/app/api/tasks/projects/[projectId]/route.ts) |
+| `/api/tasks/purchase-receipt-sync` | POST ✓ | `CONTRACTED` | [src/app/api/tasks/purchase-receipt-sync/route.ts](../../src/app/api/tasks/purchase-receipt-sync/route.ts) |
+| `/api/tasks/statuses` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/tasks/statuses/route.ts](../../src/app/api/tasks/statuses/route.ts) |
+| `/api/tasks/statuses/[statusId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/tasks/statuses/[statusId]/route.ts](../../src/app/api/tasks/statuses/[statusId]/route.ts) |
+| `/api/tasks/subprojects` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/tasks/subprojects/route.ts](../../src/app/api/tasks/subprojects/route.ts) |
+| `/api/tasks/subprojects/[subprojectId]` | DELETE ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/tasks/subprojects/[subprojectId]/route.ts](../../src/app/api/tasks/subprojects/[subprojectId]/route.ts) |
 | `/api/treinamento/quiz/attempts` | POST ✓ | `CONTRACTED` | [src/app/api/treinamento/quiz/attempts/route.ts](../../src/app/api/treinamento/quiz/attempts/route.ts) |
 | `/api/treinamento/quiz/attempts/[attemptId]/submit` | POST ✓ | `CONTRACTED` | [src/app/api/treinamento/quiz/attempts/[attemptId]/submit/route.ts](../../src/app/api/treinamento/quiz/attempts/[attemptId]/submit/route.ts) |
 | `/api/treinamento/quiz/ranking` | GET ✓ | `CONTRACTED` | [src/app/api/treinamento/quiz/ranking/route.ts](../../src/app/api/treinamento/quiz/ranking/route.ts) |
 | `/api/treinamento/quiz/sessions` | POST ✓ | `CONTRACTED` | [src/app/api/treinamento/quiz/sessions/route.ts](../../src/app/api/treinamento/quiz/sessions/route.ts) |
-| `/api/uniforms` | GET, PATCH | `LEGACY_BASELINE` | [src/app/api/uniforms/route.ts](../../src/app/api/uniforms/route.ts) |
-| `/api/uniforms/deliver` | POST | `LEGACY_BASELINE` | [src/app/api/uniforms/deliver/route.ts](../../src/app/api/uniforms/deliver/route.ts) |
-| `/api/uniforms/exchange` | POST | `LEGACY_BASELINE` | [src/app/api/uniforms/exchange/route.ts](../../src/app/api/uniforms/exchange/route.ts) |
-| `/api/uniforms/return` | POST | `LEGACY_BASELINE` | [src/app/api/uniforms/return/route.ts](../../src/app/api/uniforms/return/route.ts) |
-| `/api/uniforms/terms/[id]` | GET | `LEGACY_BASELINE` | [src/app/api/uniforms/terms/[id]/route.ts](../../src/app/api/uniforms/terms/[id]/route.ts) |
+| `/api/uniforms` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/uniforms/route.ts](../../src/app/api/uniforms/route.ts) |
+| `/api/uniforms/deliver` | POST ✓ | `CONTRACTED` | [src/app/api/uniforms/deliver/route.ts](../../src/app/api/uniforms/deliver/route.ts) |
+| `/api/uniforms/exchange` | POST ✓ | `CONTRACTED` | [src/app/api/uniforms/exchange/route.ts](../../src/app/api/uniforms/exchange/route.ts) |
+| `/api/uniforms/return` | POST ✓ | `CONTRACTED` | [src/app/api/uniforms/return/route.ts](../../src/app/api/uniforms/return/route.ts) |
+| `/api/uniforms/terms/[id]` | GET ✓ | `CONTRACTED` | [src/app/api/uniforms/terms/[id]/route.ts](../../src/app/api/uniforms/terms/[id]/route.ts) |
 | `/api/uploads/operations` | POST ✓ | `CONTRACTED` | [src/app/api/uploads/operations/route.ts](../../src/app/api/uploads/operations/route.ts) |
 | `/api/user-notifications` | GET ✓, PATCH ✓ | `CONTRACTED` | [src/app/api/user-notifications/route.ts](../../src/app/api/user-notifications/route.ts) |
 | `/api/users` | POST ✓ | `CONTRACTED` | [src/app/api/users/route.ts](../../src/app/api/users/route.ts) |

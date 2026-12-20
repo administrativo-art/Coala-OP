@@ -1,5 +1,7 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { portalRoute } from "@/lib/security/portal-route.server";
 import { getStorage } from "firebase-admin/storage";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import { getTerminationByEmployeeDeliveryToken } from "@/features/hr/termination/server";
 import { adminApp } from "@/lib/firebase-admin";
@@ -12,10 +14,10 @@ function safeName(value: string) {
   return value.replace(/["\r\n]/g, "-");
 }
 
-export async function GET(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+export const GET = secureRoute(portalRoute("GET", "/api/hr/termination-documents/[token]", getTerminationByEmployeeDeliveryToken), async ({ request, routeContext: { params }, security }) => {
   try {
     const token = (await params).token;
-    const process = await getTerminationByEmployeeDeliveryToken(token);
+    const process = security.actor;
     const documentId = request.nextUrl.searchParams.get("documentId");
     const wantsProof = request.nextUrl.searchParams.get("paymentProof") === "1";
     const visibleDocuments = process.documents.filter((document) =>
@@ -56,6 +58,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       },
     });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Falha ao abrir os documentos." }, { status: 400 });
+    return NextResponse.json({ error: "Falha ao abrir os documentos." }, { status: 400 });
   }
-}
+});

@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
+import { NextResponse } from "next/server";
 
-import { requireInstagramSchedulerAccess } from "@/features/instagram-scheduler/access.server";
 import { instagramMediaFolderParentSchema } from "@/features/instagram-scheduler/contracts";
 import {
   INSTAGRAM_LIBRARY_LIST_LIMIT,
@@ -8,10 +10,8 @@ import {
   storeInstagramLibraryMedia,
 } from "@/features/instagram-scheduler/media-library.server";
 import { requireInstagramMediaFolder } from "@/features/instagram-scheduler/media-folders.server";
-import { requireUser } from "@/lib/auth-server";
 import { marketingDbAdmin } from "@/lib/firebase-marketing-admin";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,16 +35,11 @@ function parseFolderParam(value: FormDataEntryValue | string | null) {
   return parsed.data;
 }
 
-export const GET = withApiErrorHandling(
-  {
-    source: "api",
-    operation: "listInstagramMediaLibrary",
-    routeOrJob: "/api/integrations/instagram/media",
-  },
-  async (request: NextRequest) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
-
+export const GET = secureRoute({
+  ...employeeRoute("GET", "/api/integrations/instagram/media", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "listInstagramMediaLibrary" },
+}, async ({ security, request }) => {
+    const context = security.actor;
     const params = request.nextUrl.searchParams;
     const folderId = parseFolderParam(params.get("folderId"));
     const cursor = params.get("cursor");
@@ -73,19 +68,13 @@ export const GET = withApiErrorHandling(
       },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  },
-);
+});
 
-export const POST = withApiErrorHandling(
-  {
-    source: "api",
-    operation: "uploadInstagramMediaLibrary",
-    routeOrJob: "/api/integrations/instagram/media",
-  },
-  async (request: NextRequest) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
-
+export const POST = secureRoute({
+  ...employeeRoute("POST", "/api/integrations/instagram/media", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "uploadInstagramMediaLibrary" },
+}, async ({ security, request }) => {
+    const context = security.actor;
     const form = await request.formData();
     const file = form.get("file");
     const folderId = parseFolderParam(form.get("folderId"));
@@ -109,5 +98,4 @@ export const POST = withApiErrorHandling(
       { item },
       { status: 201, headers: { "Cache-Control": "private, no-store" } },
     );
-  },
-);
+});

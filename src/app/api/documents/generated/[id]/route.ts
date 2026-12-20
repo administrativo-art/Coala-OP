@@ -1,10 +1,14 @@
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
 import { createHash } from "node:crypto";
 
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { allocateDocumentProtocol } from "@/features/hr/documents/document-protocol.server";
@@ -37,9 +41,11 @@ function serialized(id: string, data: unknown, includeSensitive = false) {
   };
 }
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "POST", "/api/documents/generated/[id]", "formalization.documents.review", formalizationPermission("documents.review"),
+), async ({ routeContext: context, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "documents.review");
+    const access = hrActor(security.actor);
     const includeSensitive = hasFormalizationPermission(
       access.permissions,
       "sensitiveData.view",
@@ -48,7 +54,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const { id } = await context.params;
     const reference = dbAdmin.collection("generatedDocuments").doc(id);
     const document = await reference.get();
-    if (!document.exists) return error("Documento gerado não encontrado.", 404);
+    if (!localWorkspaceRecord(document.data())) return error("Documento gerado não encontrado.", 404);
     if (document.get("status") === "discarded") {
       return error("A prévia foi descartada e não possui mais um arquivo de origem.", 409);
     }
@@ -105,11 +111,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao gerar a prévia em PDF.", 403);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "PATCH", "/api/documents/generated/[id]", "formalization.documents.review", formalizationPermission("documents.review"),
+), async ({ request, routeContext: context, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "documents.review");
+    const access = hrActor(security.actor);
     const includeSensitive = hasFormalizationPermission(
       access.permissions,
       "sensitiveData.view",
@@ -118,7 +126,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const { id } = await context.params;
     const reference = dbAdmin.collection("generatedDocuments").doc(id);
     const document = await reference.get();
-    if (!document.exists) return error("Documento gerado não encontrado.", 404);
+    if (!localWorkspaceRecord(document.data())) return error("Documento gerado não encontrado.", 404);
     const body = await request.json().catch(() => ({}));
     if (!["approved", "final", "cancelled"].includes(body.status)) {
       return error("Estado solicitado não é suportado.");
@@ -174,15 +182,17 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao finalizar documento.", 403);
   }
-}
+});
 
-export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const DELETE = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "DELETE", "/api/documents/generated/[id]", "formalization.documents.review", formalizationPermission("documents.review"),
+), async ({ routeContext: context, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "documents.review");
+    const access = hrActor(security.actor);
     const { id } = await context.params;
     const reference = dbAdmin.collection("generatedDocuments").doc(id);
     const document = await reference.get();
-    if (!document.exists) return error("Documento gerado não encontrado.", 404);
+    if (!localWorkspaceRecord(document.data())) return error("Documento gerado não encontrado.", 404);
     if (!["draft", "review_pending"].includes(String(document.get("status")))) {
       return error("Somente documentos em conferência podem ser descartados.");
     }
@@ -221,4 +231,4 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao descartar documento.", 403);
   }
-}
+});

@@ -1,3 +1,4 @@
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { canReceiveUntrackedStock, incompatibleUntrackedStockMessage, stockLotNumber, untrackedStockLotId } from '@/lib/stock-lot-identity';
 import { type RepositionActivity, type MovementRecord, type LotEntry } from "@/types";
@@ -61,13 +62,14 @@ export async function finalizeRepositionActivityServer(params: {
   activityId: string;
   resolution: "trust_receipt" | "trust_dispatch";
   actor: Actor;
+  expectedVersion?: FirebaseFirestore.Timestamp;
 }) {
   const activityRef = dbAdmin.collection("repositionActivities").doc(params.activityId);
   const now = new Date().toISOString();
 
   await dbAdmin.runTransaction(async (tx) => {
     const activitySnap = await tx.get(activityRef);
-    if (!activitySnap.exists) {
+    if (!localWorkspaceRecord(activitySnap.data()) || (params.expectedVersion && !activitySnap.updateTime?.isEqual(params.expectedVersion))) {
       throw new Error("Reposição não encontrada.");
     }
 
@@ -83,6 +85,13 @@ export async function finalizeRepositionActivityServer(params: {
       throw new Error("A atividade não está pronta para efetivação.");
     }
 
+    const requestId = activity.requestId;
+    if (requestId && (typeof requestId !== "string" || requestId.includes("/") || !requestId.trim())) throw new Error("Solicitação inválida.");
+    const request = requestId ? await tx.get(dbAdmin.collection("repositionRequests").doc(requestId)) : null;
+    if (request && (!localWorkspaceRecord(request.data()) || request.get("kioskId") !== activity.kioskDestinationId
+      || (request.get("activityId") && request.get("activityId") !== activityRef.id)
+      || (request.get("id") && request.get("id") !== request.id)
+      || request.get("status") === "Cancelada")) throw new Error("Solicitação indisponível.");
     const sourceRefs = new Map<string, FirebaseFirestore.DocumentReference>();
     for (const item of activity.items) {
       for (const lot of item.suggestedLots) {
@@ -98,7 +107,7 @@ export async function finalizeRepositionActivityServer(params: {
     for (const item of activity.items) {
       for (const sentLot of item.suggestedLots) {
         const sourceSnap = sourceMap.get(sentLot.lotId);
-        if (!sourceSnap?.exists) {
+        if (!sourceSnap?.exists || !localWorkspaceRecord(sourceSnap.data()) || sourceSnap.get("kioskId") !== activity.kioskOriginId || sourceSnap.get("productId") !== sentLot.productId) {
           throw new Error(`Lote ${sentLot.lotId} não encontrado.`);
         }
         const source = sourceSnap.data() as LotEntry;
@@ -116,6 +125,7 @@ export async function finalizeRepositionActivityServer(params: {
     const destDocs = await Promise.all(
       Array.from(destRefs.values()).map((ref) => tx.get(ref))
     );
+    if (destDocs.some(doc => doc.exists && (!localWorkspaceRecord(doc.data()) || doc.get("kioskId") !== activity.kioskDestinationId))) throw new Error("Lote indisponível no destino.");
     const destMap = new Map(destDocs.map((doc) => [doc.id, doc]));
     const activitiesSnap = await tx.get(dbAdmin.collection("repositionActivities"));
 
@@ -195,7 +205,7 @@ export async function finalizeRepositionActivityServer(params: {
     }
 
     const recalculatedReservations = computeActiveReservationsByLot(
-      activitiesSnap.docs.map((doc) => ({
+      activitiesSnap.docs.filter(doc => localWorkspaceRecord(doc.data())).map((doc) => ({
         id: doc.id,
         ...(doc.data() as Omit<RepositionActivity, "id">),
       })),
@@ -239,6 +249,8 @@ export async function finalizeRepositionActivityServer(params: {
       }
     }
 
+    if (request) tx.update(request.ref, {status:"Atendida", activityId:activityRef.id,
+      updatedAt:now, reviewedBy:params.actor, reviewedAt:now});
     tx.update(activityRef, {
       status: "Concluído",
       updatedAt: now,
@@ -247,25 +259,28 @@ export async function finalizeRepositionActivityServer(params: {
   });
 }
 
-export async function reopenDispatchServer(activityId: string, actor: Actor) {
-  await dbAdmin.collection("repositionActivities").doc(activityId).set(
+export async function reopenDispatchServer(activityId: string, actor: Actor, expectedVersion?: FirebaseFirestore.Timestamp) {
+  const ref = dbAdmin.collection("repositionActivities").doc(activityId);
+  const snap = await ref.get();
+  if (!localWorkspaceRecord(snap.data()) || (expectedVersion && !snap.updateTime?.isEqual(expectedVersion))) throw new Error("Reposição não encontrada.");
+  await ref.update(
     {
       status: "Aguardando despacho",
       transportSignature: null,
       updatedAt: new Date().toISOString(),
       updatedBy: actor,
     },
-    { merge: true }
+    { lastUpdateTime: snap.updateTime }
   );
 }
 
-export async function reopenAuditServer(activityId: string, actor: Actor) {
+export async function reopenAuditServer(activityId: string, actor: Actor, expectedVersion?: FirebaseFirestore.Timestamp) {
   const ref = dbAdmin.collection("repositionActivities").doc(activityId);
   const snap = await ref.get();
-  if (!snap.exists) throw new Error("Reposição não encontrada.");
+  if (!localWorkspaceRecord(snap.data()) || (expectedVersion && !snap.updateTime?.isEqual(expectedVersion))) throw new Error("Reposição não encontrada.");
   const activity = snap.data() as Omit<RepositionActivity, "id">;
 
-  await ref.set(
+  await ref.update(
     {
       status: "Aguardando recebimento",
       receiptNotes: "",
@@ -277,23 +292,23 @@ export async function reopenAuditServer(activityId: string, actor: Actor) {
       updatedAt: new Date().toISOString(),
       updatedBy: actor,
     },
-    { merge: true }
+    { lastUpdateTime: snap.updateTime }
   );
 }
 
-export async function revertRepositionActivityServer(activityId: string, actor: Actor) {
+export async function revertRepositionActivityServer(activityId: string, actor: Actor, expectedVersion?: FirebaseFirestore.Timestamp) {
   const activityRef = dbAdmin.collection("repositionActivities").doc(activityId);
   const movementQuery = dbAdmin.collection("movementHistory").where("activityId", "==", activityId);
   const now = new Date().toISOString();
 
   await dbAdmin.runTransaction(async (tx) => {
     const [activitySnap, movementsSnap] = await Promise.all([tx.get(activityRef), tx.get(movementQuery)]);
-    if (!activitySnap.exists) throw new Error("Reposição não encontrada.");
+    if (!localWorkspaceRecord(activitySnap.data()) || (expectedVersion && !activitySnap.updateTime?.isEqual(expectedVersion))) throw new Error("Reposição não encontrada.");
 
     const activity = activitySnap.data() as RepositionActivity;
     if (activity.status !== "Concluído") throw new Error("Só é possível reverter atividades concluídas.");
 
-    const movements = movementsSnap.docs
+    const movements = movementsSnap.docs.filter(doc => localWorkspaceRecord(doc.data()))
       .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<MovementRecord, "id">) }))
       .filter((movement) => movement.reverted !== true);
     const entries = movements.filter(movement => movement.type === "TRANSFERENCIA_ENTRADA");
@@ -326,6 +341,7 @@ export async function revertRepositionActivityServer(activityId: string, actor: 
     // 2. Perform all reads
     const uniqueRefs = Array.from(lotRefsToRead).map(id => dbAdmin.collection("lots").doc(id));
     const snaps = await Promise.all(uniqueRefs.map(ref => tx.get(ref)));
+    if (snaps.some(doc => doc.exists && (!localWorkspaceRecord(doc.data()) || ![activity.kioskOriginId, activity.kioskDestinationId].includes(doc.get("kioskId"))))) throw new Error("Lote indisponível nesta reposição.");
     const lotSnapsMap = new Map(snaps.map(snap => [snap.id, snap]));
 
     const quantityDeltas = new Map<string, number>();

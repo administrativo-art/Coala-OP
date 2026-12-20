@@ -1,4 +1,6 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
   DashboardFilterError,
@@ -16,16 +18,17 @@ import {
 } from "@/features/forms/analytics/dashboard-service";
 import {
   assertAnalyticsContextPermission,
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(analyticsRoute(
+  "GET", "/api/forms/analytics/summary", "view",
+), async ({ request, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "view");
+    const context = security.actor;
     const filters = parseDashboardFilters(request, context.workspaceId);
     const search = request.nextUrl.searchParams;
 
@@ -84,7 +87,7 @@ export async function GET(request: NextRequest) {
 
     return taxonomyErrorResponse(error, "Falha ao carregar resumo.");
   }
-}
+});
 
 async function nullOnError<T>(promise: Promise<T>): Promise<T | null> {
   try {

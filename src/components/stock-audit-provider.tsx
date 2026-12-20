@@ -98,7 +98,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
             body: JSON.stringify(session),
         });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error ?? 'Falha ao criar sessão de contagem.');
+        if (!response.ok) throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) ?? 'Falha ao criar sessão de contagem.');
         if (!payload.session) throw new Error('O servidor não retornou a sessão protegida. Atualize a página.');
         return payload.session;
     } catch(error) {
@@ -121,7 +121,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => null);
-          throw new Error(payload?.error ?? 'Falha ao atualizar sessão de auditoria.');
+          throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) ?? 'Falha ao atualizar sessão de auditoria.');
         }
     } catch(error) {
         console.error("Error updating audit session:", error);
@@ -139,7 +139,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => null);
-          throw new Error(payload?.error ?? 'Falha ao deletar sessão de auditoria.');
+          throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) ?? 'Falha ao deletar sessão de auditoria.');
         }
         if (activeSession?.id === sessionId) {
             setActiveSession(null);

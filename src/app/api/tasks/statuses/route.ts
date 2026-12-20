@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { assertTaskPermission, assertTasksModuleEnabled } from "@/features/tasks/lib/server-access";
 import { listTaskStatuses } from "@/features/tasks/lib/server";
@@ -39,9 +40,11 @@ function isTerminalLifecycle(lifecycleState: TaskLifecycleState) {
   return lifecycleState === "completed" || lifecycleState === "cancelled";
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/tasks/statuses", "tasks.view",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "view");
     const { searchParams } = new URL(request.url);
@@ -50,15 +53,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ statuses });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao listar status." },
+      { error: "Falha ao listar status." },
       { status: 403 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/tasks/statuses", "tasks.manage",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "manage");
 
@@ -117,8 +122,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ status: { id: ref.id, ...payload } }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao criar status." },
+      { error: "Falha ao criar status." },
       { status: 400 }
     );
   }
-}
+});

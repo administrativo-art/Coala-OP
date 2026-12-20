@@ -1,12 +1,15 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 import { getAccessToken } from '@/lib/integrations/pdv-legal-admin';
 import { dbAdmin } from '@/lib/firebase-admin';
-import { requireUser } from '@/lib/auth-server';
 
 const BASE_URL = 'https://api.tabletcloud.com.br';
 
-export async function GET(req: NextRequest) {
-  const context = await requireUser(req).catch(() => null);
+export const GET = secureRoute(employeeRoute("GET", "/api/integrations/pdvlegal/inspect", "integrations.pdvlegal.inspect",
+  a => a.isDefaultAdmin,
+), async ({ security, request: req }) => {
+  const context = security.actor;
   if (!context) {
     return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
   }
@@ -59,6 +62,6 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    return NextResponse.json({ error: "Falha na consulta ao PDV." }, { status: 500 });
   }
-}
+});

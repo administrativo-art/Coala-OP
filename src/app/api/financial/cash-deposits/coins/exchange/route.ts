@@ -1,13 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import {
   assertCashDepositAccess,
   cashClosureActor,
 } from "@/features/financial/cash-closures/access.server";
 import { registerCashCoinExchange } from "@/features/financial/cash-deposits/repository.server";
 import { registerCashCoinExchangeSchema } from "@/features/financial/cash-deposits/schemas";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 function mapCoinExchangeError(cause: unknown): never {
   const message = cause instanceof Error ? cause.message : "";
@@ -33,14 +34,11 @@ function mapCoinExchangeError(cause: unknown): never {
   throw cause;
 }
 
-export const POST = withApiErrorHandling({
-  source: "api-financial",
-  operation: "register-cash-coin-exchange",
-  routeOrJob: "/api/financial/cash-deposits/coins/exchange",
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const POST = secureRoute({ ...employeeRoute(
+  "POST", "/api/financial/cash-deposits/coins/exchange", "financial.cash-deposits.post",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.cashDeposits.adjust),
+), observability: { source: "api-financial", operation: "register-cash-coin-exchange" } }, async ({ security, request }) => {
+  const context = security.actor;
   const parsed = registerCashCoinExchangeSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     throw new AppError({

@@ -1,4 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { AppError } from "@/lib/observability/app-error";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { NextResponse } from "next/server";
 
 import { updateTaskDocument } from "@/features/tasks/lib/server";
 import { requireUser } from "@/lib/auth-server";
@@ -46,9 +50,12 @@ function getReturnTaskTitle(request: Pick<ReturnRequest, "numero" | "insumoNome"
   return `Acompanhar avaria: ${request.numero} - ${request.insumoNome}`;
 }
 
-export async function PATCH(request: NextRequest, routeContext: RouteContext) {
+export const PATCH = secureRoute(employeeRoute<RouteContext>(
+  "PATCH", "/api/stock/return-requests/[requestId]", "stock.return-requests.patch",
+  canUpdateRequests,
+), async ({ security, request, routeContext }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canUpdateRequests(context)) {
       return NextResponse.json(
         { error: "Sem permissão para atualizar avarias." },
@@ -67,6 +74,7 @@ export async function PATCH(request: NextRequest, routeContext: RouteContext) {
 
     const requestRef = dbAdmin.collection("returnRequests").doc(requestId);
     const snap = await requestRef.get();
+    if (snap.exists && !localWorkspaceRecord(snap.data())) throw new AppError({code:"OPERATION_REFERENCE_404",kind:"VALIDATION",httpStatus:404,safeMessage:"Registro não encontrado."});
     if (!snap.exists) {
       return NextResponse.json({ error: "Avaria não encontrada." }, { status: 404 });
     }
@@ -107,7 +115,7 @@ export async function PATCH(request: NextRequest, routeContext: RouteContext) {
       updateData.historico = current.historico;
     }
 
-    await requestRef.set(updateData, { merge: true });
+    await requestRef.update(updateData, { lastUpdateTime: snap.updateTime });
 
     const taskId =
       typeof (current as ReturnRequest & { taskId?: string }).taskId === "string"
@@ -137,19 +145,23 @@ export async function PATCH(request: NextRequest, routeContext: RouteContext) {
       },
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao atualizar avaria.",
+          "Falha ao atualizar avaria.",
       },
       { status: 400 }
     );
   }
-}
+});
 
-export async function DELETE(request: NextRequest, routeContext: RouteContext) {
+export const DELETE = secureRoute(employeeRoute<RouteContext>(
+  "DELETE", "/api/stock/return-requests/[requestId]", "stock.return-requests.delete",
+  canDeleteRequests,
+), async ({ security, routeContext }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canDeleteRequests(context)) {
       return NextResponse.json(
         { error: "Sem permissão para excluir avarias." },
@@ -160,11 +172,12 @@ export async function DELETE(request: NextRequest, routeContext: RouteContext) {
     const { requestId } = await routeContext.params;
     const requestRef = dbAdmin.collection("returnRequests").doc(requestId);
     const snap = await requestRef.get();
+    if (snap.exists && !localWorkspaceRecord(snap.data())) throw new AppError({code:"OPERATION_REFERENCE_404",kind:"VALIDATION",httpStatus:404,safeMessage:"Registro não encontrado."});
     const current = snap.exists
       ? ({ id: snap.id, ...(snap.data() as Omit<ReturnRequest, "id">) } as ReturnRequest)
       : null;
 
-    await requestRef.delete();
+    if (snap.exists) await requestRef.delete({ lastUpdateTime: snap.updateTime });
 
     if (current?.taskId) {
       await updateTaskDocument({
@@ -182,12 +195,13 @@ export async function DELETE(request: NextRequest, routeContext: RouteContext) {
 
     return NextResponse.json({ ok: true });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao excluir avaria.",
+          "Falha ao excluir avaria.",
       },
       { status: 400 }
     );
   }
-}
+});

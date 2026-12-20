@@ -1,5 +1,8 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
 import { createHash } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
@@ -16,7 +19,7 @@ import {
   documentTemplateEditBlockMessage,
   isDocumentTemplateContentEditable,
 } from "@/features/hr/documents/document-template-governance";
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 
@@ -24,9 +27,11 @@ export const runtime = "nodejs";
 const MAX_BYTES = 10 * 1024 * 1024;
 function error(message: string, status = 400) { return NextResponse.json({ error: message }, { status }); }
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "POST", "/api/documents/templates/[id]/file", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ request, routeContext: context, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "templates.manage");
+    const access = hrActor(security.actor);
     const { id } = await context.params;
     const reference = dbAdmin.collection("companyDocumentTemplates").doc(id);
     const document = await reference.get();
@@ -146,4 +151,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     await reference.update(update);
     return NextResponse.json({ template: { id, ...(serializeHrValue({ ...document.data(), ...update }) as Record<string, unknown>) } });
   } catch (cause) { return error(cause instanceof Error ? cause.message : "Falha ao enviar modelo.", 403); }
-}
+});

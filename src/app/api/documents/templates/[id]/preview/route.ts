@@ -1,4 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 import { getStorage } from "firebase-admin/storage";
 
 import {
@@ -12,16 +15,16 @@ import { normalizeFieldMapping } from "@/features/hr/documents/field-mapping";
 import { convertDocxToPdf } from "@/features/hr/documents/pdf-converter.server";
 import { applyCoalaLetterheadToPdf } from "@/features/hr/documents/letterhead-pdf.server";
 import { systemDocumentTemplateById } from "@/features/hr/documents/system-template-catalog";
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "GET", "/api/documents/templates/[id]/preview", "formalization.templates.view", formalizationPermission("templates.view"),
+), async ({ routeContext: context }) => {
   try {
-    await assertFormalizationAccess(request, "templates.view");
   } catch (cause) {
     return NextResponse.json({
       error: cause instanceof Error ? cause.message : "Acesso negado.",
@@ -76,4 +79,4 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       error: "A prévia deste modelo não pôde ser gerada agora. Tente novamente.",
     }, { status: 500 });
   }
-}
+});

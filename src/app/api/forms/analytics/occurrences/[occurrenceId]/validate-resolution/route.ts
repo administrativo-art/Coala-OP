@@ -1,8 +1,9 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
   occurrenceActionErrorResponse,
-  requireAnalyticsContext,
 } from "@/features/forms/analytics/api";
 import { validateOccurrenceResolution } from "@/features/forms/analytics/task-integration";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -11,15 +12,11 @@ import { logAction } from "@/lib/log-action";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(
-  request: NextRequest,
-  contextArg: { params: Promise<{ occurrenceId: string }> }
-) {
+export const POST = secureRoute(analyticsRoute<{ params: Promise<{ occurrenceId: string }> }>(
+  "POST", "/api/forms/analytics/occurrences/[occurrenceId]/validate-resolution", "validate_occurrence_resolution",
+), async ({ routeContext: contextArg, security }) => {
   try {
-    const context = await requireAnalyticsContext(
-      request,
-      "validate_occurrence_resolution"
-    );
+    const context = security.actor;
     const { occurrenceId } = await contextArg.params;
 
     await validateOccurrenceResolution(
@@ -40,4 +37,4 @@ export async function POST(
   } catch (error) {
     return occurrenceActionErrorResponse(error, "Falha ao validar resolução.");
   }
-}
+});

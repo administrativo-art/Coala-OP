@@ -1,9 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 import { getStorage } from "firebase-admin/storage";
 
 import { loadSystemTemplateSource } from "@/features/hr/documents/system-template-preview.server";
 import { systemDocumentTemplateById } from "@/features/hr/documents/system-template-catalog";
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 
@@ -19,9 +21,10 @@ function safeFileName(value: string) {
     .toLowerCase() || "modelo";
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "GET", "/api/documents/templates/[id]/source", "formalization.templates.view", formalizationPermission("templates.view"),
+), async ({ routeContext: context }) => {
   try {
-    await assertFormalizationAccess(request, "templates.view");
     const { id } = await context.params;
     const template = systemDocumentTemplateById(id);
     let source: Buffer;
@@ -57,4 +60,4 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       error: cause instanceof Error ? cause.message : "Falha ao abrir o arquivo do modelo.",
     }, { status: 403 });
   }
-}
+});

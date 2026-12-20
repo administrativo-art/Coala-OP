@@ -185,7 +185,7 @@ export function retentionPolicyErrorResponse(error: unknown) {
     );
   }
   return Response.json(
-    { error: error instanceof Error ? error.message : "Falha." },
+    { error: "Falha ao processar a política de retenção." },
     { status: 400 }
   );
 }

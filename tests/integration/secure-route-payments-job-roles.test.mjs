@@ -663,6 +663,34 @@ test('Registry restringe detalhe, conclusão, cancelamento e níveis de estoque 
       expiryDate: '', quantity: 3, cost: 10 }], new Map([['p', { id: 'p', baseName: 'Produto', brand: 'TEST',
       packageType: 'Bag', packageSize: 5, unit: 'L', category: 'Volume', defaultCountingUnit: 'package' }]]), new Map());
     await count.set({ ...session, items, auditedBy: { userId: 'a83-start', username: 'Teste' } });
+    const beforeInvalid = (await count.get()).data();
+    const missingCount = await call('PATCH', countPath, starter, { quantityContractVersion: 2,
+      measuredItems: [{ lotId: items[0].lotId }] });
+    assert.equal(missingCount.status, 409);
+    assert.match((await missingCount.json()).error, /measuredItems/);
+    assert.deepEqual((await count.get()).data(), beforeInvalid);
+    const invalidCount = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
+      measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: -1, exits: [], entries: [] } }] });
+    assert.equal(invalidCount.status, 409);
+    assert.match((await invalidCount.json()).error, /item 1.*Revise/);
+    assert.deepEqual((await count.get()).data(), beforeInvalid);
+    const unknownField = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
+      measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: 1, exits: [], entries: [
+        { id:'one', reason:'ok', valueInCountUnit:1, syntheticUnknownKey:true },
+      ] } }] });
+    assert.equal(unknownField.status, 409);
+    const message = (await unknownField.json()).error;
+    assert.match(message, /item 1.*entradas.*Revise/);
+    assert.doesNotMatch(message, /syntheticUnknownKey/);
+    assert.deepEqual((await count.get()).data(), beforeInvalid);
+    await count.update({ quantityContractVersion: 1 });
+    const beforeLegacy = (await count.get()).data();
+    const legacyCount = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
+      measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: 3, exits: [], entries: [] } }] });
+    assert.equal(legacyCount.status, 409);
+    assert.match((await legacyCount.json()).error, /reinicie explicitamente/);
+    assert.deepEqual((await count.get()).data(), beforeLegacy);
+    await count.set({ ...session, items, auditedBy: { userId: 'a83-start', username: 'Teste' } });
     const draft = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
       measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: 3, exits: [], entries: [] } }] });
     assert.equal(draft.status, 200, await draft.text());
@@ -874,4 +902,69 @@ test('A8.4 restringe as 15 operações por ação, ambiente e unidade sem gravar
   } finally {
     await Promise.all([closure.delete(), invoice.delete(), expense.delete(), user.delete(), dbAdmin.collection('profiles').doc(uid).delete(), authAdmin.deleteUser(uid)]);
   }
+});
+
+test('Cadastro exige ambiente explícito em produtos, concorrentes e categorias nos quatro métodos', async () => {
+  const registry = await import('../../src/app/api/registry/[...path]/route.ts');
+  const call = (method, path, who, body) => registry[method](request(method, '/api/registry/' + path, who, body),
+    { params: Promise.resolve({ path: path.split('/') }) });
+  for (const [resource, collection] of [['products','products'], ['competitors','concorrentes'], ['operational-categories','operationalItemCategories']]) {
+    const ref = dbAdmin.collection(collection).doc('cad-outside');
+    const path = resource + '/' + ref.id;
+    try {
+      await ref.set({ workspaceId: 'other', name: 'segregado' });
+      assert.equal((await call('GET', path, admin)).status, 404);
+      assert.equal((await call('PATCH', path, admin, { name: 'changed' })).status, 404);
+      assert.equal((await call('DELETE', path, admin)).status, 404);
+      assert.equal((await ref.get()).get('name'), 'segregado');
+      assert.equal((await call('POST', resource, admin, { workspaceId: 'other' })).status, 400);
+      assert.equal((await call('PATCH', path, admin, { 'workspaceId.value': 'coala' })).status, 400);
+      assert.equal((await call('GET', path + '/extra', admin)).status, 404);
+      const list = await call('GET', resource, admin);
+      assert.equal(list.status, 200);
+      assert.doesNotMatch(await list.text(), /segregado/);
+      const created = await call('POST', resource, admin, { name: 'Autorizado' });
+      assert.ok([200,201].includes(created.status), resource + ' ' + created.status);
+      const { id } = await created.json();
+      assert.ok(id);
+      const createdPath = resource + '/' + id;
+      assert.equal((await call('PATCH', createdPath, admin, { name: 'Local' })).status, 200);
+      assert.equal((await call('GET', createdPath, admin)).status, 200);
+      assert.equal((await call('DELETE', createdPath, admin)).status, 200);
+      assert.equal((await dbAdmin.collection(collection).doc(id).get()).exists, false);
+    } finally { await ref.delete(); }
+  }
+});
+
+test('Cadastro verifica sessão, perfil limitado, ID canônico e autoria de categoria', async () => {
+  const registry = await import('../../src/app/api/registry/[...path]/route.ts');
+  const call = (method, path, token, body) => registry[method](request(method, '/api/registry/' + path, token, body),
+    { params: Promise.resolve({ path: path.split('/') }) });
+  const viewer = await actor('cad-pricing-view', { permissions: { pricing: { view: true } } });
+  const ref = dbAdmin.collection('concorrentes').doc('cad-id-source');
+  const cat = dbAdmin.collection('operationalItemCategories').doc('a8-new-category');
+  try {
+    await ref.set({ name: 'cad-legacy-name' });
+    for (const method of ['GET','POST','PATCH','DELETE']) {
+      const path = method === 'POST' ? 'competitors' : 'competitors/' + ref.id;
+      const body = method === 'GET' ? undefined : { name: 'test' };
+      assert.equal((await call(method, path, undefined, body)).status, 401);
+      const rejected = await call(method, path, nobody, body);
+      assert.equal(rejected.status, 403);
+      assert.equal(typeof (await rejected.json()).error.message, 'string');
+      if (method !== 'GET') assert.equal((await call(method, path, viewer, body)).status, 403);
+      if (method !== 'POST') assert.equal((await call(method, path, admin, body)).status, 404);
+    }
+    assert.deepEqual((await ref.get()).data(), { name: 'cad-legacy-name' });
+    await ref.set({ workspaceId: 'coala', name: 'cad-source', id: 'wrong-id' });
+    const list = await (await call('GET', 'competitors', viewer)).json();
+    assert.equal(list.find(row => row.name === 'cad-source').id, ref.id);
+    assert.equal((await (await call('GET', 'competitors/' + ref.id, viewer)).json()).id, ref.id);
+    const change = await call('PATCH', 'operational-categories/' + cat.id, admin, { name: 'category', createdBy: 'fake', createdAt: 'fake' });
+    assert.equal(change.status, 200);
+    const saved = await cat.get();
+    assert.equal(saved.get('workspaceId'), 'coala');
+    assert.equal(saved.get('createdBy'), 'routes-admin');
+    assert.notEqual(saved.get('createdAt'), 'fake');
+  } finally { await ref.delete(); await cat.delete(); }
 });

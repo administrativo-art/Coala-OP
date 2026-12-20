@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { assertTaskPermission, assertTasksModuleEnabled } from "@/features/tasks/lib/server-access";
 import { isDefaultTaskProjectId } from "@/features/tasks/lib/server";
@@ -9,19 +11,18 @@ import { logAction } from "@/lib/log-action";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function PATCH(
-  request: NextRequest,
-  contextArg: { params: Promise<{ projectId: string }> }
-) {
+export const PATCH = secureRoute(projectRoute<{ params: Promise<{ projectId: string }> }>(
+  "PATCH", "/api/tasks/projects/[projectId]", "tasks.manage",
+), async ({ security, request, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "manage");
     const { projectId } = await contextArg.params;
 
     const ref = dbAdmin.collection("task_projects").doc(projectId);
     const existing = await ref.get();
-    if (!existing.exists) {
+    if (!localWorkspaceRecord(existing.data())) {
       return NextResponse.json({ error: "Projeto não encontrado." }, { status: 404 });
     }
 
@@ -36,7 +37,7 @@ export async function PATCH(
       members: Array.isArray(body.members) ? body.members : [],
       updated_at: new Date().toISOString(),
     };
-    await ref.update(patch);
+    await ref.update(patch, {lastUpdateTime:existing.updateTime});
 
     await logAction({
       workspace_id: context.workspace_id,
@@ -50,18 +51,17 @@ export async function PATCH(
     return NextResponse.json({ project: { id: projectId, ...(existing.data() ?? {}), ...patch } });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao atualizar projeto." },
+      { error: "Falha ao atualizar projeto." },
       { status: 400 }
     );
   }
-}
+});
 
-export async function DELETE(
-  request: NextRequest,
-  contextArg: { params: Promise<{ projectId: string }> }
-) {
+export const DELETE = secureRoute(projectRoute<{ params: Promise<{ projectId: string }> }>(
+  "DELETE", "/api/tasks/projects/[projectId]", "tasks.manage",
+), async ({ security, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "manage");
     const { projectId } = await contextArg.params;
@@ -74,29 +74,25 @@ export async function DELETE(
     }
 
     const ref = dbAdmin.collection("task_projects").doc(projectId);
-    const existing = await ref.get();
-    if (!existing.exists) {
-      return NextResponse.json({ error: "Projeto não encontrado." }, { status: 404 });
-    }
-
-    const [tasksSnap, statusesSnap, subprojectsSnap] = await Promise.all([
-      dbAdmin.collection("tasks").where("project_id", "==", projectId).limit(1).get(),
-      dbAdmin.collection("task_statuses").where("project_id", "==", projectId).get(),
-      dbAdmin.collection("task_subprojects").where("project_id", "==", projectId).get(),
-    ]);
-
-    if (!tasksSnap.empty) {
-      return NextResponse.json(
-        { error: "Não é possível excluir um projeto com tarefas vinculadas." },
-        { status: 409 }
-      );
-    }
-
-    const batch = dbAdmin.batch();
-    batch.delete(ref);
-    subprojectsSnap.docs.forEach((doc) => batch.delete(doc.ref));
-    statusesSnap.docs.forEach((doc) => batch.delete(doc.ref));
-    await batch.commit();
+    const decision = await dbAdmin.runTransaction(async tx => {
+      const existing = await tx.get(ref);
+      if (!localWorkspaceRecord(existing.data())) return "missing";
+      const [tasks, statuses, subprojects] = await Promise.all([
+        tx.get(dbAdmin.collection("tasks").where("project_id", "==", projectId).limit(1)),
+        tx.get(dbAdmin.collection("task_statuses").where("project_id", "==", projectId).limit(500)),
+        tx.get(dbAdmin.collection("task_subprojects").where("project_id", "==", projectId).limit(500)),
+      ]);
+      const children = [...statuses.docs, ...subprojects.docs];
+      if (!tasks.empty || children.length >= 500 || children.some(child =>
+        !localWorkspaceRecord(child.data()) || child.get("project_id") !== projectId)) return "blocked";
+      children.forEach(child => tx.delete(child.ref));
+      tx.delete(ref);
+      return "deleted";
+    });
+    if (decision === "missing") return NextResponse.json({error:"Projeto não encontrado."}, {status:404});
+    if (decision === "blocked") return NextResponse.json(
+      {error:"Revise os vínculos do projeto antes de excluí-lo."}, {status:409}
+    );
 
     await logAction({
       workspace_id: context.workspace_id,
@@ -110,8 +106,8 @@ export async function DELETE(
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao excluir projeto." },
+      { error: "Falha ao excluir projeto." },
       { status: 400 }
     );
   }
-}
+});

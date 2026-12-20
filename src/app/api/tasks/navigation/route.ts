@@ -1,14 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { loadTasksNavigation } from "@/features/tasks/lib/server-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/tasks/navigation", "tasks.view",
+), async ({ security }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const payload = await loadTasksNavigation({
       permissions: context.permissions,
       isDefaultAdmin: context.isDefaultAdmin,
@@ -18,10 +21,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(payload);
   } catch (error) {
     const message =
-      error instanceof Error
-        ? error.message
-        : "Falha ao carregar a navegação de tarefas.";
+      "Falha ao carregar a navegação de tarefas.";
 
     return NextResponse.json({ error: message }, { status: 403 });
   }
-}
+});

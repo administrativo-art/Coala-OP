@@ -1,4 +1,6 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
   AnalyticsAdminInputError,
@@ -6,7 +8,6 @@ import {
   parseLocalDateRange,
 } from "@/features/forms/analytics/admin-operations";
 import {
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 import { recomputeDailyMetricsRange } from "@/features/forms/analytics/daily-aggregates";
@@ -14,9 +15,11 @@ import { recomputeDailyMetricsRange } from "@/features/forms/analytics/daily-agg
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(analyticsRoute(
+  "POST", "/api/forms/analytics/admin/aggregates/recompute", "reprocess_occurrences",
+), async ({ request, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "reprocess_occurrences");
+    const context = security.actor;
     const body = (await request.json().catch(() => ({}))) as {
       from?: string;
       to?: string;
@@ -36,4 +39,4 @@ export async function POST(request: NextRequest) {
     }
     return taxonomyErrorResponse(error, "Falha ao recomputar agregados.");
   }
-}
+});

@@ -95,7 +95,7 @@ export function OperationalItemCategoriesProvider({ children }: { children: Reac
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      const error = new Error(payload.error || 'Falha na operação de categoria operacional.') as Error & { status?: number };
+      const error = new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha na operação de categoria operacional.') as Error & { status?: number };
       error.status = response.status;
       throw error;
     }

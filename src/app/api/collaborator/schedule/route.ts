@@ -1,10 +1,11 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 import { NextRequest, NextResponse } from "next/server";
 
 import {
   buildCollaboratorSchedulePayload,
   canAccessCollaboratorSchedule,
 } from "@/features/collaborator-schedule/server";
-import { requireUser } from "@/lib/auth-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,9 +33,12 @@ function parsePeriod(request: NextRequest) {
   return { year, month };
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/collaborator/schedule", "collaborator.schedule.get",
+  canAccessCollaboratorSchedule,
+), async ({ security, request }) => {
   try {
-    const access = await requireUser(request);
+    const access = security.actor;
     if (!canAccessCollaboratorSchedule(access)) {
       return NextResponse.json(
         { error: "Sem permissão para acessar sua escala." },
@@ -47,9 +51,9 @@ export async function GET(request: NextRequest) {
       await buildCollaboratorSchedulePayload(access, year, month)
     );
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Falha ao carregar sua escala.";
+    const message = error instanceof Error && error.message === "Período de escala inválido."
+      ? "Período de escala inválido." : "Falha ao carregar sua escala.";
     const status = message === "Período de escala inválido." ? 400 : 403;
     return NextResponse.json({ error: message }, { status });
   }
-}
+});

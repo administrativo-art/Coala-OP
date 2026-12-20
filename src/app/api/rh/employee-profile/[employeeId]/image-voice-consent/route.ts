@@ -1,6 +1,8 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
+
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import { revokeImageVoiceConsent } from "@/features/hr/consents/image-voice-consent";
 import { resolvePersonLink } from "@/features/hr/lib/person-link.server";
@@ -18,12 +20,9 @@ function clientEvidence(request: NextRequest) {
   };
 }
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ employeeId: string }> },
-) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ employeeId: string }> }>("POST", "/api/rh/employee-profile/[employeeId]/image-voice-consent", "rh-employee-profile-employeeid-image-voice-consent-post", a => Boolean(a.decoded.uid && a.userDoc.id)), async ({ request, routeContext: context, security }) => {
   try {
-    const actor = await requireUser(request);
+    const actor = security.actor;
     const { employeeId } = await context.params;
     const normalizedEmployeeId = decodeURIComponent(employeeId ?? "").trim();
     if (!normalizedEmployeeId) {
@@ -182,8 +181,8 @@ export async function POST(
     });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao revogar autorização." },
+      { error: "Falha ao revogar autorização." },
       { status: 400 },
     );
   }
-}
+});

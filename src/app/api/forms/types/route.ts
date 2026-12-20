@@ -1,18 +1,21 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
 import { getFormProjectById, listFormTypes, serializeFormValue } from "@/features/forms/lib/server";
 import { formTypeSchema } from "@/features/forms/lib/schemas";
 import { assertFormPermission } from "@/features/forms/lib/server-access";
-import { requireUser } from "@/lib/auth-server";
 import { checklistDbAdmin } from "@/lib/firebase-checklist-admin";
 import { logAction } from "@/lib/log-action";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/forms/types", "forms.access",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const { searchParams } = new URL(request.url);
     const formProjectId = searchParams.get("formProjectId")?.trim() || null;
     const activeParam = searchParams.get("active");
@@ -37,15 +40,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ types });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao listar tipos." },
+      { error: "Falha ao listar tipos." },
       { status: 403 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/forms/types", "forms.access",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const parsed = formTypeSchema.parse(await request.json());
     const project = await getFormProjectById(parsed.form_project_id, context.workspace_id);
     if (!project) {
@@ -92,8 +97,8 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao criar tipo." },
+      { error: "Falha ao criar tipo." },
       { status: 400 }
     );
   }
-}
+});

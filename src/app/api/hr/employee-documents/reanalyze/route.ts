@@ -1,8 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
-import { assertHrAccess } from "@/features/hr/lib/server-access";
 import { adminApp } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
@@ -28,9 +30,11 @@ function asString(value: unknown): string | null {
 }
 
 /** Reanalisa um item a partir do binário temporário já persistido. */
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/hr/employee-documents/reanalyze", "hr.manage", hrPermission("manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertHrAccess(request, "manage");
+    const access = hrActor(security.actor);
     const body = await request.json().catch(() => ({}));
     const itemId = typeof body.itemId === "string" ? body.itemId.trim() : "";
     if (!itemId) return error("Item não informado.");
@@ -140,4 +144,4 @@ export async function POST(request: NextRequest) {
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao reanalisar item.", 403);
   }
-}
+});

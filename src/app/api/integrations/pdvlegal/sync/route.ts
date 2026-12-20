@@ -1,49 +1,30 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { guardedRoute } from "@/lib/security/portal-route.server";
+import { currentWorkspaceMember, localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { AppError } from "@/lib/observability/app-error";
+import { NextResponse } from 'next/server';
 import { syncDayAdmin } from '@/lib/integrations/pdv-legal-admin';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { resolvePdvFilialId } from '@/lib/kiosk-identifiers';
-import { requireUser, type ServerUserContext } from '@/lib/auth-server';
+import { requireUser } from '@/lib/auth-server';
 import { filterUnitsByAccess } from '@/lib/unit-access';
 
 /**
  * Endpoint para sincronização AUTÔNOMA do PDV Legal.
  * Segurança: Requer Header 'Authorization: Bearer <SYNC_SECRET>'
  */
-export async function GET(req: NextRequest) {
+export const GET = secureRoute(guardedRoute("GET", "/api/integrations/pdvlegal/sync", async request => { if (process.env.PDV_SYNC_SECRET && request.headers.get("authorization") === "Bearer "+process.env.PDV_SYNC_SECRET) return null; const actor = await requireUser(request); if (!currentWorkspaceMember(actor) || !(actor.isDefaultAdmin || (actor.permissions.stock.analysis.consumption && actor.permissions.goals.manage))) throw new AppError({code:"PDV_SYNC_DENIED",kind:"AUTHORIZATION"}); return actor; }, true), async ({ request: req, security }) => {
   const { searchParams } = new URL(req.url);
   const dateStr = searchParams.get('date');
   const startStr = searchParams.get('start');
   const endStr = searchParams.get('end');
   const kioskId = searchParams.get('kiosk');
 
-  // Validação de segurança: aceita secret server-to-server OU Firebase ID Token
-  const authHeader = req.headers.get('Authorization');
-  const syncSecret = process.env.PDV_SYNC_SECRET;
-  const isSecretValid = syncSecret && authHeader === `Bearer ${syncSecret}`;
-  let userContext: ServerUserContext | null = null;
-
-  if (!isSecretValid) {
-    try {
-      userContext = await requireUser(req);
-    } catch {
-      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const canSync =
-      userContext.isDefaultAdmin ||
-      (userContext.permissions.stock.analysis.consumption && userContext.permissions.goals.manage);
-    if (!canSync) {
-      return NextResponse.json(
-        { success: false, error: 'Sem permissão para sincronizar vendas do PDV.' },
-        { status: 403 },
-      );
-    }
-  }
-
+  const userContext = security.actor;
   try {
     // Busca quiosques configurados no Firestore
     const kiosksSnap = await dbAdmin.collection('kiosks').get();
-    const allKiosks = kiosksSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
+    const allKiosks = kiosksSnap.docs.filter(doc => localWorkspaceRecord(doc.data())).map(doc => ({ ...doc.data(), id: doc.id } as any));
     
     // Mapeamento final: prioriza Firestore, depois fallback padrão da aplicação.
     let validKiosks = allKiosks.map(k => {
@@ -132,6 +113,6 @@ export async function GET(req: NextRequest) {
 
   } catch (error: any) {
     console.error('[Sync API] Fatal Error:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    return NextResponse.json({ success: false, error: "Falha na sincronização." }, { status: 500 });
   }
-}
+});

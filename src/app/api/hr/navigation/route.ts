@@ -1,14 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
-import { assertHrAccess } from "@/features/hr/lib/server-access";
 import { getFeatureFlags } from "@/lib/feature-flags";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/navigation", "hr.view", hrPermission("view"),
+), async ({ security }) => {
   try {
-    const access = await assertHrAccess(request, "view");
+    const access = hrActor(security.actor);
     const flags = await getFeatureFlags();
 
     if (!flags.hr_navigation_api_enabled) {
@@ -93,4 +97,4 @@ export async function GET(request: NextRequest) {
       { status: 403 }
     );
   }
-}
+});

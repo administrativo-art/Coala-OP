@@ -1,9 +1,11 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { internalJob } from "@/lib/security/internal-job.server";
 import { timingSafeEqual } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { maintainFinancialInbox } from "@/features/financial/inbox/maintenance.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,16 +21,17 @@ function authorized(actual: string, expected: string) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export const POST = withApiErrorHandling({
-  source: "api-financial",
-  operation: "maintain-financial-inbox",
-  routeOrJob: "/api/jobs/financial-inbox/maintenance",
-}, async (request: NextRequest) => {
-  const secret = process.env.INTER_RECONCILIATION_SECRET?.trim();
-  const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  if (!secret || !authorized(token, secret)) {
-    throw new AppError({ code: "FINANCIAL_INBOX_MAINTENANCE_UNAUTHORIZED", kind: "AUTHENTICATION" });
-  }
+export const POST = secureRoute({
+  ...internalJob("/api/jobs/financial-inbox/maintenance", request => {
+    const secret = process.env.INTER_RECONCILIATION_SECRET?.trim();
+    const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+    if (!secret || !authorized(token, secret)) {
+      throw new AppError({ code: "FINANCIAL_INBOX_MAINTENANCE_UNAUTHORIZED", kind: "AUTHENTICATION" });
+    }
+    return true;
+  }),
+  observability: { source: "api-financial", operation: "maintain-financial-inbox" },
+}, async ({ request }) => {
   const parsed = inputSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
     throw new AppError({

@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from 'next/server';
 
-import { assertFormalizationAccess } from '@/features/hr/lib/server-access';
 import { dbAdmin } from '@/lib/firebase-admin';
 
 export const runtime = 'nodejs';
@@ -13,8 +15,10 @@ function text(...values: unknown[]) {
   return '';
 }
 
-export async function GET(request: NextRequest) {
-  const access = await assertFormalizationAccess(request, 'onboarding.manage').catch(() => null);
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/onboarding/access-catalog", "formalization.onboarding.manage", formalizationPermission("onboarding.manage"),
+), async ({ security }) => {
+  const access = hrActor(security.actor);
   if (!access) return NextResponse.json({ error: 'Sem permissão para configurar acessos.' }, { status: 403 });
 
   const [profilesSnapshot, unitsSnapshot] = await Promise.all([
@@ -38,4 +42,4 @@ export async function GET(request: NextRequest) {
     .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
   return NextResponse.json({ profiles, units });
-}
+});
