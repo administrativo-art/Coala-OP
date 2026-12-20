@@ -1,26 +1,23 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import { listStockCountSessions } from "@/features/stock-count/session-list.server";
 import {
   stockCountHistoryBounds,
   stockCountSessionListQuerySchema,
 } from "@/features/stock-count/session-list";
-import { requireUser } from "@/lib/auth-server";
 import { canAccessUnit, resolveUnitAccess } from "@/lib/unit-access";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const ROUTE = "/api/stock/count-sessions";
 
-export const GET = withApiErrorHandling({
-  source: "api-stock",
-  operation: "list-stock-count-sessions",
-  routeOrJob: ROUTE,
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute({ ...employeeRoute("GET", "/api/stock/count-sessions", "stock.count-sessions",
+  a => a.isDefaultAdmin || a.permissions.stock.stockCount.view || a.permissions.stock.audit.view,
+), observability: { source: "api-stock", operation: "list-stock-count-sessions" } }, async ({ security, request }) => {
+  const context = security.actor;
   const canView = context.isDefaultAdmin ||
     context.permissions.stock.stockCount.view ||
     context.permissions.stock.audit.view;

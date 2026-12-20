@@ -1,22 +1,22 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import { assertHrAccess } from "@/features/hr/lib/server-access";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import { authAdmin, dbAdmin } from "@/lib/firebase-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ roleId: string }> }
-) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ roleId: string }> }>(
+  "POST", "/api/hr/roles/[roleId]/sync-profile", "hr.profiles.sync", actor => actor.isDefaultAdmin === true,
+), async ({ routeContext: { params } }) => {
   try {
-    await assertHrAccess(request, "manage");
     const { roleId } = await params;
 
     const roleSnap = await hrDbAdmin.collection("jobRoles").doc(roleId).get();
-    if (!roleSnap.exists) {
+    if (!localWorkspaceRecord(roleSnap.data())) {
       return NextResponse.json({ error: "Cargo não encontrado." }, { status: 404 });
     }
 
@@ -28,7 +28,7 @@ export async function POST(
 
     const functionsSnap = await hrDbAdmin.collection("jobFunctions").get();
     const functionById = new Map(
-      functionsSnap.docs.map((doc) => [doc.id, doc.data() ?? {}])
+      functionsSnap.docs.filter(doc => localWorkspaceRecord(doc.data())).map((doc) => [doc.id, doc.data() ?? {}])
     );
 
     if (!roleDefaultProfileId) {
@@ -39,7 +39,7 @@ export async function POST(
     }
 
     const profileSnap = await dbAdmin.collection("profiles").doc(roleDefaultProfileId).get();
-    if (!profileSnap.exists) {
+    if (!localWorkspaceRecord(profileSnap.data())) {
       return NextResponse.json(
         { error: "O perfil padrão configurado para este cargo não foi encontrado." },
         { status: 404 }
@@ -56,7 +56,7 @@ export async function POST(
       .get();
 
     const activeUsers = usersSnap.docs.filter(
-      (doc) => (doc.data()?.isActive as boolean | undefined) !== false
+      (doc) => localWorkspaceRecord(doc.data()) && (doc.data()?.isActive as boolean | undefined) !== false
     );
 
     const changedUsers: Array<{ id: string; username: string; previousProfileId?: string }> = [];
@@ -98,6 +98,10 @@ export async function POST(
       let effectiveIsDefaultAdmin = profileAdminById.get(defaultProfileId);
       if (effectiveIsDefaultAdmin === undefined) {
         const effectiveProfileSnap = await dbAdmin.collection("profiles").doc(defaultProfileId).get();
+        if (!localWorkspaceRecord(effectiveProfileSnap.data())) {
+          skippedUsers.push({ id: userDoc.id, username, reason: "profile_unavailable" });
+          continue;
+        }
         effectiveIsDefaultAdmin = effectiveProfileSnap.data()?.isDefaultAdmin === true;
         profileAdminById.set(defaultProfileId, effectiveIsDefaultAdmin);
       }
@@ -111,8 +115,14 @@ export async function POST(
         continue;
       }
 
-      await userDoc.ref.update({ profileId: defaultProfileId });
+      const { customClaims } = await authAdmin.getUser(userDoc.id);
+      if (!localWorkspaceRecord(customClaims ?? {})) {
+        skippedUsers.push({ id: userDoc.id, username, reason: "profile_unavailable" });
+        continue;
+      }
+      await userDoc.ref.update({ profileId: defaultProfileId }, { lastUpdateTime: userDoc.updateTime });
       await authAdmin.setCustomUserClaims(userDoc.id, {
+        ...customClaims,
         profileId: defaultProfileId,
         isDefaultAdmin: effectiveIsDefaultAdmin,
       });
@@ -143,4 +153,4 @@ export async function POST(
       { status: 400 }
     );
   }
-}
+});

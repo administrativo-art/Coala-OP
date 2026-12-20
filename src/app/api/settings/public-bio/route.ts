@@ -1,10 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { dbAdmin } from "@/lib/firebase-admin";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 import { bioPageSchema, defaultBioPage, uploadedBioProductImageId, validateBioForPublish } from "@/lib/public-bio";
-import { bioMediaFile, requireBioManager } from "@/lib/public-bio-media";
+import { bioMediaFile } from "@/lib/public-bio-media";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,10 +18,7 @@ const updateSchema = z.object({
   page: bioPageSchema,
 });
 
-export const GET = withApiErrorHandling({
-  source: "api", operation: "get-public-bio-settings", routeOrJob: "/api/settings/public-bio",
-}, async (request: NextRequest) => {
-  await requireBioManager(request);
+export const GET = secureRoute(employeeRoute("GET", "/api/settings/public-bio", "settings-public-bio-get", a => a.isDefaultAdmin || Boolean(a.permissions.settings.view && a.permissions.settings.managePublicBio)), async () => {
   const snapshot = await ref.get();
   const data = snapshot.data();
   const draft = bioPageSchema.safeParse(data?.draft);
@@ -30,10 +29,8 @@ export const GET = withApiErrorHandling({
   }, { headers: { "Cache-Control": "private, no-store" } });
 });
 
-export const PUT = withApiErrorHandling({
-  source: "api", operation: "update-public-bio-settings", routeOrJob: "/api/settings/public-bio",
-}, async (request: NextRequest) => {
-  const actor = await requireBioManager(request);
+export const PUT = secureRoute(employeeRoute("PUT", "/api/settings/public-bio", "settings-public-bio-put", a => a.isDefaultAdmin || Boolean(a.permissions.settings.view && a.permissions.settings.managePublicBio)), async ({ request, security }) => {
+  const actor = security.actor;
   const body = updateSchema.safeParse(await request.json().catch(() => null));
   if (!body.success) {
     throw new AppError({ code: "PUBLIC_BIO_INVALID_DATA", kind: "VALIDATION", safeMessage: "Verifique os dados da página." });

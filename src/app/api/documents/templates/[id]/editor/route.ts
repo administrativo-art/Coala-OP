@@ -1,5 +1,8 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
 import { createHash } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
@@ -110,9 +113,10 @@ async function sourceFor(id: string) {
   return { reference, document, bucket, source };
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "GET", "/api/documents/templates/[id]/editor", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ routeContext: context }) => {
   try {
-    await assertFormalizationAccess(request, "templates.manage");
     const { id } = await context.params;
     const { document, source } = await sourceFor(id);
     const fileName = String(document.get("originalName") ?? "modelo.docx").replace(/[\r\n"]/g, "_");
@@ -126,17 +130,16 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao abrir o modelo.", 403);
   }
-}
+});
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "POST", "/api/documents/templates/[id]/editor", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ request, routeContext: context, security }) => {
   try {
     const { id } = await context.params;
     const body = await request.json().catch(() => ({}));
     const action = body.action === "finalize" ? "finalize" : "test";
-    const access = await assertFormalizationAccess(
-      request,
-      "templates.manage",
-    );
+    const access = hrActor(security.actor);
     const mappings = parseMappings(body.mappings);
     const textReplacements = parseTextReplacements(body.textReplacements);
     const { reference, document, bucket, source } = await sourceFor(id);
@@ -238,4 +241,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao editar o modelo.", 403);
   }
-}
+});

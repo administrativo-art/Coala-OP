@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import {
   archiveUniformTermInEmployeeDossier,
@@ -61,9 +63,12 @@ function careInstructions(
   return hasSteps ? primary : fallback;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/uniforms/exchange", "uniforms.exchange.post",
+  canExchange,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canExchange(context)) {
       return NextResponse.json({ error: "Sem permissão para trocar uniformes." }, { status: 403 });
     }
@@ -446,7 +451,7 @@ export async function POST(request: NextRequest) {
     }, { status: 201 });
   } catch (error) {
     return NextResponse.json({
-      error: error instanceof Error ? error.message : "Falha ao trocar uniforme.",
+      error: "Falha ao trocar uniforme.",
     }, { status: 400 });
   }
-}
+});

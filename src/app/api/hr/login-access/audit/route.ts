@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
-import { assertHrAccess } from "@/features/hr/lib/server-access";
 import {
   LOGIN_RESTRICTION_EXTENSION_MINUTES,
   LOGIN_RESTRICTION_MAX_EXTENSIONS,
@@ -100,9 +102,10 @@ function parseAuditRecord(
   };
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/login-access/audit", "hr.manage", hrPermission("manage"),
+), async ({ request }) => {
   try {
-    await assertHrAccess(request, "manage");
 
     const { searchParams } = new URL(request.url);
     const today = new Date();
@@ -300,4 +303,4 @@ export async function GET(request: NextRequest) {
       { status: 400 }
     );
   }
-}
+});

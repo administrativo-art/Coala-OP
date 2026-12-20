@@ -82,3 +82,26 @@ test('destino canônico editado bloqueia efetivação sem alterar saldos ou movi
   assert.equal((await activity.get()).get('status'), 'Recebido sem divergência');
   assert.equal((await history.get()).size, 0);
 });
+
+test('solicitação vinculada é validada na mesma transação antes de alterar lotes',async t => {
+  const {activity,activityId,target,sources,history} = await seed(t,['-'],[7]);
+  const ref = dbAdmin.collection('repositionRequests').doc(activityId);
+  t.after(()=>ref.delete());
+  const kioskId = (await activity.get()).get('kioskDestinationId');
+  await activity.update({requestId:ref.id});
+  const finish = () => finalizeRepositionActivityServer({activityId,resolution:'trust_dispatch',actor});
+  for (const data of [{workspaceId:'other',kioskId},{workspaceId:'coala',kioskId:'different'},{workspaceId:'coala',kioskId,activityId:'other'}]) {
+    await ref.set(data);
+    await assert.rejects(finish(),/Solicitação indisponível/);
+    assert.deepEqual((await ref.get()).data(),data);
+    assert.equal((await activity.get()).get('status'),'Recebido sem divergência');
+    assert.equal((await target.get()).get('quantity'),50);
+    assert.equal((await sources[0].get()).get('quantity'),100);
+    assert.equal((await history.get()).size,0);
+  }
+  await ref.set({workspaceId:'coala',kioskId,status:'Em separação'});
+  await finish();
+  assert.equal((await ref.get()).get('status'),'Atendida');
+  assert.equal((await ref.get()).get('activityId'),activityId);
+  assert.equal((await activity.get()).get('status'),'Concluído');
+});

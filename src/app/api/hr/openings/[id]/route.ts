@@ -1,7 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
-import { assertHrAccess } from '@/features/hr/lib/server-access';
 import { logAction } from '@/lib/log-action';
 import { normalizeRecruitmentQuestions, resolveJobOpeningQuestions } from '@/lib/recruitment-forms';
 import { normalizeRecruitmentStages } from '@/lib/recruitment-pipeline';
@@ -26,8 +29,10 @@ function normalizeCompositionPreset(value: unknown, fallback: unknown): Recruitm
     : 'role_70_function_30';
 }
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertHrAccess(request, 'manage').catch(() => null);
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "PATCH", "/api/hr/openings/[id]", "hr.manage", hrPermission("manage"),
+), async ({ request, routeContext: context, security }) => {
+  const access = hrActor(security.actor);
   if (!access) return jsonError('Sem permissão para gerenciar vagas.', 403);
 
   const { id } = await context.params;
@@ -61,6 +66,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   } = body;
 
   const currentDoc = await hrDbAdmin.collection('jobOpenings').doc(id).get();
+  if (!localWorkspaceRecord(currentDoc.data())) return jsonError('Vaga não encontrada.', 404);
   const before = currentDoc.data() ?? {};
   const resolvedApplicationStartAt = applicationStartAt !== undefined ? applicationStartAt : before.applicationStartAt;
   const resolvedApplicationEndAt = applicationEndAt !== undefined ? applicationEndAt : before.applicationEndAt;
@@ -74,6 +80,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   if (jobRoleId !== undefined) {
     update.jobRoleId = jobRoleId;
     const roleDoc = await hrDbAdmin.collection('jobRoles').doc(jobRoleId).get();
+    if (!localWorkspaceRecord(roleDoc.data())) return jsonError('Referência não encontrada.', 404);
     update.jobRoleName = roleDoc.data()?.name ?? null;
   }
   if (functionId !== undefined) {
@@ -81,6 +88,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     update.functionName = null;
     if (functionId) {
       const functionDoc = await hrDbAdmin.collection('jobFunctions').doc(functionId).get();
+      if (!localWorkspaceRecord(functionDoc.data())) return jsonError('Referência não encontrada.', 404);
       const functionData = functionDoc.data();
       const compatibleRoleIds = Array.isArray(functionData?.compatibleRoleIds) ? functionData.compatibleRoleIds : [];
       const resolvedJobRoleId = typeof jobRoleId === 'string'
@@ -99,7 +107,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     update.unitName = null;
     if (unitId) {
       const unitDoc = await dbAdmin.collection('dp_units').doc(unitId).get();
-      if (!unitDoc.exists || unitDoc.data()?.isArchived === true) {
+      if (!localWorkspaceRecord(unitDoc.data()) || unitDoc.data()?.isArchived === true) {
         return jsonError('Unidade indisponível para novas vagas.');
       }
       update.unitName = unitDoc.data()?.name ?? null;
@@ -110,6 +118,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     update.shiftDefinitionName = null;
     if (shiftDefinitionId) {
       const shiftDoc = await dbAdmin.collection('dp_shiftDefinitions').doc(shiftDefinitionId).get();
+      if (!localWorkspaceRecord(shiftDoc.data())) return jsonError('Referência não encontrada.', 404);
       update.shiftDefinitionName = shiftDoc.data()?.name ?? null;
     }
   }
@@ -196,7 +205,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   if (applicationEndAt !== undefined) update.applicationEndAt = applicationEndAt;
   if (closesAt !== undefined) update.closesAt = closesAt;
 
-  await hrDbAdmin.collection('jobOpenings').doc(id).update(update);
+  await hrDbAdmin.collection('jobOpenings').doc(id).update(update, { lastUpdateTime: currentDoc.updateTime! });
   await logAction({
     user_id: access.decoded.uid,
     username: access.decoded.email ?? null,
@@ -229,16 +238,19 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     ttl_days: 365,
   });
   return NextResponse.json({ ok: true });
-}
+});
 
-export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertHrAccess(request, 'manage').catch(() => null);
+export const DELETE = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "DELETE", "/api/hr/openings/[id]", "hr.manage", hrPermission("manage"),
+), async ({ routeContext: context, security }) => {
+  const access = hrActor(security.actor);
   if (!access) return jsonError('Sem permissão para gerenciar vagas.', 403);
 
   const { id } = await context.params;
   const currentDoc = await hrDbAdmin.collection('jobOpenings').doc(id).get();
+  if (!localWorkspaceRecord(currentDoc.data())) return jsonError('Vaga não encontrada.', 404);
   const before = currentDoc.data() ?? {};
-  await hrDbAdmin.collection('jobOpenings').doc(id).delete();
+  await hrDbAdmin.collection('jobOpenings').doc(id).delete({ lastUpdateTime: currentDoc.updateTime! });
   await logAction({
     user_id: access.decoded.uid,
     username: access.decoded.email ?? null,
@@ -254,4 +266,4 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     ttl_days: 365,
   });
   return NextResponse.json({ ok: true });
-}
+});

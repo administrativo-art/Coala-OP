@@ -1,18 +1,19 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 import { dbAdmin } from "@/lib/firebase-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function PATCH(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "PATCH", "/api/documents/collective-agreements/[id]", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ request, routeContext: context, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "templates.manage");
+    const access = hrActor(security.actor);
     const body = await request.json().catch(() => ({}));
     if (body.status !== "archived") {
       return NextResponse.json(
@@ -45,4 +46,4 @@ export async function PATCH(
       { status: 403 },
     );
   }
-}
+});

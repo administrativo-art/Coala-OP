@@ -56,3 +56,18 @@ test('declara os índices da linha de produção no banco coala-rh', async () =>
     && paths.includes('status')
   )));
 });
+
+test('lista de admissões limita cada grupo no servidor por workspace com e sem unidade', async () => {
+  const route = await readFile(new URL('../../../src/app/api/hr/onboarding/route.ts', import.meta.url), 'utf8');
+  const page = route.slice(route.indexOf('  const scopedQuery'), route.indexOf('  const requestedScope'));
+  assert.match(page, /where\('workspaceId', '==', access.workspaceId\)/);
+  assert.match(page, /where\('unitId', 'in', units.unitIds.slice/);
+  assert.match(page, /query.limit\(take\).get\(\)/);
+  assert.doesNotMatch(page, /while\s*\(/);
+  const config = JSON.parse(await readFile(new URL('../../../firestore.rh.indexes.json', import.meta.url), 'utf8')) as {
+    indexes: Array<{collectionGroup: string; fields: Array<{fieldPath: string}>}>;
+  };
+  const paths = config.indexes.filter(index => index.collectionGroup === 'onboardingProcesses')
+    .map(index => index.fields.map(field => field.fieldPath).join('/'));
+  for (const units of ['', 'unitId/']) assert.ok(paths.includes('workspaceId/' + units + 'status/createdAt/__name__'));
+});

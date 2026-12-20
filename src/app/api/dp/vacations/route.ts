@@ -1,8 +1,10 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 
 import { createVacationSchema } from '@/features/hr/vacations/schemas';
 import { createVacation, listVacations } from '@/features/hr/vacations/server';
-import { AppError, withApiErrorHandling } from '@/lib/observability';
+import { AppError } from '@/lib/observability';
 import { z } from 'zod';
 
 export const runtime = 'nodejs';
@@ -14,11 +16,7 @@ const listSchema = z.object({
   cursor: z.string().trim().min(1).max(180).nullish(),
 });
 
-export const GET = withApiErrorHandling({
-  source: 'api',
-  operation: 'list-dp-vacations',
-  routeOrJob: '/api/dp/vacations',
-}, async (request: NextRequest) => {
+export const GET = secureRoute(employeeRoute("GET", "/api/dp/vacations", "dp-vacations-get", a => a.isDefaultAdmin || Boolean(a.permissions.dp.vacation.viewAll || a.permissions.dp.vacation.approve || a.permissions.dp.vacation.request)), async ({ request }) => {
   const parsed = listSchema.safeParse({
     userId: request.nextUrl.searchParams.get('userId'),
     limit: request.nextUrl.searchParams.get('limit') ?? undefined,
@@ -37,11 +35,7 @@ export const GET = withApiErrorHandling({
   });
 });
 
-export const POST = withApiErrorHandling({
-  source: 'api',
-  operation: 'create-dp-vacation',
-  routeOrJob: '/api/dp/vacations',
-}, async (request: NextRequest) => {
+export const POST = secureRoute(employeeRoute("POST", "/api/dp/vacations", "dp-vacations-post", a => a.isDefaultAdmin || Boolean(a.permissions.dp.vacation.request)), async ({ request }) => {
   const input = createVacationSchema.parse(await request.json());
   return NextResponse.json({ vacation: await createVacation(request, input) }, { status: 201 });
 });

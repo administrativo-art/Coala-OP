@@ -1,5 +1,5 @@
+import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { redactOnboardingProcess } from "@/features/hr/onboarding/process-redaction.server";
-import { canAccessUnit } from "@/lib/unit-access";
 import { discardCancelledOnboardingDocuments } from "@/lib/hr/onboarding-document-discard.server";
 import { confirmedSubjectKeysForDocument } from "@/features/privacy/person-lookup.server";
 import { subjectKey } from "@/features/privacy/person-subject";
@@ -73,10 +73,10 @@ function integrationTemplate(process: Record<string, unknown>) {
   return snapshot as unknown as IntegrationTemplateVersion;
 }
 
-async function loadProcess(id: string) {
+async function loadProcess(id: string, actor: HrAccess) {
   const ref = hrDbAdmin.collection('onboardingProcesses').doc(id);
   const snapshot = await ref.get();
-  if (!snapshot.exists) throw new Error('Integração PJ não encontrada.');
+  if (!snapshot.exists || !canAccessOnboardingProcess(actor, snapshot.data())) throw new Error('Integração PJ não encontrada.');
   const process = snapshot.data() ?? {};
   if (process.employmentRelationshipType !== 'pj') throw new Error('Este fluxo está disponível somente para contratação PJ.');
   const workflow = workflowFrom(process);
@@ -185,10 +185,10 @@ async function formalizationActor(request: NextRequest) {
     rethrowServerAuthenticationFailure(cause);
   }
 }
-async function pjResource(context: RouteContext): Promise<PjResource> {
+async function pjResource(context: RouteContext, actor: HrAccess): Promise<PjResource> {
   const parsed = idSchema.safeParse((await context.params).id);
   if (!parsed.success) throw new AppError({ code: 'PJ_WORKFLOW_ID_INVALID', kind: 'VALIDATION' });
-  try { return { id: parsed.data, ...await loadProcess(parsed.data) }; }
+  try { return { id: parsed.data, ...await loadProcess(parsed.data, actor) }; }
   catch (cause) {
     if (cause instanceof Error && cause.message === 'Integração PJ não encontrada.') {
       throw new AppError({ code: 'PJ_WORKFLOW_NOT_FOUND', kind: 'NOT_FOUND', safeMessage: cause.message });
@@ -211,8 +211,7 @@ const getEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, H
     }
     const parsed = getInputSchema.safeParse({ asset: request.nextUrl.searchParams.get('asset') });
     if (!parsed.success) throw new AppError({ code: 'PJ_WORKFLOW_QUERY_INVALID', kind: 'VALIDATION' });
-    const resource = await pjResource(routeContext);
-    if (resource.process.workspaceId != null && resource.process.workspaceId !== actor.workspaceId || !canAccessUnit(actor.userDoc, typeof resource.process.unitId === 'string' ? resource.process.unitId : null, { isDefaultAdmin: actor.isDefaultAdmin })) throw new AppError({ code: 'PJ_ONBOARDING_SCOPE_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Processo indisponível para esta unidade ou empresa.' });
+    const resource = await pjResource(routeContext, actor);
     return { actor, input: parsed.data, resource };
   },
 });
@@ -225,8 +224,7 @@ const patchEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown,
     if (request.nextUrl.searchParams.size) throw new AppError({ code: 'PJ_WORKFLOW_QUERY_INVALID', kind: 'VALIDATION' });
     const parsed = patchInputSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw new AppError({ code: 'PJ_WORKFLOW_ACTION_INVALID', kind: 'VALIDATION', safeMessage: 'Ação inválida.' });
-    const resource = await pjResource(routeContext);
-    if (resource.process.workspaceId != null && resource.process.workspaceId !== actor.workspaceId || !canAccessUnit(actor.userDoc, typeof resource.process.unitId === 'string' ? resource.process.unitId : null, { isDefaultAdmin: actor.isDefaultAdmin })) throw new AppError({ code: 'PJ_ONBOARDING_SCOPE_FORBIDDEN', kind: 'AUTHORIZATION', safeMessage: 'Processo indisponível para esta unidade ou empresa.' });
+    const resource = await pjResource(routeContext, actor);
     return { actor, input: parsed.data, resource };
   },
 });

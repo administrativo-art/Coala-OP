@@ -1,17 +1,15 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
 import { collection, getDocs } from 'firebase/firestore';
 import { type ProductSimulation, type ProductSimulationItem, type BaseProduct, type SimulationCategory } from '@/types';
 import Papa from 'papaparse';
-import { verifyAuth } from '@/lib/verify-auth';
 
-export async function GET(req: NextRequest) {
-  try {
-    await verifyAuth(req);
-  } catch {
-    return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
-  }
+
+export const GET = secureRoute(employeeRoute("GET", "/api/mercadorias/export", "mercadorias-export-get", a => a.isDefaultAdmin || Boolean(a.permissions.commercial.technicalSheets.export)), async () => {
+
 
   try {
     // 1. Fetch all necessary data in parallel
@@ -77,4 +75,4 @@ export async function GET(req: NextRequest) {
     console.error("Error generating mercadorias CSV export:", error);
     return NextResponse.json({ error: 'Failed to generate CSV file' }, { status: 500 });
   }
-}
+});

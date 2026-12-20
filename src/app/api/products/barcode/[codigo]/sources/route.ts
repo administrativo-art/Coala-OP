@@ -1,6 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { canViewPurchasing } from "@/lib/purchasing-permissions";
+import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
-import { requireUser } from '@/lib/auth-server';
 import { BarcodeValidator } from '@/lib/barcode/barcode-validator';
 
 export const runtime = 'nodejs';
@@ -10,8 +13,11 @@ function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ codigo: string }> }) {
-  const userContext = await requireUser(request).catch(() => null);
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ codigo: string }> }>(
+  "GET", "/api/products/barcode/[codigo]/sources", "products.barcode.get",
+  a => a.isDefaultAdmin || a.permissions.registration.view || a.permissions.registration.items.add || canViewPurchasing(a.permissions),
+), async ({ security, routeContext: context }) => {
+  const userContext = security.actor;
   if (!userContext) return jsonError('Não autorizado.', 401);
 
   const { codigo } = await context.params;
@@ -29,7 +35,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ cod
 
   return NextResponse.json({
     codigo_barras: validation.code,
-    cache: cacheSnap.exists ? cacheSnap.data() : null,
-    sources: sourcesSnap?.docs.map((doc) => ({ id: doc.id, ...doc.data() })) ?? [],
+    cache: localWorkspaceRecord(cacheSnap.data()) ? cacheSnap.data() : null,
+    sources: sourcesSnap?.docs.filter(doc => localWorkspaceRecord(doc.data())).map((doc) => ({ ...doc.data(), id: doc.id })) ?? [],
   });
-}
+});

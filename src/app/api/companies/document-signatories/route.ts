@@ -1,8 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import {
   canUpdateCompany,
-  getCompanyUserContext,
 } from "@/app/api/companies/_auth";
 import { dbAdmin } from "@/lib/firebase-admin";
 
@@ -16,8 +18,10 @@ function text(...values: unknown[]) {
   return "";
 }
 
-export async function GET(request: NextRequest) {
-  const context = await getCompanyUserContext(request);
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/companies/document-signatories", "companies.canUpdateCompany", canUpdateCompany,
+), async ({ security }) => {
+  const context = security.actor;
   if (!context) {
     return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   }
@@ -30,7 +34,7 @@ export async function GET(request: NextRequest) {
 
   const users = await dbAdmin.collection("users").get();
   const options = users.docs
-    .filter((user) => user.get("isActive") !== false)
+    .filter((user) => localWorkspaceRecord(user.data()) && user.get("isActive") !== false)
     .map((user) => ({
       id: user.id,
       name: text(
@@ -48,4 +52,4 @@ export async function GET(request: NextRequest) {
     .sort((left, right) => left.name.localeCompare(right.name, "pt-BR"));
 
   return NextResponse.json({ options });
-}
+});

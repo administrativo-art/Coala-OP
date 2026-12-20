@@ -44,7 +44,7 @@ async function sessionPayload(session: StockAuditSession) {
   const items = session.items ?? [];
   const productIds = [...new Set(items.map((item) => item.productId).filter(Boolean))];
   const snapshots = productIds.length ? await dbAdmin.getAll(...productIds.map((id) => dbAdmin.collection("products").doc(id))) : [];
-  const media = new Map(snapshots.map((snapshot) => [snapshot.id, {
+  const media = new Map(snapshots.filter(snapshot => (snapshot.get('workspaceId') ?? 'coala') === session.workspaceId).map((snapshot) => [snapshot.id, {
     imageUrl: mobileCountPhotoUrl(snapshot.id, snapshot.get("imageUrl")),
     countingInstruction: typeof snapshot.get("countingInstruction") === "string" ? String(snapshot.get("countingInstruction")).trim().slice(0, 400) || null : null,
   }]));
@@ -63,29 +63,40 @@ async function sessionPayload(session: StockAuditSession) {
   };
 }
 
-async function ownOpenSessions(actor: ServerUserContext) {
+async function ownOpenSessions(actor: ServerUserContext, transaction: FirebaseFirestore.Transaction) {
   // Bounded by owner and status; unit scope is rechecked in memory because access can change after a session starts.
-  const snapshot = await dbAdmin.collection("stockAuditSessions")
+  const snapshot = await transaction.get(dbAdmin.collection("stockAuditSessions")
+    .where("workspaceId", "==", actor.workspace_id)
     .where("auditedBy.userId", "==", actor.userDoc.id)
     .where("status", "==", "pending_review")
-    .limit(OWN_OPEN_STOCK_COUNT_SESSION_LIMIT)
-    .get();
+    .limit(OWN_OPEN_STOCK_COUNT_SESSION_LIMIT));
   return snapshot.docs
-    .map((document) => ({ id: document.id, ...document.data() }) as StockAuditSession)
+    .map((document) => ({ ...document.data(), id: document.id }) as StockAuditSession)
     .filter((session) => canAccessUnit(actor.userDoc, session.kioskId, { isDefaultAdmin: actor.isDefaultAdmin }));
 }
 
 /** Units the operator may count and the counts they left open. */
 export async function loadMobileCountContext(actor: ServerUserContext) {
   assertCanPerformMobileCount(actor);
-  const [unitsSnapshot, sessions] = await Promise.all([dbAdmin.collection("kiosks").limit(201).get(), ownOpenSessions(actor)]);
-  const units = unitsSnapshot.docs
-    .filter((document) => canAccessUnit(actor.userDoc, document.id, { isDefaultAdmin: actor.isDefaultAdmin }))
+  const { unitDocs, sessions } = await dbAdmin.runTransaction(async transaction => {
+    const sessions = await ownOpenSessions(actor, transaction);
+    const page = await transaction.get(dbAdmin.collection('kiosks').limit(201));
+    const byId = new Map<string, FirebaseFirestore.DocumentSnapshot>(page.docs.map(doc => [doc.id, doc]));
+    const missing = [...new Set(sessions.map(session => session.kioskId))]
+      .filter(id => id && !id.includes('/') && !byId.has(id));
+    if (missing.length) {
+      const extra = await transaction.getAll(...missing.map(id => dbAdmin.collection('kiosks').doc(id)));
+      for (const doc of extra) if (doc.exists) byId.set(doc.id, doc);
+    }
+    return { unitDocs: [...byId.values()], sessions };
+  });
+  const units = unitDocs
+    .filter((document) => (document.get("workspaceId") ?? 'coala') === actor.workspace_id && canAccessUnit(actor.userDoc, document.id, { isDefaultAdmin: actor.isDefaultAdmin }))
     .map((document) => ({ id: document.id, name: String(document.get("name") || document.get("displayName") || document.id) }))
     .sort((left, right) => left.name.localeCompare(right.name, "pt-BR"));
   return {
     units,
-    openSessions: sessions.map((session) => ({ id: session.id, kioskId: session.kioskId, kioskName: session.kioskName, startedAt: session.startedAt, itemCount: session.items?.length ?? 0 })),
+    openSessions: sessions.filter(session => units.some(unit => unit.id === session.kioskId)).map((session) => ({ id: session.id, kioskId: session.kioskId, kioskName: session.kioskName, startedAt: session.startedAt, itemCount: session.items?.length ?? 0 })),
     exitReasons: MOBILE_COUNT_EXIT_REASONS,
   };
 }
@@ -99,9 +110,6 @@ export async function startMobileCount(raw: unknown, actor: ServerUserContext) {
   if (!canAccessUnit(actor.userDoc, kioskId, { isDefaultAdmin: actor.isDefaultAdmin })) {
     failure("UNIT_FORBIDDEN", "A unidade não está no escopo da sua conta.", "AUTHORIZATION");
   }
-  const existing = (await ownOpenSessions(actor)).find((session) => session.kioskId === kioskId);
-  if (existing && !parsed.data.restartSessionId) return { session: await sessionPayload(existing), resumed: true };
-
   const result = await startStockCountSession({ context: actor, kioskId, restartSessionId: parsed.data.restartSessionId, source: 'coala-notas-android' });
   if (result.replaced) await cancelStockCountTaskSafely({ context: actor, sessionId: result.replaced.id, taskId: result.replaced.taskId, label: 'mobile-restart' });
   await syncStockCountTaskSafely({ context: actor, session: result.session, label: 'create' });
@@ -114,7 +122,9 @@ export async function startMobileCount(raw: unknown, actor: ServerUserContext) {
  */
 export async function loadMobileCountPhoto(productId: string, actor: ServerUserContext) {
   assertCanPerformMobileCount(actor);
-  const photo = parseProductPhotoDataUri((await dbAdmin.collection("products").doc(productId).get()).get("imageUrl"));
+  const product = await dbAdmin.collection("products").doc(productId).get();
+  if ((product.get('workspaceId') ?? 'coala') !== actor.workspace_id) failure("PHOTO_NOT_FOUND", "Foto não encontrada.", "NOT_FOUND");
+  const photo = parseProductPhotoDataUri(product.get("imageUrl"));
   if (!photo) failure("PHOTO_NOT_FOUND", "Foto não encontrada.", "NOT_FOUND");
   return { contentType: photo.contentType, bytes: Buffer.from(photo.base64, "base64") };
 }
@@ -140,11 +150,13 @@ export async function saveMobileCount(raw: unknown, actor: ServerUserContext) {
   const input = parsed.data;
   const reference = dbAdmin.collection("stockAuditSessions").doc(input.sessionId);
   const snapshot = await reference.get();
-  const session = { id: snapshot.id, ...(snapshot.data() ?? {}) } as StockAuditSession;
-  if (!snapshot.exists || !isStockCountOwner(actor, session)
+  const session = { ...(snapshot.data() ?? {}), id: snapshot.id } as StockAuditSession;
+  if (!snapshot.exists || session.workspaceId !== actor.workspace_id || !session.kioskId || !isStockCountOwner(actor, session)
     || !canAccessUnit(actor.userDoc, session.kioskId, { isDefaultAdmin: actor.isDefaultAdmin })) {
     failure("NOT_FOUND", "Contagem não encontrada.", "NOT_FOUND");
   }
+  const unit = await dbAdmin.collection('kiosks').doc(session.kioskId).get();
+  if (!unit.exists || (unit.get('workspaceId') ?? 'coala') !== actor.workspace_id) failure("NOT_FOUND", "Contagem não encontrada.", "NOT_FOUND");
   if (session.status === "completed") return { status: "completed" as const, alreadyCompleted: true, adjustedLots: 0 };
   if (!isStockCountV2(session)) failure('LEGACY_REVIEW_REQUIRED', STOCK_COUNT_LEGACY_MESSAGE);
   const applied = applyMobileCountEntries(session.items ?? [], input.entries);

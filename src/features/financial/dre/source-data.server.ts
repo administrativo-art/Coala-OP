@@ -1,3 +1,5 @@
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { belongsToBudgetWorkspace } from "../budgets/workspace.server";
 import "server-only";
 
 import { FieldPath } from "firebase-admin/firestore";
@@ -29,7 +31,9 @@ const MAX_EXPENSES_PER_PERIOD = 5_000;
 async function listSalesReportsForPeriod(year: number, month: number, kioskIds: string[]) {
   const documents: FirebaseFirestore.QueryDocumentSnapshot[] = [];
   let cursor: string | null = null;
+  const deadline = Date.now() + 10000;
   while (documents.length <= MAX_REPORTS_PER_PERIOD) {
+    if (Date.now() > deadline) throw new DreSourceLimitError("reports");
     const remaining = MAX_REPORTS_PER_PERIOD + 1 - documents.length;
     let query: FirebaseFirestore.Query = dbAdmin.collection("salesReports")
       .where("year", "==", year)
@@ -39,7 +43,14 @@ async function listSalesReportsForPeriod(year: number, month: number, kioskIds: 
       .limit(Math.min(SALES_PAGE_SIZE, remaining));
     if (cursor) query = query.startAfter(cursor);
     const snapshot = await query.get();
-    documents.push(...snapshot.docs);
+    if (Date.now() >= deadline) throw new DreSourceLimitError("reports");
+    // O sincronizador PDV grava sales_sync_<unidade>_AAAA_MM_DD sem workspaceId.
+    documents.push(...snapshot.docs.filter(doc => {
+      const workspace = doc.get("workspaceId");
+      const prefix = `sales_sync_${doc.get("kioskId")}_${year}_${String(month).padStart(2, "0")}_`;
+      return workspace === WORKSPACE_ID || (workspace === undefined && WORKSPACE_ID === "coala"
+        && doc.id.startsWith(prefix) && /^(0[1-9]|[12][0-9]|3[01])$/.test(doc.id.slice(prefix.length)));
+    }));
     if (snapshot.empty || snapshot.size < Math.min(SALES_PAGE_SIZE, remaining)) break;
     cursor = snapshot.docs.at(-1)?.id ?? null;
     if (!cursor) break;
@@ -54,7 +65,9 @@ async function listExpensesForPeriod(period: string) {
   const documents: FirebaseFirestore.QueryDocumentSnapshot[] = [];
   let cursor: string | null = null;
 
+  const deadline = Date.now() + 10000;
   while (documents.length <= MAX_EXPENSES_PER_PERIOD) {
+    if (Date.now() > deadline) throw new DreSourceLimitError("expenses");
     const remaining = MAX_EXPENSES_PER_PERIOD + 1 - documents.length;
     let query: FirebaseFirestore.Query = financialDbAdmin.collection("expenses")
       .where("competenceMonth", "==", period)
@@ -62,7 +75,8 @@ async function listExpensesForPeriod(period: string) {
       .limit(Math.min(EXPENSE_PAGE_SIZE, remaining));
     if (cursor) query = query.startAfter(cursor);
     const snapshot = await query.get();
-    documents.push(...snapshot.docs);
+    if (Date.now() >= deadline) throw new DreSourceLimitError("expenses");
+    documents.push(...snapshot.docs.filter(belongsToBudgetWorkspace));
     if (snapshot.empty || snapshot.size < Math.min(EXPENSE_PAGE_SIZE, remaining)) break;
     cursor = snapshot.docs.at(-1)?.id ?? null;
     if (!cursor) break;
@@ -86,6 +100,7 @@ export async function getDreSourceData(input: {
   tolerateCompositionFailure?: boolean;
   includeBudgetPlanning?: boolean;
 }): Promise<DreSourceDataPayload> {
+  if (input.workspaceId !== WORKSPACE_ID) throw new DreSourceLimitError("reports");
   if (input.kioskIds.length < 1 || input.kioskIds.length > 20) {
     throw new DreSourceLimitError("reports");
   }
@@ -147,7 +162,7 @@ export async function getDreSourceData(input: {
   }));
   const closureSnapshots = closureRefs.length > 0 ? await financialDbAdmin.getAll(...closureRefs) : [];
   const closureSummaries = closureSnapshots
-    .filter((snapshot) => snapshot.exists)
+    .filter(belongsToBudgetWorkspace)
     .map((snapshot) => ({ id: snapshot.id, ...snapshot.data() } as CashClosureMonthlySummary));
 
   return {

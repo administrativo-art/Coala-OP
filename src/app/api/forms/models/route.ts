@@ -1,18 +1,21 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
 import { formModelSchema } from "@/features/forms/lib/schemas";
 import { listFormModels } from "@/features/forms/lib/server";
 import { canAccessFormsModule } from "@/features/forms/lib/server-access";
-import { requireUser } from "@/lib/auth-server";
 import { checklistDbAdmin } from "@/lib/firebase-checklist-admin";
 import { logAction } from "@/lib/log-action";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/forms/models", "forms.access",
+), async ({ security }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canAccessFormsModule(context.permissions, context.isDefaultAdmin)) {
       return NextResponse.json({ error: "Sem permissão para acessar formulários." }, { status: 403 });
     }
@@ -25,15 +28,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ models });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao listar modelos." },
+      { error: "Falha ao listar modelos." },
       { status: 403 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/forms/models", "forms.model",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const canManage =
       context.isDefaultAdmin ||
       context.permissions.forms.global.manage_templates;
@@ -76,8 +81,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ model: { id: ref.id, ...model } }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao criar modelo." },
+      { error: "Falha ao criar modelo." },
       { status: 400 }
     );
   }
-}
+});

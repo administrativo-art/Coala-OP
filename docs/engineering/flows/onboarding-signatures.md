@@ -1,5 +1,7 @@
 # Integração: pacote de documentos para assinatura
 
+A8.2 · A admissão interna segue o [controle de workspace e unidade](onboarding-stage-control.md) além da permissão de cada ação. Aplicar essa regra antes de liberar o fluxo ou os documentos.
+
 10/11/2026 — extensão local: a coleta pública agora registra, por filho, a
 declaração expressa de dependência para IR. A seleção do kit inclui a
 declaração somente para os filhos marcados. O termo de salário-família entra

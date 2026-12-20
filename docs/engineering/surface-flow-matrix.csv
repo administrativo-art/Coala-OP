@@ -282,7 +282,7 @@ api,src/app/api/financial/expenses/[expenseId]/boleto/route.ts,,docs/engineering
 api,src/app/api/financial/expenses/[expenseId]/supplier-pix/route.ts,,docs/engineering/flows/payment-requests.md,Preparo de Pix PF/PJ documental ou PF eventual declarada com data explícita; revalida origem e identidade.
 api,src/app/api/financial/expenses/cli-create/route.ts,,docs/engineering/flows/expenses.md,Criacao autenticada e idempotente de despesa manual por manifesto; PF sem CPF exige modo declarado e perfil congelado.
 api,src/app/api/financial/expenses/[expenseId]/consultancy-pix/route.ts,,docs/engineering/flows/payment-requests.md,Preparo protegido de Pix da consultoria de RH provisionada com obrigacao real deterministica; sem envio automatico.
-api,src/app/api/financial/expenses/[expenseId]/payments/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/expenses/[expenseId]/payments/route.ts,,docs/engineering/flows/expenses.md,Baixa manual com expenses.pay e escopo da despesa e previsao na transacao.
 api,src/app/api/financial/expenses/[expenseId]/reconcile-provision/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/expenses/[expenseId]/settlement/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/expenses/provision-series/route.ts,,docs/engineering/flows/expenses.md,Ajuste assistido e transacional de valor de previsoes recorrentes com identidade e valor anterior conferidos.
@@ -303,9 +303,9 @@ api,src/app/api/financial/inbox/settings/route.ts,,docs/engineering/flows/financ
 api,src/app/api/financial/management-analysis/route.ts,,docs/engineering/flows/financial-overview.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/payment-requests/[id]/authorize/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/payment-requests/[id]/cancel-and-replace/route.ts,,docs/engineering/flows/payment-requests.md,Substitui boleto direto ou Pix salarial ja cancelado para a data confirmada; exige permissao de criar e enviar e auditoria.
-api,src/app/api/financial/payment-requests/[id]/proof/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/payment-requests/[id]/proof/route.ts,,docs/engineering/flows/payment-requests.md,Comprovante com viewProof e escopo da solicitacao antes do Storage.
 api,src/app/api/financial/payment-requests/[id]/recover/route.ts,,docs/engineering/flows/payment-requests.md,Recuperacao versionada apos duas recusas; preserva a tentativa anterior e nao envia automaticamente.
-api,src/app/api/financial/payment-requests/[id]/refresh/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/financial/payment-requests/[id]/refresh/route.ts,,docs/engineering/flows/payment-requests.md,Atualizacao com refresh e escopo da solicitacao antes de proxy ou servico.
 api,src/app/api/financial/payment-requests/[id]/replacement-preflight/route.ts,,docs/engineering/flows/payment-requests.md,Previa somente leitura da prova bancaria de substituicao por ID exato; DTO limitado e permissoes de leitura e refresh; nao grava nem envia.
 api,src/app/api/financial/payment-requests/[id]/submit/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/payment-requests/adopt-inter/route.ts,,docs/engineering/flows/payment-requests.md,Vincula agendamento DDA ja existente no Inter a despesa ou provisao com conferencia bancaria e auditoria; nao envia pagamento.
@@ -397,7 +397,7 @@ api,src/app/api/hr/employee-documents/classification/route.ts,,docs/engineering/
 api,src/app/api/hr/employee-documents/status/route.ts,,docs/engineering/flows/employee-documents.md,POST altera situacao documental com DP e unidade revalidados; validacao dispara a politica de publicacao automatica.
 api,src/app/api/hr/employee-documents/route.ts,,docs/engineering/flows/employee-documents.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/employee-documents/summary/route.ts,,docs/engineering/flows/employee-documents.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/employee-documents/visibility/route.ts,,docs/engineering/flows/employee-documents.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/hr/employee-documents/visibility/route.ts,,docs/engineering/flows/employee-documents.md,Consulta por gestao de colaboradores e escrita exclusiva da administracao padrao.
 api,src/app/api/hr/functions/[functionId]/route.ts,,docs/engineering/flows/organization.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/functions/route.ts,,docs/engineering/flows/organization.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/integration-templates/[templateId]/publish/route.ts,,docs/engineering/flows/onboarding-training.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -408,19 +408,19 @@ api,src/app/api/hr/integrations/pdvlegal/catalog/route.ts,,docs/engineering/flow
 api,src/app/api/hr/login-access/audit/route.ts,,docs/engineering/access-and-privacy.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/login-access/route.ts,,docs/engineering/access-and-privacy.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/navigation/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/accountant-form/route.tsx,,docs/engineering/flows/onboarding-accountant.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/accountant-workflow/route.ts,,docs/engineering/flows/onboarding-accountant.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/aso-guide/route.tsx,,docs/engineering/flows/onboarding-aso.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/aso-workflow/route.ts,,docs/engineering/flows/onboarding-aso.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/integration/route.ts,,docs/engineering/flows/onboarding-training.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/pj-workflow/route.ts,,docs/engineering/flows/onboarding-pj-workflow.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/probation/route.ts,,docs/engineering/flows/onboarding-training.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/route.ts,,docs/engineering/flows/onboarding-stage-control.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/signature-documents/route.ts,,docs/engineering/flows/onboarding-signatures.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/[id]/training/route.ts,,docs/engineering/flows/onboarding-training.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/hr/onboarding/[id]/accountant-form/route.tsx,,docs/engineering/flows/onboarding-accountant.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/accountant-workflow/route.ts,,docs/engineering/flows/onboarding-accountant.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/aso-guide/route.tsx,,docs/engineering/flows/onboarding-aso.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/aso-workflow/route.ts,,docs/engineering/flows/onboarding-aso.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/integration/route.ts,,docs/engineering/flows/onboarding-training.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/pj-workflow/route.ts,,docs/engineering/flows/onboarding-pj-workflow.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/probation/route.ts,,docs/engineering/flows/onboarding-training.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/route.ts,,docs/engineering/flows/onboarding-stage-control.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/signature-documents/route.ts,,docs/engineering/flows/onboarding-signatures.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
+api,src/app/api/hr/onboarding/[id]/training/route.ts,,docs/engineering/flows/onboarding-training.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
 api,src/app/api/hr/onboarding/access-catalog/route.ts,,docs/engineering/flows/onboarding-stage-control.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/onboarding/public/[token]/route.ts,,docs/engineering/flows/onboarding-public-documents.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/onboarding/route.ts,,docs/engineering/flows/onboarding-stage-control.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/hr/onboarding/route.ts,,docs/engineering/flows/onboarding-stage-control.md,A8.2 - Permissao da acao e escopo de workspace e unidade do processo.
 api,src/app/api/hr/openings/[id]/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/openings/public/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/openings/route.ts,,docs/engineering/flows/recruitment.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -494,7 +494,7 @@ api,src/app/api/public/bio/analytics/route.ts,,docs/engineering/flows/instagram-
 api,src/app/api/purchasing/[...path]/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/purchasing/pending-by-destination/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Avisos operacionais paginados por destino explicito; estoque e entrada pendente separados.
 api,src/app/api/purchasing/pending-by-destination/ignore/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Ignora aviso do item com motivo e auditoria; compra e financeiro nao mudam.
-api,src/app/api/registry/[...path]/route.ts,,docs/engineering/flows/registry.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/registry/[...path]/route.ts,,docs/engineering/flows/registry.md,Escopo de entidades e insumos por workspace e contagem por acao e unidade.
 api,src/app/api/stock/replenishment-policy/route.ts,,docs/engineering/flows/stock-analysis.md,Estado autenticado da flag de politica; sem escrita.
 api,src/app/api/registry/cnpj/[cnpj]/route.ts,,docs/engineering/flows/registry.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/registry/supplier-groups/route.ts,,docs/engineering/flows/registry.md,Grupo comercial opcional com consulta CNPJ exata limitada e associacao explicita de estabelecimento fiscal.

@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
-import { requireUser } from '@/lib/auth-server';
 import { canViewPurchasing } from '@/lib/purchasing-permissions';
 import { InternalProductRepository } from '@/lib/barcode/internal-product-repository';
 import { ProductLookupService } from '@/lib/barcode/product-lookup-service';
@@ -12,8 +13,11 @@ function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ codigo: string }> }) {
-  const userContext = await requireUser(request).catch(() => null);
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ codigo: string }> }>(
+  "GET", "/api/products/barcode/[codigo]", "products.barcode.get",
+  a => a.isDefaultAdmin || a.permissions.registration.view || a.permissions.registration.items.add || canViewPurchasing(a.permissions),
+), async ({ security, routeContext: context }) => {
+  const userContext = security.actor;
   if (!userContext) return jsonError('Não autorizado.', 401);
   const permissions = userContext.permissions;
   const canLookup =
@@ -28,4 +32,4 @@ export async function GET(request: NextRequest, context: { params: Promise<{ cod
   const service = new ProductLookupService(repository);
   const result = await service.lookup(codigo, userContext.decoded.uid);
   return NextResponse.json(result, { status: result.mensagem?.includes('invalido') ? 400 : 200 });
-}
+});

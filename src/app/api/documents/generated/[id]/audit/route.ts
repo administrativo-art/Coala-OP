@@ -1,27 +1,29 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { dbAdmin } from "@/lib/firebase-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "GET", "/api/documents/generated/[id]/audit", "formalization.sensitiveData.view", formalizationPermission("sensitiveData.view"),
+), async ({ routeContext: context }) => {
   try {
-    await assertFormalizationAccess(request, "sensitiveData.view");
     const { id } = await context.params;
     const documentRef = dbAdmin.collection("generatedDocuments").doc(id);
     const [document, audit] = await Promise.all([
       documentRef.get(),
       documentRef.collection("audit").doc("resolvedValues").get(),
     ]);
-    if (!document.exists) {
+    if (!localWorkspaceRecord(document.data())) {
       return NextResponse.json({ error: "Documento gerado não encontrado." }, { status: 404 });
     }
-    if (!audit.exists) {
+    if (!localWorkspaceRecord(audit.data())) {
       return NextResponse.json({ error: "Auditoria de valores não encontrada." }, { status: 404 });
     }
     return NextResponse.json({
@@ -41,4 +43,4 @@ export async function GET(
       { status: 403 },
     );
   }
-}
+});

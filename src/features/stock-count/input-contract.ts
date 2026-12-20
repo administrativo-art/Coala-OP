@@ -58,10 +58,11 @@ export function findStockCountInputProblems(items: Array<Pick<StockAuditItem, 'l
 /** Mensagem para o operador: tela antiga só quando o envelope do contrato está errado; senão, o item e o campo. */
 export function describeStockCountInputError(error: z.ZodError | undefined, body: unknown): string {
   const envelope = typeof body === 'object' && body !== null && (body as Record<string, unknown>).quantityContractVersion === 2 && Array.isArray((body as Record<string, unknown>).measuredItems);
-  const issue = error?.issues.find(i => i.path[0] === 'measuredItems' && typeof i.path[1] === 'number' && i.path[2] === 'counted' && i.path.length > 3);
+  const issue = error?.issues.find(i => i.path[0] === 'measuredItems' && typeof i.path[1] === 'number' && i.path[2] === 'counted' && (i.path.length > 3 || i.code === 'unrecognized_keys'));
   if (envelope && issue) {
-    const field = issue.path.slice(3).map(String).join('.');
-    return `Contagem recusada no item ${Number(issue.path[1]) + 1} (campo ${field}): ${issue.message}. Revise a quantidade e tente de novo.`;
+    const field = issue.path[3] === 'entries' ? 'entradas' : issue.path[3] === 'exits' ? 'saídas'
+      : issue.path[3] === 'finalValueInCountUnit' ? 'quantidade final' : 'contagem';
+    return `Contagem recusada no item ${Number(issue.path[1]) + 1} (campo ${field}). Revise a quantidade e os campos enviados e tente de novo.`;
   }
   return 'Atualize a tela e envie measuredItems com os valores na medida de contagem. O DTO de leitura e o payload antigo não são aceitos.';
 }

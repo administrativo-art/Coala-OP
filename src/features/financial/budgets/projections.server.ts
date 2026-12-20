@@ -1,3 +1,4 @@
+import { localBudgetDocuments } from "./workspace.server";
 import "server-only";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import type { ServerUserContext } from "@/lib/auth-server";
@@ -29,9 +30,9 @@ export async function getBudgetCashProjections(actor: ServerUserContext, input: 
   const months = budgetPurchaseMonths(input.from, input.to);
   let query = financialDbAdmin.collection("financialBudgets").where("active", "==", true).where("purchaseMonths", "array-contains-any", months);
   if (input.resultCenterId) query = query.where("resultCenterId", "==", input.resultCenterId);
-  const snapshot = await query.limit(301).get();
-  if (snapshot.size > 300) throw new BudgetDomainError("Há mais de 300 orçamentos neste intervalo. Selecione um centro ou reduza o período.");
-  const budgets = snapshot.docs.map(budgetData);
+  const snapshot = await localBudgetDocuments(query, 300);
+  if (snapshot.length > 300) throw new BudgetDomainError("Há mais de 300 orçamentos neste intervalo. Selecione um centro ou reduza o período.");
+  const budgets = snapshot.map(budgetData);
   const competences = [...new Set(budgets.map((budget) => budget.competenceMonth))];
   if (competences.length > 13) throw new BudgetDomainError("As compras abrangem mais de 13 competências. Refine o período.");
   // One bounded read per competence, shared by every envelope and line.
@@ -56,17 +57,17 @@ export async function getBudgetCashProjections(actor: ServerUserContext, input: 
 
 /** Separate planning comparison: never fabricates payable expenses or changes DRE policy. */
 export async function getBudgetPlanningComparisons(input: { periods: string[]; kioskIds: string[]; expenses: BudgetExpense[]; canViewPersonnel: boolean }): Promise<BudgetPlanningComparison[]> {
-  const centersSnapshot = await financialDbAdmin.collection("resultCenters").where("unitIds", "array-contains-any", input.kioskIds).limit(101).get();
-  if (centersSnapshot.size > 100) throw new BudgetDomainError("Há mais de 100 centros vinculados às unidades da DRE.");
-  const centers = centersSnapshot.docs.filter((doc) => (doc.get("unitIds") as string[]).every((id) => input.kioskIds.includes(id)));
+  const centersSnapshot = await localBudgetDocuments(financialDbAdmin.collection("resultCenters").where("unitIds", "array-contains-any", input.kioskIds), 100);
+  if (centersSnapshot.length > 100) throw new BudgetDomainError("Há mais de 100 centros vinculados às unidades da DRE.");
+  const centers = centersSnapshot.filter((doc) => (doc.get("unitIds") as string[]).every((id) => input.kioskIds.includes(id)));
   if (!centers.length) return [];
   const budgets: FinancialBudget[] = [];
   for (const month of input.periods) {
     const monthly: FinancialBudget[] = [];
     for (let offset = 0; offset < centers.length; offset += 30) {
-      const snapshot = await financialDbAdmin.collection("financialBudgets").where("competenceMonth", "==", month).where("active", "==", true)
-        .where("resultCenterId", "in", centers.slice(offset, offset + 30).map((doc) => doc.id)).limit(101).get();
-      monthly.push(...snapshot.docs.map(budgetData));
+      const snapshot = await localBudgetDocuments(financialDbAdmin.collection("financialBudgets").where("competenceMonth", "==", month).where("active", "==", true)
+        .where("resultCenterId", "in", centers.slice(offset, offset + 30).map((doc) => doc.id)), 100);
+      monthly.push(...snapshot.map(budgetData));
       if (monthly.length > 100) throw new BudgetDomainError("Há mais de 100 orçamentos na competência da DRE.");
     }
     budgets.push(...monthly.filter((budget) => budget.composition?.length));

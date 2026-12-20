@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth-server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { queryStoneAgenda } from "@/lib/integrations/stone/agenda-query";
 import { readStoneAgendaXml } from "@/lib/integrations/stone/agenda.server";
 
@@ -8,13 +8,11 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 150;
 
-export const GET = withApiErrorHandling({
-  source: "api-financial", operation: "read-stone-agenda",
-  routeOrJob: "/api/financial/stone-agenda",
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch(() => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION" });
-  });
+export const GET = secureRoute({ ...employeeRoute(
+  "GET", "/api/financial/stone-agenda", "financial.stone-agenda.get",
+  actor => actor.isDefaultAdmin,
+), observability: { source: "api-financial", operation: "read-stone-agenda" } }, async ({ security, request }) => {
+  const context = security.actor;
   const parameters = request.nextUrl.searchParams;
   const result = await queryStoneAgenda({
     stoneCode: parameters.get("stoneCode"), referenceDate: parameters.get("referenceDate"),

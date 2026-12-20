@@ -1,8 +1,8 @@
-import { type NextRequest } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
 
 import {
   assertAnalyticsContextPermission,
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 import {
@@ -22,9 +22,11 @@ export const dynamic = "force-dynamic";
 const MAX_EXPORT_ROWS = 10_000;
 const EXPORT_PAGE_SIZE = 100;
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(analyticsRoute(
+  "GET", "/api/forms/analytics/occurrences/export.csv", "export_occurrences",
+), async ({ request, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "export_occurrences");
+    const context = security.actor;
     const filters = parseDashboardFilters(request, context.workspaceId);
     const includePersonalData =
       request.nextUrl.searchParams.get("include_personal") === "true";
@@ -61,4 +63,4 @@ export async function GET(request: NextRequest) {
 
     return taxonomyErrorResponse(error, "Falha ao exportar ocorrências.");
   }
-}
+});

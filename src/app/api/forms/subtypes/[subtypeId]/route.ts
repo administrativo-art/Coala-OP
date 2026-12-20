@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
 import {
   getFormProjectById,
@@ -7,19 +9,17 @@ import {
 } from "@/features/forms/lib/server";
 import { formSubtypeSchema } from "@/features/forms/lib/schemas";
 import { assertFormPermission } from "@/features/forms/lib/server-access";
-import { requireUser } from "@/lib/auth-server";
 import { checklistDbAdmin } from "@/lib/firebase-checklist-admin";
 import { logAction } from "@/lib/log-action";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(
-  request: NextRequest,
-  contextArg: { params: Promise<{ subtypeId: string }> }
-) {
+export const GET = secureRoute(projectRoute<{ params: Promise<{ subtypeId: string }> }>(
+  "GET", "/api/forms/subtypes/[subtypeId]", "forms.access",
+), async ({ security, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const { subtypeId } = await contextArg.params;
     const subtype = await getFormSubtypeById(subtypeId, context.workspace_id);
     if (!subtype) {
@@ -41,19 +41,18 @@ export async function GET(
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao carregar subtipo.",
+          "Falha ao carregar subtipo.",
       },
       { status: 403 }
     );
   }
-}
+});
 
-export async function PATCH(
-  request: NextRequest,
-  contextArg: { params: Promise<{ subtypeId: string }> }
-) {
+export const PATCH = secureRoute(projectRoute<{ params: Promise<{ subtypeId: string }> }>(
+  "PATCH", "/api/forms/subtypes/[subtypeId]", "forms.access",
+), async ({ security, request, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const { subtypeId } = await contextArg.params;
     const existing = await checklistDbAdmin.collection("form_subtypes").doc(subtypeId).get();
     if (!existing.exists) {
@@ -114,9 +113,9 @@ export async function PATCH(
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao atualizar subtipo.",
+          "Falha ao atualizar subtipo.",
       },
       { status: 400 }
     );
   }
-}
+});

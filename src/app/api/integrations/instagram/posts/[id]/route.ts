@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
+import { NextResponse } from "next/server";
 
-import { requireInstagramSchedulerUser } from "@/features/instagram-scheduler/access.server";
 import { instagramPostUpdateSchema } from "@/features/instagram-posts/contracts";
 import { getInstagramPost, updateInstagramPost } from "@/features/instagram-posts/service.server";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,23 +18,24 @@ function validId(id: string) {
   }
 }
 
-export const GET = withApiErrorHandling<RouteContext>(
-  { source: "api", operation: "getInstagramPost", routeOrJob: "/api/integrations/instagram/posts/[id]" },
-  async (request: NextRequest, { params }) => {
-    const context = await requireInstagramSchedulerUser(request);
+export const GET = secureRoute({
+  ...employeeRoute<RouteContext>("GET", "/api/integrations/instagram/posts/[id]", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "getInstagramPost" },
+}, async ({ security, routeContext: { params } }) => {
+    const context = security.actor;
     const { id } = await params;
     validId(id);
     return NextResponse.json(
       { item: await getInstagramPost(context, id) },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  },
-);
+});
 
-export const PATCH = withApiErrorHandling<RouteContext>(
-  { source: "api", operation: "updateInstagramPost", routeOrJob: "/api/integrations/instagram/posts/[id]" },
-  async (request: NextRequest, { params }) => {
-    const context = await requireInstagramSchedulerUser(request);
+export const PATCH = secureRoute({
+  ...employeeRoute<RouteContext>("PATCH", "/api/integrations/instagram/posts/[id]", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "updateInstagramPost" },
+}, async ({ security, request, routeContext: { params } }) => {
+    const context = security.actor;
     const { id } = await params;
     validId(id);
     const parsed = instagramPostUpdateSchema.safeParse(await request.json().catch(() => null));
@@ -44,5 +46,4 @@ export const PATCH = withApiErrorHandling<RouteContext>(
       { item: await updateInstagramPost(context, id, parsed.data) },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  },
-);
+});

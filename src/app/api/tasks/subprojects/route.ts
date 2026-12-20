@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { assertTaskPermission, assertTasksModuleEnabled } from "@/features/tasks/lib/server-access";
 import { ensureTaskProjectStatuses, listTaskSubprojects } from "@/features/tasks/lib/server";
@@ -19,9 +20,11 @@ function slugify(value: string) {
     .slice(0, 80) || "subprojeto";
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/tasks/subprojects", "tasks.view",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "view");
 
@@ -31,15 +34,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ subprojects });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao listar subprojetos." },
+      { error: "Falha ao listar subprojetos." },
       { status: 403 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/tasks/subprojects", "tasks.manage",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "manage");
 
@@ -98,8 +103,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ subproject: { id: ref.id, ...payload }, statuses }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao criar subprojeto." },
+      { error: "Falha ao criar subprojeto." },
       { status: 400 }
     );
   }
-}
+});

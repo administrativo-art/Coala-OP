@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import {
   CARD_STATEMENT_IMPORT_PROMPT_METADATA,
@@ -9,7 +11,6 @@ import {
   getCachedCardStatementPreview,
   prepareVersionedCardStatementPreview,
 } from "@/features/financial/card-statement-import-versioning.server";
-import { requireUser } from "@/lib/auth-server";
 import { reportSystemError } from "@/lib/observability";
 
 export const runtime = "nodejs";
@@ -24,9 +25,12 @@ function errorResponse(error: string, status: number, eventId?: string) {
   });
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/financial/card-statements/import-preview", "financial.card-statements.post",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.cardStatements.view && actor.permissions.financial.cardStatements.import),
+), async ({ security, request }) => {
   try {
-    const actor = await requireUser(request);
+    const actor = security.actor;
     const canImport = actor.isDefaultAdmin || (
       actor.permissions.financial?.view === true &&
       actor.permissions.financial?.cardStatements?.view === true &&
@@ -91,4 +95,4 @@ export async function POST(request: NextRequest) {
     });
     return errorResponse("Não foi possível analisar e arquivar a fatura.", 500, reference.eventId);
   }
-}
+});

@@ -1,8 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import {
-  assertTaskPermission,
   assertTasksModuleEnabled,
   canActOnTask,
 } from "@/features/tasks/lib/server-access";
@@ -16,9 +16,11 @@ type RouteContext = {
   params: Promise<{ taskId: string }>;
 };
 
-export async function PATCH(request: NextRequest, contextArg: RouteContext) {
+export const PATCH = secureRoute(projectRoute<RouteContext>(
+  "PATCH", "/api/tasks/[taskId]/status", "tasks.act",
+), async ({ security, request, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
 
     const { taskId } = await contextArg.params;
@@ -75,11 +77,9 @@ export async function PATCH(request: NextRequest, contextArg: RouteContext) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao atualizar o status da tarefa.",
+          "Falha ao atualizar o status da tarefa.",
       },
       { status: code ?? 400 }
     );
   }
-}
+});

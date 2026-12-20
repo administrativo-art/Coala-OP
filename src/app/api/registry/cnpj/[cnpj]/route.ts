@@ -1,8 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { CompanyLookupService } from '@/lib/company/company-lookup-service';
 import { InternalCompanyRepository } from '@/lib/company/internal-company-repository';
-import { canLookupCompany, getCompanyUserContext } from '@/app/api/companies/_auth';
+import { canLookupCompany } from '@/app/api/companies/_auth';
 import { CompanyNormalizer } from '@/lib/company/company-normalizer';
 
 export const runtime = 'nodejs';
@@ -12,8 +14,8 @@ function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ cnpj: string }> }) {
-  const userContext = await getCompanyUserContext(request);
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ cnpj: string }> }>("GET", "/api/registry/cnpj/[cnpj]", "registry-cnpj-cnpj-get", canLookupCompany), async ({ routeContext: context, security }) => {
+  const userContext = security.actor;
   if (!userContext) return jsonError('Não autorizado.', 401);
   if (!canLookupCompany(userContext)) return jsonError('Sem permissão para consultar CNPJ.', 403);
 
@@ -31,4 +33,4 @@ export async function GET(request: NextRequest, context: { params: Promise<{ cnp
     sources: result.sources.map((source) => source.fonte),
     sourceResults: result.sources,
   });
-}
+});

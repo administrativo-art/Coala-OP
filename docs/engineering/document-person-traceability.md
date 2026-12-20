@@ -481,3 +481,11 @@ O inventário de `pdvlegal.usuariopdv` também atende `cash-electronic-closure-o
 `bankStatementIdentities`, `integrationState`, `interStatementSyncRuns`, `interStatementLedgerIndex`, `interStatementLedgerCoverage` e `interStatementCreditControl` são fontes técnicas classificadas no [registro de fontes](../../config/person-source-classification.json). Elas guardam referências operacionais opacas, hashes de referências bancárias tipadas, vínculo técnico com conta, ocorrência ou lançamento, pendências de contabilização, cursores e contagens. Nenhuma guarda favorecido, documento pessoal, extrato bruto ou identificação de operador. O navegador fica sem acesso direto. A leitura e a escrita são de servidor e a conferência administrativa retorna somente estado e contagens. O índice derivado acompanha a retenção financeira da origem. Nomes ou documentos existentes em `bankStatementEvents` continuam sob sua lacuna legada de identidade e suas regras próprias de acesso.
 
 `interStatementCreditDecisions` registra atores real e efetivo no namespace `main.users`, com workspace, perfil, IDs operacionais do par, motivo limitado e evidência bancária derivada por hash. A coleção fica fechada ao cliente e o inventário por pessoa retorna somente referência e papel do ator sob o mesmo escopo financeiro e de workspace. A retenção segue a trilha financeira da decisão.
+
+### A8 · Reposição
+
+Os campos preexistentes `requestedBy.userId` e `reviewedBy.userId` de `repositionRequests` identificam pessoas. O inventário registra a indisponibilidade da consulta por pessoa e a bloqueia inclusive para a administração. A finalização da atividade revalida a solicitação na mesma transação, incluindo unidade de destino, vínculo e ambiente. A autorização para executar a reposição permanece independente da consulta por pessoa.
+
+### A8 · Versões de fatura
+
+Em `cardStatements/{id}/imports`, os campos de autoria preexistentes `createdBy`, `previewedBy` e `appliedBy` ficam registrados como indisponíveis para consulta por pessoa, inclusive por administrador. A consulta exige integração futura com a autorização da fatura e da conta. A retenção segue a política financeira.

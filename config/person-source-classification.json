@@ -40,6 +40,8 @@
     "productSimulationItems"
   ],
   "approvedLegacyGaps": [
+    "reposition-requesters-gap",
+    "reposition-reviewers-gap",
     "cash-app-prelink-confirmers",
     "cash-withdrawal-mirror-updaters",
     "cash-withdrawal-mirror-subjects",
@@ -77,6 +79,9 @@
     "cash-count-preflight-batch-issuers",
     "cash-count-preflight-policy-creators",
     "financial-inter-charge-creators",
+    "financial-card-import-createdBy",
+    "financial-card-import-previewedBy",
+    "financial-card-import-appliedBy",
     "financial-card-statement-creators",
     "financial-card-obligation-creators",
     "schedule-draft-edit-subjects",
@@ -114,6 +119,19 @@
   ],
   "projectedCollectionReaders": [
     {
+      "file": "src/app/api/tasks/purchase-receipt-sync/route.ts",
+      "function": "receiptForTask",
+      "collection": "purchase_receipts",
+      "functionSha256": "315d5fcd4a0a798542eda01933b3ad08f6f9f8251036503957abce40729453ab",
+      "fieldMask": [
+        "workspaceId",
+        "purchaseOrderId",
+        "supplierId",
+        "status",
+        "receiptMode"
+      ]
+    },
+    {
       "file": "src/features/stock-count/count-entry-proof.server.ts",
       "function": "readCountMovementProofs",
       "collection": "movementHistory",
@@ -145,6 +163,18 @@
     }
   ],
   "dynamicCollectionReaders": [
+    {
+      "file": "src/lib/security/project-route.server.ts",
+      "function": "readProjectScope",
+      "call": "db.collection(collection)",
+      "functionSha256": "62a67f4fa0bdfa7a150169643e620e04e0c7396bfc7b5a3e6b5624730137bb48"
+    },
+    {
+      "file": "src/features/financial/payment-requests/sensitive-action-access.server.ts",
+      "function": "checkUnlinkedSource",
+      "call": "hrDbAdmin.collection(isAso ? \"onboardingProcesses\" : \"terminationProcesses\")",
+      "functionSha256": "ee8b0e9a6d3248a492da5344bd6f9073c187dcc41fbd0abbd1932e092cf0a2e2"
+    },
     {
       "file": "src/features/dp/time-adjustments/closing-package-evidence.server.ts",
       "function": "closingPackageVersion",

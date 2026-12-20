@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 import { getStorage } from "firebase-admin/storage";
 import { z } from "zod";
 
@@ -55,9 +57,11 @@ async function loadAndAuthorizeExecution(params: {
   return payload.execution;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/forms/upload", "forms.execution",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
 
     const formData = await request.formData();
     const file = formData.get("file");
@@ -154,18 +158,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao enviar arquivo do formulário.",
+          "Falha ao enviar arquivo do formulário.",
       },
       { status: 400 }
     );
   }
-}
+});
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = secureRoute(projectRoute(
+  "PATCH", "/api/forms/upload", "forms.execution",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const body = (await request.json().catch(() => null)) as
       | { action?: string; assetPath?: string; executionId?: string; scope?: string; targetId?: string }
       | null;
@@ -206,11 +210,9 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao remover arquivo do formulário.",
+          "Falha ao remover arquivo do formulário.",
       },
       { status: 400 }
     );
   }
-}
+});

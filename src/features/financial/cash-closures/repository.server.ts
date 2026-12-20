@@ -1130,6 +1130,7 @@ export async function adjustCashClosureExpected(
   id: string,
   input: CashClosureExpectedAdjustmentInput,
   actor: CashClosureActor,
+  scope: { id: string; workspaceId: string; kioskId?: string },
 ) {
   const ref = closureRef(id);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
@@ -1141,6 +1142,10 @@ export async function adjustCashClosureExpected(
     if (!closureSnapshot.exists) throw new Error("Fechamento não encontrado.");
     assertCashClosureCollectionLimits(linesSnapshot, operatorSnapshot);
     const closure = snapshotValue<CashClosure>(closureSnapshot);
+    if (!scope?.workspaceId || !scope.kioskId || scope.id !== id ||
+      closure.workspaceId !== scope.workspaceId || closure.kioskId !== scope.kioskId) {
+      throw new Error("Fechamento não encontrado.");
+    }
     if (!canEditCashClosure(closure.status)) {
       throw new Error("O esperado só pode ser corrigido em fechamento ainda não finalizado.");
     }
@@ -1215,6 +1220,7 @@ export async function restoreCashClosureExpected(
   id: string,
   input: { lineId: string; reason: string },
   actor: CashClosureActor,
+  scope: { id: string; workspaceId: string; kioskId?: string },
 ) {
   const ref = closureRef(id);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
@@ -1226,6 +1232,10 @@ export async function restoreCashClosureExpected(
     if (!closureSnapshot.exists) throw new Error("Fechamento não encontrado.");
     assertCashClosureCollectionLimits(linesSnapshot, operatorSnapshot);
     const closure = snapshotValue<CashClosure>(closureSnapshot);
+    if (!scope?.workspaceId || !scope.kioskId || scope.id !== id ||
+      closure.workspaceId !== scope.workspaceId || closure.kioskId !== scope.kioskId) {
+      throw new Error("Fechamento não encontrado.");
+    }
     if (!canEditCashClosure(closure.status)) {
       throw new Error("O cálculo só pode ser restaurado em fechamento ainda não finalizado.");
     }

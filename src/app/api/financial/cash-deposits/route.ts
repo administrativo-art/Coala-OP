@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { requireUser } from "@/lib/auth-server";
 import { canAccessUnit } from "@/lib/unit-access";
 import { assertCashDepositAccess } from "@/features/financial/cash-closures/access.server";
 import {
@@ -16,20 +17,17 @@ import {
   listCashCountingSessionsAwaitingPhysicalComposition,
 } from "@/features/financial/cash-counting-sessions/repository.server";
 import { canManageCashCountingSessionsOfOthers } from "@/features/financial/cash-counting-sessions/access.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const focusSessionIdSchema = z.string().trim().min(1).max(160).regex(/^[^/]+$/);
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "list-cash-deposits",
-  routeOrJob: "/api/financial/cash-deposits",
-}, async (request: NextRequest) => {
-    const context = await requireUser(request).catch((cause) => {
-      throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-    });
+export const GET = secureRoute({ ...employeeRoute(
+  "GET", "/api/financial/cash-deposits", "financial.cash-deposits.get",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.cashDeposits.view),
+), observability: { source: "api-financial", operation: "list-cash-deposits" } }, async ({ security, request }) => {
+    const context = security.actor;
     const kioskId = request.nextUrl.searchParams.get("kioskId")?.trim() || undefined;
     const rawFocusSessionId = request.nextUrl.searchParams.get("sessionId")?.trim() || undefined;
     const parsedFocusSessionId = rawFocusSessionId

@@ -1,10 +1,12 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
 import { randomUUID } from "node:crypto";
 
 import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireInstagramSchedulerAccess } from "@/features/instagram-scheduler/access.server";
 import { instagramScheduleMutationSchema } from "@/features/instagram-scheduler/contracts";
 import {
   canCancelInstagramSchedule,
@@ -18,7 +20,6 @@ import {
   isInstagramScheduleTimeAllowed,
   reorderInstagramStoryMedia,
 } from "@/features/instagram-scheduler/schedule-mutation-policy";
-import { requireUser } from "@/lib/auth-server";
 import { adminApp } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import {
@@ -27,7 +28,6 @@ import {
   shouldReadLegacyMarketingDatabase,
 } from "@/lib/firebase-marketing-admin";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -82,16 +82,11 @@ function requireFuture(value: Date) {
   }
 }
 
-export const PATCH = withApiErrorHandling<RouteContext>(
-  {
-    source: "api",
-    operation: "rescheduleInstagramPost",
-    routeOrJob: "/api/integrations/instagram/schedule/[id]",
-  },
-  async (request: NextRequest, { params }) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
-
+export const PATCH = secureRoute({
+  ...employeeRoute<RouteContext>("PATCH", "/api/integrations/instagram/schedule/[id]", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "rescheduleInstagramPost" },
+}, async ({ security, request, routeContext: { params } }) => {
+    const context = security.actor;
     const { id } = await params;
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) notFound();
     const payload = instagramScheduleMutationSchema.safeParse(await request.json().catch(() => null));
@@ -337,19 +332,13 @@ export const PATCH = withApiErrorHandling<RouteContext>(
       { ok: true },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  },
-);
+});
 
-export const DELETE = withApiErrorHandling<RouteContext>(
-  {
-    source: "api",
-    operation: "deleteInstagramPost",
-    routeOrJob: "/api/integrations/instagram/schedule/[id]",
-  },
-  async (request: NextRequest, { params }) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
-
+export const DELETE = secureRoute({
+  ...employeeRoute<RouteContext>("DELETE", "/api/integrations/instagram/schedule/[id]", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "deleteInstagramPost" },
+}, async ({ security, routeContext: { params } }) => {
+    const context = security.actor;
     const { id } = await params;
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) notFound();
 
@@ -386,5 +375,4 @@ export const DELETE = withApiErrorHandling<RouteContext>(
       { ok: true, cleanup },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  },
-);
+});

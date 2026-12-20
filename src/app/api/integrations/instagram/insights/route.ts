@@ -1,7 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { requireInstagramSchedulerAccess } from "@/features/instagram-scheduler/access.server";
 import {
   aggregateBusinessSuiteHistory,
   instagramInsightsPeriodDays,
@@ -16,8 +18,7 @@ import {
 } from "@/features/instagram-scheduler/meta-graph.server";
 import { fetchInstagramInsightsHistory } from "@/features/instagram-scheduler/instagram-insights-history.server";
 import { fetchPublicBioAnalytics } from "@/features/instagram-scheduler/public-bio-analytics.server";
-import { requireUser } from "@/lib/auth-server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,15 +29,10 @@ const periodSchema = z.enum(["7", "30", "90", "year"]).transform<InstagramInsigh
 const sectionSchema = z.enum(instagramInsightsSections);
 const contentCursorSchema = z.string().trim().min(1).max(512).regex(/^[A-Za-z0-9_+\/=:-]+$/);
 
-export const GET = withApiErrorHandling(
-  {
-    source: "api",
-    operation: "getInstagramInsights",
-    routeOrJob: "/api/integrations/instagram/insights",
-  },
-  async (request: NextRequest) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
+export const GET = secureRoute({
+  ...employeeRoute("GET", "/api/integrations/instagram/insights", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "getInstagramInsights" },
+}, async ({ request }) => {
     const parsedSection = sectionSchema.safeParse(request.nextUrl.searchParams.get("section") ?? "overview");
     if (!parsedSection.success) {
       throw new AppError({
@@ -150,5 +146,4 @@ export const GET = withApiErrorHandling(
     }, {
       headers: { "Cache-Control": "private, max-age=300" },
     });
-  },
-);
+});

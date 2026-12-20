@@ -1,4 +1,6 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
   AnalyticsAdminInputError,
@@ -9,7 +11,6 @@ import {
   type ReprocessScopeInput,
 } from "@/features/forms/analytics/admin-operations";
 import {
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 import { simulateReprocess } from "@/features/forms/analytics/reprocess-service";
@@ -17,9 +18,11 @@ import { simulateReprocess } from "@/features/forms/analytics/reprocess-service"
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(analyticsRoute(
+  "POST", "/api/forms/analytics/admin/reprocess/simulate", "reprocess_occurrences",
+), async ({ request, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "reprocess_occurrences");
+    const context = security.actor;
     const body = (await request.json().catch(() => ({}))) as ReprocessScopeInput;
     const scope = await buildReprocessScope(context.db, context.workspaceId, body);
     const simulation = await simulateReprocess(
@@ -45,4 +48,4 @@ export async function POST(request: NextRequest) {
     }
     return taxonomyErrorResponse(error, "Falha ao simular reprocessamento.");
   }
-}
+});

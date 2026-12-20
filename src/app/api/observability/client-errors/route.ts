@@ -1,6 +1,9 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { guardedRoute } from "@/lib/security/portal-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
 import { NextResponse, type NextRequest } from "next/server";
 import { verifyAuth } from "@/lib/verify-auth";
-import { AppError, reportSystemError, withApiErrorHandling } from "@/lib/observability";
+import { AppError, reportSystemError } from "@/lib/observability";
 import { ClientErrorIngestSchema } from "@/lib/observability/client-event-schema";
 import { createInMemoryRateLimiter } from "@/lib/observability/rate-limit";
 
@@ -41,14 +44,8 @@ async function readBody(request: NextRequest) {
   }
 }
 
-export const POST = withApiErrorHandling({
-  source: "api-observability",
-  operation: "ingest-client-error",
-  routeOrJob: "/api/observability/client-errors",
-}, async (request: NextRequest, _context, observation) => {
-  const actor = await verifyAuth(request, { enforceProfileCompliance: false }).catch((cause) => {
-    throw new AppError({ code: "CLIENT_ERROR_AUTH_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const POST = secureRoute(guardedRoute("POST", "/api/observability/client-errors", async request => { const actor = await verifyAuth(request,{enforceProfileCompliance:false}); if (!localWorkspaceRecord(actor)) throw new AppError({code:"CLIENT_EVENT_DENIED",kind:"AUTHORIZATION"}); return actor; }, false), async ({ request, observation, security }) => {
+  const actor = security.actor;
   const rate = limiter.check(actor.uid);
   if (!rate.allowed) {
     throw new AppError({

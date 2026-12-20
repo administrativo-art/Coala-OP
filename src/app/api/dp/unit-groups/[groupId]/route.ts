@@ -1,5 +1,8 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { canManageOperationalUnits } from "@/app/api/dp/_unit-structure";
 import { FieldValue } from "firebase-admin/firestore";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import { dbAdmin } from "@/lib/firebase-admin";
 import {
@@ -8,7 +11,6 @@ import {
   jsonError,
   optionalIdList,
   readJsonObject,
-  requireOperationalUnitManager,
   requiredString,
   setOptionalStringPatch,
 } from "@/app/api/dp/_unit-structure";
@@ -20,9 +22,10 @@ type RouteContext = {
   params: Promise<{ groupId: string }>;
 };
 
-export async function PATCH(request: NextRequest, contextArg: RouteContext) {
+export const PATCH = secureRoute(employeeRoute<RouteContext>(
+  "PATCH", "/api/dp/unit-groups/[groupId]", "dp.units.manage", canManageOperationalUnits,
+), async ({ request, routeContext: contextArg }) => {
   try {
-    await requireOperationalUnitManager(request);
     const { groupId } = await contextArg.params;
     const body = await readJsonObject(request);
     const update: Record<string, unknown> = { updatedAt: new Date() };
@@ -43,11 +46,12 @@ export async function PATCH(request: NextRequest, contextArg: RouteContext) {
   } catch (error) {
     return jsonError(error, "Falha ao atualizar grupo.");
   }
-}
+});
 
-export async function DELETE(request: NextRequest, contextArg: RouteContext) {
+export const DELETE = secureRoute(employeeRoute<RouteContext>(
+  "DELETE", "/api/dp/unit-groups/[groupId]", "dp.units.manage", canManageOperationalUnits,
+), async ({ routeContext: contextArg }) => {
   try {
-    await requireOperationalUnitManager(request);
     const { groupId } = await contextArg.params;
 
     await dbAdmin.collection("dp_unitGroups").doc(groupId).delete();
@@ -56,4 +60,4 @@ export async function DELETE(request: NextRequest, contextArg: RouteContext) {
   } catch (error) {
     return jsonError(error, "Falha ao excluir grupo.");
   }
-}
+});

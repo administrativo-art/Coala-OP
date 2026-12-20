@@ -25,7 +25,7 @@ export function canViewHr(permissions: PermissionSet, isDefaultAdmin: boolean) {
   );
 }
 
-function canManageHrCatalog(permissions: PermissionSet, isDefaultAdmin: boolean) {
+export function canManageHrCatalog(permissions: PermissionSet, isDefaultAdmin: boolean) {
   return (
     isDefaultAdmin ||
     permissions.recruitment?.manage ||

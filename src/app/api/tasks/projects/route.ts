@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { assertTaskPermission, assertTasksModuleEnabled } from "@/features/tasks/lib/server-access";
 import { listTaskProjects } from "@/features/tasks/lib/server";
@@ -9,9 +10,11 @@ import { logAction } from "@/lib/log-action";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/tasks/projects", "tasks.view",
+), async ({ security }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "view");
 
@@ -19,15 +22,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ projects });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao listar projetos." },
+      { error: "Falha ao listar projetos." },
       { status: 403 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/tasks/projects", "tasks.manage",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(context.permissions, context.isDefaultAdmin, null, "manage");
 
@@ -64,8 +69,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ project: { id: ref.id, ...payload } }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao criar projeto." },
+      { error: "Falha ao criar projeto." },
       { status: 400 }
     );
   }
-}
+});
