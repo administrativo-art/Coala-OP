@@ -2270,7 +2270,10 @@ Coleções Firestore candidatas por literal no cliente (confirmar ramo e regras)
 
 Permissões citadas pela interface (a autorização deve ser conferida no servidor/regras):
 
+- `stock.audit.approve` — [`src/components/stock-session-management.tsx`](../../src/components/stock-session-management.tsx)
+- `stock.audit.start` — [`src/components/stock-session-management.tsx`](../../src/components/stock-session-management.tsx)
 - `stock.audit.view` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
+- `stock.stockCount.approve` — [`src/components/stock-session-management.tsx`](../../src/components/stock-session-management.tsx)
 - `stock.stockCount.perform` — [`src/components/stock-session-management.tsx`](../../src/components/stock-session-management.tsx)
 - `stock.stockCount.view` — [`src/components/stock-audit-provider.tsx`](../../src/components/stock-audit-provider.tsx)
 

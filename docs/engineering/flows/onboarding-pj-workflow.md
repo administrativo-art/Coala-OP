@@ -1,5 +1,7 @@
 # Integração PJ: revisão, contrato, financeiro e ativação
 
+A8.2 · A admissão interna segue o [controle de workspace e unidade](onboarding-stage-control.md) além da permissão de cada ação. Aplicar essa regra antes de liberar o fluxo ou os documentos.
+
 **Compatibilidade:** guia trazido do levantamento `3f64b3cc` e adaptado à main `70aaab65`. Resultados históricos citados não são homologação desta versão; ver [integração documental](../main-map-integration.md).
 
 **Estado:** subfluxo traçado no checkout `3f64b3ccd77acf2ba304bf2d7c4fe427b36983fe` em 2026-09-25. A [abertura PJ](onboarding-pj-creation.md), o [cadastro público](onboarding-public-documents.md) e a [criação do acesso](onboarding-activation.md) têm guias próprios. Este guia registra o caminho entre eles.

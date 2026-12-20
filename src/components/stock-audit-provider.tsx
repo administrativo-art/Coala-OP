@@ -4,6 +4,8 @@
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { type StockAuditSession } from '@/types';
 import type { StockCountWebUpdate } from '@/features/stock-count/input-contract';
+import { WORKSPACE_ID } from '@/lib/workspace';
+import { canAccessUnit } from '@/lib/unit-access';
 import { db } from '@/lib/firebase';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '@/hooks/use-auth';
@@ -26,14 +28,14 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
   const [auditSessions, setAuditSessions] = useState<StockAuditSession[]>([]);
   const [activeSession, setActiveSession] = useState<StockAuditSession | null>(null);
   const [hasMoreOpenSessions, setHasMoreOpenSessions] = useState(false);
-  const { firebaseUser, permissions, isDefaultAdmin } = useAuth();
+  const { firebaseUser, permissions, isDefaultAdmin, user } = useAuth();
   const [loading, setLoading] = useState(true);
   const canReadStockAudit = isDefaultAdmin ||
     permissions.stock.stockCount.view ||
     permissions.stock.audit.view;
 
   useEffect(() => {
-    if (!firebaseUser || !canReadStockAudit) {
+    if (!firebaseUser || !user || !canReadStockAudit) {
       setAuditSessions([]);
       setActiveSession(null);
       setHasMoreOpenSessions(false);
@@ -46,16 +48,17 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
     // evita recarregar todo o histórico concluído em cada sessão autenticada.
     const q = query(
       collection(db, "stockAuditSessions"),
+      where("workspaceId", "==", WORKSPACE_ID),
       where("status", "==", "pending_review"),
       where("auditedBy.userId", "==", firebaseUser.uid),
       limit(OWN_OPEN_STOCK_COUNT_SESSION_LIMIT + 1),
     );
     const unsubscribe = onSnapshot(q, (querySnapshot) => {
-      const sessionsData = querySnapshot.docs.map(doc => {
+      const sessionsData = querySnapshot.docs.filter(doc => canAccessUnit(user, doc.get('kioskId'), { isDefaultAdmin })).map(doc => {
           const data = doc.data();
           return { 
-              id: doc.id,
               ...data,
+              id: doc.id,
               items: data.items.map((item: any) => ({
                 ...item,
                 countedQuantity: item.countedQuantity ?? item.systemQuantity,
@@ -80,7 +83,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
     });
 
     return () => unsubscribe();
-  }, [canReadStockAudit, firebaseUser]);
+  }, [canReadStockAudit, firebaseUser, user, isDefaultAdmin]);
 
   const addAuditSession = useCallback(async (session: { kioskId: string; quantityContractVersion: 2; restartSessionId?: string }): Promise<StockAuditSession | null> => {
     if (!firebaseUser) throw new Error('Usuário não autenticado.');
@@ -95,7 +98,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
             body: JSON.stringify(session),
         });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error ?? 'Falha ao criar sessão de contagem.');
+        if (!response.ok) throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) ?? 'Falha ao criar sessão de contagem.');
         if (!payload.session) throw new Error('O servidor não retornou a sessão protegida. Atualize a página.');
         return payload.session;
     } catch(error) {
@@ -118,7 +121,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => null);
-          throw new Error(payload?.error ?? 'Falha ao atualizar sessão de auditoria.');
+          throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) ?? 'Falha ao atualizar sessão de auditoria.');
         }
     } catch(error) {
         console.error("Error updating audit session:", error);
@@ -136,7 +139,7 @@ export function StockAuditProvider({ children }: { children: React.ReactNode }) 
         });
         if (!response.ok) {
           const payload = await response.json().catch(() => null);
-          throw new Error(payload?.error ?? 'Falha ao deletar sessão de auditoria.');
+          throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) ?? 'Falha ao deletar sessão de auditoria.');
         }
         if (activeSession?.id === sessionId) {
             setActiveSession(null);

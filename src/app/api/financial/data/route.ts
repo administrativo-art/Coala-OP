@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
-import { verifyAuth } from "@/lib/verify-auth";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import {
   canReadFinancialPath,
@@ -15,9 +16,12 @@ function normalizePath(rawPath: string | null) {
   return trimmed;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/financial/data", "financial.data.get",
+  actor => actor.isDefaultAdmin || actor.permissions.financial.view,
+), async ({ security, request }) => {
   try {
-    const decoded = await verifyAuth(request);
+    const decoded = security.actor.decoded;
     if (!decoded.uid) {
       return NextResponse.json({ error: "Usuário inválido." }, { status: 401 });
     }
@@ -71,4 +75,4 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     );
   }
-}
+});

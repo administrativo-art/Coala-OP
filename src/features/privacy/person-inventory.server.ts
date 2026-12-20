@@ -26,8 +26,9 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
   // Validate typed dispatch before the administrator shortcut.
   if (!SOURCE_VALUES.permissionPolicy.includes(source.permissionPolicy) || !SOURCE_VALUES.scopePolicy.includes(source.scopePolicy)) return false;
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;
+  if (source.database === "financial" && source.collection === "imports") return false;
   // Tasks remain a declared legacy gap until their per-record native ACL is integrated.
-  if (source.permissionPolicy === "tasks") return false;
+  if (source.permissionPolicy === "tasks" || source.permissionPolicy === "stock-reposition") return false;
   if (source.permissionPolicy === "cursor-private") return false;
   if (source.permissionPolicy === "payroll-private") return false;
   if (source.permissionPolicy === "payroll-reference") return !actor.viewAs && actor.permissions.dp?.view === true
@@ -44,6 +45,10 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
   if (source.permissionPolicy === "shift-swap-inventory") return actor.permissions.dp?.view === true
     && actor.permissions.dp?.schedules?.view === true && resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin }).allUnits;
   if (source.permissionPolicy === "cash-audit-config-admin") return actor.isDefaultAdmin && !actor.viewAs;
+  if (source.permissionPolicy === "inter-credit-decision") return !actor.viewAs && (actor.isDefaultAdmin
+    || (actor.permissions.financial?.view === true && actor.permissions.financial?.audits?.view === true
+      && actor.permissions.financial?.audits?.effectuate === true && actor.permissions.financial?.cashDeposits?.view === true
+      && resolveUnitAccess(actor.userDoc).allUnits));
   if (actor.isDefaultAdmin) return true;
   switch (source.permissionPolicy) {
     case "admissions": return hasFormalizationPermission(actor.permissions, "view");
@@ -111,6 +116,7 @@ export function canViewPersonRecord(actor: ServerUserContext, source: Source, da
   if (source.namespace === "main.entities" && source.id !== "entity-persons" && source.id !== "supplier-payment-profile-entity-persons"
     && !matchesPersonWorkspace(data, actor.workspace_id)) return false;
   // candidateId also holds manual/PJ routing aliases. Check origin before admin bypass.
+  if (source.permissionPolicy === "inter-credit-decision" && data?.workspaceId !== actor.workspace_id) return false;
   if (source.id === "onboarding-candidates" && (!data || onboardingOrigin(data) !== "recruitment")) return false;
   if (!canViewPersonSource(actor, source) || !matchesPersonWorkspace(data, actor.workspace_id, source.scopePolicy !== "finance-workspace")) return false;
   const unit = (value: unknown) => typeof value === "string" && value.length > 0 && canAccessUnit(actor.userDoc, value, { isDefaultAdmin: actor.isDefaultAdmin });

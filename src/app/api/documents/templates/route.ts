@@ -1,10 +1,13 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
 import { randomUUID } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 
 import { SYSTEM_DOCUMENT_TEMPLATES } from "@/features/hr/documents/system-template-catalog";
 import { effectiveSystemDocumentTemplates } from "@/features/hr/documents/document-template-workflow.server";
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { dbAdmin } from "@/lib/firebase-admin";
 
 export const runtime = "nodejs";
@@ -23,9 +26,10 @@ function serializedObject(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/documents/templates", "formalization.templates.view", formalizationPermission("templates.view"),
+), async () => {
   try {
-    await assertFormalizationAccess(request, "templates.view");
     const snap = await dbAdmin.collection(COLLECTION).get();
     const storedTemplates = snap.docs
       .filter((doc) => !doc.get("deletedAt"))
@@ -42,11 +46,13 @@ export async function GET(request: NextRequest) {
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Acesso negado.", 403);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/documents/templates", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "templates.manage");
+    const access = hrActor(security.actor);
     const body = await request.json();
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 160) : "";
     const category = typeof body.category === "string" ? body.category.trim().slice(0, 80) : "";
@@ -75,4 +81,4 @@ export async function POST(request: NextRequest) {
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao criar modelo.", 403);
   }
-}
+});

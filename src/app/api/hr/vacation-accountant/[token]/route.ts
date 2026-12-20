@@ -1,10 +1,9 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { portalRoute } from "@/lib/security/portal-route.server";
+import { NextResponse } from 'next/server';
 
-import {
-  getVacationReceiptPortal,
-  uploadVacationReceipt,
-} from '@/features/hr/vacations/receipt-upload.server';
-import { AppError, withApiErrorHandling } from '@/lib/observability';
+import { getVacationReceiptPortal, uploadVacationReceipt } from '@/features/hr/vacations/receipt-upload.server';
+import { AppError } from '@/lib/observability';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -22,22 +21,14 @@ function tokenValue(value: string) {
   return token;
 }
 
-export const GET = withApiErrorHandling({
-  source: 'api',
-  operation: 'get-vacation-accountant-portal',
-  routeOrJob: '/api/hr/vacation-accountant/[token]',
-}, async (_request: NextRequest, context: { params: Promise<{ token: string }> }) => {
+export const GET = secureRoute(portalRoute("GET", "/api/hr/vacation-accountant/[token]", getVacationReceiptPortal), async ({ routeContext: context, security }) => {
   const { token } = await context.params;
   return NextResponse.json({
-    process: await getVacationReceiptPortal(tokenValue(token)),
+    process: security.actor,
   }, { headers: { 'Cache-Control': 'private, no-store' } });
 });
 
-export const POST = withApiErrorHandling({
-  source: 'api',
-  operation: 'upload-vacation-receipt',
-  routeOrJob: '/api/hr/vacation-accountant/[token]',
-}, async (request: NextRequest, context: { params: Promise<{ token: string }> }) => {
+export const POST = secureRoute(portalRoute("POST", "/api/hr/vacation-accountant/[token]", getVacationReceiptPortal), async ({ request, routeContext: context }) => {
   const { token } = await context.params;
   const form = await request.formData();
   const files = [

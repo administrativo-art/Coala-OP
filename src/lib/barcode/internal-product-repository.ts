@@ -1,3 +1,4 @@
+import { AppError } from "@/lib/observability/app-error";
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import type { Product, UnitCategory } from '@/types';
 import type { NormalizedProductData, ProductDataSource, ProductLookupResponse, ProductLookupSourceResult, ProductSavePayload } from './product-lookup-types';
@@ -184,7 +185,7 @@ export class InternalProductRepository {
     const ref = id ? this.db.collection('products').doc(id) : this.db.collection('products').doc();
 
     if (id) {
-      await ref.set(cleanUndefined({ ...productData, updatedAt: now, updatedBy: userId }), { merge: true });
+      await this.updateProduct(id, productData, userId);
     } else {
       await ref.set(cleanUndefined({ ...productData, createdAt: now, createdBy: userId }));
     }
@@ -194,14 +195,17 @@ export class InternalProductRepository {
   }
 
   async updateProduct(id: string, product: Partial<Product>, userId: string) {
-    await this.db.collection('products').doc(id).set(
-      cleanUndefined({
-        ...product,
-        updatedAt: new Date().toISOString(),
-        updatedBy: userId,
-      }),
-      { merge: true },
-    );
+    if (!id.trim() || id.includes('/') || id === '.' || id === '..' || Object.keys(product).some(key => key.includes('.'))) {
+      throw new AppError({ code: "PRODUCT_REFERENCE_INVALID", kind: "VALIDATION" });
+    }
+    const ref = this.db.collection('products').doc(id);
+    await this.db.runTransaction(async transaction => {
+      const current = await transaction.get(ref);
+      if (current.get('workspaceId') !== WORKSPACE_ID) throw new AppError({ code: "PRODUCT_NOT_FOUND", kind: "NOT_FOUND" });
+      const fields = { ...product, workspaceId: WORKSPACE_ID, updatedAt: new Date().toISOString(), updatedBy: userId };
+      Reflect.deleteProperty(fields, "id");
+      transaction.set(ref, cleanUndefined(fields), { merge: true });
+    });
     return { id };
   }
 

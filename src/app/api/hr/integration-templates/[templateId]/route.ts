@@ -1,4 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import { integrationTemplateUpdateSchema } from "@/features/hr/integration/schemas";
 import {
@@ -6,7 +9,6 @@ import {
   getIntegrationTemplate,
   updateIntegrationTemplate,
 } from "@/features/hr/integration/server";
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,9 +19,10 @@ function errorResponse(error: unknown, fallback: string, status = 400) {
   return NextResponse.json({ error: error instanceof Error ? error.message : fallback }, { status });
 }
 
-export async function GET(request: NextRequest, context: Context) {
+export const GET = secureRoute(employeeRoute<Context>(
+  "GET", "/api/hr/integration-templates/[templateId]", "formalization.view", formalizationPermission("view"),
+), async ({ routeContext: context }) => {
   try {
-    await assertFormalizationAccess(request, "view");
     const { templateId } = await context.params;
     const template = await getIntegrationTemplate(templateId);
     if (!template) return NextResponse.json({ error: "Modelo de integração não encontrado." }, { status: 404 });
@@ -27,11 +30,13 @@ export async function GET(request: NextRequest, context: Context) {
   } catch (error) {
     return errorResponse(error, "Falha ao carregar modelo de integração.", 403);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, context: Context) {
+export const PATCH = secureRoute(employeeRoute<Context>(
+  "PATCH", "/api/hr/integration-templates/[templateId]", "formalization.onboarding.manage", formalizationPermission("onboarding.manage"),
+), async ({ request, routeContext: context, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "onboarding.manage");
+    const access = hrActor(security.actor);
     const { templateId } = await context.params;
     const input = integrationTemplateUpdateSchema.parse(await request.json());
     const template = await updateIntegrationTemplate(templateId, input, {
@@ -42,11 +47,13 @@ export async function PATCH(request: NextRequest, context: Context) {
   } catch (error) {
     return errorResponse(error, "Falha ao atualizar modelo de integração.");
   }
-}
+});
 
-export async function DELETE(request: NextRequest, context: Context) {
+export const DELETE = secureRoute(employeeRoute<Context>(
+  "DELETE", "/api/hr/integration-templates/[templateId]", "formalization.onboarding.manage", formalizationPermission("onboarding.manage"),
+), async ({ routeContext: context, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "onboarding.manage");
+    const access = hrActor(security.actor);
     const { templateId } = await context.params;
     await archiveIntegrationTemplate(templateId, {
       userId: access.decoded.uid,
@@ -56,4 +63,4 @@ export async function DELETE(request: NextRequest, context: Context) {
   } catch (error) {
     return errorResponse(error, "Falha ao arquivar modelo de integração.");
   }
-}
+});

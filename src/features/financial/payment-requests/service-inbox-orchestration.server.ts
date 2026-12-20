@@ -72,7 +72,7 @@ export async function reconcilePrepareAndSubmitServiceApprovedInboxPayment(
     scheduledFor: plan.dueDate,
     barcode: plan.barcode,
     beneficiaryDocument: FINANCIAL_SERVICE_APPROVAL_BENEFICIARY_DOCUMENT,
-  }, serviceActor)).id;
+  }, serviceActor, "service-approved-inbox")).id;
 
   try {
     return await authorizeAndSubmitServiceApprovedPayment(requestId, allowedSourceIds);

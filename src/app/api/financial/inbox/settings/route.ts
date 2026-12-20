@@ -1,12 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
   getFinancialInboxAutomationSettings,
   updateFinancialInboxAutomationSettings,
 } from "@/features/financial/inbox/automation-settings.server";
-import { requireUser } from "@/lib/auth-server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { financialRoute } from "@/features/financial/lib/financial-route.server";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,24 +16,19 @@ const updateSchema = z.object({
   mode: z.enum(["manual", "document_identity"]),
 }).strict();
 
-function canViewInbox(actor: Awaited<ReturnType<typeof requireUser>>) {
+function canViewInbox(actor: import("@/lib/auth-server").ServerUserContext) {
   return actor.isDefaultAdmin
     || (actor.permissions.financial?.view === true && actor.permissions.financial?.inbox?.view === true);
 }
 
-function canManageInboxAutomation(actor: Awaited<ReturnType<typeof requireUser>>) {
+function canManageInboxAutomation(actor: import("@/lib/auth-server").ServerUserContext) {
   return actor.isDefaultAdmin
     || (canViewInbox(actor) && actor.permissions.financial?.inbox?.link === true);
 }
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "get-financial-inbox-automation-settings",
-  routeOrJob: "/api/financial/inbox/settings",
-}, async (request: NextRequest) => {
-  const actor = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "FINANCIAL_INBOX_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute(financialRoute("inbox.settings"), async ({ security }) => {
+  const actor = security.actor;
+
   if (!canViewInbox(actor)) {
     throw new AppError({
       code: "FINANCIAL_INBOX_SETTINGS_VIEW_FORBIDDEN",
@@ -44,14 +40,9 @@ export const GET = withApiErrorHandling({
   return NextResponse.json({ settings }, { headers: { "Cache-Control": "private, no-store" } });
 });
 
-export const PUT = withApiErrorHandling({
-  source: "api-financial",
-  operation: "update-financial-inbox-automation-settings",
-  routeOrJob: "/api/financial/inbox/settings",
-}, async (request: NextRequest) => {
-  const actor = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "FINANCIAL_INBOX_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const PUT = secureRoute(financialRoute("inbox.configure"), async ({ request, security }) => {
+  const actor = security.actor;
+
   if (!canManageInboxAutomation(actor)) {
     throw new AppError({
       code: "FINANCIAL_INBOX_SETTINGS_UPDATE_FORBIDDEN",

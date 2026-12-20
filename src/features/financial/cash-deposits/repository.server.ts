@@ -355,6 +355,7 @@ export async function allocatePendingCashClosures(
 
 export async function splitOversizedCashClosure(input: {
   workspaceId: string;
+  kioskId: string;
   closureId: string;
   operatorId: string;
   partsCents: number[];
@@ -373,7 +374,7 @@ export async function splitOversizedCashClosure(input: {
     const closure = snapshotValue<CashClosure>(closureSnapshot);
     const operators = operatorSnapshot.docs.map((document) => snapshotValue<CashClosureOperator>(document));
     const operator = operators.find((item) => item.operatorId === input.operatorId);
-    if (closure.workspaceId !== input.workspaceId) throw new Error("Fechamento não encontrado.");
+    if (!input.kioskId || closure.kioskId !== input.kioskId || closure.workspaceId !== input.workspaceId) throw new Error("Fechamento não encontrado.");
     if (operator?.status !== "approved" || !operator.cashDeposit.manualSplitRequired) {
       throw new Error("Este operador não está aguardando divisão manual.");
     }

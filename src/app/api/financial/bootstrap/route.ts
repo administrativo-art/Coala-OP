@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
-import { verifyAuth } from "@/lib/verify-auth";
 import { authAdmin, dbAdmin } from "@/lib/firebase-admin";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import {
@@ -66,14 +67,17 @@ function serializeValue(value: unknown): unknown {
   return value;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/financial/bootstrap", "financial.bootstrap.post",
+  actor => actor.decoded.uid === actor.userDoc.id,
+), async ({ security }) => {
   try {
-    const decoded = await verifyAuth(request);
+    const decoded = security.actor.decoded;
     if (!decoded.uid) {
       return NextResponse.json({ error: "Usuário inválido." }, { status: 401 });
     }
 
-    const isDefaultAdmin = decoded.isDefaultAdmin === true;
+    const isDefaultAdmin = security.actor.isDefaultAdmin;
     let userData: Record<string, unknown> = {};
     let profileId =
       typeof decoded.profileId === "string" && decoded.profileId
@@ -187,4 +191,4 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
-}
+});

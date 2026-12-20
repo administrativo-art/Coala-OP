@@ -1,4 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -61,9 +64,12 @@ function matchesType(record: MovementRecord, typeFilter: string, kioskId: string
   return record.type === typeFilter;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/stock/movement-history", "stock.movement-history.get",
+  canReadHistory,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canReadHistory(context)) {
       return NextResponse.json({ error: "Sem permissão para consultar movimentações." }, { status: 403 });
     }
@@ -98,7 +104,7 @@ export async function GET(request: NextRequest) {
       ? ({ id: baseProductSnapshot.id, ...baseProductSnapshot.data() } as BaseProduct)
       : null;
 
-    const filtered = movementSnapshot.docs
+    const filtered = movementSnapshot.docs.filter(doc => localWorkspaceRecord(doc.data()))
       .map((doc) => ({ id: doc.id, ...doc.data() } as MovementRecord))
       .filter((record) => {
         if (record.itemClass === "uniform") return false;
@@ -165,8 +171,8 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao consultar movimentações." },
+      { error: "Falha ao consultar movimentações." },
       { status: 400 }
     );
   }
-}
+});

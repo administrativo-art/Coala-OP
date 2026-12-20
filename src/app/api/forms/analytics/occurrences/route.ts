@@ -1,8 +1,9 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
   assertAnalyticsContextPermission,
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 import {
@@ -20,9 +21,11 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(analyticsRoute(
+  "GET", "/api/forms/analytics/occurrences", "view_occurrences",
+), async ({ request, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "view_occurrences");
+    const context = security.actor;
     const includePersonalData =
       request.nextUrl.searchParams.get("include_personal") === "true";
 
@@ -57,4 +60,4 @@ export async function GET(request: NextRequest) {
 
     return taxonomyErrorResponse(error, "Falha ao listar ocorrências.");
   }
-}
+});

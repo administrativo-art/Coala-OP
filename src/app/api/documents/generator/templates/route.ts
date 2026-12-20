@@ -1,16 +1,20 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import { SYSTEM_DOCUMENT_TEMPLATES } from "@/features/hr/documents/system-template-catalog";
 import { effectiveSystemDocumentTemplates } from "@/features/hr/documents/document-template-workflow.server";
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { dbAdmin } from "@/lib/firebase-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/documents/generator/templates", "formalization.documents.generate", formalizationPermission("documents.generate"),
+), async () => {
   try {
-    await assertFormalizationAccess(request, "documents.generate");
     const [snapshot, systemTemplates] = await Promise.all([
       dbAdmin.collection("companyDocumentTemplates")
         .where("status", "==", "published")
@@ -54,4 +58,4 @@ export async function GET(request: NextRequest) {
       { status: 403 },
     );
   }
-}
+});

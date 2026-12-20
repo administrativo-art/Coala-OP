@@ -1,5 +1,7 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 import { FieldValue } from "firebase-admin/firestore";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { requireUser } from "@/lib/auth-server";
@@ -203,16 +205,11 @@ function updateLinkedTransaction(
   });
 }
 
-export async function PATCH(
-  request: NextRequest,
-  context: { params: Promise<{ sessionId: string }> }
-) {
-  let actor: Awaited<ReturnType<typeof requireUser>>;
-  try {
-    actor = await requireUser(request);
-  } catch (error) {
-    return jsonError(error instanceof Error ? error.message : "Não autenticado.", 401);
-  }
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ sessionId: string }> }>(
+  "PATCH", "/api/financial/import-sessions/[sessionId]", "financial.import-sessions.patch",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.audits.view),
+), async ({ security, request, routeContext: context }) => {
+  const actor = security.actor;
 
   const parsed = updateSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return jsonError("Alteração de auditoria inválida.");
@@ -357,4 +354,4 @@ export async function PATCH(
     console.error("[financial/import-sessions] Falha ao atualizar sessão", error);
     return jsonError("Não foi possível salvar a auditoria.", 500);
   }
-}
+});

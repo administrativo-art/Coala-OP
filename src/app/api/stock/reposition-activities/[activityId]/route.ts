@@ -1,4 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { AppError } from "@/lib/observability/app-error";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { NextResponse } from "next/server";
 
 import { syncRepositionTaskSafely } from "@/features/reposition/lib/task-sync";
 import { requireUser } from "@/lib/auth-server";
@@ -87,9 +91,12 @@ function computeActiveReservationsByLot(
   return totals;
 }
 
-export async function PATCH(request: NextRequest, routeContext: RouteContext) {
+export const PATCH = secureRoute(employeeRoute<RouteContext>(
+  "PATCH", "/api/stock/reposition-activities/[activityId]", "stock.reposition-activities.patch",
+  a => canManage(a) || !!a.permissions.reposition?.receive,
+), async ({ security, request, routeContext }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const { activityId } = await routeContext.params;
     const body = (await request.json().catch(() => null)) as
       | Partial<RepositionActivity>
@@ -100,6 +107,7 @@ export async function PATCH(request: NextRequest, routeContext: RouteContext) {
 
     const ref = dbAdmin.collection("repositionActivities").doc(activityId);
     const snap = await ref.get();
+    if (snap.exists && (!localWorkspaceRecord(snap.data()) || (snap.get("id") && snap.get("id") !== activityId))) throw new AppError({code:"OPERATION_REFERENCE_404",kind:"VALIDATION",httpStatus:404,safeMessage:"Registro não encontrado."});
     if (!snap.exists) {
       return NextResponse.json(
         { error: "Reposição não encontrada." },
@@ -130,6 +138,35 @@ export async function PATCH(request: NextRequest, routeContext: RouteContext) {
       );
     }
 
+    const allowedKeys = new Set(["status", "items", "receiptSignature", "receiptNotes",
+      ...(hasManagePermission ? ["isSeparated", "separationChecklist", "transportDocumentUrl",
+        "separationSignature", "transportSignature"] : [])]);
+    if (Object.keys(body).some(key => !allowedKeys.has(key)) ||
+        (body.status && !["Aguardando despacho", "Aguardando recebimento", "Recebido com divergência", "Recebido sem divergência"].includes(body.status)) ||
+        (!hasManagePermission && (currentActivity.status !== "Aguardando recebimento" ||
+          !["Recebido com divergência", "Recebido sem divergência"].includes(body.status ?? "")))) {
+      throw new AppError({code:"REPOSITION_FIELDS_INVALID",kind:"VALIDATION"});
+    }
+    if (body.items !== undefined) {
+      if (!Array.isArray(body.items) || body.items.length !== currentActivity.items.length) {
+        throw new AppError({code:"REPOSITION_ITEMS_INVALID",kind:"VALIDATION"});
+      }
+      const items = body.items;
+      body.items = currentActivity.items.map(item => {
+        const received = items.find(row => row.baseProductId === item.baseProductId);
+        if (!received || !Array.isArray(received.receivedLots)) throw new AppError({code:"REPOSITION_ITEMS_INVALID",kind:"VALIDATION"});
+        const seen = new Set<string>();
+        const receivedLots = received.receivedLots.map(row => {
+          const source = item.suggestedLots.find(lot => lot.lotId === row.lotId);
+          if (!source || seen.has(row.lotId) || !Number.isFinite(row.receivedQuantity) || row.receivedQuantity < 0) {
+            throw new AppError({code:"REPOSITION_LOTS_INVALID",kind:"VALIDATION"});
+          }
+          seen.add(row.lotId);
+          return {...source, receivedQuantity:row.receivedQuantity};
+        });
+        return {...item, receivedLots};
+      });
+    }
     const allowedBody = hasManagePermission
       ? body
       : {
@@ -161,7 +198,7 @@ export async function PATCH(request: NextRequest, routeContext: RouteContext) {
       },
     });
 
-    await ref.set(updateData, { merge: true });
+    await ref.update(updateData, { lastUpdateTime: snap.updateTime });
     const nextActivity = {
       ...currentActivity,
       ...updateData,
@@ -182,19 +219,23 @@ export async function PATCH(request: NextRequest, routeContext: RouteContext) {
       activity: nextActivity,
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao atualizar reposição.",
+          "Falha ao atualizar reposição.",
       },
       { status: 400 }
     );
   }
-}
+});
 
-export async function DELETE(request: NextRequest, routeContext: RouteContext) {
+export const DELETE = secureRoute(employeeRoute<RouteContext>(
+  "DELETE", "/api/stock/reposition-activities/[activityId]", "stock.reposition-activities.delete",
+  a => canManage(a) || canCancel(a),
+), async ({ security, routeContext }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canCancel(context) && !canManage(context)) {
       return NextResponse.json(
         { error: "Sem permissão para cancelar reposições." },
@@ -205,6 +246,7 @@ export async function DELETE(request: NextRequest, routeContext: RouteContext) {
     const { activityId } = await routeContext.params;
     const ref = dbAdmin.collection("repositionActivities").doc(activityId);
     const snap = await ref.get();
+    if (snap.exists && (!localWorkspaceRecord(snap.data()) || (snap.get("id") && snap.get("id") !== activityId))) throw new AppError({code:"OPERATION_REFERENCE_404",kind:"VALIDATION",httpStatus:404,safeMessage:"Registro não encontrado."});
     if (!snap.exists) {
       return NextResponse.json(
         { error: "Reposição não encontrada." },
@@ -228,6 +270,10 @@ export async function DELETE(request: NextRequest, routeContext: RouteContext) {
 
     const cancelTimestamp = new Date().toISOString();
     await dbAdmin.runTransaction(async (tx) => {
+      const latest = await tx.get(ref);
+      if (!latest.updateTime?.isEqual(snap.updateTime!) || !localWorkspaceRecord(latest.data())) {
+        throw new AppError({code:"REPOSITION_CHANGED",kind:"VALIDATION",httpStatus:409});
+      }
       if (ACTIVE_REPOSITION_RESERVATION_STATUSES.includes(current.status)) {
         // First gather all unique lot IDs and their references
         const lotMap = new Map<string, { ref: FirebaseFirestore.DocumentReference; quantityToReturn: number }>();
@@ -249,9 +295,12 @@ export async function DELETE(request: NextRequest, routeContext: RouteContext) {
         // Then perform all reads
         const lotEntries = Array.from(lotMap.values());
         const lotSnaps = await Promise.all(lotEntries.map(entry => tx.get(entry.ref)));
+        if (lotSnaps.some(doc => !localWorkspaceRecord(doc.data()) || doc.get("kioskId") !== current.kioskOriginId)) {
+          throw new AppError({code:"REPOSITION_LOT_UNAVAILABLE",kind:"NOT_FOUND"});
+        }
         const activitiesSnap = await tx.get(dbAdmin.collection("repositionActivities"));
         const recalculatedReservations = computeActiveReservationsByLot(
-          activitiesSnap.docs.map((doc) => ({
+          activitiesSnap.docs.filter(doc => localWorkspaceRecord(doc.data())).map((doc) => ({
             id: doc.id,
             ...(doc.data() as Omit<RepositionActivity, "id">),
           })),
@@ -321,14 +370,15 @@ export async function DELETE(request: NextRequest, routeContext: RouteContext) {
       },
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     console.error("[REPOSITION DELETE] Erro ao cancelar reposição", error);
 
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao cancelar reposição.",
+          "Falha ao cancelar reposição.",
       },
       { status: 400 }
     );
   }
-}
+});

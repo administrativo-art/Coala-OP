@@ -1,12 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { requireUser } from "@/lib/auth-server";
 import { canAccessUnit } from "@/lib/unit-access";
 import { cmvCapabilities } from "@/features/financial/dre/cmv-closure.server";
 import { getDreSourceData } from "@/features/financial/dre/source-data.server";
 import { DreSourceLimitError } from "@/features/financial/dre/source-data";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 const querySchema = z.object({
   kioskIds: z.array(z.string().trim().min(1).max(160)).min(1).max(20),
@@ -16,14 +17,11 @@ const querySchema = z.object({
   if (new Set(value.periods).size !== value.periods.length) context.addIssue({ code: "custom", message: "Competências repetidas." });
 });
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "get-dre-source-data",
-  routeOrJob: "/api/financial/dre/source-data",
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute({ ...employeeRoute(
+  "GET", "/api/financial/dre/source-data", "financial.dre.get",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.dre === true),
+), observability: { source: "api-financial", operation: "get-dre-source-data" } }, async ({ security, request }) => {
+  const context = security.actor;
   if (!context.isDefaultAdmin && (!context.permissions.financial?.view || context.permissions.financial?.dre !== true)) {
     throw new AppError({ code: "DRE_SOURCE_FORBIDDEN", kind: "AUTHORIZATION" });
   }

@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 import { analyzeCompanyDocumentWithAi } from "@/lib/documents/company-document-ai";
 
 export const runtime = "nodejs";
@@ -13,9 +15,10 @@ function error(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/documents/company/analyze", "formalization.companyDocuments.manage", formalizationPermission("companyDocuments.manage"),
+), async ({ request }) => {
   try {
-    await assertFormalizationAccess(request, "companyDocuments.manage");
     const form = await request.formData();
     const file = form.get("file");
     if (!(file instanceof File)) return error("Selecione o arquivo para análise.");
@@ -27,4 +30,4 @@ export async function POST(request: NextRequest) {
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao analisar documento.", 403);
   }
-}
+});

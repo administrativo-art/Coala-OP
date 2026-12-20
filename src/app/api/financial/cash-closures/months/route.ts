@@ -1,21 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { financialRoute } from "@/features/financial/lib/financial-route.server";
 import { assertCashClosureCatalogAccess } from "@/features/financial/cash-closures/access.server";
 import { listCashClosureMonthlySummaries } from "@/features/financial/cash-closures/summaries.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "list-cash-closure-months",
-  routeOrJob: "/api/financial/cash-closures/months",
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "CASH_CLOSURE_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute(financialRoute("closures.months"), async ({ request, security }) => {
+  const context = security.actor;
+
   const kioskId = request.nextUrl.searchParams.get("kioskId")?.trim();
   if (!kioskId) {
     throw new AppError({

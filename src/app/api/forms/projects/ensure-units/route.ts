@@ -1,15 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
 import { canAccessFormsModule } from "@/features/forms/lib/server-access";
 import { ensureUnitFormProjects } from "@/features/forms/lib/server";
-import { requireUser } from "@/lib/auth-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/forms/projects/ensure-units", "forms.access",
+), async ({ security }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
 
     if (!canAccessFormsModule(context.permissions, context.isDefaultAdmin)) {
       return NextResponse.json(
@@ -22,10 +25,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(payload);
   } catch (error) {
     const message =
-      error instanceof Error
-        ? error.message
-        : "Falha ao sincronizar projetos de formulários por unidade.";
+      "Falha ao sincronizar projetos de formulários por unidade.";
 
     return NextResponse.json({ error: message }, { status: 500 });
   }
-}
+});

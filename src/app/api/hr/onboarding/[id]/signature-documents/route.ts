@@ -1,3 +1,4 @@
+import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { AutentiqueRuleError, AutentiqueProviderError } from "@/lib/autentique.server";
 import { OnboardingPersonRuleError } from "@/features/privacy/onboarding-person.server";
 import { getStorage } from "firebase-admin/storage";
@@ -83,9 +84,13 @@ function asRuleResponse(cause: unknown) {
     : cause;
 }
 
-async function assertAdmissionAvailable(id: string) {
+async function assertAdmissionAvailable(id: string, actor: HrAccess) {
+  if (!id || id.includes("/")) throw new AppError({ code: "ONBOARDING_ID_INVALID", kind: "VALIDATION" });
   const process = await hrDbAdmin.collection("onboardingProcesses").doc(id).get();
-  if (process.exists && (process.get("status") === "cancelled" || process.get("documentDiscard"))) {
+  if (!process.exists || !canAccessOnboardingProcess(actor, process.data())) {
+    throw new AppError({ code: "ONBOARDING_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Integração não encontrada." });
+  }
+  if (process.get("status") === "cancelled" || process.get("documentDiscard")) {
     throw new AppError({ code: "ADMISSION_SIGNATURE_CLOSED", kind: "CONFLICT", safeMessage: "Esta admissão foi encerrada e seus documentos estão indisponíveis." });
   }
 }
@@ -99,7 +104,7 @@ const readContract = defineSecurityContract({
   identity: { kind: "active-user" },
   authorization: { kind: "permission", action: "hr.formalization.signatures-view" },
   // A rota não restringe por unidade: o contrato não declara escopo que não existe.
-  resourceScope: { kind: "none" },
+  resourceScope: { kind: "custom", strategy: "onboarding-process-workspace-unit" },
   input: { kind: "none" },
   effects: { mode: "read", audit: "none" },
   errorExposure: "sanitized",
@@ -113,7 +118,7 @@ const actionContract = defineSecurityContract({
   exposure: "authenticated",
   identity: { kind: "active-user" },
   authorization: { kind: "custom", strategy: "admission-signature-action-permission" },
-  resourceScope: { kind: "none" },
+  resourceScope: { kind: "custom", strategy: "onboarding-process-workspace-unit" },
   input: { kind: "none" },
   effects: { mode: "external", audit: "none" },
   errorExposure: "sanitized",
@@ -121,15 +126,16 @@ const actionContract = defineSecurityContract({
 
 export const GET = secureRoute({
   contract: readContract,
-  enforcer: createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, HrAccess>(readContract, {
+  enforcer: createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, HrAccess, undefined, string>(readContract, {
     authenticate: ({ request }) => requireAccess(request, "signatures.view"),
     // `assertFormalizationAccess` já confere a permissão.
     authorize: () => undefined,
+    loadResource: async ({ routeContext }) => (await routeContext.params).id,
+    assertScope: ({ actor, resource }) => assertAdmissionAvailable(resource, actor),
   }),
 }, async ({ request, routeContext, security: { actor: access } }) => {
   try {
       const { id } = await routeContext.params;
-      await assertAdmissionAvailable(id);
       const documentId = request.nextUrl.searchParams.get("documentId");
       const download = request.nextUrl.searchParams.get("download");
       const packageFile = request.nextUrl.searchParams.get("package");
@@ -214,11 +220,12 @@ export const GET = secureRoute({
 /** A permissão exigida depende da ação, por isso o corpo é lido antes de conferi-la; nada é executado antes. */
 const actionEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown, HrAccess, PostInput, undefined>({
   id: "admission-signature-action-v1",
-  guarantees: ["authenticated-user", "active-user", "authorization:admission-signature-action-permission"],
-  async enforce({ request }) {
+  guarantees: ["authenticated-user", "active-user", "authorization:admission-signature-action-permission", "scope:onboarding-process-workspace-unit"],
+  async enforce({ request, routeContext }) {
     const body = record(await request.json().catch(() => null));
     const action = typeof body.action === "string" ? body.action : "";
     const actor = await requireAccess(request, requiredActionFor(action));
+    await assertAdmissionAvailable((await routeContext.params).id, actor);
     return { actor, input: { action, body }, resource: undefined };
   },
 });
@@ -226,7 +233,6 @@ const actionEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown
 export const POST = secureRoute({ contract: actionContract, enforcer: actionEnforcer }, async ({ routeContext, security: { actor: access, input: { action, body } } }) => {
   const { id } = await routeContext.params;
   try {
-    await assertAdmissionAvailable(id);
     if (action === "preview_bundle") {
       const preview = await previewAdmissionBundle({
         onboardingId: id,

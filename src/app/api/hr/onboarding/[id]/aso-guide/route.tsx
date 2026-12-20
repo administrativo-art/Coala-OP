@@ -1,16 +1,16 @@
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { cwd } from 'node:process';
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { getStorage } from 'firebase-admin/storage';
 
-import { assertFormalizationAccess } from '@/features/hr/lib/server-access';
 import { renderMedclincReferralPdf } from '@/features/hr/aso/medclinc-referral-pdf';
 import { ASO_GUIDE_TEMPLATE_VERSION } from '@/features/hr/aso/guide-version';
 import { adminApp } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
-import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
 
 export const runtime = 'nodejs';
@@ -35,14 +35,9 @@ function formatCpf(value: unknown) {
     : text(value);
 }
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, 'aso.manage').catch(() => null);
-  if (!access) return NextResponse.json({ error: 'Sem permissão para gerar a guia do ASO.' }, { status: 403 });
-
-  const { id } = await context.params;
-  const processRef = hrDbAdmin.collection('onboardingProcesses').doc(id);
-  const snapshot = await processRef.get();
-  if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
+export const POST = secureRoute(onboardingProcessRoute('aso-guide', 'POST', 'aso.manage'), async ({ security: { actor: access, resource: snapshot } }) => {
+  const id = snapshot.id;
+  const processRef = snapshot.ref;
   const process = snapshot.data() ?? {};
   const answers = process.publicFormAnswers && typeof process.publicFormAnswers === 'object'
     ? process.publicFormAnswers as Record<string, unknown>
@@ -144,4 +139,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       'X-Content-SHA256': hashSha256,
     },
   });
-}
+});

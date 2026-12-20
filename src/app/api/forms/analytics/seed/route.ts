@@ -1,7 +1,8 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 import { seedAnalyticsTaxonomy } from "@/features/forms/analytics/seed";
@@ -10,9 +11,11 @@ import { logAction } from "@/lib/log-action";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(analyticsRoute(
+  "POST", "/api/forms/analytics/seed", "manage_taxonomy",
+), async ({ security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "manage_taxonomy");
+    const context = security.actor;
     const report = await seedAnalyticsTaxonomy(context.db, {
       workspaceId: context.workspaceId,
       createdBy: context.userId,
@@ -31,4 +34,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return taxonomyErrorResponse(error, "Falha ao executar seed de analytics.");
   }
-}
+});

@@ -1,23 +1,19 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 
 import { loadNatashaShiftDirectory } from '@/features/dp/natasha-shift-directory/service.server';
-import { requireUser } from '@/lib/auth-server';
+
 import { natashaShiftDirectoryRequestSchema } from '@/lib/natasha-shift-directory';
-import { AppError, withApiErrorHandling } from '@/lib/observability';
+import { AppError } from '@/lib/observability';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ROUTE = '/api/dp/natasha/shift-definitions';
 
-export const GET = withApiErrorHandling({
-  source: 'api-dp',
-  operation: 'list-natasha-shift-definitions',
-  routeOrJob: ROUTE,
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: 'AUTHENTICATION_REQUIRED', kind: 'AUTHENTICATION', cause });
-  });
+export const GET = secureRoute(employeeRoute("GET", "/api/dp/natasha/shift-definitions", "dp-natasha-shift-definitions-get", a => a.isDefaultAdmin || Boolean(a.permissions.dp.schedules.view)), async ({ request, security }) => {
+  const context = security.actor;
   const parsed = natashaShiftDirectoryRequestSchema.safeParse({
     unitIds: request.nextUrl.searchParams.getAll('unit'),
   });

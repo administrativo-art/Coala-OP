@@ -1,11 +1,30 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import {
+  beginStatementAttempt, finishStatementAttempt, interStatementStateId, statementFailure,
+  type StatementCounts,
+} from "./inter-statement-run.server";
+import {
+  checkInterCreditHistory, configuredInterStatementAccount, creditDocuments, indexInterLedgerDocument, interCreditLedgerMatches, interLedgerIndexRef, ledgerIdentity, prepareInterCredit,
+  INTER_STATEMENT_ACTOR, interStatementCreditReviewRef, matchesCreditReview, readInterLedgerAccountWorkspace, proveInterCashDepositOrigin, readInterLedgerIndex, updateStatementCreditEvidence,
+} from "./inter-statement-ledger-index.server";
+import {
+  applyInterCreditWindowObservations, collectInterCreditObservations, mergeInterCreditWindowObservations,
+  readInterObservationLocators, resolveConfirmedInterReceipt, suspendDecisionsAfterIncompleteWindow, type InterCreditWindowObservation,
+} from "./inter-credit-receipt.server";
+import { drainInterCreditWindow, recoverIncompleteInterCreditWindow, reopenInterCreditWindow, stageInterCreditWindow } from "./inter-credit-window.server";
+import { creditIdentity, readCumulativeStatementCreditIdentity, strictCreditCents } from "./lib/inter-credit-identity";
+import { bankReceiverDocumentHashes, compatibleBankReceiverDocuments, documentHash } from "@/lib/integrations/inter/statement-beneficiary";
+import {
   interStatementSessionDocumentId,
+  inspectStatementBatch,
   interStatementTransactionDocumentId,
   listInterStatementEntries,
+  statementIdentity,
+  statementIdentityForEntry,
+  statementReferenceExternalId,
   type InterStatementEntry,
 } from "@/lib/integrations/inter/statements.server";
 import {
@@ -42,17 +61,13 @@ import { financialInboxExpensePaymentTarget, matchesFinancialInboxPaymentSource 
 import type { FinancialInboxMessage } from "@/features/financial/inbox/types";
 
 const TIME_ZONE = "America/Belem";
-const SYSTEM_ACTOR = "system:inter-statement";
-const SYNC_STATE_DOCUMENT = "inter-statement";
-// O job roda 72 vezes/dia. Estes tetos limitam a busca de candidatos a
-// 1.200 documentos por execução (2,592 milhões/mês no pior caso). Quando um
-// teto é alcançado, as sugestões daquele conjunto são desativadas para não
-// inferir unicidade a partir de uma amostra incompleta.
+const SYSTEM_ACTOR = INTER_STATEMENT_ACTOR;
+// As buscas de obrigações continuam limitadas por fonte. O ledger é
+// consultado por conta e referência, sem inferir unicidade de um censo truncado.
 const MATCH_QUERY_LIMITS = {
   pendingExpenses: 500,
   partiallyPaidExpenses: 250,
   reportedPayments: 100,
-  existingLedgerPerSource: 125,
   expectedBankDebits: 100,
 } as const;
 const IMPORT_ALIAS_LIMIT = 100;
@@ -91,26 +106,6 @@ type ExistingInterLedgerCandidate = {
   references: string[];
 };
 
-type SyncResult = {
-  startDate: string;
-  endDate: string;
-  received: number;
-  inserted: number;
-  duplicates: number;
-  reconciledExisting: number;
-  autoMatched: number;
-  pendingAudit: number;
-  sessionsUpdated: number;
-  matchingCoverage: {
-    expenseCandidatesComplete: boolean;
-    existingLedgerComplete: boolean;
-    candidateDocumentsRead: number;
-    ledgerDocumentsRead: number;
-    expectedDebitDocumentsRead: number;
-    groupTransactionDocumentsRead: number;
-  };
-};
-
 function resolvedLedgerCandidate(
   transactionId: string,
   data: Record<string, unknown>,
@@ -133,12 +128,6 @@ function resolvedLedgerCandidate(
   };
 }
 
-function requiredSetting(name: string, fallbackName?: string) {
-  const value = process.env[name]?.trim() || (fallbackName ? process.env[fallbackName]?.trim() : "");
-  if (!value) throw new Error(`A configuração ${name} não foi informada.`);
-  return value;
-}
-
 function dateInTimeZone(date = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: TIME_ZONE,
@@ -146,16 +135,6 @@ function dateInTimeZone(date = new Date()) {
     month: "2-digit",
     day: "2-digit",
   }).format(date);
-}
-
-function addDays(isoDate: string, amount: number) {
-  const date = new Date(`${isoDate}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + amount);
-  return date.toISOString().slice(0, 10);
-}
-
-function firstDayOfMonth(isoDate: string) {
-  return `${isoDate.slice(0, 7)}-01`;
 }
 
 function asDate(value: unknown) {
@@ -195,27 +174,13 @@ function canAutoMatchExpense(entry: InterStatementEntry) {
   return !text.includes("FATURA") && !text.includes("ESTORNO") && !text.includes("DEVOLUCAO");
 }
 
-function findExistingLedgerMatch(
-  entry: InterStatementEntry,
-  candidates: ExistingInterLedgerCandidate[],
-  claimedTransactions: Set<string>
-) {
-  const direction = entry.amount < 0 ? "out" : "in";
-  const entryDate = statementDate(entry.date);
-  const eligible = candidates.filter((candidate) =>
-    !claimedTransactions.has(candidate.transactionId) && candidate.direction === direction
-  );
-  const direct = eligible.filter((candidate) =>
-    candidate.references.some((reference) => entry.references.includes(reference))
-  );
-  if (direct.length === 1) return direct[0];
-  if (direct.length > 1) return null;
-
-  const exact = eligible.filter((candidate) =>
-    Math.abs(candidate.amount - Math.abs(entry.amount)) <= 0.05 &&
-    Math.abs(candidate.date.getTime() - entryDate.getTime()) / 86_400_000 <= 2
-  );
-  return exact.length === 1 ? exact[0] : null;
+function ledgerDirection(data: Record<string, unknown>) {
+  const inferred = data.type === "transfer_in" || data.type === "revenue" ? "in"
+    : data.type === "expense" || data.type === "expense_payment" ? "out" : null;
+  if (data.direction === "in" || data.direction === "out") {
+    return inferred === null || inferred === data.direction ? data.direction : null;
+  }
+  return inferred;
 }
 
 function buildSummary(items: Array<Record<string, unknown>>) {
@@ -287,30 +252,6 @@ function cents(value: unknown) {
   return Number.isFinite(number) ? Math.round(Math.abs(number) * 100) : NaN;
 }
 
-function documentHash(value: unknown) {
-  const digits = String(value ?? "").replace(/\D/g, "");
-  return digits.length === 11 || digits.length === 14
-    ? createHash("sha256").update(digits).digest("hex")
-    : null;
-}
-
-function bankReceiverDocumentHashes(value: unknown) {
-  const hashes = new Set<string>();
-  function visit(current: unknown, path = "", depth = 0) {
-    if (!current || typeof current !== "object" || depth > 5) return;
-    for (const [key, field] of Object.entries(current as Record<string, unknown>)) {
-      const fieldPath = normalizedText(`${path} ${key}`);
-      if (typeof field === "string" && /(CPF|CNPJ|DOCUMENTO)/.test(normalizedText(key))
-        && /(RECEBEDOR|FAVORECIDO|BENEFICIARIO|DESTINATARIO)/.test(fieldPath)) {
-        const hash = documentHash(field);
-        if (hash) hashes.add(hash);
-      } else if (field && typeof field === "object") visit(field, fieldPath, depth + 1);
-    }
-  }
-  visit(value);
-  return [...hashes];
-}
-
 function uniqueStrongPixReferences(entry: InterStatementEntry) {
   const references = [...new Set(entry.references.map((value) => value.trim()))];
   const requests = references.filter((value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value));
@@ -330,7 +271,7 @@ function originalPixIdentity(entry: InterStatementEntry, source: Record<string, 
   return Boolean(original && current && (original.requestId || original.endToEndId)
     && original.requestId === current.requestId && original.endToEndId === current.endToEndId
     && originalDocuments.length === 1 && currentDocuments.length === 1
-    && originalDocuments[0] === currentDocuments[0]);
+    && compatibleBankReceiverDocuments(originalDocuments, currentDocuments));
 }
 
 export function buildSessionItem(params: {
@@ -583,51 +524,6 @@ async function loadAliases() {
       descriptionOverride: alias.descriptionOverride || undefined,
     };
   });
-}
-
-async function loadExistingInterLedgerCandidates() {
-  const [paymentTransactions, depositTransactions] = await Promise.all([
-    financialDbAdmin.collection("transactions").where("createdBy", "==", "bank-reconciliation").limit(MATCH_QUERY_LIMITS.existingLedgerPerSource).get(),
-    financialDbAdmin.collection("transactions").where("createdBy", "==", "inter-reconciliation").limit(MATCH_QUERY_LIMITS.existingLedgerPerSource).get(),
-  ]);
-  const complete =
-    paymentTransactions.size < MATCH_QUERY_LIMITS.existingLedgerPerSource &&
-    depositTransactions.size < MATCH_QUERY_LIMITS.existingLedgerPerSource;
-  const documents = new Map(
-    [...paymentTransactions.docs, ...depositTransactions.docs].map((document) => [document.id, document])
-  );
-
-  const candidates = [...documents.values()].flatMap((document): ExistingInterLedgerCandidate[] => {
-    const data = document.data();
-    if (data.externalTransactionId || (Array.isArray(data.externalTransactionIds) && data.externalTransactionIds.length > 0)) {
-      return [];
-    }
-    const date = asDate(data.date || data.paidAt || data.createdAt);
-    const amount = Number(data.amount) || 0;
-    if (!date || amount <= 0) return [];
-    const inferredDirection = data.direction === "in" || data.type === "transfer_in" ? "in" : "out";
-    const references = [
-      data.codigoSolicitacao,
-      data.interRequestId,
-      data.endToEndId,
-      data.paymentRequestId,
-    ].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
-    return [{
-      transactionId: document.id,
-      direction: inferredDirection,
-      amount,
-      date,
-      description: String(data.description || "Movimentação Banco Inter"),
-      expenseId: typeof data.expenseId === "string" ? data.expenseId : undefined,
-      installmentNumber: typeof data.installmentNumber === "number" ? data.installmentNumber : undefined,
-      references,
-    }];
-  });
-  return {
-    candidates: complete ? candidates : [],
-    complete,
-    documentsRead: paymentTransactions.size + depositTransactions.size,
-  };
 }
 
 async function loadExpectedBankDebits() {
@@ -1239,129 +1135,599 @@ async function recordExpectedBankDebitDiagnostic(params: {
   });
 }
 
+const LEGACY_REFERENCE_LOOKUP_LIMIT = 8;
+
+function sameStatementMovement(entry: InterStatementEntry, source: Record<string, unknown>, accountId: string) {
+  return source.accountId === accountId
+    && source.direction === (entry.amount < 0 ? "out" : "in")
+    && strictCreditCents(source.amount) !== null && strictCreditCents(source.amount) === strictCreditCents(Math.abs(entry.amount))
+    && statementMovementDate(source.date) === entry.date;
+}
+
+function statementMovementDate(value: unknown) {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const date = asDate(value);
+  return date ? dateInTimeZone(date) : null;
+}
+
+function isBankPayload(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function bankPayload(value: unknown): Record<string, unknown> {
+  return isBankPayload(value) ? value : {};
+}
+
+function complementBankPayload(current: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> {
+  const result = { ...current };
+  for (const [key, value] of Object.entries(incoming)) {
+    if (key === "__proto__") continue;
+    const previous = Object.hasOwn(result, key) ? result[key] : undefined;
+    if (previous === null || previous === undefined || previous === "") {
+      result[key] = value;
+    } else if (isBankPayload(value) && isBankPayload(previous)) {
+      result[key] = complementBankPayload(previous, value);
+    }
+  }
+  return result;
+}
+
+function appendBankValues(current: unknown, incoming: string[], limit = 50) {
+  const previous = Array.isArray(current) ? current.filter((item): item is string => typeof item === "string") : [];
+  return [...new Set([...previous, ...incoming])].slice(0, Math.max(previous.length, limit));
+}
+
+type RegisteredStatement = {
+  inserted: boolean;
+  matched: boolean;
+  reconciledExisting: boolean;
+  transactionId: string;
+  appliedLedger: ExistingInterLedgerCandidate | null;
+  updated?: boolean;
+  effectiveEntry?: InterStatementEntry;
+  allowReconciliation?: boolean;
+  skipped?: false;
+};
+
+function statementReview(reason: string) {
+  return { inserted: false, matched: false, reconciledExisting: false, transactionId: "",
+    appliedLedger: null, skipped: true as const, reason };
+}
+
+async function assertCurrentStatementAttempt(
+  transaction: FirebaseFirestore.Transaction, accountId: string, attemptId: string,
+) {
+  const state = await transaction.get(financialDbAdmin.collection("integrationState").doc(interStatementStateId(accountId)));
+  if (state.get("activeAttempt.id") !== attemptId) throw new Error("A execução do extrato perdeu a exclusividade da conta.");
+}
+
+async function planInterStatement(
+  transaction: FirebaseFirestore.Transaction, accountId: string, entry: InterStatementEntry,
+) {
+  const identity = statementIdentityForEntry(entry);
+  const rawIdentity = creditIdentity(accountId, identity.references);
+  const references = Object.entries(identity.references).filter(([type]) => type !== "codigoSolicitacao");
+  const typedKeys = new Set(references.map(([type]) => rawIdentity[type].key));
+  const locators = await readInterObservationLocators(transaction, accountId, identity.observed);
+  const aliases = locators.bankAliases;
+  const targets = locators.receiptIds.map((id) => `receipt:${id}`);
+  const reject = (reason: string, collision?: "history") => ({ reason, collision, targets, locators } as const);
+  const transactionId = interStatementTransactionDocumentId(accountId, entry.externalId);
+  const events = financialDbAdmin.collection("bankStatementEvents");
+  const linkedEvents = new Set<string>();
+  const pendingCredits = new Set<string>();
+  let typedAnchor = false;
+  let invalidPointer = false;
+  for (const alias of aliases) {
+    if (!alias.exists) continue;
+    if (alias.get("accountId") !== accountId) {
+      invalidPointer = true;
+      continue;
+    }
+    const eventId = alias.get("eventId");
+    const pending = alias.get("pendingCreditId");
+    if (typeof eventId === "string" && /^inter_[a-f0-9]{48}$/.test(eventId) && pending === undefined) {
+      linkedEvents.add(eventId);
+      targets.push(`event:${eventId}`);
+      typedAnchor ||= typedKeys.has(alias.id);
+    } else if (typeof pending === "string" && /^inter_[a-f0-9]{48}$/.test(pending) && eventId === undefined) {
+      pendingCredits.add(pending);
+      targets.push(`review:${pending}`);
+      typedAnchor ||= typedKeys.has(alias.id);
+    } else invalidPointer = true;
+  }
+  if (entry.invalid) return reject("invalid_bank_movement");
+  if (identity.conflict || Object.values(identity.references).some((value) => !entry.references.includes(value))) {
+    return reject("conflicting_bank_references");
+  }
+  if (!references.length) return reject("missing_bank_identity");
+
+  if (invalidPointer) return reject("invalid_identity_pointer");
+  if (pendingCredits.size > 1) return reject("multiple_credit_reviews");
+  const pendingCreditId = [...pendingCredits][0];
+  const priorCreditReview = pendingCreditId
+    ? await transaction.get(interStatementCreditReviewRef(accountId, pendingCreditId)) : null;
+  if (priorCreditReview) {
+    if (entry.amount <= 0 || !priorCreditReview.exists || priorCreditReview.get("occurrenceId") !== pendingCreditId
+      || !matchesCreditReview(priorCreditReview, {
+        accountId, amount: entry.amount, origin: "statement", occurrenceId: transactionId,
+        statementDate: entry.date, references: identity.references,
+      })) return reject("invalid_credit_review_pointer");
+    const resolved = priorCreditReview.get("resolvedEventId");
+    if (resolved !== undefined) {
+      if (typeof resolved !== "string" || !/^inter_[a-f0-9]{48}$/.test(resolved)) return reject("invalid_credit_review_pointer");
+      linkedEvents.add(resolved);
+      targets.push(`event:${resolved}`);
+    }
+  }
+
+  if (aliases.some((alias) => !alias.exists)) {
+    // The census is account-scoped and only queries observed reference values.
+    const lookup = await transaction.get(events.where("accountId", "==", accountId)
+      .where("bankReferences", "array-contains-any", [...new Set(Object.values(identity.references))])
+      .limit(LEGACY_REFERENCE_LOOKUP_LIMIT));
+    if (lookup.size === LEGACY_REFERENCE_LOOKUP_LIMIT) return reject("legacy_census_incomplete");
+    let untyped = false;
+    for (const document of lookup.docs) {
+      if (document.get("provider") !== "inter") continue;
+      const original = statementIdentity(bankPayload(document.get("bankStatementData")), true);
+      if (references.some(([type, value]) => original.references[type] === value)) {
+        linkedEvents.add(document.id);
+        targets.push(`event:${document.id}`);
+        typedAnchor = true;
+      } else if ((identity.references.codigoSolicitacao
+          && original.references.codigoSolicitacao === identity.references.codigoSolicitacao
+          && !Object.keys(original.references).some((type) => type !== "codigoSolicitacao"))
+        || references.some(([type, value]) => Object.entries(original.observed).some(([knownType, knownValues]) =>
+          knownType !== "codigoSolicitacao" && knownType !== type && knownValues.includes(value))
+          || (!Object.values(original.references).includes(value) && (!original.references[type] || original.conflict)
+            && Array.isArray(document.get("bankReferences")) && document.get("bankReferences").includes(value)))) {
+        // A reference under the wrong type is enough to hold the row for
+        // review. It cannot replace a shared typed settlement identifier.
+        targets.push(`event:${document.id}`);
+        untyped = true;
+      }
+    }
+    if (untyped) return reject("untyped_legacy_reference");
+    const legacyId = entry.legacyExternalId && interStatementTransactionDocumentId(accountId, entry.legacyExternalId);
+    const directIds = [...new Set([transactionId, ...(legacyId ? [legacyId] : [])])];
+    const directEvents = await transaction.getAll(...directIds.map((id) => events.doc(id)));
+    for (const candidate of directEvents) {
+      if (candidate.exists) {
+        linkedEvents.add(candidate.id);
+        targets.push(`event:${candidate.id}`);
+        const original = statementIdentity(bankPayload(candidate.get("bankStatementData")), true);
+        typedAnchor ||= references.some(([type, value]) => original.references[type] === value);
+      }
+    }
+    if (legacyId && !linkedEvents.has(legacyId) && (await transaction.get(financialDbAdmin.collection("transactions").doc(legacyId))).exists) {
+      return reject("legacy_ledger_without_event");
+    }
+  }
+  if (linkedEvents.size > 1) return reject("multiple_bank_events");
+  if ((linkedEvents.size || pendingCredits.size) && !typedAnchor) return reject("conflicting_bank_references");
+
+  const existingEventId = [...linkedEvents][0];
+  const existingEvent = existingEventId ? await transaction.get(events.doc(existingEventId)) : null;
+  const eventData = existingEvent?.data();
+  if (existingEventId && (!eventData || eventData.provider !== "inter" || !sameStatementMovement(entry, eventData, accountId))) {
+    return reject("bank_movement_mismatch");
+  }
+  const linkedTransactionId = eventData?.linkedTransactionId;
+  const linkedTransaction = typeof linkedTransactionId === "string" && linkedTransactionId && !linkedTransactionId.includes("/")
+    ? await transaction.get(financialDbAdmin.collection("transactions").doc(linkedTransactionId)) : null;
+  const linkedData = linkedTransaction?.data();
+  const incomingReceiver = bankReceiverDocumentHashes(entry.raw);
+  if (eventData && (!linkedData || linkedData.accountId !== accountId)) return reject("invalid_ledger_pointer");
+  if (!compatibleBankReceiverDocuments(incomingReceiver, bankReceiverDocumentHashes(eventData?.bankStatementData),
+    bankReceiverDocumentHashes(linkedData?.bankStatementData))) return reject("conflicting_bank_beneficiary");
+  const original = statementIdentity(bankPayload(eventData?.bankStatementData), true);
+  const storedReferences = eventData?.bankReferences;
+  if (eventData && Object.values(original.references).some((value) =>
+    !Array.isArray(storedReferences) || !storedReferences.includes(value))) return reject("conflicting_bank_references");
+  const amountCents = strictCreditCents(entry.amount);
+  const approvalPosting = amountCents && existingEventId && eventData?.reconciliationMode === "statement_entry"
+    ? await transaction.get(creditDocuments({ accountId, amount: entry.amount, occurrenceId: existingEventId, origin: "statement" }).posting)
+    : null;
+  const approvalIds = [...new Set([approvalPosting?.get("decisionIds"), eventData?.interCreditDecisionIds, priorCreditReview?.get("decisionIds")]
+    .flatMap((ids) => Array.isArray(ids) ? ids : []))] as string[];
+  const creditSources = { event: eventData, auxiliaries: [priorCreditReview?.data(), approvalPosting?.data()] };
+  const completeIdentity = readCumulativeStatementCreditIdentity(accountId, { ...creditSources, incoming: identity.references });
+  if (!completeIdentity) return reject("conflicting_bank_references");
+  const bankCredit = amountCents ? { date: entry.date, amountCents, identity: completeIdentity } : null;
+  const priorIdentity = readCumulativeStatementCreditIdentity(accountId, creditSources);
+  const addsReference = Object.entries(rawIdentity).some(([type, value]) => priorIdentity?.[type]?.key !== value.key);
+  if (existingEvent && eventData?.reconciliationMode === "statement_entry" && bankCredit
+    && (approvalIds.length ? !interCreditLedgerMatches(linkedData, accountId, bankCredit.amountCents, "statement")
+      : linkedData?.type !== "revenue" || linkedData.direction !== "in" || strictCreditCents(linkedData.amount) !== bankCredit.amountCents)) {
+    return reject("linked_ledger_mismatch");
+  }
+  if (existingEvent && bankCredit && addsReference && linkedTransaction) {
+    const history = await checkInterCreditHistory(transaction, accountId, bankCredit.identity, linkedTransaction.id);
+    if (history === "incomplete") return reject("ledger_index_incomplete");
+    if (history === "overlap") {
+      const strong = await checkInterCreditHistory(transaction, accountId, bankCredit.identity, linkedTransaction.id, false);
+      return strong === "overlap" ? reject("inter_credit_history_overlap", "history")
+        : reject("inter_credit_history_overlap");
+    }
+  }
+  // Pass only the observed bank references. Stored aliases cannot provide a
+  // stronger anchor than the bank supplied in this particular response.
+  const receipt = await resolveConfirmedInterReceipt(transaction, accountId,
+    bankCredit && { ...bankCredit, identity: rawIdentity }, existingEventId ?? transactionId, locators);
+  if (receipt.kind === "unavailable") return reject("inter_credit_receipt_unavailable");
+  if (receipt.kind === "review") return reject("inter_credit_receipt_conflict", receipt.collision === "history" ? "history" : undefined);
+  if ((receipt.kind === "waiting" && existingEventId)
+    || (eventData?.reconciliationMode === "approved_inter_receipt" && (receipt.kind !== "linked" || receipt.eventId !== existingEventId
+      || receipt.ledgerId !== linkedTransactionId))
+    || (receipt.kind === "linked" && existingEventId && eventData?.reconciliationMode !== "approved_inter_receipt")) {
+    return reject("inter_credit_receipt_conflict");
+  }
+  const census = !existingEventId && receipt.kind !== "waiting"
+    ? await readInterLedgerIndex(transaction, accountId, identity.references) : null;
+  const candidate = census?.candidates[0];
+  for (const item of census?.candidates ?? []) targets.push(`ledger:${item.ledgerId}`);
+  if (census && !census.complete) return reject("ledger_index_incomplete");
+  if (census?.truncated) return reject("incomplete_ledger_census");
+  if (census && census.candidates.length > 1) return reject("multiple_ledger_candidates");
+  if (receipt.kind === "linked" && candidate && candidate.ledgerId !== receipt.ledgerId) return reject("inter_credit_receipt_conflict");
+  const candidateLedger = candidate && receipt.kind !== "linked"
+    && typeof candidate.ledgerId === "string" && candidate.ledgerId && !candidate.ledgerId.includes("/")
+    ? await transaction.get(financialDbAdmin.collection("transactions").doc(candidate.ledgerId)) : null;
+  const candidateData = candidateLedger?.data();
+  if (candidate && receipt.kind !== "linked") {
+    if (!candidateLedger) return reject("invalid_ledger_pointer");
+    if (!candidateData || candidateData.accountId !== accountId || candidateData.externalTransactionId
+      || (Array.isArray(candidateData.externalTransactionIds) && candidateData.externalTransactionIds.length)
+      || !["bank-reconciliation", "inter-reconciliation"].includes(String(candidateData.createdBy))
+      || ledgerDirection(candidateData) !== (entry.amount < 0 ? "out" : "in")
+      || strictCreditCents(candidateData.amount) === null || strictCreditCents(candidateData.amount) !== strictCreditCents(Math.abs(entry.amount))
+      || statementMovementDate(candidateData.date || candidateData.paidAt) !== entry.date) return reject("linked_ledger_mismatch");
+    if (!compatibleBankReceiverDocuments(incomingReceiver, bankReceiverDocumentHashes(candidateData.bankStatementData))) {
+      return reject("conflicting_bank_beneficiary");
+    }
+    const original = ledgerIdentity(candidateData);
+    const comparable = Object.entries(identity.references).filter(([type]) => original.observed[type]);
+    if (original.conflict || comparable.some(([type, value]) => original.references[type] !== value)) return reject("linked_ledger_mismatch");
+    const shared = comparable.filter(([type]) => type !== "codigoSolicitacao");
+    if (!shared.length) return reject("unproven_ledger_settlement");
+    if (!await proveInterCashDepositOrigin(transaction, accountId, candidateLedger.id, candidateData, candidate.proof, shared)) {
+      return reject("unproven_ledger_origin");
+    }
+    const linked = await transaction.get(events.where("accountId", "==", accountId)
+      .where("linkedTransactionId", "==", candidateLedger.id).limit(1));
+    if (!linked.empty) return reject("linked_ledger_mismatch");
+  }
+  if (receipt.kind === "linked" && !existingEventId) {
+    if (receipt.eventId !== transactionId) {
+      const target = await transaction.get(events.doc(receipt.eventId));
+      const prior = target.data();
+      if (!prior || prior.provider !== "inter" || !sameStatementMovement(entry, prior, accountId)
+        || prior.reconciliationMode !== "approved_inter_receipt" || prior.linkedTransactionId !== receipt.ledgerId
+        || typeof prior.externalTransactionId !== "string") return reject("inter_credit_receipt_conflict");
+      if (!compatibleBankReceiverDocuments(incomingReceiver, bankReceiverDocumentHashes(prior.bankStatementData))) {
+        return reject("conflicting_bank_beneficiary");
+      }
+    } else {
+      const previous = await transaction.get(events.where("accountId", "==", accountId)
+        .where("linkedTransactionId", "==", receipt.ledgerId).limit(1));
+      if (!previous.empty) return reject("inter_credit_receipt_conflict");
+    }
+  }
+  return { reason: null, targets, locators, aliases, pendingCreditId, priorCreditReview, existingEvent,
+    eventData, approvalIds, priorIdentity, bankCredit, receipt, candidateLedger, candidateData, linkedTransaction, linkedData } as const;
+}
+
 export async function registerEntry(params: {
   entry: InterStatementEntry;
   accountId: string;
   accountName: string;
   alias?: ImportAliasData;
-  existingLedger?: ExistingInterLedgerCandidate | null;
   paymentMethods?: StatementPaymentMethod[];
-}) {
-  const { entry, accountId, accountName, alias, existingLedger, paymentMethods = [] } = params;
-  const transactionId = interStatementTransactionDocumentId(accountId, entry.externalId);
-  const transactionRef = financialDbAdmin.collection("transactions").doc(transactionId);
-  const eventRef = financialDbAdmin.collection("bankStatementEvents").doc(transactionId);
+  attemptId?: string;
+}): Promise<RegisteredStatement | ReturnType<typeof statementReview>> {
+  const { entry, accountId, accountName, alias, paymentMethods = [] } = params;
+  const identity = statementIdentityForEntry(entry);
+  const references = Object.entries(identity.references).filter(([type]) => type !== "codigoSolicitacao");
+  const events = financialDbAdmin.collection("bankStatementEvents");
+
+  if (!params.attemptId) {
+    await financialDbAdmin.runTransaction(async (transaction) => {
+      const workspace = await readInterLedgerAccountWorkspace(transaction, accountId);
+      if (!workspace) return;
+      const state = await transaction.get(financialDbAdmin.collection("integrationState").doc(interStatementStateId(accountId)));
+      if (state.get("activeAttempt")) return;
+      const plan = await planInterStatement(transaction, accountId, entry);
+      if (!plan.targets.length) return;
+      const observations = await collectInterCreditObservations(transaction, accountId, workspace, entry, plan.locators, {
+        blocked: plan.reason !== null, collision: plan.reason === null ? undefined : plan.collision,
+      });
+      await applyInterCreditWindowObservations(transaction, accountId, mergeInterCreditWindowObservations(observations));
+    });
+  }
 
   return financialDbAdmin.runTransaction(async (transaction) => {
-    const existingEvent = await transaction.get(eventRef);
-    if (existingEvent.exists) {
-      const recovered = await recoverPaidPixLedger({
-        transaction, entry, accountId, accountName, paymentMethods, eventRef, event: existingEvent.data() || {},
-        standaloneRef: transactionRef,
-      });
-      if (recovered) return recovered;
-      const linkedTransactionId = String(existingEvent.get("linkedTransactionId") || transactionId);
-      const linkedTransactionRef = financialDbAdmin.collection("transactions").doc(linkedTransactionId);
-      const linkedTransaction = await transaction.get(linkedTransactionRef);
-      const mode = String(existingEvent.get("reconciliationMode") || "");
-      const eventData = existingEvent.data() || {};
-      const backup = eventData.reconciliationBackup && typeof eventData.reconciliationBackup === "object"
-        ? eventData.reconciliationBackup as Record<string, unknown> : null;
-      if (["statement_entry", "paid_pix_recovery_review", "paid_pix_ledger_recovered"].includes(mode)
-        && (entry.amount >= 0 || !normalizedText(entry.transactionType).includes("PIX")
-          || !/^(D|DEBITO|DEBIT|SAIDA|PAGAMENTO)$/.test(normalizedText(entry.operationType).trim())
-          || !linkedTransaction.exists
-          || !originalPixIdentity(entry, existingEvent.data() || {})
-          || !originalPixIdentity(entry, linkedTransaction.data() || {})
-          || (mode === "paid_pix_ledger_recovered"
-            && (!backup || !backup.event || !backup.standalone
-              || !originalPixIdentity(entry, backup.event as Record<string, unknown>)
-              || !originalPixIdentity(entry, backup.standalone as Record<string, unknown>))))) {
-        return { inserted: false, matched: false, reconciledExisting: false,
-          transactionId: linkedTransactionId, appliedLedger: null, skipped: true };
+    if (params.attemptId) await assertCurrentStatementAttempt(transaction, accountId, params.attemptId);
+    else {
+      const state = await transaction.get(financialDbAdmin.collection("integrationState").doc(interStatementStateId(accountId)));
+      if (state.get("activeAttempt")) return statementReview("inter_statement_attempt_in_progress");
+    }
+    if (!await readInterLedgerAccountWorkspace(transaction, accountId)) return statementReview("inter_credit_account_identity_unavailable");
+    const plan = await planInterStatement(transaction, accountId, entry);
+    if (plan.reason !== null) return statementReview(plan.reason);
+    const { aliases, pendingCreditId, priorCreditReview, existingEvent, eventData, approvalIds,
+      priorIdentity, bankCredit, receipt, candidateLedger, candidateData, linkedTransaction, linkedData } = plan;
+    const existingEventId = existingEvent?.id;
+    // A pending approved occurrence keeps the same ID when a later bank
+    // response uses a different primary alias.
+    const transactionId = pendingCreditId && approvalIds.length
+      ? pendingCreditId : interStatementTransactionDocumentId(accountId, entry.externalId);
+    const transactionRef = financialDbAdmin.collection("transactions").doc(transactionId);
+    const eventRef = events.doc(transactionId);
+    const pendingKeys = bankPayload(priorCreditReview?.get("referenceKeys"));
+    const reviewEvidence = {
+      ...(priorCreditReview ? { creditReviewKeys: pendingKeys } : {}),
+      ...(bankCredit ? { creditIdentity: bankCredit.identity } : {}),
+    };
+    const assignAliases = (id: string, decisionIds: string[] = []) => {
+      if (priorCreditReview && priorCreditReview.get("resolvedEventId") === undefined) {
+        transaction.update(priorCreditReview.ref, {
+          status: "cleared_by_bank_evidence", resolvedEventId: id, reviewedAt: Timestamp.now(),
+          ...(decisionIds.length ? { decisionIds: FieldValue.arrayUnion(...decisionIds) } : {}),
+        });
       }
-      const appliedLedger = linkedTransaction.exists
-        ? resolvedLedgerCandidate(linkedTransactionId, linkedTransaction.data() || {})
-        : null;
-      transaction.set(
-        linkedTransactionRef,
-        statementMetadata(entry),
-        { merge: true },
-      );
-      transaction.set(eventRef, statementMetadata(entry), { merge: true });
+      for (const alias of aliases) {
+        if (!alias.exists) transaction.create(alias.ref, { eventId: id, accountId });
+        else if (pendingCreditId && alias.get("pendingCreditId") === pendingCreditId) {
+          transaction.set(alias.ref, { eventId: id, accountId });
+        }
+      }
+    };
+    if (receipt.kind === "waiting") {
+      receipt.keepEvidence();
+      return statementReview("inter_credit_receipt_waiting_for_deposit");
+    }
+    if (existingEvent && eventData && existingEventId && linkedTransaction && linkedData) {
+      const original = statementIdentity(bankPayload(eventData.bankStatementData), true);
+      const remembered = bankPayload(eventData.creditReviewKeys);
+      const externalId = eventData.externalTransactionId;
+      const linkedTransactionId = linkedTransaction.id;
+      if (typeof externalId !== "string" || !externalId) return statementReview("invalid_ledger_pointer");
+      const currentEntry = { ...entry, externalId };
+      const linkedTransactionRef = linkedTransaction.ref;
+
+      const mode = eventData.reconciliationMode;
+      if (mode === "approved_inter_receipt") {
+        if (receipt?.kind !== "linked" || receipt.eventId !== existingEventId || receipt.ledgerId !== linkedTransactionId) {
+          return statementReview("inter_credit_receipt_conflict");
+        }
+        receipt.bind();
+        assignAliases(existingEventId, receipt.decisionIds);
+        return {
+          inserted: false, matched: false, reconciledExisting: true, transactionId: linkedTransactionId,
+          effectiveEntry: { ...currentEntry, raw: bankPayload(eventData.bankStatementData),
+            references: Array.isArray(eventData.bankReferences) ? eventData.bankReferences : entry.references },
+          appliedLedger: { transactionId: linkedTransactionId, direction: "in", amount: Math.abs(entry.amount),
+            date: statementDate(entry.date), description: String(eventData.description || entry.description), references: entry.references },
+        };
+      }
+      const knownCreditIdentity = bankCredit?.identity;
+      if (mode === "existing_statement_transaction") return statementReview("unproven_ledger_origin");
+      const linkedDirection = ledgerDirection(linkedData);
+      const linkedIdentity = statementIdentity(bankPayload(linkedData.bankStatementData), Boolean(identity.references.codigoSolicitacao));
+      const linkedRefs = ledgerIdentity(linkedData);
+      if (mode === "existing_inter_ledger") {
+        const proof = (await transaction.get(interLedgerIndexRef(accountId, linkedTransactionId))).get("proof");
+        const shared = Object.entries({ ...original.references, ...identity.references }).filter(([type, value]) =>
+          type !== "codigoSolicitacao" && linkedRefs.references[type] === value);
+        if (!await proveInterCashDepositOrigin(transaction, accountId, linkedTransactionId, linkedData, proof, shared)) {
+          return statementReview("unproven_ledger_origin");
+        }
+      }
+      if (linkedDirection !== eventData.direction || strictCreditCents(linkedData.amount) === null
+        || strictCreditCents(linkedData.amount) !== strictCreditCents(eventData.amount)
+        || (linkedTransactionId === existingEventId && statementMovementDate(linkedData.date) !== entry.date)
+        || linkedRefs.conflict
+        || Object.entries(identity.references).some(([type, value]) => linkedRefs.references[type] && linkedRefs.references[type] !== value)
+        || Object.values(linkedIdentity.references).some((value) => !Array.isArray(linkedData.bankReferences) || !linkedData.bankReferences.includes(value))) {
+        return statementReview("linked_ledger_mismatch");
+      }
+      if (mode === "paid_pix_ledger_recovered" || mode === "paid_pix_recovery_review") {
+        const backup = bankPayload(eventData.reconciliationBackup);
+        if (entry.amount >= 0 || !normalizedText(entry.transactionType).includes("PIX")
+          || !/^(D|DEBITO|DEBIT|SAIDA|PAGAMENTO)$/.test(normalizedText(entry.operationType).trim())
+          || !originalPixIdentity(currentEntry, eventData) || !originalPixIdentity(currentEntry, linkedData)
+          || (mode === "paid_pix_ledger_recovered"
+            && (!originalPixIdentity(currentEntry, bankPayload(backup.event))
+              || !originalPixIdentity(currentEntry, bankPayload(backup.standalone))))) {
+          return statementReview("conflicting_pix_references");
+        }
+      }
+
+      if (bankCredit && knownCreditIdentity && mode === "statement_entry" && approvalIds.length) {
+        const enriched = Object.entries(knownCreditIdentity).some(([type, reference]) => priorIdentity?.[type]?.key !== reference.key);
+        if (enriched) transaction.update(existingEvent.ref, { creditIdentity: knownCreditIdentity, updatedAt: Timestamp.now() });
+        assignAliases(existingEventId, approvalIds);
+        return {
+          inserted: false, updated: enriched, matched: false, reconciledExisting: false, transactionId: linkedTransactionId,
+          effectiveEntry: { ...currentEntry, raw: bankPayload(eventData.bankStatementData),
+            references: Array.isArray(eventData.bankReferences) ? eventData.bankReferences : entry.references,
+            description: String(eventData.description || entry.description) },
+          appliedLedger: resolvedLedgerCandidate(linkedTransactionId, linkedData),
+        };
+      }
+
+      const descriptions = appendBankValues(eventData.bankDescriptions, [String(eventData.description || entry.description), entry.description]);
+      const metadata = {
+        bankStatementData: complementBankPayload(bankPayload(eventData.bankStatementData), entry.raw),
+        bankReferences: appendBankValues(eventData.bankReferences, entry.references),
+        bankOperationType: eventData.bankOperationType || entry.operationType || null,
+        bankTransactionType: eventData.bankTransactionType || entry.transactionType || null,
+      };
+      const carriesReview = Object.keys(pendingKeys).some((type) => remembered[type] === undefined);
+      const updated = carriesReview || Object.entries(metadata).some(([key, value]) => !isDeepStrictEqual(value, eventData[key]))
+        || descriptions.some((description) => description !== eventData.description
+          && !(Array.isArray(eventData.bankDescriptions) && eventData.bankDescriptions.includes(description)));
+
+      // Enrichment never triggers the legacy paid-Pix repair. A later exact
+      // replay can still use the existing repair's independent safety checks.
+      if (!updated && linkedTransactionId === existingEventId) {
+        const recovered = await recoverPaidPixLedger({
+          transaction, entry: currentEntry, accountId, accountName, paymentMethods,
+          eventRef: existingEvent.ref, event: eventData, standaloneRef: linkedTransactionRef,
+        });
+        if (recovered) {
+          assignAliases(existingEventId);
+          if (recovered.review) return statementReview("paid_pix_recovery_review");
+          return { ...recovered, updated: true, effectiveEntry: currentEntry };
+        }
+      }
+      if (updated) {
+        const nextMetadata = {
+          bankStatementData: complementBankPayload(bankPayload(linkedData.bankStatementData), entry.raw),
+          bankReferences: appendBankValues(linkedData.bankReferences, entry.references),
+          bankOperationType: linkedData.bankOperationType || metadata.bankOperationType,
+          bankTransactionType: linkedData.bankTransactionType || metadata.bankTransactionType,
+          bankDescriptions: appendBankValues(linkedData.bankDescriptions, descriptions),
+        };
+        transaction.set(linkedTransactionRef, nextMetadata, { merge: true });
+        if ([SYSTEM_ACTOR, "bank-reconciliation", "inter-reconciliation"].includes(String(linkedData.createdBy))) {
+          indexInterLedgerDocument(transaction, accountId, linkedTransactionId, { ...linkedData, ...nextMetadata });
+        }
+        if (entry.amount > 0 && mode === "statement_entry") {
+          updateStatementCreditEvidence(transaction, {
+            accountId, amount: entry.amount, occurrenceId: existingEventId, endToEndId: identity.references.endToEndId,
+          });
+        }
+        transaction.set(existingEvent.ref, { ...metadata, ...reviewEvidence,
+          ...(knownCreditIdentity ? { creditIdentity: knownCreditIdentity } : {}),
+          bankDescriptions: descriptions, updatedAt: Timestamp.now() }, { merge: true });
+      }
+      assignAliases(existingEventId);
       return {
-        inserted: false,
-        matched: existingEvent.get("reconciliationMode") === "expense_auto_match",
-        reconciledExisting: existingEvent.get("reconciliationMode") === "existing_inter_ledger",
+        inserted: false, updated,
+        matched: mode === "expense_auto_match",
+        reconciledExisting: mode === "existing_inter_ledger",
         transactionId: linkedTransactionId,
-        appliedLedger,
+        allowReconciliation: linkedTransactionId === existingEventId && linkedData.auditStatus === "pending"
+          && !linkedData.expenseId && !linkedData.linkedExpenseId && !linkedData.paymentRequestId,
+        effectiveEntry: {
+          ...currentEntry,
+          raw: metadata.bankStatementData, references: metadata.bankReferences,
+          description: String(eventData.description || entry.description),
+          operationType: String(metadata.bankOperationType || ""), transactionType: String(metadata.bankTransactionType || ""),
+        },
+        appliedLedger: resolvedLedgerCandidate(linkedTransactionId, linkedData),
       };
     }
 
-    if (existingLedger) {
-      const linkedTransactionRef = financialDbAdmin.collection("transactions").doc(existingLedger.transactionId);
-      const linkedTransaction = await transaction.get(linkedTransactionRef);
-      if (linkedTransaction.exists) {
-        transaction.set(linkedTransactionRef, {
-          importedFrom: linkedTransaction.get("importedFrom") || "bank_statement",
-          importSource: "inter_api",
-          externalTransactionId: entry.externalId,
-          externalTransactionIds: FieldValue.arrayUnion(entry.externalId),
-          rawBankDescription: entry.description,
-          ...statementMetadata(entry),
-          auditStatus: "resolved",
-          bankReconciledAt: Timestamp.now(),
-        }, { merge: true });
-        transaction.create(eventRef, {
-          provider: "inter",
-          accountId,
-          externalTransactionId: entry.externalId,
-          date: Timestamp.fromDate(statementDate(entry.date)),
-          direction: entry.amount < 0 ? "out" : "in",
-          amount: Math.abs(entry.amount),
-          description: entry.description,
-          ...statementMetadata(entry),
-          linkedTransactionId: existingLedger.transactionId,
-          linkedExpenseId: existingLedger.expenseId || null,
-          reconciliationMode: "existing_inter_ledger",
-          createdAt: Timestamp.now(),
-          createdBy: SYSTEM_ACTOR,
-        });
+    if (receipt.kind === "linked") {
+      if (receipt.eventId !== eventRef.id) {
+        const canonical = await transaction.get(events.doc(receipt.eventId));
+        const prior = canonical.data();
+        if (!prior || prior.provider !== "inter" || !sameStatementMovement(entry, prior, accountId)
+          || prior.reconciliationMode !== "approved_inter_receipt" || prior.linkedTransactionId !== receipt.ledgerId
+          || typeof prior.externalTransactionId !== "string") return statementReview("inter_credit_receipt_conflict");
+        receipt.bind();
+        assignAliases(receipt.eventId, receipt.decisionIds);
         return {
-          inserted: true,
-          matched: false,
-          reconciledExisting: true,
-          transactionId: existingLedger.transactionId,
-          appliedLedger: existingLedger,
+          inserted: false, matched: false, reconciledExisting: true, transactionId: receipt.ledgerId,
+          effectiveEntry: { ...entry, externalId: prior.externalTransactionId, raw: bankPayload(prior.bankStatementData),
+            references: Array.isArray(prior.bankReferences) ? prior.bankReferences : entry.references },
+          appliedLedger: { transactionId: receipt.ledgerId, direction: "in", amount: entry.amount,
+            date: statementDate(entry.date), description: String(prior.description || entry.description), references: entry.references },
         };
       }
-    }
-
-    const existingTransaction = await transaction.get(transactionRef);
-    if (existingTransaction.exists) {
-      const appliedLedger = resolvedLedgerCandidate(transactionId, existingTransaction.data() || {});
+      assignAliases(eventRef.id, receipt.decisionIds);
+      receipt.bind();
       transaction.create(eventRef, {
+        ...reviewEvidence, creditIdentity: receipt.evidence.identity, provider: "inter", accountId, externalTransactionId: entry.externalId,
+        date: Timestamp.fromDate(statementDate(entry.date)), direction: "in", amount: entry.amount,
+        description: entry.description, ...statementMetadata(entry), linkedTransactionId: receipt.ledgerId,
+        linkedExpenseId: null, reconciliationMode: "approved_inter_receipt", interCreditDecisionIds: receipt.decisionIds,
+        interCreditReceiptProofId: receipt.receiptId,
+        createdAt: Timestamp.now(), createdBy: SYSTEM_ACTOR,
+      });
+      return {
+        inserted: true, matched: false, reconciledExisting: true, transactionId: receipt.ledgerId,
+        appliedLedger: { transactionId: receipt.ledgerId, direction: "in", amount: entry.amount,
+          date: statementDate(entry.date), description: entry.description, references: entry.references },
+      };
+    }
+    if (candidateLedger && candidateData) {
+      const linkedTransaction = candidateLedger;
+      const data = candidateData;
+      const appliedLedger: ExistingInterLedgerCandidate = {
+        transactionId: linkedTransaction.id, direction: entry.amount < 0 ? "out" : "in",
+        amount: Math.abs(entry.amount), date: statementDate(entry.date), references: entry.references,
+        description: String(data.description || entry.description),
+        expenseId: typeof data.expenseId === "string" ? data.expenseId : undefined,
+        installmentNumber: typeof data.installmentNumber === "number" ? data.installmentNumber : undefined,
+      };
+      assignAliases(transactionId);
+      const metadata = {
+        importedFrom: data.importedFrom || "bank_statement",
+        importSource: "inter_api",
+        externalTransactionId: entry.externalId,
+        externalTransactionIds: FieldValue.arrayUnion(entry.externalId),
+        rawBankDescription: entry.description,
+        ...statementMetadata(entry),
+        bankStatementData: complementBankPayload(bankPayload(data.bankStatementData), entry.raw),
+        bankReferences: appendBankValues(data.bankReferences, entry.references),
+        auditStatus: "resolved",
+        bankReconciledAt: Timestamp.now(),
+      };
+      transaction.set(linkedTransaction.ref, metadata, { merge: true });
+      indexInterLedgerDocument(transaction, accountId, linkedTransaction.id, { ...data, ...metadata });
+      transaction.create(eventRef, {
+        ...reviewEvidence,
         provider: "inter",
         accountId,
         externalTransactionId: entry.externalId,
+        date: Timestamp.fromDate(statementDate(entry.date)),
+        direction: appliedLedger.direction,
+        amount: appliedLedger.amount,
+        description: entry.description,
         ...statementMetadata(entry),
-        linkedTransactionId: transactionId,
-        reconciliationMode: "existing_statement_transaction",
+        linkedTransactionId: linkedTransaction.id,
+        linkedExpenseId: appliedLedger.expenseId || null,
+        reconciliationMode: "existing_inter_ledger",
         createdAt: Timestamp.now(),
         createdBy: SYSTEM_ACTOR,
       });
       return {
-        inserted: false,
-        matched: Boolean(existingTransaction.get("autoMatched")),
-        reconciledExisting: false,
-        transactionId,
-        appliedLedger,
+        inserted: true, matched: false, reconciledExisting: true,
+        transactionId: linkedTransaction.id, appliedLedger,
       };
     }
 
+    const existingTransaction = await transaction.get(transactionRef);
+    if (existingTransaction.exists) return statementReview("ledger_without_bank_event");
+    let decisionIds: string[] = [];
+    if (entry.amount > 0) {
+      const reviewId = pendingCreditId ?? eventRef.id;
+      const credit = await prepareInterCredit(transaction, {
+        accountId, amount: entry.amount, origin: "statement", occurrenceId: eventRef.id, reviewId,
+        endToEndId: identity.references.endToEndId, statementDate: entry.date, references: identity.references,
+      });
+      if (credit.reason) {
+        if (credit.recordReview) {
+          credit.recordReview();
+            for (const alias of aliases) {
+            if (!alias.exists) transaction.create(alias.ref, { pendingCreditId: reviewId, accountId });
+          }
+        }
+        return statementReview(credit.reason);
+      }
+      decisionIds = credit.decisionIds;
+      credit.claim();
+    }
+
+    assignAliases(transactionId, decisionIds);
     const eventDate = Timestamp.fromDate(statementDate(entry.date));
     const resolvedDescription = alias?.descriptionOverride || entry.description;
-    transaction.create(transactionRef, {
+    const ledgerData = {
+      ...(decisionIds.length ? { interCreditDecisionIds: decisionIds } : {}),
       type: entry.amount < 0 ? "expense_payment" : "revenue",
       direction: entry.amount < 0 ? "out" : "in",
       amount: Math.abs(entry.amount),
@@ -1390,8 +1756,12 @@ export async function registerEntry(params: {
       autoMatchConfidence: null,
       createdBy: SYSTEM_ACTOR,
       createdAt: Timestamp.now(),
-    });
+    };
+    transaction.create(transactionRef, ledgerData);
+    indexInterLedgerDocument(transaction, accountId, transactionId, ledgerData);
     transaction.create(eventRef, {
+      ...(decisionIds.length ? { interCreditDecisionIds: decisionIds } : {}),
+      ...reviewEvidence,
       provider: "inter",
       accountId,
       externalTransactionId: entry.externalId,
@@ -1556,7 +1926,7 @@ async function recoverPaidPixLedger(params: {
       reconciliationError: "A transação importada exige revisão de vínculos antes da recuperação Pix.",
       updatedAt: Timestamp.now(),
     }, { merge: true });
-    return { inserted: false, matched: false, reconciledExisting: false, transactionId: standaloneRef.id, appliedLedger: null };
+    return { inserted: false, matched: false, reconciledExisting: false, transactionId: standaloneRef.id, appliedLedger: null, review: true };
   }
   const sessionCensus = await transaction.get(financialDbAdmin.collection("importDrafts")
     .where("origin", "==", "bank_statement").limit(PIX_RECOVERY_SESSION_LIMIT));
@@ -1576,7 +1946,7 @@ async function recoverPaidPixLedger(params: {
       reconciliationError: "A transação importada exige revisão de vínculos antes da recuperação Pix.",
       updatedAt: Timestamp.now(),
     }, { merge: true });
-    return { inserted: false, matched: false, reconciledExisting: false, transactionId: standaloneRef.id, appliedLedger: null };
+    return { inserted: false, matched: false, reconciledExisting: false, transactionId: standaloneRef.id, appliedLedger: null, review: true };
   }
 
   const now = Timestamp.now();
@@ -1607,17 +1977,22 @@ async function recoverPaidPixLedger(params: {
     },
     updatedAt: now,
   }, { merge: true });
-  transaction.set(canonicalRef, {
+  const canonicalMetadata = {
     accountId, accountName,
     importedFrom: "bank_statement", importSource: "inter_api",
     externalTransactionId: entry.externalId,
     externalTransactionIds: FieldValue.arrayUnion(entry.externalId),
     rawBankDescription: entry.description,
     ...statementMetadata(entry),
+    bankStatementData: complementBankPayload(bankPayload(ledger.bankStatementData), entry.raw),
+    bankReferences: appendBankValues(ledger.bankReferences, entry.references),
     auditStatus: "resolved", bankReconciledAt: now,
-  }, { merge: true });
+  };
+  transaction.set(canonicalRef, canonicalMetadata, { merge: true });
+  indexInterLedgerDocument(transaction, accountId, canonicalRef.id, { ...ledger, ...canonicalMetadata });
   transaction.set(sessionRef, { items: nextItems, summary: buildSummary(nextItems), updatedAt: now }, { merge: true });
   transaction.delete(standaloneRef);
+  transaction.delete(interLedgerIndexRef(accountId, standaloneRef.id));
   return {
     inserted: false, matched: false, reconciledExisting: true,
     transactionId: canonicalRef.id,
@@ -1643,10 +2018,15 @@ async function updateMonthlySession(params: {
     const refreshedCurrentItems = currentItems.map((item: Record<string, unknown>) => {
       const incoming = incomingById.get(String(item.externalTransactionId || item.id || ""));
       if (!incoming) return item;
+      if (item.status !== "pending" && item.status !== undefined) {
+        const { bankStatementData, bankReferences, bankOperationType, bankTransactionType } = incoming;
+        return { ...item, bankStatementData, bankReferences, bankOperationType, bankTransactionType };
+      }
       return refreshStatementSessionItem(item, incoming);
     });
     const knownIds = new Set(currentItems.map((item: Record<string, unknown>) => String(item.externalTransactionId || item.id || "")));
-    const appended = items.filter((item) => !knownIds.has(String(item.externalTransactionId || item.id || "")));
+    const appended = [...incomingById].filter(([id]) => !knownIds.has(id)).map(([, item]) => item);
+    if (snapshot.exists && !appended.length && isDeepStrictEqual(currentItems, refreshedCurrentItems)) return;
 
     const nextItems = [...refreshedCurrentItems, ...appended]
       .sort((left, right) =>
@@ -1685,250 +2065,246 @@ async function updateMonthlySession(params: {
 
 export async function syncInterStatement(
   listEntries: typeof listInterStatementEntries = listInterStatementEntries,
-): Promise<SyncResult> {
-  const accountId = requiredSetting("INTER_STATEMENT_BANK_ACCOUNT_ID", "INTER_COBRANCA_BANK_ACCOUNT_ID");
-  const accountSnapshot = await financialDbAdmin.collection("bankAccounts").doc(accountId).get();
-  if (!accountSnapshot.exists) throw new Error("A conta financeira vinculada ao extrato do Inter não foi encontrada.");
-  const accountName = String(accountSnapshot.get("name") || "Banco Inter");
-  const accountPaymentMethods = (Array.isArray(accountSnapshot.get("paymentMethods"))
-    ? accountSnapshot.get("paymentMethods")
-    : [])
-    .filter(
-      (method: unknown): method is StatementPaymentMethod =>
-        Boolean(
-          method &&
-          typeof method === "object" &&
-          typeof (method as StatementPaymentMethod).id === "string" &&
-          typeof (method as StatementPaymentMethod).label === "string" &&
-          ["debit_card", "credit_card", "pix", "transfer", "cash"].includes(
-            (method as StatementPaymentMethod).type
-          )
-        )
-    );
-  const stateRef = financialDbAdmin.collection("integrationState").doc(SYNC_STATE_DOCUMENT);
-  const stateSnapshot = await stateRef.get();
-  const endDate = dateInTimeZone();
-  const currentMonthStart = firstDayOfMonth(endDate);
-  const lastSuccessfulSyncAt = asDate(stateSnapshot.get("lastSuccessfulSyncAt"));
-  const overlapStart = lastSuccessfulSyncAt
-    ? addDays(dateInTimeZone(lastSuccessfulSyncAt), -3)
-    : currentMonthStart;
-  // A sessão automática é mensal. Reconsulta o mês corrente desde o dia 1
-  // (com deduplicação por ID bancário) para não deixar dias anteriores fora
-  // quando a integração for ativada ou retomada no meio do mês.
-  const startDate = overlapStart < currentMonthStart ? overlapStart : currentMonthStart;
-  const boundedStartDate = startDate < addDays(endDate, -89) ? addDays(endDate, -89) : startDate;
+  options: { scheduler?: boolean; scheduledAt?: number } = {},
+) {
+  const accountId = configuredInterStatementAccount();
+  if (!accountId || accountId.includes("/")) throw new Error("A conta do extrato do Banco Inter é inválida.");
+  const attempt = await beginStatementAttempt(accountId, options.scheduler === true, Date.now(), options.scheduledAt, true);
+  const counts: StatementCounts = { received: 0, inserted: 0, alreadyRegistered: 0, updated: 0, pendingReview: 0, failed: 0 };
+  const stats = { reconciledExisting: 0, autoMatched: 0, pendingAudit: 0, sessionsUpdated: 0 };
+  if (!attempt) return { status: "idle" as const, ...counts, ...stats };
+  const { id: attemptId, range: { startDate, endDate } } = attempt;
+  const reasons: Record<string, number> = {};
+  let diagnostic: ReturnType<typeof statementFailure> | undefined;
+  let receivedAll = false;
+  type Category = Exclude<keyof StatementCounts, "received">;
+  const outcomes: Category[] = [];
+  const reason = (code: string) => { reasons[code] = (reasons[code] ?? 0) + 1; };
+  const noteFailure = (failure: ReturnType<typeof statementFailure>) => {
+    reason(failure.reason);
+    if (!diagnostic || (failure.retryable && !diagnostic.retryable)) diagnostic = failure;
+  };
 
-  const [entries, candidateLoad, aliases, existingLedgerLoad, expectedDebitLoad] = await Promise.all([
-    listEntries(boundedStartDate, endDate),
-    loadPendingExpenseMatches(),
-    loadAliases(),
-    loadExistingInterLedgerCandidates(),
-    loadExpectedBankDebits(),
-  ]);
-  const candidates = candidateLoad.candidates;
-  const existingLedgerCandidates = existingLedgerLoad.candidates;
-  const claimed = new Set<string>();
-  const claimedLedgerTransactions = new Set<string>();
-  const claimedExpectedDebits = new Set<string>();
-  const preliminaryGroupedExpectedDebits = expectedDebitLoad.complete
-    ? findExpectedBankDebitGroupMatches(entries, expectedDebitLoad.candidates, claimedExpectedDebits)
-    : new Map<string, ExpectedBankDebitCandidate>();
-  const groupedTransactionSnapshots = preliminaryGroupedExpectedDebits.size
-    ? await financialDbAdmin.getAll(...[...preliminaryGroupedExpectedDebits.keys()].map((externalId) =>
-      financialDbAdmin.collection("transactions").doc(interStatementTransactionDocumentId(accountId, externalId))))
-    : [];
-  const eligibleGroupedEntryIds = new Set(groupedTransactionSnapshots.flatMap((document) => {
-    if (!document.exists) return [document.id];
-    const unresolved = String(document.get("auditStatus") || "pending") === "pending"
-      && !document.get("linkedExpenseId")
-      && !document.get("expenseId")
-      && !document.get("paymentRequestId");
-    return unresolved ? [document.id] : [];
-  }));
-  const groupedExpectedDebits = groupedTransactionSnapshots.length
-    ? findExpectedBankDebitGroupMatches(
-      entries.filter((entry) => {
-        if (!preliminaryGroupedExpectedDebits.has(entry.externalId)) return true;
-        return eligibleGroupedEntryIds.has(interStatementTransactionDocumentId(accountId, entry.externalId));
-      }),
-      expectedDebitLoad.candidates,
-      claimedExpectedDebits,
-    )
-    : preliminaryGroupedExpectedDebits;
-  const reservedGroupedExpectedDebits = new Set([...groupedExpectedDebits.values()].map((candidate) => candidate.id));
-  const sessionItems = new Map<string, Record<string, unknown>[]>();
-  let inserted = 0;
-  let duplicates = 0;
-  let reconciledExisting = 0;
-  let autoMatched = 0;
-  let pendingAudit = 0;
+  try {
+    let creditWindow = attempt.creditValidation;
+    if (!creditWindow) throw new Error("A validação do extrato começou sem a janela protegida.");
+    const applyObservations = (transaction: FirebaseFirestore.Transaction, records: ReturnType<typeof mergeInterCreditWindowObservations>) =>
+      applyInterCreditWindowObservations(transaction, accountId, records);
+    if (creditWindow.phase === "applying") {
+      await drainInterCreditWindow(accountId, attemptId, creditWindow, applyObservations);
+      creditWindow = await reopenInterCreditWindow(accountId, attemptId, attempt.range);
+    }
+    await recoverIncompleteInterCreditWindow(accountId, attemptId, creditWindow, (transaction, decisions) =>
+      suspendDecisionsAfterIncompleteWindow(transaction, accountId, decisions));
+    const accountSnapshot = await financialDbAdmin.collection("bankAccounts").doc(accountId).get();
+    if (!accountSnapshot.exists) throw new Error("Conta do extrato indisponível.");
+    const accountName = String(accountSnapshot.get("name") || "Banco Inter");
+    const configuredMethods: unknown = accountSnapshot.get("paymentMethods");
+    const accountPaymentMethods = (Array.isArray(configuredMethods) ? configuredMethods : [])
+      .filter((method): method is StatementPaymentMethod =>
+        method && typeof method === "object" && typeof method.id === "string" && typeof method.label === "string"
+        && ["debit_card", "credit_card", "pix", "transfer", "cash"].includes(method.type));
 
-  for (const entry of entries) {
-    const groupedExpectedDebit = groupedExpectedDebits.get(entry.externalId);
-    const unavailableExpectedDebits = new Set([...claimedExpectedDebits, ...reservedGroupedExpectedDebits]);
-    if (groupedExpectedDebit) unavailableExpectedDebits.delete(groupedExpectedDebit.id);
-    let expectedDebit = groupedExpectedDebit && !claimedExpectedDebits.has(groupedExpectedDebit.id)
-      ? groupedExpectedDebit
-      : findExpectedBankDebitMatch(entry, expectedDebitLoad.candidates, unavailableExpectedDebits);
-    const existingLedger = expectedDebit ? null : findExistingLedgerMatch(entry, existingLedgerCandidates, claimedLedgerTransactions);
-    const suggestion = expectedDebit || existingLedger || !canAutoMatchExpense(entry)
-      ? null
-      : findExpenseMatchSuggestion({
-          date: entry.date,
-          amount: entry.amount,
-          description: entry.description,
-          beneficiaryIdentifiers: extractBankBeneficiaryIdentifiers(entry.raw),
-        }, candidates, claimed);
-    const alias = aliases.find((candidate) => aliasMatches(entry.description, candidate));
-    const result = await registerEntry({ entry, accountId, accountName, alias, existingLedger, paymentMethods: accountPaymentMethods });
-    if ("skipped" in result && result.skipped) continue;
-    // A movimentação já tem ledger resolvido. Um débito esperado escolhido por
-    // valor/data pode pertencer a outra obrigação e jamais deve criar nova baixa.
-    if (result.appliedLedger) expectedDebit = null;
-    if (expectedDebit) {
-      const expectedDebitCandidate = expectedDebit;
-      try {
-        const reconciliation = await reconcileExpectedBankDebit({
-          expected: expectedDebitCandidate,
-          entry,
-          transactionId: result.transactionId,
-          groupMatched: groupedExpectedDebit?.id === expectedDebitCandidate.id,
-        });
-        if (reconciliation.skipped) {
-          expectedDebit = null;
-        } else {
-          claimedExpectedDebits.add(expectedDebitCandidate.id);
-          autoMatched += 1;
+    const entries = await listEntries(startDate, endDate);
+    counts.received = entries.length;
+    receivedAll = true;
+    const [candidateLoad, aliases, expectedDebitLoad] = entries.length
+      ? await Promise.all([loadPendingExpenseMatches(), loadAliases(), loadExpectedBankDebits()])
+      : [{ candidates: [] }, [], { candidates: [], complete: true }] as const;
+    const candidates = [...candidateLoad.candidates];
+    const expectedCandidates = [...expectedDebitLoad.candidates];
+    const claimed = new Set<string>();
+    const claimedExpectedDebits = new Set<string>();
+    // No statement event or posting can be written until the complete window
+    // has been resolved, including rows with disjoint aliases for one proof.
+    const window = entries.length ? await financialDbAdmin.runTransaction(async (transaction) => {
+      await assertCurrentStatementAttempt(transaction, accountId, attemptId);
+      const workspace = await readInterLedgerAccountWorkspace(transaction, accountId);
+      if (!workspace) {
+        const plans = entries.map(() => ({ reason: "inter_credit_account_identity_unavailable", targets: [] } as const));
+        return {
+          plans, batch: inspectStatementBatch(entries, plans.map((plan) => ({ targets: plan.targets, rejected: true }))),
+          observations: [], evaluated: false,
+        };
+      }
+      const plans: Awaited<ReturnType<typeof planInterStatement>>[] = [];
+      const size = 16;
+      for (let offset = 0; offset < entries.length; offset += size) {
+        if (Date.now() - attempt.startedAt > 240_000) throw new Error("A validação integral do extrato excedeu o prazo.");
+        plans.push(...await Promise.all(entries.slice(offset, offset + size)
+          .map((entry) => planInterStatement(transaction, accountId, entry))));
+      }
+      const batch = inspectStatementBatch(entries, plans.map((plan) => ({ targets: plan.targets, rejected: plan.reason !== null })));
+      const observations: InterCreditWindowObservation[] = [];
+      for (let offset = 0; offset < entries.length; offset += size) {
+        if (Date.now() - attempt.startedAt > 240_000) throw new Error("A validação das decisões do extrato excedeu o prazo.");
+        observations.push(...(await Promise.all(plans.slice(offset, offset + size).map((plan, index) => {
+          const row = offset + index;
+          return plan.targets.length ? collectInterCreditObservations(transaction, accountId, workspace, entries[row], plan.locators, {
+            blocked: batch.conflicting.has(row), collision: plan.reason === null ? undefined : plan.collision,
+          }) : [];
+        }))).flat());
+      }
+      return { plans, batch, observations, evaluated: true };
+    }, { readOnly: true }) : { plans: [], batch: inspectStatementBatch([]), observations: [], evaluated: true };
+    const { plans, batch } = window;
+    if (window.evaluated) {
+      const journal = await stageInterCreditWindow(accountId, attemptId, creditWindow, mergeInterCreditWindowObservations(window.observations));
+      await drainInterCreditWindow(accountId, attemptId, journal, applyObservations);
+    }
+    const groupable = entries.filter((entry, index) => batch.groupable.has(index)
+      && !normalizedText(`${entry.transactionType} ${entry.description}`).includes("PIX"));
+    const preliminaryGroupedExpectedDebits = expectedDebitLoad.complete
+      ? findExpectedBankDebitGroupMatches(groupable, expectedCandidates, claimedExpectedDebits)
+      : new Map<string, ExpectedBankDebitCandidate>();
+    const groupedTransactionSnapshots = preliminaryGroupedExpectedDebits.size
+      ? await financialDbAdmin.getAll(...[...preliminaryGroupedExpectedDebits.keys()].map((externalId) =>
+        financialDbAdmin.collection("transactions").doc(interStatementTransactionDocumentId(accountId, externalId))))
+      : [];
+    const eligibleGroupedEntryIds = new Set(groupedTransactionSnapshots.flatMap((document) => {
+      if (!document.exists) return [document.id];
+      const unresolved = String(document.get("auditStatus") || "pending") === "pending"
+        && !document.get("linkedExpenseId") && !document.get("expenseId") && !document.get("paymentRequestId");
+      return unresolved ? [document.id] : [];
+    }));
+    const groupedExpectedDebits = groupedTransactionSnapshots.length
+      ? findExpectedBankDebitGroupMatches(groupable.filter((entry) =>
+        !preliminaryGroupedExpectedDebits.has(entry.externalId)
+        || eligibleGroupedEntryIds.has(interStatementTransactionDocumentId(accountId, entry.externalId))),
+      expectedCandidates, claimedExpectedDebits)
+      : preliminaryGroupedExpectedDebits;
+    const reservedGroupedExpectedDebits = new Set([...groupedExpectedDebits.values()].map(({ id }) => id));
+    const sessions = new Map<string, { items: Record<string, unknown>[]; indices: number[] }>();
+
+    for (const [index, input] of entries.entries()) {
+      if (batch.conflicting.has(index)) {
+        outcomes[index] = input.invalid ? "failed" : "pendingReview";
+        const rejection = plans[index]?.reason ?? "conflicting_statement_batch";
+        reason(rejection);
+        if (rejection === "ledger_index_incomplete" && !diagnostic) {
+          diagnostic = { reason: "ledger_index_incomplete", retryable: false };
         }
+        if (rejection === "incomplete_ledger_census" && !reasons.ledger_census_saturated) {
+          noteFailure({ reason: "ledger_census_saturated", retryable: false });
+        }
+        continue;
+      }
+      if (Date.now() - attempt.startedAt > 240_000) {
+        outcomes[index] = "failed";
+        noteFailure({ reason: "coala_timeout", retryable: true });
+        continue;
+      }
+      try {
+        await processEntry(input, index);
       } catch (error) {
-        await recordExpectedBankDebitDiagnostic({
-          transactionId: result.transactionId,
-          accountId,
-          externalTransactionId: entry.externalId,
-          requiresReview: error instanceof ExpectedBankDebitReviewError,
-        }).catch(() => undefined);
-        expectedDebit = null;
+        outcomes[index] = "failed";
+        noteFailure(statementFailure(error));
       }
     }
-    if (!result.inserted) {
-      duplicates += 1;
+
+    for (const [month, { items, indices }] of sessions) {
+      try {
+        await updateMonthlySession({ month, accountId, accountName, items });
+        stats.sessionsUpdated += 1;
+      } catch (error) {
+        noteFailure(statementFailure(error));
+        for (const index of indices) outcomes[index] = "failed";
+      }
+    }
+
+    async function processEntry(input: InterStatementEntry, index: number) {
+      const groupedExpectedDebit = groupedExpectedDebits.get(input.externalId);
+      const unavailable = new Set([...claimedExpectedDebits, ...reservedGroupedExpectedDebits]);
+      if (groupedExpectedDebit) unavailable.delete(groupedExpectedDebit.id);
+      // Em Pix, usar somente o código de solicitação como evidência para
+      // associar um débito esperado. A identificação do movimento já exigiu
+      // uma referência bancária separada e o valor isolado pode coincidir.
+      const pix = normalizedText(`${input.transactionType} ${input.description}`).includes("PIX");
+      const requestCode = statementIdentityForEntry(input).references.codigoSolicitacao;
+      const eligibleExpected = pix
+        ? expectedCandidates.filter((candidate) => requestCode && candidate.references.includes(requestCode))
+        : expectedCandidates;
+      let expectedDebit = groupedExpectedDebit && !claimedExpectedDebits.has(groupedExpectedDebit.id)
+        ? groupedExpectedDebit : findExpectedBankDebitMatch(input, eligibleExpected, unavailable);
+      const alias = aliases.find((candidate) => aliasMatches(input.description, candidate));
+      const result = await registerEntry({
+        entry: input, accountId, accountName, alias, paymentMethods: accountPaymentMethods, attemptId,
+      });
+      if (result.skipped) {
+        outcomes[index] = input.invalid ? "failed" : "pendingReview";
+        reason(result.reason);
+        if (result.reason === "incomplete_ledger_census" && !reasons.ledger_census_saturated) {
+          noteFailure({ reason: "ledger_census_saturated", retryable: false });
+        }
+        if (result.reason === "ledger_index_incomplete" && !diagnostic) {
+          diagnostic = { reason: "ledger_index_incomplete", retryable: false };
+        }
+        return;
+      }
+      const entry = result.effectiveEntry ?? input;
+      if (result.appliedLedger || (!result.inserted && !result.allowReconciliation)
+        || (result.updated && normalizedText(entry.transactionType).includes("PIX"))
+        || (groupedExpectedDebit && entry.externalId !== input.externalId)) expectedDebit = null;
+      let review = false;
+      if (expectedDebit) {
+        const expected = expectedDebit;
+        try {
+          const reconciliation = await reconcileExpectedBankDebit({
+            expected, entry, transactionId: result.transactionId, groupMatched: groupedExpectedDebit?.id === expected.id,
+          });
+          if (reconciliation.skipped) expectedDebit = null;
+          else {
+            claimedExpectedDebits.add(expected.id);
+            stats.autoMatched += 1;
+          }
+        } catch (error) {
+          review = error instanceof ExpectedBankDebitReviewError;
+          await recordExpectedBankDebitDiagnostic({
+            transactionId: result.transactionId, accountId, externalTransactionId: entry.externalId, requiresReview: review,
+          }).catch(() => undefined);
+          if (review) reason("bank_debit_review");
+          else noteFailure({ reason: "bank_debit_retry", retryable: true });
+          expectedDebit = null;
+          outcomes[index] = review ? "pendingReview" : "failed";
+        }
+      }
+
+      if (result.inserted && result.reconciledExisting) stats.reconciledExisting += 1;
+      const suggestion = expectedDebit || result.appliedLedger || !canAutoMatchExpense(entry)
+        ? null : findExpenseMatchSuggestion({
+          date: entry.date, amount: entry.amount, description: entry.description,
+          beneficiaryIdentifiers: extractBankBeneficiaryIdentifiers(entry.raw),
+        }, candidates, claimed);
+      if (result.inserted && suggestion?.confidence === "high") {
+        claimed.add(suggestion.candidateKey || `${suggestion.expenseId}:${suggestion.installmentNumber ?? 0}`);
+      }
+      if (result.inserted && !result.reconciledExisting && !expectedDebit && entry.amount < 0) stats.pendingAudit += 1;
+      outcomes[index] ??= result.inserted ? "inserted" : result.updated || expectedDebit ? "updated" : "alreadyRegistered";
+
       const month = entry.date.slice(0, 7);
-      const items = sessionItems.get(month) || [];
-      items.push(buildSessionItem({
-        entry,
-        transactionId: result.transactionId,
-        accountId,
-        accountName,
-        alias,
-        match: null,
-        suggestion,
+      const session = sessions.get(month) ?? { items: [], indices: [] };
+      session.items.push(buildSessionItem({
+        entry, transactionId: result.transactionId, accountId, accountName, alias, suggestion,
         existingLedger: result.appliedLedger || (expectedDebit ? {
-          transactionId: result.transactionId,
-          direction: "out",
-          amount: expectedDebit.amount,
-          date: expectedDebit.expectedDate,
-          description: entry.description,
-          expenseId: expectedDebit.expenseId,
+          transactionId: result.transactionId, direction: "out", amount: expectedDebit.amount,
+          date: expectedDebit.expectedDate, description: entry.description, expenseId: expectedDebit.expenseId,
           references: expectedDebit.references,
         } : null),
         paymentMethod: inferStatementPaymentMethodFromText<StatementPaymentMethod>(
-          `${entry.description} ${entry.operationType} ${entry.transactionType} ${JSON.stringify(entry.raw)}`,
-          accountPaymentMethods,
+          `${entry.description} ${entry.operationType} ${entry.transactionType} ${JSON.stringify(entry.raw)}`, accountPaymentMethods,
         ),
       }));
-      sessionItems.set(month, items);
-      continue;
+      session.indices.push(index);
+      sessions.set(month, session);
     }
-
-    inserted += 1;
-    if (result.reconciledExisting && existingLedger) {
-      reconciledExisting += 1;
-      claimedLedgerTransactions.add(existingLedger.transactionId);
-    }
-    if (suggestion?.confidence === "high") {
-      claimed.add(
-        suggestion.candidateKey ||
-        `${suggestion.expenseId}:${suggestion.installmentNumber ?? 0}`,
-      );
-    }
-    if (!result.reconciledExisting && !expectedDebit && entry.amount < 0) {
-      pendingAudit += 1;
-    }
-
-    const month = entry.date.slice(0, 7);
-    const items = sessionItems.get(month) || [];
-    items.push(buildSessionItem({
-      entry,
-      transactionId: result.transactionId,
-      accountId,
-      accountName,
-      alias,
-      match: null,
-      suggestion,
-      existingLedger: expectedDebit ? {
-        transactionId: result.transactionId,
-        direction: "out",
-        amount: expectedDebit.amount,
-        date: expectedDebit.expectedDate,
-        description: entry.description,
-        expenseId: expectedDebit.expenseId,
-        references: expectedDebit.references,
-      } : result.reconciledExisting ? existingLedger : null,
-      paymentMethod: inferStatementPaymentMethodFromText<StatementPaymentMethod>(
-        `${entry.description} ${entry.operationType} ${entry.transactionType} ${JSON.stringify(entry.raw)}`,
-        accountPaymentMethods,
-      ),
-    }));
-    sessionItems.set(month, items);
+  } catch (error) {
+    noteFailure(statementFailure(error));
+    for (let index = 0; index < counts.received; index += 1) outcomes[index] ??= "failed";
   }
 
-  for (const [month, items] of sessionItems) {
-    await updateMonthlySession({ month, accountId, accountName, items });
+  for (const outcome of outcomes) {
+    if (outcome) counts[outcome] += 1;
   }
-
-  await stateRef.set({
-    provider: "inter",
-    accountId,
-    accountName,
-    lastAttemptAt: Timestamp.now(),
-    lastSuccessfulSyncAt: Timestamp.now(),
-    lastRangeStart: boundedStartDate,
-    lastRangeEnd: endDate,
-    lastReceived: entries.length,
-    lastInserted: inserted,
-    lastDuplicates: duplicates,
-    lastReconciledExisting: reconciledExisting,
-    lastAutoMatched: autoMatched,
-    lastPendingAudit: pendingAudit,
-    matchingCoverage: {
-      expenseCandidatesComplete: candidateLoad.complete,
-      existingLedgerComplete: existingLedgerLoad.complete,
-      candidateDocumentsRead: candidateLoad.documentsRead,
-      ledgerDocumentsRead: existingLedgerLoad.documentsRead,
-      expectedDebitDocumentsRead: expectedDebitLoad.documentsRead,
-      groupTransactionDocumentsRead: groupedTransactionSnapshots.length,
-    },
-    updatedBy: SYSTEM_ACTOR,
-  }, { merge: true });
-
-  return {
-    startDate: boundedStartDate,
-    endDate,
-    received: entries.length,
-    inserted,
-    duplicates,
-    reconciledExisting,
-    autoMatched,
-    pendingAudit,
-    sessionsUpdated: sessionItems.size,
-    matchingCoverage: {
-      expenseCandidatesComplete: candidateLoad.complete,
-      existingLedgerComplete: existingLedgerLoad.complete,
-      candidateDocumentsRead: candidateLoad.documentsRead,
-      ledgerDocumentsRead: existingLedgerLoad.documentsRead,
-      expectedDebitDocumentsRead: expectedDebitLoad.documentsRead,
-      groupTransactionDocumentsRead: groupedTransactionSnapshots.length,
-    },
-  };
+  const result = await finishStatementAttempt(attempt, receivedAll ? counts : null, reasons, diagnostic);
+  return { ...result, ...counts, ...stats, startDate, endDate };
 }

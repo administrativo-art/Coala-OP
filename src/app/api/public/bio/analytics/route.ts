@@ -1,12 +1,11 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { guardedRoute } from "@/lib/security/portal-route.server";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 import { NextRequest, NextResponse } from "next/server";
 
-import {
-  publicBioAnalyticsEventSchema,
-  recordPublicBioAnalyticsEvent,
-} from "@/features/instagram-scheduler/public-bio-analytics.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { publicBioAnalyticsEventSchema, recordPublicBioAnalyticsEvent } from "@/features/instagram-scheduler/public-bio-analytics.server";
+import { AppError } from "@/lib/observability";
 import { createInMemoryRateLimiter } from "@/lib/observability/rate-limit";
 
 export const runtime = "nodejs";
@@ -32,11 +31,7 @@ function hasValidIngestToken(request: NextRequest) {
   return expectedBytes.length === suppliedBytes.length && timingSafeEqual(expectedBytes, suppliedBytes);
 }
 
-export const POST = withApiErrorHandling({
-  source: "api",
-  operation: "recordPublicBioAnalytics",
-  routeOrJob: "/api/public/bio/analytics",
-}, async (request: NextRequest) => {
+export const POST = secureRoute(guardedRoute("POST", "/api/public/bio/analytics", async request => { if (request.headers.get("x-coala-bio-source") !== "public-site" || !hasValidIngestToken(request)) throw new AppError({code:"BIO_INGEST_INVALID",kind:"AUTHORIZATION"}); return true; }), async ({ request }) => {
   if (request.headers.get("x-coala-bio-source") !== "public-site" || !hasValidIngestToken(request)) {
     throw new AppError({
       code: "PUBLIC_BIO_ANALYTICS_FORBIDDEN",

@@ -1,8 +1,8 @@
-import { FieldValue, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type DocumentReference, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import type { ServerUserContext } from '@/lib/auth-server';
 import { canAccessUnit } from '@/lib/unit-access';
 import type { StockAuditItem, StockAuditSession } from '@/types';
-import { allocateStockCountChange, countNumber, normalizeStockCountItems, packagesToCount, roundCount, StockCountContractError } from '../quantity-contract';
+import { allocateStockCountChange, countNumber, isStockCountV2, STOCK_COUNT_LEGACY_MESSAGE, normalizeStockCountItems, packagesToCount, roundCount, StockCountContractError } from '../quantity-contract';
 import { describeStockCountInputError, stockCountWebUpdateSchema } from '../input-contract';
 
 export function getStockCountOwnerId(session: Pick<StockAuditSession, 'auditedBy'>) {
@@ -16,7 +16,14 @@ export function isStockCountOwner(context: Pick<ServerUserContext, 'decoded' | '
 
 function assertSessionAccess(context: ServerUserContext, session: StockAuditSession) {
   if (!isStockCountOwner(context, session)) throw new StockCountContractError('Somente a pessoa que iniciou a contagem pode alterá-la ou concluí-la.', 403);
-  if ((session.workspaceId && session.workspaceId !== context.workspace_id) || !canAccessUnit(context.userDoc, session.kioskId, { isDefaultAdmin: context.isDefaultAdmin })) {
+  if ((!context.workspace_id || session.workspaceId !== context.workspace_id || !session.kioskId) || !canAccessUnit(context.userDoc, session.kioskId, { isDefaultAdmin: context.isDefaultAdmin })) {
+    throw new StockCountContractError('A unidade da contagem não está no escopo da sua conta.', 403);
+  }
+}
+
+async function assertCurrentUnit(database: Firestore, transaction: Transaction, session: StockAuditSession) {
+  const unit = await transaction.get(database.collection('kiosks').doc(session.kioskId));
+  if (!unit.exists || (unit.get('workspaceId') ?? 'coala') !== session.workspaceId) {
     throw new StockCountContractError('A unidade da contagem não está no escopo da sua conta.', 403);
   }
 }
@@ -40,6 +47,7 @@ export async function cancelStockCountSession(params: { context: ServerUserConte
     if (!snapshot.exists) return { alreadyCancelled: true, taskId: undefined };
     const session = { ...snapshot.data(), id: snapshot.id } as StockAuditSession;
     assertSessionAccess(params.context, session);
+    await assertCurrentUnit(database, transaction, session);
     if (session.status !== 'pending_review') throw new StockCountContractError('Somente uma contagem aberta pode ser cancelada; o histórico concluído ou substituído será preservado.', 409);
     transaction.delete(reference);
     return { alreadyCancelled: false, taskId: session.taskId };
@@ -49,36 +57,45 @@ export async function cancelStockCountSession(params: { context: ServerUserConte
 export async function saveStockCountDraft(params: SaveParams) {
   const database = params.database ?? (await import('@/lib/firebase-admin')).dbAdmin;
   const reference = database.collection('stockAuditSessions').doc(params.sessionId);
-  return database.runTransaction(async transaction => {
+  const outcome = await database.runTransaction(async transaction => {
     const snapshot = await transaction.get(reference);
     if (!snapshot.exists) throw new StockCountContractError('Sessão de contagem não encontrada.', 404);
     const session = { ...snapshot.data(), id: snapshot.id } as StockAuditSession;
     assertSessionAccess(params.context, session);
+    await assertCurrentUnit(database, transaction, session);
     if (session.status !== 'pending_review') throw new StockCountContractError('Esta contagem não está aberta para edição.', 409);
+    // A recusa de uma sessão antiga é definitiva e não exige nova tentativa ou escrita.
+    if (!isStockCountV2(session)) return null;
     const items = normalizeStockCountItems(session, params.items, params.basis);
     const now = new Date().toISOString();
     transaction.update(reference, { items, updatedAt: now, updatedBy: params.context.userDoc.id });
     return { ...session, items, updatedAt: now };
   });
+  if (outcome === null) throw new StockCountContractError(STOCK_COUNT_LEGACY_MESSAGE, 409);
+  return outcome;
 }
 
 export async function completeStockCountSession(params: SaveParams) {
   const database = params.database ?? (await import('@/lib/firebase-admin')).dbAdmin;
   const sessionRef = database.collection('stockAuditSessions').doc(params.sessionId);
-  return database.runTransaction(async transaction => {
+  const outcome = await database.runTransaction(async transaction => {
     const snapshot = await transaction.get(sessionRef);
     if (!snapshot.exists) throw new StockCountContractError('Sessão de contagem não encontrada.', 404);
     const session = { ...snapshot.data(), id: snapshot.id } as StockAuditSession;
     assertSessionAccess(params.context, session);
+    await assertCurrentUnit(database, transaction, session);
     if (session.status === 'completed') return { session, alreadyCompleted: true };
     if (session.status !== 'pending_review') throw new StockCountContractError('Esta contagem foi substituída e não pode ser concluída.', 409);
+    // A recusa de uma sessão antiga é definitiva e não exige nova tentativa ou escrita.
+    if (!isStockCountV2(session)) return null;
     const items = normalizeStockCountItems(session, params.items, params.basis);
     const physical = new Map<string, { item: StockAuditItem; baseline: number }>();
     for (const item of items) for (const lot of item.physicalLots!) physical.set(lot.lotId, { item, baseline: lot.systemQuantity });
     const lots = new Map<string, { lotId: string; quantity: number; reservedQuantity: number; baseline: number }>();
     for (const [lotId, { item, baseline }] of physical) {
       const lot = await transaction.get(database.collection('lots').doc(lotId));
-      if (!lot.exists || lot.get('kioskId') !== session.kioskId || lot.get('productId') !== item.productId
+      if (!lot.exists || (lot.get('workspaceId') !== undefined && lot.get('workspaceId') !== params.context.workspace_id)
+        || lot.get('kioskId') !== session.kioskId || lot.get('productId') !== item.productId
         || String(lot.get('lotNumber') ?? '') !== item.lotNumber || String(lot.get('expiryDate') ?? '') !== item.expiryDate) {
         throw new StockCountContractError('Um lote físico foi removido ou mudou de produto, unidade, número ou validade. Revise a contagem.', 409);
       }
@@ -146,4 +163,6 @@ export async function completeStockCountSession(params: SaveParams) {
       completedByUsername: params.context.userDoc.username, updatedAt: now, updatedBy: params.context.userDoc.id });
     return { session: completedSession, alreadyCompleted: false };
   });
+  if (outcome === null) throw new StockCountContractError(STOCK_COUNT_LEGACY_MESSAGE, 409);
+  return outcome;
 }

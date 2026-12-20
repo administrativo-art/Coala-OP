@@ -1,22 +1,20 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { assertCashDepositAccess } from "@/features/financial/cash-closures/access.server";
 import { buildCashDepositReport } from "@/features/financial/cash-deposits/reports.server";
 import { canAccessUnit } from "@/lib/unit-access";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "get-cash-deposit-report",
-  routeOrJob: "/api/financial/cash-deposits/reports",
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute({ ...employeeRoute(
+  "GET", "/api/financial/cash-deposits/reports", "financial.cash-deposits.get",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.cashDeposits.view),
+), observability: { source: "api-financial", operation: "get-cash-deposit-report" } }, async ({ security }) => {
+  const context = security.actor;
   try {
     assertCashDepositAccess(context, "view");
   } catch (cause) {

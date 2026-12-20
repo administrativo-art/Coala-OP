@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import {
   assertCashDepositBatchAccess,
   cashClosureActor,
@@ -10,7 +11,7 @@ import {
   prepareCashDepositCoinHold,
 } from "@/features/financial/cash-deposits/repository.server";
 import { prepareCashDepositCoinsSchema } from "@/features/financial/cash-deposits/schemas";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 type RouteContext = { params: Promise<{ batchId: string }> };
 
@@ -38,14 +39,11 @@ function mapCoinPreparationError(cause: unknown): never {
   throw cause;
 }
 
-export const POST = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "prepare-cash-deposit-coins",
-  routeOrJob: "/api/financial/cash-deposits/[batchId]/coins",
-}, async (request: NextRequest, routeContext) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const POST = secureRoute({ ...employeeRoute<RouteContext>(
+  "POST", "/api/financial/cash-deposits/[batchId]/coins", "financial.cash-deposits.post",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.cashDeposits.issue),
+), observability: { source: "api-financial", operation: "prepare-cash-deposit-coins" } }, async ({ security, request, routeContext }) => {
+  const context = security.actor;
   const { batchId } = await routeContext.params;
   const current = await getCashDepositBatch(batchId);
   if (!current || current.batch.workspaceId !== context.workspace_id) {

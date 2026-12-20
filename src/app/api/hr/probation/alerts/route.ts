@@ -1,4 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { guardedRoute } from "@/lib/security/portal-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { AppError } from "@/lib/observability/app-error";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 
 import { probationIsReleasedAfterFormalization, refreshProbationProcess, type ProbationProcessState } from "@/features/hr/integration/probation-process";
@@ -6,10 +10,7 @@ import { assertHrAccess } from "@/features/hr/lib/server-access";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 
 export const runtime = "nodejs";
-export async function POST(request: NextRequest) {
-  const authorization = request.headers.get("authorization");
-  const cronAllowed = !!process.env.CRON_SECRET && authorization === `Bearer ${process.env.CRON_SECRET}`;
-  if (!cronAllowed) { const access = await assertHrAccess(request, "manage").catch(() => null); if (!access) return NextResponse.json({ error: "Sem permissão." }, { status: 403 }); }
+export const POST = secureRoute(guardedRoute("POST", "/api/hr/probation/alerts", async request => { if (process.env.CRON_SECRET && request.headers.get("authorization") === "Bearer "+process.env.CRON_SECRET) return true; const actor = await assertHrAccess(request,"manage").catch(() => null); if (!actor || !localWorkspaceRecord(actor.userDoc) || !localWorkspaceRecord(actor.decoded)) throw new AppError({code:"PROBATION_DENIED",kind:"AUTHORIZATION"}); return true; }, true), async () => {
   const today = new Date().toISOString().slice(0, 10);
   const snapshot = await hrDbAdmin.collection("onboardingProcesses")
     .where("status", "==", "completed")
@@ -27,4 +28,4 @@ export async function POST(request: NextRequest) {
     batch.update(document.ref, { probationV2: next, updatedAt: new Date().toISOString() }); await batch.commit();
   }
   return NextResponse.json({ ok: true, sent, processedAt: new Date().toISOString() });
-}
+});

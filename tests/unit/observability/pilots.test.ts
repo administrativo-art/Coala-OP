@@ -8,8 +8,10 @@ async function source(path: string) {
 
 test("piloto de API usa envelope central sem expor error.message ou stack", async () => {
   const route = await source("src/app/api/products/route.ts");
-  assert.match(route, /withApiErrorHandling/);
-  assert.match(route, /AUTHENTICATION_REQUIRED/);
+  assert.match(route, /secureRoute\(\{ \.\.\.employeeRoute/);
+  assert.match(await source("src/lib/security/secure-route.server.ts"), /withApiErrorHandling/);
+  assert.match(await source("src/lib/security/employee-route.server.ts"), /requireUser\(request\).*toRouteAccessError/);
+  assert.match(await source("src/lib/security/route-access.server.ts"), /AUTHENTICATION_REQUIRED/);
   assert.doesNotMatch(route, /error\s*\.\s*message/);
   assert.doesNotMatch(route, /NextResponse\s*\.\s*json\s*\([\s\S]{0,500}?\bstack\b/);
 });

@@ -1,7 +1,8 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 import {
@@ -12,12 +13,11 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function PATCH(
-  request: NextRequest,
-  contextArg: { params: Promise<{ resultId: string }> }
-) {
+export const PATCH = secureRoute(analyticsRoute<{ params: Promise<{ resultId: string }> }>(
+  "PATCH", "/api/forms/analytics/results/[resultId]", "manage_taxonomy",
+), async ({ request, routeContext: contextArg, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "manage_taxonomy");
+    const context = security.actor;
     const { resultId } = await contextArg.params;
 
     await updateAnalyticsResult(context, resultId, await request.json());
@@ -26,14 +26,13 @@ export async function PATCH(
   } catch (error) {
     return taxonomyErrorResponse(error, "Falha ao atualizar resultado.");
   }
-}
+});
 
-export async function DELETE(
-  request: NextRequest,
-  contextArg: { params: Promise<{ resultId: string }> }
-) {
+export const DELETE = secureRoute(analyticsRoute<{ params: Promise<{ resultId: string }> }>(
+  "DELETE", "/api/forms/analytics/results/[resultId]", "manage_taxonomy",
+), async ({ routeContext: contextArg, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "manage_taxonomy");
+    const context = security.actor;
     const { resultId } = await contextArg.params;
 
     await deactivateAnalyticsResult(context, resultId);
@@ -42,4 +41,4 @@ export async function DELETE(
   } catch (error) {
     return taxonomyErrorResponse(error, "Falha ao desativar resultado.");
   }
-}
+});

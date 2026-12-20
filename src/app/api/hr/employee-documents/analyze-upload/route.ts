@@ -1,3 +1,6 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
@@ -349,9 +352,11 @@ async function analyzeFreeBatch(request: NextRequest, access: Awaited<ReturnType
   });
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/hr/employee-documents/analyze-upload", "hr.manage", hrPermission("manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertHrAccess(request, "manage");
+    const access = hrActor(security.actor);
     const contentType = request.headers.get("content-type") ?? "";
     if (!contentType.includes("multipart/form-data")) {
       return error("Envie os arquivos como multipart/form-data.");
@@ -360,4 +365,4 @@ export async function POST(request: NextRequest) {
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao analisar anexos.", 403);
   }
-}
+});

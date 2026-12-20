@@ -1,3 +1,4 @@
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
 import "server-only";
 import { buildSignatureDocumentName, buildSignatureFileName } from "@/features/hr/documents/signature-document-name";
 import { signaturePersonFields } from "@/features/privacy/signature-person-fields";
@@ -150,7 +151,7 @@ export function assertTerminationManager(context: ServerUserContext) {
 
 export async function getTermination(id: string) {
   const snapshot = await hrDbAdmin.collection(COLLECTION).doc(id).get();
-  if (!snapshot.exists) return null;
+  if (!localWorkspaceRecord(snapshot.data()) || (snapshot.get("id") && snapshot.get("id") !== snapshot.id)) return null;
   let process = recalculateTermination({ id: snapshot.id, ...(serialize(snapshot.data()) as Omit<CltTerminationProcess, "id">) } as CltTerminationProcess);
   if (!usableEmployerSnapshot(process.employer) && !["completed", "cancelled"].includes(process.status)) {
     const userSnapshot = await dbAdmin.collection("users").doc(process.employeeId).get();
@@ -218,14 +219,14 @@ export function terminationForViewer(context: ServerUserContext, process: CltTer
 export async function listTerminations(context: ServerUserContext, scope: "all" | "mine" = "all") {
   if (scope === "mine" || !canViewAll(context)) {
     const snapshot = await hrDbAdmin.collection(COLLECTION).where("employeeId", "==", context.userDoc.id).get();
-    const processes = snapshot.docs
+    const processes = snapshot.docs.filter(doc => localWorkspaceRecord(doc.data()) && (!doc.get("id") || doc.get("id") === doc.id))
       .map((doc) => recalculateTermination({ id: doc.id, ...(serialize(doc.data()) as Omit<CltTerminationProcess, "id">) } as CltTerminationProcess))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const reconciled = await Promise.all(processes.map((process) => reconcileTerminationProviderState(process).catch(() => process)));
     return reconciled.map((process) => terminationForViewer(context, process));
   }
   const snapshot = await hrDbAdmin.collection(COLLECTION).orderBy("createdAt", "desc").get();
-  const processes = snapshot.docs.map((doc) => recalculateTermination({ id: doc.id, ...(serialize(doc.data()) as Omit<CltTerminationProcess, "id">) } as CltTerminationProcess));
+  const processes = snapshot.docs.filter(doc => localWorkspaceRecord(doc.data()) && (!doc.get("id") || doc.get("id") === doc.id)).map((doc) => recalculateTermination({ id: doc.id, ...(serialize(doc.data()) as Omit<CltTerminationProcess, "id">) } as CltTerminationProcess));
   const reconciled = await Promise.all(processes.map((process) => reconcileTerminationProviderState(process).catch(() => process)));
   return reconciled.map((process) => terminationForViewer(context, process));
 }
@@ -820,7 +821,7 @@ export async function createManagedTermination(params: {
         };
       }
     }
-    transaction.set(hrDbAdmin.collection(COLLECTION).doc(process.id), process);
+    transaction.set(hrDbAdmin.collection(COLLECTION).doc(process.id), { ...process, workspaceId: WORKSPACE_ID });
     transaction.set(lockRef, { processId: process.id, updatedAt: now });
     return { process, reused: false };
   });
@@ -979,7 +980,7 @@ export async function createEmployeeResignationRequest(params: {
   });
 
   await Promise.all([
-    hrDbAdmin.collection(COLLECTION).doc(processId).set(process),
+    hrDbAdmin.collection(COLLECTION).doc(processId).set({ ...process, workspaceId: WORKSPACE_ID }),
     appendTerminationEvent(processId, {
       type: "REQUEST_CREATED",
       at: now,
@@ -1860,9 +1861,9 @@ export async function sendTerminationEmployeePackage(params: { context: ServerUs
 
 export async function getTerminationByEmployeeDeliveryToken(token: string) {
   const hash = createHash("sha256").update(token).digest("hex");
-  const snapshot = await hrDbAdmin.collection(COLLECTION).where("employeeCompletion.tokenHash", "==", hash).limit(1).get();
-  const process = snapshot.docs[0] ? await getTermination(snapshot.docs[0].id) : null;
-  if (!process || !process.employeeCompletion?.tokenExpiresAt || process.employeeCompletion.tokenExpiresAt < new Date().toISOString()) throw new Error("Link inválido ou expirado.");
+  const snapshot = await hrDbAdmin.collection(COLLECTION).where("employeeCompletion.tokenHash", "==", hash).limit(2).get();
+  const process = snapshot.size === 1 ? await getTermination(snapshot.docs[0].id) : null;
+  if (!process || !process.employeeCompletion?.tokenExpiresAt || !(Date.parse(process.employeeCompletion.tokenExpiresAt) > Date.now()) || process.employeeCompletion.tokenHash !== hash) throw new Error("Link inválido ou expirado.");
   return process;
 }
 
@@ -2088,9 +2089,9 @@ export async function sendTerminationToAccountant(params: { context: ServerUserC
 
 export async function getTerminationByAccountantToken(token: string) {
   const hash = createHash("sha256").update(token).digest("hex");
-  const snapshot = await hrDbAdmin.collection(COLLECTION).where("accountant.tokenHash", "==", hash).limit(1).get();
-  const process = snapshot.docs[0] ? await getTermination(snapshot.docs[0].id) : null;
-  if (!process || !process.accountant?.tokenExpiresAt || process.accountant.tokenExpiresAt < new Date().toISOString()) throw new Error("Link inválido ou expirado.");
+  const snapshot = await hrDbAdmin.collection(COLLECTION).where("accountant.tokenHash", "==", hash).limit(2).get();
+  const process = snapshot.size === 1 ? await getTermination(snapshot.docs[0].id) : null;
+  if (!process || !process.accountant?.tokenExpiresAt || !(Date.parse(process.accountant.tokenExpiresAt) > Date.now()) || process.accountant.tokenHash !== hash) throw new Error("Link inválido ou expirado.");
   return process;
 }
 

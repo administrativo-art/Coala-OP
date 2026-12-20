@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { adjacentCreditCents, exactStatementCents } from "../../src/lib/integrations/inter/statement-money";
+
+test("frações históricas em notação científica reservam os centavos adjacentes sem provar liquidação", () => {
+  for (const raw of [1e-7, "1e-7", Number.MIN_VALUE, "5E-324"]) {
+    assert.deepEqual(adjacentCreditCents(raw), [1]);
+    assert.equal(exactStatementCents(raw), null);
+  }
+  assert.deepEqual(adjacentCreditCents("50991e-3"), [5099, 5100]);
+  for (const raw of [0, -1e-7, "-1E-7", "0e-7", "1e-2", "NaN"]) assert.deepEqual(adjacentCreditCents(raw), []);
+});
 
 import {
   findExpenseMatchSuggestion,
@@ -15,8 +25,11 @@ import {
 } from "../../src/features/financial/lib/statement-payment-method";
 import {
   interStatementSessionDocumentId,
+  inspectStatementBatch,
   interStatementTransactionDocumentId,
   normalizeInterStatementEntries,
+  readInterStatementPages,
+  statementIdentityForEntry,
 } from "../../src/lib/integrations/inter/statements.server";
 
 function undefinedPaths(value: unknown, path = "payload"): string[] {
@@ -377,4 +390,88 @@ test("classifica as formas de saída do extrato sem confundir pagamento de fatur
   );
   assert.equal(isCardStatementSettlementText("Liquidação de fatura do cartão"), true);
   assert.equal(isBoletoPaymentText("codBarraLinhaDigitavel"), true);
+});
+
+test("a descrição e o enriquecimento dos Pix de entrada e saída mantêm a chave do evento", () => {
+  for (const tipoOperacao of ["DEBITO", "CREDITO"]) {
+    const original = {
+      idTransacao: `transacao-${tipoOperacao}`, numeroDocumento: "documento-compartilhado",
+      dataEntrada: "2026-12-07", valor: "65.70", tipoOperacao, tipoTransacao: "PIX",
+      descricao: "Pix inicial",
+    };
+    const [bare, enriched, distinct, onlyDocument] = normalizeInterStatementEntries([
+      original,
+      { ...original, descricao: "Nome informado no comprovante", detalhes: { endToEndId: "E00000000000000000000000000000001" } },
+      { ...original, idTransacao: "outro-movimento" },
+      { ...original, idTransacao: undefined, detalhes: { codigoSolicitacao: "so-a-solicitacao" } },
+    ]);
+    assert.equal(bare.externalId, enriched.externalId);
+    assert.notEqual(bare.legacyExternalId, enriched.legacyExternalId);
+    assert.notEqual(bare.externalId, distinct.externalId);
+    assert.notEqual(bare.externalId, onlyDocument.externalId);
+    assert.deepEqual(statementIdentityForEntry(onlyDocument).references, { codigoSolicitacao: "so-a-solicitacao" });
+    assert.notEqual(interStatementTransactionDocumentId("conta-a", bare.externalId),
+      interStatementTransactionDocumentId("conta-b", bare.externalId));
+  }
+});
+
+test("uma movimentação inválida não impede a normalização das demais linhas", () => {
+  const base = { idTransacao: "transacao", dataEntrada: "2026-12-07", valor: 100, tipoOperacao: "CREDITO" };
+  const entries = normalizeInterStatementEntries([
+    { ...base, dataEntrada: "2026-02-30" },
+    { ...base, valor: "nao-e-valor" },
+    { ...base, valor: -100 },
+    { ...base, tipoOperacao: "indeterminada" },
+    { ...base, detalhes: { idTransacao: "contraditorio" } },
+    base,
+  ]);
+  assert.deepEqual(entries.map((entry) => Boolean(entry.invalid)), [true, true, true, true, false, false]);
+  assert.equal(statementIdentityForEntry(entries[4]).conflict, true);
+});
+
+test("paginação continua quando o banco devolve páginas curtas e comprova o fim", async () => {
+  const base = { dataEntrada: "2026-12-07", valor: 100, tipoOperacao: "CREDITO" };
+  const requests: number[] = [];
+  const entries = await readInterStatementPages(async (page) => {
+    requests.push(page);
+    return {
+      transacoes: [{ ...base, idTransacao: `page-${page}` }],
+      pagina: page, totalPaginas: 3, totalElementos: 3, ultimaPagina: page === 2, hasMore: page !== 2,
+    };
+  });
+  assert.deepEqual(requests, [0, 1, 2]);
+  assert.equal(entries.length, 3);
+});
+
+test("paginação sem prova, truncada, repetida ou contraditória falha sem devolver linhas", async () => {
+  const inconclusivePages = [
+    () => ({ transacoes: [{ id: "row" }] }),
+    () => ({ transacoes: [{ id: "row" }], totalElementos: 2, ultimaPagina: true }),
+    () => ({ transacoes: [{ id: "row" }], totalPaginas: 2, ultimaPagina: true }),
+    () => ({ transacoes: [{ id: "row" }], totalPaginas: 2 }),
+    (page: number) => ({ transacoes: [{ id: page }], pagina: page + 1, totalPaginas: 2 }),
+    (page: number) => ({ transacoes: [{ id: page }], totalPaginas: 101 }),
+    (page: number) => ({ transacoes: page ? [] : [{ id: page }], totalPaginas: 2 }),
+  ];
+  for (const read of inconclusivePages) {
+    await assert.rejects(readInterStatementPages(async (page) => read(page)), { code: "INTER_STATEMENT_PAGINATION_INCOMPLETE" });
+  }
+  assert.deepEqual(await readInterStatementPages(async () => ({ transacoes: [], totalPaginas: 0, totalElementos: 0 })), []);
+});
+
+test("o lote inteiro fica em revisão quando uma referência compartilhada tem dados contraditórios", () => {
+  const base = {
+    idTransacao: "original", dataEntrada: "2026-12-02", valor: 50.99,
+    tipoOperacao: "DEBITO", tipoTransacao: "PIX", endToEndId: "pix-a",
+  };
+  const entries = normalizeInterStatementEntries([
+    base,
+    { ...base, idTransacao: undefined, valor: 53, endToEndId: "pix-a" },
+    { ...base, endToEndId: "pix-b" },
+    { ...base, idTransacao: undefined, endToEndId: "pix-b" },
+    { ...base, idTransacao: "independente", endToEndId: "pix-c" },
+  ]);
+  const result = inspectStatementBatch(entries);
+  assert.deepEqual([...result.conflicting].sort(), [0, 1, 2, 3]);
+  assert.deepEqual([...result.groupable], [4]);
 });

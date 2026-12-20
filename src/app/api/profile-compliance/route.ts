@@ -1,33 +1,30 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 
-import {
-  evaluateProfileCompliance,
-  PROFILE_COMPLIANCE_POLICY_VERSION,
-  profileReviewCycle,
-  type ProfileComplianceFormValues,
-} from "@/features/hr/profile-compliance";
+import { evaluateProfileCompliance, PROFILE_COMPLIANCE_POLICY_VERSION, profileReviewCycle, type ProfileComplianceFormValues } from "@/features/hr/profile-compliance";
 import { evaluateUserProfileCompliance } from "@/features/hr/profile-compliance.server";
 import { resolvePersonLink } from "@/features/hr/lib/person-link.server";
-import { requireUser } from "@/lib/auth-server";
+
 import { dbAdmin } from "@/lib/firebase-admin";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute("GET", "/api/profile-compliance", "profile-compliance-get", a => Boolean(a.decoded.uid && a.userDoc.id)), async ({ security }) => {
   try {
-    const actor = await requireUser(request);
+    const actor = security.actor;
     const compliance = await evaluateUserProfileCompliance(actor.decoded.uid);
     return NextResponse.json(compliance, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao verificar cadastro obrigatório." },
+      { error: "Falha ao verificar cadastro obrigatório." },
       { status: 400 },
     );
   }
-}
+});
 
 function cleanText(value: unknown, max = 250) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -102,9 +99,9 @@ function comparableSubmittedValue(entry: Record<string, unknown>) {
   return typeof entry.value_text === "string" ? entry.value_text.trim() : "";
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute("POST", "/api/profile-compliance", "profile-compliance-post", a => Boolean(a.decoded.uid && a.userDoc.id)), async ({ request, security }) => {
   try {
-    const actor = await requireUser(request);
+    const actor = security.actor;
     const values = normalizeBody(await request.json().catch(() => ({})));
     values.accessEmail = cleanText(actor.userDoc.email, 320).toLowerCase();
 
@@ -200,8 +197,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(compliance, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao confirmar cadastro obrigatório." },
+      { error: "Falha ao confirmar cadastro obrigatório." },
       { status: 400 },
     );
   }
-}
+});

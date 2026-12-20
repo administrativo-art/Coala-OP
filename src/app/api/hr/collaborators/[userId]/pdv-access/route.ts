@@ -1,7 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 
-import { assertHrAccess } from "@/features/hr/lib/server-access";
 import { dbAdmin } from "@/lib/firebase-admin";
 import {
   deletePdvLegalUser,
@@ -61,9 +63,11 @@ function errorResponse(error: unknown) {
   return NextResponse.json({ error: message }, { status: /permissão|autenticad/i.test(message) ? 403 : 400 });
 }
 
-export async function PATCH(request: NextRequest, { params }: { params: Promise<{ userId: string }> }) {
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ userId: string }> }>(
+  "PATCH", "/api/hr/collaborators/[userId]/pdv-access", "hr.manage", hrPermission("manage"),
+), async ({ request, routeContext: { params }, security }) => {
   try {
-    const actor = await assertHrAccess(request, "manage");
+    const actor = hrActor(security.actor);
     const { userId } = await params;
     const body = await request.json() as Record<string, unknown>;
     const accessId = clean(body.accessId);
@@ -128,11 +132,13 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   } catch (error) {
     return errorResponse(error);
   }
-}
+});
 
-export async function DELETE(request: NextRequest, { params }: { params: Promise<{ userId: string }> }) {
+export const DELETE = secureRoute(employeeRoute<{ params: Promise<{ userId: string }> }>(
+  "DELETE", "/api/hr/collaborators/[userId]/pdv-access", "hr.manage", hrPermission("manage"),
+), async ({ request, routeContext: { params }, security }) => {
   try {
-    const actor = await assertHrAccess(request, "manage");
+    const actor = hrActor(security.actor);
     const { userId } = await params;
     const accessId = clean(request.nextUrl.searchParams.get("accessId"));
     if (!accessId) throw new Error("Informe o código do acesso que será removido.");
@@ -173,4 +179,4 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   } catch (error) {
     return errorResponse(error);
   }
-}
+});

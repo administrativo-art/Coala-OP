@@ -1,24 +1,20 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { financialRoute } from "@/features/financial/lib/financial-route.server";
 import { canAccessUnit } from "@/lib/unit-access";
 import { assertCashClosureAccess } from "@/features/financial/cash-closures/access.server";
 import { listCashClosures } from "@/features/financial/cash-closures/repository.server";
 import { getOpenCashCountingSessionForScope } from "@/features/financial/cash-counting-sessions/repository.server";
 import { cashClosureListQuerySchema } from "@/features/financial/cash-closures/schemas";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "list-cash-closures",
-  routeOrJob: "/api/financial/cash-closures",
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "CASH_CLOSURE_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute(financialRoute("closures.list"), async ({ request, security }) => {
+  const context = security.actor;
+
   try {
     assertCashClosureAccess(context, "view");
   } catch (cause) {
@@ -42,8 +38,8 @@ export const GET = withApiErrorHandling({
   }
   const [closures, activeCountingSession] = await Promise.all([
     listCashClosures({
-      workspaceId: context.workspace_id,
       ...parsed.data,
+      workspaceId: context.workspace_id,
     }),
     parsed.data.kioskId && parsed.data.year !== undefined && parsed.data.month !== undefined
       ? getOpenCashCountingSessionForScope({

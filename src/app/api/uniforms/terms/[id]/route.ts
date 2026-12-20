@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { getStorage } from "firebase-admin/storage";
 
-import { requireUser } from "@/lib/auth-server";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { WORKSPACE_ID } from "@/lib/workspace";
@@ -9,9 +10,12 @@ import { WORKSPACE_ID } from "@/lib/workspace";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "GET", "/api/uniforms/terms/[id]", "uniforms.terms.get",
+  a => a.isDefaultAdmin || a.permissions.stock.uniforms?.view === true || a.permissions.dp.collaborators.view === true,
+), async ({ security, routeContext: context }) => {
   try {
-    const auth = await requireUser(request);
+    const auth = security.actor;
     const { id } = await context.params;
     const snapshot = await dbAdmin.collection("uniformTransactions").doc(id).get();
     if (!snapshot.exists || snapshot.get("workspaceId") !== WORKSPACE_ID) {
@@ -37,7 +41,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     });
   } catch (error) {
     return NextResponse.json({
-      error: error instanceof Error ? error.message : "Falha ao abrir o termo.",
+      error: "Falha ao abrir o termo.",
     }, { status: 400 });
   }
-}
+});

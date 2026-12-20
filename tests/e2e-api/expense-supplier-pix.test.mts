@@ -567,6 +567,10 @@ test("API E2E: prepara Pix por despesa e bloqueia envio divergente antes do banc
   await expenses.doc(unlinkedExpenseId).set({ ...validCpfExpense, paymentRequestId: null });
   const manual500 = { ...manualInput, idempotencyKey: "manual-supplier-pix-unlinked-2026-11",
     splits: [{ ...manualInput.splits[0], amount: 500 }] };
+  await financial.collection("bankAccounts").doc("inter").set({
+    workspaceId: "coala", name: "Banco teste", active: true,
+    paymentMethods: [{ id: "pix", label: "Pix", type: "pix" }],
+  });
   const unlinkedManual = await registerReportedPayment(unlinkedExpenseId, manual500, { uid: "supplier-pix-admin" });
   assert.equal((await financial.collection("payments").doc(unlinkedManual.payment.id).get()).get("expenseId"), unlinkedExpenseId);
   assert.equal((await requests.doc(`expense_supplier_pix_${unlinkedExpenseId}`).get()).exists, false);

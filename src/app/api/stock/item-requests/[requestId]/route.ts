@@ -1,4 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { AppError } from "@/lib/observability/app-error";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { canAccessUnit } from "@/lib/unit-access";
+import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -16,9 +21,12 @@ type RouteContext = {
   params: Promise<{ requestId: string }>;
 };
 
-export async function PATCH(request: NextRequest, contextArg: RouteContext) {
+export const PATCH = secureRoute(employeeRoute<RouteContext>(
+  "PATCH", "/api/stock/item-requests/[requestId]", "stock.item-requests.patch",
+  canApproveRequests,
+), async ({ security, request, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canApproveRequests(context)) {
       return NextResponse.json(
         { error: "Sem permissão para atualizar solicitações." },
@@ -40,6 +48,7 @@ export async function PATCH(request: NextRequest, contextArg: RouteContext) {
 
     const requestRef = dbAdmin.collection("itemAdditionRequests").doc(requestId);
     const snap = await requestRef.get();
+    if (snap.exists && (!localWorkspaceRecord(snap.data()) || !canAccessUnit(context.userDoc, snap.get("kioskId"), { isDefaultAdmin: context.isDefaultAdmin }))) throw new AppError({code:"OPERATION_REFERENCE_404",kind:"VALIDATION",httpStatus:404,safeMessage:"Registro não encontrado."});
     if (!snap.exists) {
       return NextResponse.json(
         { error: "Solicitação não encontrada." },
@@ -61,7 +70,7 @@ export async function PATCH(request: NextRequest, contextArg: RouteContext) {
       reviewedAt: now,
     };
 
-    await requestRef.set(payload, { merge: true });
+    await requestRef.update(payload, { lastUpdateTime: snap.updateTime });
 
     if (currentRequest.taskId) {
       const taskSnap = await dbAdmin.collection("tasks").doc(currentRequest.taskId).get();
@@ -102,21 +111,23 @@ export async function PATCH(request: NextRequest, contextArg: RouteContext) {
       },
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao atualizar solicitação.",
+          "Falha ao atualizar solicitação.",
       },
       { status: 400 }
     );
   }
-}
+});
 
-export async function DELETE(request: NextRequest, contextArg: RouteContext) {
+export const DELETE = secureRoute(employeeRoute<RouteContext>(
+  "DELETE", "/api/stock/item-requests/[requestId]", "stock.item-requests.delete",
+  a => a.isDefaultAdmin,
+), async ({ security, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!context.isDefaultAdmin) {
       return NextResponse.json(
         { error: "Sem permissão para excluir solicitações." },
@@ -127,11 +138,12 @@ export async function DELETE(request: NextRequest, contextArg: RouteContext) {
     const { requestId } = await contextArg.params;
     const requestRef = dbAdmin.collection("itemAdditionRequests").doc(requestId);
     const snap = await requestRef.get();
+    if (snap.exists && (!localWorkspaceRecord(snap.data()) || !canAccessUnit(context.userDoc, snap.get("kioskId"), { isDefaultAdmin: context.isDefaultAdmin }))) throw new AppError({code:"OPERATION_REFERENCE_404",kind:"VALIDATION",httpStatus:404,safeMessage:"Registro não encontrado."});
     const currentRequest = snap.exists
       ? ({ id: snap.id, ...(snap.data() as Omit<ItemAdditionRequest, "id">) } as ItemAdditionRequest)
       : null;
 
-    await requestRef.delete();
+    if (snap.exists) await requestRef.delete({ lastUpdateTime: snap.updateTime });
 
     if (currentRequest?.taskId) {
       await updateTaskDocument({
@@ -149,14 +161,13 @@ export async function DELETE(request: NextRequest, contextArg: RouteContext) {
 
     return NextResponse.json({ ok: true });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao excluir solicitação.",
+          "Falha ao excluir solicitação.",
       },
       { status: 400 }
     );
   }
-}
+});

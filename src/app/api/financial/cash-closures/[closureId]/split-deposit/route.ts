@@ -1,30 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
-import { assertCashDepositAccess, cashClosureActor } from "@/features/financial/cash-closures/access.server";
-import { getCashClosure } from "@/features/financial/cash-closures/repository.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { financialRoute } from "@/features/financial/lib/financial-route.server";
+import { cashClosureActor } from "@/features/financial/cash-closures/access.server";
 import { manualCashDepositSplitSchema } from "@/features/financial/cash-closures/schemas";
 import { splitOversizedCashClosure } from "@/features/financial/cash-deposits/repository.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
-type RouteContext = { params: Promise<{ closureId: string }> };
+export const POST = secureRoute(financialRoute("closures.split"), async ({ request, security }) => {
+  const context = security.actor;
 
-export const POST = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "split-cash-closure-operator-deposit",
-  routeOrJob: "/api/financial/cash-closures/[closureId]/split-deposit",
-}, async (request: NextRequest, routeContext) => {
-    const context = await requireUser(request).catch((cause) => {
-      throw new AppError({ code: "CASH_DEPOSIT_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-    });
-    const { closureId } = await routeContext.params;
-    const current = await getCashClosure(closureId);
-    if (!current) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
-    try {
-      assertCashDepositAccess(context, "adjust", current.closure.kioskId);
-    } catch (cause) {
-      throw new AppError({ code: "CASH_DEPOSIT_SPLIT_FORBIDDEN", kind: "AUTHORIZATION", cause });
-    }
+  const closureId = security.resource.id;
     const parsed = manualCashDepositSplitSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
       throw new AppError({
@@ -41,6 +27,7 @@ export const POST = withApiErrorHandling<RouteContext>({
       operatorId,
       partsCents,
       actor: cashClosureActor(context),
+      kioskId: security.resource.kioskId!,
     }).catch((cause) => {
       const message = cause instanceof Error ? cause.message : "";
       if (message.includes("não encontrado")) {

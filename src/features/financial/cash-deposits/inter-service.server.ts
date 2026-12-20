@@ -4,6 +4,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
+import { WORKSPACE_ID } from "@/lib/workspace";
 import { reportSystemError } from "@/lib/observability";
 import {
   cancelCobranca,
@@ -31,6 +32,12 @@ import {
   type InterCobrancaDocument,
   type InterCobrancaEvent,
 } from "./inter-cobranca";
+import { creditIdentity, readCanonicalCredit, strictCreditCents } from "../lib/inter-credit-identity";
+import { interCreditWindowBlocks } from "../inter-credit-window.server";
+import {
+  boundInterLedgerAccountWorkspace, checkInterCreditHistory, configuredInterStatementAccount, indexNewInterCashDepositLedger,
+  interCreditReceiptRef, interLedgerCoverageRef, interLedgerIndexRef, prepareInterCredit, proveCashDepositLedger,
+} from "../inter-statement-ledger-index.server";
 import { normalizeCashDepositBatch, type CashDepositBatch } from "./types";
 import { resolveConfiguredInterCobrancaPayer } from "./payer.server";
 
@@ -296,7 +303,7 @@ function detailForAudit(detail: InterCobrancaDetail) {
   return { ...detail, cobranca };
 }
 
-async function ensureCashDepositLedgerEntry(input: {
+export async function ensureCashDepositLedgerEntry(input: {
   cobranca: InterCobrancaDocument;
   batch: CashDepositBatch;
   detail: InterCobrancaDetail;
@@ -307,38 +314,88 @@ async function ensureCashDepositLedgerEntry(input: {
   const transactionId = `cash_deposit_inter_${input.cobranca.id}`;
   const transactionRef = financialDbAdmin.collection("transactions").doc(transactionId);
   const accountRef = financialDbAdmin.collection("bankAccounts").doc(ledger.bankAccountId);
+  const coverageRef = interLedgerCoverageRef(accountRef.id);
+  const chargeRef = financialDbAdmin.collection(COBRANCAS).doc(input.cobranca.id);
+  const batchRef = financialDbAdmin.collection(BATCHES).doc(input.batch.id);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
-    const [existing, accountSnapshot] = await Promise.all([
-      transaction.get(transactionRef),
-      transaction.get(accountRef),
+    const [existing, accountSnapshot, coverage, charge, batch] = await Promise.all([
+      transaction.get(transactionRef), transaction.get(accountRef),
+      transaction.get(coverageRef), transaction.get(chargeRef), transaction.get(batchRef),
     ]);
+    const workspace = boundInterLedgerAccountWorkspace(accountSnapshot, coverage, accountSnapshot.id);
+    if (!workspace || configuredInterStatementAccount() !== accountSnapshot.id
+      || workspace !== input.cobranca.workspaceId || workspace !== input.batch.workspaceId
+      || workspace !== charge.get("workspaceId") || workspace !== batch.get("workspaceId")) {
+      throw new Error("O vínculo protegido da conta da Cobrança Inter está indisponível.");
+    }
+    if (charge.get("status") !== "paid" || charge.get("situacao") !== "RECEBIDO" || charge.get("recebidoManual") !== false
+      || charge.get("batchId") !== batch.id || batch.get("interCobrancaId") !== charge.id
+      || charge.get("codigoSolicitacao") !== input.detail.cobranca.codigoSolicitacao
+      || input.cobranca.codigoSolicitacao !== input.detail.cobranca.codigoSolicitacao
+      || strictCreditCents(input.detail.cobranca.valorTotalRecebido) !== input.batch.totalCents
+      || charge.get("valorTotalRecebidoCents") !== input.batch.totalCents
+      || batch.get("status") !== "paid" || batch.get("totalCents") !== input.batch.totalCents
+      || [charge.get("ledgerTransactionId"), batch.get("ledgerTransactionId")].some((id) => id && id !== transactionId)) {
+      throw new Error("A liquidação protegida do depósito Inter não foi confirmada.");
+    }
+    const receipt = await transaction.get(interCreditReceiptRef(workspace, accountRef.id, transactionId));
     if (existing.exists) {
-      const sourceId = existing.data()?.sourceId;
-      if (sourceId !== input.batch.id) {
-        throw new Error("O identificador do lançamento de depósito já está em uso por outra origem.");
+      const source = existing.data() ?? {};
+      const index = await transaction.get(interLedgerIndexRef(accountSnapshot.id, transactionId));
+      if (source.sourceId !== batch.id || source.interCobrancaId !== charge.id
+        || !await proveCashDepositLedger(transaction, accountSnapshot.id, transactionId, source, index.get("proof"), {
+          allowMissingChargeLedgerLink: true,
+        })) {
+        throw new Error("O lançamento de depósito existente precisa de confirmação de origem.");
       }
-      const repairedAt = new Date().toISOString();
-      transaction.set(financialDbAdmin.collection(COBRANCAS).doc(input.cobranca.id), {
-        ledgerTransactionId: transactionId,
-        ledgerPostedAt: input.cobranca.ledgerPostedAt ?? repairedAt,
-        updatedAt: repairedAt,
-      }, { merge: true });
-      transaction.set(financialDbAdmin.collection(BATCHES).doc(input.batch.id), {
-        ledgerTransactionId: transactionId,
-        updatedAt: repairedAt,
-      }, { merge: true });
+      if (charge.get("ledgerTransactionId") !== transactionId || batch.get("ledgerTransactionId") !== transactionId) {
+        const repairedAt = new Date().toISOString();
+        transaction.update(chargeRef, { ledgerTransactionId: transactionId,
+          ledgerPostedAt: charge.get("ledgerPostedAt") ?? repairedAt, updatedAt: repairedAt });
+        transaction.update(batchRef, { ledgerTransactionId: transactionId, updatedAt: repairedAt });
+      }
       return { id: transactionId, created: false };
     }
-    if (!accountSnapshot.exists || accountSnapshot.data()?.active === false) {
-      throw new Error("A conta bancária de destino da Cobrança Inter não existe ou está inativa.");
+    if (charge.get("ledgerTransactionId") || batch.get("ledgerTransactionId")) {
+      throw new Error("A contabilização anterior do depósito Inter deve ser verificada.");
+    }
+    const receiptDate = input.detail.cobranca.dataSituacao;
+    const receiptDay = receiptDate && /^\d{4}-\d{2}-\d{2}$/.test(receiptDate) ? receiptDate
+      : receiptDate && Number.isFinite(Date.parse(receiptDate))
+        ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Belem", dateStyle: "short" }).format(new Date(receiptDate)) : undefined;
+    const proof = readCanonicalCredit(receipt.get("evidence"));
+    const requestIdentity = creditIdentity(accountRef.id, { codigoSolicitacao: input.detail.cobranca.codigoSolicitacao });
+    if (receipt.exists && (!proof || receipt.get("accountId") !== accountRef.id || receipt.get("workspaceId") !== workspace
+      || receipt.get("depositId") !== transactionId || proof.amountCents !== input.batch.totalCents || proof.date !== receiptDay
+      || proof.identity.codigoSolicitacao?.key !== requestIdentity.codigoSolicitacao.key)) return null;
+    const history = await checkInterCreditHistory(transaction, accountRef.id, proof?.identity ?? requestIdentity);
+    if (history !== "clear") {
+      transaction.update(chargeRef, { ledgerReviewReason: history === "overlap" ? "inter_credit_history_overlap" : "ledger_index_incomplete",
+        ledgerReviewRequestedAt: Timestamp.now() });
+      return null;
+    }
+    const credit = await prepareInterCredit(transaction, {
+      accountId: accountSnapshot.id, amount: input.batch.totalCents / 100, origin: "deposit", occurrenceId: transactionId,
+      statementDate: receiptDay, requestCode: input.detail.cobranca.codigoSolicitacao,
+    });
+    if (credit.reason) {
+      credit.recordReview?.();
+      transaction.update(chargeRef, {
+        ledgerReviewReason: credit.reason, ledgerReviewRequestedAt: Timestamp.now(),
+      });
+      return null;
+    }
+    if (credit.decisionIds.length && await interCreditWindowBlocks(transaction, accountRef.id, { decisionIds: credit.decisionIds })) {
+      return null;
     }
     const account = accountSnapshot.data() ?? {};
     const paidAtRaw = input.detail.cobranca.dataSituacao;
-    const paidAt = paidAtRaw && !Number.isNaN(new Date(paidAtRaw).getTime())
-      ? new Date(paidAtRaw)
-      : new Date();
+    const paidAt = paidAtRaw && /^\d{4}-\d{2}-\d{2}$/.test(paidAtRaw)
+      ? new Date(`${paidAtRaw}T12:00:00-03:00`)
+      : paidAtRaw && !Number.isNaN(new Date(paidAtRaw).getTime()) ? new Date(paidAtRaw) : new Date();
     const now = Timestamp.now();
-    transaction.create(transactionRef, {
+    const ledgerDocument = {
+      ...(credit.decisionIds.length ? { interCreditDecisionIds: credit.decisionIds } : {}),
       type: "transfer_in",
       direction: "in",
       accountId: accountSnapshot.id,
@@ -363,10 +420,14 @@ async function ensureCashDepositLedgerEntry(input: {
       codigoSolicitacao: input.cobranca.codigoSolicitacao,
       createdBy: "inter-reconciliation",
       createdAt: now,
-    });
+    };
+    credit.claim();
+    transaction.create(transactionRef, ledgerDocument);
+    indexNewInterCashDepositLedger(transaction, accountSnapshot.id, transactionId, ledgerDocument);
     transaction.set(financialDbAdmin.collection(COBRANCAS).doc(input.cobranca.id), {
       ledgerTransactionId: transactionId,
       ledgerPostedAt: now.toDate().toISOString(),
+      ledgerReviewReason: null,
       updatedAt: now.toDate().toISOString(),
     }, { merge: true });
     transaction.set(financialDbAdmin.collection(BATCHES).doc(input.batch.id), {
@@ -477,7 +538,9 @@ async function relatedBatchStates(
   return states;
 }
 
-async function applyInterDetail(cobrancaId: string, detail: InterCobrancaDetail) {
+type RefreshScope = { workspaceId: string; batchId: string; assertAccess: (batch: CashDepositBatch) => void };
+
+async function applyInterDetail(cobrancaId: string, detail: InterCobrancaDetail, scope?: RefreshScope) {
   const cobrancaRef = financialDbAdmin.collection(COBRANCAS).doc(cobrancaId);
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
     const cobrancaSnapshot = await transaction.get(cobrancaRef);
@@ -487,6 +550,12 @@ async function applyInterDetail(cobrancaId: string, detail: InterCobrancaDetail)
     const batchSnapshot = await transaction.get(batchRef);
     if (!batchSnapshot.exists) throw new Error("Bloco vinculado à cobrança não encontrado.");
     const batch = normalizeCashDepositBatch(snapshotValue<CashDepositBatch>(batchSnapshot));
+    if (cobranca.workspaceId !== batch.workspaceId || (scope && (scope.workspaceId !== WORKSPACE_ID
+      || cobranca.workspaceId !== scope.workspaceId || batchSnapshot.id !== scope.batchId || batch.interCobrancaId !== cobrancaId
+      || detail.cobranca.codigoSolicitacao !== cobranca.codigoSolicitacao))) {
+      throw new Error("O bloco e a Cobrança Inter pertencem a contextos diferentes.");
+    }
+    scope?.assertAccess(batch);
     const countingSessionRef = batch.countingSessionId
       ? financialDbAdmin.collection("cashCountingSessions").doc(batch.countingSessionId)
       : null;
@@ -522,7 +591,7 @@ async function applyInterDetail(cobrancaId: string, detail: InterCobrancaDetail)
 
     const now = new Date().toISOString();
     const fields = detailFields(detail);
-    if (mapping.status === "paid" && fields.valorTotalRecebidoCents !== cobranca.valorNominalCents) {
+    if (mapping.status === "paid" && strictCreditCents(detail.cobranca.valorTotalRecebido) !== cobranca.valorNominalCents) {
       throw new Error("O valor recebido pelo Inter diverge do valor nominal; a baixa foi bloqueada.");
     }
     const cobrancaUpdate: Partial<InterCobrancaDocument> = {
@@ -645,13 +714,16 @@ async function applyInterDetail(cobrancaId: string, detail: InterCobrancaDetail)
   return result;
 }
 
-export async function refreshInterCobranca(cobrancaId: string) {
+export async function refreshInterCobranca(cobrancaId: string, scope?: RefreshScope) {
   const snapshot = await financialDbAdmin.collection(COBRANCAS).doc(cobrancaId).get();
   if (!snapshot.exists) throw new Error("Cobrança Inter não encontrada.");
   const cobranca = snapshotValue<InterCobrancaDocument>(snapshot);
   if (!cobranca.codigoSolicitacao) throw new Error("A cobrança ainda não possui codigoSolicitacao.");
+  if (scope && (scope.workspaceId !== WORKSPACE_ID || cobranca.workspaceId !== scope.workspaceId || cobranca.batchId !== scope.batchId)) {
+    throw new Error("O bloco e a Cobrança Inter pertencem a contextos diferentes.");
+  }
   const detail = await retrieveCobranca(cobranca.codigoSolicitacao);
-  const result = await applyInterDetail(cobranca.id, detail);
+  const result = await applyInterDetail(cobranca.id, detail, scope);
   await writeEvent({
     workspaceId: cobranca.workspaceId,
     interCobrancaId: cobranca.id,

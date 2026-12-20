@@ -41,16 +41,20 @@ function conversionFactor(product: DocumentData, base: DocumentData): number | n
 }
 
 /** Unit relationship independent of the supply mode of each ingredient. */
-export async function loadSupplyMap(db: Firestore): Promise<Map<string, Set<string>>> {
+function inWorkspace(data: DocumentData | undefined, workspaceId?: string) {
+  return !workspaceId || (data?.workspaceId ?? 'coala') === workspaceId;
+}
+
+export async function loadSupplyMap(db: Firestore, workspaceId?: string): Promise<Map<string, Set<string>>> {
   const [unitDocs, groupDocs] = await Promise.all([
     boundedDocs(db.collection('dp_units'), 'dp_units'),
     boundedDocs(db.collection('dp_unitGroups'), 'dp_unitGroups'),
   ]);
-  const groups = new Map(groupDocs.map(doc => [doc.id, doc.get('suppliedGroupIds') as string[] | undefined]));
+  const groups = new Map(groupDocs.filter(doc => inWorkspace(doc.data(), workspaceId)).map(doc => [doc.id, doc.get('suppliedGroupIds') as string[] | undefined]));
   const units: Array<{ kioskId: string; groupId: string; role: string }> = [];
   for (const doc of unitDocs) {
     const data = doc.data();
-    if (data.isArchived || data.externalSource !== 'kiosk' || typeof data.externalId !== 'string') continue;
+    if (!inWorkspace(data, workspaceId) || data.isArchived || data.externalSource !== 'kiosk' || typeof data.externalId !== 'string') continue;
     units.push({ kioskId: data.externalId, groupId: String(data.groupId ?? ''), role: data.stockRole ?? 'commercial' });
   }
   const map = new Map<string, Set<string>>();
@@ -65,7 +69,7 @@ export async function loadSupplyMap(db: Firestore): Promise<Map<string, Set<stri
   return map;
 }
 
-async function loadReports(db: Firestore, start: string, end: string, kioskIds?: Set<string>): Promise<Report[]> {
+async function loadReports(db: Firestore, start: string, end: string, kioskIds?: Set<string>, workspaceId?: string): Promise<Report[]> {
   const years = [...new Set([Number(start.slice(0, 4)), Number(end.slice(0, 4))])];
   const reports: Report[] = [];
   for (const year of years) {
@@ -80,7 +84,7 @@ async function loadReports(db: Firestore, start: string, end: string, kioskIds?:
       const data = doc.data();
       const day = Number(data.day ?? doc.id.match(/_\d{4}_\d{2}_(\d{1,2})$/)?.[1]);
       const date = `${data.year}-${String(data.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      return date >= start && date <= end;
+      return inWorkspace(data, workspaceId) && date >= start && date <= end;
     });
     for (let offset = 0; offset < docs.length; offset += 100) {
       const chunk = docs.slice(offset, offset + 100);
@@ -97,6 +101,7 @@ async function loadReports(db: Firestore, start: string, end: string, kioskIds?:
         const date = `${data.year}-${String(data.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         if (!data.kioskId || !Number.isInteger(day) || day < 1 || day > 31 || date < start || date > end) continue;
         const sale = sales[i].data();
+        if (!inWorkspace(sale, workspaceId) || !inWorkspace(states[i].data(), workspaceId)) continue;
         const diag = sale?.syncDiagnostics;
         const quality = data.consumptionQuality;
         let usable = Boolean(sale?.reconciliationStatus === 'verified' &&
@@ -128,12 +133,24 @@ async function loadReports(db: Firestore, start: string, end: string, kioskIds?:
   return reports;
 }
 
-async function loadFirstReportDates(db: Firestore, kioskIds: Set<string>, fallback: string) {
+async function loadFirstReportDates(db: Firestore, kioskIds: Set<string>, fallback: string, workspaceId?: string) {
   const dates = new Map<string, string>();
   for (const kioskId of kioskIds) {
-    const first = await db.collection('consumptionReports').where('kioskId', '==', kioskId)
-      .orderBy('year').orderBy('month').orderBy('day').limit(1).get();
-    const value = first.docs[0]?.data();
+    // Legacy Coala reports can lack workspaceId. Select the first eligible row,
+    // not the first global row, and never infer a start date from a truncated scan.
+    const ordered = db.collection('consumptionReports').where('kioskId', '==', kioskId)
+      .orderBy('year').orderBy('month').orderBy('day');
+    let page = await ordered.limit(1).get();
+    let value: DocumentData | undefined = page.docs[0]?.data();
+    if (value && !inWorkspace(value, workspaceId)) {
+      value = undefined;
+      for (let i = 0; i < 4; i++) {
+        page = await ordered.startAfter(page.docs[page.size - 1]).limit(25).get();
+        value = page.docs.find(doc => inWorkspace(doc.data(), workspaceId))?.data();
+        if (value || page.size < 25) break;
+        if (i === 3) throw new Error('Limite de leitura da primeira data atingido. Recálculo pendente.');
+      }
+    }
     const date = value && Number.isInteger(value.day) && value.day > 0
       ? `${value.year}-${String(value.month).padStart(2, '0')}-${String(value.day).padStart(2, '0')}`
       : fallback;
@@ -142,7 +159,7 @@ async function loadFirstReportDates(db: Firestore, kioskIds: Set<string>, fallba
   return dates;
 }
 
-async function loadTransfers(db: Firestore, start: string, end: string, products: Map<string, ProductInfo>) {
+async function loadTransfers(db: Firestore, start: string, end: string, products: Map<string, ProductInfo>, workspaceId?: string) {
   const lower = `${start}T03:00:00.000Z`;
   const upper = new Date(Date.parse(`${end}T03:00:00.000Z`) + 86_400_000).toISOString();
   const [strings, timestamps] = await Promise.all([
@@ -160,7 +177,7 @@ async function loadTransfers(db: Firestore, start: string, end: string, products
   const invalid = new Set<string>();
   for (const doc of docs) {
     const movement = doc.data();
-    if (movement.type !== 'TRANSFERENCIA_ENTRADA' || movement.reverted === true || !movement.toKioskId) continue;
+    if (!inWorkspace(movement, workspaceId) || movement.type !== 'TRANSFERENCIA_ENTRADA' || movement.reverted === true || !movement.toKioskId) continue;
     const product = products.get(movement.productId);
     if (!product) continue; // It belongs to a different ingredient in a scoped recalculation.
     if (!movement.activityId || product.factor === null || !Number.isFinite(movement.quantityChange) || movement.quantityChange <= 0) {
@@ -179,17 +196,26 @@ async function loadTransfers(db: Firestore, start: string, end: string, products
 export type RecalculationSummary = { updated: number; pending: number; zeroedCd: number; skippedArchived: number };
 export async function runMinimumStockRecalculation(
   db: Firestore, now: Date, baseProductId?: string, enabled = true,
+  scope?: { workspaceId: string; units: ReadonlySet<string> },
 ): Promise<RecalculationSummary> {
   const start = historyStart(now), end = historyEnd(now);
   const [bases, supplyMap] = await Promise.all([
     baseProductId
       ? db.collection('baseProducts').doc(baseProductId).get().then(doc => doc.exists ? [doc] : [])
       : boundedDocs(db.collection('baseProducts'), 'baseProducts'),
-    loadSupplyMap(db),
+    loadSupplyMap(db, scope?.workspaceId),
   ]);
+  if (scope) {
+    if (!baseProductId || bases.some(doc => doc.get('workspaceId') !== scope.workspaceId)) throw new Error('Insumo fora do ambiente.');
+    for (const [id, served] of supplyMap) {
+      if (!scope.units.has(id)) supplyMap.delete(id);
+      else for (const unit of served) if (!scope.units.has(unit)) served.delete(unit);
+    }
+  }
   const kioskFilter = baseProductId ? new Set<string>() : undefined;
   if (kioskFilter) for (const doc of bases) {
     for (const id of Object.keys(doc.data()?.stockLevels ?? {})) {
+      if (scope && !scope.units.has(id)) continue;
       kioskFilter.add(id);
       for (const served of supplyMap.get(id) ?? []) kioskFilter.add(served);
     }
@@ -198,21 +224,22 @@ export async function runMinimumStockRecalculation(
     boundedDocs(baseProductId
       ? db.collection('products').where('baseProductId', '==', baseProductId)
       : db.collection('products'), 'products'),
-    loadReports(db, start, end, kioskFilter),
+    loadReports(db, start, end, kioskFilter, scope?.workspaceId),
   ]);
   const basesById = new Map(bases.map(doc => [doc.id, doc.data()]));
   const products = new Map<string, ProductInfo>();
   for (const doc of productDocs) {
     const data = doc.data(), base = basesById.get(data.baseProductId);
+    if (!inWorkspace(data, scope?.workspaceId)) throw new Error('Produto fora do ambiente.');
     if (base) products.set(doc.id, { baseProductId: data.baseProductId, factor: conversionFactor(data, base) });
   }
-  const transferData = await loadTransfers(db, start, end, products);
+  const transferData = await loadTransfers(db, start, end, products, scope?.workspaceId);
   const transfers = transferData.entries;
   const reportByKiosk = new Map<string, Report[]>(), transferByKiosk = new Map<string, Transfer[]>();
   for (const report of reports) reportByKiosk.set(report.kioskId, [...(reportByKiosk.get(report.kioskId) ?? []), report]);
   for (const transfer of transfers) transferByKiosk.set(transfer.kioskId, [...(transferByKiosk.get(transfer.kioskId) ?? []), transfer]);
   const servedIds = new Set([...supplyMap.values()].flatMap(ids => [...ids]));
-  const firstReportDates = await loadFirstReportDates(db, servedIds, start);
+  const firstReportDates = await loadFirstReportDates(db, servedIds, start, scope?.workspaceId);
   let batch = db.batch(), writes = 0;
   const summary: RecalculationSummary = { updated: 0, pending: 0, zeroedCd: 0, skippedArchived: 0 };
   for (const doc of bases) {
@@ -223,6 +250,7 @@ export async function runMinimumStockRecalculation(
     const kioskIds = new Set<string>([...Object.keys(levels), ...reportByKiosk.keys(), ...transferByKiosk.keys(), ...supplyMap.keys()]);
     const updatePayload: Record<string, unknown> = {};
     for (const kioskId of kioskIds) {
+      if (scope && !scope.units.has(kioskId)) continue;
       const level = levels[kioskId] ?? {}, isSupply = supplyMap.has(kioskId);
       const served = isSupply ? [...supplyMap.get(kioskId)!].filter(id => levels[id]?.supplyMode !== 'direct') : [kioskId];
       const days: DemandDay[] = [];
@@ -286,6 +314,17 @@ export async function runMinimumStockRecalculation(
       if (result.calculationStatus === 'no_dependents') summary.zeroedCd++;
     }
     if (Object.keys(updatePayload).length) {
+      if (scope) {
+        const refs = [...scope.units].map(id => db.collection('kiosks').doc(id));
+        await db.runTransaction(async transaction => {
+          const currentUnits = await transaction.getAll(...refs);
+          if (currentUnits.some(unit => !unit.exists || unit.get('workspaceId') !== scope.workspaceId)) {
+            throw new Error('Unidade fora do ambiente.');
+          }
+          transaction.update(doc.ref, updatePayload, { lastUpdateTime: doc.updateTime });
+        });
+        continue;
+      }
       batch.update(doc.ref, updatePayload, { lastUpdateTime: doc.updateTime });
       writes++;
       if (writes === 400) { await batch.commit(); batch = db.batch(); writes = 0; }

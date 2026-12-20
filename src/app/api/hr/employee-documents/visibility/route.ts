@@ -1,58 +1,72 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
-
-import { assertHrAccess } from "@/features/hr/lib/server-access";
+import { z } from "zod";
+import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import { normalizeDocumentVisibilityConfig } from "@/lib/hr/employee-document-access";
-import type { DocumentVisibilityConfig, NormalizedFieldVisibility } from "@/types/rh";
+import { AppError } from "@/lib/observability/app-error";
+import { createStandardSecurityEnforcer } from "@/lib/security/enforcer";
+import { toRouteAccessError } from "@/lib/security/route-access.server";
+import { defineSecurityContract } from "@/lib/security/route-contract";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import type { DocumentVisibilityConfig } from "@/types/rh";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const VISIBILITIES = new Set<NormalizedFieldVisibility>(["public", "restricted_partial", "restricted_total", "confidential"]);
+const levels = z.record(z.string().min(1).max(160).regex(/^[\w-]+$/), z.enum([
+  "public", "restricted_partial", "restricted_total", "confidential",
+]));
+const schema = z.object({
+  version: z.literal("coala-rh-documents-v1"),
+  categories: levels,
+  document_types: levels,
+}).strict();
 
-function cleanMap(value: unknown) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .filter(([key, visibility]) => key.trim() && VISIBILITIES.has(visibility as NormalizedFieldVisibility))
-      .map(([key, visibility]) => [key.trim(), visibility as NormalizedFieldVisibility]),
-  );
+type Context = { params: Promise<Record<string, never>> };
+function visibilityRoute(method: "GET" | "PUT") {
+  const read = method === "GET";
+  const contract = defineSecurityContract({
+    schemaVersion: 1, version: 1,
+    id: read ? "hr.document-visibility.read" : "hr.document-visibility.update",
+    surface: { method, path: "/api/hr/employee-documents/visibility" },
+    exposure: "authenticated", identity: { kind: "active-user" },
+    authorization: { kind: "custom", strategy: read ? "collaborators-edit" : "default-admin" },
+    resourceScope: { kind: "none" }, // Política global, independente da unidade do colaborador.
+    input: { kind: "none" },
+    effects: read ? { mode: "read", audit: "none" } : { mode: "write", audit: "server-authoritative" },
+    errorExposure: "sanitized",
+  });
+  const enforcer = createStandardSecurityEnforcer<NextRequest, Context, unknown, ServerUserContext>(contract, {
+    authenticate: ({ request }) => requireUser(request).catch(cause => { throw toRouteAccessError(cause, "DOCUMENT_VISIBILITY"); }),
+    authorize: ({ actor }) => {
+      if (actor.isDefaultAdmin || (read && actor.permissions.dp.collaborators.edit)) return;
+      throw new AppError({ code: "DOCUMENT_VISIBILITY_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Sem permissão para esta configuração." });
+    },
+  });
+  return { contract, enforcer };
 }
 
-export async function GET(request: NextRequest) {
-  try {
-    await assertHrAccess(request, "manage");
-    const snap = await hrDbAdmin.collection("schema").doc("field_map").get();
-    return NextResponse.json({
-      documentVisibility: normalizeDocumentVisibilityConfig(snap.get("document_visibility") as DocumentVisibilityConfig | undefined),
-    });
-  } catch (cause) {
-    return NextResponse.json({ error: cause instanceof Error ? cause.message : "Falha ao carregar visibilidade." }, { status: 403 });
-  }
-}
+export const GET = secureRoute(visibilityRoute("GET"), async () => {
+  const snap = await hrDbAdmin.collection("schema").doc("field_map").get();
+  return NextResponse.json({
+    documentVisibility: normalizeDocumentVisibilityConfig(snap.get("document_visibility") as DocumentVisibilityConfig | undefined),
+  }, { headers: { "Cache-Control": "private, no-store" } });
+});
 
-export async function PUT(request: NextRequest) {
-  try {
-    const access = await assertHrAccess(request, "manage");
-    const body = await request.json().catch(() => ({}));
-    const documentVisibility = normalizeDocumentVisibilityConfig({
-      version: "coala-rh-documents-v1",
-      categories: cleanMap(body?.categories),
-      document_types: cleanMap(body?.document_types),
-    });
-    const now = Timestamp.now();
-    const ref = hrDbAdmin.collection("schema").doc("field_map");
-    await ref.set({ document_visibility: documentVisibility, updated_at: now, updated_by: access.decoded.uid }, { merge: true });
-    await ref.collection("audit").add({
-      action: "DOCUMENT_VISIBILITY_UPDATED",
-      actorId: access.decoded.uid,
-      actorName: access.actorName,
-      documentVisibility,
-      at: now,
-    });
-    return NextResponse.json({ ok: true, documentVisibility });
-  } catch (cause) {
-    return NextResponse.json({ error: cause instanceof Error ? cause.message : "Falha ao salvar visibilidade." }, { status: 403 });
-  }
-}
+export const PUT = secureRoute(visibilityRoute("PUT"), async ({ request, security: { actor } }) => {
+  const parsed = schema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) throw new AppError({ code: "DOCUMENT_VISIBILITY_INVALID", kind: "VALIDATION", safeMessage: "Configuração inválida." });
+  const documentVisibility = normalizeDocumentVisibilityConfig(parsed.data);
+  const now = Timestamp.now();
+  const ref = hrDbAdmin.collection("schema").doc("field_map");
+  const batch = hrDbAdmin.batch();
+  batch.set(ref, { document_visibility: documentVisibility, updated_at: now, updated_by: actor.decoded.uid },
+    { mergeFields: ["document_visibility", "updated_at", "updated_by"] });
+  batch.create(ref.collection("audit").doc(), {
+    action: "DOCUMENT_VISIBILITY_UPDATED", actorId: actor.decoded.uid,
+    actorName: actor.userDoc.username ?? actor.decoded.uid, documentVisibility, at: now,
+  });
+  await batch.commit();
+  return NextResponse.json({ ok: true, documentVisibility });
+});

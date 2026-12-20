@@ -1,16 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
+import { NextResponse } from "next/server";
 import type { Firestore } from "firebase-admin/firestore";
 
-import { requireInstagramSchedulerAccess } from "@/features/instagram-scheduler/access.server";
 import { serializeInstagramSchedule } from "@/features/instagram-scheduler/serialize.server";
-import { requireUser } from "@/lib/auth-server";
 import {
   legacyMarketingDbAdmin,
   marketingDbAdmin,
   shouldReadLegacyMarketingDatabase,
 } from "@/lib/firebase-marketing-admin";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,16 +44,11 @@ async function listWorkspaceScheduleFrom(db: Firestore, workspaceId: string) {
   }
 }
 
-export const GET = withApiErrorHandling(
-  {
-    source: "api",
-    operation: "listInstagramSchedule",
-    routeOrJob: "/api/integrations/instagram/schedule",
-  },
-  async (request: NextRequest) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
-
+export const GET = secureRoute({
+  ...employeeRoute("GET", "/api/integrations/instagram/schedule", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "listInstagramSchedule" },
+}, async ({ security }) => {
+    const context = security.actor;
     const [currentDocs, legacyDocs] = await Promise.all([
       listWorkspaceScheduleFrom(marketingDbAdmin, context.workspace_id),
       shouldReadLegacyMarketingDatabase()
@@ -71,23 +66,16 @@ export const GET = withApiErrorHandling(
       { items: docs.map(serializeInstagramSchedule) },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  },
-);
+});
 
-export const POST = withApiErrorHandling(
-  {
-    source: "api",
-    operation: "createInstagramSchedule",
-    routeOrJob: "/api/integrations/instagram/schedule",
-  },
-  async (request: NextRequest) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
+export const POST = secureRoute({
+  ...employeeRoute("POST", "/api/integrations/instagram/schedule", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "createInstagramSchedule" },
+}, async () => {
     throw new AppError({
       code: "INSTAGRAM_EDITORIAL_POST_REQUIRED",
       kind: "CONFLICT",
       safeMessage: "Crie o post em Planejado e conclua as aprovações antes de agendar.",
       reportable: false,
     });
-  },
-);
+});

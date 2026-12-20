@@ -1,16 +1,14 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { db } from '@/lib/firebase';
 import { collection, getDocs } from 'firebase/firestore';
 import { type ProductSimulation, type ProductSimulationItem, type BaseProduct } from '@/types';
-import { verifyAuth } from '@/lib/verify-auth';
 
-export async function GET(req: NextRequest) {
-  try {
-    await verifyAuth(req);
-  } catch {
-    return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
-  }
+
+export const GET = secureRoute(employeeRoute("GET", "/api/mercadorias", "mercadorias-get", a => a.isDefaultAdmin || Boolean(a.permissions.commercial.technicalSheets.view)), async () => {
+
 
   try {
     // 1. Fetch all necessary data in parallel
@@ -50,4 +48,4 @@ export async function GET(req: NextRequest) {
     console.error("Error fetching mercadorias API:", error);
     return NextResponse.json({ error: 'Failed to fetch data' }, { status: 500 });
   }
-}
+});

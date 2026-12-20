@@ -1,20 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import { listFinancialInboxMessages } from "@/features/financial/inbox/repository.server";
-import { requireUser } from "@/lib/auth-server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { financialRoute } from "@/features/financial/lib/financial-route.server";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "list-financial-inbox",
-  routeOrJob: "/api/financial/inbox",
-}, async (request: NextRequest) => {
-  const actor = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "FINANCIAL_INBOX_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute(financialRoute("inbox.list"), async ({ request, security }) => {
+  const actor = security.actor;
+
   if (!actor.isDefaultAdmin && (!actor.permissions.financial?.view || !actor.permissions.financial?.inbox?.view)) {
     throw new AppError({
       code: "FINANCIAL_INBOX_LIST_FORBIDDEN",

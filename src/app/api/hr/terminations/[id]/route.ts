@@ -1,44 +1,19 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import {
-  approvePjTerminationAgreement,
-  assertTerminationVisible,
-  auditTerminationDocuments,
-  completeEmployeeResignation,
-  completeTerminationOperations,
-  completeTermination,
-  decideTerminationNotice,
-  getTermination,
-  listTerminationEvents,
-  prepareTerminationPayment,
-  formalizeEmployerDismissalNoticeRefusal,
-  generatePjTerminationAgreement,
-  reconcileTerminationProviderState,
-  reviewTerminationLetter,
-  revokeTerminationAccess,
-  retryEmployerDismissalNotice,
-  sendTerminationEmployeePackage,
-  sendTerminationToAccountant,
-  sendTerminationDocumentsForSignature,
-  sendPjTerminationAgreementForSignature,
-  syncTerminationPayment,
-  syncTerminationUniformReturn,
-  terminationContext,
-  terminationForViewer,
-  updateTerminationStep,
-  validateTerminationRequest,
-} from "@/features/hr/termination/server";
+import { approvePjTerminationAgreement, assertTerminationVisible, auditTerminationDocuments, completeEmployeeResignation, completeTerminationOperations, completeTermination, decideTerminationNotice, getTermination, listTerminationEvents, prepareTerminationPayment, formalizeEmployerDismissalNoticeRefusal, generatePjTerminationAgreement, reconcileTerminationProviderState, reviewTerminationLetter, revokeTerminationAccess, retryEmployerDismissalNotice, sendTerminationEmployeePackage, sendTerminationToAccountant, sendTerminationDocumentsForSignature, sendPjTerminationAgreementForSignature, syncTerminationPayment, syncTerminationUniformReturn, terminationContext, terminationForViewer, updateTerminationStep, validateTerminationRequest } from "@/features/hr/termination/server";
 import { pjTerminationAgreementGenerateSchema } from "@/features/hr/termination/schemas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function responseError(error: unknown) {
-  const message = error instanceof Error ? error.message : "Falha ao processar desligamento.";
-  return NextResponse.json({ error: message }, { status: /permissão|autenticad/i.test(message) ? 403 : 400 });
+  const message = "Falha ao processar desligamento.";
+  return NextResponse.json({ error: message }, { status: error instanceof Error && /permissão|autenticad/i.test(error.message) ? 403 : 400 });
 }
 
-export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>("GET", "/api/hr/terminations/[id]", "hr-terminations-id-get", a => Boolean(a.decoded.uid && a.userDoc.id)), async ({ request, routeContext: { params } }) => {
   try {
     const context = await terminationContext(request);
     const { id } = await params;
@@ -48,9 +23,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     await assertTerminationVisible(context, process);
     return NextResponse.json({ process: terminationForViewer(context, process), events: await listTerminationEvents(id) });
   } catch (error) { return responseError(error); }
-}
+});
 
-export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>("PATCH", "/api/hr/terminations/[id]", "hr-terminations-id-patch", a => Boolean(a.decoded.uid && a.userDoc.id)), async ({ request, routeContext: { params } }) => {
   try {
     const context = await terminationContext(request);
     const { id } = await params;
@@ -150,4 +125,4 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     else throw new Error("Ação inválida.");
     return NextResponse.json({ process });
   } catch (error) { return responseError(error); }
-}
+});

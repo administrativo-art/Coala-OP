@@ -1,4 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import {
   jobDepartmentCreateSchema,
@@ -6,7 +11,6 @@ import {
   stripUndefined,
 } from "@/features/hr/lib/schemas";
 import {
-  assertHrAccess,
   serializeHrValue,
 } from "@/features/hr/lib/server-access";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
@@ -14,16 +18,17 @@ import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/departments", "hr.view", hrPermission("view"),
+), async () => {
   try {
-    await assertHrAccess(request, "view");
     const snapshot = await hrDbAdmin
       .collection("jobDepartments")
       .orderBy("name")
       .get();
 
     return NextResponse.json({
-      departments: snapshot.docs.map((doc) => ({
+      departments: snapshot.docs.filter(doc => localWorkspaceRecord(doc.data())).map((doc) => ({
         id: doc.id,
         ...((serializeHrValue(doc.data()) as Record<string, unknown>) ?? {}),
       })),
@@ -39,17 +44,19 @@ export async function GET(request: NextRequest) {
       { status: 403 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/hr/departments", "hr.manage", hrPermission("manage"),
+), async ({ request }) => {
   try {
-    await assertHrAccess(request, "manage");
     const payload = normalizeJobDepartmentInput(
       jobDepartmentCreateSchema.parse(await request.json())
     );
     const now = new Date().toISOString();
     const data = stripUndefined({
       ...payload,
+      workspaceId: WORKSPACE_ID,
       createdAt: now,
       updatedAt: now,
     });
@@ -78,4 +85,4 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-}
+});

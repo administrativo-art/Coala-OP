@@ -3,8 +3,9 @@
 
 import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { type Entity } from '@/types';
+import { WORKSPACE_ID } from '@/lib/workspace';
 import { db } from '@/lib/firebase';
-import { collection, onSnapshot, query } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { useAuth } from '@/hooks/use-auth';
 import { canViewPurchasing } from '@/lib/purchasing-permissions';
 
@@ -38,9 +39,9 @@ export function EntitiesProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const q = query(collection(db, "entities"));
+    const q = query(collection(db, "entities"), where("workspaceId", "==", WORKSPACE_ID));
     const unsubscribe = onSnapshot(q, (querySnapshot) => {
-        const entitiesData = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Entity));
+        const entitiesData = querySnapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as Entity));
         setEntities(entitiesData.sort((a,b) => a.name.localeCompare(b.name)));
         setLoading(false);
     }, (error) => {
@@ -64,7 +65,7 @@ export function EntitiesProvider({ children }: { children: React.ReactNode }) {
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao adicionar pessoa ou empresa.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao adicionar pessoa ou empresa.');
     }
     const payload = await response.json();
     return String(payload.id);
@@ -84,7 +85,7 @@ export function EntitiesProvider({ children }: { children: React.ReactNode }) {
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao atualizar pessoa ou empresa.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao atualizar pessoa ou empresa.');
     }
   }, [firebaseUser]);
 
@@ -97,7 +98,7 @@ export function EntitiesProvider({ children }: { children: React.ReactNode }) {
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao excluir pessoa ou empresa.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao excluir pessoa ou empresa.');
     }
   }, [firebaseUser]);
   

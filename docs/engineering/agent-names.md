@@ -7,6 +7,7 @@ Os nomes identificam responsabilidades; não definem personalidade ou estilo. A 
 | Nome | Papel | Configuração |
 | --- | --- | --- |
 | Capitão Nemo | Recebe demandas, identifica o departamento responsável e acompanha o resultado | `docs/engineering/nemo-routing.md` e `workspace/AGENTS.md` |
+| Advisor | Assessoria transversal de estratégia, risco e evidências, sem execução ou aprovação | `advisor` no Codex e no Claude Code |
 
 ## Departamento de Desenvolvimento e Tecnologia
 

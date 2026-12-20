@@ -183,7 +183,9 @@ function AuditForm({
   onRestart: () => Promise<void>,
 }) {
   const { products, getProductFullName } = useProducts();
-  const { user } = useAuth();
+  const { user, permissions, isDefaultAdmin } = useAuth();
+  const canApprove = isDefaultAdmin || permissions.stock.stockCount.approve || permissions.stock.audit.approve;
+  const canSave = isDefaultAdmin || permissions.stock.stockCount.perform || permissions.stock.audit.start;
   const [isSaving, setIsSaving] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
@@ -374,12 +376,12 @@ function AuditForm({
               </CardContent>
               <CardFooter>
                   <div className="flex justify-between items-center pt-4 border-t w-full">
-                  <Button type="button" variant="outline" onClick={handleCancelClick} disabled={isFinalizing || isSaving}>Cancelar contagem</Button>
+                  <Button type="button" variant="outline" onClick={handleCancelClick} disabled={!canApprove || isFinalizing || isSaving}>Cancelar contagem</Button>
                   <div className="flex gap-2">
-                       <Button type="button" variant="secondary" onClick={handleSaveAndExit} disabled={isSaving || isFinalizing}>
+                       <Button type="button" variant="secondary" onClick={handleSaveAndExit} disabled={!canSave || isSaving || isFinalizing}>
                            {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />} Salvar e sair
                        </Button>
-                       <Button type="button" onClick={handleFinalizeClick} disabled={isFinalizing || isSaving}><Check className="mr-2 h-4 w-4"/> Concluir contagem</Button>
+                       <Button type="button" onClick={handleFinalizeClick} disabled={!canApprove || isFinalizing || isSaving}><Check className="mr-2 h-4 w-4"/> Concluir contagem</Button>
                   </div>
                   </div>
               </CardFooter>
@@ -645,7 +647,7 @@ export function StockSessionManagement({ showExportButton = false }: StockSessio
     return <AuditForm session={activeSession} onSave={handleSaveAndExit} onFinalize={handleFinalize} onCancel={handleCancelAudit} onClose={() => setActiveSession(null)} onRestart={() => handleStartSession(activeSession.kioskId, activeSession.id)} />;
   }
 
-  const canPerform = permissions.stock.stockCount.perform;
+  const canPerform = isDefaultAdmin || permissions.stock.stockCount.perform || permissions.stock.audit.start;
 
   return (
     <>

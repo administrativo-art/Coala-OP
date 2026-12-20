@@ -1,6 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
-import { assertHrAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { assertEmployeeUnitAccess } from "@/features/hr/lib/employee-document-access-server";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 
@@ -17,9 +20,11 @@ function obj(value: unknown): Record<string, unknown> {
   return s && typeof s === "object" && !Array.isArray(s) ? (s as Record<string, unknown>) : {};
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/employee-documents/batches", "hr.manage", hrPermission("manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertHrAccess(request, "manage");
+    const access = hrActor(security.actor);
     const employeeId = request.nextUrl.searchParams.get("employeeId")?.trim();
     if (!employeeId) return error("Colaborador não informado.");
     await assertEmployeeUnitAccess(access, employeeId);
@@ -40,4 +45,4 @@ export async function GET(request: NextRequest) {
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao listar lotes pendentes.", 403);
   }
-}
+});

@@ -26,6 +26,9 @@ test("comparação: catálogo de centros respeita todas as unidades e não alter
     unitIds: index === 1 ? ["comparison-a", "comparison-b"] : [index === 2 ? "comparison-b" : "comparison-a"] })));
   try {
     const restricted = { ...actor, isDefaultAdmin: false, userDoc: { id: "comparison-reader", unitIds: ["comparison-a"] } };
+    const outside = db.collection("resultCenters").doc("comparison-other-workspace");
+    await outside.set({ workspaceId: "other", name: "Centro externo", unitIds: ["comparison-a"] });
+    refs.push(outside);
     const before = (await refs[0].get()).updateTime;
     const scoped = await listBudgetComparisonCenters(restricted);
     assert.deepEqual(scoped, { allUnits: false, centers: [{ id: refs[0].id, name: "Centro 0" }, { id: refs[3].id, name: "Centro 3" }] });
@@ -60,6 +63,13 @@ test("Projetos: cronograma, vínculo exclusivo, encerramento concorrente, revis�
       assert.equal((await read()).originalCashPlan.stages.length, 2);
       await assert.rejects(linkProjectExpense(created.id, expense.id, "test"));
       await assert.rejects(linkProjectExpense(created.id, expense.id, "test", "missing"));
+      const { expensesForMonth } = await import("../../src/features/financial/budgets/service.server.ts");
+      await expense.update({ workspaceId: "other" });
+      assert.equal((await expensesForMonth("2026-10")).some(row => row.id === expense.id), false);
+      await assert.rejects(linkProjectExpense(created.id, expense.id, "test", "entry"), /não encontrado/);
+      assert.deepEqual((await read()).expenseIds, []);
+      await expense.update({ workspaceId: "coala" });
+      assert.equal((await expensesForMonth("2026-10")).some(row => row.id === expense.id), true);
       await linkProjectExpense(created.id, expense.id, "test", "entry");
       await linkProjectExpense(created.id, expense.id, "test", "entry");
       assert.equal((await read()).expenseIds.length, 1);
@@ -178,7 +188,14 @@ test("VT: persistência, claims concorrentes, cobertura, conversão atômica e c
     assert.equal((await sourceRef.get()).get("status"), "provisioned");
     await sourceRef.update({ notes: "Mudança concorrente" });
     await assert.rejects(convertForecastsToBudgets(conversion, actor, { fingerprint: stale.fingerprint, confirmed: true }));
+    await obligationRef.update({ workspaceId: "other" });
+    await assert.rejects(convertForecastsToBudgets(conversion, actor), /inconsistente/);
+    assert.equal((await obligationRef.get()).get("status"), "OPEN");
+    await obligationRef.update({ workspaceId: "coala" });
+    const outsider = db.collection("expenses").doc("foreign-series");
+    await outsider.set({ ...(await sourceRef.get()).data(), workspaceId: "other", obligationId: null });
     const preview = await convertForecastsToBudgets(conversion, actor);
+    await outsider.delete();
     assert.equal(preview.preview.forecastAmountCents, 42000);
     assert.equal(preview.preview.residualAfterCents, 840);
     const bankRequest = db.collection("bankPaymentRequests").doc("vtu-bank-block");
@@ -188,6 +205,11 @@ test("VT: persistência, claims concorrentes, cobertura, conversão atômica e c
     await bankRequest.delete(); // Synthetic emulator fixture only.
     const result = await convertForecastsToBudgets(conversion, actor, { fingerprint: preview.fingerprint, confirmed: true });
     assert.equal(result.converted, true);
+    const operation = db.collection("financialBudgetConversions").doc(result.operationId);
+    await operation.update({ workspaceId: "other" });
+    await assert.rejects(convertForecastsToBudgets(conversion, actor), /não encontrado/);
+    await operation.update({ workspaceId: "coala" });
+    assert.equal((await convertForecastsToBudgets(conversion, actor)).preview, undefined);
     assert.equal((await sourceRef.get()).get("status"), "cancelled");
     assert.equal((await sourceRef.get()).get("cancellationReason"), "MIGRATED_TO_BUDGET");
     assert.equal((await obligationRef.get()).get("status"), "CANCELLED");
@@ -281,4 +303,15 @@ test("VT: persistência, claims concorrentes, cobertura, conversão atômica e c
     assert.equal(second.find((item) => item.ruleId === rule.id).created, false);
     assert.equal((await getBudgetSummary(`${rule.id}_2026-11`, actor)).composition[0].expectedPurchaseDate, "2026-10-31");
   });
+});
+
+test("limite de despesas aplicado depois do escopo e legado nulo no banco dedicado", async () => {
+  const { localBudgetDocuments } = await import("../../src/features/financial/budgets/workspace.server.ts");
+  const rows = db.collection("expenses");
+  const refs = Array.from({ length: 510 }, (_, i) => String(i).padStart(3,"0")).map(k => rows.doc("workspace-limit-" + k));
+  try {
+    await Promise.all(refs.map((ref, index) => ref.set({ competenceMonth: "2097-03", workspaceId: index === 509 ? null : "other" })));
+    const docs = await localBudgetDocuments(rows.where("competenceMonth", "==", "2097-03"), 1);
+    assert.deepEqual(docs.map(doc => doc.id), [refs[509].id]);
+  } finally { await Promise.all(refs.map(ref => ref.delete())); }
 });

@@ -134,10 +134,11 @@ export function CollaboratorArchive() {
     return () => { sequence.current++; fileSequence.current++; window.removeEventListener("popstate", restore); };
   }, []);
 
+  const canReadVisibility = isDefaultAdmin || permissions.dp.collaborators.edit;
   const canManageGlobalPolicy = canManage && Boolean(user) && resolveUnitAccess(user ?? {}, { isDefaultAdmin }).allUnits;
   useEffect(() => {
-    if (canManage && new URLSearchParams(window.location.search).get("configureVisibility") === "1") setVisibilityOpen(true);
-  }, [canManage]);
+    if (canReadVisibility && new URLSearchParams(window.location.search).get("configureVisibility") === "1") setVisibilityOpen(true);
+  }, [canReadVisibility]);
   useEffect(() => {
     if (!firebaseUser || !canViewTeam) return;
     let cancelled = false;
@@ -296,7 +297,7 @@ export function CollaboratorArchive() {
   }
   /** Documento enviado ao DP (não gerado nem da admissão): pode ser publicado, ter status e ser classificado. */
   const managedUpload = (document: ArchiveDocument) => full && canManage && document.source !== "generated" && document.source !== "onboarding";
-  const visibilityDialog = <EmployeeDocumentVisibilityDialog open={visibilityOpen} onClose={() => { setVisibilityOpen(false); const url = new URL(window.location.href); if (url.searchParams.has("configureVisibility")) { url.searchParams.delete("configureVisibility"); window.history.replaceState(null, "", url); } }} />;
+  const visibilityDialog = canReadVisibility && <EmployeeDocumentVisibilityDialog key={user?.id} open={visibilityOpen} onClose={() => { setVisibilityOpen(false); const url = new URL(window.location.href); if (url.searchParams.has("configureVisibility")) { url.searchParams.delete("configureVisibility"); window.history.replaceState(null, "", url); } }} />;
   const terms = useMemo(() => parseArchiveSearch(search), [search]);
   const fileEntry = (document: ArchiveDocument, withLocation: boolean): ArchiveEntry => {
     const previewable = document.source === "generated" ? Boolean(document.pdfAvailable) : archivePreviewable(document.mimeType ?? undefined);
@@ -335,7 +336,7 @@ export function CollaboratorArchive() {
           </div>
           {canManage && <div className="flex flex-wrap items-center gap-2">
             {canManageGlobalPolicy && <PublicationPolicyControl firebaseUser={firebaseUser} />}
-            <Button size="sm" variant="ds-secondary" onClick={() => setVisibilityOpen(true)}><Settings2 aria-hidden="true" className="mr-1.5 h-4 w-4" />Visibilidade</Button>
+            {canReadVisibility && <Button size="sm" variant="ds-secondary" onClick={() => setVisibilityOpen(true)}><Settings2 aria-hidden="true" className="mr-1.5 h-4 w-4" />Visibilidade</Button>}
           </div>}
         </div>
         {employeeId && <p role="alert" className="rounded-ds-md border border-ds-confirm-border bg-ds-confirm-bg p-3 text-sm text-ds-confirm-ink">Pasta indisponível para seu acesso atual.</p>}
@@ -394,8 +395,8 @@ export function CollaboratorArchive() {
         {people.map((person) => <option key={person.id} value={person.id}>{person.username}{person.isActive === false ? " (desligado)" : ""}</option>)}
       </select>
     </label>}
+    {canReadVisibility && <Button size="sm" variant="ds-secondary" onClick={() => setVisibilityOpen(true)}><Settings2 aria-hidden="true" className="mr-1.5 h-4 w-4" />Visibilidade</Button>}
     {full && canManage && <>
-      <Button size="sm" variant="ds-secondary" onClick={() => setVisibilityOpen(true)}><Settings2 aria-hidden="true" className="mr-1.5 h-4 w-4" />Visibilidade</Button>
       <Button size="sm" variant="primary-page" onClick={() => setUploadOpen(true)}><Upload aria-hidden="true" className="mr-1.5 h-4 w-4" />Anexar documentos</Button>
     </>}
     {full && canManage && <div className="flex w-full flex-col gap-3 empty:hidden">

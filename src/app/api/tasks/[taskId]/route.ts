@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import {
   assertTaskPermission,
   assertTasksModuleEnabled,
@@ -18,9 +19,11 @@ type RouteContext = {
   params: Promise<{ taskId: string }>;
 };
 
-export async function PATCH(request: NextRequest, contextArg: RouteContext) {
+export const PATCH = secureRoute(projectRoute<RouteContext>(
+  "PATCH", "/api/tasks/[taskId]", "tasks.manage",
+), async ({ security, request, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(
       context.permissions,
@@ -61,18 +64,18 @@ export async function PATCH(request: NextRequest, contextArg: RouteContext) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao atualizar a tarefa.",
+          "Falha ao atualizar a tarefa.",
       },
       { status }
     );
   }
-}
+});
 
-export async function DELETE(request: NextRequest, contextArg: RouteContext) {
+export const DELETE = secureRoute(projectRoute<RouteContext>(
+  "DELETE", "/api/tasks/[taskId]", "tasks.manage",
+), async ({ security, routeContext: contextArg }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(
       context.permissions,
@@ -88,9 +91,9 @@ export async function DELETE(request: NextRequest, contextArg: RouteContext) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao excluir a tarefa.",
+          "Falha ao excluir a tarefa.",
       },
       { status: 400 }
     );
   }
-}
+});

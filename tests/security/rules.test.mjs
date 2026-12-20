@@ -767,6 +767,22 @@ test("Financeiro separa edição de despesa do registro de pagamento", async () 
     await assertFails(setDoc(doc(payer.firestore(), "transactions/inter_supplier_pix_retry_forged"), {
       description: "Reenvio forjado", amount: 265, type: "expense_payment",
     }));
+    await assertFails(setDoc(doc(payer.firestore(), "transactions/forged-credit-decision"), {
+      amount: 10, type: "transfer_in", interCreditDecisionIds: ["fake"],
+    }));
+    for (const createdBy of ["inter-reconciliation", "bank-reconciliation", "system:inter-statement"]) {
+      await assertFails(setDoc(doc(payer.firestore(), `transactions/forged-${createdBy}`), {
+        createdBy, accountId: "inter", endToEndId: "fake", amount: 10, type: "expense_payment",
+      }));
+    }
+    await assertFails(setDoc(doc(payer.firestore(), "transactions/cash_deposit_inter_forged"), {
+      sourceId: "fake", amount: 10, type: "transfer_in",
+    }));
+    for (const collection of ["interStatementLedgerIndex", "interStatementLedgerCoverage", "bankStatementIdentities",
+      "interStatementSyncRuns", "integrationState", "interStatementCreditControl", "interStatementCreditDecisions"]) {
+      await assertFails(setDoc(doc(payer.firestore(), `${collection}/forged`), { complete: true, ready: true }));
+      await assertFails(getDoc(doc(payer.firestore(), `${collection}/forged`)));
+    }
     await assertSucceeds(setDoc(doc(payer.firestore(), "transactions/manual-allowed"), {
       description: "Pagamento manual", amount: 10, type: "expense_payment",
     }));
@@ -1043,12 +1059,19 @@ test("Financeiro permite auditar sincronização do Inter sem alterar a identida
           importedFrom: "bank_statement",
           importSource: "inter_api",
           externalTransactionId: "event-1",
+          direction: "in", type: "revenue",
           amount: 1200,
           date: transactionDate,
           description: "Pix enviado",
           auditStatus: "pending",
           createdBy: "system:inter-statement",
           createdAt,
+        }),
+        setDoc(doc(db, "transactions/proven-inter-deposit"), {
+          importedFrom: "bank_statement", importSource: "inter_api", externalTransactionId: "event-2",
+          amount: 1200, date: transactionDate, description: "Depósito", auditStatus: "resolved",
+          createdBy: "inter-reconciliation", createdAt, accountId: "inter", codigoSolicitacao: "ref",
+          interCreditDecisionIds: ["approved-pair"],
         }),
         setDoc(doc(db, "importDrafts/inter-2026-08"), {
           status: "open",
@@ -1073,6 +1096,22 @@ test("Financeiro permite auditar sincronização do Inter sem alterar a identida
     await assertFails(updateDoc(doc(viewer.firestore(), `transactions/${importedTransactionId}`), {
       auditStatus: "resolved",
     }));
+    const protectedLedger = doc(importer.firestore(), "transactions/proven-inter-deposit");
+    for (const patch of [{ direction: "out" }, { type: "expense_payment" },
+      { accountId: "other" }, { bankStatementData: { codigoAutenticacao: "other" } },
+      { idTransacao: "other" }, { detalhes: { idTransacao: "other" } }]) {
+      await assertFails(updateDoc(doc(importer.firestore(), `transactions/${importedTransactionId}`), patch));
+    }
+    await assertFails(updateDoc(doc(importer.firestore(), `transactions/${importedTransactionId}`), {
+      interCreditDecisionIds: ["fake"],
+    }));
+    await assertFails(updateDoc(protectedLedger, { interCreditDecisionIds: [] }));
+    await assertFails(updateDoc(protectedLedger, { interCreditDecisionIds: ["fake"] }));
+    await assertSucceeds(updateDoc(protectedLedger, { description: "Depósito conferido" }));
+    for (const patch of [{ accountId: "other" }, { endToEndId: "fake" }, { interRequestId: "fake" },
+      { bankStatementData: { endToEndId: "fake" } }, { linkedExpenseId: "fake" }]) {
+      await assertFails(updateDoc(protectedLedger, patch));
+    }
     await assertSucceeds(getDoc(doc(importer.firestore(), "importDrafts/inter-2026-08")));
     await assertFails(updateDoc(doc(importer.firestore(), "importDrafts/inter-2026-08"), {
       items: [{ id: "event-1", status: "completed" }],

@@ -1,16 +1,20 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { budgetRoute } from "@/features/financial/budgets/route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { financialCompetenceMonthSchema } from "@/features/financial/lib/expense-accounting-contract";
-import { budgetActor, budgetError, assertBudgetPersonnelPermission } from "@/features/financial/budgets/access.server";
+import { budgetError, assertBudgetPersonnelPermission } from "@/features/financial/budgets/access.server";
 import { resolveBudgetCenter, resolveBudgetEmployees } from "@/features/financial/budgets/references.server";
 import { createBudgetRuleSchema } from "@/features/financial/budgets/schemas";
 import { previewBudgetRule } from "@/features/financial/budgets/service.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 const previewSchema = z.object({ rule: createBudgetRuleSchema, month: financialCompetenceMonthSchema });
-export const POST = withApiErrorHandling({ source: "api-financial", operation: "preview-budget-rule", routeOrJob: "/api/financial/budget-rules/preview" }, async (request: NextRequest) => {
-  const actor = await budgetActor(request, "manage");
+export const POST = secureRoute(budgetRoute(
+  "POST", "/api/financial/budget-rules/preview", "preview-budget-rule", "manage",
+), async ({ request, security }) => {
+  const actor = security.actor;
   const parsed = previewSchema.safeParse(await request.json());
   if (!parsed.success) throw new AppError({ code: "BUDGET_PREVIEW_INVALID", kind: "VALIDATION", safeMessage: "Revise os dados para a prévia." });
   try {

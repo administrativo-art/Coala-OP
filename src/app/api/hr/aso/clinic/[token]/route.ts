@@ -1,5 +1,7 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { portalRoute, onboardingLink } from "@/lib/security/portal-route.server";
 import { randomUUID } from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 
 import { isAsoAppointmentAfterAdmission } from '@/features/hr/aso/dates';
 import { clinicLocationLabel, readClinicLocation } from '@/features/hr/aso/clinic-location';
@@ -14,17 +16,17 @@ function text(value: unknown, max = 1000) { return typeof value === 'string' ? v
 function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 
 async function findProcess(token: string) {
-  const result = await hrDbAdmin.collection('onboardingProcesses').where('asoClinicTokenHash', '==', hashAsoToken(token)).limit(1).get();
-  return result.empty ? null : result.docs[0];
+  const result = await hrDbAdmin.collection('onboardingProcesses').where('asoClinicTokenHash', '==', hashAsoToken(token)).limit(2).get();
+  return result.size !== 1 ? null : result.docs[0];
 }
 
 function expired(value: unknown) {
   const expiresAt = text(value, 40);
-  return !expiresAt || new Date(expiresAt).getTime() <= Date.now();
+  return !(Date.parse(expiresAt) > Date.now());
 }
 
-export async function GET(_request: NextRequest, context: { params: Promise<{ token: string }> }) {
-  const { token } = await context.params; const snapshot = await findProcess(token);
+export const GET = secureRoute(portalRoute("GET", "/api/hr/aso/clinic/[token]", async token => onboardingLink(await findProcess(token), "asoClinicTokenExpiresAt")), async ({ routeContext: context, security }) => {
+  const { token } = await context.params; const snapshot = security.actor.snapshot;
   if (!snapshot) return NextResponse.json({ error: 'Link inválido.' }, { status: 404 });
   const process = snapshot.data();
   if (expired(process.asoClinicTokenExpiresAt)) return NextResponse.json({ error: 'Este link expirou. Entre em contato com o RH.' }, { status: 410 });
@@ -34,10 +36,10 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ to
     expectedAdmissionDate: text(process.expectedAdmissionDate, 10) || null,
     alreadyResponded: Boolean(text(appointment.proposedAt, 40)),
   });
-}
+});
 
-export async function POST(request: NextRequest, context: { params: Promise<{ token: string }> }) {
-  const { token } = await context.params; const snapshot = await findProcess(token);
+export const POST = secureRoute(portalRoute("POST", "/api/hr/aso/clinic/[token]", async token => onboardingLink(await findProcess(token), "asoClinicTokenExpiresAt")), async ({ request, routeContext: context, security }) => {
+  const { token } = await context.params; const snapshot = security.actor.snapshot;
   if (!snapshot) return NextResponse.json({ error: 'Link inválido.' }, { status: 404 });
   const process = snapshot.data();
   if (expired(process.asoClinicTokenExpiresAt)) return NextResponse.json({ error: 'Este link expirou.' }, { status: 410 });
@@ -60,4 +62,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ to
     ok: true,
     appointmentAfterAdmission: isAsoAppointmentAfterAdmission(date, text(process.expectedAdmissionDate, 10) || null),
   });
-}
+});

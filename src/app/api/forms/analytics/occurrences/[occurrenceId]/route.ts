@@ -1,10 +1,11 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
   assertAnalyticsContextPermission,
   occurrenceActionErrorResponse,
-  requireAnalyticsContext,
 } from "@/features/forms/analytics/api";
 import { getOccurrenceDetail } from "@/features/forms/analytics/dashboard-service";
 import { analyticsSeveritySchema } from "@/features/forms/analytics/schemas";
@@ -16,9 +17,11 @@ export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ occurrenceId: string }> };
 
-export async function GET(request: NextRequest, contextArg: RouteContext) {
+export const GET = secureRoute(analyticsRoute<RouteContext>(
+  "GET", "/api/forms/analytics/occurrences/[occurrenceId]", "view_occurrences",
+), async ({ request, routeContext: contextArg, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "view_occurrences");
+    const context = security.actor;
     const { occurrenceId } = await contextArg.params;
     const includePersonalData =
       request.nextUrl.searchParams.get("include_personal") === "true";
@@ -43,7 +46,7 @@ export async function GET(request: NextRequest, contextArg: RouteContext) {
   } catch (error) {
     return occurrenceActionErrorResponse(error, "Falha ao carregar ocorrência.");
   }
-}
+});
 
 const adminPatchSchema = z
   .object({
@@ -56,12 +59,11 @@ const adminPatchSchema = z
     message: "Informe ao menos um campo para atualizar.",
   });
 
-export async function PATCH(request: NextRequest, contextArg: RouteContext) {
+export const PATCH = secureRoute(analyticsRoute<RouteContext>(
+  "PATCH", "/api/forms/analytics/occurrences/[occurrenceId]", "edit_occurrences_admin",
+), async ({ request, routeContext: contextArg, security }) => {
   try {
-    const context = await requireAnalyticsContext(
-      request,
-      "edit_occurrences_admin"
-    );
+    const context = security.actor;
     const { occurrenceId } = await contextArg.params;
     const patch = adminPatchSchema.parse(await request.json());
 
@@ -104,4 +106,4 @@ export async function PATCH(request: NextRequest, contextArg: RouteContext) {
   } catch (error) {
     return occurrenceActionErrorResponse(error, "Falha ao editar ocorrência.");
   }
-}
+});

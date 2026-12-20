@@ -1,8 +1,10 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 import { z } from 'zod';
 
 import { listVacationEvents } from '@/features/hr/vacations/server';
-import { AppError, withApiErrorHandling } from '@/lib/observability';
+import { AppError } from '@/lib/observability';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,11 +27,7 @@ function vacationId(value: string) {
   return normalized;
 }
 
-export const GET = withApiErrorHandling({
-  source: 'api',
-  operation: 'list-dp-vacation-events',
-  routeOrJob: '/api/dp/vacations/[vacationId]/events',
-}, async (request: NextRequest, context: { params: Promise<{ vacationId: string }> }) => {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ vacationId: string }> }>("GET", "/api/dp/vacations/[vacationId]/events", "dp-vacations-vacationid-events-get", a => a.isDefaultAdmin || Boolean(a.permissions.dp.vacation.viewAll || a.permissions.dp.vacation.approve || a.permissions.dp.vacation.request)), async ({ request, routeContext: context }) => {
   const params = await context.params;
   const input = querySchema.parse({
     limit: request.nextUrl.searchParams.get('limit') ?? undefined,

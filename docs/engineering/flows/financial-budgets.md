@@ -1,5 +1,9 @@
 # Orçamentos financeiros por categoria e projeto
 
+## A8.5 · Autorização de orçamentos
+
+Os 25 métodos de orçamentos, regras, projetos e insumos usam contratos por operação. A identidade ativa e a permissão de consulta ou gestão são validadas antes do processamento. O ambiente do operador precisa coincidir com o ambiente do serviço. Projetos globais exigem acesso a todos os centros. Os controles de centro e pessoal permanecem nos serviços específicos. O catálogo de insumos consulta somente o workspace explícito e mantém o limite de 501 leituras por solicitação. Conferir cadastros antigos sem workspace antes da publicação.
+
 **Base:** main `70aaab65`. Rastreamento estático; integração externa e execução de scheduler não certificadas.
 
 ## Entradas e fluxo
