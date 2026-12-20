@@ -49,12 +49,14 @@ export async function beginCashSyncAttempt(scope: Scope, now: string, mode: "dai
 
 /** Record every discovered unit before releasing discovery, including a process crash before collection. */
 export async function seedCashSyncUnits(scopes: Scope[], now: string) {
-  if (!scopes.length) return;
-  await db.runTransaction(async tx => {
+  if (!scopes.length) return [];
+  return db.runTransaction(async tx => {
     const refs = scopes.map(cashSyncUnitRef);
     const states = await tx.getAll(...refs);
-    states.forEach((state, index) => {
-      if (!state.exists) tx.create(refs[index], { ...scopes[index], status: "queued", nextAttemptAt: now });
+    return states.flatMap((state, index) => {
+      if (state.exists) return [];
+      tx.create(refs[index], { ...scopes[index], status: "queued", nextAttemptAt: now });
+      return [scopes[index]];
     });
   });
 }

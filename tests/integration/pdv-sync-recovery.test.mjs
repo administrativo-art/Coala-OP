@@ -339,7 +339,8 @@ test("review recovery POST uses resync permission and permits approval with curr
 });
 
 test("scheduled recovery resumes only unfinished unit dates and retains attempt history", async t => {
-  const trackedDate = "2026-11-30", invocationDate = "2026-12-04";
+  let trackedDate = "2026-11-30";
+  const invocationDate = "2026-12-04";
   const complete = fixture("queue-complete"), waiting = fixture("queue-waiting");
   const tracked = [complete, waiting];
   for (const [index, value] of tracked.entries()) {
@@ -438,6 +439,90 @@ test("scheduled recovery resumes only unfinished unit dates and retains attempt 
     nativeCalls.length = 0;
     assert.deepEqual((await invoke({ mode: "recover" })).results, []);
     assert.deepEqual(nativeCalls, []);
+
+    // A blocked daily request leaves no discovery document at all.
+    const marker = date => own(cashSyncUnitRef({ workspaceId: "coala", kioskId: "", date }));
+    t.mock.timers.setTime(Date.parse("2026-12-20T15:00:00Z"));
+    await invoke({ mode: "recover" });
+    assert.equal((await marker("2026-12-19").get()).exists, false);
+    trackedDate = "2026-12-20";
+    const missing = marker(trackedDate);
+    t.mock.timers.setTime(Date.parse("2026-12-21T11:59:00Z"));
+    await invoke({ mode: "recover" });
+    assert.equal((await missing.get()).exists, false);
+    const parents = tracked.map(({ kioskId }) => {
+      own(cashSyncUnitRef({ workspaceId: "coala", kioskId, date: trackedDate }));
+      const parent = own(db.collection("cashClosures").doc(kioskId + "_" + trackedDate));
+      closures.push({ id: parent.id, kioskId });
+      return parent;
+    });
+    for (const outside of ["2026-12-21T12:05:00Z", "2026-12-21T13:00:00Z"]) {
+      t.mock.timers.setTime(Date.parse(outside));
+      await invoke({ mode: "recover" });
+      assert.equal((await missing.get()).exists, false);
+    }
+    t.mock.timers.setTime(Date.parse("2026-12-22T02:00:00Z")); // First successful request at 23h Belém
+    await invoke({ mode: "recover", date: trackedDate }, 400);
+    assert.equal((await missing.get()).exists, false);
+    const runs = await Promise.all([invoke({ mode: "recover" }), invoke({ mode: "recover" })]);
+    assert.equal((await missing.get()).get("status"), "success");
+    const rows = runs.flatMap(run => run.results);
+    assert.equal(rows.length, tracked.length);
+    assert.ok(rows.every(row => row.date === trackedDate && row.status === "success"));
+    assert.deepEqual(nativeCalls.sort(), tracked.map(value => value.kioskId).sort());
+    const readParents = () => Promise.all(parents.map(async ref => (await ref.get()).data()));
+    const saved = await readParents();
+    assert.ok(saved.every(item => item.status === "draft"));
+    nativeCalls.length = 0;
+    t.mock.timers.setTime(Date.parse("2026-12-22T02:01:00Z"));
+    assert.deepEqual((await invoke({ mode: "recover" })).results, []);
+    assert.equal((await marker("2026-12-21").get()).exists, false);
+    assert.deepEqual(nativeCalls, []);
+    assert.deepEqual(await readParents(), saved);
+    assert.deepEqual((await complete.parent.get()).data(), completeBefore);
+
+    // A retried discovery can be due before a previously queued older unit.
+    trackedDate = "2026-12-21";
+    const scope = { workspaceId: "coala", date: trackedDate, kioskId: "" };
+    await marker(trackedDate).set({ ...scope, status: "failed", nextAttemptAt: "2026-12-22T12:15:00Z" });
+    const older = { ...scope, kioskId: noFilial.id, date: "2026-12-20" };
+    await own(cashSyncUnitRef(older)).set({ ...older, status: "queued", nextAttemptAt: "2026-12-22T15:15:00Z" });
+    for (const { kioskId } of tracked) {
+      own(cashSyncUnitRef({ ...scope, kioskId }));
+      const parent = own(db.collection("cashClosures").doc(kioskId + "_" + trackedDate));
+      closures.push({ id: parent.id, kioskId });
+    }
+    t.mock.timers.setTime(Date.parse("2026-12-23T02:00:00Z"));
+    const mixed = await invoke({ mode: "recover" });
+    assert.equal(mixed.results[0].kioskId, older.kioskId);
+    assert.equal(mixed.results[0].pendingReason, "COALA_UNIT_UNCONFIGURED");
+    assert.equal(mixed.results.length, 1 + tracked.length);
+    assert.ok(mixed.results.slice(1).every(row => row.date === trackedDate && row.status === "success"));
+    assert.deepEqual(await readParents(), saved);
+
+    // A discovery retry can find an existing unit and a new unit for the same date.
+    // Only one collection/reconciliation budget is allowed per date and invocation.
+    await cashSyncUnitRef(older).delete(); // remove the synthetic unconfigured unit from the queue
+    trackedDate = "2026-12-22";
+    const queued = { ...scope, date: trackedDate, kioskId: complete.kioskId };
+    const fresh = own(cashSyncUnitRef({ ...queued, kioskId: waiting.kioskId }));
+    await marker(trackedDate).set({ ...scope, date: trackedDate, status: "failed", nextAttemptAt: "2026-12-23T10:00:00Z" });
+    await own(cashSyncUnitRef(queued)).set({ ...queued, status: "queued", nextAttemptAt: "2026-12-23T11:00:00Z" });
+    for (const { kioskId } of tracked) {
+      const parent = own(db.collection("cashClosures").doc(kioskId + "_" + trackedDate));
+      closures.push({ id: parent.id, kioskId });
+    }
+    nativeCalls.length = 0;
+    t.mock.timers.setTime(Date.parse("2026-12-23T12:00:00Z"));
+    const sameDay = await invoke({ mode: "recover" });
+    assert.deepEqual(sameDay.results.map(row => [row.kioskId, row.status]), [[complete.kioskId, "success"]]);
+    assert.deepEqual(nativeCalls, [complete.kioskId]);
+    assert.equal((await fresh.get()).get("status"), "queued");
+    t.mock.timers.setTime(Date.parse("2026-12-23T15:00:00Z"));
+    const nextWindow = await invoke({ mode: "recover" });
+    assert.deepEqual(nextWindow.results.map(row => [row.kioskId, row.status]), [[waiting.kioskId, "success"]]);
+    assert.deepEqual(nativeCalls, [complete.kioskId, waiting.kioskId]);
+    assert.equal((await fresh.get()).get("status"), "success");
   } finally {
     t.mock.timers.reset();
     globalThis.fetch = originalFetch;
