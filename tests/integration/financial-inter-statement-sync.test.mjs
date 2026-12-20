@@ -2384,7 +2384,7 @@ test("diagnóstico de pendências distingue motivos, acompanha referências e n�
   await records[8].event.update({ linkedTransactionId: "" });
   const entries = normalizeInterStatementEntries(raws);
   const expected = ["missing_transaction", "missing_link", "malformed_link", "legacy_statement_link",
-    "missing_external_id", "competing_events", "malformed_link", "malformed_link", "malformed_link"].sort();
+    "missing_external_id", "events_distinct_pointers", "malformed_link", "malformed_link", "malformed_link"].sort();
   const snapshots = async () => Promise.all(records.map(async ({ ledger, event }) =>
     [(await ledger.get()).data(), (await event.get()).data()]));
   const before = await snapshots();
@@ -2428,4 +2428,43 @@ test("amostra de revisão limita o tamanho, separa contas e não usa dados de fa
   const capped = summarizeStatementReviews("A", 70, Array(70).fill(item), null);
   assert.equal(capped.items.length, 64);
   assert.equal(capped.unsampled, 6);
+});
+
+test("vínculos em revisão diferenciam conta, prova e ponteiros sem alterar os eventos", async t => {
+  const ctx = await fixture(t);
+  const raw = movement();
+  const row = await seedLegacy(ctx, raw);
+  const entries = normalizeInterStatementEntries([raw]);
+  const inspect = async expected => {
+    const before = await Promise.all([row.event.get(), row.ledger.get()]);
+    const outcome = await syncInterStatement(async () => entries);
+    assert.equal(outcome.pendingReview, 1);
+    assert.equal(outcome.failed + outcome.inserted + outcome.updated, 0);
+    const sample = (await ctx.state.get()).get("reviewSample");
+    assert.deepEqual(sample.items.map(item => item.detail), [expected]);
+    for (const snapshot of before) assert.deepEqual((await snapshot.ref.get()).data(), snapshot.data());
+  };
+  t.after(() => row.ledger.delete());
+  for (const [accountId, detail] of [[FieldValue.delete(), "account_missing"], [false, "account_malformed"],
+    [" " + ctx.accountId, "account_whitespace"], ["another", "different_account"]]) {
+    await row.ledger.update({ accountId });
+    await inspect(detail);
+  }
+  await row.ledger.update({ accountId: ctx.accountId });
+  await row.event.update({ reconciliationMode: "existing_inter_ledger" });
+  await inspect("index_absent");
+  const index = interLedgerIndexRef(ctx.accountId, row.ledger.id);
+  await index.set({ accountId: ctx.accountId });
+  await inspect("proof_absent");
+  await index.update({ proof: { origin: "other" } });
+  await inspect("proof_invalid");
+  await index.update({ proof: { origin: "inter_cash_deposit", settlementKeys: [] } });
+  await inspect("proof_keys_missing");
+  await index.update({ "proof.settlementKeys": ["unrelated"] });
+  await inspect("proof_keys_mismatch");
+  const other = await seedLegacy(ctx, { ...raw, descricao: "Segunda referência sintética" });
+  await other.event.update({ linkedTransactionId: row.ledger.id });
+  await inspect("events_same_pointer");
+  await other.event.update({ linkedTransactionId: null });
+  await inspect("events_unknown_pointer");
 });

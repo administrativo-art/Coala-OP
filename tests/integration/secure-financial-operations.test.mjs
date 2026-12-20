@@ -202,3 +202,78 @@ test('Coala consulta e concilia fatura legada sem ambiente com operador da unida
   await dbAdmin.collection('users').doc('legacy-card-operator').update({assignedKioskIds:['unit-a']});
   await verifyLegacyCardWorkspace({request, token, original:true});
 });
+
+test('diagnóstico do extrato exige administrador atual, token e conta vinculada e devolve somente projeção', async t => {
+  const { GET } = await import('../../src/app/api/financial/data/route.ts');
+  const { financialDbAdmin: db } = await import('../../src/lib/firebase-financial-admin.ts');
+  const { interStatementStateRef } = await import('../../src/features/financial/inter-statement-run.server.ts');
+  const { interLedgerCoverageRef } = await import('../../src/features/financial/inter-statement-ledger-index.server.ts');
+  const { readyInterLedgerIndex } = await import('../helpers/inter-statement-ledger-index.mjs');
+  const { Timestamp } = await import('firebase-admin/firestore');
+  const id = 'demo-review-actor';
+  const accountId = 'demo-review-account';
+  const account = db.collection('bankAccounts').doc(accountId);
+  const state = interStatementStateRef(accountId);
+  const profile = dbAdmin.collection('profiles').doc(id);
+  process.env.INTER_STATEMENT_BANK_ACCOUNT_ID = accountId;
+  t.after(async () => {
+    delete process.env.INTER_STATEMENT_BANK_ACCOUNT_ID;
+    await Promise.all([state.delete(), account.delete(), interLedgerCoverageRef(accountId).delete(),
+      profile.delete(), dbAdmin.collection('users').doc(id).delete(), authAdmin.deleteUser(id)]);
+  });
+  await actor(id, { isDefaultAdmin: true, permissions: { financial: { view: true } } });
+  await authAdmin.setCustomUserClaims(id, { profileId: id, sessionVersion: 0, isDefaultAdmin: true });
+  const token = await signIn(id + '@example.test');
+  const call = (bearer, extra = '') => GET(request('GET', '/api/financial/data?view=inter-statement-review' + extra, bearer),
+    { params: Promise.resolve({}) });
+  assert.equal((await call()).status, 401);
+  assert.equal((await call(nobody)).status, 403);
+  assert.equal((await call(admin)).status, 403);
+  assert.equal((await call(token, '&path=transactions')).status, 400);
+  await account.create({ workspaceId: 'coala' });
+  assert.equal((await call(token)).status, 403);
+  await readyInterLedgerIndex(accountId);
+  const counts = { received: 2, inserted: 0, updated: 0, alreadyRegistered: 0, pendingReview: 2, failed: 0 };
+  const at = Timestamp.now();
+  const item = { token: 'a'.repeat(32), detail: 'account_missing', reason: 'invalid_ledger_pointer', seenInPreviousSample: true };
+  await state.set({ accountId, provider: 'inter', activeAttempt: null, status: 'partial', lastAttemptAt: at,
+    lastCounts: counts, reviewSample: { items: [item,item], unsampled: 0, salt: 'private' } });
+  for (const path of ['integrationState', state.path]) {
+    const generic = await GET(request('GET', '/api/financial/data?path=' + encodeURIComponent(path), token),
+      { params: Promise.resolve({}) });
+    assert.equal(generic.status, 403);
+    assert.doesNotMatch(JSON.stringify(await generic.json()), /private|reviewSample|aaaaaaaa/);
+  }
+  const before = (await state.get()).data();
+  const response = await call(token);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const exposed = { reference: 1, detail: 'account_missing', repeated: true };
+  assert.deepEqual(await response.json(), { available: true, status: 'partial', startedAt: at.toDate().toISOString(),
+    pending: 2, items: [exposed,exposed], unsampled: 0 });
+  assert.deepEqual((await state.get()).data(), before);
+  await state.update({ lastCounts: { ...counts, pendingReview: 0 }, reviewSample: null,
+    lastDiagnostic: { reason: 'count_mismatch' } });
+  assert.deepEqual(await (await call(token)).json(), { available: false });
+  await state.update({ lastDiagnostic: null });
+  assert.deepEqual(await (await call(token)).json(), { available: false });
+  await state.update({ 'lastCounts.alreadyRegistered': 2, status: 'updated' });
+  assert.deepEqual(await (await call(token)).json(), { available: true, status: 'updated', startedAt: at.toDate().toISOString(),
+    pending: 0, items: [], unsampled: 0 });
+  await state.set(before);
+  await state.update({ lastAttemptAt: Timestamp.fromMillis(1) });
+  assert.deepEqual(await (await call(token)).json(), { available: false });
+  await state.update({ lastAttemptAt: at, 'reviewSample.items': [{...item, detail: 'not-allowed'},item] });
+  assert.deepEqual(await (await call(token)).json(), { available: false });
+  await state.update({ activeAttempt: { id: 'active' }, 'reviewSample.items': [item,item] });
+  assert.deepEqual(await (await call(token)).json(), { available: false });
+  await account.update({ workspaceId: 'other' });
+  assert.equal((await call(token)).status, 403);
+  await account.update({ workspaceId: 'coala' });
+  await profile.update({ isDefaultAdmin: false });
+  assert.equal((await call(token)).status, 403);
+  await dbAdmin.collection('users').doc(id).update({ profileId: null });
+  await authAdmin.setCustomUserClaims(id, { sessionVersion: 0, isDefaultAdmin: true });
+  const legacy = await signIn(id + '@example.test');
+  assert.equal((await call(legacy)).status, 403);
+});
