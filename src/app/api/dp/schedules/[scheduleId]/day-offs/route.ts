@@ -1,9 +1,11 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 
 import { dayOffRouteSchema, publishDayOffSchema, removeDayOffSchema } from '@/features/dp/day-offs/schemas';
 import { publishDayOff, removeDayOff } from '@/features/dp/day-offs/service.server';
-import { requireUser } from '@/lib/auth-server';
-import { AppError, withApiErrorHandling } from '@/lib/observability';
+
+import { AppError } from '@/lib/observability';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,14 +16,8 @@ type RouteContext = {
   params: Promise<{ scheduleId: string }>;
 };
 
-export const POST = withApiErrorHandling<RouteContext>({
-  source: 'api-dp',
-  operation: 'publish-day-off-to-bizneo',
-  routeOrJob: ROUTE,
-}, async (request: NextRequest, contextArg: RouteContext, observation) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: 'AUTHENTICATION_REQUIRED', kind: 'AUTHENTICATION', cause });
-  });
+export const POST = secureRoute(employeeRoute<RouteContext>("POST", "/api/dp/schedules/[scheduleId]/day-offs", "dp-schedules-scheduleid-day-offs-post", a => a.isDefaultAdmin || Boolean(a.permissions.dp.schedules.view && a.permissions.dp.schedules.edit && a.permissions.dp.schedules.publishBizneo)), async ({ request, routeContext: contextArg, observation, security }) => {
+  const context = security.actor;
   const parsedRoute = dayOffRouteSchema.safeParse(await contextArg.params);
   if (!parsedRoute.success) {
     throw new AppError({ code: 'DP_DAY_OFF_SCHEDULE_ID_INVALID', kind: 'VALIDATION' });
@@ -49,14 +45,8 @@ export const POST = withApiErrorHandling<RouteContext>({
   });
 });
 
-export const DELETE = withApiErrorHandling<RouteContext>({
-  source: 'api-dp',
-  operation: 'remove-day-off-from-bizneo',
-  routeOrJob: ROUTE,
-}, async (request: NextRequest, contextArg: RouteContext, observation) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: 'AUTHENTICATION_REQUIRED', kind: 'AUTHENTICATION', cause });
-  });
+export const DELETE = secureRoute(employeeRoute<RouteContext>("DELETE", "/api/dp/schedules/[scheduleId]/day-offs", "dp-schedules-scheduleid-day-offs-delete", a => a.isDefaultAdmin || Boolean(a.permissions.dp.schedules.view && a.permissions.dp.schedules.edit && a.permissions.dp.schedules.publishBizneo)), async ({ request, routeContext: contextArg, observation, security }) => {
+  const context = security.actor;
   const parsedRoute = dayOffRouteSchema.safeParse(await contextArg.params);
   if (!parsedRoute.success) {
     throw new AppError({ code: 'DP_DAY_OFF_SCHEDULE_ID_INVALID', kind: 'VALIDATION' });

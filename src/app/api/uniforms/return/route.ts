@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import {
   archiveUniformTermInEmployeeDossier,
@@ -49,9 +51,12 @@ function maskedDocument(value: unknown) {
   return null;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/uniforms/return", "uniforms.return.post",
+  canReturn,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canReturn(context)) {
       return NextResponse.json(
         { error: "Sem permissão para registrar devolução de uniforme." },
@@ -360,8 +365,8 @@ export async function POST(request: NextRequest) {
     }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao devolver uniforme." },
+      { error: "Falha ao devolver uniforme." },
       { status: 400 },
     );
   }
-}
+});

@@ -1,3 +1,4 @@
+import { belongsToBudgetWorkspace, localBudgetDocuments } from "./workspace.server";
 import "server-only";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
@@ -23,7 +24,7 @@ export async function resolveBudgetCenter(id?: string | null, actor?: ServerUser
   if (!id) { assertBudgetCenterAccess(actor); return {}; }
   const ref = financialDbAdmin.collection("resultCenters").doc(id);
   const snapshot = transaction ? await transaction.get(ref) : await ref.get();
-  if (!snapshot.exists || !snapshot.get("name") || (requireActive && snapshot.get("active") === false)) {
+  if (!belongsToBudgetWorkspace(snapshot) || !snapshot.get("name") || (requireActive && snapshot.get("active") === false)) {
     throw new BudgetDomainError("Centro inexistente ou inativo. Confira o cadastro.");
   }
   assertBudgetCenterAccess(actor, snapshot.data());
@@ -108,13 +109,13 @@ export async function resolveBudgetExpenseCenters(expenses: BudgetExpense[], tra
   if (validIds.length) {
     const refs = validIds.map((id) => financialDbAdmin.collection("resultCenters").doc(id));
     const docs = transaction ? await transaction.getAll(...refs) : await financialDbAdmin.getAll(...refs);
-    docs.forEach((doc) => { if (doc.exists) byToken.set(doc.id, doc.id); });
+    docs.forEach((doc) => { if (belongsToBudgetWorkspace(doc)) byToken.set(doc.id, doc.id); });
   }
   const names = tokens.filter((token) => !byToken.has(token));
   for (let index = 0; index < names.length; index += 30) {
-    const query = financialDbAdmin.collection("resultCenters").where("name", "in", names.slice(index, index + 30)).limit(201);
-    const docs = transaction ? await transaction.get(query) : await query.get();
-    if (docs.size > 200) throw new BudgetDomainError("Referências de centro ambíguas excedem o limite de consulta.");
+    const query = financialDbAdmin.collection("resultCenters").where("name", "in", names.slice(index, index + 30));
+    const docs = await localBudgetDocuments(query, 200, transaction);
+    if (docs.length > 200) throw new BudgetDomainError("Referências de centro ambíguas excedem o limite de consulta.");
     const matches = new Map<string, string[]>();
     docs.forEach((doc) => { const name = String(doc.get("name")); matches.set(name, [...matches.get(name) ?? [], doc.id]); });
     matches.forEach((ids, name) => { if (ids.length === 1) byToken.set(name, ids[0]); });

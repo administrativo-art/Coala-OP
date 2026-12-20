@@ -1,16 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { requireUser } from '@/lib/auth-server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 import { replenishmentPolicyEnabled } from '@/lib/replenishment-feature';
-import { withApiErrorHandling } from '@/lib/observability/api-error';
-import { rethrowServerAuthenticationFailure } from '@/lib/server-authentication-failure';
 
 export const runtime = 'nodejs';
-export const GET = withApiErrorHandling({ source: 'api-stock', operation: 'read-replenishment-policy',
-  routeOrJob: '/api/stock/replenishment-policy' }, async (request: NextRequest) => {
-  try {
-    await requireUser(request);
-  } catch (error) {
-    rethrowServerAuthenticationFailure(error);
-  }
+export const GET = secureRoute({ ...employeeRoute("GET", "/api/stock/replenishment-policy", "stock.replenishment-policy",
+  a => a.userDoc.id === a.decoded.uid,
+), observability: { source: "api-stock", operation: "read-replenishment-policy" } }, async () => {
+
   return NextResponse.json({ enabled: replenishmentPolicyEnabled() });
 });

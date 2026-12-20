@@ -1,10 +1,11 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
 import { FieldPath, type Timestamp } from "firebase-admin/firestore";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireInstagramSchedulerUser } from "@/features/instagram-scheduler/access.server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,10 +19,10 @@ function numberOrNull(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-export const GET = withApiErrorHandling(
-  { source: "api", operation: "listMarketingProducts", routeOrJob: "/api/integrations/marketing/products" },
-  async (request: NextRequest) => {
-    const context = await requireInstagramSchedulerUser(request);
+export const GET = secureRoute({
+  ...employeeRoute("GET", "/api/integrations/marketing/products", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "listMarketingProducts" },
+}, async ({ request }) => {
     const requested = Number(request.nextUrl.searchParams.get("limit") ?? 100);
     if (!Number.isInteger(requested) || requested < 1) {
       throw new AppError({ code: "MARKETING_PRODUCTS_INVALID_LIMIT", kind: "VALIDATION", safeMessage: "Limite inválido.", reportable: false });
@@ -55,5 +56,4 @@ export const GET = withApiErrorHandling(
       items,
       nextCursor: snapshot.docs.length > limit ? docs.at(-1)?.id ?? null : null,
     }, { headers: { "Cache-Control": "private, no-store" } });
-  },
-);
+});

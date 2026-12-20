@@ -1,9 +1,10 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hasFormalizationPermission } from "@/lib/hr-formalization-permissions";
+import { NextResponse } from "next/server";
 
-import {
-  reconcileGeneratedDocumentStandaloneSignature,
-  sendGeneratedDocumentForStandaloneSignature,
-} from "@/features/hr/documents/signature-workflow.server";
+import { reconcileGeneratedDocumentStandaloneSignature, sendGeneratedDocumentForStandaloneSignature } from "@/features/hr/documents/signature-workflow.server";
 import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
@@ -28,15 +29,12 @@ function timestamp(value: unknown) {
   return typeof serialized === "string" ? serialized : null;
 }
 
-export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>("GET", "/api/documents/generated/[id]/signature", "documents-generated-id-signature-get", a => hasFormalizationPermission(a.permissions,"signatures.view",a.isDefaultAdmin)), async ({ request, routeContext: context }) => {
   try {
     await assertFormalizationAccess(request, "signatures.view");
     const { id } = await context.params;
     const generated = await dbAdmin.collection("generatedDocuments").doc(id).get();
-    if (!generated.exists) {
+    if (!localWorkspaceRecord(generated.data())) {
       return NextResponse.json({ error: "Documento gerado não encontrado." }, { status: 404 });
     }
     const signatureRequestId = generated.get("signatureRequestId");
@@ -60,6 +58,7 @@ export async function GET(
         .limit(200)
         .get(),
     ]);
+    if (!localWorkspaceRecord(signatureRequest.data())) return new Response(null, {status:404});
     const timeline = [
       {
         id: "generated",
@@ -91,7 +90,7 @@ export async function GET(
         description: String(signatureRequest.get("documentName") ?? ""),
         source: "Coala One / Autentique",
       },
-      ...eventSnapshot.docs.map((event) => ({
+      ...eventSnapshot.docs.filter(event => localWorkspaceRecord(event.data())).map((event) => ({
         id: event.id,
         label: EVENT_LABELS[String(event.get("type"))]
           ?? `Evento de assinatura: ${String(event.get("type") ?? "desconhecido")}`,
@@ -129,16 +128,13 @@ export async function GET(
     }));
   } catch (cause) {
     return NextResponse.json(
-      { error: cause instanceof Error ? cause.message : "Falha ao carregar a trilha." },
+      { error: "Falha ao carregar a trilha." },
       { status: 403 },
     );
   }
-}
+});
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>("POST", "/api/documents/generated/[id]/signature", "documents-generated-id-signature-post", a => hasFormalizationPermission(a.permissions,"signatures.view",a.isDefaultAdmin) || hasFormalizationPermission(a.permissions,"signatures.send",a.isDefaultAdmin)), async ({ request, routeContext: context }) => {
   try {
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
     const actor = await assertFormalizationAccess(
@@ -146,6 +142,8 @@ export async function POST(
       body.action === "reconcile" ? "signatures.view" : "signatures.send",
     );
     const { id } = await context.params;
+    const generated = await dbAdmin.collection("generatedDocuments").doc(id).get();
+    if (!localWorkspaceRecord(generated.data())) return new Response(null, {status:404});
     const result = body.action === "reconcile"
       ? await reconcileGeneratedDocumentStandaloneSignature(id)
       : await sendGeneratedDocumentForStandaloneSignature({
@@ -157,8 +155,8 @@ export async function POST(
     return NextResponse.json(serializeHrValue(result));
   } catch (cause) {
     return NextResponse.json(
-      { error: cause instanceof Error ? cause.message : "Falha ao enviar para assinatura." },
+      { error: "Falha ao enviar para assinatura." },
       { status: 400 },
     );
   }
-}
+});

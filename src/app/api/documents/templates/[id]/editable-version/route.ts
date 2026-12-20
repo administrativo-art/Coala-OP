@@ -1,5 +1,8 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
 import { createHash, randomUUID } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
@@ -8,7 +11,7 @@ import { validateDocxForLetterhead } from "@/features/hr/documents/docx-template
 import { loadSystemDocumentTemplateSource } from "@/features/hr/documents/system-template-source.server";
 import { systemDocumentTemplateById } from "@/features/hr/documents/system-template-catalog";
 import { DOCUMENT_VARIABLE_SCHEMA_VERSION } from "@/features/hr/integration/document-variables";
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 
@@ -22,9 +25,11 @@ function error(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "POST", "/api/documents/templates/[id]/editable-version", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ routeContext: context, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "templates.manage");
+    const access = hrActor(security.actor);
     const { id } = await context.params;
     const systemTemplate = systemDocumentTemplateById(id);
     const storedSourceReference = dbAdmin.collection(COLLECTION).doc(id);
@@ -166,4 +171,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao criar a versão editável.", 403);
   }
-}
+});

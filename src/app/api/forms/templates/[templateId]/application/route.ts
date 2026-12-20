@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
 import { formApplicationSchema } from "@/features/forms/lib/schemas";
 import {
@@ -7,19 +9,17 @@ import {
   listFormAssignments,
 } from "@/features/forms/lib/server";
 import { assertFormPermission } from "@/features/forms/lib/server-access";
-import { requireUser } from "@/lib/auth-server";
 import { checklistDbAdmin } from "@/lib/firebase-checklist-admin";
 import { logAction } from "@/lib/log-action";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ templateId: string }> }
-) {
+export const GET = secureRoute(projectRoute<{ params: Promise<{ templateId: string }> }>(
+  "GET", "/api/forms/templates/[templateId]/application", "forms.access",
+), async ({ security, routeContext: context }) => {
   try {
-    const user = await requireUser(request);
+    const user = security.actor;
     const { templateId } = await context.params;
     const template = await getFormTemplateById(templateId, user.workspace_id);
 
@@ -51,18 +51,17 @@ export async function GET(
     });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao carregar aplicação." },
+      { error: "Falha ao carregar aplicação." },
       { status: 403 }
     );
   }
-}
+});
 
-export async function PATCH(
-  request: NextRequest,
-  context: { params: Promise<{ templateId: string }> }
-) {
+export const PATCH = secureRoute(projectRoute<{ params: Promise<{ templateId: string }> }>(
+  "PATCH", "/api/forms/templates/[templateId]/application", "forms.access",
+), async ({ security, request, routeContext: context }) => {
   try {
-    const user = await requireUser(request);
+    const user = security.actor;
     const { templateId } = await context.params;
     const template = await getFormTemplateById(templateId, user.workspace_id);
 
@@ -213,8 +212,8 @@ export async function PATCH(
     });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao atualizar aplicação." },
+      { error: "Falha ao atualizar aplicação." },
       { status: 400 }
     );
   }
-}
+});

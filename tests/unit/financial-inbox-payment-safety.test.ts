@@ -41,7 +41,9 @@ test("pagamento por boleto não pode ser recriado quando já há extrato ou regi
   assert.ok(schedulingGuard >= 0 && schedulingGuard < requestCreation);
   assert.match(paymentService, /message\.status !== "linked"/);
   assert.match(paymentService, /Somente a cobrança principal vinculada pode preparar um pagamento/);
-  assert.match(paymentService, /installmentNumber: Number\(message\.linkedExpenseInstallmentNumber\)/);
+  assert.match(paymentService, /const installmentNumber = Number\(message\.linkedExpenseInstallmentNumber\) > 0\s*\? Number\(message\.linkedExpenseInstallmentNumber\) : null;/);
+  assert.match(paymentService, /expenseId: String\(message\.linkedExpenseId\),\s*installmentNumber,\s*paymentRail: "barcode"/);
+  assert.match(paymentService, /\(existing\.installmentNumber \?\? null\) !== expected\.installmentNumber/);
   assert.match(paymentService, /pending\.sourceType === "financial_inbox" && bankCandidates\.some/);
   assert.match(paymentService, /mapInterBarcodeStatus\(candidate\.statusPagamento,[\s\S]{0,100}=== "paid"/);
 });

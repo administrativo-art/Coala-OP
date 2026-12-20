@@ -1,8 +1,10 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import { evaluateUserProfileCompliance } from "@/features/hr/profile-compliance.server";
 import type { ProfileComplianceField, ProfileComplianceStatus } from "@/features/hr/profile-compliance";
-import { requireUser } from "@/lib/auth-server";
+
 import { dbAdmin } from "@/lib/firebase-admin";
 
 export const runtime = "nodejs";
@@ -34,9 +36,9 @@ function iso(value: unknown) {
   return null;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute("GET", "/api/profile-compliance/overview", "profile-compliance-overview-get", a => a.isDefaultAdmin || Boolean(a.permissions.settings.manageUsers || a.permissions.dp.collaborators.view || a.permissions.dp.collaborators.edit)), async ({ security }) => {
   try {
-    const actor = await requireUser(request);
+    const actor = security.actor;
     const allowed = actor.isDefaultAdmin
       || actor.permissions.settings.manageUsers === true
       || actor.permissions.dp?.collaborators?.view === true
@@ -97,7 +99,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     return NextResponse.json({
-      error: error instanceof Error ? error.message : "Falha ao carregar acompanhamento cadastral.",
+      error: "Falha ao carregar acompanhamento cadastral.",
     }, { status: 400 });
   }
-}
+});

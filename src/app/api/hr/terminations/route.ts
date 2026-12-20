@@ -1,11 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import {
-  createEmployeeResignationRequest,
-  createManagedTermination,
-  listTerminations,
-  terminationContext,
-} from "@/features/hr/termination/server";
+import { createEmployeeResignationRequest, createManagedTermination, listTerminations, terminationContext } from "@/features/hr/termination/server";
 import { managedTerminationCreateSchema } from "@/features/hr/termination/schemas";
 import { handwrittenLetterWasConfirmed } from "@/features/hr/termination/resignation-guide";
 
@@ -13,12 +10,12 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function errorResponse(error: unknown) {
-  const message = error instanceof Error ? error.message : "Não foi possível processar a solicitação.";
-  const status = /permissão|autenticad/i.test(message) ? 403 : 400;
+  const message = "Não foi possível processar a solicitação.";
+  const status = error instanceof Error && /permissão|autenticad/i.test(error.message) ? 403 : 400;
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute("GET", "/api/hr/terminations", "hr-terminations-get", a => Boolean(a.decoded.uid && a.userDoc.id)), async ({ request }) => {
   try {
     const context = await terminationContext(request);
     const scope = request.nextUrl.searchParams.get("scope") === "mine" ? "mine" : "all";
@@ -26,9 +23,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return errorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute("POST", "/api/hr/terminations", "hr-terminations-post", a => Boolean(a.decoded.uid && a.userDoc.id)), async ({ request }) => {
   try {
     const context = await terminationContext(request);
     if (request.headers.get("content-type")?.includes("application/json")) {
@@ -57,4 +54,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return errorResponse(error);
   }
-}
+});

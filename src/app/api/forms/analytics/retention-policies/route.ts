@@ -1,6 +1,7 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
-import { requireAnalyticsContext } from "@/features/forms/analytics/api";
 import {
   createRetentionPolicy,
   listRetentionPolicies,
@@ -10,12 +11,11 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(analyticsRoute(
+  "GET", "/api/forms/analytics/retention-policies", "manage_retention_policy",
+), async ({ security }) => {
   try {
-    const context = await requireAnalyticsContext(
-      request,
-      "manage_retention_policy"
-    );
+    const context = security.actor;
     const policies = await listRetentionPolicies({
       db: context.db,
       workspaceId: context.workspaceId,
@@ -24,14 +24,13 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return retentionPolicyErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(analyticsRoute(
+  "POST", "/api/forms/analytics/retention-policies", "manage_retention_policy",
+), async ({ request, security }) => {
   try {
-    const context = await requireAnalyticsContext(
-      request,
-      "manage_retention_policy"
-    );
+    const context = security.actor;
     const id = await createRetentionPolicy(
       {
         db: context.db,
@@ -44,4 +43,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return retentionPolicyErrorResponse(error);
   }
-}
+});

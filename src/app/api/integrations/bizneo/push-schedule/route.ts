@@ -1,9 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 
 import { pushShiftToBizneo } from '@/lib/integrations/bizneo-admin';
 import { assertBizneoAccess, BizneoAccessError } from '@/lib/integrations/bizneo-access';
 import { pushBizneoScheduleSchema } from '@/lib/integrations/bizneo-schedule-contract';
-import { AppError, reportSystemError, withApiErrorHandling } from '@/lib/observability';
+import { AppError, reportSystemError } from '@/lib/observability';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,11 +17,7 @@ const ROUTE = '/api/integrations/bizneo/push-schedule';
  * O alvo externo é único por colaborador/data; o schema rejeita alvos duplicados
  * antes da primeira escrita e `dryRun` permite validar o lote sem chamar o Bizneo.
  */
-export const POST = withApiErrorHandling({
-  source: 'api-integrations',
-  operation: 'publish-bizneo-schedule',
-  routeOrJob: ROUTE,
-}, async (request: NextRequest, _context, observation) => {
+export const POST = secureRoute(employeeRoute("POST", "/api/integrations/bizneo/push-schedule", "integrations-bizneo-push-schedule-post", a => a.isDefaultAdmin || Boolean(a.permissions.dp.schedules.create || a.permissions.dp.schedules.edit || a.permissions.dp.settings.manageShifts)), async ({ request, observation }) => {
   const access = await assertBizneoAccess(request, 'schedules').catch((cause) => {
     if (cause instanceof BizneoAccessError) {
       throw new AppError({

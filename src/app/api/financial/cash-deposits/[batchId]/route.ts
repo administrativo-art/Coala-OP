@@ -1,20 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { assertCashDepositBatchAccess } from "@/features/financial/cash-closures/access.server";
 import { getCashDepositBatch } from "@/features/financial/cash-deposits/repository.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 type RouteContext = { params: Promise<{ batchId: string }> };
 
-export const GET = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "get-cash-deposit",
-  routeOrJob: "/api/financial/cash-deposits/[batchId]",
-}, async (request, routeContext) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute({ ...employeeRoute<RouteContext>(
+  "GET", "/api/financial/cash-deposits/[batchId]", "financial.cash-deposits.get",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.cashDeposits.view),
+), observability: { source: "api-financial", operation: "get-cash-deposit" } }, async ({ security, routeContext }) => {
+  const context = security.actor;
   const { batchId } = await routeContext.params;
   const result = await getCashDepositBatch(batchId);
   if (!result) {

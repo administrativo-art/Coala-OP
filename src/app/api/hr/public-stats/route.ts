@@ -1,3 +1,5 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { publicRoute } from "@/lib/security/portal-route.server";
 import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
 
@@ -38,7 +40,7 @@ function normalizeUnitName(value: unknown) {
   return normalized;
 }
 
-export async function GET() {
+export const GET = secureRoute(publicRoute("GET", "/api/hr/public-stats"), async () => {
   try {
     const [unitsSnap, kiosksSnap, usersSnap] = await Promise.all([
       dbAdmin.collection('dp_units').get(),
@@ -90,4 +92,4 @@ export async function GET() {
       }
     );
   }
-}
+});

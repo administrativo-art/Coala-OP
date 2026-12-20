@@ -1,3 +1,6 @@
+import { createStandardSecurityEnforcer } from "@/lib/security/enforcer";
+import { defineSecurityContract } from "@/lib/security/route-contract";
+import { secureRoute } from "@/lib/security/secure-route.server";
 import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -45,9 +48,20 @@ async function reserveAttempt(email: string) {
   });
 }
 
-export async function POST(request: NextRequest) {
-  const body = await request.json().catch(() => null);
-  const email = normalizeEmail(body?.email);
+const contract = defineSecurityContract({
+  schemaVersion: 1, version: 1, id: "auth.forgot-password",
+  surface: { method: "POST", path: "/api/auth/forgot-password" },
+  exposure: "public", identity: { kind: "none" }, authorization: { kind: "none" },
+  resourceScope: { kind: "none" },
+  input: { kind: "schema", schema: "auth.recovery-email", unknownFields: "strip" },
+  effects: { mode: "external", audit: "none" }, errorExposure: "sanitized",
+});
+type Context = { params: Promise<Record<string, never>> };
+const enforcer = createStandardSecurityEnforcer<NextRequest, Context, unknown, undefined, string>(contract, {
+  parseInput: async ({ request }) => normalizeEmail((await request.json().catch(() => null))?.email),
+});
+
+export const POST = secureRoute({ contract, enforcer }, async ({ security: { input: email } }) => {
   if (!email || !email.includes("@")) return NextResponse.json(GENERIC_RESPONSE);
 
   const allowed = await reserveAttempt(email).catch(() => false);
@@ -90,4 +104,4 @@ export async function POST(request: NextRequest) {
   }
 
   return NextResponse.json(GENERIC_RESPONSE);
-}
+});

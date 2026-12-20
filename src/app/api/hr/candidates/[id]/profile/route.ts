@@ -1,6 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from 'next/server';
 
-import { assertHrAccess, serializeHrValue } from '@/features/hr/lib/server-access';
+import { serializeHrValue } from '@/features/hr/lib/server-access';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 
 export const runtime = 'nodejs';
@@ -10,8 +13,10 @@ function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertHrAccess(request, 'view').catch(() => null);
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "GET", "/api/hr/candidates/[id]/profile", "hr.view", hrPermission("view"),
+), async ({ routeContext: context, security }) => {
+  const access = hrActor(security.actor);
   if (!access) return jsonError('Sem permissão para acessar candidato.', 403);
 
   const { id } = await context.params;
@@ -45,4 +50,4 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     applications,
     onboardingProcesses,
   });
-}
+});

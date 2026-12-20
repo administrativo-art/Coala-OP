@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import {
   archiveUniformTermInEmployeeDossier,
@@ -51,9 +53,12 @@ function maskedDocument(value: unknown) {
   return null;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/uniforms/deliver", "uniforms.deliver.post",
+  canDeliver,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canDeliver(context)) {
       return NextResponse.json(
         { error: "Sem permissão para entregar uniformes." },
@@ -349,8 +354,8 @@ export async function POST(request: NextRequest) {
     }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao entregar uniforme." },
+      { error: "Falha ao entregar uniforme." },
       { status: 400 },
     );
   }
-}
+});

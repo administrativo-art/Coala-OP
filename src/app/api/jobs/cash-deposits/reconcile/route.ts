@@ -1,5 +1,8 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { internalJob } from "@/lib/security/internal-job.server";
+import { AppError } from "@/lib/observability/app-error";
 import { timingSafeEqual } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { WORKSPACE_ID } from "@/lib/workspace";
@@ -15,12 +18,16 @@ function authorized(actual: string, expected: string) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export async function POST(request: NextRequest) {
-  const secret = process.env.CASH_DEPOSIT_RECONCILIATION_SECRET?.trim();
-  const provided = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  if (!secret || !authorized(provided, secret)) {
-    return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
-  }
+export const POST = secureRoute({
+  ...internalJob("/api/jobs/cash-deposits/reconcile", request => {
+    const secret = process.env.CASH_DEPOSIT_RECONCILIATION_SECRET?.trim();
+    const provided = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+    if (!secret || !authorized(provided, secret)) {
+      throw new AppError({ code: "JOB_UNAUTHORIZED", kind: "AUTHENTICATION" });
+    }
+    return true;
+  }),
+}, async () => {
   const startedAt = new Date().toISOString();
   const report = await buildCashDepositReport(WORKSPACE_ID);
   const completedAt = new Date().toISOString();
@@ -41,4 +48,4 @@ export async function POST(request: NextRequest) {
     issueCount: report.reconciliationIssues.length,
     status: report.reconciliationIssues.length === 0 ? "success" : "attention_required",
   });
-}
+});

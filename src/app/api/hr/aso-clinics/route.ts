@@ -1,5 +1,7 @@
-import { NextResponse, type NextRequest } from "next/server";
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 import {
   listAsoClinicConfigs,
   listEligibleClinicEntities,
@@ -10,9 +12,11 @@ import { asoClinicConfigInputSchema } from "@/features/financial/beneficiaries/s
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/aso-clinics", "formalization.aso.view", formalizationPermission("aso.view"),
+), async ({ security }) => {
   try {
-    const actor = await assertFormalizationAccess(request, "aso.view");
+    const actor = hrActor(security.actor);
     const [clinics, entities] = await Promise.all([
       listAsoClinicConfigs(),
       actor.isDefaultAdmin || actor.permissions.hr.formalization.aso.manage
@@ -32,10 +36,12 @@ export async function GET(request: NextRequest) {
       { status: 403 },
     );
   }
-}
-export async function POST(request: NextRequest) {
+});
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/hr/aso-clinics", "formalization.aso.manage", formalizationPermission("aso.manage"),
+), async ({ request, security }) => {
   try {
-    const actor = await assertFormalizationAccess(request, "aso.manage");
+    const actor = hrActor(security.actor);
     const input = asoClinicConfigInputSchema.parse(await request.json());
     const clinic = await saveAsoClinicConfig(input, {
       uid: actor.decoded.uid,
@@ -49,4 +55,4 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
-}
+});

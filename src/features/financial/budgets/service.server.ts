@@ -1,3 +1,5 @@
+import { assertBudgetWorkspace, belongsToBudgetWorkspace, localBudgetDocuments } from "./workspace.server";
+import { WORKSPACE_ID } from "@/lib/workspace";
 import "server-only";
 
 import { Timestamp } from "firebase-admin/firestore";
@@ -32,7 +34,8 @@ const projectEvents = financialDbAdmin.collection("financialBudgetProjectEvents"
 const MAX_EXPENSES_PER_MONTH = 2000;
 
 function docData<T>(snapshot: FirebaseFirestore.DocumentSnapshot) {
-  return { id: snapshot.id, ...(serializeFinancialValue(snapshot.data()) as Record<string, unknown>) } as T;
+  assertBudgetWorkspace(snapshot);
+  return { ...(serializeFinancialValue(snapshot.data()) as Record<string, unknown>), id: snapshot.id } as T;
 }
 
 function previousMonth(month: string) {
@@ -48,20 +51,18 @@ function currentMonth() {
 export async function validateBudgetAccounts(accountPlanIds: string[], transaction?: FirebaseFirestore.Transaction) {
   const refs = accountPlanIds.map((id) => financialDbAdmin.collection("accounts").doc(id));
   const snapshots = transaction ? await transaction.getAll(...refs) : await financialDbAdmin.getAll(...refs);
-  const childrenQuery = financialDbAdmin.collection("accounts").where("parentId", "in", accountPlanIds).limit(1);
-  const children = transaction ? await transaction.get(childrenQuery) : await childrenQuery.get();
-  if (!children.empty || snapshots.some((snapshot) => !snapshot.exists || snapshot.data()?.active === false || snapshot.data()?.isGroup === true)) {
+  const childrenQuery = financialDbAdmin.collection("accounts").where("parentId", "in", accountPlanIds);
+  const children = await localBudgetDocuments(childrenQuery, 0, transaction);
+  if (children.length > 0 || snapshots.some((snapshot) => !belongsToBudgetWorkspace(snapshot) || snapshot.data()?.active === false || snapshot.data()?.isGroup === true)) {
     throw new BudgetDomainError("Escolha apenas contas ativas que aceitam despesas.");
   }
 }
 
 export async function expensesForMonth(month: string): Promise<BudgetExpense[]> {
-  const snapshot = await financialDbAdmin.collection("expenses")
-    .where("competenceMonth", "==", month).limit(MAX_EXPENSES_PER_MONTH + 1).get();
-  if (snapshot.size > MAX_EXPENSES_PER_MONTH) {
-    throw new BudgetDomainError("Há mais despesas no mês do que esta consulta suporta. Refine a apuração antes de continuar.");
-  }
-  return snapshot.docs.map((document) => ({ id: document.id, ...document.data() } as BudgetExpense));
+  const docs = await localBudgetDocuments(financialDbAdmin.collection("expenses")
+    .where("competenceMonth", "==", month), MAX_EXPENSES_PER_MONTH);
+  if (docs.length > MAX_EXPENSES_PER_MONTH) throw new BudgetDomainError("Limite de 2.000 despesas por competência excedido.");
+  return docs.map((document) => ({ ...document.data(), id: document.id } as BudgetExpense));
 }
 
 function summarize(budget: FinancialBudget, expenses: BudgetExpense[], today: string): FinancialBudgetSummary {
@@ -83,13 +84,13 @@ export async function listBudgetSummaries(month: string, resultCenterId?: string
   let query = budgets.where("competenceMonth", "==", month);
   if (resultCenterId) query = query.where("resultCenterId", "==", resultCenterId);
   const [budgetSnapshot, expenseRows] = await Promise.all([
-    query.limit(101).get(),
+    localBudgetDocuments(query, 100),
     expensesForMonth(month),
   ]);
-  if (budgetSnapshot.size > 100) throw new BudgetDomainError("Há orçamentos demais nesta competência.");
+  if (budgetSnapshot.length > 100) throw new BudgetDomainError("Há orçamentos demais nesta competência.");
   const today = financialDateKey(new Date())!;
   const rows = await resolveBudgetExpenseCenters(expenseRows);
-  return budgetSnapshot.docs.map((doc) => summarize(docData<FinancialBudget>(doc), rows, today));
+  return budgetSnapshot.map((doc) => summarize(docData<FinancialBudget>(doc), rows, today));
 }
 
 export async function getBudgetSummary(id: string, actor?: ServerUserContext) {
@@ -104,9 +105,9 @@ export async function listBudgetRules(options?: { active?: boolean; resultCenter
   await resolveBudgetCenter(options?.resultCenterId, options?.actor, undefined, false);
   let query = rules.where("active", "==", options?.active ?? true);
   if (options?.resultCenterId) query = query.where("resultCenterId", "==", options.resultCenterId);
-  const snapshot = await query.limit(101).get();
-  if (snapshot.size > 100) throw new BudgetDomainError("Há regras de orçamento demais para esta consulta.");
-  return snapshot.docs.map((doc) => { const rule = docData<FinancialBudgetRule>(doc); return { ...rule, hasComposition: Boolean(rule.composition?.length) }; });
+  const snapshot = await localBudgetDocuments(query, 100);
+  if (snapshot.length > 100) throw new BudgetDomainError("Há regras de orçamento demais para esta consulta.");
+  return snapshot.map((doc) => { const rule = docData<FinancialBudgetRule>(doc); return { ...rule, hasComposition: Boolean(rule.composition?.length) }; });
 }
 
 function assertPersonnelWrite(actor?: ServerUserContext) {
@@ -115,8 +116,9 @@ function assertPersonnelWrite(actor?: ServerUserContext) {
 
 function writeClaims(transaction: FirebaseFirestore.Transaction, snapshots: FirebaseFirestore.DocumentSnapshot[], centerId: string | null | undefined, ownerId: string, acquire: boolean) {
   snapshots.forEach((snapshot) => {
+    assertBudgetWorkspace(snapshot);
     const next = changeBudgetClaim(snapshot.data(), centerId, ownerId, acquire);
-    if (next) transaction.set(snapshot.ref, next);
+    if (next) transaction.set(snapshot.ref, { ...next, workspaceId: WORKSPACE_ID });
     else if (snapshot.exists) transaction.delete(snapshot.ref);
   });
 }
@@ -136,11 +138,13 @@ export async function createBudget(input: z.infer<typeof createBudgetSchema>, ui
   const now = Timestamp.now();
   const result = await financialDbAdmin.runTransaction(async (transaction) => {
     const [existing, ...claims] = await Promise.all([transaction.get(ref), ...claimRefs.map((claim) => transaction.get(claim))]);
+    assertBudgetWorkspace(existing);
     if (existing.exists && options?.ruleId) return { id: ref.id, created: false };
     await validateBudgetAccounts(input.accountPlanIds, transaction);
     const scope = await resolveBudgetCenter(input.resultCenterId, options?.actor, transaction);
     if (options?.ruleId) {
       const ruleSnapshot = await transaction.get(rules.doc(options.ruleId));
+      assertBudgetWorkspace(ruleSnapshot);
       const rule = ruleSnapshot.data() as FinancialBudgetRule | undefined;
       if (!rule?.active || rule.startMonth > input.competenceMonth || (rule.endMonth && rule.endMonth < input.competenceMonth)) {
         throw new BudgetDomainError("Regra inativa ou fora da vigência durante a geração.");
@@ -151,7 +155,7 @@ export async function createBudget(input: z.infer<typeof createBudgetSchema>, ui
       throw new BudgetDomainError("Uma das contas já pertence a outro orçamento neste mês.");
     }
     transaction.create(ref, {
-      ...input, active: true, source: options?.ruleId ? "generated" : "manual",
+      ...input, workspaceId: WORKSPACE_ID, active: true, source: options?.ruleId ? "generated" : "manual",
       ...scope, ...(composition ? { composition, compositionEmployeeIds: [...new Set(composition.map((line) => line.employeeId))], purchaseMonths: [...new Set(composition.map((line) => line.expectedPurchaseDate.slice(0, 7)))].sort() } : {}),
       ruleId: options?.ruleId ?? null, calculationMode: options?.calculationMode ?? "manual",
       calculationSnapshot: options?.calculationSnapshot ?? null,
@@ -169,6 +173,7 @@ export async function updateBudget(id: string, input: z.infer<typeof updateBudge
   // HR is a separate database: eligibility preflight, never represented as a cross-database transaction.
   const before = await ref.get();
   if (!before.exists) throw new BudgetDomainError("Orçamento não encontrado.");
+  assertBudgetWorkspace(before);
   const original = before.data() as FinancialBudget;
   await resolveBudgetCenter(original.resultCenterId, actor, undefined, false);
   if (original.composition || input.composition) assertPersonnelWrite(actor);
@@ -179,6 +184,7 @@ export async function updateBudget(id: string, input: z.infer<typeof updateBudge
   await financialDbAdmin.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) throw new BudgetDomainError("Orçamento não encontrado.");
+    assertBudgetWorkspace(snapshot);
     const budget = snapshot.data() as FinancialBudget;
     await resolveBudgetCenter(budget.resultCenterId, actor, transaction, input.active === true);
     if (input.active === true && !budget.active) await validateBudgetAccounts(budget.accountPlanIds, transaction);
@@ -239,7 +245,7 @@ export async function createBudgetRule(input: z.infer<typeof createBudgetRuleSch
     if (existing.some((claim) => claimConflicts(claim.data(), input.resultCenterId))) throw new BudgetDomainError("Uma das contas já tem outra regra automática ativa.");
     if (initial.some((claim) => claimConflicts(claim.data(), input.resultCenterId))) throw new BudgetDomainError("Uma das contas já tem orçamento no mês inicial. Escolha outra competência ou desative o orçamento existente.");
     const now = Timestamp.now();
-    transaction.create(ref, { ...input, ...scope, ...(composition ? { composition } : {}), active: true, createdBy: uid, createdAt: now, updatedAt: now });
+    transaction.create(ref, { ...input, workspaceId: WORKSPACE_ID, ...scope, ...(composition ? { composition } : {}), active: true, createdBy: uid, createdAt: now, updatedAt: now });
     writeClaims(transaction, existing, input.resultCenterId, ref.id, true);
   });
   return { id: ref.id };
@@ -251,6 +257,7 @@ export async function updateBudgetRule(id: string, input: z.infer<typeof updateB
   await financialDbAdmin.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) throw new BudgetDomainError("Regra não encontrada.");
+    assertBudgetWorkspace(snapshot);
     const rule = snapshot.data() as FinancialBudgetRule;
     if (rule.composition) assertPersonnelWrite(actor);
     await resolveBudgetCenter(rule.resultCenterId, actor, transaction, input.active);
@@ -363,10 +370,10 @@ export async function confirmBudgetCoverage(id: string, input: z.infer<typeof bu
     if (!snapshot.exists) throw new BudgetDomainError("Orçamento não encontrado.");
     const budget = docData<FinancialBudget>(snapshot);
     await resolveBudgetCenter(budget.resultCenterId, actor, transaction);
-    const expenseSnapshot = await transaction.get(financialDbAdmin.collection("expenses")
-      .where("competenceMonth", "==", budget.competenceMonth).limit(MAX_EXPENSES_PER_MONTH + 1));
-    if (expenseSnapshot.size > MAX_EXPENSES_PER_MONTH) throw new BudgetDomainError("Limite de 2.000 despesas por competência excedido.");
-    const rows = await resolveBudgetExpenseCenters(expenseSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() } as BudgetExpense)));
+    const expenseSnapshot = await localBudgetDocuments(financialDbAdmin.collection("expenses")
+      .where("competenceMonth", "==", budget.competenceMonth), MAX_EXPENSES_PER_MONTH, transaction);
+    if (expenseSnapshot.length > MAX_EXPENSES_PER_MONTH) throw new BudgetDomainError("Limite de 2.000 despesas por competência excedido.");
+    const rows = await resolveBudgetExpenseCenters(expenseSnapshot.map((doc) => ({ ...doc.data(), id: doc.id } as BudgetExpense)));
     const now = new Date().toISOString();
     const confirmation = makeBudgetCoverage(budget, rows, input, uid, now);
     const coverage = [...(budget.coverage ?? []).filter((item) => item.lineId !== input.lineId), confirmation];
@@ -377,9 +384,9 @@ export async function confirmBudgetCoverage(id: string, input: z.infer<typeof bu
 }
 
 export async function listBudgetProjects() {
-  const snapshot = await projects.limit(51).get();
-  if (snapshot.size > 50) throw new BudgetDomainError("Há projetos demais para esta consulta.");
-  return snapshot.docs.map((doc) => docData<FinancialBudgetProject>(doc));
+  const snapshot = await localBudgetDocuments(projects, 50);
+  if (snapshot.length > 50) throw new BudgetDomainError("Há projetos demais para esta consulta.");
+  return snapshot.map((doc) => docData<FinancialBudgetProject>(doc));
 }
 
 export async function createBudgetProject(input: z.infer<typeof createBudgetProjectSchema>, uid: string) {
@@ -388,7 +395,7 @@ export async function createBudgetProject(input: z.infer<typeof createBudgetProj
   const cashPlan = input.cashPlan ? materializeProjectCashPlan(input, input.cashPlan) : undefined;
   await financialDbAdmin.runTransaction(async (transaction) => {
     await validateBudgetAccounts(input.accountPlanIds, transaction);
-    transaction.create(ref, { ...input, ...(cashPlan ? { cashPlan, originalCashPlan: cashPlan,
+    transaction.create(ref, { ...input, workspaceId: WORKSPACE_ID, ...(cashPlan ? { cashPlan, originalCashPlan: cashPlan,
       cashPlanningEnabled: true, cashPlanStartDate: projectDateRange(input).startDate, expenseStageIds: {}, stageClosures: [] } : {}),
       active: true, expenseIds: [], createdBy: uid, createdAt: now, updatedAt: now });
     transaction.create(projectEvents.doc(), { projectId: ref.id, action: "create", actorUid: uid, createdAt: now });
@@ -403,11 +410,11 @@ export async function getBudgetProjectSummary(id: string): Promise<FinancialBudg
   if (project.expenseIds.length > 100) throw new BudgetDomainError("Há despesas demais neste projeto.");
   const expenseSnapshots = project.expenseIds.length
     ? await financialDbAdmin.getAll(...project.expenseIds.map((expenseId) => financialDbAdmin.collection("expenses").doc(expenseId))) : [];
-  const existing = expenseSnapshots.filter((expense) => expense.exists)
-    .map((expense) => ({ id: expense.id, ...expense.data() } as BudgetExpense));
+  const existing = expenseSnapshots.filter(belongsToBudgetWorkspace)
+    .map((expense) => ({ ...expense.data(), id: expense.id } as BudgetExpense));
   const summary = calculateProjectBudgetConsumption(project, existing);
   const cash = summarizeProjectCashPlan(project, existing);
-  const missing = expenseSnapshots.filter((expense) => !expense.exists).map((expense) => `Despesa ${expense.id} não encontrada.`);
+  const missing = expenseSnapshots.filter((expense) => !belongsToBudgetWorkspace(expense)).map((expense) => `Despesa ${expense.id} não encontrada.`);
   return { ...project, ...summary, cashStages: cash.stages, issues: [...new Set([...summary.issues, ...cash.issues, ...missing])] };
 }
 
@@ -416,6 +423,7 @@ export async function updateBudgetProject(id: string, input: z.infer<typeof upda
   await financialDbAdmin.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) throw new BudgetDomainError("Projeto não encontrado.");
+    assertBudgetWorkspace(snapshot);
     const project = snapshot.data() as FinancialBudgetProject;
     if (input.budgetedAmountCents !== undefined && input.budgetedAmountCents !== project.budgetedAmountCents && !input.reason) {
       throw new BudgetDomainError("Explique por que o limite do projeto foi alterado.");
@@ -464,8 +472,10 @@ export async function linkProjectExpense(projectId: string, expenseId: string, u
     const [projectSnap, expenseSnap, claimSnap] = await Promise.all([
       transaction.get(projectRef), transaction.get(expenseRef), transaction.get(claimRef),
     ]);
-    if (!projectSnap.exists || !expenseSnap.exists) throw new BudgetDomainError("Projeto ou despesa não encontrado.");
+    if (!belongsToBudgetWorkspace(projectSnap) || !belongsToBudgetWorkspace(expenseSnap)) throw new BudgetDomainError("Projeto ou despesa não encontrado.");
+    assertBudgetWorkspace(claimSnap);
     if (claimSnap.exists && claimSnap.get("projectId") !== projectId) throw new BudgetDomainError("Esta despesa já está vinculada a um projeto.");
+    assertBudgetWorkspace(projectSnap);
     const project = projectSnap.data() as FinancialBudgetProject;
     if (!project.active) throw new BudgetDomainError("Reative o projeto antes de vincular despesas.");
     if (!project.expenseIds.includes(expenseId) && project.expenseIds.length >= 100) throw new BudgetDomainError("Este projeto chegou ao limite de 100 despesas.");
@@ -478,7 +488,7 @@ export async function linkProjectExpense(projectId: string, expenseId: string, u
     const now = Timestamp.now();
     const oldStage = project.expenseStageIds?.[expenseId];
     if (claimSnap.exists && project.expenseIds.includes(expenseId) && oldStage === stageId) return;
-    transaction.set(claimRef, { projectId, createdAt: claimSnap.get("createdAt") ?? now });
+    transaction.set(claimRef, { workspaceId: WORKSPACE_ID, projectId, createdAt: claimSnap.get("createdAt") ?? now });
     transaction.update(projectRef, { expenseIds: [...new Set([...project.expenseIds, expenseId])], updatedAt: now,
       ...(stageId ? { expenseStageIds: { ...project.expenseStageIds, [expenseId]: stageId } } : {}) });
     transaction.create(projectEvents.doc(), { projectId, expenseId, stageId: stageId ?? null, previousStageId: oldStage ?? null, action: "link", actorUid: uid, createdAt: now });
@@ -490,9 +500,10 @@ export async function unlinkProjectExpense(projectId: string, expenseId: string,
   const claimRef = projectExpenseClaims.doc(expenseId);
   await financialDbAdmin.runTransaction(async (transaction) => {
     const [projectSnap, claimSnap] = await Promise.all([transaction.get(projectRef), transaction.get(claimRef)]);
-    if (!projectSnap.exists || !claimSnap.exists || claimSnap.data()?.projectId !== projectId) {
+    if (!belongsToBudgetWorkspace(projectSnap) || !belongsToBudgetWorkspace(claimSnap) || claimSnap.data()?.projectId !== projectId) {
       throw new BudgetDomainError("Vínculo não encontrado.");
     }
+    assertBudgetWorkspace(projectSnap);
     const project = projectSnap.data() as FinancialBudgetProject;
     transaction.delete(claimRef);
     const now = Timestamp.now();
@@ -512,7 +523,8 @@ export async function closeProjectStage(projectId: string, input: z.infer<typeof
     const project = docData<FinancialBudgetProject>(snapshot);
     if (!project.active || project.expenseIds.length > 100) throw new BudgetDomainError("Confira o projeto antes de encerrar a expectativa.");
     const docs = project.expenseIds.length ? await transaction.getAll(...project.expenseIds.map((id) => financialDbAdmin.collection("expenses").doc(id))) : [];
-    const summary = summarizeProjectCashPlan(project, docs.filter((doc) => doc.exists).map((doc) => ({ id: doc.id, ...doc.data() } as BudgetExpense)));
+    docs.forEach(assertBudgetWorkspace);
+    const summary = summarizeProjectCashPlan(project, docs.filter(belongsToBudgetWorkspace).map((doc) => ({ ...doc.data(), id: doc.id } as BudgetExpense)));
     const stage = summary.stages.find((entry) => entry.id === input.stageId);
     if (summary.blocked || !stage || stage.evidence !== input.evidence) throw new BudgetDomainError("Os vínculos ou valores mudaram. Atualize e confira a etapa novamente.");
     const now = Timestamp.now();

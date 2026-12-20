@@ -1,16 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { publicRoute } from "@/lib/security/portal-route.server";
+import { NextResponse } from "next/server";
 
 import { dbAdmin } from "@/lib/firebase-admin";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 import { publicBioProjection, uploadedBioProductImageId } from "@/lib/public-bio";
 import { bioMediaFile, bioMediaIdPattern } from "@/lib/public-bio-media";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const GET = withApiErrorHandling<{ params: Promise<{ id: string }> }>({
-  source: "api", operation: "get-published-bio-image", routeOrJob: "/api/public/bio/media/[id]",
-}, async (_request: NextRequest, { params }) => {
+export const GET = secureRoute(publicRoute<{ params: Promise<{ id: string }> }>("GET", "/api/public/bio/media/[id]"), async ({ routeContext: { params } }) => {
   const { id } = await params;
   if (!bioMediaIdPattern.test(id)) {
     throw new AppError({ code: "PUBLIC_BIO_IMAGE_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Imagem não encontrada." });

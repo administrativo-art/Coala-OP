@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 import { assertBizneoAccess, BizneoAccessError } from '@/lib/integrations/bizneo-access';
 
 const BASE_URL = 'https://coala.bizneohr.com/api/v1';
@@ -13,7 +15,7 @@ export type BizneoShiftTemplate = {
  * os time_ranges reais de cada modelo de one-time-schedule único.
  * Retorna um mapa name → BizneoShiftTemplate.
  */
-export async function GET(req: NextRequest) {
+export const GET = secureRoute(employeeRoute("GET", "/api/integrations/bizneo/shift-templates", "integrations-bizneo-shift-templates-get", a => a.isDefaultAdmin || Boolean(a.permissions.dp.schedules.create || a.permissions.dp.schedules.edit || a.permissions.dp.settings.manageShifts)), async ({ request: req }) => {
   try {
     await assertBizneoAccess(req, 'schedules');
     const token = process.env.BIZNEO_TOKEN;
@@ -63,8 +65,8 @@ export async function GET(req: NextRequest) {
     const templates: BizneoShiftTemplate[] = Array.from(seen.entries()).map(([name, timeRanges]) => ({ name, timeRanges }));
     return NextResponse.json({ success: true, templates });
   } catch (e: any) {
-    const message = e instanceof Error ? e.message : 'Falha ao carregar modelos do Bizneo.';
+    const message = 'Falha ao carregar modelos do Bizneo.';
     const status = e instanceof BizneoAccessError ? e.status : 500;
     return NextResponse.json({ success: false, error: message }, { status });
   }
-}
+});

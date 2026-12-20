@@ -1,3 +1,5 @@
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { assertCardWorkspace } from "./card-statement-scope.server";
 import "server-only";
 
 import { createHash } from "node:crypto";
@@ -113,11 +115,13 @@ export async function getCachedCardStatementPreview(params: {
   const statementId = cardStatementDocumentId(params.statementKey);
   const statementRef = financialDbAdmin.collection("cardStatements").doc(statementId);
   const statementSnapshot = await statementRef.get();
+  assertCardWorkspace(statementSnapshot);
   const activeImportId = text(statementSnapshot.data()?.activeImportId) || null;
   const importId = activeImportId && text(statementSnapshot.data()?.activeImportFileSha256) === params.fileSha256
     ? activeImportId
     : cardStatementImportId(params.statementKey, params.fileSha256, activeImportId);
   const snapshot = await statementRef.collection("imports").doc(importId).get();
+  assertCardWorkspace(snapshot);
   const preview = snapshot.data()?.preview;
   if (!preview || typeof preview !== "object") return null;
   const cached = preview as CardStatementImportPreview;
@@ -146,6 +150,7 @@ export async function prepareVersionedCardStatementPreview(params: {
 
   const prepared = await financialDbAdmin.runTransaction(async (transaction) => {
     const statementSnapshot = await transaction.get(statementRef);
+    assertCardWorkspace(statementSnapshot);
     const statement = statementSnapshot.data() ?? {};
     const previousImportId = text(statement.activeImportId) || null;
     const exactActiveFile = previousImportId && text(statement.activeImportFileSha256) === fileSha256;
@@ -157,11 +162,14 @@ export async function prepareVersionedCardStatementPreview(params: {
     const previousImportSnapshot = previousImportId && previousImportId !== importId
       ? await transaction.get(statementRef.collection("imports").doc(previousImportId))
       : currentImportSnapshot;
+    assertCardWorkspace(currentImportSnapshot);
+    assertCardWorkspace(previousImportSnapshot);
     let previousLines = storedPreviousLines(previousImportSnapshot.data()?.appliedLines);
     if (!previousLines.length && !previousImportId) {
       const legacySnapshot = await transaction.get(
         financialDbAdmin.collection("expenses").where("cardStatementKey", "==", params.statementKey).limit(500),
       );
+      legacySnapshot.docs.forEach(assertCardWorkspace);
       previousLines = previousLinesFromLegacy(
         statement,
         legacySnapshot.docs.map((document) => ({ id: document.id, data: document.data() ?? {} })),
@@ -220,6 +228,7 @@ export async function prepareVersionedCardStatementPreview(params: {
     const storagePath = `financial/card-statements/${statementId}/imports/${importId}/original.${extension}`;
 
     transaction.set(importRef, {
+      workspaceId: WORKSPACE_ID,
       statementId,
       statementKey: params.statementKey,
       accountId: params.accountId,
@@ -256,6 +265,7 @@ export async function prepareVersionedCardStatementPreview(params: {
       ...(!currentImportSnapshot.exists ? { createdAt: now, createdBy: params.actorId } : {}),
     }, { merge: true });
     transaction.set(statementRef, {
+      workspaceId: WORKSPACE_ID,
       key: params.statementKey,
       monthKey: params.monthKey,
       accountId: params.accountId,

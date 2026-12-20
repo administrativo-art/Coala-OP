@@ -1,5 +1,7 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
 import { z } from "zod";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import {
   listFormExecutions,
@@ -11,7 +13,6 @@ import {
   assertFormPermission,
   getUserFormUnitAccess,
 } from "@/features/forms/lib/server-access";
-import { requireUser } from "@/lib/auth-server";
 import { checklistDbAdmin } from "@/lib/firebase-checklist-admin";
 import { logAction } from "@/lib/log-action";
 import type { FormExecution, FormTemplate } from "@/types/forms";
@@ -113,9 +114,11 @@ function buildInitialSectionsSummary(template: FormTemplate) {
   return summary;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/forms/executions", "forms.access",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const { searchParams } = new URL(request.url);
     const formProjectId = searchParams.get("formProjectId")?.trim() || null;
     const status = searchParams.get("status")?.trim() || null;
@@ -176,18 +179,18 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao listar execuções.",
+          "Falha ao listar execuções.",
       },
       { status: 403 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/forms/executions", "forms.access",
+), async ({ security, request }) => {
   try {
-    const user = await requireUser(request);
+    const user = security.actor;
     const body = createExecutionSchema.parse(await request.json());
 
     const template = await getFormTemplateById(body.template_id, user.workspace_id);
@@ -279,8 +282,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.errors[0]?.message ?? "Dados inválidos." }, { status: 400 });
     }
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao criar execução." },
+      { error: "Falha ao criar execução." },
       { status: 400 }
     );
   }
-}
+});

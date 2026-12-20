@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { verifyAuth } from "@/lib/verify-auth";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
@@ -58,9 +60,12 @@ function sanitizeSearchTerms(value: unknown): string[] | null {
 }
 
 // POST /api/financial/accounts  — create
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/financial/accounts", "financial.accounts.post",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.settings.manageAccountPlans),
+), async ({ security, request }) => {
   try {
-    const decoded = await verifyAuth(request);
+    const decoded = security.actor.decoded;
     if (!decoded.uid) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     if (!(await canManage(decoded)))
       return NextResponse.json({ error: "Sem permissão." }, { status: 403 });
@@ -95,12 +100,15 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     );
   }
-}
+});
 
 // PATCH /api/financial/accounts  — update
-export async function PATCH(request: NextRequest) {
+export const PATCH = secureRoute(employeeRoute(
+  "PATCH", "/api/financial/accounts", "financial.accounts.patch",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.settings.manageAccountPlans),
+), async ({ security, request }) => {
   try {
-    const decoded = await verifyAuth(request);
+    const decoded = security.actor.decoded;
     if (!decoded.uid) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     if (!(await canManage(decoded)))
       return NextResponse.json({ error: "Sem permissão." }, { status: 403 });
@@ -161,12 +169,15 @@ export async function PATCH(request: NextRequest) {
       { status: 500 }
     );
   }
-}
+});
 
 // DELETE /api/financial/accounts?id=xxx
-export async function DELETE(request: NextRequest) {
+export const DELETE = secureRoute(employeeRoute(
+  "DELETE", "/api/financial/accounts", "financial.accounts.delete",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.settings.manageAccountPlans),
+), async ({ security, request }) => {
   try {
-    const decoded = await verifyAuth(request);
+    const decoded = security.actor.decoded;
     if (!decoded.uid) return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     if (!(await canManage(decoded)))
       return NextResponse.json({ error: "Sem permissão." }, { status: 403 });
@@ -218,4 +229,4 @@ export async function DELETE(request: NextRequest) {
       { status: 500 }
     );
   }
-}
+});

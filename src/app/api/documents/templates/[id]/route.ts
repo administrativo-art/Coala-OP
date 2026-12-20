@@ -1,22 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hasFormalizationPermission } from "@/lib/hr-formalization-permissions";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
-import {
-  normalizeFieldMapping,
-  pendingPlaceholders,
-  suggestSystemKey,
-} from "@/features/hr/documents/field-mapping";
+import { normalizeFieldMapping, pendingPlaceholders, suggestSystemKey } from "@/features/hr/documents/field-mapping";
 import { effectiveSystemDocumentTemplates } from "@/features/hr/documents/document-template-workflow.server";
-import {
-  documentTemplateEditBlockMessage,
-  isDocumentTemplateContentEditable,
-} from "@/features/hr/documents/document-template-governance";
+import { documentTemplateEditBlockMessage, isDocumentTemplateContentEditable } from "@/features/hr/documents/document-template-governance";
 import { systemDocumentTemplateById } from "@/features/hr/documents/system-template-catalog";
-import {
-  validateCtDocumentStandard,
-  validateDocxForLetterhead,
-} from "@/features/hr/documents/docx-template-validation";
+import { validateCtDocumentStandard, validateDocxForLetterhead } from "@/features/hr/documents/docx-template-validation";
 import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
@@ -42,7 +36,7 @@ function templateVariables(document: FirebaseFirestore.DocumentSnapshot): string
   return Array.isArray(variables) ? variables.filter((item): item is string => typeof item === "string") : [];
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>("GET", "/api/documents/templates/[id]", "documents-templates-id-get", a => hasFormalizationPermission(a.permissions,"templates.view",a.isDefaultAdmin)), async ({ request, routeContext: context }) => {
   try {
     await assertFormalizationAccess(request, "templates.view");
     const { id } = await context.params;
@@ -64,7 +58,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       });
     }
     const document = await dbAdmin.collection(COLLECTION).doc(id).get();
-    if (!document.exists || document.get("deletedAt")) return error("Modelo não encontrado.", 404);
+    if (!localWorkspaceRecord(document.data()) || document.get("deletedAt")) return error("Modelo não encontrado.", 404);
     const variables = templateVariables(document);
     const mapping = normalizeFieldMapping(document.get("fieldMapping"), variables);
     const pending = pendingPlaceholders(variables, mapping);
@@ -85,16 +79,16 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       suggestions,
     });
   } catch (cause) {
-    return error(cause instanceof Error ? cause.message : "Acesso negado.", 403);
+    return error("Acesso negado.", 403);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>("PATCH", "/api/documents/templates/[id]", "documents-templates-id-patch", a => hasFormalizationPermission(a.permissions,"templates.manage",a.isDefaultAdmin) || hasFormalizationPermission(a.permissions,"templates.publish",a.isDefaultAdmin)), async ({ request, routeContext: context }) => {
   try {
     const { id } = await context.params;
     const reference = dbAdmin.collection(COLLECTION).doc(id);
     const document = await reference.get();
-    if (!document.exists || document.get("deletedAt")) return error("Modelo não encontrado.", 404);
+    if (!localWorkspaceRecord(document.data()) || document.get("deletedAt")) return error("Modelo não encontrado.", 404);
     const body = await request.json().catch(() => ({}));
     const mutatesContent = body.fieldMapping !== undefined
       || body.name !== undefined
@@ -192,6 +186,6 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
       pending,
     });
   } catch (cause) {
-    return error(cause instanceof Error ? cause.message : "Falha ao atualizar modelo.", 403);
+    return error("Falha ao atualizar modelo.", 403);
   }
-}
+});

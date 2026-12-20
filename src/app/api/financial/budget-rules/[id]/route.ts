@@ -1,13 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
-import { budgetActor, budgetError } from "@/features/financial/budgets/access.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { budgetRoute } from "@/features/financial/budgets/route.server";
+import { NextResponse } from "next/server";
+import { budgetError } from "@/features/financial/budgets/access.server";
 import { updateBudgetRuleSchema } from "@/features/financial/budgets/schemas";
 import { updateBudgetRule } from "@/features/financial/budgets/service.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 type Context = { params: Promise<{ id: string }> };
-export const PATCH = withApiErrorHandling<Context>({ source: "api-financial", operation: "update-budget-rule", routeOrJob: "/api/financial/budget-rules/[id]" }, async (request: NextRequest, context) => {
-  const actor = await budgetActor(request, "manage");
+export const PATCH = secureRoute(budgetRoute<Context>(
+  "PATCH", "/api/financial/budget-rules/[id]", "update-budget-rule", "manage",
+), async ({ request, routeContext: context, security }) => {
+  const actor = security.actor;
   const id = (await context.params).id;
   if (!id || id.length > 180 || id.includes("/")) throw new AppError({ code: "BUDGET_RULE_ID_INVALID", kind: "VALIDATION" });
   const parsed = updateBudgetRuleSchema.safeParse(await request.json());

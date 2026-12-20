@@ -41,11 +41,12 @@ test("protege contra a volta do polling completo e de escritas no GET de tarefas
     "utf8"
   );
   const getHandler = routeSource.slice(
-    routeSource.indexOf("export async function GET"),
-    routeSource.indexOf("export async function POST")
+    routeSource.indexOf("export const GET = secureRoute"),
+    routeSource.indexOf("export const POST = secureRoute")
   );
 
   assert.doesNotMatch(providerSource, /setInterval\s*\(/);
+  assert.ok(getHandler.length > 0);
   assert.doesNotMatch(getHandler, /ensureDefaultTaskProject/);
   assert.match(getHandler, /resolveTaskBootstrapPolicy/);
   assert.match(serverSource, /options\.limit \?\? 100/);

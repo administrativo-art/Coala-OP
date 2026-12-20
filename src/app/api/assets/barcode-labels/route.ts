@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -54,8 +56,11 @@ function mergeProductionRanges(ranges: ProductionRange[]): ProductionRange[] {
   return merged;
 }
 
-export async function GET(request: NextRequest) {
-  const context = await requireUser(request).catch(() => null);
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/assets/barcode-labels", "assets.barcode-labels.get",
+  a => a.permissions.assets?.view === true,
+), async ({ security }) => {
+  const context = security.actor;
   if (!context) return jsonError("Não autenticado.", 401);
   if (!context.permissions.assets?.view) {
     return jsonError("Sem permissão para visualizar etiquetas de patrimônio.", 403);
@@ -74,10 +79,13 @@ export async function GET(request: NextRequest) {
     defaultGeneratedUntil: DEFAULT_GENERATED_UNTIL,
     productionRanges: normalizeProductionRanges(data.workspaceId === WORKSPACE_ID ? data.productionRanges : []),
   });
-}
+});
 
-export async function POST(request: NextRequest) {
-  const context = await requireUser(request).catch(() => null);
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/assets/barcode-labels", "assets.barcode-labels.post",
+  canManageLabels,
+), async ({ security, request }) => {
+  const context = security.actor;
   if (!context) return jsonError("Não autenticado.", 401);
   if (!canManageLabels(context)) {
     return jsonError("Sem permissão para gerar etiquetas de patrimônio.", 403);
@@ -135,7 +143,7 @@ export async function POST(request: NextRequest) {
         return { generatedUntil, productionRanges };
       });
     } catch (error) {
-      return jsonError(error instanceof Error ? error.message : "Falha ao marcar etiquetas para produção física.");
+      return jsonError("Falha ao marcar etiquetas para produção física.");
     }
 
     return NextResponse.json({
@@ -170,4 +178,4 @@ export async function POST(request: NextRequest) {
     defaultGeneratedUntil: DEFAULT_GENERATED_UNTIL,
     productionRanges: result.productionRanges,
   });
-}
+});

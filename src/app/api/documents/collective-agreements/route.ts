@@ -1,11 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 
 import {
   collectiveAgreementInputSchema,
   collectiveAgreementPeriodsOverlap,
 } from "@/features/hr/documents/collective-agreement";
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { dbAdmin } from "@/lib/firebase-admin";
 
 export const runtime = "nodejs";
@@ -17,9 +20,10 @@ function message(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/documents/collective-agreements", "formalization.templates.view", formalizationPermission("templates.view"),
+), async () => {
   try {
-    await assertFormalizationAccess(request, "templates.view");
     const [agreementsSnapshot, unitsSnapshot] = await Promise.all([
       dbAdmin.collection(COLLECTION).get(),
       dbAdmin.collection("dp_units").get(),
@@ -50,11 +54,13 @@ export async function GET(request: NextRequest) {
       { status: 403 },
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/documents/collective-agreements", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "templates.manage");
+    const access = hrActor(security.actor);
     const input = collectiveAgreementInputSchema.parse(await request.json());
     const unit = await dbAdmin.collection("dp_units").doc(input.unitId).get();
     if (!unit.exists || unit.get("isArchived") === true) {
@@ -104,4 +110,4 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   }
-}
+});

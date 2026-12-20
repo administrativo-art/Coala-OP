@@ -65,7 +65,7 @@ export function EntitiesProvider({ children }: { children: React.ReactNode }) {
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao adicionar pessoa ou empresa.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao adicionar pessoa ou empresa.');
     }
     const payload = await response.json();
     return String(payload.id);
@@ -85,7 +85,7 @@ export function EntitiesProvider({ children }: { children: React.ReactNode }) {
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao atualizar pessoa ou empresa.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao atualizar pessoa ou empresa.');
     }
   }, [firebaseUser]);
 
@@ -98,7 +98,7 @@ export function EntitiesProvider({ children }: { children: React.ReactNode }) {
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao excluir pessoa ou empresa.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao excluir pessoa ou empresa.');
     }
   }, [firebaseUser]);
   

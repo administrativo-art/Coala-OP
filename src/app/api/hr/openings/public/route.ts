@@ -1,3 +1,5 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { publicRoute } from "@/lib/security/portal-route.server";
 import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
@@ -95,7 +97,7 @@ function isInsideApplicationWindow(data: FirebaseFirestore.DocumentData, now: st
   return true;
 }
 
-export async function GET() {
+export const GET = secureRoute(publicRoute("GET", "/api/hr/openings/public"), async () => {
   try {
     const flags = await getFeatureFlags();
     if (flags.kill_recruitment_public_landing) {
@@ -160,4 +162,4 @@ export async function GET() {
     console.error('[hr/openings/public] Erro ao buscar vagas:', err);
     return NextResponse.json([], { status: 200 });
   }
-}
+});

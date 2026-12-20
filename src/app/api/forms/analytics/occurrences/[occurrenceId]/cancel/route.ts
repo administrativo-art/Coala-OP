@@ -1,9 +1,10 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
   occurrenceActionErrorResponse,
-  requireAnalyticsContext,
 } from "@/features/forms/analytics/api";
 import { cancelOccurrenceManually } from "@/features/forms/analytics/task-integration";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -16,15 +17,11 @@ const bodySchema = z
   .object({ reason: z.string().trim().max(2000).optional() })
   .optional();
 
-export async function POST(
-  request: NextRequest,
-  contextArg: { params: Promise<{ occurrenceId: string }> }
-) {
+export const POST = secureRoute(analyticsRoute<{ params: Promise<{ occurrenceId: string }> }>(
+  "POST", "/api/forms/analytics/occurrences/[occurrenceId]/cancel", "resolve_occurrences",
+), async ({ request, routeContext: contextArg, security }) => {
   try {
-    const context = await requireAnalyticsContext(
-      request,
-      "resolve_occurrences"
-    );
+    const context = security.actor;
     const { occurrenceId } = await contextArg.params;
     const body = bodySchema.parse(await request.json().catch(() => undefined));
 
@@ -50,4 +47,4 @@ export async function POST(
   } catch (error) {
     return occurrenceActionErrorResponse(error, "Falha ao cancelar ocorrência.");
   }
-}
+});

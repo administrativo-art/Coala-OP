@@ -2,6 +2,7 @@
 
 "use client"
 
+import { signatoryFailure } from "@/lib/signatory-response";
 import React, { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import Image from 'next/image';
 import { useForm } from 'react-hook-form';
@@ -490,7 +491,7 @@ function AddEditEntityModal({ open, onOpenChange, entityToEdit, initialStep = 1,
                     cache: 'no-store',
                 });
                 const payload = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(payload.error || 'Falha ao listar responsáveis.');
+                if (!response.ok) throw new Error(signatoryFailure(payload));
                 if (!cancelled) setDocumentSignatoryOptions(payload.options ?? []);
             } catch (error) {
                 if (!cancelled) {
@@ -680,7 +681,7 @@ function AddEditEntityModal({ open, onOpenChange, entityToEdit, initialStep = 1,
                 headers: { Authorization: `Bearer ${token}` },
             });
             const payload = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(payload.message || payload.error || 'Falha ao consultar CNPJ.');
+            if (!response.ok) throw new Error(payload.message || (typeof payload.error === 'string' ? payload.error : payload.error?.message) || 'Falha ao consultar CNPJ.');
 
             const lookup = payload as CompanyLookupResponse;
             setCnpjLookupResult(lookup);
@@ -744,7 +745,7 @@ function AddEditEntityModal({ open, onOpenChange, entityToEdit, initialStep = 1,
                     ),
                 });
                 const result = await response.json().catch(() => ({}));
-                if (!response.ok) throw new Error(result.error || 'Falha ao salvar empresa.');
+                if (!response.ok) throw new Error((typeof result.error === 'string' ? result.error : result.error?.message) || 'Falha ao salvar empresa.');
                 savedEntityId = String(result.id ?? targetId ?? '');
             } else if (entityToEdit) {
                 const editableEntity = { ...entityToEdit };

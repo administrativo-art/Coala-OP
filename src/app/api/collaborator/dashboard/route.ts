@@ -1,17 +1,21 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import {
   buildCollaboratorDashboardPayload,
   canAccessCollaboratorDashboard,
 } from "@/features/collaborator-dashboard/server";
-import { requireUser } from "@/lib/auth-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/collaborator/dashboard", "collaborator.dashboard.get",
+  canAccessCollaboratorDashboard,
+), async ({ security }) => {
   try {
-    const access = await requireUser(request);
+    const access = security.actor;
     if (!canAccessCollaboratorDashboard(access)) {
       return NextResponse.json({ error: "Sem permissão para acessar o painel do colaborador." }, { status: 403 });
     }
@@ -20,9 +24,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return NextResponse.json(
       {
-        error: error instanceof Error ? error.message : "Falha ao carregar painel do colaborador.",
+        error: "Falha ao carregar painel do colaborador.",
       },
       { status: 403 }
     );
   }
-}
+});

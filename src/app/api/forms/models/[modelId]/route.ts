@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
 import { formModelSchema } from "@/features/forms/lib/schemas";
 import { requireUser } from "@/lib/auth-server";
@@ -15,12 +17,11 @@ function canManageModels(context: Awaited<ReturnType<typeof requireUser>>) {
   );
 }
 
-export async function PATCH(
-  request: NextRequest,
-  context: { params: Promise<{ modelId: string }> }
-) {
+export const PATCH = secureRoute(projectRoute<{ params: Promise<{ modelId: string }> }>(
+  "PATCH", "/api/forms/models/[modelId]", "forms.model",
+), async ({ security, request, routeContext: context }) => {
   try {
-    const user = await requireUser(request);
+    const user = security.actor;
     if (!canManageModels(user)) {
       return NextResponse.json({ error: "Sem permissão para editar modelos." }, { status: 403 });
     }
@@ -67,18 +68,17 @@ export async function PATCH(
     });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao editar modelo." },
+      { error: "Falha ao editar modelo." },
       { status: 400 }
     );
   }
-}
+});
 
-export async function DELETE(
-  request: NextRequest,
-  context: { params: Promise<{ modelId: string }> }
-) {
+export const DELETE = secureRoute(projectRoute<{ params: Promise<{ modelId: string }> }>(
+  "DELETE", "/api/forms/models/[modelId]", "forms.model",
+), async ({ security, routeContext: context }) => {
   try {
-    const user = await requireUser(request);
+    const user = security.actor;
     if (!canManageModels(user)) {
       return NextResponse.json({ error: "Sem permissão para arquivar modelos." }, { status: 403 });
     }
@@ -113,8 +113,8 @@ export async function DELETE(
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao arquivar modelo." },
+      { error: "Falha ao arquivar modelo." },
       { status: 400 }
     );
   }
-}
+});

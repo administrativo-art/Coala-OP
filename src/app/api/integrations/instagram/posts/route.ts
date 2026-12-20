@@ -1,13 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
+import { NextResponse } from "next/server";
 import { FieldPath, Timestamp } from "firebase-admin/firestore";
 
-import { requireInstagramSchedulerUser } from "@/features/instagram-scheduler/access.server";
 import { instagramPostCreateSchema } from "@/features/instagram-posts/contracts";
 import { createInstagramPost } from "@/features/instagram-posts/service.server";
 import { serializeInstagramPost } from "@/features/instagram-posts/serialize.server";
 import { marketingDbAdmin } from "@/lib/firebase-marketing-admin";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,10 +26,11 @@ function decodeCursor(value: string | null) {
   }
 }
 
-export const GET = withApiErrorHandling(
-  { source: "api", operation: "listInstagramPosts", routeOrJob: "/api/integrations/instagram/posts" },
-  async (request: NextRequest) => {
-    const context = await requireInstagramSchedulerUser(request);
+export const GET = secureRoute({
+  ...employeeRoute("GET", "/api/integrations/instagram/posts", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "listInstagramPosts" },
+}, async ({ security, request }) => {
+    const context = security.actor;
     const requested = Number(request.nextUrl.searchParams.get("limit") ?? 50);
     const limit = Number.isInteger(requested) ? Math.min(Math.max(requested, 1), 100) : 50;
     const status = request.nextUrl.searchParams.get("status");
@@ -65,13 +67,13 @@ export const GET = withApiErrorHandling(
       { items: snapshot.docs.map(serializeInstagramPost), nextCursor },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-  },
-);
+});
 
-export const POST = withApiErrorHandling(
-  { source: "api", operation: "createInstagramPost", routeOrJob: "/api/integrations/instagram/posts" },
-  async (request: NextRequest) => {
-    const context = await requireInstagramSchedulerUser(request);
+export const POST = secureRoute({
+  ...employeeRoute("POST", "/api/integrations/instagram/posts", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "createInstagramPost" },
+}, async ({ security, request }) => {
+    const context = security.actor;
     const parsed = instagramPostCreateSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
       throw new AppError({
@@ -83,5 +85,4 @@ export const POST = withApiErrorHandling(
     }
     const item = await createInstagramPost(context, parsed.data);
     return NextResponse.json({ item }, { status: 201, headers: { "Cache-Control": "private, no-store" } });
-  },
-);
+});

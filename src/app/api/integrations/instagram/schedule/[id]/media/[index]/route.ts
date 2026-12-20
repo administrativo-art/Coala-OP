@@ -1,8 +1,9 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
 import { getStorage } from "firebase-admin/storage";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireInstagramSchedulerAccess } from "@/features/instagram-scheduler/access.server";
-import { requireUser } from "@/lib/auth-server";
 import { adminApp } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import {
@@ -11,23 +12,17 @@ import {
   shouldReadLegacyMarketingDatabase,
 } from "@/lib/firebase-marketing-admin";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ id: string; index: string }> };
 
-export const GET = withApiErrorHandling<RouteContext>(
-  {
-    source: "api",
-    operation: "previewInstagramScheduledMedia",
-    routeOrJob: "/api/integrations/instagram/schedule/[id]/media/[index]",
-  },
-  async (request: NextRequest, { params }) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
-
+export const GET = secureRoute({
+  ...employeeRoute<RouteContext>("GET", "/api/integrations/instagram/schedule/[id]/media/[index]", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "previewInstagramScheduledMedia" },
+}, async ({ security, routeContext: { params } }) => {
+    const context = security.actor;
     const { id, index: rawIndex } = await params;
     const index = Number(rawIndex);
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || !Number.isInteger(index) || index < 0 || index > 9) {
@@ -74,5 +69,4 @@ export const GET = withApiErrorHandling<RouteContext>(
         "X-Content-Type-Options": "nosniff",
       },
     });
-  },
-);
+});

@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 import { assertBizneoAccess, BizneoAccessError } from '@/lib/integrations/bizneo-access';
 
 const BASE_URL = 'https://coala.bizneohr.com/api/v1';
@@ -10,7 +12,7 @@ export type BizneoTaxon = {
   taxonomy_id: number;
 };
 
-export async function GET(req: NextRequest) {
+export const GET = secureRoute(employeeRoute("GET", "/api/integrations/bizneo/sync-taxons", "integrations-bizneo-sync-taxons-get", a => a.isDefaultAdmin || Boolean(a.permissions.dp.schedules.create || a.permissions.dp.schedules.edit || a.permissions.dp.settings.manageShifts)), async ({ request: req }) => {
   try {
     await assertBizneoAccess(req, 'schedules');
     const token = process.env.BIZNEO_TOKEN;
@@ -35,8 +37,8 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ success: true, taxons: all });
   } catch (e: any) {
-    const message = e instanceof Error ? e.message : 'Falha ao carregar locais do Bizneo.';
+    const message = 'Falha ao carregar locais do Bizneo.';
     const status = e instanceof BizneoAccessError ? e.status : 500;
     return NextResponse.json({ success: false, error: message }, { status });
   }
-}
+});

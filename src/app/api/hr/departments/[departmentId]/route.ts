@@ -1,4 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import {
   jobDepartmentPatchSchema,
@@ -6,7 +10,6 @@ import {
   stripUndefined,
 } from "@/features/hr/lib/schemas";
 import {
-  assertHrAccess,
   serializeHrValue,
 } from "@/features/hr/lib/server-access";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
@@ -18,9 +21,10 @@ type RouteContext = {
   params: Promise<{ departmentId: string }>;
 };
 
-export async function PATCH(request: NextRequest, context: RouteContext) {
+export const PATCH = secureRoute(employeeRoute<RouteContext>(
+  "PATCH", "/api/hr/departments/[departmentId]", "hr.manage", hrPermission("manage"),
+), async ({ request, routeContext: context }) => {
   try {
-    await assertHrAccess(request, "manage");
     const { departmentId } = await context.params;
     const payload = normalizeJobDepartmentPatch(
       jobDepartmentPatchSchema.parse(await request.json())
@@ -28,7 +32,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const ref = hrDbAdmin.collection("jobDepartments").doc(departmentId);
     const current = await ref.get();
 
-    if (!current.exists) {
+    if (!localWorkspaceRecord(current.data())) {
       return NextResponse.json(
         { error: "Departamento não encontrado." },
         { status: 404 }
@@ -47,7 +51,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       updatedAt: new Date().toISOString(),
     });
 
-    await ref.update(data);
+    await ref.update(data, { lastUpdateTime: current.updateTime! });
     const saved = await ref.get();
 
     return NextResponse.json({
@@ -67,4 +71,4 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       { status: 400 }
     );
   }
-}
+});

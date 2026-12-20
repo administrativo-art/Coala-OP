@@ -1,18 +1,22 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import { dbAdmin } from "@/lib/firebase-admin";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 import {
-  assertHrAccess,
   serializeHrValue,
 } from "@/features/hr/lib/server-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/bootstrap", "hr.view", hrPermission("view"),
+), async ({ security }) => {
   try {
-    const access = await assertHrAccess(request, "view");
+    const access = hrActor(security.actor);
 
     const [departmentsSnap, rolesSnap, functionsSnap, unitsSnap, shiftsSnap] = await Promise.all([
       hrDbAdmin.collection("jobDepartments").orderBy("name").get(),
@@ -61,4 +65,4 @@ export async function GET(request: NextRequest) {
       { status: 403 }
     );
   }
-}
+});
