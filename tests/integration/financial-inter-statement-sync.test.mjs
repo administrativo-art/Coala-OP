@@ -1851,7 +1851,9 @@ test("expiração não libera decisões antes de a janela interrompida ser relid
   const before = Date.now() - 600_000;
   const abandoned = await beginStatementAttempt(accountId, false, before, before, true);
   assert.ok(abandoned);
+  await state.update({ reviewSample: { items: [], unsampled: 1 } });
   assert.equal(await beginStatementAttempt(accountId, false), null);
+  assert.equal((await state.get()).get("reviewSample"), null);
   assert.equal((await state.get()).get("activeAttempt"), null);
   assert.equal((await state.get()).get("creditValidation.phase"), "reading");
   assert.equal(await deposit.post(), null);
@@ -2364,4 +2366,66 @@ test("crédito fracionário histórico não trava a carga e mantém os centavos 
   assert.equal(result.pendingReview, 2);
   assert.equal(result.inserted, 1);
   assert.deepEqual((await ledger.get()).data(), initial);
+});
+
+test("diagnóstico de pendências distingue motivos, acompanha referências e não altera a conciliação", async t => {
+  const context = await fixture(t);
+  const raws = Array.from({ length: 9 }, () => movement());
+  const records = [];
+  for (const raw of raws) records.push(await seedLegacy(context, raw));
+  await records[0].ledger.delete();
+  await records[1].event.update({ linkedTransactionId: null });
+  await records[2].event.update({ linkedTransactionId: "invalid/path" });
+  await records[3].event.update({ reconciliationMode: "existing_statement_transaction" });
+  await records[4].event.update({ externalTransactionId: null });
+  await seedLegacy(context, { ...raws[5], descricao: "Outro evento sintético" });
+  await records[6].event.update({ linkedTransactionId: false });
+  await records[7].event.update({ linkedTransactionId: 0 });
+  await records[8].event.update({ linkedTransactionId: "" });
+  const entries = normalizeInterStatementEntries(raws);
+  const expected = ["missing_transaction", "missing_link", "malformed_link", "legacy_statement_link",
+    "missing_external_id", "competing_events", "malformed_link", "malformed_link", "malformed_link"].sort();
+  const snapshots = async () => Promise.all(records.map(async ({ ledger, event }) =>
+    [(await ledger.get()).data(), (await event.get()).data()]));
+  const before = await snapshots();
+  let tokens;
+  for (const batch of [entries, [...entries].reverse()]) {
+    const result = await syncInterStatement(async () => batch);
+    const history = await db.collection("interStatementSyncRuns").doc(result.runId).get();
+    const sample = (await context.state.get()).get("reviewSample");
+    assert.deepEqual(sample.items.map(item => item.detail).sort(), expected);
+    assert.equal(sample.unsampled, 0);
+    assert.equal(result.pendingReview, 9);
+    assert.equal(result.failed + result.inserted + result.updated, 0);
+    assert.deepEqual(history.get("reasons"), { invalid_ledger_pointer: 7, unproven_ledger_origin: 1, multiple_bank_events: 1 });
+    assert.equal(history.get("reviewSample"), undefined);
+    assert.equal(result.reviewSample, undefined);
+    for (const item of sample.items) {
+      assert.deepEqual(Object.keys(item).sort(), ["detail", "reason", "seenInPreviousSample", "token"]);
+      assert.match(item.token, /^[0-9a-f]{32}$/);
+      assert.equal(item.seenInPreviousSample, Boolean(tokens));
+    }
+    const current = sample.items.map(item => item.token).sort();
+    assert.equal(new Set(current).size, 9);
+    if (tokens) assert.deepEqual(current, tokens);
+    tokens = current;
+    assert.deepEqual(await snapshots(), before);
+  }
+  await syncInterStatement(async () => []);
+  assert.equal((await context.state.get()).get("reviewSample"), null);
+});
+
+test("amostra de revisão limita o tamanho, separa contas e não usa dados de fallback", async () => {
+  const { summarizeStatementReviews } = await import("../../src/features/financial/inter-statement-review.server.ts");
+  const item = { externalId: "bank-v2-" + "1".repeat(40), detail: "different_account" };
+  const first = summarizeStatementReviews("A", 1, [item], null);
+  const second = summarizeStatementReviews("B", 1, [item], first);
+  assert.notEqual(second.items[0].token, first.items[0].token);
+  assert.equal(second.items[0].seenInPreviousSample, false);
+  assert.equal(summarizeStatementReviews("A", 3, [{ ...item, externalId: "bank-" + "1".repeat(40) },
+    { ...item, externalId: "fallback-" + "1".repeat(40) },
+    { ...item, detail: "untrusted" }], null).items.length, 0);
+  const capped = summarizeStatementReviews("A", 70, Array(70).fill(item), null);
+  assert.equal(capped.items.length, 64);
+  assert.equal(capped.unsampled, 6);
 });
