@@ -127,7 +127,8 @@ test("automação é opt-in, auditada e reutiliza a permissão de vinculação",
 });
 
 test("listagem usa o contrato seguro de erros sem expor a falha interna do Firestore", () => {
-  assert.match(listRoute, /withApiErrorHandling/);
+  assert.match(listRoute, /secureRoute\(financialRoute\("inbox\.list"\)/);
+  assert.match(readFileSync("src/lib/security/secure-route.server.ts", "utf8"), /return withApiErrorHandling/);
   assert.match(listRoute, /FINANCIAL_INBOX_LIST_FORBIDDEN/);
   assert.doesNotMatch(listRoute, /error instanceof Error \? error\.message/);
 });

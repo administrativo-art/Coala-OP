@@ -83,7 +83,7 @@ async function prepareScheduledInboxFixture(suffix, amount, paymentDueDate = due
       resolution: { targetType: "expense", targetId: expenseId, kind: "new_charge", status: "identified", financialState: "open" } }),
   ]);
   const request = await createInboxBarcodePaymentRequest({ inboxMessageId: sourceId, workspaceId: "coala",
-    scheduledFor, beneficiaryDocument: "11222333000181" }, actor);
+    scheduledFor, beneficiaryDocument: "11222333000181" }, actor, { workspace_id: "coala", userDoc: { id: actor.uid }, isDefaultAdmin: true });
   assert.equal((await primary.get()).get("paymentRequestId"), request.id);
   assert.equal((await expenseRef.get()).get("paymentRequestId"), undefined);
   await authorizePaymentRequest(request.id, actor);

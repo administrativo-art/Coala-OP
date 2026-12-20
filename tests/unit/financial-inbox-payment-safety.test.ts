@@ -56,7 +56,7 @@ test("resultado bancário atualiza a caixa e separa falha de handoff confirmado"
 });
 
 test("preparação exige o favorecido, salvo guia pública íntegra com valor conferido", () => {
-  assert.match(inboxPaymentRoute, /inboxBarcodePaymentPreparationSchema\.parse/);
+  assert.match(inboxPaymentRoute, /inboxBarcodePaymentPreparationSchema\.safeParse/);
   assert.match(paymentService, /const governmentCollection = governmentCollectionBarcode\(code\)/);
   assert.match(paymentService, /governmentCollection\?\.amountCents != null && governmentCollection\.amountCents !== amountCents/);
   assert.match(paymentService, /const beneficiaryDocument = preparation\.beneficiaryDocument \?\? null/);

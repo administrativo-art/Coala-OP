@@ -1,24 +1,15 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import { analyzeFinancialInboxMessage } from "@/features/financial/inbox/workflow.server";
-import { requireUser } from "@/lib/auth-server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { assertInboxResponse, financialRoute } from "@/features/financial/lib/financial-route.server";
 
 export const runtime = "nodejs";
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  try {
-    const actor = await requireUser(request);
-    if (!actor.isDefaultAdmin && (
-      !actor.permissions.financial?.view
-      || !actor.permissions.financial?.inbox?.view
-      || !actor.permissions.financial?.inbox?.analyze
-    )) {
-      return NextResponse.json({ error: "Sem permissão para analisar cobranças recebidas." }, { status: 403 });
-    }
-    const { id } = await context.params;
-    const message = await analyzeFinancialInboxMessage(id, actor.workspace_id);
-    return NextResponse.json({ message }, { headers: { "Cache-Control": "private, no-store" } });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Falha ao analisar a cobrança." }, { status: 400 });
-  }
-}
+export const POST = secureRoute(financialRoute("inbox.analyze"), async ({ security }) => {
+  const actor = security.actor;
+  const id = security.resource.id;
+  const message = await analyzeFinancialInboxMessage(id, actor.workspace_id);
+  assertInboxResponse(actor, message);
+  return NextResponse.json({ message }, { headers: { "Cache-Control": "private, no-store" } });
+});

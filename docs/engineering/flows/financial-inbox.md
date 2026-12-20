@@ -1,5 +1,9 @@
 # Caixa financeira: recebimento, análise e vínculo
 
+## Controles de acesso do A8.4
+
+As oito operações de listagem, consulta, revisão, análise, restauração, configuração e preparo de boleto usam contratos próprios. A consulta exige acesso financeiro e à caixa. A revisão e a restauração exigem descarte, a análise exige analisar e a alteração de configuração exige vínculo. A preparação ainda exige edição de despesas, consulta e criação de solicitações. O servidor confere a unidade da despesa na leitura, no retorno de solicitação existente e na transação. A automação de serviço continua identificada separadamente. A resposta preserva os campos de validação da CLI sem devolver a chave interna de idempotência. Preparar não autoriza nem envia ao banco. Cada operação por mensagem acrescenta uma leitura de escopo, e uma repetição pode acrescentar três leituras transacionais. Sem novas rotinas periódicas.
+
 ## Reconhecimento de boleto já tratado
 
 Com o modo `document_identity`, a análise exige um único caminho de PDF arquivado na mensagem e correspondência com o anexo canônico confirmado. A prova confere a geração corrente do Storage, baixa o objeto pela geração fixada e calcula o SHA-256 dos bytes do PDF recebido e do boleto canônico. A confirmação relê as referências do Firestore e confere novamente se as gerações permanecem correntes. A auditoria registra as gerações verificadas. Ausência, substituição por conteúdo diferente e falha de leitura bloqueiam, mesmo com o mesmo hash cadastrado. Storage e Firestore não compartilham uma transação.

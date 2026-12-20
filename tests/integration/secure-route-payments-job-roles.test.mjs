@@ -787,3 +787,91 @@ test('abastecedor mantém 14 dias válidos se a primeira linha cronológica pert
     await cleanup.commit();
   }
 });
+
+test('A8.4 restringe as 15 operações por ação, ambiente e unidade sem gravar nas recusas', async () => {
+  const { financialDbAdmin: db } = await import('../../src/lib/firebase-financial-admin.ts');
+  const closure = db.collection('cashClosures').doc('a84-day');
+  const invoice = db.collection('financialInboxMessages').doc('a84-inbox');
+  const expense = db.collection('expenses').doc('a84-expense');
+  const uid = 'a84-operator';
+  const token = await actor(uid, { permissions: { financial: { view: true, cashClosures: { view: true, adjustExpected: true },
+    cashDeposits: { adjust: true }, inbox: { view: true, discard: true, analyze: true },
+    expenses: { edit: true }, paymentRequests: { view: true, create: true } } } });
+  const user = dbAdmin.collection('users').doc(uid);
+  await user.update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a84-local'] });
+  const calls = [
+    ['cash-closures', 'GET'], ['cash-closures/overview', 'GET'], ['cash-closures/months', 'GET'],
+    ['cash-closures/[closureId]/audit', 'GET'], ['cash-closures/[closureId]/expected-adjustment', 'POST'],
+    ['cash-closures/[closureId]/expected-adjustment', 'DELETE'], ['cash-closures/[closureId]/split-deposit', 'POST'],
+    ['inbox', 'GET'], ['inbox/settings', 'GET'], ['inbox/settings', 'PUT'], ['inbox/[id]', 'GET'],
+    ['inbox/[id]', 'PATCH'], ['inbox/[id]/restore', 'POST'], ['inbox/[id]/payment', 'POST'], ['inbox/[id]/analyze', 'POST'],
+  ];
+  async function call([path, method], credential, body) {
+    const route = await import('../../src/app/api/financial/' + path + '/route.ts');
+    const params = { closureId: closure.id, id: invoice.id };
+    const url = '/api/financial/' + path.replace('[closureId]', closure.id).replace('[id]', invoice.id);
+    return route[method](request(method, url, credential, body), { params: Promise.resolve(params) });
+  }
+  try {
+    const protectedData = { workspaceId: 'elsewhere', secret: 'A84-PRIVATE' };
+    await closure.set({ ...protectedData, kioskId: 'a84-local' });
+    await invoice.set({ ...protectedData, status: 'linked', linkedExpenseId: expense.id });
+    const initial = await Promise.all([closure.get(), invoice.get()]);
+    for (const pair of calls) {
+      for (const [credential, expected] of [[undefined, 401], [nobody, 403], ...(pair[0].includes('[') ? [[admin, 404]] : [])]) {
+        const response = await call(pair, credential);
+        assert.equal(response.status, expected, pair.join(' ') + ' ' + expected);
+        assert.doesNotMatch(await response.text(), /A84-PRIVATE/);
+      }
+    }
+    assert.equal((await call(calls[9], token, {})).status, 403);
+    for (const doc of initial) assert.ok(doc.updateTime.isEqual((await doc.ref.get()).updateTime));
+    await closure.update({ workspaceId: 'coala', kioskId: 'outside' });
+    for (const pair of calls.slice(3, 7)) assert.equal((await call(pair, token)).status, 404);
+    await closure.update({ kioskId: 'a84-local' });
+    assert.equal((await call(calls[3], token)).status, 200);
+    assert.equal((await call(calls[8], token)).status, 200);
+    await invoice.update({ workspaceId: 'coala' });
+    await expense.set({ workspaceId: 'coala', unitId: 'outside', status: 'pending', secret: 'A84-PRIVATE' });
+    const before = await Promise.all([invoice.get(), expense.get()]);
+    const refused = await call(calls[13], token, { scheduledFor: '2030-12-01' });
+    assert.equal(refused.status, 404);
+    assert.doesNotMatch(await refused.text(), /A84-PRIVATE/);
+    for (const doc of before) assert.ok(doc.updateTime.isEqual((await doc.ref.get()).updateTime));
+    assert.equal((await db.collection('bankPaymentRequests').doc('inbox_' + invoice.id).get()).exists, false);
+    const { boletoFixture } = await import('../helpers/boleto-fixture.ts');
+    const { validatePaymentCliAction } = await import('../../scripts/financial/payment-cli-contract.ts');
+    const scheduledFor = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const barcode = boletoFixture(scheduledFor, 1500);
+    const body = { scheduledFor, beneficiaryDocument: '11222333000181', barcode };
+    await expense.update({ unitId: 'a84-local', paymentState: 'pending', paymentMethod: 'single', totalValue: 15, dueDate: scheduledFor });
+    await invoice.update({ classification: { barcode, dueDate: scheduledFor, amountCents: 1500 } });
+    const unchanged = await invoice.get();
+    const invalidReview = await call(calls[11], token, { status: 'ignored' });
+    assert.equal(invalidReview.status, 409);
+    assert.doesNotMatch(await invalidReview.text(), /A84-PRIVATE|Error:|stack/);
+    const incomplete = await call(calls[13], token, { scheduledFor });
+    assert.equal(incomplete.status, 400);
+    assert.doesNotMatch(await incomplete.text(), /A84-PRIVATE|Error:|stack/);
+    assert.ok(unchanged.updateTime.isEqual((await invoice.get()).updateTime));
+    const ok = await call(calls[13], token, body);
+    assert.equal(ok.status, 200, await ok.clone().text());
+    const { request: order } = await ok.json();
+    assert.equal(order.sourceId, invoice.id);
+    assert.equal(order.idempotencyKey, undefined);
+    validatePaymentCliAction({ request: order, action: 'authorize', amountCents: 1500, expenseId: expense.id, ...body });
+    const ref = db.collection('bankPaymentRequests').doc(order.id);
+    const saved = await ref.get();
+    assert.equal(saved.get('status'), 'awaiting_financial_authorization');
+    const repeated = await call(calls[13], token, body);
+    assert.equal(repeated.status, 200, await repeated.clone().text());
+    assert.equal((await repeated.json()).request.id, order.id);
+    await expense.update({ unitId: 'outside' });
+    const deniedRepeat = await call(calls[13], token, body);
+    assert.equal(deniedRepeat.status, 404);
+    assert.ok(saved.updateTime.isEqual((await ref.get()).updateTime));
+    await ref.delete();
+  } finally {
+    await Promise.all([closure.delete(), invoice.delete(), expense.delete(), user.delete(), dbAdmin.collection('profiles').doc(uid).delete(), authAdmin.deleteUser(uid)]);
+  }
+});
