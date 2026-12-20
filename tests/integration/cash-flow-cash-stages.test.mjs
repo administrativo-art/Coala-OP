@@ -36,14 +36,34 @@ test('teto de50sessões e200lotes explícito, sem alegar cobertura total',async(
  assert.equal(evidence.sessions.length,50);assert.ok(evidence.gaps.some(g=>/50/.test(g)));assert.ok(evidence.gaps.some(g=>/malotes/.test(g)));
 });
 
-test('inventário permanece indisponível até ACL nativa por unidade, sem consultar registros',async()=>{
- const uid='cash-stage-actor';const user=dbAdmin.collection('users').doc(uid);refs.push(user);await user.set({workspaceId:'coala',unitIds:['A']});
- let queries=0;const sourceDb={collection(){queries++;throw Error('personal query forbidden until native policy');}};
- const actor={decoded:{uid:'cash-stage-reader'},userDoc:{unitAccessScope:'selected',unitAccessUnitIds:['A']},permissions:{dp:{collaborators:{view:true}},financial:{view:true,personnelCosts:{view:true}}},isDefaultAdmin:true,workspace_id:'coala'};
- for(const sourceId of ['financial-cash-counting-session-openers','financial-inter-charge-creators','financial-card-statement-creators','financial-card-obligation-creators']){
-  for(const admin of [true,false]){const result=await collectPersonSource({actor:{...actor,isDefaultAdmin:admin},sourceId,ref:{namespace:'main.users',id:uid},limit:50,sourceDb});assert.equal(result.status,'unavailable');assert.deepEqual(result.items,[]);assert.match(result.reason,/Consulta pessoal indisponível/);}
- }
- assert.equal(queries,0);
+test('inventário de fontes financeiras legadas distingue restrição de indisponibilidade sem consultar registros', async () => {
+  const uid = 'cash-stage-actor';
+  const user = dbAdmin.collection('users').doc(uid);
+  refs.push(user);
+  await user.set({ workspaceId: 'coala', unitIds: ['A'] });
+  let queries = 0;
+  const sourceDb = { collection() { queries++; throw Error('unexpected personal query'); } };
+  const session = 'financial-cash-counting-session-openers';
+  for (const sourceId of [session, 'financial-inter-charge-creators', 'financial-card-statement-creators', 'financial-card-obligation-creators']) {
+    for (const role of ['admin', 'finance', 'cash']) {
+      const actor = {
+        decoded: { uid: 'cash-stage-reader' }, userDoc: { unitAccessScope: 'selected', unitAccessUnitIds: ['A'] },
+        permissions: { dp: { collaborators: { view: true } }, financial: { view: true, personnelCosts: { view: true }, cashClosures: { view: role === 'cash' } } },
+        isDefaultAdmin: role === 'admin', workspace_id: 'coala',
+      };
+      const result = await collectPersonSource({ actor, sourceId, ref: { namespace: 'main.users', id: uid }, limit: 50, sourceDb });
+      if (sourceId === session && role === 'finance') {
+        assert.deepEqual(result, { source: { id: session }, status: 'restricted', items: [], nextCursor: null });
+      } else {
+        assert.equal(result.status, 'unavailable');
+        assert.equal(result.source.coverage, 'legacy_gap');
+        assert.deepEqual(result.items, []);
+        assert.equal(result.nextCursor, null);
+        assert.match(result.reason, sourceId === session ? /cash-counting-session.*kioskIds/ : /Consulta pessoal indisponível/);
+      }
+    }
+  }
+  assert.equal(queries, 0);
 });
 
 test('cobrança ativa cancelada prevalece sobre cabeçalho issued e não projeta entrada',async()=>{
