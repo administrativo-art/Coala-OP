@@ -149,8 +149,8 @@ test("compra confirmada exige indicação explícita para Pix de outra entidade"
   const competence = new Date(now.getFullYear(), now.getMonth(), 1, 12);
   try {
     await Promise.all([
-      supplier.set({ name: "Fornecedor Fictício E2E", type: "pessoa_juridica", document: "11222333000181", status: "active" }),
-      receiver.set({ name: "Recebedora Fictícia E2E", type: "pessoa_fisica", document: "52998224725", status: "active" }),
+      supplier.set({ workspaceId: "coala", name: "Fornecedor Fictício E2E", type: "pessoa_juridica", document: "11222333000181", status: "active" }),
+      receiver.set({ workspaceId: "coala", name: "Recebedora Fictícia E2E", type: "pessoa_fisica", document: "52998224725", status: "active" }),
       order.set({ workspaceId: "coala", status: "confirmed", supplierId: supplier.id, supplierName: "Fornecedor Fictício E2E",
         destinationKioskId: "loja-e2e", invoiceAccessKey: key, invoiceNumber: "1", fiscal: { number: "1", issuerCnpj: "11222333000181", totalCents: 5950 },
         linkedExpenseId: expense.id, totalEstimated: 79.5, deliveryFee: 20, freightPaymentMode: "separate", createdAt: now.toISOString() }),
@@ -173,7 +173,8 @@ test("compra confirmada exige indicação explícita para Pix de outra entidade"
     await page.goto(`/dashboard/financial/expenses?expense=${expense.id}&competence=all`);
     await page.getByRole("button", { name: "Registrar pagamento" }).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText("Fornecedor da nota/compra")).toBeVisible();
+    await expect(dialog.getByText("Fornecedor da nota/compra", { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel("Quem recebe o Pix").locator(`option[value="${receiver.id}"]`)).toHaveCount(1);
     await dialog.getByLabel("Quem recebe o Pix").selectOption(receiver.id);
     await expect(dialog.getByText("NF 1", { exact: false })).toBeVisible();
     const prepare = dialog.getByRole("button", { name: "Solicitar Pix de R$ 59,50" });
