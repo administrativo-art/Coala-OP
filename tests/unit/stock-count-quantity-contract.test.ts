@@ -235,7 +235,7 @@ test('delta preserva entradas concorrentes; reserva impede redução inválida; 
 test('orçamento de gravações recusa conclusão grande antes de alterar qualquer documento', async () => {
   const many = Array.from({ length: 225 }, (_, i) => ({ ...lots[0], id: `lot-${String(i).padStart(3, '0')}`, quantity: 1 }));
   const current = { ...session(), items: buildCountItemsFromSources(many, new Map([['product', product]]), new Map([['base', base]])) };
-  const database = new StockCountFakeFirestore({ 'stockAuditSessions/session': current as unknown as Record<string, unknown>,
+  const database = new StockCountFakeFirestore({ 'kiosks/unit': { name: 'Unidade' }, 'stockAuditSessions/session': current as unknown as Record<string, unknown>,
     ...Object.fromEntries(many.map(lot => [`lots/${lot.id}`, lot])) });
   await assert.rejects(completeStockCountSession({ context: actor, sessionId: current.id, items: proposedExit(current, 5).map(measuredInputFromDisplay), database: database.db }), /450 gravações/);
   assert.equal(database.entries('movementHistory').length, 0);
@@ -244,7 +244,7 @@ test('orçamento de gravações recusa conclusão grande antes de alterar qualqu
 });
 
 test('legado fica legível; reinício explícito preserva anterior e é idempotente sem reaproveitar quantidades', async () => {
-  const legacy = { ...session(), workspaceId: undefined, quantityContractVersion: undefined, items: session().items.map(({ measurement: _measurement, physicalLots: _physicalLots, ...item }) => ({ ...item, finalQuantity: 999 })) };
+  const legacy = { ...session(), quantityContractVersion: undefined, items: session().items.map(({ measurement: _measurement, physicalLots: _physicalLots, ...item }) => ({ ...item, finalQuantity: 999 })) };
   const database = fake(legacy);
   await assert.rejects(saveStockCountDraft({ context: actor, sessionId: legacy.id, items: legacy.items, database: database.db }), /antiga/);
   await assert.rejects(completeStockCountSession({ context: actor, sessionId: legacy.id, items: legacy.items, database: database.db }), /antiga/);
@@ -329,5 +329,65 @@ test('cancelar exige aberta/dono/workspace/unidade e concorre atomicamente com c
     assert.equal(database.entries('movementHistory').length, cancelFirst ? 0 : 2);
     assert.equal(Number(database.read('lots/a')!.quantity) + Number(database.read('lots/b')!.quantity), cancelFirst ? 8 : 7);
     if (cancelFirst) assert.equal((await cancel()).alreadyCancelled, true);
+  }
+});
+
+test('não retoma, reinicia, cancela nem altera sessão de outro ambiente ou sem workspace', async () => {
+  for (const workspaceId of ['other', undefined]) {
+    const stored = { ...session(), workspaceId };
+    const database = fake(stored);
+    const params = { context: actor, sessionId: stored.id, items: [], database: database.db };
+    const original = database.read('stockAuditSessions/session');
+    await assert.rejects(cancelStockCountSession(params), /escopo/);
+    await assert.rejects(saveStockCountDraft(params), /escopo/);
+    await assert.rejects(completeStockCountSession(params), /escopo/);
+    const start = { context: actor, kioskId: 'unit', source: 'web', database: database.db };
+    await assert.rejects(startStockCountSession({ ...start, restartSessionId: stored.id }), /não pertence/);
+    const created = await startStockCountSession(start);
+    assert.equal(created.resumed, false);
+    assert.equal(created.session.workspaceId, actor.workspace_id);
+    assert.notEqual(created.session.id, stored.id);
+    assert.deepEqual(database.read('stockAuditSessions/session'), original);
+    assert.equal(database.entries('movementHistory').length, 0);
+  }
+});
+
+test('reinício recusa substituta de outro ambiente, dono, unidade, origem ou estado', async () => {
+  const original = { ...session(), status: 'superseded' as const, supersededBySessionId: 'next' };
+  for (const change of [{ workspaceId: 'other' }, { kioskId: 'other' }, { auditedBy: { userId: 'other' } },
+    { supersedesSessionId: 'other' }, { status: 'completed' }]) {
+    const database = fake(original);
+    database.change('stockAuditSessions/next', { ...session(), supersedesSessionId: original.id, ...change });
+    await assert.rejects(startStockCountSession({ context: actor, kioskId: 'unit', restartSessionId: original.id,
+      source: 'web', database: database.db }), /substituta/);
+    assert.equal(database.entries('stockAuditSessions').length, 2);
+    assert.equal(database.entries('movementHistory').length, 0);
+  }
+});
+
+test('mudança de ambiente da unidade impede salvar, cancelar e concluir sem movimentação', async () => {
+  const database = fake();
+  database.change('kiosks/unit', { workspaceId: 'foreign' });
+  const original = database.read('stockAuditSessions/session');
+  const params = { context: actor, sessionId: 'session', items: [], database: database.db };
+  await assert.rejects(saveStockCountDraft(params), /escopo/);
+  await assert.rejects(cancelStockCountSession(params), /escopo/);
+  await assert.rejects(completeStockCountSession(params), /escopo/);
+  assert.deepEqual(database.read('stockAuditSessions/session'), original);
+  assert.equal(database.entries('movementHistory').length, 0);
+});
+
+test('retomada lê a unidade e a sessão na mesma transação e revalida antes da criação', async () => {
+  for (const resume of [true, false]) {
+    const database = fake();
+    if (!resume) database.change('stockAuditSessions/session', { status: 'completed' });
+    const transact = database.runTransaction.bind(database);
+    let call = 0;
+    database.runTransaction = operation => {
+      if (++call === (resume ? 1 : 2)) database.change('kiosks/unit', { workspaceId: 'foreign' });
+      return transact(operation);
+    };
+    await assert.rejects(startStockCountSession({ context: actor, kioskId: 'unit', source: 'web', database: database.db }), /indisponível/);
+    assert.equal(database.entries('stockAuditSessions').length, 1);
   }
 });

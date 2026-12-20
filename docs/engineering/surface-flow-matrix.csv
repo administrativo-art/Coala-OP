@@ -397,7 +397,7 @@ api,src/app/api/hr/employee-documents/classification/route.ts,,docs/engineering/
 api,src/app/api/hr/employee-documents/status/route.ts,,docs/engineering/flows/employee-documents.md,POST altera situacao documental com DP e unidade revalidados; validacao dispara a politica de publicacao automatica.
 api,src/app/api/hr/employee-documents/route.ts,,docs/engineering/flows/employee-documents.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/employee-documents/summary/route.ts,,docs/engineering/flows/employee-documents.md,Destino de investigacao; conferir metodo e ramo no handler.
-api,src/app/api/hr/employee-documents/visibility/route.ts,,docs/engineering/flows/employee-documents.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/hr/employee-documents/visibility/route.ts,,docs/engineering/flows/employee-documents.md,Consulta por gestao de colaboradores e escrita exclusiva da administracao padrao.
 api,src/app/api/hr/functions/[functionId]/route.ts,,docs/engineering/flows/organization.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/functions/route.ts,,docs/engineering/flows/organization.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/hr/integration-templates/[templateId]/publish/route.ts,,docs/engineering/flows/onboarding-training.md,Destino de investigacao; conferir metodo e ramo no handler.
@@ -494,7 +494,7 @@ api,src/app/api/public/bio/analytics/route.ts,,docs/engineering/flows/instagram-
 api,src/app/api/purchasing/[...path]/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/purchasing/pending-by-destination/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Avisos operacionais paginados por destino explicito; estoque e entrada pendente separados.
 api,src/app/api/purchasing/pending-by-destination/ignore/route.ts,,docs/engineering/flows/purchasing-order-receipt.md,Ignora aviso do item com motivo e auditoria; compra e financeiro nao mudam.
-api,src/app/api/registry/[...path]/route.ts,,docs/engineering/flows/registry.md,A8.2 - Projecao de entidades por finalidade e autorizacao por acao e workspace.
+api,src/app/api/registry/[...path]/route.ts,,docs/engineering/flows/registry.md,Escopo de entidades e insumos por workspace e contagem por acao e unidade.
 api,src/app/api/stock/replenishment-policy/route.ts,,docs/engineering/flows/stock-analysis.md,Estado autenticado da flag de politica; sem escrita.
 api,src/app/api/registry/cnpj/[cnpj]/route.ts,,docs/engineering/flows/registry.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/registry/supplier-groups/route.ts,,docs/engineering/flows/registry.md,Grupo comercial opcional com consulta CNPJ exata limitada e associacao explicita de estabelecimento fiscal.

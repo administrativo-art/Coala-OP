@@ -555,3 +555,235 @@ test('PJ sem unidade exige acesso total e só bloqueia duplicidade no workspace 
     await authAdmin.deleteUser(user.id);
   }
 });
+
+test('visibilidade documental é consultável pelo RH editor e alterável apenas pela administração padrão', async () => {
+  const visibility = await import('../../src/app/api/hr/employee-documents/visibility/route.ts');
+  const path = '/api/hr/employee-documents/visibility';
+  const call = (method, who, body) => visibility[method](request(method, path, who, body), none);
+  const config = hrDbAdmin.collection('schema').doc('field_map');
+  const audit = config.collection('audit');
+  const users = ['a83-hr', 'a83-recruiter', 'a83-fields', 'a83-users'];
+  const profiles = [{ dp: { collaborators: { edit: true } } }, { recruitment: { manage: true } },
+    { dp: { settings: { manageFieldVisibility: true } } }, { settings: { manageUsers: true } }];
+  const original = (await config.get()).data();
+  const logs = await audit.get();
+  const known = new Set(logs.docs.map(doc => doc.id));
+  try {
+    assert.equal((await call('GET', null)).status, 401);
+    const allowed = await call('GET', admin);
+    assert.equal(allowed.status, 200);
+    const { documentVisibility } = await allowed.json();
+    const input = { ...documentVisibility, categories: { ...documentVisibility.categories, admission: 'confidential' } };
+    for (const [i, uid] of users.entries()) {
+      const who = await actor(uid, { permissions: profiles[i] });
+      const result = await call('GET', who);
+      assert.equal(result.status, i === 0 ? 200 : 403, uid);
+      if (i !== 0) assert.doesNotMatch(await result.text(), /documentVisibility|confidential/);
+      assert.equal((await call('PUT', who, input)).status, 403, uid);
+    }
+    assert.equal((await call('PUT', admin, { categories: {} })).status, 400);
+    assert.deepEqual((await config.get()).data(), original);
+    assert.equal((await audit.get()).size, logs.size);
+    assert.equal((await call('PUT', admin, input)).status, 200);
+    const saved = await config.get();
+    assert.equal(saved.get('document_visibility.categories.admission'), 'confidential');
+    assert.equal(saved.get('updated_by'), 'routes-admin');
+    const added = (await audit.get()).docs.filter(doc => !known.has(doc.id));
+    assert.equal(added.length, 1);
+    assert.equal(added[0].get('actorId'), 'routes-admin');
+  } finally {
+    if (original) await config.set(original); else await config.delete();
+    for (const doc of (await audit.get()).docs) if (!known.has(doc.id)) await doc.ref.delete();
+    for (const uid of users) {
+      await authAdmin.deleteUser(uid).catch(() => {});
+      await Promise.all(['users', 'profiles'].map(name => dbAdmin.collection(name).doc(uid).delete()));
+    }
+  }
+});
+
+test('Registry restringe detalhe, conclusão, cancelamento e níveis de estoque por unidade e ambiente', async () => {
+  const registry = await import('../../src/app/api/registry/[...path]/route.ts');
+  const who = 'a83-stock';
+  const operator = await actor(who, { permissions: { stock: { view: true, stockCount: { view: true, perform: true } },
+    registration: { baseProducts: { edit: true, add: true } } } });
+  const user = dbAdmin.collection('users').doc(who);
+  await user.update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+  const call = (method, path, token, body) => registry[method](request(method, '/api/registry/' + path, token, body),
+    { params: Promise.resolve({ path: path.split('/') }) });
+  const count = dbAdmin.collection('stockAuditSessions').doc('a83-session');
+  const base = dbAdmin.collection('baseProducts').doc('a83-base');
+  const countPath = 'stock-audit/' + count.id;
+  const basePath = 'base-products/' + base.id;
+  const session = { workspaceId: 'coala', kioskId: 'a', kioskName: 'Unidade A', status: 'pending_review', auditedBy: { userId: who, username: 'Teste' },
+    startedAt: '2026-12-19', quantityContractVersion: 2, items: [], secret: 'PROTEGIDO' };
+  const kioskA = dbAdmin.collection('kiosks').doc('a');
+  const kioskB = dbAdmin.collection('kiosks').doc('b');
+  const starter = await actor('a83-start', { permissions: { stock: { audit: { start: true } } } });
+  try {
+    await dbAdmin.collection('users').doc('a83-start').update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+    await kioskA.set({ workspaceId: 'coala' });
+    await kioskB.set({ workspaceId: 'other' });
+    for (const extra of [{ workspaceId: 'other' }, { kioskId: 'b' }, { workspaceId: null }]) {
+      await count.set({ ...session, ...extra });
+      const denied = await call('GET', countPath, operator);
+      assert.equal(denied.status, 404);
+      assert.doesNotMatch(await denied.text(), /PROTEGIDO/);
+    }
+    await count.set(session);
+    const read = await call('GET', countPath, operator);
+    assert.equal(read.status, 200);
+    assert.doesNotMatch(await read.text(), /PROTEGIDO/);
+    assert.equal((await call('PATCH', countPath, operator, { status: 'completed', quantityContractVersion: 2, measuredItems: [] })).status, 403);
+    assert.equal((await call('DELETE', countPath, operator)).status, 403);
+    assert.deepEqual((await count.get()).data(), session);
+    const mobile = await import('../../src/features/stock-count/mobile-count.server.ts');
+    const mobileActor = { decoded: { uid: who }, userDoc: { id: who, username: 'Teste', unitAccessScope: 'all' },
+      workspace_id: 'coala', isDefaultAdmin: false, permissions: { app: { stockCount: { perform: true } } } };
+    const previous = Array.from({ length: 201 }, (_, i) => dbAdmin.collection('kiosks').doc('0-a83-' + i));
+    try {
+      const batch = dbAdmin.batch();
+      for (const ref of previous) batch.set(ref, { workspaceId: 'other' });
+      await batch.commit();
+      const context = await mobile.loadMobileCountContext(mobileActor);
+      assert.ok(context.openSessions.some(s => s.id === count.id));
+      assert.ok(context.units.some(u => u.id === 'a'));
+      assert.ok(context.units.every(u => !u.id.startsWith('0-a83-')));
+    } finally {
+      const cleanup = dbAdmin.batch();
+      for (const ref of previous) cleanup.delete(ref);
+      await cleanup.commit();
+    }
+    await kioskA.update({ workspaceId: 'other' });
+    await assert.rejects(mobile.startMobileCount({ kioskId: 'a' }, mobileActor), /indisponível/);
+    assert.equal((await mobile.loadMobileCountContext(mobileActor)).openSessions.some(s => s.id === count.id), false);
+    assert.deepEqual((await count.get()).data(), session);
+    await kioskA.update({ workspaceId: 'coala' });
+    const { buildCountItemsFromSources } = await import('../../src/features/stock-count/session-builder.server.ts');
+    const items = buildCountItemsFromSources([{ id: 'lot', kioskId: 'a', productId: 'p', lotNumber: 'BATCH',
+      expiryDate: '', quantity: 3, cost: 10 }], new Map([['p', { id: 'p', baseName: 'Produto', brand: 'TEST',
+      packageType: 'Bag', packageSize: 5, unit: 'L', category: 'Volume', defaultCountingUnit: 'package' }]]), new Map());
+    await count.set({ ...session, items, auditedBy: { userId: 'a83-start', username: 'Teste' } });
+    const draft = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
+      measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: 3, exits: [], entries: [] } }] });
+    assert.equal(draft.status, 200, await draft.text());
+    assert.equal((await count.get()).get('status'), 'pending_review');
+    const levels = { a: { min: 1 }, b: { min: 99 } };
+    const product = { name: 'Teste', workspaceId: 'coala', stockLevels: levels, replenishmentPreview: levels };
+    await base.set(product);
+    const detail = await (await call('GET', basePath, operator)).json();
+    assert.deepEqual(detail.stockLevels, { a: levels.a });
+    assert.deepEqual((await (await call('GET', basePath, admin)).json()).stockLevels, detail.stockLevels);
+    assert.equal((await call('PATCH', basePath, admin, { stockLevels: { b: { min: 2 } } })).status, 400);
+    assert.deepEqual(detail.replenishmentPreview, { a: levels.a });
+    const list = await (await call('GET', 'base-products', operator)).json();
+    assert.deepEqual(list.find(doc => doc.id === base.id).stockLevels, detail.stockLevels);
+    assert.equal((await call('POST', 'base-products', operator, { name: 'X' })).status, 403);
+    const created = await call('POST', 'base-products', admin, { name: 'Teste A83', stockLevels: { a: levels.a } });
+    assert.equal(created.status, 201);
+    const receipt = await created.json();
+    const createdRef = dbAdmin.collection('baseProducts').doc(receipt.id);
+    try {
+      assert.equal(receipt.recalculation, undefined);
+      assert.equal((await createdRef.get()).get('workspaceId'), 'coala');
+      assert.equal((await createdRef.get()).get('stockLevels.b'), undefined);
+    } finally {
+      await createdRef.delete();
+    }
+    assert.equal((await call('PATCH', basePath, operator, { stockLevels: { a: { min: 2 } } })).status, 403);
+    assert.equal((await call('PATCH', basePath, operator, { 'stockLevels.b.min': 2 })).status, 400);
+    assert.deepEqual((await base.get()).data(), product);
+    await base.update({ stockLevels: { a: levels.a } });
+    const accepted = await call('PATCH', basePath, admin, { stockLevels: { a: { min: 3 } } });
+    assert.equal(accepted.status, 200);
+    assert.equal((await accepted.json()).recalculation, undefined);
+    assert.deepEqual((await base.get()).get('replenishmentPreview.b'), levels.b);
+    await base.update({ workspaceId: 'other' });
+    for (const method of ['GET', 'PATCH', 'DELETE']) assert.equal((await call(method, basePath, admin,
+      method === 'PATCH' ? { name: 'Teste 2' } : undefined)).status, 404);
+    assert.equal((await base.get()).get('name'), 'Teste');
+  } finally {
+    await Promise.all([count.delete(), base.delete(), kioskA.delete(), kioskB.delete(),
+      dbAdmin.collection('users').doc('a83-start').delete(), dbAdmin.collection('profiles').doc('a83-start').delete(),
+      authAdmin.deleteUser('a83-start'), user.delete(), dbAdmin.collection('profiles').doc(who).delete(), authAdmin.deleteUser(who)]);
+  }
+});
+
+test('recálculo por insumo preserva nível externo e revalida a unidade ao gravar', async () => {
+  const { runMinimumStockRecalculation } = await import('../../src/lib/replenishment-recalculate.ts');
+  const ref = dbAdmin.collection('baseProducts').doc('synthetic83');
+  const kiosk = dbAdmin.collection('kiosks').doc('a');
+  const product = dbAdmin.collection('products').doc('synthetic83');
+  const scope = { workspaceId: 'coala', units: new Set(['a']) };
+  const calculate = (enabled = true) => runMinimumStockRecalculation(dbAdmin, new Date(), ref.id, enabled, scope);
+  try {
+    await kiosk.set({ workspaceId: 'coala' });
+    await ref.set({ workspaceId: 'coala', stockLevels: { a: { min: 1 }, b: { min: 99 } } });
+    for (const enabled of [true, false]) {
+      assert.equal((await calculate(enabled)).updated, 1);
+      const saved = await ref.get();
+      assert.deepEqual(saved.get('stockLevels.b'), { min: 99 });
+      assert.equal(saved.get('replenishmentPreview.b'), undefined);
+      assert.ok(saved.get((enabled ? 'stockLevels' : 'replenishmentPreview') + '.a.lastAutoCalculatedAt'));
+    }
+    const before = await ref.get();
+    await product.set({ workspaceId: 'other', baseProductId: ref.id });
+    await assert.rejects(calculate(), /Produto fora do ambiente/);
+    await product.delete();
+    await kiosk.update({ workspaceId: 'other' });
+    await assert.rejects(calculate(), /Unidade fora do ambiente/);
+    assert.deepEqual((await ref.get()).data(), before.data());
+    await ref.update({ workspaceId: 'other' });
+    await assert.rejects(calculate(), /Insumo fora do ambiente/);
+  } finally {
+    await Promise.all([ref.delete(), kiosk.delete(), product.delete()]);
+  }
+});
+
+test('abastecedor mantém 14 dias válidos se a primeira linha cronológica pertencer a outro ambiente', async () => {
+  const { runMinimumStockRecalculation } = await import('../../src/lib/replenishment-recalculate.ts');
+  const batch = dbAdmin.batch();
+  const refs = [];
+  function seed(collection, id, data) {
+    const ref = dbAdmin.collection(collection).doc(id);
+    refs.push(ref);
+    batch.set(ref, { workspaceId: 'coala', ...data });
+    return ref;
+  }
+  const base = seed('baseProducts', 'a83-history', { unit: 'un', stockLevels: { hub83: { min: 0 } } });
+  seed('dp_unitGroups', 'supply83', { suppliedGroupIds: ['stores83'] });
+  const units = new Set(['hub83', 'older83', 'newer83']);
+  for (const id of units) {
+    seed('kiosks', id, {});
+    seed('dp_units', id, { externalSource: 'kiosk', externalId: id, groupId: id === 'hub83' ? 'supply83' : 'stores83',
+      stockRole: id === 'hub83' ? 'supply' : 'commercial' });
+  }
+  for (const kioskId of ['older83', 'newer83']) {
+    for (let day = kioskId === 'older83' ? 1 : 2; day <= 14; day++) {
+      const key = kioskId + '_2026-12-' + String(day).padStart(2, '0');
+      seed('consumptionReports', 'cons_' + key, { kioskId, year: 2026, month: 12, day, status: 'completed',
+        results: [{ baseProductId: base.id, consumedQuantity: 2 }], consumptionQuality: { version: 1, issues: 0 } });
+      seed('salesReports', 'sales_' + key, { reconciliationStatus: 'verified', sourceCouponCount: 1, sourceRevenueCents: 100,
+        syncDiagnostics: { couponsReceived: 1, couponsCancelled: 0, couponsWithoutItems: 0, itemsUnmapped: 0, unmappedSkus: [] } });
+      seed('pdvSyncReconciliationStates', key, { status: 'verified', appliedMetrics: { couponCount: 1, revenueCents: 100 } });
+    }
+  }
+  async function calculate() {
+    await runMinimumStockRecalculation(dbAdmin, new Date('2026-12-15T12:00:00Z'), base.id, true, { workspaceId: 'coala', units });
+    return (await base.get()).get('stockLevels.hub83');
+  }
+  const foreign = dbAdmin.collection('consumptionReports').doc('cons_external83');
+  try {
+    await batch.commit();
+    const baseline = await calculate();
+    assert.equal(baseline.validDays, 14);
+    assert.ok(baseline.min > 0);
+    await foreign.set({ workspaceId: 'other', kioskId: 'newer83', year: 2026, month: 11, day: 30 });
+    const mixed = await calculate();
+    assert.equal(mixed.validDays, 14);
+    assert.deepEqual(mixed, baseline);
+  } finally {
+    const cleanup = dbAdmin.batch();
+    for (const ref of [...refs, foreign]) cleanup.delete(ref);
+    await cleanup.commit();
+  }
+});

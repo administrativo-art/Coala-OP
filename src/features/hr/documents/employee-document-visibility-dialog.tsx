@@ -15,12 +15,14 @@ const VISIBILITY_OPTIONS: Array<{ id: NormalizedFieldVisibility; label: string; 
   { id: "confidential", label: "Confidencial", description: "Administração e exceções explícitas", color: "bg-rose-500" },
 ];
 
-function VisibilityMenu({ value, inherited, onChange }: {
+function VisibilityMenu({ value, inherited, onChange, readOnly }: {
+  readOnly: boolean;
   value: NormalizedFieldVisibility;
   inherited?: boolean;
   onChange: (value: NormalizedFieldVisibility | "inherit") => void;
 }) {
   const current = VISIBILITY_OPTIONS.find((option) => option.id === value) ?? VISIBILITY_OPTIONS[3];
+  if (readOnly) return <span className="text-xs font-semibold">{inherited ? "Herdado · " : ""}{current.label}</span>;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -53,7 +55,8 @@ function VisibilityMenu({ value, inherited, onChange }: {
  * Veio da antiga página DP › Documentos; usa `GET/PUT /api/hr/employee-documents/visibility`.
  */
 export function EmployeeDocumentVisibilityDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, isDefaultAdmin, viewAs } = useAuth();
+  const canWrite = isDefaultAdmin && !viewAs;
   const [visibilityLoading, setVisibilityLoading] = useState(false);
   const [visibilitySaving, setVisibilitySaving] = useState(false);
   const [visibilityMessage, setVisibilityMessage] = useState("");
@@ -66,13 +69,14 @@ export function EmployeeDocumentVisibilityDialog({ open, onClose }: { open: bool
   async function openVisibilitySettings() {
     if (!firebaseUser) return;
     setVisibilityOpen(true);
+    setDocumentVisibility(null);
     setVisibilityLoading(true);
     setVisibilityMessage("");
     try {
       const token = await firebaseUser.getIdToken();
       const response = await fetch("/api/hr/employee-documents/visibility", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || "Falha ao carregar visibilidade.");
+      if (!response.ok) throw new Error(payload.error?.message || "Falha ao carregar visibilidade.");
       setDocumentVisibility(payload.documentVisibility as DocumentVisibilityConfig);
     } catch (cause) {
       setVisibilityMessage(cause instanceof Error ? cause.message : "Falha ao carregar visibilidade.");
@@ -82,7 +86,7 @@ export function EmployeeDocumentVisibilityDialog({ open, onClose }: { open: bool
   }
 
   async function saveVisibilitySettings() {
-    if (!firebaseUser || !documentVisibility) return;
+    if (!canWrite || !firebaseUser || !documentVisibility) return;
     setVisibilitySaving(true);
     setVisibilityMessage("");
     try {
@@ -93,7 +97,7 @@ export function EmployeeDocumentVisibilityDialog({ open, onClose }: { open: bool
         body: JSON.stringify(documentVisibility),
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || "Falha ao salvar visibilidade.");
+      if (!response.ok) throw new Error(payload.error?.message || "Falha ao salvar visibilidade.");
       setDocumentVisibility(payload.documentVisibility as DocumentVisibilityConfig);
       setVisibilityMessage("Visibilidade salva.");
     } catch (cause) {
@@ -143,7 +147,7 @@ export function EmployeeDocumentVisibilityDialog({ open, onClose }: { open: bool
                             <span className="min-w-0"><span className="block truncate text-sm font-black text-slate-800">{category.label}</span><span className="block text-xs font-semibold text-slate-400">{types.length} tipos de documento</span></span>
                             <ChevronDown className={`ml-auto h-4 w-4 shrink-0 text-slate-400 transition-transform sm:ml-2 ${expanded ? "rotate-180" : ""}`} />
                           </button>
-                          <VisibilityMenu
+                          <VisibilityMenu readOnly={!canWrite}
                             value={categoryVisibility}
                             onChange={(value) => {
                               if (value === "inherit") return;
@@ -158,7 +162,7 @@ export function EmployeeDocumentVisibilityDialog({ open, onClose }: { open: bool
                               return (
                                 <div key={type.code} className="flex flex-col gap-2 border-b border-slate-200/70 py-2.5 last:border-0 sm:flex-row sm:items-center sm:justify-between">
                                   <div className="min-w-0"><p className="text-sm font-bold text-slate-700">{type.label}</p><p className="font-mono text-[10px] text-slate-400">{type.code}</p></div>
-                                  <VisibilityMenu
+                                  <VisibilityMenu readOnly={!canWrite}
                                     value={override ?? categoryVisibility}
                                     inherited={!override}
                                     onChange={(value) => setDocumentVisibility((current) => {
@@ -184,11 +188,11 @@ export function EmployeeDocumentVisibilityDialog({ open, onClose }: { open: bool
             <footer className="flex flex-col gap-3 border-t px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
               <p className={`text-xs font-bold ${visibilityMessage === "Visibilidade salva." ? "text-emerald-700" : "text-rose-600"}`}>{visibilityMessage}</p>
               <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={closeVisibilitySettings}>Cancelar</Button>
-                <Button onClick={() => void saveVisibilitySettings()} disabled={visibilitySaving || visibilityLoading || !documentVisibility} className="gap-2 bg-[#df2f78] hover:bg-[#c81f69]">
+                <Button variant="outline" onClick={closeVisibilitySettings}>{canWrite ? "Cancelar" : "Fechar"}</Button>
+                {canWrite && <Button onClick={() => void saveVisibilitySettings()} disabled={visibilitySaving || visibilityLoading || !documentVisibility} className="gap-2 bg-[#df2f78] hover:bg-[#c81f69]">
                   {visibilitySaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                   Salvar visibilidade
-                </Button>
+                </Button>}
               </div>
             </footer>
           </section>

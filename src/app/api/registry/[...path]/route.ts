@@ -14,7 +14,7 @@ import { type StockAuditSession } from '@/types';
 import { startStockCountSession } from '@/features/stock-count/session-builder.server';
 import { stockCountPublicError } from '@/features/stock-count/quantity-contract';
 import { normalizeMeasurementUnit } from '@/lib/conversion';
-import { canAccessUnit } from '@/lib/unit-access';
+import { canAccessUnit, resolveUnitAccess } from '@/lib/unit-access';
 import { parseBaseProductStockLevels, BaseProductPolicyValidationError, writableBaseProductPayload } from '@/lib/base-product-stock-levels';
 import { ZodError } from 'zod';
 import type { Transaction } from 'firebase-admin/firestore';
@@ -116,7 +116,7 @@ function canUseRegistryResource(
       return permissions.stock.stockCount.perform || permissions.stock.audit.start;
     }
     if (action === 'update') {
-      return permissions.stock.stockCount.perform ||
+      return permissions.stock.stockCount.perform || permissions.stock.audit.start ||
         permissions.stock.stockCount.approve ||
         permissions.stock.audit.approve;
     }
@@ -210,6 +210,35 @@ function entityResponse(doc: FirebaseFirestore.DocumentSnapshot, actor: ServerUs
   return { id: doc.id, ...Object.fromEntries(fields.filter(key => Object.hasOwn(data, key)).map(key => [key, data[key]])) };
 }
 
+function allUnits(actor: ServerUserContext) {
+  return resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin }).allUnits;
+}
+
+async function stockUnitIds(actor: ServerUserContext, transaction?: Transaction) {
+  const query = dbAdmin.collection('kiosks').where('workspaceId', '==', actor.workspace_id).limit(201);
+  const units = transaction ? await transaction.get(query) : await query.get();
+  if (units.size > 200) throw new BaseProductPolicyValidationError('Limite de unidades excedido.');
+  return new Set(units.docs.filter(doc => !doc.id.includes('.') && canAccessUnit(actor.userDoc, doc.id,
+    { isDefaultAdmin: actor.isDefaultAdmin })).map(doc => doc.id));
+}
+
+function baseProductResponse(doc: FirebaseFirestore.DocumentSnapshot, units: Set<string>) {
+  const data = doc.data() ?? {};
+  const allowed = (levels: unknown) => Object.fromEntries(Object.entries(
+    levels && typeof levels === 'object' && !Array.isArray(levels) ? levels : {},
+  ).filter(([id]) => units.has(id)));
+  return { ...data, id: doc.id, stockLevels: allowed(data.stockLevels),
+    ...(data.replenishmentPreview !== undefined ? { replenishmentPreview: allowed(data.replenishmentPreview) } : {}) };
+}
+
+function countResponse(session: StockAuditSession) {
+  const { id, kioskId, kioskName, status, quantityContractVersion, startedAt, completedAt,
+    items, operationalDate, workspaceId, auditedBy, supersedesSessionId, supersededBySessionId } = session;
+  return { id, kioskId, kioskName, status, quantityContractVersion, startedAt, completedAt,
+    items, operationalDate, workspaceId, supersedesSessionId, supersededBySessionId,
+    auditedBy: { userId: auditedBy?.userId, username: auditedBy?.username } };
+}
+
 export async function GET(request: NextRequest, context: { params: Promise<{ path?: string[] }> }) {
   const path = (await context.params).path ?? [];
   const [resource, id] = path;
@@ -239,12 +268,19 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
       }
       return NextResponse.json(entityResponse(doc, userContext));
     }
-    if (resource === 'stock-audit' && !canAccessUnit(
-      userContext.userDoc,
-      String(doc.get('kioskId') ?? ''),
-      { isDefaultAdmin: userContext.isDefaultAdmin },
-    )) {
-      return permissionError();
+    if (resource === 'base-products') {
+      if (doc.get('workspaceId') !== userContext.workspace_id) return jsonError('Documento não encontrado.', 404);
+      return NextResponse.json(baseProductResponse(doc, await stockUnitIds(userContext)));
+    }
+    if (resource === 'stock-audit') {
+      const unit = doc.get('kioskId');
+      if (doc.get('workspaceId') !== userContext.workspace_id || typeof unit !== 'string' || !unit ||
+        !canAccessUnit(userContext.userDoc, unit, { isDefaultAdmin: userContext.isDefaultAdmin })) {
+        return jsonError('Documento não encontrado.', 404);
+      }
+      const kiosk = await dbAdmin.collection('kiosks').doc(unit).get();
+      if (!kiosk.exists || (kiosk.get('workspaceId') ?? 'coala') !== userContext.workspace_id) return jsonError('Documento não encontrado.', 404);
+      return NextResponse.json(countResponse({ ...doc.data(), id: doc.id } as StockAuditSession));
     }
     return NextResponse.json({ id: doc.id, ...doc.data() });
   }
@@ -256,6 +292,11 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
   if (resource === 'entities') {
     const entities = await dbAdmin.collection('entities').where('workspaceId', '==', userContext.workspace_id).get();
     return NextResponse.json(entities.docs.map(doc => entityResponse(doc, userContext)));
+  }
+  if (resource === 'base-products') {
+    const bases = await dbAdmin.collection('baseProducts').where('workspaceId', '==', userContext.workspace_id).get();
+    const units = await stockUnitIds(userContext);
+    return NextResponse.json(bases.docs.map(doc => baseProductResponse(doc, units)));
   }
   const snapshot = await dbAdmin.collection(collectionName).get();
   const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -269,9 +310,15 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   if (!userContext) return jsonError('Não autorizado.', 401);
   if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
   if (!canUseRegistryResource(userContext, resource, 'create')) return permissionError();
-  const rawBody = await request.json().catch(() => ({})) as Record<string, any>;
+  if (resource === 'base-products' && !allUnits(userContext)) return permissionError();
+  const rawBody = await request.json().catch(() => null) as Record<string, any>;
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) return jsonError('Dados inválidos.', 400);
+  if (resource === 'base-products' && (Object.keys(rawBody).some(key => key.includes('.'))
+    || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id))) {
+    return jsonError('Dados do insumo inválidos.', 400);
+  }
   if (resource === 'stock-audit') {
-    if (rawBody.quantityContractVersion !== 2 || typeof rawBody.kioskId !== 'string'
+    if (!rawBody || rawBody.quantityContractVersion !== 2 || typeof rawBody.kioskId !== 'string'
       || Object.keys(rawBody).some(key => !['kioskId', 'quantityContractVersion', 'restartSessionId'].includes(key))) {
       return jsonError('Atualize a tela para iniciar uma contagem com medida protegida.', 409);
     }
@@ -280,7 +327,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
         restartSessionId: typeof rawBody.restartSessionId === 'string' ? rawBody.restartSessionId : undefined, source: 'web' });
       if (result.replaced) await cancelStockCountTaskSafely({ context: userContext, sessionId: result.replaced.id, taskId: result.replaced.taskId, label: 'restart' });
       await syncStockCountTaskSafely({ context: userContext, session: result.session, label: 'create' });
-      return NextResponse.json({ id: result.session.id, session: result.session, resumed: result.resumed }, { status: result.resumed ? 200 : 201 });
+      return NextResponse.json({ id: result.session.id, session: countResponse(result.session), resumed: result.resumed }, { status: result.resumed ? 200 : 201 });
     } catch (error) {
       const failure = stockCountPublicError(error, 'start');
       return jsonError(failure.message, failure.status);
@@ -319,11 +366,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     !['monthly', 'biweekly'].includes(body.minStockRecalcPeriod)) {
     return jsonError('Ciclo de reposição inválido.');
   }
+  let creationUnits: Set<string> | undefined;
   let baseProductLevels: ReturnType<typeof parseBaseProductStockLevels> | undefined;
   if (resource === 'base-products') {
     try {
-      baseProductLevels = parseBaseProductStockLevels(body.stockLevels ?? {}, {}, kioskId =>
-        canAccessUnit(userContext.userDoc, kioskId, { isDefaultAdmin: userContext.isDefaultAdmin }),
+      creationUnits = await stockUnitIds(userContext);
+      baseProductLevels = parseBaseProductStockLevels(body.stockLevels ?? {}, {}, kioskId => creationUnits!.has(kioskId),
         replenishmentPolicyEnabled());
       if (!await directUnitsExist(baseProductLevels)) return jsonError('Compra direta exige unidade comercial ativa.');
     } catch (error) {
@@ -344,7 +392,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     }
   }
 
-  const ref = await dbAdmin.collection(collectionName).add({
+  const creationData = {
     ...body,
     ...(resource === 'base-products' ? {
       stockLevels: replenishmentPolicyEnabled()
@@ -356,14 +404,26 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     ...(resource === 'entities' && normalizedEntityDocument
       ? { documentNormalized: normalizedEntityDocument }
       : {}),
-    workspaceId: resource === 'entities' ? userContext.workspace_id : WORKSPACE_ID,
+    workspaceId: userContext.workspace_id,
     createdAt: new Date().toISOString(),
     createdBy: userContext.decoded.uid,
-  });
-
-  if (resource === 'base-products') {
+  };
+  if (resource !== 'base-products') {
+    const created = await dbAdmin.collection(collectionName).add(creationData);
+    return NextResponse.json({ id: created.id }, { status: 201 });
+  }
+  const ref = dbAdmin.collection('baseProducts').doc();
+  {
+    const created = await dbAdmin.runTransaction(async transaction => {
+      creationUnits = await stockUnitIds(userContext, transaction);
+      if (Object.keys(baseProductLevels ?? {}).some(key => !creationUnits!.has(key))
+        || !await directUnitsExist(baseProductLevels ?? {}, transaction)) return false;
+      transaction.create(ref, creationData);
+      return true;
+    });
+    if (!created) return jsonError('Unidade indisponível.', 400);
     try {
-      await runMinimumStockRecalculation(dbAdmin, new Date(), ref.id, replenishmentPolicyEnabled());
+      await runMinimumStockRecalculation(dbAdmin, new Date(), ref.id, replenishmentPolicyEnabled(), { workspaceId: userContext.workspace_id, units: creationUnits! });
     } catch (error) {
       const reference = reportSystemError({ error, source: 'api-registry', operation: 'recalculate-created-base-product',
         routeOrJob: '/api/registry/base-products', requestId: resolveRequestId(request) });
@@ -381,7 +441,12 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
   if (!userContext) return jsonError('Não autorizado.', 401);
   if (path.some(segment => segment.includes('/'))) return jsonError('Recurso inválido.', 404);
   if (!canUseRegistryResource(userContext, resource, 'update')) return permissionError();
-  const rawBody = await request.json().catch(() => ({})) as Record<string, any>;
+  const rawBody = await request.json().catch(() => null) as Record<string, any>;
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) return jsonError('Dados inválidos.', 400);
+  if (resource === 'base-products' && (Object.keys(rawBody).some(key => key.includes('.'))
+    || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id))) {
+    return jsonError('Dados do insumo inválidos.', 400);
+  }
   if (resource === 'entities' && (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)
     || Object.keys(rawBody).some(key => key.includes('.')) || (rawBody.workspaceId !== undefined && rawBody.workspaceId !== userContext.workspace_id))) {
     return jsonError('Dados da entidade inválidos.', 400);
@@ -410,10 +475,15 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
 
   if (resource === 'stock-audit') {
     try {
+      if (!userContext.isDefaultAdmin) {
+        const { stockCount, audit } = userContext.permissions.stock;
+        const allowed = body.status === 'completed' ? stockCount.approve || audit.approve : stockCount.perform || audit.start;
+        if (!allowed) return permissionError();
+      }
       const result = await saveWebStockCount({ context: userContext, sessionId: id, body });
       await syncStockCountTaskSafely({ context: userContext, session: result.session,
         label: result.session.status === 'completed' ? 'complete' : 'update' });
-      return NextResponse.json({ ok: true, session: result.session, alreadyCompleted: result.alreadyCompleted });
+      return NextResponse.json({ ok: true, session: countResponse(result.session), alreadyCompleted: result.alreadyCompleted });
     } catch (error) { return jsonError(error instanceof Error ? error.message : 'Não foi possível salvar a contagem.', errorStatus(error)); }
   }
 
@@ -485,18 +555,25 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
     }
   } else if (resource === 'base-products') {
     const enabled = replenishmentPolicyEnabled();
+    delete body.workspaceId;
     const shouldRecalculate = body.stockLevels !== undefined || body.minStockRecalcPeriod !== undefined
       || body.unit !== undefined || body.category !== undefined;
+    if (shouldRecalculate && !allUnits(userContext)) return permissionError();
+    let recalculationUnits: Set<string> | undefined;
     try {
       await dbAdmin.runTransaction(async transaction => {
         const ref = dbAdmin.collection(collectionName).doc(id);
         const current = await transaction.get(ref);
-        if (!current.exists) throw new Error('Produto base não encontrado.');
+        if (!current.exists || current.get('workspaceId') !== userContext.workspace_id) throw new EntityPatchScopeChangedError();
+        if (shouldRecalculate) recalculationUnits = await stockUnitIds(userContext, transaction);
         let stockLevels = body.stockLevels === undefined
           ? current.get('stockLevels') ?? {}
           : parseBaseProductStockLevels(body.stockLevels, current.get('stockLevels') ?? {}, kioskId =>
-              canAccessUnit(userContext.userDoc, kioskId, { isDefaultAdmin: userContext.isDefaultAdmin }),
+              recalculationUnits!.has(kioskId),
               replenishmentPolicyEnabled());
+        if (shouldRecalculate && Object.keys(stockLevels).some(key => !recalculationUnits!.has(key))) {
+          throw new BaseProductPolicyValidationError('Unidade sem escopo confirmado.');
+        }
         const editedLevels = Object.fromEntries(Object.keys(body.stockLevels ?? {}).map(key => [key, stockLevels[key]]));
         if (!await directUnitsExist(editedLevels, transaction)) {
           throw new BaseProductPolicyValidationError('Compra direta exige unidade comercial ativa.');
@@ -508,13 +585,15 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
             sourceLimitation: 'Aguardando recálculo após alteração da política.',
           }]));
         if (shouldRecalculate && enabled) stockLevels = pendingLevels;
-        transaction.update(ref, { ...updatePayload, stockLevels,
-          ...(shouldRecalculate && !enabled ? { replenishmentPreview: pendingLevels } : {}),
+        transaction.update(ref, { ...updatePayload, ...(shouldRecalculate ? { stockLevels } : {}),
+          ...(shouldRecalculate && !enabled ? Object.fromEntries(Object.entries(pendingLevels)
+            .map(([key, value]) => [`replenishmentPreview.${key}`, value])) : {}),
           ...(shouldRecalculate
             ? { replenishmentPolicyVersion: Number(current.get('replenishmentPolicyVersion') ?? 0) + 1 }
             : {}) });
       });
     } catch (error) {
+      if (error instanceof EntityPatchScopeChangedError) return jsonError('Insumo não encontrado.', 404);
       if (error instanceof BaseProductPolicyValidationError || error instanceof ZodError) {
         return jsonError('Rota, prazo ou unidade do estoque inválidos.', 400);
       }
@@ -523,7 +602,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
     }
     if (shouldRecalculate) {
       try {
-        await runMinimumStockRecalculation(dbAdmin, new Date(), id, enabled);
+        await runMinimumStockRecalculation(dbAdmin, new Date(), id, enabled, { workspaceId: userContext.workspace_id, units: recalculationUnits! });
       } catch (error) {
         const reference = reportSystemError({ error, source: 'api-registry', operation: 'recalculate-updated-base-product',
           routeOrJob: '/api/registry/base-products', requestId: resolveRequestId(request) });
@@ -568,6 +647,17 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     }
   }
 
+  if (resource === 'base-products') {
+    if (!allUnits(userContext)) return permissionError();
+    const ref = dbAdmin.collection('baseProducts').doc(id);
+    const deleted = await dbAdmin.runTransaction(async tx => {
+      const current = await tx.get(ref);
+      if (!current.exists || current.get('workspaceId') !== userContext.workspace_id) return false;
+      tx.delete(ref);
+      return true;
+    });
+    return deleted ? NextResponse.json({ ok: true }) : jsonError('Insumo não encontrado.', 404);
+  }
   if (resource === 'entities') {
     const ref = dbAdmin.collection(collectionName).doc(id);
     const updated = await dbAdmin.runTransaction(async transaction => {

@@ -34,14 +34,15 @@ export function parseBaseProductStockLevels(
     const previous = existing[kioskId] ?? { override: false };
     const supplyMode = parsed.supplyMode ?? previous.supplyMode ?? 'cd';
     const leadTime = parsed.leadTime ?? previous.leadTime;
+    const safetyStock = parsed.safetyStock ?? previous.safetyStock;
     if (supplyMode === 'direct' && (!Number.isFinite(leadTime) || (leadTime ?? 0) <= 0)) {
       throw new BaseProductPolicyValidationError('Compra direta exige prazo positivo nesta unidade.');
     }
     next[kioskId] = {
       ...previous,
       supplyMode,
-      leadTime,
-      safetyStock: parsed.safetyStock ?? previous.safetyStock,
+      ...(leadTime !== undefined ? { leadTime } : {}),
+      ...(safetyStock !== undefined ? { safetyStock } : {}),
       override: policyEnabled ? false : parsed.override ?? previous.override ?? false,
       // A política automática owns min and every calculation field.
       min: policyEnabled ? previous.min ?? 0 : parsed.min ?? previous.min ?? 0,
