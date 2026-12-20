@@ -294,6 +294,7 @@ export default async function seedE2E() {
     },
   });
   batch.set(mainDb.collection("kiosks").doc("kiosk-e2e"), {
+    workspaceId: "coala",
     name: "Quiosque E2E",
     pdvFilialId: "kiosk-e2e",
     address: "Ambiente isolado",
