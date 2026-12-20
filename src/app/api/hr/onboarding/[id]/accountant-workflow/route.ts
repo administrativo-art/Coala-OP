@@ -1,3 +1,4 @@
+import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { assertOnboardingAttachmentScope } from "@/lib/hr/onboarding-attachment-scope.server";
 import { secureRoute } from "@/lib/security/secure-route.server";
 import { defineSecurityContract } from "@/lib/security/route-contract";
@@ -119,16 +120,27 @@ function parseReviewedFormData(value: unknown) {
 }
 
 type RouteContext = { params: Promise<{ id: string }> };
-const readContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.accountant.read", version: 1, surface: { method: "GET", path: "/api/hr/onboarding/[id]/accountant-workflow" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "accountant-view" }, resourceScope: { kind: "none" }, input: { kind: "none" }, effects: { mode: "read", audit: "none" }, errorExposure: "sanitized" });
-const actionContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.accountant.act", version: 1, surface: { method: "POST", path: "/api/hr/onboarding/[id]/accountant-workflow" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "accountant-manage" }, resourceScope: { kind: "none" }, input: { kind: "none" }, effects: { mode: "external", audit: "none" }, errorExposure: "sanitized" });
-const updateContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.accountant.update", version: 1, surface: { method: "PATCH", path: "/api/hr/onboarding/[id]/accountant-workflow" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "accountant-manage" }, resourceScope: { kind: "none" }, input: { kind: "none" }, effects: { mode: "external", audit: "none" }, errorExposure: "sanitized" });
-const updateEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>>(updateContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.manage').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined });
-const readEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>>(readContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.view').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined });
-const actionEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>>(actionContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.manage').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined });
+const readContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.accountant.read", version: 1, surface: { method: "GET", path: "/api/hr/onboarding/[id]/accountant-workflow" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "accountant-view" }, resourceScope: { kind: "custom", strategy: "onboarding-process-workspace-unit" }, input: { kind: "none" }, effects: { mode: "read", audit: "none" }, errorExposure: "sanitized" });
+const actionContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.accountant.act", version: 1, surface: { method: "POST", path: "/api/hr/onboarding/[id]/accountant-workflow" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "accountant-manage" }, resourceScope: { kind: "custom", strategy: "onboarding-process-workspace-unit" }, input: { kind: "none" }, effects: { mode: "external", audit: "none" }, errorExposure: "sanitized" });
+const updateContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.accountant.update", version: 1, surface: { method: "PATCH", path: "/api/hr/onboarding/[id]/accountant-workflow" }, exposure: "authenticated", identity: { kind: "active-user" }, authorization: { kind: "custom", strategy: "accountant-manage" }, resourceScope: { kind: "custom", strategy: "onboarding-process-workspace-unit" }, input: { kind: "none" }, effects: { mode: "external", audit: "none" }, errorExposure: "sanitized" });
+const processScope = {
+  loadResource: async ({ routeContext }: { routeContext: RouteContext }) => {
+    const { id } = await routeContext.params;
+    if (!id || id.includes('/')) throw new AppError({ code: 'ONBOARDING_ID_INVALID', kind: 'VALIDATION' });
+    return hrDbAdmin.collection('onboardingProcesses').doc(id).get();
+  },
+  assertScope: ({ actor, resource }: { actor: Awaited<ReturnType<typeof assertFormalizationAccess>>; resource: FirebaseFirestore.DocumentSnapshot }) => {
+    if (!resource.exists || !canAccessOnboardingProcess(actor, resource.data())) {
+      throw new AppError({ code: 'ONBOARDING_NOT_FOUND', kind: 'NOT_FOUND', safeMessage: 'Integração não encontrada.' });
+    }
+  },
+};
+const updateEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, undefined, FirebaseFirestore.DocumentSnapshot>(updateContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.manage').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined, ...processScope });
+const readEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, undefined, FirebaseFirestore.DocumentSnapshot>(readContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.view').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined, ...processScope });
+const actionEnforcer = createStandardSecurityEnforcer<NextRequest, RouteContext, unknown, Awaited<ReturnType<typeof assertFormalizationAccess>>, undefined, FirebaseFirestore.DocumentSnapshot>(actionContract, { authenticate: ({ request }) => assertFormalizationAccess(request, 'accountant.manage').catch(cause => { throw toRouteAccessError(cause, 'ACCOUNTANT'); }), authorize: () => undefined, ...processScope });
 
-export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer }, async ({ request, routeContext: context }) => {
+export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer }, async ({ request, routeContext: context, security: { resource: snapshot } }) => {
   const { id } = await context.params;
-  const snapshot = await hrDbAdmin.collection('onboardingProcesses').doc(id).get();
   if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
   const process = snapshot.data() ?? {}; const workflow = record(process.accountantWorkflow);
   const asset = request.nextUrl.searchParams.get('asset');
@@ -146,10 +158,9 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
   return NextResponse.json({ workflow, events: events.docs.map((document) => ({ id: document.id, ...document.data() })) });
 });
 
-export const POST = secureRoute({ contract: actionContract, enforcer: actionEnforcer }, async ({ request, routeContext: context, security: { actor: access } }) => {
+export const POST = secureRoute({ contract: actionContract, enforcer: actionEnforcer }, async ({ request, routeContext: context, security: { actor: access, resource: snapshot } }) => {
   const { id } = await context.params;
   const processRef = hrDbAdmin.collection('onboardingProcesses').doc(id);
-  const snapshot = await processRef.get();
   if (!snapshot.exists) {
     throw new AppError({
       code: 'ONBOARDING_PROCESS_NOT_FOUND',
@@ -240,10 +251,9 @@ export const POST = secureRoute({ contract: actionContract, enforcer: actionEnfo
   return NextResponse.json({ ok: true, completed: true, nextStage: completion.next.id });
 });
 
-export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnforcer }, async ({ request, routeContext: context, security: { actor: access } }) => {
+export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnforcer }, async ({ request, routeContext: context, security: { actor: access, resource: snapshot } }) => {
   const { id } = await context.params;
   const processRef = hrDbAdmin.collection('onboardingProcesses').doc(id);
-  const snapshot = await processRef.get();
   if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
   const process = snapshot.data() ?? {}; const workflow = record(process.accountantWorkflow);
   const body = await request.json().catch(() => ({})); const action = text(body.action, 80); const now = new Date().toISOString();

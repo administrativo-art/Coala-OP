@@ -1,5 +1,7 @@
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
 import { createHash, randomUUID } from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { renderToBuffer } from 'react-pdf-renderer-server';
 import { getStorage } from 'firebase-admin/storage';
 
@@ -16,7 +18,6 @@ import {
 } from '@/features/hr/compensation/job-function-salary';
 import { applyCoalaLetterheadToPdf } from '@/features/hr/documents/letterhead-pdf.server';
 import { maritalStatusIsInformed } from '@/features/hr/onboarding/marital-status';
-import { assertFormalizationAccess } from '@/features/hr/lib/server-access';
 import { adminApp } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
@@ -55,13 +56,9 @@ function extractedText(documents: OnboardingDocument[], key: string) {
   return '';
 }
 
-export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, 'accountant.manage').catch(() => null);
-  if (!access) return NextResponse.json({ error: 'Sem permissão para gerar o formulário do contador.' }, { status: 403 });
-  const { id } = await context.params;
-  const processRef = hrDbAdmin.collection('onboardingProcesses').doc(id);
-  const snapshot = await processRef.get();
-  if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
+export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST', 'accountant.manage'), async ({ security: { actor: access, resource: snapshot } }) => {
+  const id = snapshot.id;
+  const processRef = snapshot.ref;
   const onboarding = snapshot.data() ?? {};
   const documents = Array.isArray(onboarding.documents) ? onboarding.documents as OnboardingDocument[] : [];
   const aso = record(record(onboarding.asoWorkflow).asoDocument);
@@ -160,4 +157,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     processRef.collection('accountantEvents').doc(randomUUID()).set({ type: 'ACCOUNTANT_FORM_GENERATED', at: now, actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, documentId: generatedId, hashSha256 }),
   ]);
   return new NextResponse(new Uint8Array(buffer), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${fileName}"`, 'Cache-Control': 'private, no-store', 'X-Generated-Document-Id': generatedId, 'X-Content-SHA256': hashSha256 } });
-}
+});

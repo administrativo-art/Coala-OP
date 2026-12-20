@@ -1,28 +1,24 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
+import { NextResponse } from "next/server";
 
 import { completeProbationEvaluation, createProbationProcess, decideProbation, probationIsReleasedAfterFormalization, refreshProbationProcess, type ProbationProcessState } from "@/features/hr/integration/probation-process";
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
-import { hrDbAdmin } from "@/lib/firebase-rh-admin";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 
 export const runtime = "nodejs";
 function error(message: string, status = 400) { return NextResponse.json({ error: message }, { status }); }
 function text(value: unknown) { return typeof value === "string" && value.trim() ? value.trim() : null; }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, "view").catch(() => null); if (!access) return error("Sem permissão.", 403);
-  const { id } = await context.params; const reference = hrDbAdmin.collection("onboardingProcesses").doc(id); const document = await reference.get();
-  if (!document.exists) return error("Integração não encontrada.", 404);
+export const GET = secureRoute(onboardingProcessRoute('probation', 'GET', 'view'), async ({ security: { resource: document } }) => {
   const current = document.get("probationV2") as ProbationProcessState | undefined; if (!current) return error("Experiência não configurada.", 409);
   const released = probationIsReleasedAfterFormalization(document.data() ?? {});
   if (!released) return NextResponse.json({ probation: serializeHrValue(current), released: false });
   const next = refreshProbationProcess(current, new Date().toISOString().slice(0, 10));
   return NextResponse.json({ probation: serializeHrValue(next), released: true });
-}
+});
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, "onboarding.manage").catch(() => null); if (!access) return error("Sem permissão.", 403);
-  const { id } = await context.params; const reference = hrDbAdmin.collection("onboardingProcesses").doc(id); const document = await reference.get();
-  if (!document.exists) return error("Integração não encontrada.", 404);
+export const PATCH = secureRoute(onboardingProcessRoute('probation', 'PATCH', 'onboarding.manage'), async ({ request, security: { actor: access, resource: document } }) => {
+  const reference = document.ref;
   if (!probationIsReleasedAfterFormalization(document.data() ?? {})) {
     return error("As avaliações de experiência serão liberadas após a conclusão da formalização.", 409);
   }
@@ -37,4 +33,4 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   } catch (cause) { return error(cause instanceof Error ? cause.message : "Falha ao atualizar experiência."); }
   await reference.update({ probationV2: current, ...(action === "set_admission_date" ? { expectedAdmissionDate: current.admissionDate } : {}), updatedAt: now });
   return NextResponse.json({ probation: serializeHrValue(current) });
-}
+});

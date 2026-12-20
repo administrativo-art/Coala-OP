@@ -11,7 +11,10 @@ test("entity PATCH enforces current workspace in the real handler and never pers
   const ref = { id: "entity-1", get: async () => snapshot() };
   const db = { collection: (name: string) => {
     assert.equal(name, "entities");
-    return { doc: () => ref, get: async () => ({ docs: [] }) };
+    return { doc: () => ref, where: (key: string, op: string, value: string) => {
+      assert.deepEqual([key, op, value], ["workspaceId", "==", "own"]);
+      return { get: async () => ({ docs: [] }) };
+    } };
   }, runTransaction: async (work: (transaction: any) => Promise<void>) => {
     let change: Record<string, unknown> | null = null;
     await work({ get: async () => snapshot(), update: (_ref: unknown, value: Record<string, unknown>) => { change = value; } });
@@ -47,7 +50,8 @@ test("entity PATCH enforces current workspace in the real handler and never pers
   assert.equal((await invoke({ name: "Adotado", workspaceId: "own" })).status, 403);
   assert.equal(writes, 0);
   entity = { workspaceId: "own", document: "11.222.333/0001-81", name: "Original" };
-  assert.equal((await invoke({ name: "Alterado", workspaceId: "foreign" })).status, 403);
+  assert.equal((await invoke({ name: "Alterado", workspaceId: "foreign" })).status, 400);
+  assert.equal(writes, 0);
   assert.equal((await invoke({ name: "Alterado", supplierGroupId: "group-1" })).status, 400);
   assert.equal((await invoke({ name: "Alterado", workspaceId: "own" })).status, 200);
   assert.equal(entity.name, "Alterado");
