@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { REVIEW_SAMPLE_LIMIT, type ReviewDetail, type ReviewSample } from "./inter-statement-review.server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import {
@@ -1189,9 +1190,9 @@ type RegisteredStatement = {
   skipped?: false;
 };
 
-function statementReview(reason: string) {
+function statementReview(reason: string, detail?: ReviewDetail) {
   return { inserted: false, matched: false, reconciledExisting: false, transactionId: "",
-    appliedLedger: null, skipped: true as const, reason };
+    appliedLedger: null, skipped: true as const, reason, ...(detail ? { detail } : {}) };
 }
 
 async function assertCurrentStatementAttempt(
@@ -1211,7 +1212,8 @@ async function planInterStatement(
   const locators = await readInterObservationLocators(transaction, accountId, identity.observed);
   const aliases = locators.bankAliases;
   const targets = locators.receiptIds.map((id) => `receipt:${id}`);
-  const reject = (reason: string, collision?: "history") => ({ reason, collision, targets, locators } as const);
+  const reject = (reason: string, collision?: "history", detail?: ReviewDetail) =>
+    ({ reason, collision, targets, locators, detail } as const);
   const transactionId = interStatementTransactionDocumentId(accountId, entry.externalId);
   const events = financialDbAdmin.collection("bankStatementEvents");
   const linkedEvents = new Set<string>();
@@ -1304,7 +1306,7 @@ async function planInterStatement(
       return reject("legacy_ledger_without_event");
     }
   }
-  if (linkedEvents.size > 1) return reject("multiple_bank_events");
+  if (linkedEvents.size > 1) return reject("multiple_bank_events", undefined, "competing_events");
   if ((linkedEvents.size || pendingCredits.size) && !typedAnchor) return reject("conflicting_bank_references");
 
   const existingEventId = [...linkedEvents][0];
@@ -1318,7 +1320,12 @@ async function planInterStatement(
     ? await transaction.get(financialDbAdmin.collection("transactions").doc(linkedTransactionId)) : null;
   const linkedData = linkedTransaction?.data();
   const incomingReceiver = bankReceiverDocumentHashes(entry.raw);
-  if (eventData && (!linkedData || linkedData.accountId !== accountId)) return reject("invalid_ledger_pointer");
+  if (eventData && (!linkedData || linkedData.accountId !== accountId)) {
+    const detail = linkedTransactionId === undefined || linkedTransactionId === null ? "missing_link"
+      : !linkedTransaction ? "malformed_link"
+      : !linkedData ? "missing_transaction" : "different_account";
+    return reject("invalid_ledger_pointer", undefined, detail);
+  }
   if (!compatibleBankReceiverDocuments(incomingReceiver, bankReceiverDocumentHashes(eventData?.bankStatementData),
     bankReceiverDocumentHashes(linkedData?.bankStatementData))) return reject("conflicting_bank_beneficiary");
   const original = statementIdentity(bankPayload(eventData?.bankStatementData), true);
@@ -1376,7 +1383,7 @@ async function planInterStatement(
     ? await transaction.get(financialDbAdmin.collection("transactions").doc(candidate.ledgerId)) : null;
   const candidateData = candidateLedger?.data();
   if (candidate && receipt.kind !== "linked") {
-    if (!candidateLedger) return reject("invalid_ledger_pointer");
+    if (!candidateLedger) return reject("invalid_ledger_pointer", undefined, "malformed_index_link");
     if (!candidateData || candidateData.accountId !== accountId || candidateData.externalTransactionId
       || (Array.isArray(candidateData.externalTransactionIds) && candidateData.externalTransactionIds.length)
       || !["bank-reconciliation", "inter-reconciliation"].includes(String(candidateData.createdBy))
@@ -1392,7 +1399,7 @@ async function planInterStatement(
     const shared = comparable.filter(([type]) => type !== "codigoSolicitacao");
     if (!shared.length) return reject("unproven_ledger_settlement");
     if (!await proveInterCashDepositOrigin(transaction, accountId, candidateLedger.id, candidateData, candidate.proof, shared)) {
-      return reject("unproven_ledger_origin");
+      return reject("unproven_ledger_origin", undefined, "candidate_without_proof");
     }
     const linked = await transaction.get(events.where("accountId", "==", accountId)
       .where("linkedTransactionId", "==", candidateLedger.id).limit(1));
@@ -1454,7 +1461,7 @@ export async function registerEntry(params: {
     }
     if (!await readInterLedgerAccountWorkspace(transaction, accountId)) return statementReview("inter_credit_account_identity_unavailable");
     const plan = await planInterStatement(transaction, accountId, entry);
-    if (plan.reason !== null) return statementReview(plan.reason);
+    if (plan.reason !== null) return statementReview(plan.reason, plan.detail);
     const { aliases, pendingCreditId, priorCreditReview, existingEvent, eventData, approvalIds,
       priorIdentity, bankCredit, receipt, candidateLedger, candidateData, linkedTransaction, linkedData } = plan;
     const existingEventId = existingEvent?.id;
@@ -1492,7 +1499,7 @@ export async function registerEntry(params: {
       const remembered = bankPayload(eventData.creditReviewKeys);
       const externalId = eventData.externalTransactionId;
       const linkedTransactionId = linkedTransaction.id;
-      if (typeof externalId !== "string" || !externalId) return statementReview("invalid_ledger_pointer");
+      if (typeof externalId !== "string" || !externalId) return statementReview("invalid_ledger_pointer", "missing_external_id");
       const currentEntry = { ...entry, externalId };
       const linkedTransactionRef = linkedTransaction.ref;
 
@@ -1512,7 +1519,7 @@ export async function registerEntry(params: {
         };
       }
       const knownCreditIdentity = bankCredit?.identity;
-      if (mode === "existing_statement_transaction") return statementReview("unproven_ledger_origin");
+      if (mode === "existing_statement_transaction") return statementReview("unproven_ledger_origin", "legacy_statement_link");
       const linkedDirection = ledgerDirection(linkedData);
       const linkedIdentity = statementIdentity(bankPayload(linkedData.bankStatementData), Boolean(identity.references.codigoSolicitacao));
       const linkedRefs = ledgerIdentity(linkedData);
@@ -1521,7 +1528,7 @@ export async function registerEntry(params: {
         const shared = Object.entries({ ...original.references, ...identity.references }).filter(([type, value]) =>
           type !== "codigoSolicitacao" && linkedRefs.references[type] === value);
         if (!await proveInterCashDepositOrigin(transaction, accountId, linkedTransactionId, linkedData, proof, shared)) {
-          return statementReview("unproven_ledger_origin");
+          return statementReview("unproven_ledger_origin", "linked_without_proof");
         }
       }
       if (linkedDirection !== eventData.direction || strictCreditCents(linkedData.amount) === null
@@ -2079,6 +2086,10 @@ export async function syncInterStatement(
   let receivedAll = false;
   type Category = Exclude<keyof StatementCounts, "received">;
   const outcomes: Category[] = [];
+  const reviews: ReviewSample[] = [];
+  const sample = (input: InterStatementEntry, detail?: ReviewDetail) => {
+    if (detail && !input.invalid && reviews.length < REVIEW_SAMPLE_LIMIT) reviews.push({ externalId: input.externalId, detail });
+  };
   const reason = (code: string) => { reasons[code] = (reasons[code] ?? 0) + 1; };
   const noteFailure = (failure: ReturnType<typeof statementFailure>) => {
     reason(failure.reason);
@@ -2181,6 +2192,8 @@ export async function syncInterStatement(
         outcomes[index] = input.invalid ? "failed" : "pendingReview";
         const rejection = plans[index]?.reason ?? "conflicting_statement_batch";
         reason(rejection);
+        const plan = plans[index];
+        if (plan && "detail" in plan) sample(input, plan.detail);
         if (rejection === "ledger_index_incomplete" && !diagnostic) {
           diagnostic = { reason: "ledger_index_incomplete", retryable: false };
         }
@@ -2233,6 +2246,7 @@ export async function syncInterStatement(
       if (result.skipped) {
         outcomes[index] = input.invalid ? "failed" : "pendingReview";
         reason(result.reason);
+        sample(input, result.detail);
         if (result.reason === "incomplete_ledger_census" && !reasons.ledger_census_saturated) {
           noteFailure({ reason: "ledger_census_saturated", retryable: false });
         }
@@ -2305,6 +2319,6 @@ export async function syncInterStatement(
   for (const outcome of outcomes) {
     if (outcome) counts[outcome] += 1;
   }
-  const result = await finishStatementAttempt(attempt, receivedAll ? counts : null, reasons, diagnostic);
+  const result = await finishStatementAttempt(attempt, receivedAll ? counts : null, reasons, diagnostic, Date.now(), reviews);
   return { ...result, ...counts, ...stats, startDate, endDate };
 }
