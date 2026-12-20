@@ -1,3 +1,4 @@
+import { AppError } from "@/lib/observability/app-error";
 import { secureRoute } from "@/lib/security/secure-route.server";
 import { employeeRoute } from "@/lib/security/employee-route.server";
 import { NextResponse } from "next/server";
@@ -20,6 +21,17 @@ export const GET = secureRoute(employeeRoute(
   "GET", "/api/financial/data", "financial.data.get",
   actor => actor.isDefaultAdmin || actor.permissions.financial.view,
 ), async ({ security, request }) => {
+  if (request.nextUrl.searchParams.get("view") === "inter-statement-review") {
+    if ([...request.nextUrl.searchParams].length !== 1) {
+      throw new AppError({ code: "INTER_REVIEW_INVALID_QUERY", kind: "VALIDATION", reportable: false });
+    }
+    const { readStatementDiagnostic } = await import("@/features/financial/inter-statement-diagnostic.server");
+    const result = await readStatementDiagnostic(security.actor).catch(() => {
+      throw new AppError({ code: "INTER_REVIEW_UNAVAILABLE", kind: "TRANSIENT_EXTERNAL", httpStatus: 503 });
+    });
+    if (!result) throw new AppError({ code: "INTER_REVIEW_DENIED", kind: "AUTHORIZATION", reportable: false });
+    return NextResponse.json(result, { headers: { "Cache-Control": "private, no-store" } });
+  }
   try {
     const decoded = security.actor.decoded;
     if (!decoded.uid) {
