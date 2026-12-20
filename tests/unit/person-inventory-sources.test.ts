@@ -8,6 +8,7 @@ import { responsibilityParticipantKeys } from '../../src/features/dp/responsibil
 test('catálogo e contagens preservam atores legados sem declarar coleção não pessoal ou cobertura live', () => {
   const classification = JSON.parse(readFileSync('config/person-source-classification.json', 'utf8'));
   const expected: Record<string, string[]> = {
+    repositionRequests: ['requestedBy.userId','reviewedBy.userId'],
     stockAuditSessions: ['auditedBy.userId', 'createdBy', 'updatedBy', 'completedBy', 'reviewedBy'],
     products: ['createdBy', 'updatedBy'], baseProducts: ['createdBy', 'updatedBy'],
   };

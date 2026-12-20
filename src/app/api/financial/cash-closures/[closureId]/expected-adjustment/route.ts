@@ -1,23 +1,19 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { financialRoute } from "@/features/financial/lib/financial-route.server";
 import {
-  assertCashClosureAccess,
   cashClosureActor,
 } from "@/features/financial/cash-closures/access.server";
 import {
   adjustCashClosureExpected,
-  getCashClosure,
   restoreCashClosureExpected,
 } from "@/features/financial/cash-closures/repository.server";
 import {
   cashClosureExpectedAdjustmentSchema,
   restoreCashClosureExpectedSchema,
 } from "@/features/financial/cash-closures/schemas";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
-
-type RouteContext = { params: Promise<{ closureId: string }> };
-const ROUTE = "/api/financial/cash-closures/[closureId]/expected-adjustment";
+import { AppError } from "@/lib/observability";
 
 function mapExpectedAdjustmentError(cause: unknown): never {
   const message = cause instanceof Error ? cause.message : "";
@@ -43,27 +39,9 @@ function mapExpectedAdjustmentError(cause: unknown): never {
   throw cause;
 }
 
-async function authorizedContext(request: NextRequest, routeContext: RouteContext) {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "CASH_CLOSURE_AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
-  const { closureId } = await routeContext.params;
-  const current = await getCashClosure(closureId);
-  if (!current) throw new AppError({ code: "CASH_CLOSURE_NOT_FOUND", kind: "NOT_FOUND" });
-  try {
-    assertCashClosureAccess(context, "adjustExpected", current.closure.kioskId);
-  } catch (cause) {
-    throw new AppError({ code: "CASH_CLOSURE_EXPECTED_ADJUSTMENT_FORBIDDEN", kind: "AUTHORIZATION", cause });
-  }
-  return { context, closureId };
-}
-
-export const POST = withApiErrorHandling<RouteContext>({
-  source: "api",
-  operation: "adjust-cash-closure-expected",
-  routeOrJob: ROUTE,
-}, async (request: NextRequest, routeContext) => {
-  const { context, closureId } = await authorizedContext(request, routeContext);
+export const POST = secureRoute(financialRoute("closures.adjust"), async ({ request, security }) => {
+  const context = security.actor;
+  const closureId = security.resource.id;
   const parsed = cashClosureExpectedAdjustmentSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     throw new AppError({
@@ -77,16 +55,14 @@ export const POST = withApiErrorHandling<RouteContext>({
     closureId,
     parsed.data,
     cashClosureActor(context),
+    security.resource,
   ).catch(mapExpectedAdjustmentError);
   return NextResponse.json(result);
 });
 
-export const DELETE = withApiErrorHandling<RouteContext>({
-  source: "api",
-  operation: "restore-cash-closure-expected",
-  routeOrJob: ROUTE,
-}, async (request: NextRequest, routeContext) => {
-  const { context, closureId } = await authorizedContext(request, routeContext);
+export const DELETE = secureRoute(financialRoute("closures.restore"), async ({ request, security }) => {
+  const context = security.actor;
+  const closureId = security.resource.id;
   const parsed = restoreCashClosureExpectedSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     throw new AppError({
@@ -100,6 +76,7 @@ export const DELETE = withApiErrorHandling<RouteContext>({
     closureId,
     parsed.data,
     cashClosureActor(context),
+    security.resource,
   ).catch(mapExpectedAdjustmentError);
   return NextResponse.json(result);
 });

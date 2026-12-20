@@ -1,14 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { portalRoute } from "@/lib/security/portal-route.server";
+import { NextResponse } from "next/server";
 import { getTerminationByAccountantToken, uploadAccountantDocuments } from "@/features/hr/termination/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function error(error: unknown) { return NextResponse.json({ error: error instanceof Error ? error.message : "Falha no portal." }, { status: 400 }); }
+function error(error: unknown) { return NextResponse.json({ error: "Falha no portal." }, { status: 400 }); }
 
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+export const GET = secureRoute(portalRoute("GET", "/api/hr/termination-accountant/[token]", getTerminationByAccountantToken), async ({ routeContext: { params }, security }) => {
   try {
-    const process = await getTerminationByAccountantToken((await params).token);
+    const process = security.actor;
     return NextResponse.json({
       process: {
         employeeName: process.employeeName,
@@ -34,9 +36,9 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       },
     });
   } catch (cause) { return error(cause); }
-}
+});
 
-export async function POST(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+export const POST = secureRoute(portalRoute("POST", "/api/hr/termination-accountant/[token]", getTerminationByAccountantToken), async ({ request, routeContext: { params } }) => {
   try {
     const data = await request.formData();
     const files = [
@@ -59,4 +61,4 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     });
     return NextResponse.json({ ok: true });
   } catch (cause) { return error(cause); }
-}
+});

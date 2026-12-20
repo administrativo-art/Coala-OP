@@ -1,3 +1,4 @@
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
 import 'server-only';
 
 import { createHash } from 'node:crypto';
@@ -78,9 +79,9 @@ async function findVacationByToken(token: string) {
   if (!token || token.length > 256) return null;
   const snapshot = await dbAdmin.collection('dp_vacations')
     .where('workflow.accountant.tokenHash', '==', hashToken(token))
-    .limit(1)
+    .limit(2)
     .get();
-  return snapshot.docs[0] ?? null;
+  return snapshot.size === 1 && localWorkspaceRecord(snapshot.docs[0].data()) ? snapshot.docs[0] : null;
 }
 
 function portalIsActive(workflow: DPVacationWorkflow | undefined, now: string) {
@@ -88,7 +89,7 @@ function portalIsActive(workflow: DPVacationWorkflow | undefined, now: string) {
     workflow
     && workflow.status === 'active'
     && workflow.accountant.tokenExpiresAt
-    && workflow.accountant.tokenExpiresAt > now,
+    && Date.parse(workflow.accountant.tokenExpiresAt) > Date.parse(now),
   );
 }
 

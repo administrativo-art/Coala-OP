@@ -1,24 +1,33 @@
-import { NextRequest, NextResponse } from "next/server";
+import { AppError } from "@/lib/observability/app-error";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 
 export const runtime = "nodejs";
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/documents/company/access", "formalization.companyDocuments.view", formalizationPermission("companyDocuments.view"),
+), async ({ request, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "companyDocuments.view");
+    const access = hrActor(security.actor);
     const { id, action = "view" } = await request.json();
+    if (typeof id !== "string" || !id.trim() || id.includes("/") || id === "." || id === "..") {
+      throw new AppError({code:"COMPANY_DOCUMENT_INVALID",kind:"VALIDATION",safeMessage:"Identificador inválido."});
+    }
     const ref = dbAdmin.collection("companyDocuments").doc(String(id ?? ""));
     const snap = await ref.get();
-    if (!snap.exists || snap.get("deletedAt")) {
+    if (!localWorkspaceRecord(snap.data()) || snap.get("deletedAt")) {
       return NextResponse.json({ error: "Documento não encontrado." }, { status: 404 });
     }
     const storagePath = snap.get("storagePath");
-    if (typeof storagePath !== "string") {
+    if (typeof storagePath !== "string" || !storagePath.startsWith("company-documents/" + id + "/")) {
       return NextResponse.json({ error: "Arquivo indisponível." }, { status: 404 });
     }
     const [contents] = await getStorage(adminApp)
@@ -47,7 +56,7 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (cause) {
-    console.error("[company-documents/access] Acesso negado.", cause);
+    if (cause instanceof AppError) throw cause;
     return NextResponse.json({ error: "Acesso negado." }, { status: 403 });
   }
-}
+});

@@ -101,7 +101,9 @@ test("count routes use the app permission, the owner check and the shared finali
   assert.equal(defaultAdminPermissions.app.stockCount.perform, true);
   assert.match(server, /isStockCountOwner\(actor, session\)/);
   assert.match(server, /completeStockCountSession\(\{ context: actor, sessionId: input\.sessionId, items: applied\.items, basis: 'packages' \}\)/);
-  assert.match(server, /if \(existing && !parsed\.data\.restartSessionId\) return \{ session: await sessionPayload\(existing\), resumed: true \}/);
+  assert.match(server, /const result = await startStockCountSession\(/);
+  assert.match(server, /session: await sessionPayload\(result.session\), resumed: result.resumed/);
+  assert.doesNotMatch(server, /return \{ session: await sessionPayload\(existing\)/);
   // Product photo: only https links from the registration, as the web count shows.
   assert.match(server, /imageUrl: mobileCountPhotoUrl\(snapshot\.id, snapshot\.get\("imageUrl"\)\)/);
   for (const route of ["route.ts", "start/route.ts", "save/route.ts"]) {

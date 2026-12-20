@@ -1,6 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { AppError } from "@/lib/observability/app-error";
+import { dbAdmin } from "@/lib/firebase-admin";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { assertTasksModuleEnabled } from "@/features/tasks/lib/server-access";
 import {
   ensureDefaultTaskProject,
@@ -26,9 +29,17 @@ function mapReceiptStatusToTaskStatus(status: string): Task["status"] {
   return "pending";
 }
 
-export async function POST(request: NextRequest) {
+async function receiptForTask(id: string) {
+  const ref = dbAdmin.collection("purchase_receipts").doc(id);
+  const [receipt] = await dbAdmin.getAll(ref, { fieldMask: ["workspaceId", "purchaseOrderId", "supplierId", "status", "receiptMode"] });
+  return receipt;
+}
+
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/tasks/purchase-receipt-sync", "tasks.receipt",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     const flags = await assertTasksModuleEnabled(context.workspace_id);
     if (!flags.tasks_from_purchase_receipt_enabled || flags.kill_tasks_from_purchase_receipt) {
       return NextResponse.json(
@@ -53,6 +64,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ skipped: true, reason: "receipt_mode_not_supported" });
     }
 
+    if (!body.receiptId.trim() || body.receiptId.includes("/")) throw new AppError({code:"OPERATION_REFERENCE_400",kind:"VALIDATION",httpStatus:400,safeMessage:"Referência inválida."});
+    const receipt = await receiptForTask(body.receiptId);
+    if (!receipt.exists || receipt.get("workspaceId") !== context.workspace_id
+        || receipt.get("purchaseOrderId") !== body.purchaseOrderId || receipt.get("supplierId") !== body.supplierId
+        || receipt.get("status") !== body.status || receipt.get("receiptMode") !== body.receiptMode) {
+      throw new AppError({code:"OPERATION_REFERENCE_404",kind:"VALIDATION",httpStatus:404,safeMessage:"Recebimento não encontrado."});
+    }
     const defaultProjectId = await ensureDefaultTaskProject(context);
     const ensured = await ensureTaskFromOrigin({
       workspaceId: context.workspace_id,
@@ -104,14 +122,13 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ task, created: ensured.created });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao sincronizar recebimento com tarefas.",
+          "Falha ao sincronizar recebimento com tarefas.",
       },
       { status: 400 }
     );
   }
-}
+});

@@ -1,30 +1,25 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { financialRoute } from "@/features/financial/lib/financial-route.server";
 import { resolvePdvFilialId } from "@/lib/kiosk-identifiers";
 import { filterUnitsByAccess } from "@/lib/unit-access";
 import { assertCashClosureCatalogAccess } from "@/features/financial/cash-closures/access.server";
 import { listCashClosureKioskDocuments } from "@/features/financial/cash-closures/kiosks.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const ROUTE = "/api/financial/cash-closures/overview";
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "get-cash-closure-overview",
-  routeOrJob: ROUTE,
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute(financialRoute("closures.overview"), async ({ security }) => {
+  const context = security.actor;
+
   try {
     assertCashClosureCatalogAccess(context);
   } catch (cause) {
     throw new AppError({ code: "CASH_CLOSURE_OVERVIEW_FORBIDDEN", kind: "AUTHORIZATION", cause });
   }
-  const kioskDocuments = await listCashClosureKioskDocuments();
+  const kioskDocuments = await listCashClosureKioskDocuments({ workspaceId: context.workspace_id, maxDocuments: 1000 });
   const units = filterUnitsByAccess(
     kioskDocuments.map((document) => {
       const data = document.data();

@@ -1,4 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { canManageOperationalUnits } from "@/app/api/dp/_unit-structure";
+import { NextResponse } from "next/server";
 
 import { dbAdmin } from "@/lib/firebase-admin";
 import { CnpjValidator } from "@/lib/company/cnpj-validator";
@@ -12,7 +15,6 @@ import {
   optionalStockRole,
   optionalString,
   readJsonObject,
-  requireOperationalUnitManager,
   requiredString,
 } from "@/app/api/dp/_unit-structure";
 
@@ -26,9 +28,10 @@ function normalizeExternalSource(value: unknown) {
   return "manual";
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/dp/units", "dp.units.manage", canManageOperationalUnits,
+), async ({ request }) => {
   try {
-    await requireOperationalUnitManager(request);
     const body = await readJsonObject(request);
     const now = new Date();
     const ref = dbAdmin.collection("dp_units").doc();
@@ -73,4 +76,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return jsonError(error, "Falha ao criar unidade.");
   }
-}
+});

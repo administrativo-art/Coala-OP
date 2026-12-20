@@ -111,7 +111,7 @@ export function BaseProductsProvider({ children }: { children: React.ReactNode }
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao adicionar produto base.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao adicionar produto base.');
     }
   }, [firebaseUser]);
 
@@ -129,7 +129,7 @@ export function BaseProductsProvider({ children }: { children: React.ReactNode }
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao atualizar produto base.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao atualizar produto base.');
     }
   }, [firebaseUser]);
   
@@ -146,7 +146,7 @@ export function BaseProductsProvider({ children }: { children: React.ReactNode }
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || 'Falha ao excluir produto base.');
+      throw new Error((typeof payload?.error === 'string' ? payload.error : payload?.error?.message) || 'Falha ao excluir produto base.');
     }
   }, [firebaseUser]);
 

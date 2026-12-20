@@ -1,9 +1,12 @@
+import type { HrAccess } from '@/features/hr/lib/server-access';
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
+import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
 import { createHash, randomUUID } from 'node:crypto';
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { FieldValue, Timestamp, type DocumentReference } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 
-import { assertFormalizationAccess } from '@/features/hr/lib/server-access';
 import { createAsoToken, formatAsoAppointment, isoAfterDays, missingAsoEmailPrerequisites } from '@/features/hr/aso/workflow';
 import { candidateAsoEmailContent, clinicAsoEmailContent, renderCandidateAsoAppointmentEmail, renderClinicAsoRequestEmail } from '@/features/hr/aso/emails';
 import { selectLatestSocialContract, type CompanyDocumentMetadata } from '@/features/hr/aso/company-document-selection';
@@ -52,7 +55,7 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-async function addEvent(processId: string, type: string, access: Awaited<ReturnType<typeof assertFormalizationAccess>>, data: Record<string, unknown> = {}) {
+async function addEvent(processId: string, type: string, access: HrAccess, data: Record<string, unknown> = {}) {
   const now = new Date().toISOString();
   await hrDbAdmin.collection('onboardingProcesses').doc(processId).collection('asoEvents').doc(randomUUID()).set({
     type, at: now, actorId: access.decoded.uid, actorEmail: access.decoded.email ?? null, ...data,
@@ -161,12 +164,8 @@ async function fileResponse(storagePath: string, fileName: string, mimeType: str
   });
 }
 
-export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, 'aso.view').catch(() => null);
-  if (!access) return NextResponse.json({ error: 'Sem permissão.' }, { status: 403 });
-  const { id } = await context.params;
-  const snapshot = await hrDbAdmin.collection('onboardingProcesses').doc(id).get();
-  if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
+export const GET = secureRoute(onboardingProcessRoute('aso-workflow', 'GET', 'aso.view'), async ({ request, security: { resource: snapshot } }) => {
+  const id = snapshot.id;
   const process = snapshot.data() ?? {};
   const workflow = record(process.asoWorkflow);
   const asset = request.nextUrl.searchParams.get('asset');
@@ -221,15 +220,11 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   }
   const events = await snapshot.ref.collection('asoEvents').orderBy('at', 'desc').limit(50).get();
   return NextResponse.json({ workflow, events: events.docs.map(doc => ({ id: doc.id, ...doc.data() })) });
-}
+});
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, 'aso.manage').catch(() => null);
-  if (!access) return NextResponse.json({ error: 'Sem permissão.' }, { status: 403 });
-  const { id } = await context.params;
-  const processRef = hrDbAdmin.collection('onboardingProcesses').doc(id);
-  const snapshot = await processRef.get();
-  if (!snapshot.exists) return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
+export const PATCH = secureRoute(onboardingProcessRoute('aso-workflow', 'PATCH', 'aso.manage'), async ({ request, security: { actor: access, resource: snapshot } }) => {
+  const id = snapshot.id;
+  const processRef = snapshot.ref;
   const process = snapshot.data() ?? {};
   const workflow = record(process.asoWorkflow);
   const body = await request.json().catch(() => ({}));
@@ -438,6 +433,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     }
 
     const latestProcessSnapshot = await processRef.get();
+    if (!canAccessOnboardingProcess(access, latestProcessSnapshot.data())) {
+      return NextResponse.json({ error: 'Integração não encontrada.' }, { status: 404 });
+    }
     const latestWorkflow = record(latestProcessSnapshot.get('asoWorkflow'));
     const startedAt = text(latestWorkflow.startedAt, 40) || text(workflow.startedAt, 40) || now;
     const nextWorkflow = {
@@ -771,4 +769,4 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   }
 
   return NextResponse.json({ error: 'Ação inválida.' }, { status: 400 });
-}
+});

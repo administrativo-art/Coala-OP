@@ -1,17 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from '@/lib/security/secure-route.server';
+import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
+import { NextResponse } from "next/server";
 
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
-import { hrDbAdmin } from "@/lib/firebase-rh-admin";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import type { OnboardingTrainingItem } from "@/types";
 
 export const runtime = "nodejs";
 function error(message: string, status = 400) { return NextResponse.json({ error: message }, { status }); }
 function text(value: unknown) { return typeof value === "string" && value.trim() ? value.trim() : null; }
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const access = await assertFormalizationAccess(request, "onboarding.manage").catch(() => null); if (!access) return error("Sem permissão.", 403);
-  const { id } = await context.params; const reference = hrDbAdmin.collection("onboardingProcesses").doc(id); const document = await reference.get();
-  if (!document.exists) return error("Integração não encontrada.", 404);
+export const PATCH = secureRoute(onboardingProcessRoute('training', 'PATCH', 'onboarding.manage'), async ({ request, security: { resource: document } }) => {
+  const reference = document.ref;
   const body = await request.json().catch(() => ({})); const action = text(body.action); const now = new Date().toISOString();
   const items = (document.get("trainingItems") as OnboardingTrainingItem[] | undefined) ?? [];
   let next: OnboardingTrainingItem[];
@@ -31,4 +30,4 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   }
   await reference.update({ trainingItems: next, updatedAt: now });
   return NextResponse.json({ trainingItems: serializeHrValue(next) });
-}
+});

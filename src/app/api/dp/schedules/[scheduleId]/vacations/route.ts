@@ -1,10 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from 'next/server';
 import { z } from 'zod';
 
-import { requireUser } from '@/lib/auth-server';
+
 import { vacationQueryWindow } from '@/lib/dp-vacation-schedule-rules';
 import { dbAdmin } from '@/lib/firebase-admin';
-import { AppError, withApiErrorHandling } from '@/lib/observability';
+import { AppError } from '@/lib/observability';
 import { canAccessUnit, canAccessUserByUnit, resolveUnitAccess } from '@/lib/unit-access';
 
 export const runtime = 'nodejs';
@@ -27,14 +29,8 @@ type RouteContext = {
   params: Promise<{ scheduleId: string }>;
 };
 
-export const GET = withApiErrorHandling<RouteContext>({
-  source: 'api-dp',
-  operation: 'list-schedule-vacations',
-  routeOrJob: ROUTE,
-}, async (request: NextRequest, contextArg: RouteContext) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: 'AUTHENTICATION_REQUIRED', kind: 'AUTHENTICATION', cause });
-  });
+export const GET = secureRoute(employeeRoute<RouteContext>("GET", "/api/dp/schedules/[scheduleId]/vacations", "dp-schedules-scheduleid-vacations-get", a => a.isDefaultAdmin || Boolean(a.permissions.dp.schedules.view)), async ({ routeContext: contextArg, security }) => {
+  const context = security.actor;
 
   if (!context.isDefaultAdmin && !context.permissions.dp?.schedules?.view) {
     throw new AppError({

@@ -1,17 +1,17 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { AppError, withApiErrorHandling } from "@/lib/observability";
-import { bioMediaFile, BIO_IMAGE_MAX_BYTES, requireBioManager } from "@/lib/public-bio-media";
+import { AppError } from "@/lib/observability";
+import { bioMediaFile, BIO_IMAGE_MAX_BYTES } from "@/lib/public-bio-media";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const POST = withApiErrorHandling({
-  source: "api", operation: "upload-public-bio-image", routeOrJob: "/api/settings/public-bio/media",
-}, async (request: NextRequest) => {
-  const actor = await requireBioManager(request);
+export const POST = secureRoute(employeeRoute("POST", "/api/settings/public-bio/media", "settings-public-bio-media-post", a => a.isDefaultAdmin || Boolean(a.permissions.settings.view && a.permissions.settings.managePublicBio)), async ({ request, security }) => {
+  const actor = security.actor;
   const form = await request.formData();
   const file = form.get("file");
   if (!(file instanceof File) || !["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size === 0 || file.size > BIO_IMAGE_MAX_BYTES) {

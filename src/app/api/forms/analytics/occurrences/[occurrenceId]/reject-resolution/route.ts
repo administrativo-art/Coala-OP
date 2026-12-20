@@ -1,4 +1,6 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { occurrenceActionErrorResponse } from "@/features/forms/analytics/api";
@@ -6,7 +8,6 @@ import { rejectOccurrenceResolution } from "@/features/forms/analytics/task-inte
 import { ANALYTICS_COLLECTIONS } from "@/features/forms/analytics/types";
 import { assertFormAnalyticsPermission } from "@/features/forms/lib/server-access";
 import { createManualTask, getTaskById } from "@/features/tasks/lib/server";
-import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { checklistDbAdmin } from "@/lib/firebase-checklist-admin";
 import { logAction } from "@/lib/log-action";
@@ -25,12 +26,11 @@ const bodySchema = z.object({
     .default("create_follow_up_task"),
 });
 
-export async function POST(
-  request: NextRequest,
-  contextArg: { params: Promise<{ occurrenceId: string }> }
-) {
+export const POST = secureRoute(projectRoute<{ params: Promise<{ occurrenceId: string }> }>(
+  "POST", "/api/forms/analytics/occurrences/[occurrenceId]/reject-resolution", "forms.validate",
+), async ({ security, request, routeContext: contextArg }) => {
   try {
-    const user = await requireUser(request);
+    const user = security.actor;
     assertFormAnalyticsPermission(
       user.permissions,
       user.isDefaultAdmin,
@@ -120,4 +120,4 @@ export async function POST(
   } catch (error) {
     return occurrenceActionErrorResponse(error, "Falha ao rejeitar resolução.");
   }
-}
+});

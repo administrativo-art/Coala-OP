@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 
 import { adjustmentClassificationSchema } from "@/features/financial/obligations/schemas";
-import { requireUser } from "@/lib/auth-server";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 
 export const runtime = "nodejs";
@@ -10,9 +11,12 @@ export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ expenseId: string; adjustmentId: string }> };
 
-export async function PATCH(request: NextRequest, context: RouteContext) {
+export const PATCH = secureRoute(employeeRoute<RouteContext>(
+  "PATCH", "/api/financial/expenses/[expenseId]/adjustments/[adjustmentId]", "financial.expenses.patch",
+  actor => actor.isDefaultAdmin || actor.permissions.financial.reconciliation.classifyAdjustments,
+), async ({ security, request, routeContext: context }) => {
   try {
-    const actor = await requireUser(request);
+    const actor = security.actor;
     if (!actor.isDefaultAdmin && !actor.permissions.financial?.reconciliation?.classifyAdjustments) {
       return NextResponse.json({ error: "Sem permissão para classificar ajustes." }, { status: 403 });
     }
@@ -117,4 +121,4 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const message = error instanceof Error ? error.message : "Falha ao classificar o ajuste.";
     return NextResponse.json({ error: message }, { status: message.includes("não encontrad") ? 404 : 400 });
   }
-}
+});

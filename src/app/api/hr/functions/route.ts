@@ -1,4 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import {
   jobFunctionCreateSchema,
@@ -6,7 +11,6 @@ import {
   stripUndefined,
 } from "@/features/hr/lib/schemas";
 import {
-  assertHrAccess,
   serializeHrValue,
 } from "@/features/hr/lib/server-access";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
@@ -18,16 +22,17 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/functions", "hr.view", hrPermission("view"),
+), async () => {
   try {
-    await assertHrAccess(request, "view");
     const snapshot = await hrDbAdmin
       .collection("jobFunctions")
       .orderBy("name")
       .get();
 
     return NextResponse.json({
-      functions: snapshot.docs.map((doc) => ({
+      functions: snapshot.docs.filter(doc => localWorkspaceRecord(doc.data())).map((doc) => ({
         id: doc.id,
         ...((serializeHrValue(doc.data()) as Record<string, unknown>) ?? {}),
       })),
@@ -43,11 +48,12 @@ export async function GET(request: NextRequest) {
       { status: 403 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/hr/functions", "hr.manage", hrPermission("manage"),
+), async ({ request }) => {
   try {
-    await assertHrAccess(request, "manage");
     const payload = normalizeJobFunctionInput(
       jobFunctionCreateSchema.parse(await request.json())
     );
@@ -62,7 +68,7 @@ export async function POST(request: NextRequest) {
         .collection("jobFunctions")
         .doc(payload.salaryCalculation.baseFunctionId)
         .get();
-      if (!baseFunction.exists) {
+      if (!localWorkspaceRecord(baseFunction.data())) {
         return NextResponse.json({ error: "A função-base da regra salarial não existe." }, { status: 400 });
       }
     }
@@ -70,6 +76,7 @@ export async function POST(request: NextRequest) {
     const now = new Date().toISOString();
     const data = stripUndefined({
       ...payload,
+      workspaceId: WORKSPACE_ID,
       createdAt: now,
       updatedAt: now,
     });
@@ -96,4 +103,4 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-}
+});

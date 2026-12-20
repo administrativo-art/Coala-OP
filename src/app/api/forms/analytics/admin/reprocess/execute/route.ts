@@ -1,4 +1,6 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { analyticsRoute } from "@/features/forms/analytics/route.server";
+import { NextResponse } from "next/server";
 
 import {
   AnalyticsAdminInputError,
@@ -9,7 +11,6 @@ import {
   type ReprocessScopeInput,
 } from "@/features/forms/analytics/admin-operations";
 import {
-  requireAnalyticsContext,
   taxonomyErrorResponse,
 } from "@/features/forms/analytics/api";
 import { recomputeDailyMetricsRange } from "@/features/forms/analytics/daily-aggregates";
@@ -27,9 +28,11 @@ type ExecuteBody = ReprocessScopeInput & {
   recomputeAggregates?: boolean;
 };
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(analyticsRoute(
+  "POST", "/api/forms/analytics/admin/reprocess/execute", "reprocess_occurrences",
+), async ({ request, security }) => {
   try {
-    const context = await requireAnalyticsContext(request, "reprocess_occurrences");
+    const context = security.actor;
     const body = (await request.json().catch(() => ({}))) as ExecuteBody;
     if (!body.simulation || !body.simulatedAt) {
       throw new AnalyticsAdminInputError(
@@ -67,4 +70,4 @@ export async function POST(request: NextRequest) {
     }
     return taxonomyErrorResponse(error, "Falha ao executar reprocessamento.");
   }
-}
+});

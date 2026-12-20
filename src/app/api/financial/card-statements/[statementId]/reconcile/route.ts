@@ -1,10 +1,14 @@
+import { cardResourceInScope } from "@/features/financial/card-statement-scope.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { AppError } from "@/lib/observability/app-error";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 import { createHash } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
 import { calculateFinancialObligationSummary, moneyToCents } from "@/features/financial/obligations/calculations";
 import { cardStatementAllocationIntegrity } from "@/features/financial/lib/card-invoices";
-import { requireUser } from "@/lib/auth-server";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 
 export const runtime = "nodejs";
@@ -26,16 +30,21 @@ function asTimestamp(value: unknown) {
   return parsed && !Number.isNaN(parsed.getTime()) ? Timestamp.fromDate(parsed) : null;
 }
 
-export async function POST(request: NextRequest, context: RouteContext) {
+export const POST = secureRoute(employeeRoute<RouteContext>(
+  "POST", "/api/financial/card-statements/[statementId]/reconcile", "financial.card-statements.post",
+  actor => actor.isDefaultAdmin || actor.permissions.financial.cardStatements.reconcile,
+), async ({ security, request, routeContext: context }) => {
   try {
-    const actor = await requireUser(request);
+    const actor = security.actor;
     if (!actor.isDefaultAdmin && !actor.permissions.financial?.cardStatements?.reconcile) {
       return NextResponse.json({ error: "Sem permissão para conciliar a fatura." }, { status: 403 });
     }
     const { statementId } = await context.params;
     const body = await request.json();
     const transactionId = typeof body.transactionId === "string" ? body.transactionId : "";
-    if (!transactionId) return NextResponse.json({ error: "Transação bancária não informada." }, { status: 400 });
+    const validKey = (key: unknown): key is string => typeof key === "string" && !!key.trim()
+      && !key.includes("/") && key !== "." && key !== ".." && Buffer.byteLength(key) <= 1500;
+    if (!validKey(transactionId)) return NextResponse.json({ error: "Transação bancária não informada." }, { status: 400 });
 
     const statementRef = financialDbAdmin.collection("cardStatements").doc(statementId);
     const bankTransactionRef = financialDbAdmin.collection("transactions").doc(transactionId);
@@ -44,15 +53,16 @@ export async function POST(request: NextRequest, context: RouteContext) {
         transaction.get(statementRef),
         transaction.get(bankTransactionRef),
       ]);
-      if (!statementSnapshot.exists) throw new Error("Fatura não encontrada.");
-      if (!bankTransactionSnapshot.exists) throw new Error("Transação bancária não encontrada.");
-      const statement = statementSnapshot.data() ?? {};
-      const bankTransaction = bankTransactionSnapshot.data() ?? {};
-      if (statement.status === "paid") {
-        if (statement.linkedBankTransactionId !== transactionId) throw new Error("A fatura já foi conciliada com outra transação.");
-        return { idempotent: true, obligationId: statement.obligationId || null };
-      }
-      if (statement.status !== "closed") throw new Error("Feche a fatura antes de conciliar o pagamento.");
+      const unavailable = () => new AppError({code:"CARD_RECONCILIATION_UNAVAILABLE",kind:"NOT_FOUND",safeMessage:"Registro financeiro não encontrado."});
+      const statement = statementSnapshot.data();
+      const bankTransaction = bankTransactionSnapshot.data();
+      if (!statement || !bankTransaction ||
+        !await cardResourceInScope(transaction, actor, statement, "statement") ||
+        !await cardResourceInScope(transaction, actor, bankTransaction, "debit")) throw unavailable();
+      const replay = statement.status === "paid";
+      if (!replay && statement.status !== "closed") throw new Error("Feche a fatura antes de conciliar o pagamento.");
+      if (bankTransaction.cardStatementId && bankTransaction.cardStatementId !== statementId) throw unavailable();
+      if (replay && (statement.linkedBankTransactionId !== transactionId || bankTransaction.cardStatementId !== statementId)) throw unavailable();
       if (bankTransaction.reversed === true || bankTransaction.auditStatus === "reversed") throw new Error("A transação bancária está estornada.");
       if (bankTransaction.direction !== "out") throw new Error("A transação selecionada não é uma saída bancária.");
       const officialTotalCents = moneyToCents(statement.officialTotal);
@@ -74,15 +84,36 @@ export async function POST(request: NextRequest, context: RouteContext) {
       );
       if (!allocationIntegrity.valid) throw new Error("As despesas e os créditos da fatura não correspondem ao total oficial.");
 
+      if (allocations.some(row => !validKey(row.expenseId))) throw unavailable();
       const expenseIds = [...new Set(allocations.map((allocation) => String(allocation.expenseId || "")).filter(Boolean))];
       const expenseSnapshots = await Promise.all(
         expenseIds.map((expenseId) => transaction.get(financialDbAdmin.collection("expenses").doc(expenseId))),
       );
-      if (expenseSnapshots.some((snapshot) => !snapshot.exists)) throw new Error("Uma das despesas da fatura não foi encontrada.");
+      for (const expense of expenseSnapshots) {
+        if (!await cardResourceInScope(transaction, actor, expense.data(), "expense")) throw unavailable();
+      }
 
       const obligationId = String(statement.obligationId || `obl_card_${safeKey(statementId)}`);
       const linkId = `link_card_${safeKey(`${statementId}:${transactionId}`)}`;
       const paymentId = `card_${safeKey(`${statementId}:${transactionId}`)}`;
+      if (!validKey(obligationId) || (bankTransaction.obligationId && bankTransaction.obligationId !== obligationId)
+        || (bankTransaction.obligationPaymentLinkId && bankTransaction.obligationPaymentLinkId !== linkId)
+        || (bankTransaction.obligationPaymentId && bankTransaction.obligationPaymentId !== paymentId)) throw unavailable();
+      const obligationRef = financialDbAdmin.collection("financialObligations").doc(obligationId);
+      const [obligation, link, payment, event] = await transaction.getAll(obligationRef,
+        financialDbAdmin.collection("obligationPaymentLinks").doc(linkId),
+        financialDbAdmin.collection("payments").doc(paymentId), obligationRef.collection("events").doc(`card_${safeKey(transactionId)}`));
+      if (obligation.exists && (!localWorkspaceRecord(obligation.data()) || obligation.get("sourceId") !== statementId
+          || obligation.get("sourceType") !== "CARD_STATEMENT")) throw unavailable();
+      if (replay) {
+        if (!obligation.exists || !localWorkspaceRecord(link.data()) || !localWorkspaceRecord(payment.data())
+          || payment.get("cardStatementId") !== statementId || payment.get("bankTransactionId") !== transactionId
+          || link.get("obligationId") !== obligationId || link.get("bankTransactionId") !== transactionId
+          || link.get("paymentId") !== paymentId) throw unavailable();
+        return {idempotent:true,obligationId};
+      }
+      if (link.exists || payment.exists || event.exists || bankTransaction.cardStatementId
+        || bankTransaction.obligationPaymentLinkId || bankTransaction.obligationPaymentId) throw unavailable();
       const paidAt = asTimestamp(bankTransaction.date) || Timestamp.now();
       const now = Timestamp.now();
       const forecastAmountCents = moneyToCents(
@@ -104,6 +135,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       const actorPayload = { uid: actor.decoded.uid, name: actor.userDoc.username || null, email: actor.decoded.email || null };
 
       transaction.set(financialDbAdmin.collection("financialObligations").doc(obligationId), {
+        workspaceId: actor.workspace_id,
         id: obligationId,
         obligationType: "CARD_STATEMENT",
         sourceType: "CARD_STATEMENT",
@@ -117,6 +149,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         createdBy: actorPayload,
       }, { merge: true });
       transaction.set(financialDbAdmin.collection("obligationPaymentLinks").doc(linkId), {
+        workspaceId: actor.workspace_id,
         id: linkId,
         obligationId,
         paymentId,
@@ -133,6 +166,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         updatedAt: now,
       }, { merge: true });
       transaction.set(financialDbAdmin.collection("payments").doc(paymentId), {
+        workspaceId: actor.workspace_id,
         obligationId,
         linkId,
         cardStatementId: statementId,
@@ -234,6 +268,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         updatedAt: now,
       }, { merge: true });
       transaction.set(financialDbAdmin.collection("financialObligations").doc(obligationId).collection("events").doc(`card_${safeKey(transactionId)}`), {
+        workspaceId: actor.workspace_id,
         type: "CARD_STATEMENT_PAYMENT_MATCHED",
         obligationId,
         cardStatementId: statementId,
@@ -248,7 +283,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     return NextResponse.json(result, { status: result.idempotent ? 200 : 201, headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Falha ao conciliar a fatura.";
+    if (error instanceof AppError) throw error;
+    const message = "Falha ao conciliar a fatura.";
     return NextResponse.json({ error: message }, { status: message.includes("não encontrad") ? 404 : 400 });
   }
-}
+});

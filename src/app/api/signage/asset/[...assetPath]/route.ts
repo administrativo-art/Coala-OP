@@ -1,14 +1,16 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { publicRoute } from "@/lib/security/portal-route.server";
+import { NextResponse } from 'next/server';
 import { getStorage } from 'firebase-admin/storage';
 
 import { adminApp } from '@/lib/firebase-admin';
 import { SIGNAGE_STORAGE_BUCKET } from '@/lib/signage';
 
-export async function GET(_: NextRequest, { params }: { params: Promise<{ assetPath: string[] }> }) {
+export const GET = secureRoute(publicRoute<{ params: Promise<{ assetPath: string[] }> }>("GET", "/api/signage/asset/[...assetPath]"), async ({ request, routeContext: { params } }) => {
   const { assetPath } = await params;
   const objectPath = assetPath.join('/');
 
-  if (!objectPath.startsWith('signage/')) {
+  if (!objectPath.startsWith('signage/') || assetPath.some(segment => !segment || segment === '.' || segment === '..' || /[\\/]/.test(segment))) {
     return NextResponse.json({ error: 'Asset inválido.' }, { status: 400 });
   }
 
@@ -23,7 +25,7 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ assetP
   const [metadata] = await file.getMetadata();
   const contentType = metadata.contentType ?? 'application/octet-stream';
   const size = Number(metadata.size ?? 0);
-  const rangeHeader = _.headers.get('range');
+  const rangeHeader = request.headers.get('range');
 
   if (rangeHeader && contentType.startsWith('video/') && size > 0) {
     const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
@@ -68,4 +70,4 @@ export async function GET(_: NextRequest, { params }: { params: Promise<{ assetP
       'Content-Type': contentType,
     },
   });
-}
+});

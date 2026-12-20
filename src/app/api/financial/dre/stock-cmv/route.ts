@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { DreStockCmvLimitError } from "@/features/financial/dre/stock-cmv";
 import { getDreStockCmv } from "@/features/financial/dre/stock-cmv.server";
-import { requireUser } from "@/lib/auth-server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 import { canAccessUnit } from "@/lib/unit-access";
 
 const querySchema = z.object({
@@ -19,14 +20,11 @@ const querySchema = z.object({
   }
 });
 
-export const GET = withApiErrorHandling({
-  source: "api-financial",
-  operation: "get-dre-stock-cmv",
-  routeOrJob: "/api/financial/dre/stock-cmv",
-}, async (request: NextRequest) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "DRE_STOCK_CMV_UNAUTHENTICATED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute({ ...employeeRoute(
+  "GET", "/api/financial/dre/stock-cmv", "financial.dre.get",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.dre === true),
+), observability: { source: "api-financial", operation: "get-dre-stock-cmv" } }, async ({ security, request }) => {
+  const context = security.actor;
   if (!context.permissions.financial?.dre && !context.isDefaultAdmin) {
     throw new AppError({ code: "DRE_STOCK_CMV_FORBIDDEN", kind: "AUTHORIZATION" });
   }

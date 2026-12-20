@@ -1,22 +1,24 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
 import { getStorage } from "firebase-admin/storage";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-import { requireInstagramSchedulerUser } from "@/features/instagram-scheduler/access.server";
 import { adminApp } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { marketingDbAdmin } from "@/lib/firebase-marketing-admin";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ id: string; mediaId: string }> };
 
-export const GET = withApiErrorHandling<RouteContext>(
-  { source: "api", operation: "previewInstagramPostMedia", routeOrJob: "/api/integrations/instagram/posts/[id]/media/[mediaId]" },
-  async (request: NextRequest, { params }) => {
-    const context = await requireInstagramSchedulerUser(request);
+export const GET = secureRoute({
+  ...employeeRoute<RouteContext>("GET", "/api/integrations/instagram/posts/[id]/media/[mediaId]", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "previewInstagramPostMedia" },
+}, async ({ security, routeContext: { params } }) => {
+    const context = security.actor;
     const { id, mediaId } = await params;
     if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(mediaId)) {
       throw new AppError({ code: "INSTAGRAM_POST_MEDIA_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Mídia não encontrada.", reportable: false });
@@ -42,5 +44,4 @@ export const GET = withApiErrorHandling<RouteContext>(
         "X-Content-Type-Options": "nosniff",
       },
     });
-  },
-);
+});

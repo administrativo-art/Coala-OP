@@ -99,6 +99,9 @@ test("API E2E: prepara cobrança, bloqueia arquivo prematuro e arquiva somente a
     return payload.request;
   }));
   assert.equal(requests[0].id, requests[1].id);
+  assert.equal(requests[0].sourceId, inboxId);
+  assert.equal(requests[0].expenseId, expenseId);
+  assert.equal(requests[0].idempotencyKey, undefined);
   assert.equal(requests[0].barcodeSnapshot.beneficiaryDocument, beneficiaryDocument);
   assert.equal((await financial.collection("financialInboxMessages").doc(inboxId).get()).get("status"), "awaiting_authorization");
   assert.equal((await send(token, { scheduledFor: dueDate, barcode, beneficiaryDocument: "64433090000197" })).status, 400);

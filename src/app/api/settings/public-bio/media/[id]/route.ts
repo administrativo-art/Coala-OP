@@ -1,15 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import { AppError, withApiErrorHandling } from "@/lib/observability";
-import { bioMediaFile, requireBioManager } from "@/lib/public-bio-media";
+import { AppError } from "@/lib/observability";
+import { bioMediaFile } from "@/lib/public-bio-media";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export const GET = withApiErrorHandling<{ params: Promise<{ id: string }> }>({
-  source: "api", operation: "get-draft-public-bio-image", routeOrJob: "/api/settings/public-bio/media/[id]",
-}, async (request: NextRequest, { params }) => {
-  await requireBioManager(request);
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>("GET", "/api/settings/public-bio/media/[id]", "settings-public-bio-media-id-get", a => a.isDefaultAdmin || Boolean(a.permissions.settings.view && a.permissions.settings.managePublicBio)), async ({ routeContext: { params } }) => {
   const { id } = await params;
   const file = bioMediaFile(id);
   const [exists] = await file.exists();

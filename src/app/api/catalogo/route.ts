@@ -1,6 +1,7 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 import { type NextRequest, NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
-import { requireUser } from '@/lib/auth-server';
 import { canViewTechnicalSheets } from '@/lib/commercial-permissions';
 import { logAction } from '@/lib/log-action';
 import { type ProductSimulation, type ProductSimulationItem, type BaseProduct, type SimulationCategory } from '@/types';
@@ -20,9 +21,12 @@ function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/catalogo", "catalogo.catalogo.get",
+  a => canViewTechnicalSheets(a.permissions),
+), async ({ security, request }) => {
   try {
-    const userContext = await requireUser(request).catch(() => null);
+    const userContext = security.actor;
     if (!userContext) return jsonError('Não autorizado.', 401);
     if (!canViewTechnicalSheets(userContext.permissions)) {
       return jsonError('Sem permissão para consultar fichas técnicas.', 403);
@@ -107,4 +111,4 @@ export async function GET(request: NextRequest) {
     console.error('Catalogo API error:', error);
     return NextResponse.json({ error: 'Falha ao carregar dados' }, { status: 500 });
   }
-}
+});

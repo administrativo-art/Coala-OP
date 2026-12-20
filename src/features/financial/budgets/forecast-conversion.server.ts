@@ -1,3 +1,5 @@
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { assertBudgetWorkspace, belongsToBudgetWorkspace, localBudgetDocuments } from "./workspace.server";
 import "server-only";
 import { createHash } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
@@ -22,11 +24,11 @@ const collections = (name: string) => financialDbAdmin.collection(name);
 
 export async function listForecastConversionCandidates(month: string, actor: ServerUserContext) {
   assertForecastConversionActor(actor);
-  const snapshot = await collections("expenses").where("competenceMonth", "==", month).where("provisionType", "==", "forecast")
+  const snapshot = await localBudgetDocuments(collections("expenses").where("competenceMonth", "==", month).where("provisionType", "==", "forecast")
     .where("status", "==", "provisioned").where("provisionSeriesKey", ">=", "recurring:vale-transporte:")
-    .where("provisionSeriesKey", "<", "recurring:vale-transporte;").limit(101).get();
-  if (snapshot.size > 100) throw new BudgetDomainError("Há mais de 100 previsões de VT; refine o lote antes de converter.");
-  const rows = await resolveBudgetExpenseCenters(snapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id } as BudgetExpense)));
+    .where("provisionSeriesKey", "<", "recurring:vale-transporte;"), 100);
+  if (snapshot.length > 100) throw new BudgetDomainError("Há mais de 100 previsões de VT; refine o lote antes de converter.");
+  const rows = await resolveBudgetExpenseCenters(snapshot.map((doc) => ({ ...doc.data(), id: doc.id } as BudgetExpense)));
   return rows.map((expense) => {
     try { return { ...forecastConversionCandidate(expense, month), blocked: null }; }
     catch (error) {
@@ -42,9 +44,11 @@ async function readConversion(tx: FirebaseFirestore.Transaction, input: Forecast
   const [sourceDocs, budgetDocs, monthly] = await Promise.all([
     tx.getAll(...sourceIds.map((id) => collections("expenses").doc(id))),
     tx.getAll(...budgetIds.map((id) => collections("financialBudgets").doc(id))),
-    tx.get(collections("expenses").where("competenceMonth", "==", input.month).limit(2001)),
+    localBudgetDocuments(collections("expenses").where("competenceMonth", "==", input.month), 2000, tx),
   ]);
-  if (sourceDocs.some((doc) => !doc.exists) || budgetDocs.some((doc) => !doc.exists) || monthly.size > 2000) throw new BudgetDomainError("Origem/destino ausente ou limite mensal excedido.");
+  if (sourceDocs.some((doc) => !doc.exists) || budgetDocs.some((doc) => !doc.exists) || monthly.length > 2000) throw new BudgetDomainError("Origem/destino ausente ou limite mensal excedido.");
+  budgetDocs.forEach(assertBudgetWorkspace);
+  sourceDocs.forEach(assertBudgetWorkspace);
   const budgets = budgetDocs.map((doc) => ({ ...doc.data(), id: doc.id } as FinancialBudget));
   const accounts = [...new Set(budgets.flatMap((budget) => budget.accountPlanIds))];
   if (accounts.length > 30) throw new BudgetDomainError("O lote suporta até 30 contas.");
@@ -67,7 +71,7 @@ async function readConversion(tx: FirebaseFirestore.Transaction, input: Forecast
       return { ...target, resultCenterId: budget.resultCenterId, resultCenterName: budget.resultCenterName ?? "Centro", amountCents: line.amountCents };
     });
     assertForecastConversionDestinations(source, destinations);
-    if (monthly.docs.some((other) => other.id !== doc.id && other.get("provisionSeriesKey") === data.provisionSeriesKey
+    if (monthly.some((other) => other.id !== doc.id && other.get("provisionSeriesKey") === data.provisionSeriesKey
       && !["draft", "cancelled"].includes(String(other.get("status"))))) throw new BudgetDomainError("Há outro registro da mesma série/competência; revise a duplicidade ou reconciliação.");
     const presence = [
       collections("payments").where("expenseId", "==", doc.id),
@@ -85,7 +89,7 @@ async function readConversion(tx: FirebaseFirestore.Transaction, input: Forecast
     const obligationId = data.obligationId || found.docs[0]?.id;
     if (obligationId) {
       const obligation = await tx.get(collections("financialObligations").doc(String(obligationId)));
-      if (!obligation.exists || found.docs.some((item) => item.id !== obligation.id)) throw new BudgetDomainError("Vínculo de obrigação inconsistente.");
+      if (!belongsToBudgetWorkspace(obligation) || found.docs.some((item) => item.id !== obligation.id)) throw new BudgetDomainError("Vínculo de obrigação inconsistente.");
       const summary = obligation.get("summary") ?? {};
       if (obligation.get("status") !== "OPEN" || obligation.get("sourceId") !== doc.id
         || obligation.get("reconciliationStatus") === "MATCHED" || summary.reconciliationStatus === "MATCHED"
@@ -103,7 +107,7 @@ async function readConversion(tx: FirebaseFirestore.Transaction, input: Forecast
     }
     beforeAfter.push({ ...source, destinations, obligationId: obligationId ?? null });
   }
-  const expenses = await resolveBudgetExpenseCenters(monthly.docs.map((doc) => ({ ...doc.data(), id: doc.id } as BudgetExpense)), tx);
+  const expenses = await resolveBudgetExpenseCenters(monthly.map((doc) => ({ ...doc.data(), id: doc.id } as BudgetExpense)), tx);
   const before = buildBudgetResidualProjections(budgets, expenses);
   const after = buildBudgetResidualProjections(budgets, expenses.map((expense) => sourceIds.includes(expense.id) ? { ...expense, status: "cancelled" } : expense));
   const preview = {
@@ -115,7 +119,7 @@ async function readConversion(tx: FirebaseFirestore.Transaction, input: Forecast
     conflictsAfter: after.conflicts.length,
   };
   const versions = [...sourceDocs, ...budgetDocs, ...obligationDocs].map((doc) => [doc.ref.path, doc.updateTime?.toMillis()]);
-  return { sourceDocs, budgetDocs, obligationDocs, preview, fingerprint: hash([input, versions, preview, monthly.docs.map((doc) => [doc.id, doc.updateTime?.toMillis()])]) };
+  return { sourceDocs, budgetDocs, obligationDocs, preview, fingerprint: hash([input, versions, preview, monthly.map((doc) => [doc.id, doc.updateTime?.toMillis()])]) };
 }
 
 export async function convertForecastsToBudgets(input: ForecastConversionInput, actor: ServerUserContext, confirmation?: { fingerprint: string; confirmed: true }) {
@@ -125,12 +129,13 @@ export async function convertForecastsToBudgets(input: ForecastConversionInput, 
   return financialDbAdmin.runTransaction(async (tx) => {
     const operationRef = collections("financialBudgetConversions").doc(operationId);
     const prior = await tx.get(operationRef);
-    if (prior.exists) return { operationId, converted: true, alreadyConverted: true, preview: prior.get("preview"), fingerprint: prior.get("fingerprint") };
+    assertBudgetWorkspace(prior);
+    if (prior.exists) return { operationId, converted: true, alreadyConverted: true, preview: undefined, fingerprint: undefined };
     const plan = await readConversion(tx, input);
     if (!confirmation) return { operationId, converted: false, alreadyConverted: false, preview: plan.preview, fingerprint: plan.fingerprint };
     if (!confirmation.confirmed || confirmation.fingerprint !== plan.fingerprint) throw new BudgetDomainError("A prévia mudou. Confira novamente antes de converter; nada foi alterado.");
     const now = Timestamp.now();
-    const marker = { operationId, reason: "MIGRATED_TO_BUDGET", migratedAt: now, actorUid: actor.decoded.uid };
+    const marker = { workspaceId: WORKSPACE_ID, operationId, reason: "MIGRATED_TO_BUDGET", migratedAt: now, actorUid: actor.decoded.uid };
     for (const doc of plan.sourceDocs) {
       const summary = calculateFinancialObligationSummary({ forecastAmountCents: Math.round(Number(doc.get("totalValue")) * 100), cancelled: true });
       tx.update(doc.ref, { status: "cancelled", paymentState: "cancelled", settlementSummary: summary,

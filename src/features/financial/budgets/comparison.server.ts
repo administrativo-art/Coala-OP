@@ -1,3 +1,4 @@
+import { localBudgetDocuments } from "./workspace.server";
 import "server-only";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import type { ServerUserContext } from "@/lib/auth-server";
@@ -11,9 +12,9 @@ export async function listBudgetComparisonCenters(actor: ServerUserContext) {
   // Historical comparisons include inactive centers and legacy rows without an active flag.
   let query: FirebaseFirestore.Query = financialDbAdmin.collection("resultCenters");
   if (!scope.allUnits) query = query.where("unitIds", "array-contains-any", scope.unitIds);
-  const docs = await query.select("name", "unitIds").limit(101).get();
-  if (docs.size > 100) throw new BudgetDomainError("Há mais de 100 centros. Refine o acesso antes de consultar.");
-  const centers = docs.docs.filter((doc) => scope.allUnits || (Array.isArray(doc.get("unitIds")) && doc.get("unitIds").length > 0
+  const docs = await localBudgetDocuments(query.select("name", "unitIds", "workspaceId"), 100);
+  if (docs.length > 100) throw new BudgetDomainError("Há mais de 100 centros. Refine o acesso antes de consultar.");
+  const centers = docs.filter((doc) => scope.allUnits || (Array.isArray(doc.get("unitIds")) && doc.get("unitIds").length > 0
     && doc.get("unitIds").every((id: string) => canAccessUnit(actor.userDoc, id, { isDefaultAdmin: actor.isDefaultAdmin }))))
     .map((doc) => ({ id: doc.id, name: String(doc.get("name") || "Centro") }))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));

@@ -1,10 +1,11 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
 import { z } from "zod";
 import { createHash } from "crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 import { listFormTemplates } from "@/features/forms/lib/server";
 import { assertFormPermission } from "@/features/forms/lib/server-access";
-import { requireUser } from "@/lib/auth-server";
 import { checklistDbAdmin } from "@/lib/firebase-checklist-admin";
 import { logAction } from "@/lib/log-action";
 import type { FormExecution, FormTemplate } from "@/types/forms";
@@ -95,9 +96,11 @@ function buildSummary(template: FormTemplate) {
   );
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/forms/events/trigger", "forms.access",
+), async ({ security, request }) => {
   try {
-    const user = await requireUser(request);
+    const user = security.actor;
     const body = triggerSchema.parse(await request.json());
     const templates = await listFormTemplates({
       workspaceId: user.workspace_id,
@@ -192,8 +195,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ executions: created }, { status: 201 });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao disparar evento." },
+      { error: "Falha ao disparar evento." },
       { status: 400 }
     );
   }
-}
+});

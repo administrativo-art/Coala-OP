@@ -1,13 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hasFormalizationPermission } from "@/lib/hr-formalization-permissions";
+import { NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
 import { normalizeFieldMapping, pendingPlaceholders } from "@/features/hr/documents/field-mapping";
-import {
-  canTransitionDocumentTemplateWorkflow,
-  defaultSystemTemplateWorkflowStatus,
-  isDocumentTemplateWorkflowStatus,
-  type DocumentTemplateWorkflowDecision,
-} from "@/features/hr/documents/document-template-workflow";
+import { canTransitionDocumentTemplateWorkflow, defaultSystemTemplateWorkflowStatus, isDocumentTemplateWorkflowStatus, type DocumentTemplateWorkflowDecision } from "@/features/hr/documents/document-template-workflow";
 import { inspectStoredDocumentTemplateIntegrity } from "@/features/hr/documents/document-template-integrity.server";
 import { SYSTEM_TEMPLATE_WORKFLOW_COLLECTION } from "@/features/hr/documents/document-template-workflow.server";
 import { systemDocumentTemplateById } from "@/features/hr/documents/system-template-catalog";
@@ -17,7 +16,7 @@ import { dbAdmin } from "@/lib/firebase-admin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>("PATCH", "/api/documents/templates/[id]/workflow", "documents-templates-id-workflow-patch", a => hasFormalizationPermission(a.permissions,"templates.manage",a.isDefaultAdmin) || hasFormalizationPermission(a.permissions,"templates.publish",a.isDefaultAdmin)), async ({ request, routeContext: context }) => {
   try {
     const { id } = await context.params;
     const template = systemDocumentTemplateById(id);
@@ -61,6 +60,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const currentDocument = template
       ? await reference.get()
       : candidateDocument!;
+    if (currentDocument.exists && !localWorkspaceRecord(currentDocument.data())) return new Response(null, {status:404});
     const storedStatus = template
       ? currentDocument.get("status")
       : currentDocument.get("workflowStatus");
@@ -268,6 +268,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
         if (sourceTemplate) {
           const sourceStateReference = dbAdmin.collection(SYSTEM_TEMPLATE_WORKFLOW_COLLECTION).doc(sourceId);
           const sourceState = await sourceStateReference.get();
+          if (sourceState.exists && !localWorkspaceRecord(sourceState.data())) return new Response(null, {status:404});
           const sourceStoredStatus = sourceState.get("status");
           const sourceStatus = isDocumentTemplateWorkflowStatus(sourceStoredStatus)
             ? sourceStoredStatus
@@ -292,7 +293,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
           const sourceReference = dbAdmin.collection("companyDocumentTemplates").doc(sourceId);
           const sourceDocument = await sourceReference.get();
           if (
-            !sourceDocument.exists
+            !localWorkspaceRecord(sourceDocument.data())
             || sourceDocument.get("officialCandidate") !== true
             || sourceDocument.get("status") !== "published"
           ) {
@@ -334,8 +335,8 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     });
   } catch (cause) {
     return NextResponse.json(
-      { error: cause instanceof Error ? cause.message : "Falha ao atualizar o modelo." },
+      { error: "Falha ao atualizar o modelo." },
       { status: 403 },
     );
   }
-}
+});

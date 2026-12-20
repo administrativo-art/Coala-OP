@@ -1,5 +1,13 @@
 # Estoque: sessões de contagem e ajustes de lote
 
+## A8.3 · Controle de acesso local
+
+A retomada lê a unidade e a sessão na mesma transação. A criação confere novamente a unidade ao gravar. O contexto móvel consulta até 201 unidades e busca diretamente até 25 unidades adicionais de sessões abertas que ficaram fora da página. Salvar, concluir ou cancelar relê a unidade na transação, acrescentando uma leitura por tentativa. Uma unidade transferida para outro ambiente impede a alteração.
+
+As sessões precisam de workspace explícito, unidade acessível e dono para mutações, inclusive ao seguir uma referência de substituição. O substituto deve estar aberto, indicar a sessão anterior e pertencer ao mesmo ambiente, unidade e dono. Conferir sessões antigas sem workspace antes da publicação. Lotes, insumos e unidades legados sem identificação de ambiente continuam vinculados pelo cadastro de origem. Uma indicação explícita divergente impede usar a origem na construção da contagem.
+
+Na web, realizar ou iniciar permite iniciar e salvar rascunho. Aprovar permite concluir ou cancelar a própria sessão. A aplicação móvel conserva a permissão própria de contagem do aplicativo. Confirmar os perfis de operadores que devem concluir na web. A consulta de retomada continua limitada a 26 registros na web e 25 no aplicativo, agora com workspace. Um listener web para uma abertura diária por aba durante 30 dias lê até 780 registros iniciais por mês, além de atualizações e reconexões. Sem polling novo. O filtro do cliente não substitui as regras do Firestore.
+
 **Mobile atual (2026-10-11):** somente [Coala Go Kotlin](../../../apps/coala-one-android/README.md), package `coalaone.go`, Android8+. Usuário confirmou ausência de usuários e autorizou retirar Expo/instalador antigo. Download preparado em `/app/CoalaGo.apk`, versão0.2.0/code4, página `/app` com botão "Baixar Coala Go". Trechos históricos que citam Expo/coala-notas descrevem a implementação retirada; IDs de negócio `coala-notas-android` permanecem por compatibilidade, sem migração de dados. Homologação física/integrada e publicação continuam separadas; ver [matriz](../coala-go-parity.md).
 
 **Compatibilidade:** guia trazido do levantamento `3f64b3cc` e adaptado à main `70aaab65`. Resultados históricos citados não são homologação desta versão; ver [integração documental](../main-map-integration.md).

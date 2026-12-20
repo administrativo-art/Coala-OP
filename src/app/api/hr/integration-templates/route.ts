@@ -1,4 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import { integrationTemplateCreateSchema } from "@/features/hr/integration/schemas";
 import {
@@ -6,7 +9,6 @@ import {
   listIntegrationTemplates,
   type IntegrationTemplateStatus,
 } from "@/features/hr/integration/server";
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 import { hrDbAdmin } from "@/lib/firebase-rh-admin";
 
 export const runtime = "nodejs";
@@ -31,9 +33,10 @@ async function validateRoleAndFunction(roleId: string, functionId?: string | nul
   }
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/integration-templates", "formalization.view", formalizationPermission("view"),
+), async ({ request }) => {
   try {
-    await assertFormalizationAccess(request, "view");
     const roleId = request.nextUrl.searchParams.get("roleId") || undefined;
     const functionParam = request.nextUrl.searchParams.get("functionId");
     const functionId = functionParam === null ? undefined : functionParam || null;
@@ -47,11 +50,13 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return errorResponse(error, "Falha ao carregar modelos de integração.", 403);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/hr/integration-templates", "formalization.onboarding.manage", formalizationPermission("onboarding.manage"),
+), async ({ request, security }) => {
   try {
-    const access = await assertFormalizationAccess(request, "onboarding.manage");
+    const access = hrActor(security.actor);
     const input = integrationTemplateCreateSchema.parse(await request.json());
     await validateRoleAndFunction(input.roleId, input.functionId);
     const created = await createIntegrationTemplate(input, {
@@ -62,4 +67,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return errorResponse(error, "Falha ao criar modelo de integração.");
   }
-}
+});

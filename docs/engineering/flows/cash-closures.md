@@ -1,5 +1,9 @@
 # Fechamento de caixa: sincronização PDV e contagem
 
+## Controles de acesso do A8.4
+
+A listagem, o catálogo de unidades, as competências, a auditoria, a correção e a restauração do esperado e a divisão manual usam contratos por operação. O catálogo mantém a permissão de consulta financeira e limita as unidades ao ambiente e às atribuições do operador. A auditoria exige consulta de fechamento. Ajustar e restaurar exigem financial.cashClosures.adjustExpected. Dividir exige financial.cashDeposits.adjust. O servidor lê o cabeçalho antes dos dados auxiliares e confere novamente unidade e ambiente na gravação. Uma troca entre as leituras interrompe a operação sem gravar ajuste. O catálogo usa a lista legada de unidades confirmadas, com até três leituras adicionais. Não há nova agenda.
+
 O [executor quinzenal](cash-audit.md) usa o original da foto vinculada à sangria, aplica a classificação quando as provas e os cadastros permitem e tenta finalizar o operador pelas guardas existentes. No modo por ocorrência, uma regra recorrente aplicável tem prioridade. A compra pode avançar com nota e entrada original da contagem comprovadas. Despesa direta por ocorrência fica em revisão até a comprovação fiscal independente da natureza do serviço. Efeito incerto, prova ausente ou contagem pendente mantém o fechamento aberto.
 
 ## Nota da sangria no aplicativo

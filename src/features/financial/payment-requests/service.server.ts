@@ -1,7 +1,9 @@
+import { assertFinancialExpenseScope, isFinancialResourceId, type FinancialResourceActor } from "../lib/expense-action-scope.server";
 import { projectDocumentReceiptPaid } from "./document-receipt-projection.server";
 import { paymentRequestError } from "./business-error";
 import { assertExpenseAllowsNewPayment } from "../lib/source-settlement";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { FieldValue } from "firebase-admin/firestore";
 import { authAdmin, dbAdmin } from "@/lib/firebase-admin";
 import { canAccessUnit } from "@/lib/unit-access";
@@ -349,7 +351,7 @@ async function commitInboxPaymentPreparation(params: {
   scheduledFor: string;
   amountCents: number;
   messageEventDetails?: Record<string, unknown>;
-  assertCurrent?: (message: FirebaseFirestore.DocumentSnapshot, expense: FirebaseFirestore.DocumentSnapshot) => void;
+  assertCurrent?: (message: FirebaseFirestore.DocumentSnapshot, expense: FirebaseFirestore.DocumentSnapshot, existing: FirebaseFirestore.DocumentSnapshot) => void;
   fail?: (message: string) => Error;
 }) {
   const fail = params.fail ?? ((message: string) => new Error(message));
@@ -373,7 +375,7 @@ async function commitInboxPaymentPreparation(params: {
       throw fail("A despesa vinculada não pertence ao mesmo ambiente da cobrança.");
     }
     assertExpenseAllowsNewPayment(currentExpenseSnapshot.data()!);
-    params.assertCurrent?.(currentMessageSnapshot, currentExpenseSnapshot);
+    params.assertCurrent?.(currentMessageSnapshot, currentExpenseSnapshot, currentRequestSnapshot);
     if (currentRequestSnapshot.exists) {
       const linkedRequestId = String(currentMessageSnapshot.get("paymentRequestId") || "").trim();
       if (linkedRequestId && linkedRequestId !== ref.id) {
@@ -413,7 +415,16 @@ export async function createInboxBarcodePaymentRequest(input: {
   scheduledFor: string;
   barcode?: string;
   beneficiaryDocument?: string;
-}, actor: PaymentActor) {
+}, actor: PaymentActor, scope: FinancialResourceActor | "service-approved-inbox") {
+  if (!isFinancialResourceId(input.inboxMessageId) || !input.workspaceId ||
+      (scope === "service-approved-inbox"
+        ? actor.uid !== FINANCIAL_SERVICE_APPROVER_ID || input.workspaceId !== WORKSPACE_ID
+        : !scope || scope.workspace_id !== input.workspaceId || scope.userDoc.id !== actor.uid)) {
+    throw paymentRequestError("Cobrança recebida não encontrada.");
+  }
+  function checkExpense(expense: FirebaseFirestore.DocumentData) {
+    if (scope !== "service-approved-inbox") assertFinancialExpenseScope(scope, expense);
+  }
   const preparation = inboxBarcodePaymentPreparationSchema.parse({
     scheduledFor: input.scheduledFor,
     barcode: input.barcode,
@@ -421,58 +432,97 @@ export async function createInboxBarcodePaymentRequest(input: {
   });
   const messageRef = inboxMessageRef(input.inboxMessageId);
   const messageSnapshot = await messageRef.get();
-  if (!messageSnapshot.exists) throw new Error("Cobrança recebida não encontrada.");
+  if (!messageSnapshot.exists) throw paymentRequestError("Cobrança recebida não encontrada.");
   const message = messageSnapshot.data() as Record<string, any>;
-  if (message.workspaceId !== input.workspaceId) throw new Error("Cobrança recebida não encontrada.");
+  if (message.workspaceId !== input.workspaceId) throw paymentRequestError("Cobrança recebida não encontrada.");
   if (message.existingSettlement?.transactionId) {
-    throw new Error("A cobrança já corresponde a um pagamento confirmado no extrato.");
+    throw paymentRequestError("A cobrança já corresponde a um pagamento confirmado no extrato.");
   }
   if (message.existingBankPayment?.transactionId) {
-    throw new Error("A parcela já possui um pagamento no Banco Inter. Confira o agendamento existente.");
+    throw paymentRequestError("A parcela já possui um pagamento no Banco Inter. Confira o agendamento existente.");
   }
-  if (!message.linkedExpenseId) throw new Error("Vincule a cobrança a uma despesa antes de preparar o pagamento.");
+  if (!isFinancialResourceId(message.linkedExpenseId)) throw paymentRequestError("Vincule a cobrança a uma despesa antes de preparar o pagamento.");
   const linkedExpenseSnapshot = await financialDbAdmin.collection("expenses").doc(String(message.linkedExpenseId)).get();
   if (!linkedExpenseSnapshot.exists || linkedExpenseSnapshot.get("workspaceId") !== input.workspaceId) {
-    throw new Error("A despesa vinculada não pertence ao mesmo ambiente da cobrança.");
+    throw paymentRequestError("A despesa vinculada não pertence ao mesmo ambiente da cobrança.");
   }
+  checkExpense(linkedExpenseSnapshot.data()!);
   assertExpenseAllowsNewPayment(linkedExpenseSnapshot.data()!);
   const code = normalizePaymentBarcode(String(preparation.barcode || message.classification?.barcode || ""));
-  if (!code) throw new Error("A cobrança não possui uma linha digitável válida com 44, 46, 47 ou 48 dígitos.");
+  if (!code) throw paymentRequestError("A cobrança não possui uma linha digitável válida com 44, 46, 47 ou 48 dígitos.");
   const dueDate = String(message.classification?.dueDate || "");
-  if (!isValidIsoDate(dueDate)) throw new Error("Confirme o vencimento antes de preparar o pagamento.");
+  if (!isValidIsoDate(dueDate)) throw paymentRequestError("Confirme o vencimento antes de preparar o pagamento.");
   const scheduledFor = preparation.scheduledFor;
   const today = todayInBelem();
   if (!isValidIsoDate(scheduledFor) || scheduledFor < today) {
-    throw new Error("A data do pagamento não pode estar no passado.");
+    throw paymentRequestError("A data do pagamento não pode estar no passado.");
   }
   if (!inboxBarcodeDateAllowed({
     dueDate, scheduledFor, today, code,
     fiscalIdentity: message.classification?.fiscalIdentity,
   })) {
-    throw new Error("Escolha uma data até o vencimento da cobrança.");
+    throw paymentRequestError("Escolha uma data até o vencimento da cobrança.");
   }
   const amountCents = Number(message.classification?.amountCents);
-  if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error("Confirme o valor antes de preparar o pagamento.");
+  if (!Number.isInteger(amountCents) || amountCents <= 0) throw paymentRequestError("Confirme o valor antes de preparar o pagamento.");
   if (code.startsWith("8") && [44, 48].includes(code.length)) {
     const collection = validatedCollectionBarcode(code);
     if (!collection || (collection.amountCents != null && collection.amountCents !== amountCents)) {
-      throw new Error("A linha de arrecadação é inválida ou diverge do valor confirmado da cobrança.");
+      throw paymentRequestError("A linha de arrecadação é inválida ou diverge do valor confirmado da cobrança.");
     }
   }
   const governmentCollection = governmentCollectionBarcode(code);
   if (governmentCollection?.amountCents != null && governmentCollection.amountCents !== amountCents) {
-    throw new Error("O valor da guia de arrecadação diverge do valor confirmado da cobrança.");
+    throw paymentRequestError("O valor da guia de arrecadação diverge do valor confirmado da cobrança.");
   }
   const beneficiaryDocument = preparation.beneficiaryDocument ?? null;
   if (!beneficiaryDocument && !governmentCollection) {
-    throw new Error("Informe o CNPJ do favorecido. Só guias de arrecadação de órgão público dispensam esse dado.");
+    throw paymentRequestError("Informe o CNPJ do favorecido. Só guias de arrecadação de órgão público dispensam esse dado.");
+  }
+  // O outro preparador pode ter concluído entre a leitura da mensagem e a busca da ordem.
+  // Só aceitamos a transição exata produzida por commitInboxPaymentPreparation.
+  const installmentNumber = Number(message.linkedExpenseInstallmentNumber) > 0
+    ? Number(message.linkedExpenseInstallmentNumber) : null;
+  function assertSamePreparation(current: FirebaseFirestore.DocumentSnapshot, order: FirebaseFirestore.DocumentSnapshot) {
+    const linked = current.get("paymentRequestId");
+    if (linked && (!order.exists || linked !== order.id)) throw paymentRequestError("Vínculo da cobrança alterado.");
+    if (current.updateTime?.isEqual(messageSnapshot.updateTime!)) return;
+    if (!order.exists || message.status !== "linked" || message.paymentRequestId ||
+        order.get("status") !== "awaiting_financial_authorization" ||
+        typeof order.get("createdAt") !== "string" ||
+        !isDeepStrictEqual(current.data(), {
+          ...message,
+          status: "awaiting_authorization",
+          bankState: "awaiting_authorization",
+          paymentRequestId: order.id,
+          "resolution.status": "identified",
+          "resolution.financialState": "payment_prepared",
+          updatedAt: order.get("createdAt"),
+        })) throw paymentRequestError("Vínculo da cobrança alterado.");
   }
   const existing = await findPaymentRequestBySource("financial_inbox", input.inboxMessageId, input.workspaceId);
   if (existing) {
-    return assertMatchingInboxBarcodeRequest(existing, {
+    const verified = await financialDbAdmin.runTransaction(async transaction => {
+      const [currentMessage, currentExpense, currentRequest] = await transaction.getAll(
+        messageRef, linkedExpenseSnapshot.ref, paymentRequestRef(existing.id),
+      );
+      if (!currentMessage.exists || !currentExpense.exists || !currentRequest.exists ||
+          currentMessage.get("workspaceId") !== input.workspaceId ||
+          currentMessage.get("linkedExpenseId") !== linkedExpenseSnapshot.id ||
+          currentExpense.get("workspaceId") !== input.workspaceId ||
+          currentMessage.get("existingSettlement.transactionId") || currentMessage.get("existingBankPayment.transactionId")) {
+        throw paymentRequestError("Vínculo da cobrança alterado.");
+      }
+      assertSamePreparation(currentMessage, currentRequest);
+      checkExpense(currentExpense.data()!);
+      assertExpenseAllowsNewPayment(currentExpense.data()!);
+      return { ...currentRequest.data(), id: currentRequest.id } as BankPaymentRequest;
+    });
+    return assertMatchingInboxBarcodeRequest(verified, {
       workspaceId: input.workspaceId,
       inboxMessageId: input.inboxMessageId,
       expenseId: String(message.linkedExpenseId),
+      installmentNumber,
       code,
       dueDate,
       scheduledFor,
@@ -481,7 +531,7 @@ export async function createInboxBarcodePaymentRequest(input: {
     });
   }
   if (message.status !== "linked") {
-    throw new Error("Somente a cobrança principal vinculada pode preparar um pagamento.");
+    throw paymentRequestError("Somente a cobrança principal vinculada pode preparar um pagamento.");
   }
 
   const now = new Date().toISOString();
@@ -492,9 +542,7 @@ export async function createInboxBarcodePaymentRequest(input: {
     sourceType: "financial_inbox",
     sourceId: input.inboxMessageId,
     expenseId: String(message.linkedExpenseId),
-    installmentNumber: Number(message.linkedExpenseInstallmentNumber) > 0
-      ? Number(message.linkedExpenseInstallmentNumber)
-      : null,
+    installmentNumber,
     paymentRail: "barcode",
     barcodeSnapshot: {
       type: "barcode" as const,
@@ -524,12 +572,17 @@ export async function createInboxBarcodePaymentRequest(input: {
     now,
     scheduledFor,
     amountCents,
+    assertCurrent: (current, expense, existing) => {
+      checkExpense(expense.data()!);
+      assertSamePreparation(current, existing);
+    },
   });
   if (existingAtCommit) {
     return assertMatchingInboxBarcodeRequest(existingAtCommit, {
       workspaceId: input.workspaceId,
       inboxMessageId: input.inboxMessageId,
       expenseId: String(message.linkedExpenseId),
+      installmentNumber,
       code,
       dueDate,
       scheduledFor,
@@ -568,6 +621,7 @@ export async function createInboxPixCopyPastePaymentRequest(input: {
     if (existing.workspaceId !== input.workspaceId
       || existing.sourceType !== "financial_inbox"
       || existing.sourceId !== input.inboxMessageId
+      || (existing.installmentNumber ?? null) !== (plan.installmentNumber ?? null)
       || existing.expenseId !== plan.expenseId
       || existing.paymentRail !== "pix_copy_paste"
       || existing.pixCopyPasteSnapshot.payloadHash !== plan.snapshot.payloadHash
@@ -640,6 +694,7 @@ function assertMatchingInboxBarcodeRequest(existing: BankPaymentRequest, expecte
   workspaceId: string;
   inboxMessageId: string;
   expenseId: string;
+  installmentNumber: number | null;
   code: string;
   dueDate: string;
   scheduledFor: string;
@@ -649,6 +704,7 @@ function assertMatchingInboxBarcodeRequest(existing: BankPaymentRequest, expecte
   if (existing.workspaceId !== expected.workspaceId
     || existing.sourceType !== "financial_inbox"
     || existing.sourceId !== expected.inboxMessageId
+    || (existing.installmentNumber ?? null) !== expected.installmentNumber
     || existing.expenseId !== expected.expenseId
     || existing.paymentRail !== "barcode"
     || existing.barcodeSnapshot.code !== expected.code
@@ -656,7 +712,7 @@ function assertMatchingInboxBarcodeRequest(existing: BankPaymentRequest, expecte
     || existing.barcodeSnapshot.scheduledFor !== expected.scheduledFor
     || (existing.barcodeSnapshot.beneficiaryDocument ?? null) !== expected.beneficiaryDocument
     || Math.round(existing.amount * 100) !== expected.amountCents) {
-    throw new Error("A solicitação bancária existente diverge dos dados confirmados. Faça a conferência antes de continuar.");
+    throw paymentRequestError("A solicitação bancária existente diverge dos dados confirmados. Faça a conferência antes de continuar.");
   }
   return existing;
 }
@@ -3145,8 +3201,8 @@ async function blockBankReconciliationDivergence(params: {
 }
 
 export async function refreshPaymentRequest(id: string, actor: PaymentActor | "system",
-  readPixBank: typeof getInterPixStatus = getInterPixStatus) {
-  let current = await getPaymentRequest(id);
+  readPixBank: typeof getInterPixStatus = getInterPixStatus, scopedRequest?: BankPaymentRequest) {
+  let current = scopedRequest ?? await getPaymentRequest(id);
   if (current.sourceType === "salary" && current.status === "cancelled" && current.supersededByPaymentRequestId) return current;
   if (current.paymentRail === "pix_copy_paste") {
     if (current.status === "paid") return finishPaidPaymentRequest(current);

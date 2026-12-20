@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -32,9 +34,12 @@ function getUniformCareInstructions(
   return hasSteps ? primary : fallback;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/uniforms", "uniforms.uniforms.get",
+  canView,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canView(context)) {
       return NextResponse.json(
         { error: "Sem permissão para visualizar uniformes." },
@@ -127,15 +132,18 @@ export async function GET(request: NextRequest) {
     );
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao carregar uniformes." },
+      { error: "Falha ao carregar uniformes." },
       { status: 400 },
     );
   }
-}
+});
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = secureRoute(employeeRoute(
+  "PATCH", "/api/uniforms", "uniforms.uniforms.patch",
+  canAdjust,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canAdjust(context)) {
       return NextResponse.json(
         { error: "Sem permissão para ajustar estoque de uniformes." },
@@ -214,8 +222,8 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ lot }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Falha ao ajustar estoque de uniformes." },
+      { error: "Falha ao ajustar estoque de uniformes." },
       { status: 400 },
     );
   }
-}
+});

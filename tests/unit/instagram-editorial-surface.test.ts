@@ -27,7 +27,10 @@ test("a sincronização editorial é incremental e paginada", () => {
 });
 
 test("as APIs de Marketing classificam ausência de login como autenticação esperada", () => {
-  assert.match(postsRoute, /requireInstagramSchedulerUser/);
+  assert.match(postsRoute, /secureRoute/);
+  assert.equal(postsRoute.match(/"marketing.scheduler", schedulerAllowed/g)?.length, 2);
+  assert.match(readFileSync("src/lib/security/employee-route.server.ts", "utf8"), /requireUser\(request\).*toRouteAccessError/);
+  assert.match(readFileSync("src/lib/observability/taxonomy.ts", "utf8"), /AUTHENTICATION: \{\s*httpStatus: 401,\s*reportable: false/);
   assert.doesNotMatch(postsRoute, /requireUser/);
   assert.match(schedulerAccess, /INSTAGRAM_SCHEDULER_AUTHENTICATION_REQUIRED/);
   assert.match(schedulerAccess, /kind: "AUTHENTICATION"/);

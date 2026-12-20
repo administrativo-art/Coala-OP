@@ -1,4 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { canAccessUnit } from "@/lib/unit-access";
+import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
@@ -29,9 +33,12 @@ function canCreateRequests(context: Awaited<ReturnType<typeof requireUser>>) {
   );
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/stock/item-requests", "stock.item-requests.get",
+  canReadRequests,
+), async ({ security }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canReadRequests(context)) {
       return NextResponse.json(
         { error: "Sem permissão para visualizar solicitações." },
@@ -40,7 +47,7 @@ export async function GET(request: NextRequest) {
     }
 
     const snap = await dbAdmin.collection("itemAdditionRequests").get();
-    const requests = snap.docs
+    const requests = snap.docs.filter(doc => localWorkspaceRecord(doc.data()) && canAccessUnit(context.userDoc, doc.get("kioskId"), { isDefaultAdmin: context.isDefaultAdmin }))
       .map((doc) => ({ id: doc.id, ...(doc.data() as Omit<ItemAdditionRequest, "id">) }))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 
@@ -51,18 +58,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao carregar solicitações.",
+          "Falha ao carregar solicitações.",
       },
       { status: 400 }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/stock/item-requests", "stock.item-requests.post",
+  canCreateRequests,
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!canCreateRequests(context)) {
       return NextResponse.json(
         { error: "Sem permissão para criar solicitações." },
@@ -87,7 +95,7 @@ export async function POST(request: NextRequest) {
     }
 
     const kioskSnap = await dbAdmin.collection("kiosks").doc(body.kioskId).get();
-    if (!kioskSnap.exists) {
+    if (!localWorkspaceRecord(kioskSnap.data()) || !canAccessUnit(context.userDoc, body.kioskId, { isDefaultAdmin: context.isDefaultAdmin })) {
       return NextResponse.json(
         { error: "Quiosque não encontrado." },
         { status: 404 }
@@ -162,7 +170,7 @@ export async function POST(request: NextRequest) {
       taskId: task.id,
     };
 
-    await requestRef.set(payload);
+    await requestRef.set({ ...payload, workspaceId: context.workspace_id });
     return NextResponse.json(
       { request: { id: requestRef.id, ...payload } },
       { status: 201 }
@@ -173,11 +181,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao criar solicitação.",
+          "Falha ao criar solicitação.",
       },
       { status: 400 }
     );
   }
-}
+});

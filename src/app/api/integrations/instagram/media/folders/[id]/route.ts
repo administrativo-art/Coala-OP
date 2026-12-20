@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { schedulerAllowed } from "@/features/instagram-scheduler/access.server";
+import { NextResponse } from "next/server";
 
-import { requireInstagramSchedulerAccess } from "@/features/instagram-scheduler/access.server";
 import {
   instagramMediaFolderIdSchema,
   instagramMediaFolderUpdateSchema,
@@ -9,9 +11,7 @@ import {
   deleteInstagramMediaFolder,
   updateInstagramMediaFolder,
 } from "@/features/instagram-scheduler/media-folders.server";
-import { requireUser } from "@/lib/auth-server";
 import { AppError } from "@/lib/observability/app-error";
-import { withApiErrorHandling } from "@/lib/observability/api-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,15 +31,11 @@ async function folderId(context: RouteContext) {
   return parsed.data;
 }
 
-export const PATCH = withApiErrorHandling<RouteContext>(
-  {
-    source: "api",
-    operation: "updateInstagramMediaFolder",
-    routeOrJob: "/api/integrations/instagram/media/folders/[id]",
-  },
-  async (request: NextRequest, routeContext) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
+export const PATCH = secureRoute({
+  ...employeeRoute<RouteContext>("PATCH", "/api/integrations/instagram/media/folders/[id]", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "updateInstagramMediaFolder" },
+}, async ({ security, request, routeContext }) => {
+    const context = security.actor;
     const id = await folderId(routeContext);
     const payload = instagramMediaFolderUpdateSchema.safeParse(await request.json().catch(() => null));
     if (!payload.success) {
@@ -52,19 +48,13 @@ export const PATCH = withApiErrorHandling<RouteContext>(
     }
     const folder = await updateInstagramMediaFolder(context, id, payload.data);
     return NextResponse.json({ folder }, { headers: { "Cache-Control": "private, no-store" } });
-  },
-);
+});
 
-export const DELETE = withApiErrorHandling<RouteContext>(
-  {
-    source: "api",
-    operation: "deleteInstagramMediaFolder",
-    routeOrJob: "/api/integrations/instagram/media/folders/[id]",
-  },
-  async (request: NextRequest, routeContext) => {
-    const context = await requireUser(request);
-    requireInstagramSchedulerAccess(context);
+export const DELETE = secureRoute({
+  ...employeeRoute<RouteContext>("DELETE", "/api/integrations/instagram/media/folders/[id]", "marketing.scheduler", schedulerAllowed),
+  observability: { source: "api", operation: "deleteInstagramMediaFolder" },
+}, async ({ security, routeContext }) => {
+    const context = security.actor;
     const result = await deleteInstagramMediaFolder(context, await folderId(routeContext));
     return NextResponse.json({ ok: true, ...result }, { headers: { "Cache-Control": "private, no-store" } });
-  },
-);
+});

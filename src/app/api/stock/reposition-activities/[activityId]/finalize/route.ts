@@ -1,8 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
 import { finalizeRepositionActivityServer } from "@/features/reposition/lib/server";
 import { syncRepositionTaskSafely } from "@/features/reposition/lib/task-sync";
-import { requireUser } from "@/lib/auth-server";
 import { dbAdmin } from "@/lib/firebase-admin";
 import { canAccessAnyUnit } from "@/lib/unit-access";
 import { type RepositionActivity } from "@/types";
@@ -14,9 +16,12 @@ type RouteContext = {
   params: Promise<{ activityId: string }>;
 };
 
-export async function POST(request: NextRequest, routeContext: RouteContext) {
+export const POST = secureRoute(employeeRoute<RouteContext>(
+  "POST", "/api/stock/reposition-activities/[activityId]/finalize", "stock.reposition-activities.post",
+  a => a.isDefaultAdmin || !!a.permissions.reposition?.finalize || !!a.permissions.stock.analysis?.restock,
+), async ({ security, request, routeContext }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     if (!(context.isDefaultAdmin || !!context.permissions?.reposition?.finalize || !!context.permissions?.stock?.analysis?.restock)) {
       return NextResponse.json(
         { error: "Sem permissão para efetivar reposições." },
@@ -26,7 +31,7 @@ export async function POST(request: NextRequest, routeContext: RouteContext) {
 
     const { activityId } = await routeContext.params;
     const currentSnap = await dbAdmin.collection("repositionActivities").doc(activityId).get();
-    if (!currentSnap.exists) {
+    if (!localWorkspaceRecord(currentSnap.data()) || (currentSnap.get("id") && currentSnap.get("id") !== activityId)) {
       return NextResponse.json({ error: "Reposição não encontrada." }, { status: 404 });
     }
     const currentActivity = {
@@ -48,6 +53,7 @@ export async function POST(request: NextRequest, routeContext: RouteContext) {
     await finalizeRepositionActivityServer({
       activityId,
       resolution,
+      expectedVersion: currentSnap.updateTime,
       actor: {
         userId: context.userDoc.id,
         username: context.userDoc.username,
@@ -55,7 +61,7 @@ export async function POST(request: NextRequest, routeContext: RouteContext) {
     });
 
     const snap = await dbAdmin.collection("repositionActivities").doc(activityId).get();
-    const activity = snap.exists
+    const activity = localWorkspaceRecord(snap.data())
       ? ({ id: snap.id, ...(snap.data() as Omit<RepositionActivity, "id">) } as RepositionActivity)
       : null;
 
@@ -67,30 +73,14 @@ export async function POST(request: NextRequest, routeContext: RouteContext) {
       });
     }
 
-    if (activity?.requestId) {
-      await dbAdmin.collection("repositionRequests").doc(activity.requestId).set(
-        {
-          status: "Atendida",
-          activityId,
-          updatedAt: new Date().toISOString(),
-          reviewedBy: {
-            userId: context.userDoc.id,
-            username: context.userDoc.username,
-          },
-          reviewedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    }
-
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao efetivar reposição.",
+          "Falha ao efetivar reposição.",
       },
       { status: 400 }
     );
   }
-}
+});

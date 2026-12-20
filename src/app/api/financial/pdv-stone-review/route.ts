@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth-server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
+import { AppError } from "@/lib/observability";
 import { z } from "zod";
 import { financialAgentIdentifier } from "@/features/financial/agent/contracts";
 import { reviewDate } from "@/features/financial/sales-reconciliation/validation";
@@ -31,14 +32,12 @@ const calendarQuerySchema = z.object({
   } else if (!value.referenceDate) context.addIssue({ code: "custom", message: "Data da revisão ausente." });
 });
 
-async function admin(request: NextRequest) {
-  const context = await requireUser(request).catch(() => { throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION" }); });
-  if (!context.isDefaultAdmin) throw new AppError({ code: "SALES_REVIEW_FORBIDDEN", kind: "AUTHORIZATION" });
-  return context;
-}
 
-export const GET = withApiErrorHandling({ source: "api-financial", operation: "read-pdv-stone-review", routeOrJob: "/api/financial/pdv-stone-review" }, async (request: NextRequest) => {
-  const context = await admin(request);
+export const GET = secureRoute({ ...employeeRoute(
+  "GET", "/api/financial/pdv-stone-review", "financial.pdv-stone-review.get",
+  actor => actor.isDefaultAdmin,
+), observability: { source: "api-financial", operation: "read-pdv-stone-review" } }, async ({ security, request }) => {
+  const context = security.actor;
   const parsed = calendarQuerySchema.safeParse(Object.fromEntries(request.nextUrl.searchParams));
   if (!parsed.success) throw new AppError({ code: "SALES_REVIEW_CALENDAR_QUERY_INVALID", kind: "VALIDATION",
     safeMessage: "Informe um vínculo e um período válido de até 366 dias." });
@@ -53,8 +52,11 @@ export const GET = withApiErrorHandling({ source: "api-financial", operation: "r
   return NextResponse.json({ from: input.from, through: input.through, records }, { headers: { "Cache-Control": "private, no-store" } });
 });
 
-export const POST = withApiErrorHandling({ source: "api-financial", operation: "pdv-stone-review", routeOrJob: "/api/financial/pdv-stone-review" }, async (request: NextRequest) => {
-  const context = await admin(request);
+export const POST = secureRoute({ ...employeeRoute(
+  "POST", "/api/financial/pdv-stone-review", "financial.pdv-stone-review.post",
+  actor => actor.isDefaultAdmin,
+), observability: { source: "api-financial", operation: "pdv-stone-review" } }, async ({ security, request }) => {
+  const context = security.actor;
   const input = await readSalesReviewBody(request);
   const controller = new AbortController();
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(110_000), controller.signal]);

@@ -1,24 +1,22 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import { assertCashDepositBatchAccess } from "@/features/financial/cash-closures/access.server";
 import { getCashDepositBatch } from "@/features/financial/cash-deposits/repository.server";
 import { getInterCobrancaPdfForBatch } from "@/features/financial/cash-deposits/inter-service.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type RouteContext = { params: Promise<{ batchId: string }> };
 
-export const GET = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "get-cash-deposit-pdf",
-  routeOrJob: "/api/financial/cash-deposits/[batchId]/pdf",
-}, async (request: NextRequest, routeContext) => {
-  const context = await requireUser(request).catch((cause) => {
-    throw new AppError({ code: "AUTHENTICATION_REQUIRED", kind: "AUTHENTICATION", cause });
-  });
+export const GET = secureRoute({ ...employeeRoute<RouteContext>(
+  "GET", "/api/financial/cash-deposits/[batchId]/pdf", "financial.cash-deposits.get",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.cashDeposits.view),
+), observability: { source: "api-financial", operation: "get-cash-deposit-pdf" } }, async ({ security, routeContext }) => {
+  const context = security.actor;
   const { batchId } = await routeContext.params;
   const current = await getCashDepositBatch(batchId);
   if (!current || current.batch.workspaceId !== context.workspace_id) {

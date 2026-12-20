@@ -1,5 +1,8 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, formalizationPermission } from "@/features/hr/lib/route-access.server";
 import { createHash } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { getStorage } from "firebase-admin/storage";
 import { Timestamp } from "firebase-admin/firestore";
 
@@ -24,7 +27,7 @@ import {
   documentTemplateEditBlockMessage,
   isDocumentTemplateContentEditable,
 } from "@/features/hr/documents/document-template-governance";
-import { assertFormalizationAccess, serializeHrValue } from "@/features/hr/lib/server-access";
+import { serializeHrValue } from "@/features/hr/lib/server-access";
 import { adminApp, dbAdmin } from "@/lib/firebase-admin";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 
@@ -73,12 +76,10 @@ function mappingsFrom(value: unknown) {
   }).slice(0, 200);
 }
 
-export async function GET(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "GET", "/api/documents/templates/[id]/ai-plan", "formalization.templates.view", formalizationPermission("templates.view"),
+), async ({ routeContext: context }) => {
   try {
-    await assertFormalizationAccess(request, "templates.view");
     const { id } = await context.params;
     const { document } = await templateSource(id);
     return NextResponse.json({
@@ -89,14 +90,13 @@ export async function GET(
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao carregar plano.", 403);
   }
-}
+});
 
-export async function POST(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export const POST = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "POST", "/api/documents/templates/[id]/ai-plan", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ routeContext: context, security }) => {
   try {
-    const actor = await assertFormalizationAccess(request, "templates.manage");
+    const actor = hrActor(security.actor);
     const { id } = await context.params;
     const { reference, source } = await templateSource(id);
     const scan = scanDocxTemplateForPersonalData(source);
@@ -139,14 +139,13 @@ export async function POST(
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao propor mapeamento.", 400);
   }
-}
+});
 
-export async function PATCH(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> },
-) {
+export const PATCH = secureRoute(employeeRoute<{ params: Promise<{ id: string }> }>(
+  "PATCH", "/api/documents/templates/[id]/ai-plan", "formalization.templates.manage", formalizationPermission("templates.manage"),
+), async ({ request, routeContext: context, security }) => {
   try {
-    const actor = await assertFormalizationAccess(request, "templates.manage");
+    const actor = hrActor(security.actor);
     const { id } = await context.params;
     const { reference, document, source } = await templateSource(id);
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
@@ -278,4 +277,4 @@ export async function PATCH(
   } catch (cause) {
     return error(cause instanceof Error ? cause.message : "Falha ao aplicar o plano.", 400);
   }
-}
+});

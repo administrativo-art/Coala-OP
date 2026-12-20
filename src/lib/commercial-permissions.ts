@@ -8,24 +8,15 @@ export function canViewTechnicalSheets(permissions?: PermissionSet | null) {
 }
 
 export function canCreateTechnicalSheets(permissions?: PermissionSet | null) {
-  return !!(
-    permissions?.commercial?.technicalSheets?.create ||
-    permissions?.pricing?.simulate
-  );
+  return !!permissions?.commercial?.technicalSheets?.create;
 }
 
 export function canEditTechnicalSheets(permissions?: PermissionSet | null) {
-  return !!(
-    permissions?.commercial?.technicalSheets?.edit ||
-    permissions?.pricing?.simulate
-  );
+  return !!permissions?.commercial?.technicalSheets?.edit;
 }
 
 export function canDeleteTechnicalSheets(permissions?: PermissionSet | null) {
-  return !!(
-    permissions?.commercial?.technicalSheets?.delete ||
-    permissions?.pricing?.simulate
-  );
+  return !!permissions?.commercial?.technicalSheets?.delete;
 }
 
 export function canExportTechnicalSheets(permissions?: PermissionSet | null) {

@@ -49,3 +49,8 @@ export async function requireInstagramSchedulerUser(request: NextRequest) {
   requireInstagramSchedulerAccess(context);
   return context;
 }
+
+export function schedulerAllowed(actor: ServerUserContext) {
+  requireInstagramSchedulerAccess(actor);
+  return true;
+}

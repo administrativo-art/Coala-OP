@@ -46,7 +46,9 @@ A [página `/dashboard/documents/collaborators`](../../../src/app/dashboard/docu
 
 A rota de resumo exige acesso RH de leitura, carrega configurações e IDs de colaboradores visíveis, lê todas as coleções `employeeDocuments` e `documentUploadBatches`, e consulta `documentUploadItems` por lote em revisão. Ela filtra autorização documental com [`canAccessDocument`](../../../src/lib/hr/employee-document-access.ts) antes de contar status, confidenciais, categorias e pendências. A leitura completa e as consultas por lote merecem medição de custo; a resposta não deve expor contagens de documentos que o ator não pode ver.
 
-O painel de configuração chama [`GET/PUT /api/hr/employee-documents/visibility`](../../../src/app/api/hr/employee-documents/visibility/route.ts). A rota exige acesso RH de gerenciamento, normaliza níveis permitidos e grava `schema/field_map.document_visibility`; em seguida grava um evento na subcoleção `audit`. As duas escritas são sequenciais. A interface permite abrir a configuração com `settings.manageUsers` ou `dp.collaborators.edit`; conferir se o mapeamento dessas permissões coincide com o acesso RH `manage` do servidor.
+O painel de configuração usa [GET e PUT de visibilidade](../../../src/app/api/hr/employee-documents/visibility/route.ts). Por decisão de 19/12/2026, a administração padrão pode consultar e gravar. O RH com gestão de colaboradores (`dp.collaborators.edit`) pode consultar em modo somente leitura. Recrutamento, gestão de usuários e visibilidade de campos do perfil (`dp.settings.manageFieldVisibility`) isoladamente não autorizam essas ações. Não há permissão nova nem migração de perfis. A regra vale para a configuração global e preserva as decisões de acesso individual aos arquivos.
+
+A API valida a versão e os dois mapas. A configuração e o registro de autoria em `schema/field_map/audit` são gravados no mesmo lote. Os demais campos do mapa geral são preservados. O servidor é a autoridade, inclusive quando a tela não oferece o botão de salvar.
 
 ## Dados, impacto e verificação
 

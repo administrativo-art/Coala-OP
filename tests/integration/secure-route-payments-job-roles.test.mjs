@@ -83,9 +83,18 @@ test('envio ao banco: 401, 403 e bloqueio fora do ambiente publicado, sem chamar
   const context = { params: Promise.resolve({ id: 'inexistente' }) };
   assert.equal((await submit.POST(request('POST', path), context)).status, 401);
   assert.equal((await submit.POST(request('POST', path, nobody), context)).status, 403);
-  const unavailable = await submit.POST(request('POST', path, admin), context);
-  assert.equal(unavailable.status, 409);
-  assert.equal((await payload(unavailable)).error.code, 'PAYMENT_SUBMISSION_ENVIRONMENT_UNAVAILABLE');
+  assert.equal((await submit.POST(request('POST', path, admin), context)).status, 404);
+  const { paymentRequestRef } = await import('../../src/features/financial/payment-requests/repository.server.ts');
+  const ref = paymentRequestRef('routes-synthetic-submit');
+  await ref.set({ workspaceId: 'coala', status: 'pending' });
+  try {
+    const unavailable = await submit.POST(request('POST', path.replace('inexistente', ref.id), admin),
+      { params: Promise.resolve({ id: ref.id }) });
+    assert.equal(unavailable.status, 409);
+    assert.equal((await payload(unavailable)).error.code, 'PAYMENT_SUBMISSION_ENVIRONMENT_UNAVAILABLE');
+  } finally {
+    await ref.delete();
+  }
 });
 
 test('cargos: permissão, regras de negócio, gravação e alteração', { timeout: 120_000 }, async () => {
@@ -149,7 +158,8 @@ test('carregamento inicial: 401, entrada, filtro por permissão e cadastro incom
 });
 
 test('documentos de admissão: permissão por tipo de ação, validações, não encontrado e regra de negócio', { timeout: 180_000 }, async () => {
-  const id = 'routes-onboarding-inexistente';
+  const id = 'routes-onboarding-signatures';
+  const parent = hrDbAdmin.collection('onboardingProcesses').doc(id);
   const context = { params: Promise.resolve({ id }) };
   const base = `/api/hr/onboarding/${id}/signature-documents`;
   const get = (query, token) => signatures.GET(request('GET', `${base}${query}`, token), context);
@@ -174,6 +184,9 @@ test('documentos de admissão: permissão por tipo de ação, validações, não
         else assert.equal(status, 403, `${action} com ${key}`);
       }
     }
+    assert.equal((await get('', admin)).status, 404);
+    assert.equal((await act(admin, { action: 'preview_bundle' })).status, 404);
+    await parent.set({ workspaceId: 'coala', unitId: 'a', status: 'pending' });
     const invalidPackage = await get('?package=zip', admin);
     assert.equal(invalidPackage.status, 400);
     assert.equal(await message(invalidPackage), 'Formato de pacote inválido.');
@@ -188,11 +201,10 @@ test('documentos de admissão: permissão por tipo de ação, validações, não
     assert.equal(await message(await act(admin, { action: 'resend_participant' })), 'Os dados da ação sobre o signatário são inválidos.');
     const badLayout = await act(admin, { action: 'save_positions' });
     assert.notEqual(badLayout.status, 403);
-    // Mensagem de regra vinda do serviço continua chegando ao usuário, com status 400.
-    const fromService = await act(admin, { action: 'preview_bundle' });
-    assert.equal(fromService.status, 400);
-    assert.equal(await message(fromService), 'Integração não encontrada.');
+    await parent.update({ status: 'cancelled' });
+    assert.equal((await get('', admin)).status, 409);
   } finally {
+    await parent.delete();
     await Promise.all(Object.keys(only).map((key) => authAdmin.deleteUser(`routes-form-${key}`).catch(() => {})));
   }
 });
@@ -366,4 +378,593 @@ test('accountant methods enforce identity and permission before privileged files
     assert.equal((await accountant[method](request(method, path), context)).status, 401);
     assert.equal((await accountant[method](request(method, path, nobody), context)).status, 403);
   }
+});
+
+test('admissão interna limita lista, cursor, detalhes, documentos e alterações à unidade e ao workspace', async () => {
+  const routes = {
+    '': await import('../../src/app/api/hr/onboarding/[id]/route.ts'),
+    'aso-workflow': await import('../../src/app/api/hr/onboarding/[id]/aso-workflow/route.ts'),
+    'integration': await import('../../src/app/api/hr/onboarding/[id]/integration/route.ts'),
+    'probation': await import('../../src/app/api/hr/onboarding/[id]/probation/route.ts'),
+    'training': await import('../../src/app/api/hr/onboarding/[id]/training/route.ts'),
+    'pj-workflow': await import('../../src/app/api/hr/onboarding/[id]/pj-workflow/route.ts'),
+    'aso-guide': await import('../../src/app/api/hr/onboarding/[id]/aso-guide/route.tsx'),
+    'accountant-form': await import('../../src/app/api/hr/onboarding/[id]/accountant-form/route.tsx'),
+    'accountant-workflow': accountant,
+    'signature-documents': signatures,
+  };
+  const list = await import('../../src/app/api/hr/onboarding/route.ts');
+  const uid = 'routes-scoped-hr';
+  const token = await actor(uid, { permissions: { hr: { formalization: { view: true } } } });
+  await dbAdmin.collection('users').doc(uid).update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a', 'c', 'd', 'e'] });
+  const processes = hrDbAdmin.collection('onboardingProcesses');
+  const data = { status: 'completed', createdAt: '2026-01-01', unitId: 'a', workspaceId: 'coala', candidateName: 'Sintético' };
+  const refs = ['allowed', 'foreign', 'other', 'legacy'].map(key => processes.doc('a82-' + key));
+  const [allowed, foreign, other, legacy] = refs;
+  const base = '/api/hr/onboarding';
+  const call = (ref, path, method, body) => routes[path][method](
+    request(method, base + '/' + ref.id + '/' + path + (path === 'aso-workflow' ? '?view=workflow' : ''), token, body), { params: Promise.resolve({ id: ref.id }) });
+  try {
+    await allowed.set(data);
+    await legacy.set({ unitId: 'a', status: 'completed', createdAt: '2026-01-02' });
+    await foreign.set({ ...data, workspaceId: 'other', candidateName: 'PROTEGIDO' });
+    await other.set({ ...data, unitId: 'b', candidateName: 'PROTEGIDO' });
+    for (const ref of [foreign, other, legacy]) {
+      const original = (await ref.get()).data();
+      for (const [path, route] of Object.entries(routes)) {
+        for (const method of ['GET', 'PATCH', 'POST']) {
+          if (!route[method]) continue;
+          const body = method === 'GET' ? undefined : path === 'pj-workflow' ? { action: 'approve_registration' }
+            : !path ? { action: 'cancel' } : { action: path === 'signature-documents' ? 'send' : 'add', label: 'Treino' };
+          const response = await call(ref, path, method, body);
+          assert.equal(response.status, !path && method === 'PATCH' ? 403 : 404, method + ' ' + path);
+          assert.doesNotMatch(await response.text(), /PROTEGIDO/);
+        }
+      }
+      assert.deepEqual((await ref.get()).data(), original);
+      const cursor = await list.GET(request('GET', base + '?scope=completed&cursorId=' + ref.id, token), none);
+      assert.equal(cursor.status, 409);
+    }
+    for (const suffix of ['', '?scope=completed']) {
+      const result = await list.GET(request('GET', base + suffix, token), none);
+      assert.equal(result.status, 200);
+      const page = await result.json();
+      assert.deepEqual(page.processes.filter(p => p.id.startsWith('a82-')).map(p => p.id), [allowed.id]);
+      assert.doesNotMatch(JSON.stringify(page), /PROTEGIDO|a82-foreign|a82-other/);
+    }
+    const activeA = processes.doc('a82-active-a');
+    const activeE = processes.doc('a82-active-e');
+    refs.push(activeA, activeE);
+    await activeA.set({ ...data, status: 'active', currentStage: 'accountant' });
+    const patch = await call(activeA, '', 'PATCH', { action: 'update_expected_admission_date', expectedAdmissionDate: '2027-02-01' });
+    assert.equal(patch.status, 200);
+    assert.equal((await activeA.get()).get('expectedAdmissionDate'), '2027-02-01');
+    await activeE.set({ ...data, status: 'active', unitId: 'e' });
+    const active = await (await list.GET(request('GET', base + '?scope=active', token), none)).json();
+    assert.deepEqual(active.processes.filter(p => p.id.startsWith('a82-')).map(p => p.id), [activeE.id, activeA.id]);
+    const after = await (await list.GET(request('GET', base + '?scope=active&cursorId=' + activeE.id, token), none)).json();
+    assert.deepEqual(after.processes.filter(p => p.id.startsWith('a82-')).map(p => p.id), [activeA.id]);
+    const batch = hrDbAdmin.batch();
+    for (let i = 0; i < 43; i++) {
+      const hidden = processes.doc('a82-hidden-' + i);
+      refs.push(hidden);
+      batch.set(hidden, { ...data, workspaceId: 'other', createdAt: '2026-02-01' });
+    }
+    await batch.commit();
+    const paged = await (await list.GET(request('GET', base + '?scope=completed', token), none)).json();
+    assert.deepEqual(paged.processes.filter(p => p.id.startsWith('a82-')).map(p => p.id), [allowed.id]);
+    assert.equal(paged.pageInfo.completed.cursorId, allowed.id);
+    assert.equal(paged.pageInfo.completed.hasMore, false);
+    assert.equal((await call(allowed, '', 'GET')).status, 200);
+    assert.equal((await call(allowed, 'aso-workflow', 'GET')).status, 200);
+    assert.equal((await call(allowed, 'training', 'PATCH', { action: 'add', label: 'Treino' })).status, 200);
+    assert.equal((await allowed.get()).get('trainingItems').length, 1);
+  } finally {
+    await Promise.all(refs.map(ref => ref.delete()));
+    await authAdmin.deleteUser(uid);
+  }
+});
+
+test('cadastro limita projeção, escrita comercial e inativação por perfil e workspace', async () => {
+  const registry = await import('../../src/app/api/registry/[...path]/route.ts');
+  const token = await actor('routes-buy', { permissions: { purchasing: { view: true }, pricing: { view: true, simulate: true } } });
+  const editor = await actor('routes-editor', { permissions: { registration: { view: true, entities: { edit: true } } } });
+  const call = (method, path, who, body) => registry[method](request(method, '/api/registry/' + path, who, body),
+    { params: Promise.resolve({ path: path.split('/') }) });
+  const refs = ['local', 'foreign', 'legacy', 'missing'].map(key => dbAdmin.collection('entities').doc('a82-' + key));
+  const [local, foreign, legacy, missing] = refs;
+  try {
+    await local.set({ id: 'wrong', name: 'Local', workspaceId: 'coala', document: 'PROTEGIDO', secret: 'privado' });
+    await foreign.set({ name: 'Fora', workspaceId: 'outro' });
+    await legacy.set({ name: 'Legado' });
+    const read = await call('GET', 'entities/' + local.id, token);
+    assert.deepEqual(await read.json(), { id: local.id, name: 'Local' });
+    const all = await (await call('GET', 'entities', admin)).json();
+    assert.deepEqual(all.filter(row => row.id.startsWith('a82-')), [{ id: local.id, name: 'Local', document: 'PROTEGIDO' }]);
+    for (const ref of [foreign, legacy, missing]) {
+      const before = (await ref.get()).data();
+      for (const method of ['GET', 'DELETE']) assert.equal((await call(method, 'entities/' + ref.id, admin)).status, 404);
+      assert.deepEqual((await ref.get()).data(), before);
+    }
+    assert.equal((await call('GET', 'competitors', token)).status, 200);
+    for (const resource of ['competitors', 'products', 'base-products', 'entities']) {
+      for (const method of ['POST', 'PATCH', 'DELETE']) {
+        assert.equal((await call(method, resource + '/' + local.id, token, {})).status, 403, method + ' ' + resource);
+      }
+    }
+    assert.equal((await call('POST', 'entities', admin, { name: 'X', workspaceId: 'other' })).status, 400);
+    assert.equal((await call('PATCH', 'entities/' + local.id, admin, { workspaceId: 'other' })).status, 400);
+    assert.equal((await call('PATCH', 'entities/' + local.id, editor, { status: 'inactive' })).status, 403);
+    assert.equal((await local.get()).get('status'), undefined);
+    for (const fields of [{ status: 'inactive' }, { inactivatedBy: 'fake' }, { inactivatedAt: 'fake' }]) {
+      assert.equal((await call('POST', 'entities', admin, { name: 'X', ...fields })).status, 400);
+    }
+    const forged = { status: 'inactive', inactivatedAt: 'fake', inactivatedBy: 'fake' };
+    assert.equal((await call('PATCH', 'entities/' + local.id, admin, forged)).status, 200);
+    const inactive = (await local.get()).data();
+    assert.equal(inactive.inactivatedBy, 'routes-admin');
+    assert.ok(Number.isFinite(Date.parse(inactive.inactivatedAt)));
+    assert.equal((await call('PATCH', 'entities/' + local.id, editor, { ...forged, name: 'Editada' })).status, 200);
+    assert.equal((await local.get()).get('name'), 'Editada');
+    assert.equal((await local.get()).get('inactivatedBy'), inactive.inactivatedBy);
+    assert.equal((await call('DELETE', 'entities/' + local.id, admin)).status, 200);
+    assert.equal((await local.get()).get('inactivatedAt'), inactive.inactivatedAt);
+    await local.update({ status: 'active' });
+    assert.equal((await call('DELETE', 'entities/' + local.id, admin)).status, 200);
+    assert.equal((await local.get()).get('status'), 'inactive');
+  } finally {
+    await Promise.all(refs.map(ref => ref.delete()));
+    await authAdmin.deleteUser('routes-buy');
+    await authAdmin.deleteUser('routes-editor');
+  }
+});
+
+test('PJ sem unidade exige acesso total e só bloqueia duplicidade no workspace autenticado', async () => {
+  assert.ok(!process.env.RESEND_API_KEY);
+  const processes = hrDbAdmin.collection('onboardingProcesses');
+  const company = dbAdmin.collection('dp_units').doc('a82-company');
+  const providerCnpj = '11222333000181';
+  const data = { employmentRelationshipType: 'pj', providerCnpj, providerLegalName: 'Empresa sintética',
+    candidateEmail: 'pj@example.test', employerUnitId: company.id, contractStartDate: '2027-02-01',
+    termType: 'indefinite', monthlyValue: 100, paymentDay: 1, serviceItems: [{ front: 'Teste', deliverable: 'Simulação' }] };
+  const list = await import('../../src/app/api/hr/onboarding/route.ts');
+  const pj = await import('../../src/app/api/hr/onboarding/[id]/pj-workflow/route.ts');
+  const base = '/api/hr/onboarding';
+  const create = who => list.POST(request('POST', base, who, data), none);
+  const limited = await actor('a82-unit-only', { permissions: { hr: { formalization: { view: true } } } });
+  const user = dbAdmin.collection('users').doc('a82-unit-only');
+  await user.update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+  const refs = [company, user, dbAdmin.collection('profiles').doc(user.id), processes.doc('a82-pj-other'), processes.doc('a82-pj-legacy')];
+  try {
+    await company.set({ name: 'Sintética', cnpj: '12345678000195' });
+    await refs[3].set({ providerCnpj, workspaceId: 'other', status: 'active' });
+    await refs[4].set({ providerCnpj, status: 'active' });
+    assert.equal((await create(limited)).status, 403);
+    const response = await create(admin);
+    assert.equal(response.status, 201);
+    const { process: created } = await response.json();
+    refs.push(processes.doc(created.id));
+    assert.equal(created.workspaceId, 'coala');
+    assert.equal(created.unitId, undefined);
+    const read = who => pj.GET(request('GET', base + '/' + created.id + '/pj-workflow', who), { params: Promise.resolve({ id: created.id }) });
+    assert.equal((await read(limited)).status, 404);
+    assert.equal((await read(admin)).status, 200);
+    assert.equal((await create(admin)).status, 409);
+  } finally {
+    await Promise.all(refs.map(ref => ref.delete()));
+    await authAdmin.deleteUser(user.id);
+  }
+});
+
+test('visibilidade documental é consultável pelo RH editor e alterável apenas pela administração padrão', async () => {
+  const visibility = await import('../../src/app/api/hr/employee-documents/visibility/route.ts');
+  const path = '/api/hr/employee-documents/visibility';
+  const call = (method, who, body) => visibility[method](request(method, path, who, body), none);
+  const config = hrDbAdmin.collection('schema').doc('field_map');
+  const audit = config.collection('audit');
+  const users = ['a83-hr', 'a83-recruiter', 'a83-fields', 'a83-users'];
+  const profiles = [{ dp: { collaborators: { edit: true } } }, { recruitment: { manage: true } },
+    { dp: { settings: { manageFieldVisibility: true } } }, { settings: { manageUsers: true } }];
+  const original = (await config.get()).data();
+  const logs = await audit.get();
+  const known = new Set(logs.docs.map(doc => doc.id));
+  try {
+    assert.equal((await call('GET', null)).status, 401);
+    const allowed = await call('GET', admin);
+    assert.equal(allowed.status, 200);
+    const { documentVisibility } = await allowed.json();
+    const input = { ...documentVisibility, categories: { ...documentVisibility.categories, admission: 'confidential' } };
+    for (const [i, uid] of users.entries()) {
+      const who = await actor(uid, { permissions: profiles[i] });
+      const result = await call('GET', who);
+      assert.equal(result.status, i === 0 ? 200 : 403, uid);
+      if (i !== 0) assert.doesNotMatch(await result.text(), /documentVisibility|confidential/);
+      assert.equal((await call('PUT', who, input)).status, 403, uid);
+    }
+    assert.equal((await call('PUT', admin, { categories: {} })).status, 400);
+    assert.deepEqual((await config.get()).data(), original);
+    assert.equal((await audit.get()).size, logs.size);
+    assert.equal((await call('PUT', admin, input)).status, 200);
+    const saved = await config.get();
+    assert.equal(saved.get('document_visibility.categories.admission'), 'confidential');
+    assert.equal(saved.get('updated_by'), 'routes-admin');
+    const added = (await audit.get()).docs.filter(doc => !known.has(doc.id));
+    assert.equal(added.length, 1);
+    assert.equal(added[0].get('actorId'), 'routes-admin');
+  } finally {
+    if (original) await config.set(original); else await config.delete();
+    for (const doc of (await audit.get()).docs) if (!known.has(doc.id)) await doc.ref.delete();
+    for (const uid of users) {
+      await authAdmin.deleteUser(uid).catch(() => {});
+      await Promise.all(['users', 'profiles'].map(name => dbAdmin.collection(name).doc(uid).delete()));
+    }
+  }
+});
+
+test('Registry restringe detalhe, conclusão, cancelamento e níveis de estoque por unidade e ambiente', async () => {
+  const registry = await import('../../src/app/api/registry/[...path]/route.ts');
+  const who = 'a83-stock';
+  const operator = await actor(who, { permissions: { stock: { view: true, stockCount: { view: true, perform: true } },
+    registration: { baseProducts: { edit: true, add: true } } } });
+  const user = dbAdmin.collection('users').doc(who);
+  await user.update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+  const call = (method, path, token, body) => registry[method](request(method, '/api/registry/' + path, token, body),
+    { params: Promise.resolve({ path: path.split('/') }) });
+  const count = dbAdmin.collection('stockAuditSessions').doc('a83-session');
+  const base = dbAdmin.collection('baseProducts').doc('a83-base');
+  const countPath = 'stock-audit/' + count.id;
+  const basePath = 'base-products/' + base.id;
+  const session = { workspaceId: 'coala', kioskId: 'a', kioskName: 'Unidade A', status: 'pending_review', auditedBy: { userId: who, username: 'Teste' },
+    startedAt: '2026-12-19', quantityContractVersion: 2, items: [], secret: 'PROTEGIDO' };
+  const kioskA = dbAdmin.collection('kiosks').doc('a');
+  const kioskB = dbAdmin.collection('kiosks').doc('b');
+  const starter = await actor('a83-start', { permissions: { stock: { audit: { start: true } } } });
+  try {
+    await dbAdmin.collection('users').doc('a83-start').update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a'] });
+    await kioskA.set({ workspaceId: 'coala' });
+    await kioskB.set({ workspaceId: 'other' });
+    for (const extra of [{ workspaceId: 'other' }, { kioskId: 'b' }, { workspaceId: null }]) {
+      await count.set({ ...session, ...extra });
+      const denied = await call('GET', countPath, operator);
+      assert.equal(denied.status, 404);
+      assert.doesNotMatch(await denied.text(), /PROTEGIDO/);
+    }
+    await count.set(session);
+    const read = await call('GET', countPath, operator);
+    assert.equal(read.status, 200);
+    assert.doesNotMatch(await read.text(), /PROTEGIDO/);
+    assert.equal((await call('PATCH', countPath, operator, { status: 'completed', quantityContractVersion: 2, measuredItems: [] })).status, 403);
+    assert.equal((await call('DELETE', countPath, operator)).status, 403);
+    assert.deepEqual((await count.get()).data(), session);
+    const mobile = await import('../../src/features/stock-count/mobile-count.server.ts');
+    const mobileActor = { decoded: { uid: who }, userDoc: { id: who, username: 'Teste', unitAccessScope: 'all' },
+      workspace_id: 'coala', isDefaultAdmin: false, permissions: { app: { stockCount: { perform: true } } } };
+    const previous = Array.from({ length: 201 }, (_, i) => dbAdmin.collection('kiosks').doc('0-a83-' + i));
+    try {
+      const batch = dbAdmin.batch();
+      for (const ref of previous) batch.set(ref, { workspaceId: 'other' });
+      await batch.commit();
+      const context = await mobile.loadMobileCountContext(mobileActor);
+      assert.ok(context.openSessions.some(s => s.id === count.id));
+      assert.ok(context.units.some(u => u.id === 'a'));
+      assert.ok(context.units.every(u => !u.id.startsWith('0-a83-')));
+    } finally {
+      const cleanup = dbAdmin.batch();
+      for (const ref of previous) cleanup.delete(ref);
+      await cleanup.commit();
+    }
+    await kioskA.update({ workspaceId: 'other' });
+    await assert.rejects(mobile.startMobileCount({ kioskId: 'a' }, mobileActor), /indisponível/);
+    assert.equal((await mobile.loadMobileCountContext(mobileActor)).openSessions.some(s => s.id === count.id), false);
+    assert.deepEqual((await count.get()).data(), session);
+    await kioskA.update({ workspaceId: 'coala' });
+    const { buildCountItemsFromSources } = await import('../../src/features/stock-count/session-builder.server.ts');
+    const items = buildCountItemsFromSources([{ id: 'lot', kioskId: 'a', productId: 'p', lotNumber: 'BATCH',
+      expiryDate: '', quantity: 3, cost: 10 }], new Map([['p', { id: 'p', baseName: 'Produto', brand: 'TEST',
+      packageType: 'Bag', packageSize: 5, unit: 'L', category: 'Volume', defaultCountingUnit: 'package' }]]), new Map());
+    await count.set({ ...session, items, auditedBy: { userId: 'a83-start', username: 'Teste' } });
+    const beforeInvalid = (await count.get()).data();
+    const missingCount = await call('PATCH', countPath, starter, { quantityContractVersion: 2,
+      measuredItems: [{ lotId: items[0].lotId }] });
+    assert.equal(missingCount.status, 409);
+    assert.match((await missingCount.json()).error, /measuredItems/);
+    assert.deepEqual((await count.get()).data(), beforeInvalid);
+    const invalidCount = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
+      measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: -1, exits: [], entries: [] } }] });
+    assert.equal(invalidCount.status, 409);
+    assert.match((await invalidCount.json()).error, /item 1.*Revise/);
+    assert.deepEqual((await count.get()).data(), beforeInvalid);
+    const unknownField = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
+      measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: 1, exits: [], entries: [
+        { id:'one', reason:'ok', valueInCountUnit:1, syntheticUnknownKey:true },
+      ] } }] });
+    assert.equal(unknownField.status, 409);
+    const message = (await unknownField.json()).error;
+    assert.match(message, /item 1.*entradas.*Revise/);
+    assert.doesNotMatch(message, /syntheticUnknownKey/);
+    assert.deepEqual((await count.get()).data(), beforeInvalid);
+    await count.update({ quantityContractVersion: 1 });
+    const beforeLegacy = (await count.get()).data();
+    const legacyCount = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
+      measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: 3, exits: [], entries: [] } }] });
+    assert.equal(legacyCount.status, 409);
+    assert.match((await legacyCount.json()).error, /reinicie explicitamente/);
+    assert.deepEqual((await count.get()).data(), beforeLegacy);
+    await count.set({ ...session, items, auditedBy: { userId: 'a83-start', username: 'Teste' } });
+    const draft = await call('PATCH', countPath, starter, { quantityContractVersion: 2, status: 'pending_review',
+      measuredItems: [{ lotId: items[0].lotId, counted: { finalValueInCountUnit: 3, exits: [], entries: [] } }] });
+    assert.equal(draft.status, 200, await draft.text());
+    assert.equal((await count.get()).get('status'), 'pending_review');
+    const levels = { a: { min: 1 }, b: { min: 99 } };
+    const product = { name: 'Teste', workspaceId: 'coala', stockLevels: levels, replenishmentPreview: levels };
+    await base.set(product);
+    const detail = await (await call('GET', basePath, operator)).json();
+    assert.deepEqual(detail.stockLevels, { a: levels.a });
+    assert.deepEqual((await (await call('GET', basePath, admin)).json()).stockLevels, detail.stockLevels);
+    assert.equal((await call('PATCH', basePath, admin, { stockLevels: { b: { min: 2 } } })).status, 400);
+    assert.deepEqual(detail.replenishmentPreview, { a: levels.a });
+    const list = await (await call('GET', 'base-products', operator)).json();
+    assert.deepEqual(list.find(doc => doc.id === base.id).stockLevels, detail.stockLevels);
+    assert.equal((await call('POST', 'base-products', operator, { name: 'X' })).status, 403);
+    const created = await call('POST', 'base-products', admin, { name: 'Teste A83', stockLevels: { a: levels.a } });
+    assert.equal(created.status, 201);
+    const receipt = await created.json();
+    const createdRef = dbAdmin.collection('baseProducts').doc(receipt.id);
+    try {
+      assert.equal(receipt.recalculation, undefined);
+      assert.equal((await createdRef.get()).get('workspaceId'), 'coala');
+      assert.equal((await createdRef.get()).get('stockLevels.b'), undefined);
+    } finally {
+      await createdRef.delete();
+    }
+    assert.equal((await call('PATCH', basePath, operator, { stockLevels: { a: { min: 2 } } })).status, 403);
+    assert.equal((await call('PATCH', basePath, operator, { 'stockLevels.b.min': 2 })).status, 400);
+    assert.deepEqual((await base.get()).data(), product);
+    await base.update({ stockLevels: { a: levels.a } });
+    const accepted = await call('PATCH', basePath, admin, { stockLevels: { a: { min: 3 } } });
+    assert.equal(accepted.status, 200);
+    assert.equal((await accepted.json()).recalculation, undefined);
+    assert.deepEqual((await base.get()).get('replenishmentPreview.b'), levels.b);
+    await base.update({ workspaceId: 'other' });
+    for (const method of ['GET', 'PATCH', 'DELETE']) assert.equal((await call(method, basePath, admin,
+      method === 'PATCH' ? { name: 'Teste 2' } : undefined)).status, 404);
+    assert.equal((await base.get()).get('name'), 'Teste');
+  } finally {
+    await Promise.all([count.delete(), base.delete(), kioskA.delete(), kioskB.delete(),
+      dbAdmin.collection('users').doc('a83-start').delete(), dbAdmin.collection('profiles').doc('a83-start').delete(),
+      authAdmin.deleteUser('a83-start'), user.delete(), dbAdmin.collection('profiles').doc(who).delete(), authAdmin.deleteUser(who)]);
+  }
+});
+
+test('recálculo por insumo preserva nível externo e revalida a unidade ao gravar', async () => {
+  const { runMinimumStockRecalculation } = await import('../../src/lib/replenishment-recalculate.ts');
+  const ref = dbAdmin.collection('baseProducts').doc('synthetic83');
+  const kiosk = dbAdmin.collection('kiosks').doc('a');
+  const product = dbAdmin.collection('products').doc('synthetic83');
+  const scope = { workspaceId: 'coala', units: new Set(['a']) };
+  const calculate = (enabled = true) => runMinimumStockRecalculation(dbAdmin, new Date(), ref.id, enabled, scope);
+  try {
+    await kiosk.set({ workspaceId: 'coala' });
+    await ref.set({ workspaceId: 'coala', stockLevels: { a: { min: 1 }, b: { min: 99 } } });
+    for (const enabled of [true, false]) {
+      assert.equal((await calculate(enabled)).updated, 1);
+      const saved = await ref.get();
+      assert.deepEqual(saved.get('stockLevels.b'), { min: 99 });
+      assert.equal(saved.get('replenishmentPreview.b'), undefined);
+      assert.ok(saved.get((enabled ? 'stockLevels' : 'replenishmentPreview') + '.a.lastAutoCalculatedAt'));
+    }
+    const before = await ref.get();
+    await product.set({ workspaceId: 'other', baseProductId: ref.id });
+    await assert.rejects(calculate(), /Produto fora do ambiente/);
+    await product.delete();
+    await kiosk.update({ workspaceId: 'other' });
+    await assert.rejects(calculate(), /Unidade fora do ambiente/);
+    assert.deepEqual((await ref.get()).data(), before.data());
+    await ref.update({ workspaceId: 'other' });
+    await assert.rejects(calculate(), /Insumo fora do ambiente/);
+  } finally {
+    await Promise.all([ref.delete(), kiosk.delete(), product.delete()]);
+  }
+});
+
+test('abastecedor mantém 14 dias válidos se a primeira linha cronológica pertencer a outro ambiente', async () => {
+  const { runMinimumStockRecalculation } = await import('../../src/lib/replenishment-recalculate.ts');
+  const batch = dbAdmin.batch();
+  const refs = [];
+  function seed(collection, id, data) {
+    const ref = dbAdmin.collection(collection).doc(id);
+    refs.push(ref);
+    batch.set(ref, { workspaceId: 'coala', ...data });
+    return ref;
+  }
+  const base = seed('baseProducts', 'a83-history', { unit: 'un', stockLevels: { hub83: { min: 0 } } });
+  seed('dp_unitGroups', 'supply83', { suppliedGroupIds: ['stores83'] });
+  const units = new Set(['hub83', 'older83', 'newer83']);
+  for (const id of units) {
+    seed('kiosks', id, {});
+    seed('dp_units', id, { externalSource: 'kiosk', externalId: id, groupId: id === 'hub83' ? 'supply83' : 'stores83',
+      stockRole: id === 'hub83' ? 'supply' : 'commercial' });
+  }
+  for (const kioskId of ['older83', 'newer83']) {
+    for (let day = kioskId === 'older83' ? 1 : 2; day <= 14; day++) {
+      const key = kioskId + '_2026-12-' + String(day).padStart(2, '0');
+      seed('consumptionReports', 'cons_' + key, { kioskId, year: 2026, month: 12, day, status: 'completed',
+        results: [{ baseProductId: base.id, consumedQuantity: 2 }], consumptionQuality: { version: 1, issues: 0 } });
+      seed('salesReports', 'sales_' + key, { reconciliationStatus: 'verified', sourceCouponCount: 1, sourceRevenueCents: 100,
+        syncDiagnostics: { couponsReceived: 1, couponsCancelled: 0, couponsWithoutItems: 0, itemsUnmapped: 0, unmappedSkus: [] } });
+      seed('pdvSyncReconciliationStates', key, { status: 'verified', appliedMetrics: { couponCount: 1, revenueCents: 100 } });
+    }
+  }
+  async function calculate() {
+    await runMinimumStockRecalculation(dbAdmin, new Date('2026-12-15T12:00:00Z'), base.id, true, { workspaceId: 'coala', units });
+    return (await base.get()).get('stockLevels.hub83');
+  }
+  const foreign = dbAdmin.collection('consumptionReports').doc('cons_external83');
+  try {
+    await batch.commit();
+    const baseline = await calculate();
+    assert.equal(baseline.validDays, 14);
+    assert.ok(baseline.min > 0);
+    await foreign.set({ workspaceId: 'other', kioskId: 'newer83', year: 2026, month: 11, day: 30 });
+    const mixed = await calculate();
+    assert.equal(mixed.validDays, 14);
+    assert.deepEqual(mixed, baseline);
+  } finally {
+    const cleanup = dbAdmin.batch();
+    for (const ref of [...refs, foreign]) cleanup.delete(ref);
+    await cleanup.commit();
+  }
+});
+
+test('A8.4 restringe as 15 operações por ação, ambiente e unidade sem gravar nas recusas', async () => {
+  const { financialDbAdmin: db } = await import('../../src/lib/firebase-financial-admin.ts');
+  const closure = db.collection('cashClosures').doc('a84-day');
+  const invoice = db.collection('financialInboxMessages').doc('a84-inbox');
+  const expense = db.collection('expenses').doc('a84-expense');
+  const uid = 'a84-operator';
+  const token = await actor(uid, { permissions: { financial: { view: true, cashClosures: { view: true, adjustExpected: true },
+    cashDeposits: { adjust: true }, inbox: { view: true, discard: true, analyze: true },
+    expenses: { edit: true }, paymentRequests: { view: true, create: true } } } });
+  const user = dbAdmin.collection('users').doc(uid);
+  await user.update({ unitAccessScope: 'selected', unitAccessUnitIds: ['a84-local'] });
+  const calls = [
+    ['cash-closures', 'GET'], ['cash-closures/overview', 'GET'], ['cash-closures/months', 'GET'],
+    ['cash-closures/[closureId]/audit', 'GET'], ['cash-closures/[closureId]/expected-adjustment', 'POST'],
+    ['cash-closures/[closureId]/expected-adjustment', 'DELETE'], ['cash-closures/[closureId]/split-deposit', 'POST'],
+    ['inbox', 'GET'], ['inbox/settings', 'GET'], ['inbox/settings', 'PUT'], ['inbox/[id]', 'GET'],
+    ['inbox/[id]', 'PATCH'], ['inbox/[id]/restore', 'POST'], ['inbox/[id]/payment', 'POST'], ['inbox/[id]/analyze', 'POST'],
+  ];
+  async function call([path, method], credential, body) {
+    const route = await import('../../src/app/api/financial/' + path + '/route.ts');
+    const params = { closureId: closure.id, id: invoice.id };
+    const url = '/api/financial/' + path.replace('[closureId]', closure.id).replace('[id]', invoice.id);
+    return route[method](request(method, url, credential, body), { params: Promise.resolve(params) });
+  }
+  try {
+    const protectedData = { workspaceId: 'elsewhere', secret: 'A84-PRIVATE' };
+    await closure.set({ ...protectedData, kioskId: 'a84-local' });
+    await invoice.set({ ...protectedData, status: 'linked', linkedExpenseId: expense.id });
+    const initial = await Promise.all([closure.get(), invoice.get()]);
+    for (const pair of calls) {
+      for (const [credential, expected] of [[undefined, 401], [nobody, 403], ...(pair[0].includes('[') ? [[admin, 404]] : [])]) {
+        const response = await call(pair, credential);
+        assert.equal(response.status, expected, pair.join(' ') + ' ' + expected);
+        assert.doesNotMatch(await response.text(), /A84-PRIVATE/);
+      }
+    }
+    assert.equal((await call(calls[9], token, {})).status, 403);
+    for (const doc of initial) assert.ok(doc.updateTime.isEqual((await doc.ref.get()).updateTime));
+    await closure.update({ workspaceId: 'coala', kioskId: 'outside' });
+    for (const pair of calls.slice(3, 7)) assert.equal((await call(pair, token)).status, 404);
+    await closure.update({ kioskId: 'a84-local' });
+    assert.equal((await call(calls[3], token)).status, 200);
+    assert.equal((await call(calls[8], token)).status, 200);
+    await invoice.update({ workspaceId: 'coala' });
+    await expense.set({ workspaceId: 'coala', unitId: 'outside', status: 'pending', secret: 'A84-PRIVATE' });
+    const before = await Promise.all([invoice.get(), expense.get()]);
+    const refused = await call(calls[13], token, { scheduledFor: '2030-12-01' });
+    assert.equal(refused.status, 404);
+    assert.doesNotMatch(await refused.text(), /A84-PRIVATE/);
+    for (const doc of before) assert.ok(doc.updateTime.isEqual((await doc.ref.get()).updateTime));
+    assert.equal((await db.collection('bankPaymentRequests').doc('inbox_' + invoice.id).get()).exists, false);
+    const { boletoFixture } = await import('../helpers/boleto-fixture.ts');
+    const { validatePaymentCliAction } = await import('../../scripts/financial/payment-cli-contract.ts');
+    const scheduledFor = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const barcode = boletoFixture(scheduledFor, 1500);
+    const body = { scheduledFor, beneficiaryDocument: '11222333000181', barcode };
+    await expense.update({ unitId: 'a84-local', paymentState: 'pending', paymentMethod: 'single', totalValue: 15, dueDate: scheduledFor });
+    await invoice.update({ classification: { barcode, dueDate: scheduledFor, amountCents: 1500 } });
+    const unchanged = await invoice.get();
+    const invalidReview = await call(calls[11], token, { status: 'ignored' });
+    assert.equal(invalidReview.status, 409);
+    assert.doesNotMatch(await invalidReview.text(), /A84-PRIVATE|Error:|stack/);
+    const incomplete = await call(calls[13], token, { scheduledFor });
+    assert.equal(incomplete.status, 400);
+    assert.doesNotMatch(await incomplete.text(), /A84-PRIVATE|Error:|stack/);
+    assert.ok(unchanged.updateTime.isEqual((await invoice.get()).updateTime));
+    const ok = await call(calls[13], token, body);
+    assert.equal(ok.status, 200, await ok.clone().text());
+    const { request: order } = await ok.json();
+    assert.equal(order.sourceId, invoice.id);
+    assert.equal(order.idempotencyKey, undefined);
+    validatePaymentCliAction({ request: order, action: 'authorize', amountCents: 1500, expenseId: expense.id, ...body });
+    const ref = db.collection('bankPaymentRequests').doc(order.id);
+    const saved = await ref.get();
+    assert.equal(saved.get('status'), 'awaiting_financial_authorization');
+    const repeated = await call(calls[13], token, body);
+    assert.equal(repeated.status, 200, await repeated.clone().text());
+    assert.equal((await repeated.json()).request.id, order.id);
+    await expense.update({ unitId: 'outside' });
+    const deniedRepeat = await call(calls[13], token, body);
+    assert.equal(deniedRepeat.status, 404);
+    assert.ok(saved.updateTime.isEqual((await ref.get()).updateTime));
+    await ref.delete();
+  } finally {
+    await Promise.all([closure.delete(), invoice.delete(), expense.delete(), user.delete(), dbAdmin.collection('profiles').doc(uid).delete(), authAdmin.deleteUser(uid)]);
+  }
+});
+
+test('Cadastro exige ambiente explícito em produtos, concorrentes e categorias nos quatro métodos', async () => {
+  const registry = await import('../../src/app/api/registry/[...path]/route.ts');
+  const call = (method, path, who, body) => registry[method](request(method, '/api/registry/' + path, who, body),
+    { params: Promise.resolve({ path: path.split('/') }) });
+  for (const [resource, collection] of [['products','products'], ['competitors','concorrentes'], ['operational-categories','operationalItemCategories']]) {
+    const ref = dbAdmin.collection(collection).doc('cad-outside');
+    const path = resource + '/' + ref.id;
+    try {
+      await ref.set({ workspaceId: 'other', name: 'segregado' });
+      assert.equal((await call('GET', path, admin)).status, 404);
+      assert.equal((await call('PATCH', path, admin, { name: 'changed' })).status, 404);
+      assert.equal((await call('DELETE', path, admin)).status, 404);
+      assert.equal((await ref.get()).get('name'), 'segregado');
+      assert.equal((await call('POST', resource, admin, { workspaceId: 'other' })).status, 400);
+      assert.equal((await call('PATCH', path, admin, { 'workspaceId.value': 'coala' })).status, 400);
+      assert.equal((await call('GET', path + '/extra', admin)).status, 404);
+      const list = await call('GET', resource, admin);
+      assert.equal(list.status, 200);
+      assert.doesNotMatch(await list.text(), /segregado/);
+      const created = await call('POST', resource, admin, { name: 'Autorizado' });
+      assert.ok([200,201].includes(created.status), resource + ' ' + created.status);
+      const { id } = await created.json();
+      assert.ok(id);
+      const createdPath = resource + '/' + id;
+      assert.equal((await call('PATCH', createdPath, admin, { name: 'Local' })).status, 200);
+      assert.equal((await call('GET', createdPath, admin)).status, 200);
+      assert.equal((await call('DELETE', createdPath, admin)).status, 200);
+      assert.equal((await dbAdmin.collection(collection).doc(id).get()).exists, false);
+    } finally { await ref.delete(); }
+  }
+});
+
+test('Cadastro verifica sessão, perfil limitado, ID canônico e autoria de categoria', async () => {
+  const registry = await import('../../src/app/api/registry/[...path]/route.ts');
+  const call = (method, path, token, body) => registry[method](request(method, '/api/registry/' + path, token, body),
+    { params: Promise.resolve({ path: path.split('/') }) });
+  const viewer = await actor('cad-pricing-view', { permissions: { pricing: { view: true } } });
+  const ref = dbAdmin.collection('concorrentes').doc('cad-id-source');
+  const cat = dbAdmin.collection('operationalItemCategories').doc('a8-new-category');
+  try {
+    await ref.set({ name: 'cad-legacy-name' });
+    for (const method of ['GET','POST','PATCH','DELETE']) {
+      const path = method === 'POST' ? 'competitors' : 'competitors/' + ref.id;
+      const body = method === 'GET' ? undefined : { name: 'test' };
+      assert.equal((await call(method, path, undefined, body)).status, 401);
+      const rejected = await call(method, path, nobody, body);
+      assert.equal(rejected.status, 403);
+      assert.equal(typeof (await rejected.json()).error.message, 'string');
+      if (method !== 'GET') assert.equal((await call(method, path, viewer, body)).status, 403);
+      if (method !== 'POST') assert.equal((await call(method, path, admin, body)).status, 404);
+    }
+    assert.deepEqual((await ref.get()).data(), { name: 'cad-legacy-name' });
+    await ref.set({ workspaceId: 'coala', name: 'cad-source', id: 'wrong-id' });
+    const list = await (await call('GET', 'competitors', viewer)).json();
+    assert.equal(list.find(row => row.name === 'cad-source').id, ref.id);
+    assert.equal((await (await call('GET', 'competitors/' + ref.id, viewer)).json()).id, ref.id);
+    const change = await call('PATCH', 'operational-categories/' + cat.id, admin, { name: 'category', createdBy: 'fake', createdAt: 'fake' });
+    assert.equal(change.status, 200);
+    const saved = await cat.get();
+    assert.equal(saved.get('workspaceId'), 'coala');
+    assert.equal(saved.get('createdBy'), 'routes-admin');
+    assert.notEqual(saved.get('createdAt'), 'fake');
+  } finally { await ref.delete(); await cat.delete(); }
 });

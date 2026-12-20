@@ -1,5 +1,9 @@
 # Formulários: modelos, execução e tarefas geradas
 
+## A8.5 · Análise de formulários
+
+As 33 operações de análise interativas conferem usuário ativo, permissão da ação e ambiente antes do serviço. Ações de exportação, manutenção, taxonomia, retenção e resolução permanecem separadas. Identificadores da rota são conferidos antes de consultar documentos. Os jobs conservam seus contratos próprios. O tratamento de erros desconhecidos evita devolver a mensagem interna do servidor. Não foram incluídos novos agendamentos ou consultas periódicas.
+
 **Compatibilidade:** guia trazido do levantamento `3f64b3cc` e adaptado à main `70aaab65`. Resultados históricos citados não são homologação desta versão; ver [integração documental](../main-map-integration.md).
 
 **Estado:** rastreamento estático concluído na base `3f64b3c`, atualizado em 2026-09-26. Entradas, sequência, dados, controles e efeitos estão descritos abaixo e nos subfluxos vinculados. Verificação integrada pendente; comportamento implementado não equivale a regra aprovada.

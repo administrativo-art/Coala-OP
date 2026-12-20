@@ -95,7 +95,7 @@ export function taxonomyErrorResponse(error: unknown, fallback: string) {
   }
 
   return NextResponse.json(
-    { error: error instanceof Error ? error.message : fallback },
+    { error: fallback },
     { status: 403 }
   );
 }

@@ -1,17 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { formalizationPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from "next/server";
 
 import { getIntegrationTemplateVersion } from "@/features/hr/integration/server";
-import { assertFormalizationAccess } from "@/features/hr/lib/server-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ templateId: string; version: string }> },
-) {
+export const GET = secureRoute(employeeRoute<{ params: Promise<{ templateId: string; version: string }> }>(
+  "GET", "/api/hr/integration-templates/[templateId]/versions/[version]", "formalization.view", formalizationPermission("view"),
+), async ({ routeContext: { params } }) => {
   try {
-    await assertFormalizationAccess(request, "view");
     const { templateId, version: rawVersion } = await params;
     const versionNumber = Number(rawVersion);
     if (!Number.isInteger(versionNumber) || versionNumber < 1) {
@@ -26,4 +26,4 @@ export async function GET(
       { status: 403 },
     );
   }
-}
+});

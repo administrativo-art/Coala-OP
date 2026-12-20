@@ -1,5 +1,8 @@
+import { assertCardWorkspace } from "@/features/financial/card-statement-scope.server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
@@ -21,7 +24,6 @@ import {
 } from "@/features/financial/lib/card-invoices";
 import { FINANCIAL_DRE_START_MONTH_KEY } from "@/features/financial/lib/constants";
 import { financialExpenseAccountingFields } from "@/features/financial/lib/expense-accounting-contract";
-import { requireUser } from "@/lib/auth-server";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { reportSystemError } from "@/lib/observability";
 
@@ -238,9 +240,12 @@ function appliedImportLine(
   };
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/financial/card-statements/import", "financial.card-statements.post",
+  actor => actor.isDefaultAdmin || (actor.permissions.financial.view && actor.permissions.financial.cardStatements.view && actor.permissions.financial.cardStatements.import),
+), async ({ security, request }) => {
   try {
-    const actor = await requireUser(request);
+    const actor = security.actor;
     const canImport = actor.isDefaultAdmin || (
       actor.permissions.financial?.view === true &&
       actor.permissions.financial?.cardStatements?.view === true &&
@@ -296,6 +301,8 @@ export async function POST(request: NextRequest) {
         transaction.get(statementRef),
         transaction.get(importRef),
       ]);
+      assertCardWorkspace(statementSnapshot);
+      assertCardWorkspace(importSnapshot);
       if (!importSnapshot.exists) throw new Error("IMPORT_PREVIEW_NOT_FOUND");
       const statementData = statementSnapshot.data() ?? {};
       const importData = importSnapshot.data() ?? {};
@@ -308,6 +315,12 @@ export async function POST(request: NextRequest) {
       ) throw new Error("IMPORT_PREVIEW_MISMATCH");
       const previousImportId = String(importData.previousImportId || importData.diff?.previousImportId || "") || null;
       const activeImportId = String(statementData.activeImportId || "") || null;
+      if (activeImportId && activeImportId !== input.importId) {
+        const prior = await transaction.get(statementRef.collection("imports").doc(activeImportId));
+        if (!prior.exists) throw new Error("IMPORT_PREVIEW_NOT_FOUND");
+        assertCardWorkspace(prior);
+      }
+      assertCardWorkspace(await transaction.get(statementRef.collection("events").doc(`import_${input.importId}`)));
       const expectedImportId = activeImportId && statementData.activeImportFileSha256 === input.fileSha256
         ? activeImportId
         : cardStatementImportId(input.statementKey, input.fileSha256, activeImportId);
@@ -392,6 +405,7 @@ export async function POST(request: NextRequest) {
           .limit(CARD_STATEMENT_HISTORY_PREFLIGHT_LIMIT)),
         ...linkedIds.map((id) => transaction.get(financialDbAdmin.collection("expenses").doc(id))),
       ]);
+      [...relevantSnapshot.docs, ...linkedSnapshots, ...cardStatementsSnapshot.docs].forEach(assertCardWorkspace);
       if (cardStatementsSnapshot.size >= CARD_STATEMENT_HISTORY_PREFLIGHT_LIMIT) {
         throw new Error("CARD_STATEMENT_HISTORY_PREFLIGHT_LIMIT_REACHED");
       }
@@ -505,6 +519,7 @@ export async function POST(request: NextRequest) {
         const competenceDate = timestamp(`${input.monthKey}-01`);
         const dueDate = timestamp(canonicalDueDate);
         const importFields = {
+        workspaceId: actor.workspace_id,
           ...financialExpenseAccountingFields({ competenceMonth: input.monthKey, competenceDate }),
           cardChargeDate: chargeDate,
           originalCardChargeDate: line.date,
@@ -551,7 +566,7 @@ export async function POST(request: NextRequest) {
           const isForecast = expense.provisionType === "forecast" && expense.status === "provisioned";
           if (isForecast) {
             const actualRef = financialDbAdmin.collection("expenses").doc(`card_actual_${line.fingerprint.replace(/[^a-zA-Z0-9_-]/g, "_")}`);
-            transaction.set(actualRef, {
+            transaction.create(actualRef, {
               ...inheritedExpenseFields(expense),
               description: financialChargeIdentity?.description || line.description || String(expense.description || "Despesa do cartão"),
               supplier: financialChargeIdentity?.supplier || line.supplier || String(expense.supplier || ""),
@@ -575,7 +590,7 @@ export async function POST(request: NextRequest) {
               ...importFields,
               createdAt: now,
               createdBy: actor.decoded.uid,
-            }, { merge: true });
+            });
             allocation = importedStatementAllocation(line, actualRef.id, input.monthKey, expense, financialChargeIdentity);
             transaction.set(expenseRef, {
               status: "reconciled",
@@ -645,7 +660,7 @@ export async function POST(request: NextRequest) {
             allocation = importedStatementAllocation(line, expenseRef.id, input.monthKey, historical.data, financialChargeIdentity);
             linked += 1;
           } else {
-            transaction.set(expenseRef, {
+            transaction.create(expenseRef, {
               description: financialChargeIdentity?.description || line.description,
               supplier: financialChargeIdentity?.supplier || line.supplier,
               notes: historicalRegistration
@@ -675,7 +690,7 @@ export async function POST(request: NextRequest) {
               ...importFields,
               createdAt: now,
               createdBy: actor.decoded.uid,
-            }, { merge: true });
+            });
             allocation = importedStatementAllocation(line, expenseRef.id, input.monthKey, financialChargeFields, financialChargeIdentity);
             created += 1;
           }
@@ -710,6 +725,7 @@ export async function POST(request: NextRequest) {
         ? "closed"
         : statementData.status === "closed" && hasRevisionChanges ? "open" : statementData.status === "paid" ? "paid" : "open";
       transaction.set(statementRef, {
+        workspaceId: actor.workspace_id,
         key: input.statementKey,
         monthKey: input.monthKey,
         accountId: input.accountId,
@@ -765,6 +781,7 @@ export async function POST(request: NextRequest) {
         ...(!statementSnapshot.exists ? { createdAt: now, createdBy: actor.decoded.uid } : {}),
       }, { merge: true });
       transaction.set(importRef, {
+        workspaceId: actor.workspace_id,
         status: excludedFingerprints.length ? "applied_with_exclusions" : "applied",
         registrationMode: input.registrationMode,
         appliedLines: [...activeAppliedByFingerprint.values()],
@@ -783,6 +800,7 @@ export async function POST(request: NextRequest) {
         }, { merge: true });
       }
       transaction.set(statementRef.collection("events").doc(`import_${input.importId}`), {
+        workspaceId: actor.workspace_id,
         type: "CARD_STATEMENT_VERSION_APPLIED",
         importId: input.importId,
         version: asNumber(importData.version),
@@ -844,4 +862,4 @@ export async function POST(request: NextRequest) {
     });
     return errorResponse("Não foi possível registrar os itens da fatura.", 500, reference.eventId);
   }
-}
+});

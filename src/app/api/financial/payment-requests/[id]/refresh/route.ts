@@ -1,39 +1,28 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth-server";
+import { NextResponse } from "next/server";
+import { paymentRequestSensitiveEnforcer } from "@/features/financial/payment-requests/sensitive-action-access.server";
 import { refreshPaymentRequest } from "@/features/financial/payment-requests/service.server";
 import { getInterBankingStatusProxyUrl } from "@/lib/integrations/inter/config.server";
 import { safeInterPaymentError } from "@/lib/integrations/inter/payment-error";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability/app-error";
+import { defineSecurityContract } from "@/lib/security/route-contract";
+import { secureRoute } from "@/lib/security/secure-route.server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type RouteContext = { params: Promise<{ id: string }> };
+const contract = defineSecurityContract({
+  schemaVersion: 1, id: "financial.payment-requests.refresh", version: 1,
+  surface: { method: "POST", path: "/api/financial/payment-requests/[id]/refresh" },
+  exposure: "authenticated", identity: { kind: "active-user" },
+  authorization: { kind: "permission", action: "financial.payment-requests.refresh" },
+  resourceScope: { kind: "unit" }, additionalGuarantees: ["workspace-scoped"],
+  input: { kind: "none" }, effects: { mode: "external", audit: "none" }, errorExposure: "sanitized",
+});
 
-export const POST = withApiErrorHandling<RouteContext>({
-  source: "api-financial",
-  operation: "refresh-inter-payment-status",
-  routeOrJob: "/api/financial/payment-requests/[id]/refresh",
-}, async (request: NextRequest, context) => {
-  const actor = await requireUser(request).catch((cause) => {
-    throw new AppError({
-      code: "INTER_PAYMENT_STATUS_AUTHENTICATION_REQUIRED",
-      kind: "AUTHENTICATION",
-      cause,
-    });
-  });
-  if (!actor.isDefaultAdmin && (
-    !actor.permissions.financial?.view
-    || !actor.permissions.financial?.paymentRequests?.view
-    || !actor.permissions.financial?.paymentRequests?.refresh
-  )) {
-    throw new AppError({
-      code: "INTER_PAYMENT_STATUS_FORBIDDEN",
-      kind: "AUTHORIZATION",
-      safeMessage: "Sem permissão para consultar o banco.",
-    });
-  }
-  const { id } = await context.params;
+export const POST = secureRoute({
+  contract, enforcer: paymentRequestSensitiveEnforcer(contract, "refresh"),
+}, async ({ request, security: { actor, resource } }) => {
+  const { id } = resource;
   const proxyUrl = getInterBankingStatusProxyUrl();
   if (proxyUrl) {
     const authorization = request.headers.get("authorization");
@@ -57,14 +46,17 @@ export const POST = withApiErrorHandling<RouteContext>({
         cause,
       });
     });
-    const body = await upstream.arrayBuffer();
-    return new NextResponse(body, {
-      status: upstream.status,
-      headers: {
-        "Cache-Control": "private, no-store",
-        "Content-Type": upstream.headers.get("content-type") || "application/json",
-      },
-    });
+    if (!upstream.ok) {
+      const kind = upstream.status === 401 ? "AUTHENTICATION"
+        : upstream.status === 403 ? "AUTHORIZATION"
+          : upstream.status === 404 ? "NOT_FOUND" : "TRANSIENT_EXTERNAL";
+      throw new AppError({ code: "INTER_PAYMENT_STATUS_PROXY_REJECTED", kind });
+    }
+    const body = await upstream.json().catch(() => null);
+    if (body?.request?.id !== id) {
+      throw new AppError({ code: "INTER_PAYMENT_STATUS_PROXY_INVALID", kind: "TRANSIENT_EXTERNAL" });
+    }
+    return NextResponse.json({ request: body.request }, { headers: { "Cache-Control": "private, no-store" } });
   }
   try {
     return NextResponse.json({
@@ -72,7 +64,8 @@ export const POST = withApiErrorHandling<RouteContext>({
         uid: actor.decoded.uid,
         email: actor.decoded.email,
         name: actor.userDoc.username,
-      }),
+        workspaceId: actor.workspace_id,
+      }, undefined, resource),
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (cause) {
     const safe = safeInterPaymentError(cause);

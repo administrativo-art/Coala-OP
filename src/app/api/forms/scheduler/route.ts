@@ -1,3 +1,7 @@
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { guardedRoute } from "@/lib/security/portal-route.server";
+import { currentWorkspaceMember } from "@/lib/security/workspace-membership.server";
+import { AppError } from "@/lib/observability/app-error";
 import { z } from "zod";
 import { timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
@@ -77,9 +81,9 @@ function canRunScheduler(context: SchedulerContext) {
   );
 }
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(guardedRoute("POST", "/api/forms/scheduler", async request => { const actor = await resolveSchedulerContext(request); if (!canRunScheduler(actor) || (actor.authMethod === "user" && !currentWorkspaceMember(actor))) throw new AppError({code:"SCHEDULER_DENIED",kind:"AUTHORIZATION"}); return actor; }, true), async ({ request, security }) => {
   try {
-    const context = await resolveSchedulerContext(request);
+    const context = security.actor;
     if (!canRunScheduler(context)) {
       return NextResponse.json(
         { error: "Sem permissão para gerar execuções recorrentes." },
@@ -133,4 +137,4 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-}
+});

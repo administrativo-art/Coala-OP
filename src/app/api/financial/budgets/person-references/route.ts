@@ -1,17 +1,21 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { budgetRoute } from "@/features/financial/budgets/route.server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { budgetActor, budgetError, assertBudgetPersonnelPermission } from "@/features/financial/budgets/access.server";
+import { budgetError, assertBudgetPersonnelPermission } from "@/features/financial/budgets/access.server";
 import { budgetIdSchema } from "@/features/financial/budgets/schemas";
 import { financialCompetenceMonthSchema } from "@/features/financial/lib/expense-accounting-contract";
 import { resolveBudgetCenter, resolveBudgetEmployees, listBudgetPersonReferences } from "@/features/financial/budgets/references.server";
-import { AppError, withApiErrorHandling } from "@/lib/observability";
+import { AppError } from "@/lib/observability";
 
 export const runtime = "nodejs";
 const schema = z.object({ employeeIds: z.array(budgetIdSchema).min(1).max(100),
   month: financialCompetenceMonthSchema, resultCenterId: budgetIdSchema });
 // Selected references only. This read uses POST to keep personal identifiers out of URLs/logs.
-export const POST = withApiErrorHandling({ source: "api-financial", operation: "resolve-budget-person-references", routeOrJob: "/api/financial/budgets/person-references" }, async (request: NextRequest) => {
-  const actor = await budgetActor(request, "manage");
+export const POST = secureRoute(budgetRoute(
+  "POST", "/api/financial/budgets/person-references", "resolve-budget-person-references", "manage",
+), async ({ request, security }) => {
+  const actor = security.actor;
   assertBudgetPersonnelPermission(actor);
   const parsed = schema.safeParse(await request.json());
   if (!parsed.success) throw new AppError({ code: "BUDGET_PERSON_REFERENCES_INVALID", kind: "VALIDATION" });
@@ -23,8 +27,10 @@ export const POST = withApiErrorHandling({ source: "api-financial", operation: "
   } catch (error) { budgetError(error); }
 });
 
-export const GET = withApiErrorHandling({ source: "api-financial", operation: "list-budget-person-references", routeOrJob: "/api/financial/budgets/person-references" }, async (request: NextRequest) => {
-  const actor = await budgetActor(request, "manage");
+export const GET = secureRoute(budgetRoute(
+  "GET", "/api/financial/budgets/person-references", "list-budget-person-references", "manage",
+), async ({ request, security }) => {
+  const actor = security.actor;
   assertBudgetPersonnelPermission(actor);
   const parsed = z.object({ resultCenterId: budgetIdSchema, cursor: budgetIdSchema.optional() }).safeParse({
     resultCenterId: request.nextUrl.searchParams.get("resultCenterId"), cursor: request.nextUrl.searchParams.get("cursor") ?? undefined,

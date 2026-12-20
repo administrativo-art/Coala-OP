@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { projectRoute } from "@/lib/security/project-route.server";
+import { NextResponse } from "next/server";
 
-import { requireUser } from "@/lib/auth-server";
 import {
   assertTaskPermission,
   assertTasksModuleEnabled,
@@ -37,9 +38,11 @@ function asStringArray(value: unknown) {
   return entries.length ? entries : undefined;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = secureRoute(projectRoute(
+  "GET", "/api/tasks", "tasks.view",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(
       context.permissions,
@@ -68,18 +71,18 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error
-            ? error.message
-            : "Falha ao carregar as tarefas.",
+          "Falha ao carregar as tarefas.",
       },
       { status }
     );
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = secureRoute(projectRoute(
+  "POST", "/api/tasks", "tasks.manage",
+), async ({ security, request }) => {
   try {
-    const context = await requireUser(request);
+    const context = security.actor;
     await assertTasksModuleEnabled(context.workspace_id);
     assertTaskPermission(
       context.permissions,
@@ -175,9 +178,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          error instanceof Error ? error.message : "Falha ao criar a tarefa.",
+          "Falha ao criar a tarefa.",
       },
       { status }
     );
   }
-}
+});

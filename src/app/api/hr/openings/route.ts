@@ -1,7 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { secureRoute } from "@/lib/security/secure-route.server";
+import { employeeRoute } from "@/lib/security/employee-route.server";
+import { hrActor, hrPermission } from "@/features/hr/lib/route-access.server";
+import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
-import { assertHrAccess } from '@/features/hr/lib/server-access';
 import { logAction } from '@/lib/log-action';
 import { resolveJobOpeningQuestions } from '@/lib/recruitment-forms';
 import { mergeRecruitmentStageModels, normalizeRecruitmentStages } from '@/lib/recruitment-pipeline';
@@ -34,17 +38,21 @@ function normalizeCompositionPreset(value: unknown): RecruitmentCompositionPrese
     : 'role_70_function_30';
 }
 
-export async function GET(request: NextRequest) {
-  const access = await assertHrAccess(request, 'view').catch(() => null);
+export const GET = secureRoute(employeeRoute(
+  "GET", "/api/hr/openings", "hr.view", hrPermission("view"),
+), async ({ security }) => {
+  const access = hrActor(security.actor);
   if (!access) return jsonError('Sem permissão.', 403);
 
   const snapshot = await hrDbAdmin.collection('jobOpenings').orderBy('createdAt', 'desc').get();
-  const openings = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  const openings = snapshot.docs.filter(doc => localWorkspaceRecord(doc.data())).map(doc => ({ id: doc.id, ...doc.data() }));
   return NextResponse.json(openings);
-}
+});
 
-export async function POST(request: NextRequest) {
-  const access = await assertHrAccess(request, 'manage').catch(() => null);
+export const POST = secureRoute(employeeRoute(
+  "POST", "/api/hr/openings", "hr.manage", hrPermission("manage"),
+), async ({ request, security }) => {
+  const access = hrActor(security.actor);
   if (!access) return jsonError('Sem permissão para gerenciar vagas.', 403);
 
   const body = await request.json();
@@ -98,6 +106,7 @@ export async function POST(request: NextRequest) {
   let functionPipelineStages: unknown;
   try {
     const roleDoc = await hrDbAdmin.collection('jobRoles').doc(jobRoleId).get();
+    if (!localWorkspaceRecord(roleDoc.data())) return jsonError('Referência não encontrada.', 404);
     const roleData = roleDoc.data();
     jobRoleName = roleData?.name;
     roleFormQuestions = roleData?.formQuestions;
@@ -105,6 +114,7 @@ export async function POST(request: NextRequest) {
 
     if (functionId) {
       const functionDoc = await hrDbAdmin.collection('jobFunctions').doc(functionId).get();
+      if (!localWorkspaceRecord(functionDoc.data())) return jsonError('Referência não encontrada.', 404);
       const functionData = functionDoc.data();
       functionName = typeof functionData?.name === 'string' ? functionData.name : null;
       functionFormQuestions = functionData?.formQuestions;
@@ -117,7 +127,7 @@ export async function POST(request: NextRequest) {
 
     if (unitId) {
       const unitDoc = await dbAdmin.collection('dp_units').doc(unitId).get();
-      if (!unitDoc.exists || unitDoc.data()?.isArchived === true) {
+      if (!localWorkspaceRecord(unitDoc.data()) || unitDoc.data()?.isArchived === true) {
         return jsonError('Unidade indisponível para novas vagas.');
       }
       unitName = typeof unitDoc.data()?.name === 'string' ? unitDoc.data()?.name : null;
@@ -125,6 +135,7 @@ export async function POST(request: NextRequest) {
 
     if (shiftDefinitionId) {
       const shiftDoc = await dbAdmin.collection('dp_shiftDefinitions').doc(shiftDefinitionId).get();
+      if (!localWorkspaceRecord(shiftDoc.data())) return jsonError('Referência não encontrada.', 404);
       shiftDefinitionName = typeof shiftDoc.data()?.name === 'string' ? shiftDoc.data()?.name : null;
     }
   } catch {
@@ -149,6 +160,7 @@ export async function POST(request: NextRequest) {
     : mergeRecruitmentStageModels(rolePipelineStages, functionPipelineStages);
 
   const ref = await hrDbAdmin.collection('jobOpenings').add({
+    workspaceId: WORKSPACE_ID,
     title: title.trim(),
     slug,
     jobRoleId,
@@ -219,4 +231,4 @@ export async function POST(request: NextRequest) {
   });
 
   return NextResponse.json({ id: ref.id, slug }, { status: 201 });
-}
+});
