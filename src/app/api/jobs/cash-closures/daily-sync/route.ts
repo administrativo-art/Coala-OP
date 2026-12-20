@@ -2,10 +2,10 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
-import { shiftClosureDate, todayInClosureTimezone } from "@/features/financial/cash-closures/date";
+import { CASH_CLOSURE_TIMEZONE, shiftClosureDate, todayInClosureTimezone } from "@/features/financial/cash-closures/date";
 import { listCashClosureKioskDocuments } from "@/features/financial/cash-closures/kiosks.server";
 import { DAILY_CONFERENCE_LIMITS, runDailyCashConferences } from "@/features/financial/cash-closures/daily-conference.server";
-import { beginCashSyncAttempt, DISCOVERY_KIOSK_ID, finishCashSyncAttempt, listDueCashSyncUnits, seedCashSyncUnits } from "@/features/financial/cash-closures/daily-sync-attempts.server";
+import { beginCashSyncAttempt, CASH_SYNC_RECOVERY_LIMIT, DISCOVERY_KIOSK_ID, finishCashSyncAttempt, listDueCashSyncUnits, seedCashSyncUnits } from "@/features/financial/cash-closures/daily-sync-attempts.server";
 import { AppError, reportSystemError } from "@/lib/observability";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { defineSecurityContract } from "@/lib/security/route-contract";
@@ -40,6 +40,17 @@ const enforcer = defineSecurityEnforcer<NextRequest, JobContext, unknown, { serv
 });
 export const POST = secureRoute({ contract, enforcer }, async ({ security, observation, request }) => {
   const startedAt = new Date().toISOString(), { date, mode } = security.input, { workspaceId } = security.resource;
+  // A blocked 06:00 request may never reach the handler to create discovery.
+  const started = new Date(startedAt);
+  const recoverYesterday = mode === "recover" && date >= "2026-12-20"
+    && date === shiftClosureDate(todayInClosureTimezone(started), -1)
+    && started.getUTCMinutes() < 5 // Scheduler timeout is 300 seconds, Belém has a whole-hour offset.
+    && [9, 12, 18, 23].includes(Number(new Intl.DateTimeFormat("en-US", {
+      timeZone: CASH_CLOSURE_TIMEZONE, hour: "2-digit", hourCycle: "h23",
+    }).format(started)));
+  if (recoverYesterday) {
+    await seedCashSyncUnits([{ workspaceId, kioskId: DISCOVERY_KIOSK_ID, date }], startedAt);
+  }
   const due = mode === "recover" ? await listDueCashSyncUnits(workspaceId, startedAt) : [];
   if (mode === "recover" && !due.length) return NextResponse.json({ results: [], failed: 0 });
   const discoveryDays = mode === "daily" ? [date] : due.filter(item => item.kioskId === DISCOVERY_KIOSK_ID).map(item => item.date);
@@ -58,10 +69,11 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security, obser
     return pdvFilialId ? [{ id: document.id, name: typeof data.name === "string" ? data.name : document.id, pdvFilialId }] : [];
   });
   const unconfiguredUnitIds = documents.filter(document => !units.some(unit => unit.id === document.id)).map(document => document.id);
-  await Promise.all(discoveries.map(async attempt => {
-    await seedCashSyncUnits(units.map(unit => ({ workspaceId, kioskId: unit.id, date: attempt.scope.date })), startedAt);
+  const seeded = await Promise.all(discoveries.map(async attempt => {
+    const created = await seedCashSyncUnits(units.map(unit => ({ workspaceId, kioskId: unit.id, date: attempt.scope.date })), startedAt);
     await finishCashSyncAttempt(attempt, units.length ? { kioskId: DISCOVERY_KIOSK_ID, status: "success" }
       : { kioskId: DISCOVERY_KIOSK_ID, status: "failed", pendingReason: "COALA_NO_ELIGIBLE_UNITS" }, new Date().toISOString());
+    return created;
   }));
   const onError = (unit: { id: string }, day: string) => reportSystemError({ error: new AppError({
     code: "CASH_CONFERENCE_UNIT_FAILED", kind: "UNEXPECTED_APPLICATION", safeMessage: "Não foi possível concluir a conferência desta unidade.",
@@ -71,10 +83,20 @@ export const POST = secureRoute({ contract, enforcer }, async ({ security, obser
   const deadlineAt = Date.now() + DAILY_CONFERENCE_LIMITS.durationMs;
   if (mode === "recover") {
     const results = [];
-    for (const day of new Set(due.map(item => item.date))) {
+    // Keep newly discovered units separate even if a discovery retry precedes older work.
+    const existing = due.filter(item => item.kioskId !== DISCOVERY_KIOSK_ID);
+    const batches = Array.from(new Set(existing.map(item => item.date)), day =>
+      existing.filter(item => item.date === day));
+    // One collector and reconciliation budget per date. If yesterday already has
+    // work, leave its newly persisted units for the next recovery window.
+    if (recoverYesterday && !existing.some(item => item.date === date)) {
+      const fresh = seeded.flat().filter(scope => scope.date === date).slice(0, CASH_SYNC_RECOVERY_LIMIT - due.length);
+      if (fresh.length) batches.push(fresh);
+    }
+    for (const batch of batches) {
+      const day = batch[0].date;
       if (Date.now() >= deadlineAt || request.signal.aborted) break;
-      const attempts = (await Promise.all(due.filter(item => item.date === day && item.kioskId !== DISCOVERY_KIOSK_ID)
-        .map(scope => beginCashSyncAttempt(scope, startedAt, mode)))).filter(attempt => attempt !== null);
+      const attempts = (await Promise.all(batch.map(scope => beginCashSyncAttempt(scope, startedAt, mode)))).filter(attempt => attempt !== null);
       const chosen = units.filter(unit => attempts.some(attempt => attempt.scope.kioskId === unit.id));
       const bridgeCheckpoints = Object.fromEntries(attempts.flatMap(attempt =>
         attempt.previousBridge ? [[attempt.scope.kioskId, attempt.previousBridge] as const] : []));
