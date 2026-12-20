@@ -3,6 +3,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { InterApiError } from "@/lib/integrations/inter/error";
 import { interStatementTransactionDocumentId } from "@/lib/integrations/inter/statements.server";
+import { summarizeStatementReviews, type ReviewSample } from "./inter-statement-review.server";
 
 type Status = "updated" | "updating" | "partial" | "outdated";
 export type StatementRange = { startDate: string; endDate: string };
@@ -157,7 +158,7 @@ export async function beginStatementAttempt(
         diagnostic, nextRetryAt, event: nextRetryAt ? "retry_scheduled" : "retry_exhausted",
       }, { merge: true });
       transaction.update(stateRef, {
-        activeAttempt: null, status: "outdated", pendingRanges: active.pendingRanges, retryRange: active.range,
+        activeAttempt: null, status: "outdated", reviewSample: null, pendingRanges: active.pendingRanges, retryRange: active.range,
         retryAttempt: active.number, nextRetryAt, lastDiagnostic: diagnostic,
       });
       return null;
@@ -232,6 +233,7 @@ export async function finishStatementAttempt(
   reasons: Record<string, number>,
   diagnostic?: Diagnostic,
   now = Date.now(),
+  reviews: ReviewSample[] = [],
 ) {
   const { startDate, endDate } = attempt.range;
   const complete = counts ? completeStatementCounts(counts) : null;
@@ -252,6 +254,9 @@ export async function finishStatementAttempt(
     if (snapshot.get("activeAttempt.id") !== attempt.id) return;
     transaction.update(stateRef, {
       activeAttempt: null, status, nextRetryAt, pendingRanges,
+      reviewSample: counts && complete && counts.pendingReview
+        ? summarizeStatementReviews(attempt.accountId, counts.pendingReview, reviews, snapshot.get("reviewSample"))
+        : null,
       retryRange: nextRetryAt !== null ? attempt.range : null,
       retryAttempt: attempt.number, lastDiagnostic: issue ?? null, lastObservedThrough: observedThrough,
       lastRangeStart: startDate, lastRangeEnd: endDate, lastCounts: counts, lastSyncEvent: event,
