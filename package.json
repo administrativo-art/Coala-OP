@@ -222,7 +222,7 @@
     "@types/react-signature-canvas": "^1.0.5",
     "eslint": "9.39.4",
     "eslint-config-next": "16.4.0",
-    "firebase-tools": "15.34.1",
+    "firebase-tools": "15.40.0",
     "postcss": "8.5.28",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.0",
