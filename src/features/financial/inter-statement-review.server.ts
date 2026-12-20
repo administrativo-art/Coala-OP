@@ -5,12 +5,25 @@ const groups = {
   missing_link: "invalid_ledger_pointer",
   malformed_link: "invalid_ledger_pointer",
   missing_transaction: "invalid_ledger_pointer",
+  account_missing: "invalid_ledger_pointer",
+  account_malformed: "invalid_ledger_pointer",
+  account_whitespace: "invalid_ledger_pointer",
   different_account: "invalid_ledger_pointer",
   malformed_index_link: "invalid_ledger_pointer",
   missing_external_id: "invalid_ledger_pointer",
   candidate_without_proof: "unproven_ledger_origin",
   legacy_statement_link: "unproven_ledger_origin",
+  index_absent: "unproven_ledger_origin",
+  proof_absent: "unproven_ledger_origin",
+  proof_invalid: "unproven_ledger_origin",
+  no_shared_settlement: "unproven_ledger_origin",
+  proof_keys_missing: "unproven_ledger_origin",
+  proof_keys_mismatch: "unproven_ledger_origin",
+  deposit_not_verified: "unproven_ledger_origin",
   linked_without_proof: "unproven_ledger_origin",
+  events_same_pointer: "multiple_bank_events",
+  events_distinct_pointers: "multiple_bank_events",
+  events_unknown_pointer: "multiple_bank_events",
   competing_events: "multiple_bank_events",
 } as const;
 export type ReviewDetail = keyof typeof groups;
@@ -37,4 +50,23 @@ export function summarizeStatementReviews(accountId: string, pending: number, sa
     return [{ token, reason: groups[detail], detail, seenInPreviousSample: earlier.has(token) }];
   });
   return { salt, items, unsampled: pending - items.length };
+}
+
+// Only local ordinals leave the server. Repeated references receive the same number within a sample.
+export function projectReviewItems(sample: unknown, pending: number) {
+  if (pending === 0 && sample === null) return { items: [], unsampled: 0 };
+  if (!sample || typeof sample !== "object" || !("items" in sample) || !Array.isArray(sample.items)
+    || sample.items.length > REVIEW_SAMPLE_LIMIT || !("unsampled" in sample)
+    || typeof sample.unsampled !== "number" || !Number.isSafeInteger(sample.unsampled) || sample.unsampled < 0
+    || sample.items.length + sample.unsampled !== pending) return null;
+  const ordinals = new Map<string, number>();
+  const items = [];
+  for (const item of sample.items) {
+    if (!item || typeof item.token !== "string" || !/^[a-f0-9]{32}$/.test(item.token)
+      || typeof item.detail !== "string" || !Object.hasOwn(groups, item.detail)
+      || groups[item.detail as ReviewDetail] !== item.reason || typeof item.seenInPreviousSample !== "boolean") return null;
+    if (!ordinals.has(item.token)) ordinals.set(item.token, ordinals.size + 1);
+    items.push({ reference: ordinals.get(item.token), detail: item.detail as ReviewDetail, repeated: item.seenInPreviousSample });
+  }
+  return { items, unsampled: sample.unsampled };
 }

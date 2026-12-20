@@ -6,6 +6,7 @@ import { basename, join, resolve } from "node:path";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 
 import { financialExpenseCompetenceMonth, financialCompetenceMonthSchema } from "../../src/features/financial/lib/expense-accounting-contract";
 import { cliExpenseCreateSchema, cliExpenseRateioSchema, type CliExpenseRateioInput } from "../../src/features/financial/expenses/cli-create-contract";
@@ -137,6 +138,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts refresh --email EMAIL --id REQUEST_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts cancel-replace --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --current-scheduled-for AAAA-MM-DD --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts salary-pix-replace|salary-pix-authorize|salary-pix-send --email EMAIL --previous-id ORIGINAL --expense-id EXPENSE_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --confirm-financial-actions
+  npx tsx scripts/financial/coala-authenticated-payment.mts inter-statement-review --email EMAIL
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-list --email EMAIL --batch-id ID [--cursor CURSOR]
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-preview --email EMAIL --batch-id ID --statement-id ID
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-confirm --email EMAIL --batch-id ID --statement-id ID --preview HASH --reason MOTIVO --confirm-financial-actions
@@ -809,7 +811,7 @@ async function runSalaryPixCommand(command: string, email: string) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (![...salaryPixCommands, "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (![...salaryPixCommands, "inter-statement-review", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -818,6 +820,22 @@ async function main() {
   if (command === "login") return login(email);
   if (command === "session") return serveMemorySession(email);
   if (salaryPixCommands.includes(command)) return runSalaryPixCommand(command, email);
+  if (command === "inter-statement-review") {
+    const result = await coalaRead(await commandToken(email), "/api/financial/data?view=inter-statement-review");
+    const response = z.discriminatedUnion("available", [
+      z.object({ available: z.literal(false) }).strict(),
+      z.object({
+        available: z.literal(true), status: z.enum(["partial", "updated"]), startedAt: z.string().datetime(),
+        pending: z.number().int().nonnegative(), unsampled: z.number().int().nonnegative(),
+        items: z.array(z.object({
+          reference: z.number().int().min(1).max(64), detail: z.string().regex(/^[a-z_]{3,64}$/), repeated: z.boolean(),
+        }).strict()).max(64),
+      }).strict(),
+    ]).safeParse(result);
+    if (!response.success) throw new PaymentCliError("Diagnóstico indisponível.");
+    process.stdout.write(JSON.stringify(response.data) + "\n");
+    return;
+  }
   if (command === "inter-credit-resume") {
     if (!process.argv.includes("--confirm-financial-actions")) {
       throw new PaymentCliError("A retomada da conciliação exige --confirm-financial-actions.");

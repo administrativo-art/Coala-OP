@@ -124,6 +124,8 @@ export function canReadFinancialPath(
   permissions: PermissionSet["financial"] | null,
   isDefaultAdmin: boolean
 ) {
+  // Internal synchronization state is accessed only through dedicated projections.
+  if (topLevelCollection(path) === "integrationState") return false;
   if (isDefaultAdmin) return true;
   if (!permissions?.view) return false;
 
