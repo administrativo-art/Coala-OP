@@ -138,7 +138,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts refresh --email EMAIL --id REQUEST_ID
   npx tsx scripts/financial/coala-authenticated-payment.mts cancel-replace --email EMAIL --id REQUEST_ID --amount-cents CENTAVOS --current-scheduled-for AAAA-MM-DD --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --expense-id EXPENSE_ID --barcode CODIGO_COMPLETO --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts salary-pix-replace|salary-pix-authorize|salary-pix-send --email EMAIL --previous-id ORIGINAL --expense-id EXPENSE_ID --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --confirm-financial-actions
-  npx tsx scripts/financial/coala-authenticated-payment.mts inter-statement-review --email EMAIL
+  npx tsx scripts/financial/coala-authenticated-payment.mts inter-statement-review --email EMAIL [--conflict-counts]
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-list --email EMAIL --batch-id ID [--cursor CURSOR]
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-preview --email EMAIL --batch-id ID --statement-id ID
   npx tsx scripts/financial/coala-authenticated-payment.mts inter-credit-confirm --email EMAIL --batch-id ID --statement-id ID --preview HASH --reason MOTIVO --confirm-financial-actions
@@ -821,7 +821,8 @@ async function main() {
   if (command === "session") return serveMemorySession(email);
   if (salaryPixCommands.includes(command)) return runSalaryPixCommand(command, email);
   if (command === "inter-statement-review") {
-    const result = await coalaRead(await commandToken(email), "/api/financial/data?view=inter-statement-review");
+    const suffix = process.argv.includes("--conflict-counts") ? "&conflicts=counts" : "";
+    const result = await coalaRead(await commandToken(email), "/api/financial/data?view=inter-statement-review" + suffix);
     const response = z.discriminatedUnion("available", [
       z.object({ available: z.literal(false) }).strict(),
       z.object({
@@ -829,6 +830,10 @@ async function main() {
         pending: z.number().int().nonnegative(), unsampled: z.number().int().nonnegative(),
         items: z.array(z.object({
           reference: z.number().int().min(1).max(64), detail: z.string().regex(/^[a-z_]{3,64}$/), repeated: z.boolean(),
+          conflict: z.object({
+            targets: z.number().int().min(2).max(8), existing: z.number().int().min(0).max(8),
+            reversed: z.number().int().min(0).max(8), eligible: z.number().int().min(0).max(8),
+          }).strict().refine(c => c.existing <= c.targets && c.reversed + c.eligible <= c.existing).nullable().optional(),
         }).strict()).max(64),
       }).strict(),
     ]).safeParse(result);
