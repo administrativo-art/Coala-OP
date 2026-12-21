@@ -3,6 +3,7 @@ import { createSocket } from 'node:dgram';
 
 import { AppError } from '@/lib/observability/app-error';
 
+import { rememberClockFailure } from './clock-failure';
 import { REP_P_CLOCK_ATTESTATION_MAX_AGE_MS, type RepPClock, type RepPClockObservation,
   type RepPClockReading } from './clock';
 
@@ -135,7 +136,7 @@ function median(values: readonly number[]): number {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-function selectAttestation(samples: readonly NtpSample[]): ClockAttestation {
+function selectAttestation(samples: readonly NtpSample[], results?: readonly PromiseSettledResult<NtpSample>[]): ClockAttestation {
   const bestByServer = new Map<string, NtpSample>();
   for (const sample of samples) {
     if (!sample.server.trim() || !Number.isFinite(sample.offsetMs) || !Number.isFinite(sample.roundTripMs)
@@ -150,9 +151,12 @@ function selectAttestation(samples: readonly NtpSample[]): ClockAttestation {
     .filter((sample) => sample.offsetMs - first.offsetMs <= MAX_SERVER_DIVERGENCE_MS));
   const maxClusterSize = Math.max(0, ...clusters.map((candidate) => candidate.length));
   const maximalClusters = clusters.filter((candidate) => candidate.length === maxClusterSize);
-  if (maximalClusters.length !== 1) throw unavailable(new Error('NTP_AMBIGUOUS_QUORUM'));
   const cluster = maximalClusters[0] ?? [];
-  if (cluster.length < REQUIRED_QUORUM) throw unavailable();
+  if (maximalClusters.length !== 1 || cluster.length < REQUIRED_QUORUM) {
+    const error = maximalClusters.length !== 1 ? unavailable(new Error('NTP_AMBIGUOUS_QUORUM')) : unavailable();
+    if (results) rememberClockFailure(error, results, usable, REQUIRED_QUORUM);
+    throw error;
+  }
   const offsetMs = median(cluster.map((sample) => sample.offsetMs));
   const verifiedAtMs = Math.max(...cluster.map((sample) => sample.verifiedAtMs));
   const servers = cluster.map((sample) => sample.server).sort();
@@ -196,7 +200,7 @@ export function createObservatorioNacionalNtpClock(options: {
   async function refresh(): Promise<ClockAttestation> {
     const settled = await Promise.allSettled(OBSERVATORIO_NACIONAL_NTP_SERVERS.map((server) => query(server, timeoutMs)));
     const samples = settled.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
-    const attestation = selectAttestation(samples);
+    const attestation = selectAttestation(samples, settled);
     const observedServers = new Set(samples.map((sample) => sample.server));
     const observations = [...attestation.observations,
       ...OBSERVATORIO_NACIONAL_NTP_SERVERS.filter((server) => !observedServers.has(server))
