@@ -53,3 +53,10 @@ test("regra operacional proíbe erro HTTP bancário bruto e credenciais locais",
   assert.match(instructions, /É proibido acessar ou exportar o valor das credenciais bancárias/);
   assert.match(instructions, /Nunca registre, propague ou serialize o erro bruto de clientes HTTP bancários/);
 });
+
+test("aprovação de serviço da Vivo permanece desativada e sem cobranças configuradas", async () => {
+  const config = await source("apphosting.yaml");
+  assert.equal(config.match(/^\s*- variable: INTER_SERVICE_PAYMENT_APPROVAL_ENABLED\s*$/gm)?.length, 1);
+  assert.match(config, /- variable: INTER_SERVICE_PAYMENT_APPROVAL_ENABLED\n +value: "false" *$/m);
+  assert.doesNotMatch(config, /INTER_SERVICE_PAYMENT_APPROVAL_SOURCE_IDS/);
+});
