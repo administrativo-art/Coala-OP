@@ -5,9 +5,10 @@ import type { ServerUserContext } from "@/lib/auth-server";
 import { WORKSPACE_ID } from "@/lib/workspace";
 import { boundInterLedgerAccountWorkspace, configuredInterStatementAccount, interLedgerCoverageRef } from "./inter-statement-ledger-index.server";
 import { completeStatementCounts, interStatementStateRef, type StatementCounts } from "./inter-statement-run.server";
-import { projectReviewItems } from "./inter-statement-review.server";
+import { countConflictTargets } from "./inter-conflict-counts.server";
+import { CONFLICT_EVENT_LIMIT, projectReviewItems } from "./inter-statement-review.server";
 
-export async function readStatementDiagnostic(actor: Pick<ServerUserContext, "isDefaultAdmin" | "decoded" | "workspace_id" | "profileId">) {
+export async function readStatementDiagnostic(actor: Pick<ServerUserContext, "isDefaultAdmin" | "decoded" | "workspace_id" | "profileId">, includeConflicts = false) {
   // Without a current profile the legacy actor may derive admin solely from the token.
   if (!actor.profileId?.trim()) return null;
   if (actor.isDefaultAdmin !== true || actor.decoded.isDefaultAdmin !== true || actor.workspace_id !== WORKSPACE_ID) return null;
@@ -30,8 +31,19 @@ export async function readStatementDiagnostic(actor: Pick<ServerUserContext, "is
       || (status === "updated" && (counts.failed || counts.pendingReview))) return { available: false };
     const pending = counts.pendingReview;
     if (!(at instanceof Timestamp) || at.toMillis() < bank.createTime.toMillis()) return { available: false };
-    const projected = projectReviewItems(state.get("reviewSample"), pending);
+    const sample = state.get("reviewSample");
+    const projected = projectReviewItems(sample, pending);
     if (!projected) return { available: false };
-    return { available: true, startedAt: at.toDate().toISOString(), status, pending, ...projected };
+    const budget = { left: CONFLICT_EVENT_LIMIT };
+    const items = [];
+    for (const [index, item] of projected.items.entries()) {
+      if (!includeConflicts || item.detail !== "events_distinct_pointers") {
+        items.push(item);
+        continue;
+      }
+      const conflict = await countConflictTargets(tx, account, sample.items[index].events, budget, state.readTime.toDate());
+      items.push({ ...item, conflict });
+    }
+    return { available: true, startedAt: at.toDate().toISOString(), status, pending, items, unsampled: projected.unsampled };
   }, { readOnly: true });
 }

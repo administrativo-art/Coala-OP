@@ -27,7 +27,23 @@ const groups = {
   competing_events: "multiple_bank_events",
 } as const;
 export type ReviewDetail = keyof typeof groups;
-export type ReviewSample = { externalId: string; detail: ReviewDetail };
+export const CONFLICT_EVENT_LIMIT = 8;
+export type ConflictEvent = { key: string; seconds: number; nanos: number };
+export type ReviewSample = { externalId: string; detail: ReviewDetail; events?: ConflictEvent[] };
+
+export function checkedConflictEvents(value: unknown): ConflictEvent[] | null {
+  if (!Array.isArray(value) || value.length < 2 || value.length > CONFLICT_EVENT_LIMIT) return null;
+  const seen = new Set<string>();
+  const result: ConflictEvent[] = [];
+  for (const item of value) {
+    if (!item || typeof item.key !== "string" || !/^inter_[a-f0-9]{48}$/.test(item.key)
+      || seen.has(item.key) || !Number.isSafeInteger(item.seconds) || item.seconds <= 0
+      || !Number.isInteger(item.nanos) || item.nanos < 0 || item.nanos >= 1_000_000_000) return null;
+    seen.add(item.key);
+    result.push({ key: item.key, seconds: item.seconds, nanos: item.nanos });
+  }
+  return result;
+}
 export const REVIEW_SAMPLE_LIMIT = 64;
 
 // The salt is private to account state. Never use this diagnostic as settlement evidence.
@@ -42,12 +58,17 @@ export function summarizeStatementReviews(accountId: string, pending: number, sa
       if (typeof item?.token === "string") earlier.add(item.token);
     }
   }
-  const items = samples.slice(0, REVIEW_SAMPLE_LIMIT).flatMap(({ externalId, detail }) => {
+  let remaining = CONFLICT_EVENT_LIMIT;
+  const items = samples.slice(0, REVIEW_SAMPLE_LIMIT).flatMap(({ externalId, detail, events }) => {
     // Never substitute amount, description, row number or the fallback fingerprint.
     if (!/^bank-v2-[a-f0-9]{40}$/.test(externalId) || !Object.hasOwn(groups, detail)) return [];
     const token = createHash("sha256").update(JSON.stringify(["inter-review-v1", accountId, salt, externalId]))
       .digest("hex").slice(0, 32);
-    return [{ token, reason: groups[detail], detail, seenInPreviousSample: earlier.has(token) }];
+    const checked = detail === "events_distinct_pointers" ? checkedConflictEvents(events) : null;
+    const accepted = checked && checked.length <= remaining ? checked : null;
+    if (accepted) remaining -= accepted.length;
+    return [{ token, reason: groups[detail], detail, seenInPreviousSample: earlier.has(token),
+      ...(accepted ? { events: accepted } : {}) }];
   });
   return { salt, items, unsampled: pending - items.length };
 }

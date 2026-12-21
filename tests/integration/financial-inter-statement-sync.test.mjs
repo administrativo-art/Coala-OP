@@ -2401,7 +2401,9 @@ test("diagnóstico de pendências distingue motivos, acompanha referências e n�
     assert.equal(history.get("reviewSample"), undefined);
     assert.equal(result.reviewSample, undefined);
     for (const item of sample.items) {
-      assert.deepEqual(Object.keys(item).sort(), ["detail", "reason", "seenInPreviousSample", "token"]);
+      assert.deepEqual(Object.keys(item).sort(), item.detail === "events_distinct_pointers"
+        ? ["detail", "events", "reason", "seenInPreviousSample", "token"]
+        : ["detail", "reason", "seenInPreviousSample", "token"]);
       assert.match(item.token, /^[0-9a-f]{32}$/);
       assert.equal(item.seenInPreviousSample, Boolean(tokens));
     }
@@ -2467,4 +2469,63 @@ test("vínculos em revisão diferenciam conta, prova e ponteiros sem alterar os 
   await inspect("events_same_pointer");
   await other.event.update({ linkedTransactionId: null });
   await inspect("events_unknown_pointer");
+});
+
+test("diagnóstico de conflitos confere alvos sem expor chaves e recusa mudança de evento ou de escopo", async t => {
+  const { readStatementDiagnostic } = await import("../../src/features/financial/inter-statement-diagnostic.server.ts");
+  const ctx = await fixture(t);
+  const raw = movement();
+  const first = await seedLegacy(ctx, raw);
+  const other = await seedLegacy(ctx, { ...raw, descricao: "Conflito sintético" });
+  const entries = normalizeInterStatementEntries([raw]);
+  const result = await syncInterStatement(async () => entries);
+  assert.equal(result.pendingReview, 1);
+  const admin = { isDefaultAdmin: true, profileId: "demo", decoded: { isDefaultAdmin: true }, workspace_id: "coala" };
+  const inspect = async expected => {
+    const state = await ctx.state.get();
+    const legacy = await readStatementDiagnostic(admin);
+    assert.deepEqual(legacy.items, [{ reference: 1, detail: "events_distinct_pointers", repeated: false }]);
+    const response = await readStatementDiagnostic(admin, true);
+    assert.equal(response.available, true);
+    assert.deepEqual(response.items, [{ reference: 1, detail: "events_distinct_pointers", repeated: false, conflict: expected }]);
+    assert.deepEqual((await ctx.state.get()).data(), state.data());
+    assert.equal(JSON.stringify(response).includes("inter_"), false);
+  };
+  const dates = Timestamp.now();
+  await first.ledger.update({ date: dates });
+  await other.ledger.update({ date: dates });
+  const full = { targets: 2, existing: 2, reversed: 0, eligible: 2 };
+  await inspect(full);
+  await other.ledger.update({ reversed: true });
+  await inspect({ ...full, reversed: 1, eligible: 1 });
+  await other.ledger.update({ reversed: false, auditStatus: "reversed" });
+  await inspect({ ...full, reversed: 1, eligible: 1 });
+  await other.ledger.update({ auditStatus: "resolved", type: "transfer_out" });
+  await inspect({ ...full, eligible: 1 });
+  await other.ledger.update({ type: "revenue", date: Timestamp.fromMillis(0) });
+  await inspect({ ...full, eligible: 1 });
+  await other.ledger.update({ workspaceId: "elsewhere" });
+  await inspect(null);
+  await other.ledger.update({ workspaceId: "coala", accountId: "another" });
+  await inspect(null);
+  await other.ledger.delete();
+  await inspect({ targets: 2, existing: 1, reversed: 0, eligible: 1 });
+  await other.event.update({ linkedTransactionId: first.ledger.id });
+  await inspect(null);
+  await other.event.delete();
+  await inspect(null);
+  await ctx.state.update({ "reviewSample.items": [{ ...(await ctx.state.get()).get("reviewSample.items")[0], events: null }] });
+  await inspect(null);
+});
+
+test("amostra de conflito limita chaves internas e não aceita grupos incompletos", async () => {
+  const { checkedConflictEvents, summarizeStatementReviews } = await import("../../src/features/financial/inter-statement-review.server.ts");
+  const events = Array.from({ length: 9 }, (_, i) => ({ key: "inter_" + String(i).repeat(48), seconds: 1, nanos: 0 }));
+  assert.equal(checkedConflictEvents(events), null);
+  assert.equal(checkedConflictEvents([events[0],events[0]]), null);
+  assert.equal(checkedConflictEvents([events[0],{ ...events[1], key: "invalid" }]), null);
+  const item = { externalId: "bank-v2-" + "a".repeat(40), detail: "events_distinct_pointers" };
+  const state = summarizeStatementReviews("A", 2, [{...item, events: events.slice(0, 7)}, {...item, events: events.slice(7)}], null);
+  assert.equal(state.items[0].events.length, 7);
+  assert.equal(state.items[1].events, undefined);
 });
