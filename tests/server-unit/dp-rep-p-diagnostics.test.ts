@@ -19,6 +19,14 @@ function verifyFields(log: Record<string, unknown>[]) {
     assert.equal(event, 'rep_p_diagnostic');
     assert.match(String(minuteUtc), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/);
     assert.ok(typeof durationMs === 'number' && Number.isInteger(durationMs) && durationMs >= 0);
+    if (rest.operation === 'probe_fresh_clock_read' || rest.operation === 'probe_firestore_read') {
+      assert.equal(typeof rest.firstRead, 'boolean');
+      assert.ok(Number.isInteger(rest.processAgeMs) && Number(rest.processAgeMs) >= 0);
+      assert.ok(Number.isInteger(rest.loopActiveMs) && Number(rest.loopActiveMs) >= 0);
+      delete rest.firstRead;
+      delete rest.processAgeMs;
+      delete rest.loopActiveMs;
+    }
     assert.deepEqual(Object.keys(rest).sort(), rest.operation === 'marking_post'
       ? ['operation', 'outcome', 'reason', 'stage'] : ['operation', 'outcome', 'reason']);
   }
@@ -214,4 +222,105 @@ test('uma falha ao emitir diagnóstico preserva sucesso e erro de sonda e de POS
   routes.setClockFailure();
   assert.equal((await routes.post()).status, 503);
   assert.equal((await routes.post(input, false)).status, 401);
+});
+
+function syntheticClockDiagnostics() {
+  const load = serverModuleLoader({
+    'node:perf_hooks': { performance },
+    'node:dgram': { createSocket: () => assert.fail('unexpected network') },
+  });
+  const { createObservatorioNacionalNtpClock, OBSERVATORIO_NACIONAL_NTP_SERVERS } =
+    load('src/features/dp/rep-p/hlb-ntp-clock.server.ts') as typeof import('../../src/features/dp/rep-p/hlb-ntp-clock.server');
+  const diagnostics = load('src/features/dp/rep-p/diagnostics.server.ts') as typeof import('../../src/features/dp/rep-p/diagnostics.server');
+  const clock = (outcomes: (number | Error)[]) => createObservatorioNacionalNtpClock({
+    query: async server => {
+      const offset = outcomes[OBSERVATORIO_NACIONAL_NTP_SERVERS.findIndex(host => host === server)];
+      if (offset instanceof Error) throw offset;
+      return { server, verifiedAtMs: Date.now(), offsetMs: offset, stratum: 2, roundTripMs: 100 };
+    },
+  });
+  return { ...diagnostics, clock };
+}
+
+test('as fontes conservam a ordem fixa e são classificadas sem expor endereços, motivos brutos ou amostras', async t => {
+  const log = captureDiagnostics(t);
+  const { clock, observeRepPProbeRead } = syntheticClockDiagnostics();
+  const timeout = new Error('NTP_TIMEOUT');
+  const rejected = new Error('NTP_ORIGIN_MISMATCH');
+  const network = Object.assign(new Error('private-network'), { code: 'ENETUNREACH' });
+  for (const [values, failure, sources] of [
+    [[timeout, rejected, network, new Error('private-error')], 'no_usable_samples', ['timeout', 'invalid', 'transport', 'unknown']],
+    [[0, timeout, rejected, network], 'insufficient_samples', ['usable', 'timeout', 'invalid', 'transport']],
+    [[0, 5, 2000, 2020], 'ambiguous_quorum', ['usable', 'usable', 'usable', 'usable']],
+  ] as const) {
+    const current = clock([...values]);
+    const promise = current.read({ requireFresh: true });
+    const observed = observeRepPProbeRead('probe_fresh_clock_read', () => promise);
+    assert.equal(observed, promise);
+    await assert.rejects(observed, { code: 'REP_P_TIME_UNAVAILABLE' });
+    const row = log.at(-1)!;
+    assert.equal(row.quorumFailure, failure);
+    assert.deepEqual([row.source1, row.source2, row.source3, row.source4], sources);
+    assert.equal(row.firstRead, log.length === 1);
+    assert.equal(row.reason, 'read_failed');
+  }
+  assert.equal(log.length, 3);
+  assert.doesNotMatch(JSON.stringify(log), /private-|NTP_|ENETUNREACH|\d+\.\d+\.\d+\.\d+|offsetMs|attestation/);
+});
+
+test('sucesso com duas fontes preserva quórum e não detalha as fontes, mesmo após falha de outra leitura', async t => {
+  const log = captureDiagnostics(t);
+  const { clock, observeRepPProbeRead } = syntheticClockDiagnostics();
+  const timeout = new Error('NTP_TIMEOUT');
+  const good = clock([0, 3, timeout, timeout]);
+  const bad = clock([timeout, timeout, timeout, timeout]);
+  const [failed, passed] = await Promise.allSettled([bad, good].map(c =>
+    observeRepPProbeRead('probe_fresh_clock_read', () => c.read({ requireFresh: true }))));
+  assert.equal(failed.status, 'rejected');
+  assert.equal(passed.status, 'fulfilled');
+  assert.equal(passed.value.quorum, 2);
+  const ok = log.find(row => row.outcome === 'ok')!;
+  assert.ok(ok);
+  assert.equal('source1' in ok, false);
+  assert.equal('quorumFailure' in ok, false);
+  assert.equal(log.length, 2);
+});
+
+test('falha ao inspecionar erro da fonte não altera recusa nem expõe mensagem', async t => {
+  const log = captureDiagnostics(t);
+  const { clock, observeRepPProbeRead } = syntheticClockDiagnostics();
+  const error = Object.defineProperty(new Error(), 'message', { get() { throw new Error('private-failure'); } });
+  await assert.rejects(observeRepPProbeRead('probe_fresh_clock_read', () =>
+    clock([error, error, error, error]).read({ requireFresh: true })), { code: 'REP_P_TIME_UNAVAILABLE' });
+  verifyFields(log);
+  assert.doesNotMatch(JSON.stringify(log), /private-/);
+});
+
+test('não repassa detalhes de quórum para o diagnóstico da marcação nem para o banco', async t => {
+  const log = captureDiagnostics(t);
+  const { clock, startRepPMarkingDiagnostic, observeRepPProbeRead } = syntheticClockDiagnostics();
+  const failure = await clock(Array(4).fill(new Error('NTP_TIMEOUT'))).read({ requireFresh: true }).catch(e => e);
+  assert.equal(failure.code, 'REP_P_TIME_UNAVAILABLE');
+  startRepPMarkingDiagnostic().failed('marking', failure);
+  await assert.rejects(observeRepPProbeRead('probe_firestore_read', () => Promise.reject(failure)),
+    (e: unknown) => e === failure);
+  assert.equal(log[0].reason, 'official_time_unavailable');
+  verifyFields(log);
+  assert.doesNotMatch(JSON.stringify(failure), /source1|quorumFailure/);
+});
+
+test('mede primeira leitura por operação e atividade durante a espera sem repetir metadados em leituras rápidas', async t => {
+  let elapsed = 0;
+  const log = captureDiagnostics(t);
+  const load = serverModuleLoader({
+    'node:perf_hooks': { performance: { now: () => elapsed, eventLoopUtilization: () => ({ active: 41 }) } },
+  });
+  const { observeRepPProbeRead } = load('src/features/dp/rep-p/diagnostics.server.ts') as
+    typeof import('../../src/features/dp/rep-p/diagnostics.server');
+  for (const operation of ['probe_firestore_read', 'probe_fresh_clock_read'] as const) {
+    for (const delay of [50, 100, 1000]) await observeRepPProbeRead(operation, async () => { elapsed += delay; });
+  }
+  assert.deepEqual(log.map(r => r.firstRead), [true, undefined, false, true, undefined, false]);
+  assert.deepEqual(log.map(r => r.loopActiveMs), [41, undefined, 41, 41, undefined, 41]);
+  assert.deepEqual(log.map(r => r.durationMs), [50, 100, 1000, 50, 100, 1000]);
 });
