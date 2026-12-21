@@ -4,6 +4,8 @@ import { performance } from 'node:perf_hooks';
 
 import { isAppError } from '@/lib/observability/app-error';
 
+import { clockFailureForProbe } from './clock-failure';
+
 type ProbeCheck = 'probe_fresh_clock_read' | 'probe_firestore_read' | 'probe_clock_validation';
 type MarkingStage = 'request' | 'marking';
 type MarkingFailureReason = 'authentication_required' | 'not_authorized' | 'invalid_input'
@@ -15,17 +17,32 @@ type Result =
   | { operation: 'marking_post'; stage: 'marking'; outcome: 'recorded' | 'replayed'; reason: 'completed' }
   | { operation: 'marking_post'; stage: MarkingStage; outcome: 'failed'; reason: MarkingFailureReason };
 
-function startDiagnostic(): (result: Result) => void {
+type ReadOperation = Exclude<ProbeCheck, 'probe_clock_validation'>;
+const observed = new Set<ReadOperation>();
+
+function startDiagnostic(read?: ReadOperation): (result: Result, error?: unknown) => void {
   try {
     const start = performance.now();
     const minuteUtc = new Date().toISOString().slice(0, 16) + ':00Z';
-    return (result: Result) => {
+    const firstRead = !!read && !observed.has(read);
+    if (read) observed.add(read);
+    const age = read ? Math.round(process.uptime() * 1000) : 0;
+    const loop = read ? performance.eventLoopUtilization() : undefined;
+    return (result: Result, error?: unknown) => {
       try {
+        const durationMs = Math.max(0, Math.round(performance.now() - start));
+        const timing = loop && (firstRead || durationMs >= 1000 || result.outcome === 'unavailable')
+          ? { firstRead, processAgeMs: age, loopActiveMs: Math.max(0, Math.round(performance.eventLoopUtilization(loop).active)) }
+          : undefined;
+        const detail = read === 'probe_fresh_clock_read' && result.outcome === 'unavailable'
+          ? clockFailureForProbe(error) : undefined;
         console.info(JSON.stringify({
           event: 'rep_p_diagnostic',
           ...result,
           minuteUtc,
-          durationMs: Math.max(0, Math.round(performance.now() - start)),
+          durationMs,
+          ...timing,
+          ...detail,
         }));
       } catch {
         // A coleta de diagnóstico não participa do resultado da operação.
@@ -37,18 +54,18 @@ function startDiagnostic(): (result: Result) => void {
 }
 
 export function observeRepPProbeRead<T>(
-  operation: Exclude<ProbeCheck, 'probe_clock_validation'>,
+  operation: ReadOperation,
   read: () => Promise<T>,
 ): Promise<T> {
-  const finish = startDiagnostic();
-  const failed = () => finish({ operation, outcome: 'unavailable', reason: 'read_failed' });
+  const finish = startDiagnostic(operation);
+  const failed = (error: unknown) => finish({ operation, outcome: 'unavailable', reason: 'read_failed' }, error);
   try {
     const pending = read();
     // O diagnóstico acompanha cada promessa sem mudar o que Promise.all espera.
     void pending.then(() => finish({ operation, outcome: 'ok', reason: 'completed' }), failed);
     return pending;
   } catch (error) {
-    failed();
+    failed(error);
     throw error;
   }
 }
