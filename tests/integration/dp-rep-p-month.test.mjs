@@ -21,7 +21,7 @@ test('cobertura externa libera a unidade somente no dia e na escala vigente da p
   const shift = schedule.collection('shifts').doc('coverage');
   await Promise.all([
     schedule.set({ year: 2027, month: 5, unitId: destination, locked: true, createdAt: Timestamp.fromMillis(2_000) }),
-    stale.set({ year: 2027, month: 5, unitId: destination, locked: false, createdAt: Timestamp.fromMillis(3_000) }),
+    stale.set({ year: 2027, month: 5, unitId: destination, locked: false, publicationStatus: 'draft', createdAt: Timestamp.fromMillis(3_000) }),
     shift.set({ userId: uid, unitId: destination, originUnitId: origin, date, type: 'work',
       assignmentKind: 'external_coverage', exceptionReason: 'Cobertura autorizada pelo DP' }),
     stale.collection('shifts').doc('stale').set({ userId: uid, unitId: destination, originUnitId: origin, date: '2027-05-13',
@@ -62,7 +62,7 @@ test('escala do mês do Registro de ponto lê só os turnos da pessoa na escala 
     // Feriado do calendário da escala oficial; ponto facultativo não conta para o banco.
     dbAdmin.collection('dp_calendars').doc(`${prefix}-calendar`).collection('holidays').doc('a').set({ name: 'Feriado', type: 'municipal', date: Timestamp.fromDate(new Date('2027-03-19T03:00:00Z')) }),
     dbAdmin.collection('dp_calendars').doc(`${prefix}-calendar`).collection('holidays').doc('b').set({ name: 'Facultativo', type: 'optional', date: Timestamp.fromDate(new Date('2027-03-20T03:00:00Z')) }),
-    stale.set({ year: 2027, month: 3, unitId, locked: false, createdAt: Timestamp.fromMillis(9_000) }),
+    stale.set({ year: 2027, month: 3, unitId, locked: false, publicationStatus: 'draft', createdAt: Timestamp.fromMillis(9_000) }),
     definition.set({ name: 'Manhã', breakType: 'staggered', breakDurationMinutes: 15, breakWindowStart: '12:00', breakWindowEnd: '14:00', expectedPunches: 4 }),
     unit.set({ name: 'Quiosque Teste' }),
     journeyV1.set({ lineageId: `${prefix}-journey`, version: 1, status: 'archived', toleranceMinutes: 5 }),
@@ -87,6 +87,7 @@ test('escala do mês do Registro de ponto lê só os turnos da pessoa na escala 
     shiftName: 'Manhã', breakType: 'staggered', breakStart: null, breakEnd: null, breakDurationMinutes: 15,
     breakWindowStart: '12:00', breakWindowEnd: '14:00', expectedPunches: 4, executionUnitPolicy: 'scheduled', locationTrackingPolicy: 'disabled',
     breakSegments: null, breakSplit: 'single', breakPauseCount: null,
+    journeyBreak: { reductionMinutes: 5, excessMinutes: 5, shortReductionMinutes: 2 },
     breakMinPauseMinutes: null, toleranceMinutes: 5, journeyId: `${prefix}-journey-v1`, referenceMinutes: null,
   });
   assert.equal(result.shifts[1].toleranceMinutes, null);
@@ -185,12 +186,21 @@ test('política com tolerâncias chega ao turno do mês, resolvida pela organiza
       tolerances: { markingMinutes: 5, dailyMinutes: 10, breakMinutes, source: { origin: 'law' } },
       intrajornada: { code: 'HEI - 50%', ratePercent: 50, source: { origin: 'law' } } }),
   ]);
+  const saved = process.env.DP_TIME_POLICY_RULES_ENABLED;
   try {
+    delete process.env.DP_TIME_POLICY_RULES_ENABLED;
+    const [disabled] = (await readRepPMonthOfPerson([uid], '2028-03', { db: dbAdmin })).shifts;
+    assert.equal(disabled.toleranceMinutes, null);
+    assert.equal(disabled.policyTolerances, undefined);
+    process.env.DP_TIME_POLICY_RULES_ENABLED = 'true';
     const [shift] = (await readRepPMonthOfPerson([uid], '2028-03', { db: dbAdmin })).shifts;
     assert.equal(shift.toleranceMinutes, 5);
-    assert.deepEqual(shift.policyTolerances, { markingMinutes: 5, dailyMinutes: 10, breakMinutes });
+    // A tolerância de intervalo vem da jornada, mesmo quando a política traz um valor legado diferente.
+    assert.deepEqual(shift.policyTolerances, { markingMinutes: 5, dailyMinutes: 10, breakMinutes: { upTo15: 2, upTo30: 2, upTo60: 5 } });
     assert.equal(shift.intrajornada, true);
   } finally {
+    if (saved === undefined) delete process.env.DP_TIME_POLICY_RULES_ENABLED;
+    else process.env.DP_TIME_POLICY_RULES_ENABLED = saved;
     await policy.delete();
   }
 });
