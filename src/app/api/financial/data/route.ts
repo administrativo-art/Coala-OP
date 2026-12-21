@@ -22,11 +22,12 @@ export const GET = secureRoute(employeeRoute(
   actor => actor.isDefaultAdmin || actor.permissions.financial.view,
 ), async ({ security, request }) => {
   if (request.nextUrl.searchParams.get("view") === "inter-statement-review") {
-    if ([...request.nextUrl.searchParams].length !== 1) {
+    const conflicts = request.nextUrl.searchParams.get("conflicts") === "counts";
+    if ([...request.nextUrl.searchParams].length !== (conflicts ? 2 : 1)) {
       throw new AppError({ code: "INTER_REVIEW_INVALID_QUERY", kind: "VALIDATION", reportable: false });
     }
     const { readStatementDiagnostic } = await import("@/features/financial/inter-statement-diagnostic.server");
-    const result = await readStatementDiagnostic(security.actor).catch(() => {
+    const result = await readStatementDiagnostic(security.actor, conflicts).catch(() => {
       throw new AppError({ code: "INTER_REVIEW_UNAVAILABLE", kind: "TRANSIENT_EXTERNAL", httpStatus: 503 });
     });
     if (!result) throw new AppError({ code: "INTER_REVIEW_DENIED", kind: "AUTHORIZATION", reportable: false });

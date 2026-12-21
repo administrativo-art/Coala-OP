@@ -252,6 +252,15 @@ test('diagnóstico do extrato exige administrador atual, token e conta vinculada
   assert.deepEqual(await response.json(), { available: true, status: 'partial', startedAt: at.toDate().toISOString(),
     pending: 2, items: [exposed,exposed], unsampled: 0 });
   assert.deepEqual((await state.get()).data(), before);
+  const conflict = { ...item, detail: "events_distinct_pointers", reason: "multiple_bank_events" };
+  await state.update({ "reviewSample.items": [conflict, item] });
+  const oldItem = { ...exposed, detail: conflict.detail };
+  assert.deepEqual((await (await call(token)).json()).items, [oldItem, exposed]);
+  assert.deepEqual((await (await call(token, '&conflicts=counts')).json()).items, [{ ...oldItem, conflict: null }, exposed]);
+  assert.equal((await call(token, '&conflicts=counts&path=transactions')).status, 400);
+  assert.equal((await call(token, '&conflicts=counts&conflicts=counts')).status, 400);
+  assert.equal((await call(token, '&conflicts=unknown')).status, 400);
+  assert.equal((await call(nobody, '&conflicts=counts')).status, 403);
   await state.update({ lastCounts: { ...counts, pendingReview: 0 }, reviewSample: null,
     lastDiagnostic: { reason: 'count_mismatch' } });
   assert.deepEqual(await (await call(token)).json(), { available: false });

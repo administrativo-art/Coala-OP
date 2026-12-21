@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { REVIEW_SAMPLE_LIMIT, type ReviewDetail, type ReviewSample } from "./inter-statement-review.server";
+import { REVIEW_SAMPLE_LIMIT, type ConflictEvent, type ReviewDetail, type ReviewSample } from "./inter-statement-review.server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import {
@@ -1219,7 +1219,9 @@ async function planInterStatement(
   const linkedEvents = new Set<string>();
   // Classify only events already read by this plan. An alias alone is not evidence of a posting.
   const pointers = new Map<string, string>();
+  const versions = new Map<string, ConflictEvent>();
   const observePointer = (doc: FirebaseFirestore.DocumentSnapshot) => {
+    if (doc.updateTime) versions.set(doc.id, { key: doc.id, seconds: doc.updateTime.seconds, nanos: doc.updateTime.nanoseconds });
     const pointer = doc.get("linkedTransactionId");
     if (doc.get("accountId") === accountId && doc.get("provider") === "inter"
       && typeof pointer === "string" && pointer.trim() && !pointer.includes("/")) pointers.set(doc.id, pointer);
@@ -1318,7 +1320,9 @@ async function planInterStatement(
   if (linkedEvents.size > 1) {
     const detail = pointers.size !== linkedEvents.size ? "events_unknown_pointer"
       : new Set(pointers.values()).size === 1 ? "events_same_pointer" : "events_distinct_pointers";
-    return reject("multiple_bank_events", undefined, detail);
+    return { ...reject("multiple_bank_events", undefined, detail),
+      conflictEvents: detail === "events_distinct_pointers" && versions.size === linkedEvents.size
+        ? [...versions.values()] : undefined };
   }
   if ((linkedEvents.size || pendingCredits.size) && !typedAnchor) return reject("conflicting_bank_references");
 
@@ -2112,8 +2116,8 @@ export async function syncInterStatement(
   type Category = Exclude<keyof StatementCounts, "received">;
   const outcomes: Category[] = [];
   const reviews: ReviewSample[] = [];
-  const sample = (input: InterStatementEntry, detail?: ReviewDetail) => {
-    if (detail && !input.invalid && reviews.length < REVIEW_SAMPLE_LIMIT) reviews.push({ externalId: input.externalId, detail });
+  const sample = (input: InterStatementEntry, detail?: ReviewDetail, events?: ConflictEvent[]) => {
+    if (detail && !input.invalid && reviews.length < REVIEW_SAMPLE_LIMIT) reviews.push({ externalId: input.externalId, detail, events });
   };
   const reason = (code: string) => { reasons[code] = (reasons[code] ?? 0) + 1; };
   const noteFailure = (failure: ReturnType<typeof statementFailure>) => {
@@ -2218,7 +2222,7 @@ export async function syncInterStatement(
         const rejection = plans[index]?.reason ?? "conflicting_statement_batch";
         reason(rejection);
         const plan = plans[index];
-        if (plan && "detail" in plan) sample(input, plan.detail);
+        if (plan && "detail" in plan) sample(input, plan.detail, "conflictEvents" in plan ? plan.conflictEvents : undefined);
         if (rejection === "ledger_index_incomplete" && !diagnostic) {
           diagnostic = { reason: "ledger_index_incomplete", retryable: false };
         }
