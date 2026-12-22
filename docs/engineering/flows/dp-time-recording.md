@@ -666,3 +666,5 @@ No espelho e na lista do contador, as rubricas exibem as horas apuradas e as equ
 ### Conferência antes de fechar (08/12/2026, local)
 
 Na etapa 3 da pessoa, **Conferir a organização** abre a tabela de todas as pessoas do fechamento (extra na folha, descontos, crédito e débito do banco, pendências, falta de e-mail). **Fechar o mês** só aparece ali; a conferência de alertas continua em seguida. Os valores são prévia pela política vigente e o servidor segue sendo quem recusa o fechamento. Regras de trava e totais compartilhadas com a trilha em `closure-check-model.ts`.
+
+**Feriados por pessoa, 22/12/2026:** no dia com turno vale o calendário da escala do turno; no dia sem turno, os das escalas da pessoa no mês; sem referência própria, só o comum a todos ([regra](../../../src/lib/dp-person-holidays.ts)).

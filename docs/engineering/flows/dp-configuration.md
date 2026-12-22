@@ -12,7 +12,7 @@ Antes de alterar estes cadastros, conferir autorização em cada método, propag
 
 ## Calendário, perfil e login rastreados
 
-O vínculo entre calendário de feriados e organização fica só em `dp_calendars.organizationIds` ([regra](../../../src/lib/dp-calendar-link.ts)). As telas de Calendários e de Organização alteram esse mesmo campo, por transação, mantendo um calendário por organização e ano; a troca pede confirmação e a gravação exige `dp.settings.manageCalendars`. A unicidade é garantida só pela aplicação, sobre os calendários carregados; as regras do Firestore não a impõem. Escala nova e prazo da rescisão usam o vínculo.
+O vínculo entre calendário de feriados e organização fica só em `dp_calendars.organizationIds` ([regra](../../../src/lib/dp-calendar-link.ts)). As telas de Calendários e de Organização alteram esse mesmo campo, por transação, mantendo um calendário por organização e ano; a troca pede confirmação e a gravação exige `dp.settings.manageCalendars`. A unicidade é garantida só pela aplicação, sobre os calendários carregados; as regras do Firestore não a impõem. Escala nova usa o vínculo; o prazo da rescisão ainda não (lê `dp_units.calendarId`).
 
 A área **Tempo** também inclui **Ausências**, documentada em [Ausências do DP](dp-absences.md). A etapa atual cadastra e versiona tipos e regras por vínculo/abrangência, com permissão própria e simulação; não cria pedidos nem altera escala, ponto ou folha. Férias continuam no módulo próprio e PJ não participa deste domínio.
 

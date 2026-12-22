@@ -121,7 +121,12 @@ export function DPSettingsCalendars({ onSelect }: { onSelect?: (id: string) => v
     try {
       const data = { ...values, state: values.state || undefined, city: values.city || undefined };
       if (panel?.mode === 'edit') {
-        await setCalendarOrganizations(panel.calendar.id, () => organizationIds, data);
+        // Aplica só o que foi marcado ou desmarcado aqui, sem desfazer vínculo feito em outra tela nesse intervalo.
+        const before = panel.calendar.organizationIds ?? [];
+        await setCalendarOrganizations(panel.calendar.id, (current) => [
+          ...current.filter((id) => organizationIds.includes(id) || !before.includes(id)),
+          ...organizationIds.filter((id) => !before.includes(id) && !current.includes(id)),
+        ], data);
         setPanel(null);
       } else {
         const id = await setCalendarOrganizations(null, () => organizationIds, data);
