@@ -260,7 +260,7 @@ Ao receber um evento:
 6. somente então atualizar o estado interno;
 7. disparar as consequências do domínio uma única vez.
 
-Também haverá reconciliação periódica para solicitações em `awaiting_bank_approval`, `processing` ou com webhook inconsistente. O job roda a cada cinco minutos; depois que um pagamento futuro é identificado como `scheduled`, a próxima consulta bancária é adiada para 06:00 (America/Belem) da data programada. O extrato é sincronizado a cada quinze minutos, entre 06:00 e 23:59, e conclui a baixa de boletos. A consulta informada pelo Inter possui janela máxima de 90 dias; o Coala deverá guardar seu próprio histórico definitivo.
+Há reconciliação periódica para solicitações em `awaiting_bank_approval`, `processing` ou com webhook inconsistente. O job roda a cada 30 minutos ao longo do dia. Depois que um pagamento futuro é identificado como `scheduled`, a próxima consulta bancária é adiada para 06:00 (America/Belem) da data programada. O extrato é sincronizado de 30 em 30 minutos, das 06:00 às 23:30, e conclui a baixa de boletos. A consulta informada pelo Inter possui janela máxima de 90 dias; o Coala deverá guardar seu próprio histórico definitivo.
 
 A fila consulta somente registros cujo `nextBankStatusCheckAt` já venceu, em
 ordem cronológica e com limite de dez por ciclo. Uma falha recebe backoff antes
@@ -273,11 +273,11 @@ e gravações na origem. O custo operacional deve ser acompanhado pelos painéis
 do Firestore, sem tratar vinte como o custo total da execução.
 
 Estimativa de referência para 30 dias: com as três filas vazias, a cobrança
-mínima de uma leitura por consulta representa cerca de **25.920 leituras/mês**
-(3 consultas × 288 ciclos/dia × 30). Uma única
+mínima de uma leitura por consulta representa cerca de **4.320 leituras/mês**
+(3 consultas × 48 ciclos/dia × 30). Uma única
 solicitação continuamente ativa leva o total básico para aproximadamente
-**43.200 leituras/mês** e acrescenta
-até **8.640 gravações/mês** de reagendamento. Comprovante, conciliação e
+**7.200 leituras/mês** e acrescenta
+até **1.440 gravações/mês** de reagendamento. Comprovante, conciliação e
 atualização da origem acrescentam operações apenas quando há trabalho. Esses
 números não incluem tráfego da API do Inter nem armazenamento do PDF.
 
