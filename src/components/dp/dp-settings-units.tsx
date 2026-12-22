@@ -32,6 +32,7 @@ import { userMatchesDPUnit } from "@/lib/dp-schedule-roster";
 import { isWorkforceEmploymentRelationship } from "@/lib/hr/employment-relationship";
 import { activeOperationalUnits } from "@/lib/dp-units";
 import { cn } from "@/lib/utils";
+import { organizationCalendar } from "@/lib/dp-calendar-link";
 import type { DPUnit, DPUnitGroup, DPUnitOrganization } from "@/types";
 import {
   GroupPanel,
@@ -92,6 +93,8 @@ export function DPSettingsUnits() {
     addUnitOrganization,
     updateUnitOrganization,
     deleteUnitOrganization,
+    calendars,
+    setCalendarOrganizations,
   } = useDP();
   const { permissions, activeUsers, firebaseUser, isDefaultAdmin } = useAuth({ directory: true });
   const { roles, functions } = useHrBootstrap();
@@ -103,6 +106,7 @@ export function DPSettingsUnits() {
     permissions.dp?.settings?.manageUnits
   );
   const canManageTime = isDefaultAdmin || permissions.dp?.settings?.manageTime === true;
+  const canManageCalendars = isDefaultAdmin || permissions.dp?.settings?.manageCalendars === true;
   const canReadStaff = isDefaultAdmin || canReadUsersDirectory(permissions);
 
   const [tab, setTab] = useState<UnitsTab>("units");
@@ -278,6 +282,15 @@ export function DPSettingsUnits() {
       setOrganizationPanel(null);
     } finally {
       setSaving(null);
+    }
+  }
+
+  async function selectOrganizationCalendar(organizationId: string, year: number, calendarId: string | null) {
+    const current = organizationCalendar(calendars, organizationId, year);
+    if (calendarId) {
+      await setCalendarOrganizations(calendarId, (ids) => [...ids, organizationId]);
+    } else if (current) {
+      await setCalendarOrganizations(current.id, (ids) => ids.filter((id) => id !== organizationId));
     }
   }
 
@@ -734,6 +747,9 @@ export function DPSettingsUnits() {
       />
 
       <OrganizationPanel
+        calendars={calendars}
+        canManageCalendars={canManageCalendars}
+        onSelectCalendar={selectOrganizationCalendar}
         state={organizationPanel}
         groups={groups}
         units={organizationPanel && organizationPanel.mode !== "create" ? unitsOfOrganization(organizationPanel.organization.id) : []}
