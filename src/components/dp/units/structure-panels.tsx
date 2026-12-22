@@ -11,7 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Textarea } from "@/components/ui/textarea";
-import type { DPUnitGroup, DPUnitOrganization, User } from "@/types";
+import { calendarLocation, organizationCalendar } from "@/lib/dp-calendar-link";
+import type { DPCalendar, DPUnitGroup, DPUnitOrganization, User } from "@/types";
 import { ResponsibilityFields, type ResponsibilityDirectory } from "./responsibility-fields";
 import {
   NONE,
@@ -259,6 +260,94 @@ export function GroupPanel({
   );
 }
 
+function OrganizationCalendars({
+  organizationId,
+  calendars,
+  canManage,
+  onSelect,
+}: {
+  organizationId: string;
+  calendars: DPCalendar[];
+  canManage: boolean;
+  onSelect: (year: number, calendarId: string | null) => Promise<void>;
+}) {
+  const [pending, setPending] = useState<{ year: number; calendarId: string | null; message: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const currentYear = new Date().getFullYear();
+  const years = [...new Set(calendars.map((calendar) => Number(calendar.year)))]
+    .filter((year) => year >= currentYear)
+    .sort((a, b) => a - b);
+
+  useEffect(() => { setPending(null); setError(null); }, [organizationId]);
+
+  async function apply(year: number, calendarId: string | null) {
+    setSaving(true);
+    setError(null);
+    try {
+      await onSelect(year, calendarId);
+      setPending(null);
+    } catch {
+      setError("Não foi possível salvar o calendário. Tente novamente.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <PanelSection title="Calendário de feriados">
+      {years.length === 0 ? <p className="text-[12.5px] text-ds-ink-muted">Nenhum calendário cadastrado de {currentYear} em diante.</p> : null}
+      <div className="flex flex-col gap-3">
+        {years.map((year) => {
+          const current = organizationCalendar<DPCalendar>(calendars, organizationId, year);
+          const label = (calendar: DPCalendar) => `${calendar.name} · ${calendarLocation(calendar)}`;
+          if (!canManage) {
+            return <PanelField key={year} label={String(year)}>{current ? label(current) : "Nenhum"}</PanelField>;
+          }
+          return (
+            <Field key={year} label={String(year)} htmlFor={`organization-calendar-${year}`}>
+              <Select
+                value={current?.id ?? NONE}
+                disabled={saving}
+                onValueChange={(value) => {
+                  const calendarId = value === NONE ? null : value;
+                  if (!current) { void apply(year, calendarId); return; }
+                  const next = calendars.find((calendar) => calendar.id === calendarId);
+                  setPending({
+                    year,
+                    calendarId,
+                    message: next
+                      ? `Trocar “${current.name}” por “${next.name}” em ${year}?`
+                      : `Desvincular “${current.name}” em ${year}?`,
+                  });
+                }}
+              >
+                <SelectTrigger id={`organization-calendar-${year}`} className={fieldInputClass}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>Nenhum</SelectItem>
+                  {calendars.filter((calendar) => Number(calendar.year) === year)
+                    .map((calendar) => <SelectItem key={calendar.id} value={calendar.id}>{label(calendar)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </Field>
+          );
+        })}
+      </div>
+      {pending ? (
+        <InlineConfirm
+          message={pending.message}
+          confirmLabel={pending.calendarId ? "Trocar calendário" : "Desvincular calendário"}
+          loadingLabel="Salvando…"
+          loading={saving}
+          onCancel={() => setPending(null)}
+          onConfirm={() => void apply(pending.year, pending.calendarId)}
+        />
+      ) : null}
+      {error ? <p role="alert" className="text-[12.5px] font-semibold text-ds-danger">{error}</p> : null}
+    </PanelSection>
+  );
+}
+
 export function OrganizationPanel({
   state,
   groups,
@@ -270,7 +359,13 @@ export function OrganizationPanel({
   onMode,
   onSave,
   onDelete,
+  calendars,
+  canManageCalendars,
+  onSelectCalendar,
 }: {
+  calendars: DPCalendar[];
+  canManageCalendars: boolean;
+  onSelectCalendar: (organizationId: string, year: number, calendarId: string | null) => Promise<void>;
   state: OrganizationPanelState | null;
   groups: DPUnitGroup[];
   units: MergedOperationalUnit[];
@@ -333,6 +428,12 @@ export function OrganizationPanel({
           <PanelSection title="Responsabilidade">
             <ResponsibilityBlock entity={organization} users={directory.users} />
           </PanelSection>
+          <OrganizationCalendars
+            organizationId={organization.id}
+            calendars={calendars}
+            canManage={canManageCalendars}
+            onSelect={(year, calendarId) => onSelectCalendar(organization.id, year, calendarId)}
+          />
           <UnitsList units={units} emptyText="Nenhuma unidade nesta organização ainda." />
           {canManage ? (
             <PanelActions>

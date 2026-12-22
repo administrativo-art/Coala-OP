@@ -9,9 +9,11 @@ import { auth } from '@/lib/firebase';
 import { authenticatedApiRequest } from '@/lib/authenticated-api-client';
 
 import { useDP } from '@/components/dp-context';
+import { useDPBootstrap } from '@/hooks/use-dp-bootstrap';
+import { calendarLocation, organizationCalendar, unitOrganizationId } from '@/lib/dp-calendar-link';
 import { useAuth } from '@/hooks/use-auth';
 import { useAccessibleDPSchedules } from '@/hooks/use-accessible-dp-schedules';
-import type { DPSchedule, DPShift, DPShiftDefinition, DPUnit } from '@/types';
+import type { DPCalendar, DPSchedule, DPShift, DPShiftDefinition, DPUnit } from '@/types';
 import {
   getShiftDefinitionUnitIds,
   shiftDefinitionMatchesUnit,
@@ -218,7 +220,7 @@ function AddScheduleMonthDialog({
 const scheduleSchema = z.object({
   month: z.coerce.number().min(1).max(12),
   year: z.coerce.number().min(2020),
-  calendarId: z.string().min(1, 'Selecione um calendário de feriados.'),
+  calendarId: z.string(),
   unitId: z.string().min(1, 'Selecione uma unidade.'),
 });
 
@@ -279,6 +281,10 @@ export function CreateScheduleDialog({
 
   const watchedUnit = form.watch('unitId');
   const watchedYear = form.watch('year');
+  const { unitGroups } = useDPBootstrap();
+  const linkedCalendar = React.useMemo(() => organizationCalendar<DPCalendar>(
+    calendars, unitOrganizationId(units.find((unit) => unit.id === watchedUnit), unitGroups), watchedYear,
+  ), [calendars, unitGroups, units, watchedUnit, watchedYear]);
   const selectableUnits = React.useMemo(() => {
     const active = activeOperationalUnits(units);
     if (!excludeUnitIds?.length) return active;
@@ -310,9 +316,14 @@ export function CreateScheduleDialog({
   }, [schedules, units, watchedUnit, watchedYear]);
 
   async function onSubmit(values: ScheduleFormValues) {
+    const calendarId = linkedCalendar?.id ?? values.calendarId;
+    if (!calendarId) {
+      form.setError('calendarId', { message: 'Selecione um calendário de feriados.' });
+      return;
+    }
     try {
       const name = `${MONTHS[values.month - 1]} de ${values.year}`;
-      const id = await addSchedule({ name, month: values.month, year: values.year, calendarId: values.calendarId, unitId: values.unitId });
+      const id = await addSchedule({ name, month: values.month, year: values.year, calendarId, unitId: values.unitId });
       toast({ title: 'Escala criada.' });
       onOpenChange(false);
       if (onCreated) {
@@ -392,6 +403,15 @@ export function CreateScheduleDialog({
             <FormField control={form.control} name="calendarId" render={({ field }) => {
               // Compare as numbers to handle Firestore storing year as string or number
               const relevantCalendars = calendars.filter(c => Number(c.year) === Number(watchedYear));
+              if (linkedCalendar) {
+                return (
+                  <FormItem>
+                    <FormLabel>Calendário de feriados</FormLabel>
+                    <p className="text-sm font-medium">{linkedCalendar.name} · {calendarLocation(linkedCalendar)}</p>
+                    <p className="text-xs text-muted-foreground">Definido pela organização da unidade.</p>
+                  </FormItem>
+                );
+              }
               return (
                 <FormItem>
                   <FormLabel>Calendário de feriados</FormLabel>
@@ -400,10 +420,11 @@ export function CreateScheduleDialog({
                     <SelectContent>
                       {relevantCalendars.length === 0
                         ? <div className="px-3 py-2 text-xs text-muted-foreground">Nenhum calendário para {watchedYear}.</div>
-                        : relevantCalendars.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)
+                        : relevantCalendars.map(c => <SelectItem key={c.id} value={c.id}>{c.name} · {calendarLocation(c)}</SelectItem>)
                       }
                     </SelectContent>
                   </Select>
+                  {watchedUnit ? <p className="text-xs text-muted-foreground">A organização desta unidade não tem calendário vinculado em {watchedYear}.</p> : null}
                   <FormMessage />
                 </FormItem>
               );

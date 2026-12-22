@@ -10,6 +10,7 @@ import type {
   DPSchedule, DPVacationRecord, DPCalendar, DPHoliday,
 } from '@/types';
 import { canonicalOperationalUnitId } from '@/lib/dp-units';
+import { planCalendarLinks, type LinkableCalendar } from '@/lib/dp-calendar-link';
 import { buildDPScheduleDocumentId } from '@/lib/dp-schedule-periods';
 import {
   buildShiftDefinitionUpdatePayload,
@@ -105,6 +106,8 @@ export interface DPStoreState {
   addCalendar: (data: Omit<DPCalendar, 'id' | 'createdAt' | 'holidayCount'>) => Promise<string>;
   updateCalendar: (calendar: DPCalendar) => Promise<void>;
   deleteCalendar: (calendarId: string) => Promise<void>;
+  setCalendarOrganizations: (calendarId: string | null, next: (current: string[]) => string[],
+    fields?: Pick<DPCalendar, 'name' | 'year' | 'state' | 'city'>) => Promise<string>;
   addHoliday: (calendarId: string, data: Omit<DPHoliday, 'id' | 'createdAt'>) => Promise<void>;
   deleteHoliday: (calendarId: string, holidayId: string) => Promise<void>;
 
@@ -496,6 +499,23 @@ export const useDPStore = create<DPStoreState>((set, get) => ({
     holidaysSnap.docs.forEach(d => batch.delete(d.ref));
     batch.delete(doc(db, 'dp_calendars', calendarId));
     await batch.commit();
+  },
+  setCalendarOrganizations: async (calendarId, organizationIds, fields) => {
+    // Cadastro e vínculo entram na mesma transação: falha não deixa calendário duplicado nem dois no ano.
+    const ref = calendarId ? doc(db, 'dp_calendars', calendarId) : doc(collection(db, 'dp_calendars'));
+    const ids = get().calendars.map((calendar) => calendar.id).filter((id) => id !== ref.id);
+    await runTransaction(db, async (transaction) => {
+      const [own, ...rest] = await Promise.all([ref, ...ids.map((id) => doc(db, 'dp_calendars', id))].map((item) => transaction.get(item)));
+      if (calendarId && !own.exists()) throw new Error('Calendário não encontrado.');
+      const target = { ...own.data(), ...fields, id: ref.id } as LinkableCalendar;
+      const others = rest.filter((item) => item.exists()).map((item) => ({ ...item.data(), id: item.id }) as LinkableCalendar);
+      const [{ id: _id, ...link }, ...changes] = planCalendarLinks(
+        [target, ...others], ref.id, organizationIds(target.organizationIds ?? []), target.year);
+      if (calendarId) transaction.update(ref, sanitizeFirestoreUpdate({ ...fields, ...link }) as Record<string, unknown>);
+      else transaction.set(ref, stripUndefinedForCreate({ ...fields, ...link, holidayCount: 0, createdAt: serverTimestamp() }) as Record<string, unknown>);
+      for (const { id, ...change } of changes) transaction.update(doc(db, 'dp_calendars', id), change);
+    });
+    return ref.id;
   },
   addHoliday: async (calendarId, data) => {
     const batch = writeBatch(db);

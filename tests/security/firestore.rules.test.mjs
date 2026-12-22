@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
@@ -295,5 +296,41 @@ test("snapshots internos, trocas de turno e auditoria ficam inacessíveis direta
         await assertFails(deleteDoc(doc(context.firestore(), path)));
       }
     }
+  } finally { await environment.cleanup(); }
+});
+
+test('vínculo calendário e organização: transação aceita calendário com ano antigo em texto e nega sem permissão', async () => {
+  assertFirestoreEmulatorSafety({ projectId });
+  const { planCalendarLinks } = await import('../../src/lib/dp-calendar-link.ts');
+  const environment = await initializeTestEnvironment({ projectId, firestore: { rules } });
+  try {
+    await environment.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      for (const [uid, allowed] of [['calendar-editor', true], ['calendar-reader', false]]) {
+        await setDoc(doc(db, `profiles/${uid}`), { permissions: { dp: { view: true, settings: { manageCalendars: allowed } } } });
+        await setDoc(doc(db, `users/${uid}`), { profileId: uid, profileCompliance: { status: 'complete', policyVersion: 1 } });
+      }
+      // Ano em texto, como os calendários de 2025 e 2026 gravados antes das regras.
+      await setDoc(doc(db, 'dp_calendars/old'), { name: 'Antigo', year: '2026', organizationIds: ['org'] });
+      await setDoc(doc(db, 'dp_calendars/next'), { name: 'Novo', year: '2026' });
+    });
+    const link = (uid, calendarId, organizationIds) => {
+      const db = environment.authenticatedContext(uid).firestore();
+      return runTransaction(db, async transaction => {
+        const read = await Promise.all(['old', 'next'].map(id => transaction.get(doc(db, 'dp_calendars', id))));
+        const calendars = read.map(item => ({ ...item.data(), id: item.id }));
+        const target = calendars.find(item => item.id === calendarId);
+        for (const { id, ...change } of planCalendarLinks(calendars, calendarId, organizationIds, target.year)) {
+          transaction.update(doc(db, 'dp_calendars', id), change);
+        }
+      });
+    };
+    await assertFails(link('calendar-reader', 'next', ['org']));
+    await assertSucceeds(link('calendar-editor', 'next', ['org']));
+    const editor = environment.authenticatedContext('calendar-editor').firestore();
+    assert.deepEqual((await getDoc(doc(editor, 'dp_calendars/old'))).data().organizationIds, []);
+    assert.deepEqual((await getDoc(doc(editor, 'dp_calendars/next'))).data().organizationIds, ['org']);
+    await assertSucceeds(link('calendar-editor', 'next', []));
+    await assertSucceeds(link('calendar-editor', 'old', ['org']));
   } finally { await environment.cleanup(); }
 });

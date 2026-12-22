@@ -8,6 +8,10 @@ import { z } from 'zod';
 
 import { Chevron, EmptyResults, ListHead, ListRow, ListShell, ListSkeleton } from '@/components/cadastros/cadastros-ui';
 import { useDP } from '@/components/dp-context';
+import { useDPBootstrap } from '@/hooks/use-dp-bootstrap';
+import { organizationCalendar } from '@/lib/dp-calendar-link';
+import { activeOperationalUnits } from '@/lib/dp-units';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ControlPanel, ControlSearch } from '@/components/patterns/control-panel';
 import { Field, fieldInputClass } from '@/components/patterns/field';
 import { InlineConfirm } from '@/components/patterns/inline-confirm';
@@ -44,7 +48,12 @@ function locationLabel(calendar: DPCalendar) {
 type PanelState = { mode: 'view'; calendar: DPCalendar } | { mode: 'edit'; calendar: DPCalendar } | { mode: 'create' };
 
 export function DPSettingsCalendars({ onSelect }: { onSelect?: (id: string) => void } = {}) {
-  const { calendars, calendarsLoading, calendarsError, deleteCalendar, addCalendar, updateCalendar } = useDP();
+  const { calendars, calendarsLoading, calendarsError, deleteCalendar, setCalendarOrganizations } = useDP();
+  const { unitOrganizations } = useDPBootstrap();
+  const organizations = useMemo(() => activeOperationalUnits(unitOrganizations), [unitOrganizations]);
+  const [organizationIds, setOrganizationIds] = useState<string[]>([]);
+  const [replaceMessage, setReplaceMessage] = useState<string | null>(null);
+  const submitRef = useRef<HTMLButtonElement>(null);
   const router = useRouter();
 
   const [panel, setPanel] = useState<PanelState | null>(null);
@@ -68,6 +77,8 @@ export function DPSettingsCalendars({ onSelect }: { onSelect?: (id: string) => v
   useEffect(() => {
     setConfirmingDelete(false);
     setSaveError(null);
+    setReplaceMessage(null);
+    setOrganizationIds(panel?.mode === 'edit' ? panel.calendar.organizationIds ?? [] : []);
     if (panel?.mode === 'edit') reset(formValuesFor(panel.calendar));
     if (panel?.mode === 'create') reset(formValuesFor(null));
     // O formulário reinicia só quando o painel muda de calendário ou de modo.
@@ -94,15 +105,26 @@ export function DPSettingsCalendars({ onSelect }: { onSelect?: (id: string) => v
   }, [calendars, search]);
   const visibleCount = sections.reduce((total, section) => total + section.items.length, 0);
 
-  async function onSubmit(values: CalendarForm) {
+  async function onSubmit(values: CalendarForm, confirmed = false) {
     setSaveError(null);
+    const replaced = organizations.flatMap((organization) => {
+      if (!organizationIds.includes(organization.id)) return [];
+      const current = organizationCalendar<DPCalendar>(
+        calendars.filter((item) => item.id !== calendar?.id), organization.id, values.year);
+      return current ? [`${organization.name} usa “${current.name}” em ${values.year}`] : [];
+    });
+    if (replaced.length && !confirmed) {
+      setReplaceMessage(`${replaced.join('; ')}. Trocar por este calendário?`);
+      return;
+    }
+    setReplaceMessage(null);
     try {
       const data = { ...values, state: values.state || undefined, city: values.city || undefined };
       if (panel?.mode === 'edit') {
-        await updateCalendar({ ...panel.calendar, ...data });
+        await setCalendarOrganizations(panel.calendar.id, () => organizationIds, data);
         setPanel(null);
       } else {
-        const id = await addCalendar(data);
+        const id = await setCalendarOrganizations(null, () => organizationIds, data);
         setPanel(null);
         openHolidays(id);
       }
@@ -210,6 +232,9 @@ export function DPSettingsCalendars({ onSelect }: { onSelect?: (id: string) => v
                 <PanelField label="Ano"><span className="font-ds-mono">{calendar.year}</span></PanelField>
                 <PanelField label="Feriados">{calendar.holidayCount ?? 0}</PanelField>
                 <PanelField label="Localização">{locationLabel(calendar)}</PanelField>
+                <PanelField label="Organizações">
+                  {organizations.filter((item) => calendar.organizationIds?.includes(item.id)).map((item) => item.name).join(', ') || 'Nenhuma'}
+                </PanelField>
               </div>
             </PanelSection>
             {saveError ? <p role="alert" className="rounded-ds-btn border border-ds-confirm-border bg-ds-confirm-bg px-3.5 py-3 text-[12.5px] font-semibold text-ds-confirm-ink">{saveError}</p> : null}
@@ -238,13 +263,13 @@ export function DPSettingsCalendars({ onSelect }: { onSelect?: (id: string) => v
         ) : null}
 
         {panel && editing ? (
-          <form onSubmit={handleSubmit(onSubmit)} className="flex flex-1 flex-col gap-5" noValidate>
+          <form onSubmit={handleSubmit((values) => onSubmit(values))} className="flex flex-1 flex-col gap-5" noValidate>
             <div className="grid grid-cols-3 gap-3">
               <Field label="Nome" htmlFor="calendar-name" error={errors.name?.message} className="col-span-2">
                 <Input id="calendar-name" placeholder="Ex.: Nacional 2026" aria-invalid={!!errors.name} className={fieldInputClass} {...register('name')} />
               </Field>
               <Field label="Ano" htmlFor="calendar-year" error={errors.year?.message}>
-                <Input id="calendar-year" type="number" aria-invalid={!!errors.year} className={fieldInputClass} {...register('year')} />
+                <Input id="calendar-year" type="number" aria-invalid={!!errors.year} className={fieldInputClass} {...register('year', { onChange: () => setReplaceMessage(null) })} />
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -255,10 +280,39 @@ export function DPSettingsCalendars({ onSelect }: { onSelect?: (id: string) => v
                 <Input id="calendar-city" placeholder="Ex.: São Luís" className={fieldInputClass} {...register('city')} />
               </Field>
             </div>
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1 text-[12.5px] font-bold">Organizações que usam este calendário</legend>
+              {organizations.map((organization) => (
+                <label key={organization.id} className="flex items-center gap-2 text-[12.5px] font-semibold">
+                  <Checkbox
+                    checked={organizationIds.includes(organization.id)}
+                    onCheckedChange={(checked) => {
+                      setReplaceMessage(null);
+                      setOrganizationIds((current) => checked === true
+                        ? [...current, organization.id]
+                        : current.filter((id) => id !== organization.id));
+                    }}
+                  />
+                  {organization.name}
+                </label>
+              ))}
+              {organizations.length === 0 ? <p className="text-[12.5px] text-ds-ink-muted">Nenhuma organização cadastrada.</p> : null}
+            </fieldset>
+            {replaceMessage ? (
+              <InlineConfirm
+                message={replaceMessage}
+                confirmLabel="Trocar calendário"
+                loadingLabel="Salvando…"
+                loading={isSubmitting}
+                returnFocusRef={submitRef}
+                onCancel={() => setReplaceMessage(null)}
+                onConfirm={() => void handleSubmit((values) => onSubmit(values, true))()}
+              />
+            ) : null}
             {saveError ? <p role="alert" className="rounded-ds-btn border border-ds-confirm-border bg-ds-confirm-bg px-3.5 py-3 text-[12.5px] font-semibold text-ds-confirm-ink">{saveError}</p> : null}
             <div className="mt-auto grid grid-cols-2 gap-2 border-t border-ds-divider pt-4">
               <Button type="button" variant="ds-secondary" size="md" disabled={isSubmitting} onClick={() => (calendar ? setPanel({ mode: 'view', calendar }) : setPanel(null))}>Cancelar</Button>
-              <Button type="submit" variant="primary-modal" size="md" loading={isSubmitting}>
+              <Button ref={submitRef} type="submit" variant="primary-modal" size="md" loading={isSubmitting}>
                 {panel.mode === 'create' ? 'Criar e adicionar feriados' : 'Salvar calendário'}
               </Button>
             </div>

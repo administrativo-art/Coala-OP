@@ -4320,6 +4320,8 @@ export type DPCalendar = {
   year: number;
   state?: string;
   city?: string;
+  /** Organizações que usam este calendário no ano; no máximo um calendário por organização e ano. */
+  organizationIds?: string[];
   holidayCount: number;
   createdAt: Timestamp;
 };
