@@ -89,17 +89,22 @@ function holidayDate(value: unknown) {
 export async function regionalPaymentDeadline(db: Firestore, cycle: Pick<RegionalPayrollCycle, 'competence' | 'unitIds'>) {
   const year = Number(cycle.competence.slice(0, 4)) + (cycle.competence.endsWith('-12') ? 1 : 0);
   const calendarIds = new Set<string>();
+  let withoutCalendar = false;
   for (let index = 0; index < cycle.unitIds.length; index += 30) {
     const schedules = await db.collection('dp_schedules').where('year', '==', year)
       .where('unitId', 'in', cycle.unitIds.slice(index, index + 30)).select('calendarId').get();
-    for (const schedule of schedules.docs) { const id = schedule.get('calendarId'); if (typeof id === 'string' && id) calendarIds.add(id); }
+    for (const schedule of schedules.docs) { const id = schedule.get('calendarId'); if (typeof id === 'string' && id) calendarIds.add(id); else withoutCalendar = true; }
   }
-  const snapshots = await Promise.all([...calendarIds].slice(0, 20)
+  const snapshots = await Promise.all([...calendarIds]
     .map((id) => db.collection('dp_calendars').doc(id).collection('holidays').limit(400).get()));
   // Ponto facultativo não é feriado. Sem calendário, só os domingos ficam de fora (resultado mais cedo, seguro).
-  const holidays = snapshots.flatMap((snapshot) => snapshot.docs.filter((doc) => doc.get('type') !== 'optional')
-    .map((doc) => holidayDate(doc.get('date'))).filter((date): date is string => Boolean(date)));
-  return payrollPaymentDeadline(cycle.competence, holidays);
+  // Calendários não se somam: com mais de um, vale o menor prazo, para o feriado de um não atrasar o outro.
+  const deadlines = snapshots.map((snapshot) => payrollPaymentDeadline(cycle.competence, snapshot.docs
+    .filter((doc) => doc.get('type') !== 'optional').map((doc) => holidayDate(doc.get('date')))
+    .filter((date): date is string => Boolean(date))));
+  // Escala sem calendário também concorre, sem feriados: o prazo nunca sai depois do dela.
+  if (withoutCalendar || !deadlines.length) deadlines.push(payrollPaymentDeadline(cycle.competence));
+  return deadlines.sort()[0];
 }
 
 async function salaryProvision(deps: Dependencies, cycle: RegionalPayrollCycle, uid: string, employeeId: string,

@@ -6,6 +6,7 @@ import type { ServerUserContext } from '@/lib/auth-server';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { AppError } from '@/lib/observability/app-error';
+import { personHolidays } from '@/lib/dp-person-holidays';
 import { hasPublishedScheduleVersion } from '@/lib/dp-schedule-publication';
 import { readOfficialPersonMonth, readOfficialScheduleShifts, type OfficialShift } from '@/features/dp/schedules/official-revision.server';
 
@@ -232,11 +233,25 @@ export async function readRepPMonthOfPerson(ids: Array<string | null | undefined
   const journeyById = new Map(journeys.filter((doc) => doc.exists).map((doc) => [doc.id, doc]));
   const breakByJourney = new Map([...journeyById].map(([id, doc]) => [id, journeyBreakTolerance({ breakReductionToleranceMinutes: doc.get('breakReductionToleranceMinutes'), breakExcessToleranceMinutes: doc.get('breakExcessToleranceMinutes'), shortBreakReductionToleranceMinutes: doc.get('shortBreakReductionToleranceMinutes') })]));
   const toleranceByJourney = new Map([...journeyById].map(([id, doc]) => [id, minutes(doc.get('toleranceMinutes'))]));
-  // Feriados do calendário das escalas oficiais do mês, só para o banco de horas (um calendário por ano, até 200 datas).
-  const calendarIds = !options.holidays ? [] : [...new Set(schedules.docs.filter((doc) => official.has(doc.id)).map((doc) => text(doc.get('calendarId'))).filter((value): value is string => Boolean(value)))].slice(0, 10);
+  // Feriados do banco de horas: valem os calendários das escalas da própria pessoa (até 200 datas cada).
+  const calendarBySchedule = new Map(!options.holidays ? [] : schedules.docs.filter((doc) => official.has(doc.id))
+    .flatMap((doc) => { const id = text(doc.get('calendarId')); return id ? [[doc.id, id] as const] : []; }));
+  // Os turnos recolocados por falta automática também contam. Os calendários da pessoa entram antes do limite.
+  const holidayShifts = [
+    ...legacy.map((doc) => ({ date: String(doc.get('date')), scheduleId: doc.ref.parent.parent?.id })),
+    ...[...revision.map(revisionShiftView), ...ownShifts.slice(scheduled.length)]
+      .map((shift) => ({ date: String(shift.get('date')), scheduleId: text(shift.get('scheduleId')) ?? undefined })),
+  ];
+  const calendarIds = [...new Set([
+    ...holidayShifts.flatMap((shift) => calendarBySchedule.get(shift.scheduleId ?? '') ?? []),
+    ...calendarBySchedule.values(),
+  ])].slice(0, 10);
   const holidaySnapshots = await Promise.all(calendarIds.map((id) => db.collection('dp_calendars').doc(id).collection('holidays').limit(200).get()));
   // Ponto facultativo (`optional`) não é feriado para o banco.
-  const holidays = [...new Set(holidaySnapshots.flatMap((snapshot) => snapshot.docs.filter((doc) => doc.get('type') !== 'optional').map((doc) => civilDateOf(doc.get('date')))).filter((date): date is string => Boolean(date) && date! >= start && date! <= end))].sort();
+  const holidaysByCalendar = new Map(calendarIds.map((id, index) => [id, new Set(holidaySnapshots[index].docs
+    .filter((doc) => doc.get('type') !== 'optional').map((doc) => civilDateOf(doc.get('date')))
+    .filter((date): date is string => Boolean(date) && date! >= start && date! <= end))] as const));
+  const holidays = personHolidays(holidaysByCalendar, calendarBySchedule, holidayShifts);
   const definitionById = new Map(definitions.filter((doc) => doc.exists).map((doc) => [doc.id, doc]));
   const unitNameById = new Map(units.filter((doc) => doc.exists).map((doc) => [doc.id, text(doc.get('name'))]));
   const unitTimeZoneById = new Map(units.filter((doc) => doc.exists && isBrazilTimeZone(doc.get('timeZone')))
