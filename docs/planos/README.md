@@ -4,6 +4,7 @@
 
 | Plano | Área |
 | --- | --- |
+| [Evolução do comportamento dos agentes](plano-evolucao-agentes.md) | Governança de instruções, histórico de mudanças e teste comparativo |
 | [Quiz de milkshakes em rodadas](plano-quiz-milkshakes-em-rodadas.md) | Treinamento em uma máquina, com seleção de jogadores, roleta, desempate e revanche |
 | [Criação limitada de derivados no catálogo](plano-cadastro-derivados-catalogo.md) | Operacional; helper local validado no cadastro de dois derivados Daus por Nemo, sem deploy de API |
 | [Setor Operacional — cadastro e curadoria de insumos](plano-setor-operacional-cadastro-insumos.md) | Operações e Estoque; C-3PO e roteiro validados, helpers restritos executados por Nemo |

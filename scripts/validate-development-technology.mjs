@@ -30,7 +30,7 @@ function projectFiles(directory, extension) {
 
 assert.deepEqual(
   projectFiles('.codex/agents', '.toml'),
-  [...roles, ...financialRoles, ...rhRoles, ...operationalRoles, ...departmentHeads, 'advisor'].sort(),
+  [...roles, ...financialRoles, ...rhRoles, ...operationalRoles, ...departmentHeads, 'advisor', 'scully'].sort(),
   'Os perfis Codex de desenvolvimento, financeiro, marketing, RH e Operacional devem coincidir',
 );
 assert.deepEqual(projectFiles('.claude/agents', '.md'), projectFiles('.codex/agents', '.toml'), 'Perfis Claude e Codex devem coincidir');
@@ -48,6 +48,19 @@ assert.match(advisorClaude, /^name: advisor$/m);
 assert.match(advisorClaude, /^model: opus$/m);
 assert.match(advisorClaude, /^tools: Read, Glob, Grep$/m);
 assert.match(advisorClaude, /^disallowedTools: Agent, Task, Skill, PowerShell, NotebookEdit, Bash, Edit, Write$/m);
+
+const scully = read('.codex/agents/scully.toml');
+assert.equal(tomlValue(scully, 'name'), '"scully"');
+assert.equal(tomlValue(scully, 'model'), '"gpt-6-sol"');
+assert.equal(tomlValue(scully, 'model_reasoning_effort'), '"medium"');
+assert.equal(tomlValue(scully, 'sandbox_mode'), '"workspace-write"');
+assert.match(scully, /\[agents\]\s*enabled\s*=\s*false/m);
+assert.equal(tomlValue(scully, 'writable_roots'), '["/Users/imated/Desktop/EVAL/Coala One"]');
+const scullyClaude = read('.claude/agents/scully.md').split('---')[1];
+assert.match(scullyClaude, /^model: sonnet$/m);
+assert.match(scullyClaude, /^effort: medium$/m);
+assert.match(scullyClaude, /^tools: Read, Glob, Grep, Bash, Write$/m);
+assert.match(scullyClaude, /^disallowedTools: Agent, Task, Skill, PowerShell, NotebookEdit, Edit$/m);
 
 const codex = read('.codex/config.toml');
 assert.equal(tomlValue(codex, 'model'), '"gpt-6-sol"');
@@ -161,4 +174,4 @@ for (const role of [...financialRoles, ...departmentHeads]) {
   assert.match(profile, /Não delegue nem invoque outros agentes/);
 }
 
-console.log('Perfis Codex válidos: oito de desenvolvimento, oito financeiros, TARS, Nick, Natasha, Peggy, C-3PO e Advisor. Validação estática; carregamento nativo não comprovado.');
+console.log('Perfis Codex e Claude válidos, incluindo Advisor e Scully. Validação estática sem prova de carregamento nativo.');

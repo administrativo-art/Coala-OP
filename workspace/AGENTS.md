@@ -67,3 +67,15 @@ Toda decisão recorrente nova deve atualizar esse diretório no Git com origem, 
 ## Entrada monetária permanente
 
 - Todo campo de valor monetário deve mostrar a moeda informada pelo desenvolvimento; quando não houver moeda explícita, use real brasileiro (`BRL`, `pt-BR`). Formate separador de milhar e vírgula decimal durante a digitação, preservando a entrada natural de centenas e milhares (`100` → `R$ 100,00`; `1000` → `R$ 1.000,00`), inclusive colagem de `1.000` e `1.234,56`. A vírgula já exibida não pode deslocar dígitos digitados para centavos nem impedir editar valores grandes. Campo limpo permanece vazio quando obrigatório; envie ao servidor número decimal canônico, não texto formatado. Cubra digitação representativa, colagem e limpeza em teste.
+
+## Plano 2026 — consulta obrigatória antes de implementar
+
+Por decisão do usuário em 22/12/2026, toda proposta de implementação no Coala começa pela consulta ao plano unificado `Coala-OP/docs/planos/plano-2026.md` e aos planos avulsos listados nele. Diga na proposta quais projetos futuros são afetados, ou "sem impacto no Plano 2026"; havendo conflito com decisão ou plano registrado, peça a decisão antes de seguir. Ao concluir ou adiar, atualize o documento. Enquanto ele não estiver em `main`, leia a versão em `Coala-OP-calendario-regional/docs/planos/plano-2026.md`; depois, se o checkout não tiver o arquivo, use `git show origin/main:docs/planos/plano-2026.md`. Planos avulsos continuam permitidos e são unificados em nova revisão.
+
+## Avaliação de implementações — Danna Scully
+
+Por decisão do usuário em 22/12/2026, toda implementação no Coala recebe, ao terminar, uma avaliação da agente `scully` (`.claude/agents/scully.md` e `.codex/agents/scully.toml`), sem novo pedido. A sessão principal entrega a ela pedido, critérios, revisão e verificações; quem implementou não se avalia. O relatório vai para `/Users/imated/Desktop/EVAL/Coala One`, com a nota humana em branco para o usuário preencher. Informe o caminho ao concluir. A avaliação não substitui Doc Brown, Velma, Trinity ou o CI, nem autoriza commit ou publicação. Se o perfil não carregar, declare a avaliação pendente.
+
+## Evolução das instruções dos agentes
+
+Use as instruções vigentes da entrada comum, do setor e do perfil aplicável ao chamado. Ao propor uma mudança de comportamento, siga `Coala-OP/docs/engineering/governanca/evolucao-agentes.md` para registrar a origem, comparar o comportamento e confirmar a ativação. Candidatas em avaliação são carregadas somente em testes. Instruções vigentes com validação ainda não recuperada continuam aplicáveis e ficam identificadas no inventário.

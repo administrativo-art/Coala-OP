@@ -13,6 +13,7 @@ TOOLS.update(dict.fromkeys(['r2d2', 'shuri', 'marketing-ops'], READ + ', Edit, W
 TOOLS.update(edna=READ + ', Edit, Write, Bash, WebSearch, WebFetch')
 TOOLS['creative-content'] = READ + ', Edit, Write'
 TOOLS['advisor'] = READ
+TOOLS['scully'] = READ + ', Bash, Write'
 
 
 def render(path):
@@ -21,14 +22,19 @@ def render(path):
     if name not in TOOLS or data['name'] != name or data['agents']['enabled'] is not False:
         raise SystemExit(f'Perfil sem política aprovada: {name}')
     tools = TOOLS[name]
-    readonly = 'Edit' not in tools
+    readonly = 'Write' not in tools and 'Edit' not in tools
     if data['sandbox_mode'] != ('read-only' if readonly else 'workspace-write'):
         raise SystemExit(f'Revisar isolamento: {name}')
+    if name == 'scully' and data.get('sandbox_workspace_write', {}).get('writable_roots') != [
+            '/Users/imated/Desktop/EVAL/Coala One']:
+        raise SystemExit('Revisar destino dos relatórios da Scully.')
     deny = 'Agent, Task, Skill, PowerShell, NotebookEdit'
     if 'Bash' not in tools:
         deny += ', Bash'
     if readonly:
         deny += ', Edit, Write'
+    elif 'Edit' not in tools:
+        deny += ', Edit'
     body = data['developer_instructions'].strip().replace('via Codex CLI', 'via Claude Code')
     if name == 'pepper':
         body = body.replace('Luna atende somente', 'O perfil atende somente')
@@ -38,7 +44,7 @@ def render(path):
     else:
         body += '\n\nUse só as ferramentas listadas dentro do escopo aprovado. A disponibilidade de ferramenta não autoriza efeitos externos.'
     desc = json.dumps(data['description'], ensure_ascii=False)
-    model = 'model: opus\n' if name == 'advisor' else ''
+    model = {'advisor': 'model: opus\n', 'scully': 'model: sonnet\neffort: medium\n'}.get(name, '')
     return (f'---\nname: {name}\ndescription: {desc}\n{model}tools: {tools}\ndisallowedTools: {deny}\n'
             f'permissionMode: default\n---\n\n{body}\n').encode()
 

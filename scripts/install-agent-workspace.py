@@ -114,10 +114,14 @@ version = digest(json.dumps({k: digest(v) for k, v in bundle.items()}, sort_keys
 release = storage / version
 prefix = '.koala-governanca/' + version
 template = (op / 'workspace/AGENTS.md').read_text()
-original = template.replace('Coala-OP/docs/engineering/nemo-routing.md', op.name + '/docs/engineering/nemo-routing.md')
+original = template
+installed = template
+for guide in ('nemo-routing.md', 'governanca/evolucao-agentes.md'):
+    reference = 'Coala-OP/docs/engineering/' + guide
+    original = original.replace(reference, op.name + '/docs/engineering/' + guide)
+    installed = installed.replace(reference, prefix + '/' + reference)
 original = original.replace('A governança está nos repositórios Coala-OP e Coala | Marketing.',
                             f'A versão local de governança está em {op.name} e {marketing.name}.')
-installed = template.replace('Coala-OP/docs/engineering/nemo-routing.md', prefix + '/Coala-OP/docs/engineering/nemo-routing.md')
 installed = installed.replace('A governança está nos repositórios Coala-OP e Coala | Marketing.',
                               f'Use os guias instalados em {prefix}/Coala-OP e {prefix}/Marketing. Para dados, memória, scripts, mapas e código use o repositório alvo atualizado.')
 files['AGENTS.md'] = installed.encode()
