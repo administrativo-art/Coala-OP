@@ -27,6 +27,19 @@ Edite o bloco comum em workspace/AGENTS.md, o adaptador em workspace/CLAUDE.md e
 
 Use .agents/skills como origem e .claude/skills como alias. Na entrada de Marketing ficam os três perfis locais. Inicie na raiz instalada para o catálogo completo. No Claude, mantenha Pepper em revisão local sem CLI. No Codex, preserve o fluxo segregado. Ao trocar de cliente, retome o registro do chamado. Preserve as versões instaladas e o manifesto anterior para reversão. Reinicie as sessões e valide ferramentas e modelo antes de operar.
 
+### Reconciliação de uma instalação existente
+
+Se o pré-voo preservar arquivos locais, confira o conteúdo de cada divergência com a fonte que será distribuída. Registre a decisão e a revisão candidata no chamado. Gere o plano somente leitura em uma pasta privada, a partir da revisão aprovada.
+
+```sh
+python3.13 "$OP/scripts/install-agent-workspace.py" "$WS" "$MKT" --preview-reconciliation > "$PLANO_RECONCILIACAO"
+python3.13 "$OP/scripts/install-agent-workspace.py" "$WS" "$MKT" --reconcile "$PLANO_RECONCILIACAO"
+python3.13 "$OP/scripts/install-agent-workspace.py" "$WS" "$MKT" --reconcile "$PLANO_RECONCILIACAO" --apply
+python3.13 "$OP/scripts/check-agent-workspace.py" "$WS" "$MKT"
+```
+
+O plano vincula a raiz, o manifesto anterior, a revisão de conteúdo candidata e os hashes antes e depois de cada arquivo divergente. Se o conjunto de divergências ou um hash mudar, repita a conferência antes de aplicar. O instalador preserva uma cópia privada com os arquivos e o manifesto anteriores e registra permissões, links e caminhos originalmente ausentes em `restore.json`. O manifesto é atualizado por último. Uma falha durante a aplicação inicia a restauração das alterações feitas na tentativa. Havendo edição concorrente ou falha de restauração, preserve a cópia e confira a instalação antes de tentar novamente. A nova sessão confirma o carregamento da revisão ativada.
+
 ## Ativação
 
 1. Integrar este commit pela rotina normal de revisão do repositório. Push, merge e deploy requerem autorização própria.
