@@ -61,6 +61,10 @@ Use o backend financeiro autenticado e as confirmações específicas. A aprova�
 - Revisão de permissões → `docs/engineering/governanca/permissoes.md`
 - Largura e aproveitamento das telas → `docs/engineering/governanca/largura.md`
 
+## Plano 2026
+
+**Obrigatório antes de propor qualquer implementação:** consultar `docs/planos/plano-2026.md`, dizer quais projetos futuros são afetados e pedir a decisão se houver conflito. Detalhes em `docs/engineering/governanca/impacto-planos.md`.
+
 ## Departamento de Desenvolvimento e Tecnologia
 
 - Registre no chamado cada comando ou tarefa assumida durante a sessão e acompanhe até conclusão com evidência, correção, adiamento explícito do programador ou bloqueio fundamentado. Uma nova mensagem orienta o trabalho em curso; não abandone pendência silenciosamente nem inicie outra entrega antes de fechar a atual. Agilidade ou urgência não dispensam instruções aplicáveis; só decisão explícita do programador pode alterar a prioridade ou o escopo, dentro das regras superiores.

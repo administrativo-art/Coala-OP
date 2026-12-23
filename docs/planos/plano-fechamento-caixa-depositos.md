@@ -1,5 +1,8 @@
 # Plano completo do modulo de fechamento de caixa e depositos em dinheiro
 
+> **Situação em 22/12/2026: Publicado com pendência.** Provar a custódia até o crédito. Superado: a contagem para depósito não depende de aprovação.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## 1. Visao geral
 
 Este documento descreve o plano completo para construir, dentro do Coala, um modulo de fechamento de caixa diario com auditoria operacional, conciliacao por canal de recebimento, formacao de blocos de dinheiro fisico para deposito e emissao manual de cobrancas bancarias, inicialmente via API de Cobranca do Banco Inter. O objetivo e transformar os dados brutos do PDV Legal em uma rotina controlada, rastreavel e simples de operar no dia a dia, sem depender de planilhas paralelas, mensagens avulsas ou conferencias manuais sem historico.

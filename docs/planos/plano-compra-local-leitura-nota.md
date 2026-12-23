@@ -1,5 +1,8 @@
 # Compra local: leitura da nota e estabelecimentos do fornecedor
 
+> **Situação em 22/12/2026: Publicado com pendência.** Homologação, benchmark e piloto de 30 notas. O APK já saiu.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Estado consolidado em 14/12/2026
 
 Implementação de servidor, Android e cadastro web integrada ao main pelo PR #1171 e à production pelo PR #1173. A correção de distribuição do APK está em preparação por PR/CI. O diretório paginado de grupos está integrado ao servidor. Passaram os testes Android dirigidos (73) e o build debug, a compilação web/servidor, as suítes focadas e os verificadores registrados no chamado. Velma concluiu a rechecagem de qualidade e Trinity concluiu a revisão de segurança e as rechecagens das correções: não restam achados altos ou médios nos escopos revisados. Essas conclusões são estáticas e não certificam prontidão de produção.

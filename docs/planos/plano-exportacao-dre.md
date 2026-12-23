@@ -1,5 +1,8 @@
 # Exportação da DRE — mensal e doze meses
 
+> **Situação em 22/12/2026: Finalizado.** Publicado; inspeção visual do PDF real não comprovada.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Estado (17/11/2026): implementação local autorizada, commit local após revisão; publicação proibida. Branch isolada sobre b3c4a1f9 (integridade/rateio ainda não integrado), main consultada 516ff7cf sem avanços.
 
 Entregas: exportação PDF A4 com timbre oficial Coala e Excel real; seleção mensal/12 meses terminando no mês selecionado, unidade(s), CMV exclusivamente por movimentação de estoque (decisão usuário17/11/2026), independente do seletor da tela. Extrair núcleo de cálculo puro para ser usado tanto pela tela como pelo relatório; servidor carrega fontes oficiais e aplica autorização de DRE/unidades e minimização de detalhes. Metadados e avisos de cobertura, indisponível diferente de zero, mês atual parcial, período anterior não comparável em mês parcial. Sem pró-rata: despesas e CMV por composição fechada são mensais e não permitem corte homogêneo por dia.

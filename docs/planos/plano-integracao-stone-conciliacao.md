@@ -1,5 +1,8 @@
 # Plano de integração Stone e conciliação de receitas — v5
 
+> **Situação em 22/12/2026: Publicado com pendência.** Demais unidades, extrato da conta, Stone para Inter, backfill.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Status:** plano para implementação incremental
 
 **Decisão posterior (2026-09-26):** para o escopo Coala, sangrias são despesas classificadas obrigatoriamente na contagem; não transferências genéricas. Faltas/sobras físicas usam resultado calculado e justificativa livre, sem investigação obrigatória. Receita integral, taxas explícitas e competência gerencial seguem os contratos atualizados em [DRE](../engineering/flows/dre.md), [fechamento diário](../engineering/flows/cash-closures.md) e [taxas](../engineering/flows/stone-sales-review.md). Propostas conflitantes abaixo são históricas; fechamento mensal/backfill real não estão autorizados nesta entrega local.

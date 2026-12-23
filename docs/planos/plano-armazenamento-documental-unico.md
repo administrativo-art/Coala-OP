@@ -1,5 +1,8 @@
 # Plano — Um arquivo assinado, múltiplas referências
 
+> **Situação em 22/12/2026: Finalizado.** Publicado; rotas protegidas. A limpeza dos duplicados consta só no plano.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Data: 02/11/2026. Decisão: o PDF completo enviado retorna da assinatura como um único original assinado. Acervo, processo e histórico devem referenciar esse objeto; a organização em pastas não cria cópias físicas.
 
 ## Situação verificada

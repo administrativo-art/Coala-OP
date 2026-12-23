@@ -1,5 +1,8 @@
 # Conferência Stone dos canais do caixa
 
+> **Situação em 22/12/2026: Publicado com pendência.** Comprovar aplicação por unidade e período.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Situação verificada em 12/12/2026: a revisão PDV × Stone conserva fatos e casos individuais, mas o fato PDV não conserva o operador. Linhas nativas de caixa distinguem PDV/Caixa/Financeiro; o físico não pode ser preenchido a partir do PDV. A entrega visual anterior permanece isolada e validada.
 
 Decisão autorizada por usuário/TARS/Leia: crédito, débito e Pix podem receber conferência automática pela captura BRL bruta, antes de taxas, somente quando todo o canal do operador tem pares individuais únicos HIGH e soma igual ao valorpdv oficial. Dinheiro permanece humano. Humanos, pais/operadores aprovados, depósitos e aprovação não são alterados. A operação real autorizada a Nemo é Tirirical, novembro/2026, operadores abertos; a regra reutilizável usa autorização/unidade e não fixa essa ocorrência no código.

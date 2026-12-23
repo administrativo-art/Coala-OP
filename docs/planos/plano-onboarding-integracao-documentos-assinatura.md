@@ -1,5 +1,8 @@
 # Plano — Onboarding, integração, documentos e assinatura
 
+> **Situação em 22/12/2026: Publicado com pendência.** Autentique escolhido e publicado. Falta ensaio real e conferir o arquivamento do PDF assinado. O texto abaixo está muito desatualizado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Data do registro: 17/07/2026
 
 Este documento consolida o que foi planejado, o que já foi implantado e o que ainda falta no fluxo de integração/onboarding do Departamento Pessoal, incluindo modelos por cargo/função, coleta/conferência, documentos, assinatura, período de experiência e gerador de documentos.

@@ -1,5 +1,8 @@
 # Conferência diária da base de cupons e encerramento PDV
 
+> **Situação em 22/12/2026: Publicado com pendência.** Publicado. Confirmar a recuperação de 12–13/12.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Situação em **14/12/2026**: o núcleo B já está publicado, inclusive comparador, evidência da importação por linha, DTO, ficha `CashConferenceSheet` e agendamento D−1 às06h de Belém com até duas novas tentativas. Referências de publicação informadas por Nemo: main `e338` e produção `2e326`. Cash visual, fontes nativas e referências canônicas também já foram entregues. Isso **não comprova a execução completa da conferência diária nas unidades**.
 
 A etapa C continua incompleta: diagnóstico técnico de coleta com etapa/código/evento, seleção correta dos cadastros legados sem `workspaceId`, tratamento de execução sem unidades e validação operacional D−1. Parte da observabilidade existe somente na branch local `fix/cash-conference-source-diagnostics-20261213`, HEAD `a160b0228`, ainda não integrada/publicada. Este adendo é exclusivamente documental: não executa implementação, testes de produto, coleta real ou reparo financeiro. O parecer financeiro de Leia e a consulta técnica de TARS foram concluídos antes desta atualização; evidências nominativas permanecem privadas.

@@ -1,5 +1,8 @@
 # Plano — Revisão antecipada das batidas (saneamento do ponto antes do fechamento)
 
+> **Situação em 22/12/2026: Publicado com pendência.** Pergunta jurídica; confirmar a rotina diária. A parte do Coala Go já existe.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Estado:** proposta de 25/11/2026. Serviço, rotina e telas web publicados com a chave `DP_TIME_REVIEW_ENABLED` desligada (26/11). Em 30/11 foram preparados o filtro de participação, o critério igual ao do fechamento e o push só em dia com turno (ver o guia `dp-time-recording.md`). O Coala Go (item 5 da seção 6) não foi programado. Ainda em 30/11 o responsável pelo produto mandou ligar a revisão, junto com as regras da política.
 **Área:** Ponto e DP. Toda mudança nesta área passa por revisão de Doc Brown antes do commit (AGENTS.md, "Revisão obrigatória das normas de ponto eletrônico").
 

@@ -1,5 +1,8 @@
 # Verificação de devoluções Pix na Conciliação de vendas
 
+> **Situação em 22/12/2026: Publicado com pendência.** Publicado. Cobertura histórica a confirmar.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Decisão de 17/11/2026
 
 Um cancelamento parcial ou total no PDV com pagamento Pix aprovado na Stone pode ser conferido quando o par é individual, tem o mesmo valor e a pesquisa pelo identificador completo da transação Stone cobre todos os arquivos publicados desde o dia da venda. Uma devolução, um evento ambíguo ou um intervalo sem cobertura mantém o caso em atenção. O fluxo só lê evidências e atualiza a revisão de vendas. Cartões continuam com as regras atuais.

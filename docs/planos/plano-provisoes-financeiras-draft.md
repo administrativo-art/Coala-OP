@@ -1,5 +1,8 @@
 # Plano de provisões financeiras - rascunho para validação
 
+> **Situação em 22/12/2026: Não dá para confirmar pelo código.** As séries são dados no banco.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Status: **provisões de colaboradores aplicadas** para 08/2026 a 07/2027 e **10 séries recorrentes aplicadas** para 09/2026 a 08/2027. Séries sem valor, favorecido ou vencimento seguro continuam pendentes de validação.
 
 Data-base da análise: 18/08/2026.

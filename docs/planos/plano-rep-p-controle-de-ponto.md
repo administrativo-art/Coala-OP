@@ -1,5 +1,8 @@
 # Plano — REP-P, Documentos e Conformidade
 
+> **Situação em 22/12/2026: Publicado com pendência.** Parecer jurídico, INPI e atestados. Conferir batidas reais e modo offline; aditivo e aviso do RH. Localização desligada. Superado: a tolerância agora vem da política. Conflito em aberto: assinatura para fechar.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Produto:** Coala OP / Coala Go
 
 **Status:** Coleta oficial ativada em produção em 31/10/2026 para os elegíveis atuais, com localização desligada. Sem conformidade formal REP-P enquanto INPI e atestados faltarem.

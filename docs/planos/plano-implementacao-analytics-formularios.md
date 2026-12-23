@@ -1,5 +1,8 @@
 # Plano de Implementação: Analytics Operacional em Formulários
 
+> **Situação em 22/12/2026: Publicado com pendência.** Fases 1 a 4 em código. Confirmar o Scheduler em POST e fazer o teste de aceite.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## 1. Objetivo
 
 Este plano define como transformar os formulários operacionais em uma fonte confiável de métricas estruturadas. A necessidade principal é responder perguntas como: quantas manutenções ocorreram na porta 09 nos últimos seis meses; qual máquina apresentou mais ocorrências; qual marca de equipamento gerou mais manutenção; quantas ocorrências de limpeza apareceram no balcão X; quantos problemas de uniforme foram apontados para um colaborador específico; e em qual item do uniforme ou quesito operacional esses problemas se repetem.

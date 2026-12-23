@@ -1,5 +1,8 @@
 # Pix de fornecedor por parcela
 
+> **Situação em 22/12/2026: Publicado com pendência.** Regras publicadas. Falta homologação real com o Inter.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Situação verificada em 28/11/2026
 
 O formulário financeiro grava `expenses` pelo SDK cliente. A API de dados só lê; a CLI autenticada não possuía criação manual genérica. O preparo Pix de fornecedor aceitava apenas pagamento único, usava `expense.paymentRequestId` e ID global. Autorização, envio e conclusão relíam esse vínculo; a conclusão liquidava a despesa inteira. O boleto já admite `installmentNumber`, vínculo na parcela e baixa parcial.

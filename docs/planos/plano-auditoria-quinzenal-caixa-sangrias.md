@@ -1,5 +1,8 @@
 # Sangrias e auditoria quinzenal do caixa
 
+> **Situação em 22/12/2026: Publicado com pendência.** Confirmar o modo por ocorrência; casos sem regra.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Correção de abrangência e foto tardia — 15/12/2026
 
 A entrega anterior habilitou as quatro unidades, mas ainda exigia regra prévia por fornecedor e unidade para classificar automaticamente. A única regra inicial cobria Marvi/Matriz. Além disso, a fila já sabia reabrir o dia original, enquanto a lista e o POST bloqueavam novos envios fora dos quatorze dias recentes. Assim, uma sangria de 05/12 sem foto não podia receber a evidência em 20/12 pelo fluxo publicado naquela entrega.

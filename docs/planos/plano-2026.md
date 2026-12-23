@@ -1,0 +1,175 @@
+# Plano 2026 do Coala One
+
+Plano único de 2026: reúne os planos de `docs/planos`, a auditoria, a reposição automática e as implantações futuras. Diz o que está feito, o que falta, o que conflita e o que destrava o quê. O detalhe continua em cada plano de origem.
+
+**Conferência de 22/12/2026:** código do ramo `production` (`93acb27c3`). **Não prova** que funções, regras, índices, segredos ou APK foram implantados, nem o que há no banco. Onde isso importa, está escrito "confirmar".
+
+## Regra: consultar antes de implementar
+
+**Toda proposta de implementação começa por este documento**, antes de desenhar ou escrever código:
+
+1. Procurar a área na tabela "Mapa de impacto" e ler as pendências, os conflitos e os planos apontados.
+2. Dizer na proposta quais projetos futuros são afetados, ajudados ou bloqueados. Se nenhum, dizer "sem impacto no Plano 2026".
+3. Se a proposta contrariar uma decisão registrada ou um plano futuro, avisar e pedir a decisão antes de seguir.
+4. Ao concluir ou adiar, atualizar este documento no mesmo trabalho.
+
+Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela "Planos avulsos" abaixo até a próxima unificação, e contam na consulta.
+
+### Planos avulsos ainda não unificados
+
+- **Evolução do comportamento dos agentes (22/12):** guia, registro e perfis reconciliados na implementação local, no worktree `Coala-OP-evolucao-agentes`, com situação em `docs/planos/plano-evolucao-agentes.md`. Instalação isolada conferida no Codex e no Claude. Piloto da Caixa teve 2/3 na referência e 3/3 na candidata, que continua em avaliação. Integração e ativação na raiz em uso pendentes. O pré-voo protegeu o perfil Scully local fora do manifesto.
+
+## Mapa de impacto
+
+| Se a mudança mexe em | Ver antes | Cuidado principal |
+| --- | --- | --- |
+| Ponto, jornada, escala, banco de horas, feriados | Ponto, DP e folha; calendário; falta automática | Exige Doc Brown; faltas antigas podem voltar a valer |
+| Folha, férias, admissão, desligamento | Ponto, DP e folha; Pessoas e RH; calendário | Assinatura para fechar e prazo de rescisão em aberto |
+| Unidades, vínculos, PDV | Fonte única, vigência, reposição, Stone | Reconciliar dados reais antes de mudar acesso |
+| Caixa, depósito, contagem, sangria | Financeiro; auditoria (custódia) | Somente físico em aberto; fechar o mês exige caixa aprovado |
+| Stone, DRE, taxas, fluxo de caixa, fechamento mensal | Financeiro | Unidades Stone e Stone para Inter ainda não existem |
+| Pagamentos, Inter, favorecidos, compras | Financeiro; auditoria (alçadas) | Alçadas concentradas; aprovação final é do usuário |
+| Documentos, assinatura, nomes e pastas | Documentos e privacidade; Pessoas | Organizador, nomenclatura, armazenamento e pastas compartilham caminhos |
+| Dados pessoais, localização, permissões | Documentos; auditoria (acessos) | Rastreabilidade incompleta; retenção e LGPD pendentes |
+| Estoque, cadastro, medidas | Operações e plataforma | Regra do bag aberto antes da reposição |
+| Rotinas agendadas, custo, publicação | Operações e plataforma; auditoria (alertas, backup) | Confirmar o que está implantado e quanto custa |
+
+## Atenção primeiro
+
+1. **Falta automática: sem chave de desligar** (o [plano](plano-falta-automatica.md) exigia até a resposta do advogado). Leitura do banco em 22/12: 220 faltas de 9 pessoas, trabalho de 21/10 a 27/11, a última criada em 28/11, todas "ativas"; **nenhuma nova desde a restrição de participação (29/11)**. A única pessoa participante não tem falta desde 01/11, então pela regra atual as antigas não produzem efeito. **Cuidado:** ampliar a participação com data anterior faz faltas antigas voltarem a valer. Falta confirmar: se a rotina ainda executa (exige login do Firebase) e se alguma escala ficou alterada. O desconto sem o DP (opção A de 29/10) foi revisto em 25/11/2026: o DP decide cada falta ([turno de cobertura](plano-turno-de-cobertura.md), item 5).
+2. **Fechamento por dinheiro físico:** há trabalho sem commit em `copias-de-trabalho/Coala-OP-cash-only-closure`, mais de 200 commits atrás. Não apagar essa cópia. Decidir: atualizar e publicar, ou encerrar.
+3. **Assinatura do espelho e da folha:** os planos dizem que só a assinatura fecha; o código fecha sem depender dela. Precisa de decisão registrada.
+4. **Fechar outubro pode travar:** o fechamento mensal exige caixa aprovado, mas o depósito já não exige aprovação.
+
+## Calendário de feriados (22/12/2026)
+
+- **Vínculo calendário e organização:** publicado em 22/12/2026 (PRs #1283 e #1284). O calendário 2027 foi gravado em produção. Falta conferir com uso real e testar de ponta a ponta a criação de escala.
+- **Rescisão (adiada):** o sistema lê `dp_units.calendarId`, que nenhuma unidade tem, e o prazo sai sem feriados quando não são informados. Perguntar ao contador ou advogado: se o 10º dia cai em sábado, domingo ou feriado, paga no dia útil seguinte ou antecipa? A convenção coletiva diz algo?
+- **Prazo da folha:** unidade sem nenhuma escala no ano não entra no cálculo; o feriado de outra pode adiar o prazo dela. Testar e decidir.
+- **Quem atua em duas cidades:** no dia sem turno (ou em escala sem calendário) vale o feriado de qualquer calendário das escalas da pessoa; confirmar com o advogado.
+- **Unicidade de um calendário por organização e ano:** garantida só pela aplicação.
+- **Banco de horas:** a escolha dos feriados mudou sem subir a versão do algoritmo; a apuração não guarda o calendário usado.
+- **Testes que faltam:** dois calendários no mês, falta automática em feriado e a gravação do vínculo.
+- **Confirmar:** 08/03 (lei estadual contestada), Corpus Christi (lei estadual; decretos tratam como facultativo) e feriado em dia sem turno de quem atua em duas cidades.
+- **Férias:** a validação não exclui ponto facultativo.
+
+## Finalizados
+
+- **Financeiro:** [Pix agendado e PF sem CPF](plano-pix-agendamento-identidade.md), [taxas confirmadas para a DRE](plano-taxas-confirmadas-recebimentos-dre.md), [pagamentos entre competências](plano-recebimentos-pagamentos-entre-competencias.md), [exportação da DRE](plano-exportacao-dre.md), [estágios do numerário](plano-visao-caixa-estagios-especie.md), [faturas de cartão no caixa](plano-visao-caixa-faturas-cartao.md).
+- **Pessoas:** [férias, documentos](plano-ferias-documentos.md), [histórico de remuneração](plano-historico-remuneracao.md).
+- **Documentos e operação:** [armazenamento único](plano-armazenamento-documental-unico.md), [derivados no catálogo](plano-cadastro-derivados-catalogo.md), [consulta GTIN, retirada](plano-consulta-gtin-ccg.md), [linha do tempo do patrimônio](plano-linha-tempo-patrimonio.md), [quiz de milkshakes](plano-quiz-milkshakes-em-rodadas.md).
+- **Prazo vencido resolvido:** a exceção do `secureRoute` nos documentos de colaborador não existe mais.
+
+## Publicados com pendência
+
+### Ponto, DP e folha
+- [Jornada](plano-jornada-fechamento-rh.md) e [REP-P](plano-rep-p-controle-de-ponto.md): parecer jurídico, INPI e atestados, piloto e offline em aparelho, aditivo e aviso, saída do Bizneo, liquidação do banco de horas.
+- [Fechamento do ponto e hora extra](plano-fechamento-ponto-politica-hora-extra.md): noturno desligado, participação restrita, dúvidas jurídicas do banco.
+- [Folha](plano-fechamento-mensal-folha.md): assinaturas presas, recusa pela Autentique sem documento tarjado, lembrete, disponibilização após Pix; recibo corrigido aguarda contador e advogado.
+- [Publicação de escalas](plano-publicacao-escalas.md): excluir escala com revisão ativa segue bloqueado.
+- [Turno de cobertura](plano-turno-de-cobertura.md): dúvidas jurídicas; confirmar regravação de dezembro.
+- [Revisão antecipada](plano-revisao-antecipada-ponto.md): pergunta jurídica; confirmar a rotina diária.
+- [Responsáveis e coberturas](plano-responsaveis-dp-coberturas.md): confirmar migração no banco.
+- [Fonte única das unidades](plano-fonte-unica-unidades-operacionais.md): reconciliar dados reais.
+- [Vigência e PDV](plano-vigencia-quiosques-pdv.md): relatório de divergências, primeiro acesso, metas por período.
+- [Localização](plano-monitoramento-continuo-celular-empresarial.md): desligada; LGPD, retenção e aparelho empresarial.
+
+### Pessoas e RH
+- [Admissão](plano-admissao.md): auditoria do fluxo, efetivação como CLT, ensaio Autentique.
+- [Onboarding e assinatura](plano-onboarding-integracao-documentos-assinatura.md): ensaio real; texto muito desatualizado.
+- [Organizador de documentos](plano-correcao-organizador-documentos.md) ([checklist](../organizador-documentos-pendencias.md)): fila, testes, perfis e documentos legados.
+
+### Documentos e privacidade
+- [Acervo](plano-central-documental-acervo-fluxos-historico.md): homologar Autentique e Storage.
+- [Nomenclatura](plano-nomenclatura-arquivo-documental.md): contraparte nos uploads, contratos PJ, renomear antigos.
+- [Garantia de pastas](plano-garantia-pastas-documentais.md): confirmar a rotina de descarte.
+- [Gerador](plano-gerador-documentos.md): retenção, modelos DOCX, IA, medição.
+- [Rastreabilidade](plano-rastreabilidade-pessoa.md): cobertura, censo, backfill, arquivar por origem.
+- [Arquivos de Cobranças](plano-destinacao-documental-cobrancas.md): histórico antigo, tipo "Boleto".
+
+### Financeiro
+- [API Inter](plano-integracao-api-banco-inter-pagamentos.md): comprovante individual, nova tentativa. A aprovação automática de serviço está desligada de propósito (regra da Vivo).
+- [Favorecidos](plano-favorecidos-pagamentos-unificados.md): confirmar migração; decisões em aberto.
+- [Pix por parcela](plano-pix-fornecedor-parcelas.md): homologação real.
+- [Cobranças tratadas](plano-caixa-tratamento-existente.md): conferir os casos conhecidos.
+- [Compra local](plano-compra-local-leitura-nota.md): homologação, piloto de 30 notas.
+- [Caixa e depósitos](plano-fechamento-caixa-depositos.md) e [contagem](plano-contagem-para-deposito.md): provar a custódia até o crédito no banco.
+- [Conferência PDV](plano-fechamento-conferencia-pdv.md): confirmar recuperação de 12–13/12.
+- [Sangrias](plano-auditoria-quinzenal-caixa-sangrias.md): confirmar o novo modo; casos sem regra.
+- [Conferência Stone](plano-conferencia-stone-caixa.md): comprovar aplicação por unidade.
+- [Integração Stone](plano-integracao-stone-conciliacao.md) e [venda para conta](plano-conciliacao-recebimentos-conta-stone.md): demais unidades, Stone para Inter, tabela de taxas.
+- [Pix sem vínculo](plano-resolucao-pix-stone-sem-vinculo.md) e [devoluções](plano-verificacao-devolucoes-pix-stone.md): confirmar os casos reais.
+- [Taxas de vendas](plano-taxas-vendas-conciliadas-dre.md): classificação contábil e piloto.
+- [Fechamento mensal](plano-fechamento-financeiro-mensal.md): fechar/reabrir, trava, relatório.
+- [Fluxo de caixa](plano-estudo-fluxo-caixa.md): previsto × realizado, fontes de saldo.
+- [Retomada financeira](plano-retomada-financeiro-2026-09-22.md): agendador desligado, homologação.
+
+### Operações e plataforma
+- Reposição automática (`documentos/` no workspace): desligada; snapshot, migração, piloto. A margem de 15% do amendoim não está no plano.
+- [Conversão nas contagens](plano-correcao-contagem-unidades.md): regra para bag aberto.
+- [Custo do Firebase](plano-reducao-custo-firebase.md): validar rotinas, segredos antigos, Scheduler, medir custo.
+- **Agendamentos do Inter (22/12):** conferência dos pagamentos a cada 30 minutos, 24 horas por dia. Extrato a cada 30 minutos das 06h às 23h30 em Belém. Os dois agendamentos foram atualizados no Cloud Scheduler e responderam HTTP 200 no primeiro disparo natural das 20h. O alerta dos pagamentos cobre quatro erros em 45 minutos. A [mudança no código](https://github.com/administrativo-art/Coala-OP/pull/1282) aguarda a auditoria de dependências da branch principal. A economia na fatura continua pendente de medição.
+- [Analytics de formulários](plano-implementacao-analytics-formularios.md): confirmar o Scheduler em POST (sem isso o recálculo e a anonimização falham); teste de aceite.
+- [Setor Operacional](plano-setor-operacional-cadastro-insumos.md): escrita cadastral de base, duplicidades e NCM/CEST.
+
+## Auditoria (fase 6, retomada de 21/12)
+
+Origem: `Coala-OP/docs/planos/plano-auditoria-coala-one-fase-6.md`, que está **fora do Git**, com as evidências. A rota e o cadastro (A8) estão encerrados.
+
+| Item | O que falta |
+| --- | --- |
+| Custódia do dinheiro (próximo a retomar) | Integrar a correção do teste (48 de 57 passam); provar contagem → malote → depósito → crédito |
+| Primeira consulta lenta do Ponto | Reproduzir em processo novo e achar a causa |
+| Alçadas | Decidir se Administrador e Diretoria podem criar, autorizar, enviar e conciliar |
+| Alertas | Responsáveis, prazo de ciência, escalonamento |
+| Backup e recuperação | Ensaios reais suspensos; definir perda e tempo de retorno; custódia fora do projeto |
+| Acessos e chaves | Inventariar e reduzir privilégios; donos das chaves |
+| Revisão do que está implantado | Pareceres independentes de qualidade e segurança |
+| Rotação, proteção de PR e dependências | Vencimentos, aprovação mínima, alertas residuais |
+| Inter | 9 casos para o operador; identidade dos lançamentos do extrato |
+| Caixa, Stone e avisos | Aceite em ocorrência natural; Stone aguarda unidades; dono de cada aviso |
+
+## Não publicado
+- Fechamento somente físico (ver "Atenção primeiro").
+
+## Não iniciado
+- [Recesso do estagiário](plano-recesso-estagio.md), [auditoria de Férias](plano-auditoria-ferias.md), [desligamento unificado](plano-desligamento.md) (já existe módulo de rescisão que o plano não mapeou).
+- [Implantações futuras](../implantacoes-futuras.md): link externo de despesas com IA; card de dependentes (parte já coberta na admissão).
+
+## Não dá para confirmar pelo código
+- [Provisões](plano-provisoes-financeiras-draft.md): odontológico, honorários, aluguel e internet do Shopping.
+- [Triagem de rotinas](../engineering/observability-triage-backlog.md): revisão vencida desde 03/09.
+
+## Conflitos entre planos
+
+| Conflito | Qual vale hoje |
+| --- | --- |
+| Falta automática desconta sozinha × turno de cobertura e jornada: o DP decide | DP decide (código) |
+| Só a assinatura fecha (jornada, REP-P, ponto) × folha com assinatura por clique após pagar | Decidir |
+| Caixa e depósitos: dinheiro só entra após aprovação × contagem independe de aprovação | Contagem |
+| Fluxo de caixa inclui espécie pendente × estágios do numerário deixa fora | Estágios (18/11) |
+| Somente físico: aprovar exige só dinheiro × produção exige todos os canais sem contagem | Decidir |
+| Rastreabilidade: arquivar por origem só depois de concluir × Acervo já abriu a função | Já consumado |
+| Acervo previa anexos financeiros × Destinação de Cobranças os deixa fora | Destinação |
+| Ideia futura de envelopes separados × admissão com PDF único | PDF único |
+
+Textos só desatualizados: tolerância na jornada (hoje vem da política), conversa de 48h (hoje 12h), cobertura por cargo (hoje por pessoa), taxa mensal de despesas (hoje por venda), data do crédito à vista de 31/10 no fechamento mensal.
+
+## Sobreposições a vigiar
+- Revisão antecipada não bloqueia o dia, mas o fechamento do ponto prevê bloqueio.
+- Falta automática altera escala publicada, assim como publicação e cobertura.
+- Projeção usa taxas fixas enquanto há taxas confirmadas por vínculo.
+- "Contagem" tem sentidos diferentes quanto à sangria (Stone, contagem, auditoria).
+- Organizador, nomenclatura, armazenamento e pastas mexem no mesmo caminho e nome de arquivo.
+
+## O que destrava o quê (ordem sugerida)
+1. **Parecer jurídico único** (falta, tolerância, banco, recusa, LGPD, rescisão) libera falta automática, mais participantes, noturno, localização e recibo corrigido.
+2. **Somente físico:** decidir logo; quanto mais tarde, mais caro atualizar.
+3. **Caixa:** contagem → prova de custódia → aceite de depósitos → fluxo de caixa.
+4. **Stone:** integrar unidades → devoluções e Pix sem vínculo → conferência do caixa.
+5. **Fechar o mês:** pagamentos entre competências, provisões e taxas → fechar/reabrir e trava → relatório → fechar outubro.
+6. **Ponto e folha:** coberturas → fechamento do ponto → folha → pagamento.
+7. **Pessoas:** auditoria de férias → recesso → desligamento.
+8. **Reposição:** regra do bag aberto → sanear cadastro → migrar → piloto.
+9. **Plataforma:** validar rotinas e Scheduler → fecha a triagem vencida e os analytics.
+10. **Documentos:** rastreabilidade → renomear antigos e tratar histórico de Cobranças.

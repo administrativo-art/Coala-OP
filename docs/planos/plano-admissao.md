@@ -1,5 +1,8 @@
 # Plano — Trilha de admissão
 
+> **Situação em 22/12/2026: Publicado com pendência.** Auditoria do fluxo, efetivação como CLT, ensaio com Autentique. Salário-família publicado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Produto:** Coala OP
 
 **Status:** em formação; a auditoria da admissão atual vem antes de qualquer implementação

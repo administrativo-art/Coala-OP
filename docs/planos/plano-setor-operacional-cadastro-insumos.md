@@ -1,5 +1,8 @@
 # Setor Operacional — cadastro e curadoria de insumos
 
+> **Situação em 22/12/2026: Publicado com pendência.** Escrita cadastral de base, duplicidades e NCM/CEST.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Estado e escopo
 
 - Data: 14/12/2026.

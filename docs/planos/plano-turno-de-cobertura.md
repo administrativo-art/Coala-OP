@@ -1,5 +1,8 @@
 # Plano — Turno de cobertura e cálculo único do dia de ponto
 
+> **Situação em 22/12/2026: Publicado com pendência.** O PR foi integrado. Dúvidas jurídicas; confirmar regravação dos turnos de dezembro. Superado: cobertura é por pessoa, não por cargo; tolerância no intervalo vem da política.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Estado:** decisões do programador em 25/11/2026; nada implementado. Mudança de cálculo de ponto: exige revisão de Doc Brown antes do commit (AGENTS.md). Relacionado: [Revisão antecipada das batidas](plano-revisao-antecipada-ponto.md) e seção 3.10 do [plano de jornada e fechamento](plano-jornada-fechamento-rh.md).
 
 ## 1. Problema

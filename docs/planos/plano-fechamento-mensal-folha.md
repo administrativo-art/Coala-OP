@@ -1,5 +1,8 @@
 # Plano — Fechamento mensal da folha: pagamento, documento, conversa e retificação
 
+> **Situação em 22/12/2026: Publicado com pendência.** Assinaturas presas, recusa pela Autentique sem documento tarjado, lembrete, disponibilização após Pix; recibo corrigido aguarda contador e advogado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 > Versão sanitizada (sem nomes nem valores reais) do plano de trabalho. Os protótipos clicáveis têm dados reais e ficam fora do Git. A seção 0 é a fonte de verdade; a seção 10 traz os pacotes de implementação na ordem. Situação em 12/12/2026: P0 pronto para PR; P1 em caracterização; demais pacotes não iniciados.
 
 

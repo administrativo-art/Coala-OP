@@ -1,5 +1,8 @@
 # Taxas de vendas conciliadas na DRE
 
+> **Situação em 22/12/2026: Publicado com pendência.** Classificação contábil, piloto e modo automático.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Data:** 17 de novembro de 2026. **Estado:** plano local, sem implementação, lançamentos ou publicação autorizados nesta etapa. Base local preservada: `7eed4f9e` → `bc0f99e1` → `b3c4a1f9`. Execução de produção depende de revisão específica do plano e autorização futura; não está implícita em “Qual o plano?”.
 
 ## Objetivo e decisões

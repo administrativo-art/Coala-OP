@@ -1,5 +1,8 @@
 # Plano — Vigência como fonte de quiosques e acesso ao PDV
 
+> **Situação em 22/12/2026: Publicado com pendência.** Relatório de divergências, primeiro acesso fora da admissão, metas por período, confirmação com o PDV Legal.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Estado em 29/10/2026:** implementação na branch `feat/editar-colaborador-unidades`; publicação autorizada pelo usuário ("pode implantar"). Nenhum dado real foi alterado por script.
 
 Complementa o [plano da fonte única das unidades operacionais](plano-fonte-unica-unidades-operacionais.md), que já tornou a vigência do **Editar colaborador** a fonte de escala e ponto.

@@ -1,5 +1,8 @@
 # Plano — Implantação da API do Banco Inter para pagamentos
 
+> **Situação em 22/12/2026: Publicado com pendência.** Comprovante individual e nova tentativa; homologação a confirmar. Aprovação automática de serviço desligada de propósito (regra da Vivo).
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Data do registro: 20/07/2026
 Status: implementação local concluída; sem rollout e aguardando credenciais/testes de homologação do Banco Inter
 

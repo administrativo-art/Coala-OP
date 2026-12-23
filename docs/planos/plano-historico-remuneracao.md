@@ -1,5 +1,8 @@
 # Histórico de referência da remuneração por função
 
+> **Situação em 22/12/2026: Finalizado.** Publicado; três eventos da CCT importados e CCT arquivada.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Situação e decisão — 01/12/2026
 
 O catálogo RH guarda apenas a faixa atual ou a regra base + percentual. A aba Remunerações do perfil é um placeholder. O usuário autorizou a implantação após aprovar e aplicar o piso da CCT 2026/2027 (BRL 1.894,54 desde 01/11/2026) nas funções Atendente de balcão e Folguista; a Líder conserva adicional de 37%. O backup privado comprova os três valores anteriores e o instante da operação.

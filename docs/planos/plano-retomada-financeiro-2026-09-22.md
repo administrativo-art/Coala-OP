@@ -1,5 +1,8 @@
 # Retomada — conciliação e Coala Financeiro
 
+> **Situação em 22/12/2026: Publicado com pendência.** Agendador de análises desligado; homologação por unidade.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Recuperado em 22/09/2026 após o desligamento do computador. Este documento registra
 as decisões da conversa anterior e o ponto real da implementação; não declara o
 módulo completo nem substitui os contratos técnicos já documentados.
