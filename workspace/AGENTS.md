@@ -70,7 +70,7 @@ Toda decisão recorrente nova deve atualizar esse diretório no Git com origem, 
 
 ## Plano 2026 — consulta obrigatória antes de implementar
 
-Por decisão do usuário em 22/12/2026, toda proposta de implementação no Coala começa pela consulta ao plano unificado `Coala-OP/docs/planos/plano-2026.md` e aos planos avulsos listados nele. Diga na proposta quais projetos futuros são afetados, ou "sem impacto no Plano 2026"; havendo conflito com decisão ou plano registrado, peça a decisão antes de seguir. Ao concluir ou adiar, atualize o documento. Enquanto ele não estiver em `main`, leia a versão em `Coala-OP-calendario-regional/docs/planos/plano-2026.md`; depois, se o checkout não tiver o arquivo, use `git show origin/main:docs/planos/plano-2026.md`. Planos avulsos continuam permitidos e são unificados em nova revisão.
+Por decisão do usuário em 22/12/2026, toda proposta de implementação no Coala começa pela consulta ao plano unificado `Coala-OP/docs/planos/plano-2026.md` e aos planos avulsos listados nele. Diga na proposta quais projetos futuros são afetados, ou "sem impacto no Plano 2026"; havendo conflito com decisão ou plano registrado, peça a decisão antes de seguir. Ao concluir ou adiar, atualize o documento. Ele está em `main`; se o checkout não tiver o arquivo, use `git show origin/main:docs/planos/plano-2026.md`. Planos avulsos continuam permitidos e são unificados em nova revisão.
 
 ## Avaliação de implementações — Danna Scully
 
