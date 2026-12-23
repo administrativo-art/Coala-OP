@@ -1,5 +1,8 @@
 # Plano — Desligamento de todos os vínculos
 
+> **Situação em 22/12/2026: Não iniciado.** O plano unificado não começou; já existe módulo de rescisão em produção, que este texto não mapeia.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Produto:** Coala OP
 
 **Status:** registrado em 29/10/2026; ainda não projetado. Nada foi investigado nem implementado.

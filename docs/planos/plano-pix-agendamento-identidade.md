@@ -1,5 +1,8 @@
 # Pix agendado e identidade de PF eventual sem CPF
 
+> **Situação em 22/12/2026: Finalizado.** Publicado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Situação verificada em 14/12/2026
 
 O transporte Inter já aceita `scheduledFor` e envia `dataPagamento`, mas o preparo `expense_supplier_pix` e a CLI não o recebiam. Cadastro, resolver, despesa e atualização bancária exigiam CPF/CNPJ. Assim, aceitar apenas nome e chave Pix em um campo existente deixaria a baixa sem identidade coerente. O extrato histórico associa somente por CPF/CNPJ completo e permanece fechado para o novo modo.

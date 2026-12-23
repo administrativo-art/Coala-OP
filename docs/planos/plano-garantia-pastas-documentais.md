@@ -1,5 +1,8 @@
 # Garantia de pastas documentais
 
+> **Situação em 22/12/2026: Publicado com pendência.** Índices e gatilhos declarados prontos. Confirmar a rotina periódica de descarte.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 26/11/2026 — implementação conjunta; publicação autorizada pelo usuário em 26/11/2026, pendente de integração, gates e rollout.
 
 ## Regra aprovada

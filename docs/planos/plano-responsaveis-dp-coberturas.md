@@ -1,5 +1,8 @@
 # Responsáveis do DP definidos uma vez (Coberturas)
 
+> **Situação em 22/12/2026: Publicado com pendência.** Publicado. Confirmar a migração no banco; sem cobertura de Ponto configurada a decisão de ausência fica bloqueada.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Situação verificada (08/12/2026, leitura de código)
 
 - Nas ausências, o responsável é configurado **por tipo**, em Configurações → Pessoal → Ausências (`approvalAssignments`, por etapa). Só a etapa do gestor cai no gestor direto; sem responsável nas demais, o pedido falha com `ABSENCE_APPROVAL_UNCONFIGURED`.

@@ -1,5 +1,8 @@
 # Visão do caixa — estágios do numerário
 
+> **Situação em 22/12/2026: Finalizado.** Publicado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Decisão de 18/11/2026. Implementação local; publicação não autorizada neste chamado.
 
 O diagnóstico de outubro encontrou 82 dias aprovados cobertos por cinco sessões concluídas e oito boletos com Inter RECEBIDO. Cabeçalhos legados ainda indicam `dre_only`/`not_eligible`; dias parciais aparecem como se todo o numerário ainda aguardasse contagem.

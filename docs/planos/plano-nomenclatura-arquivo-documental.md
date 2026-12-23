@@ -1,5 +1,8 @@
 # Plano — Pastas e nomenclatura do arquivo documental
 
+> **Situação em 22/12/2026: Publicado com pendência.** Contraparte nos uploads, contratos PJ, renomear antigos. Unidade por ID e tipos de recibo já existem.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 02/11/2026 — correção pontual: componentes admissionais legados com o mesmo SHA-256 representam o kit completo assinado, não documentos individuais. Usar o tipo existente ADMISSION_PACKAGE e o título do pacote da solicitação; preservar nomes originais, arquivos, assinatura e regras de visualização. Para novos kits, uma identidade por solicitação evita sete cópias com títulos incompatíveis com o conteúdo.
 
 ## Avanço e decisão — 02/11/2026

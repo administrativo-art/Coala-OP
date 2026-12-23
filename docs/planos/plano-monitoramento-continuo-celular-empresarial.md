@@ -1,5 +1,8 @@
 # Plano — Localização contínua em celular empresarial
 
+> **Situação em 22/12/2026: Publicado com pendência.** Desligado. LGPD, retenção e exigência de aparelho empresarial. Superado: rastreio em qualquer aparelho e gate ligado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Decisão da controladora em 24/11/2026: acompanhamento durante a jornada somente em aparelhos fornecidos pela empresa, cadastrados e autorizados; aparelhos pessoais excluídos. Retenção operacional de até cinco anos confirmada separadamente do ponto fiscal. O termo LGPD v6 registra essas decisões, mas sua publicação não ativa a coleta. Permanecem pré-requisitos: controle técnico do aparelho empresarial na autorização temporária, revisão de necessidade/base, descarte e ensaio físico. Trechos históricos que admitam aparelho pessoal descrevem o estado anterior e não autorizam essa modalidade.
 
 **Estado:** reaberto para implementação e piloto técnico

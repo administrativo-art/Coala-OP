@@ -1,5 +1,8 @@
 # Plano — Recesso do estagiário
 
+> **Situação em 22/12/2026: Não iniciado.** Nada implementado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Produto:** Coala OP
 
 **Status:** aprovado para implementação em 28/10/2026, já com o guia de regras de estágio recebido nesse dia (ciclos de 12 meses, saldo projetado, limite interno de 3 meses, aviso de recesso assinado); nada implementado

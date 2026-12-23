@@ -1,5 +1,8 @@
 # Integração CCG encerrada
 
+> **Situação em 22/12/2026: Finalizado.** Retirada publicada.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Decisão — 15/12/2026
 
 Usuário solicitou retirar a integração oficial CCG. Plano encerrado quanto à

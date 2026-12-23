@@ -1,5 +1,8 @@
 # Quiz de milkshakes em rodadas
 
+> **Situação em 22/12/2026: Finalizado.** Publicado. Tempo de resposta é avaliação opcional.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Planejamento consolidado em 17/12/2026.
 
 ## Ponto de partida

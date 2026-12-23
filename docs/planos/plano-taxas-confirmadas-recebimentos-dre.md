@@ -1,5 +1,8 @@
 # Taxas confirmadas de Recebimentos → reconhecimento/DRE
 
+> **Situação em 22/12/2026: Finalizado.** Publicado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Decisão17/11/2026: reutilizar as referências já confirmadas por unidade/vínculo/StoneCode e grupo; não exigir novo cadastro percentual nem chamar referência observada de contrato documental. Publicação autorizada; confirmar taxas/configurações/lançamentos reais não está autorizado.
 
 ## Situação e execução

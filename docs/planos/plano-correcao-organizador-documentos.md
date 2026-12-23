@@ -1,5 +1,8 @@
 # Plano de correção — Organizador Inteligente de Documentos de RH
 
+> **Situação em 22/12/2026: Publicado com pendência.** Limpeza agendada e reanálise já existem. Faltam fila, testes, perfis e documentos legados.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 > Execução em fases, na ordem obrigatória. Este documento é atualizado ao fim de cada fase.
 > Princípio: **a IA interpreta; as regras validam; o sistema executa.** O cliente nunca é barreira de segurança.
 

@@ -1,5 +1,8 @@
 # Gerador de documentos
 
+> **Situação em 22/12/2026: Publicado com pendência.** Retenção (jurídico), modelos DOCX, IA, medição do Gotenberg, timbre. Os documentos do editor já aparecem no Acervo.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Situação verificada e escopo — 02/11/2026
 
 O gerador atual preenche modelos publicados, vincula pessoas/partes, produz prévia, permite aprovação e envia por ação explícita à assinatura. A biblioteca existente aceita DOCX, prepara timbre, mapeia variáveis manualmente ou com IA e controla versões/publicação. Essa IA prepara campos; não é um redator de documentos livres.

@@ -2,6 +2,8 @@
 
 Índice único dos planos do Coala One. Regra em [`AGENTS.md`](../../AGENTS.md#planos): todo plano novo fica nesta pasta, com o nome `plano-<tema>.md`, e entra nesta tabela.
 
+**Antes de propor qualquer implementação, consulte o [Plano 2026](plano-2026.md)**: pendências, conflitos e impacto em projetos futuros.
+
 | Plano | Área |
 | --- | --- |
 | [Quiz de milkshakes em rodadas](plano-quiz-milkshakes-em-rodadas.md) | Treinamento em uma máquina, com seleção de jogadores, roleta, desempate e revanche |

@@ -1,5 +1,8 @@
 # Plano — Ponto, Jornada e Fechamento da Competência
 
+> **Situação em 22/12/2026: Publicado com pendência.** Parecer jurídico, INPI e atestados. Piloto em aparelho, saída do Bizneo, liquidação do banco de horas. Superado: a tolerância agora vem da política. Conflito em aberto: assinatura para fechar.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Produto:** Coala OP / Coala Go
 
 **Status:** fases técnicas 1–6 publicadas; ensaio nominal segregado em validação; coleta oficial, conformidade formal, lançamento total e saída do Bizneo continuam bloqueados

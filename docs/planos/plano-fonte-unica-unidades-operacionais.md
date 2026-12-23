@@ -1,5 +1,8 @@
 # Fonte única das unidades operacionais
 
+> **Situação em 22/12/2026: Publicado com pendência.** Vigências publicadas. Falta reconciliar dados reais.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Estado em 28/10/2026:** formato de vigências aprovado pelo usuário; implementação local concluída, revisão Doc Brown estática conforme, verificações finais e publicação em andamento. Nenhuma alteração de dados reais foi realizada.
 
 ## Situação verificada

@@ -1,5 +1,8 @@
 # Plano de rastreabilidade por pessoa
 
+> **Situação em 22/12/2026: Publicado com pendência.** Cobertura global, censo, backfill, arquivar por origem (o Acervo já abriu parte dessa função).
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Estado em 04/11/2026: implementação, CI, publicação e migração supervisionada do lote histórico selecionado concluídos. O censo readonly de identidade contém 54 registros (16 users, 38 employees, 0 candidates), sem afirmar 54 pessoas distintas. A complementação de dois processos e a recuperação de 24 registros documentais fecharam 301 vínculos únicos: 268 `employeeDocuments`, 27 `generatedDocuments` e 6 `hrSignatureRequests`. O executor gravou os 301 registros e a leitura independente posterior conferiu 301 válidos e 0 inválidos. A janela operacional foi desligada após a conferência. Nenhum arquivo, conteúdo documental, estado financeiro, ponto ou onboarding foi alterado. Cobertura global e censo de Storage continuam incompletos; arquivar/excluir é uma entrega separada. O inventário de fontes e o contrato de `SubjectRef` ficam em `src/features/privacy/`.
 
 ## Situação verificada

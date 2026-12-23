@@ -1,5 +1,8 @@
 # Plano — Documentos: Acervo, Fluxos e pendências e Histórico
 
+> **Situação em 22/12/2026: Publicado com pendência.** Homologar Autentique e Storage. Superado: anexos financeiros pendentes seguem o plano de destinação de Cobranças.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Estado atual e fila da sessão — 03/11/2026
 
 - A interface da central, incluindo a classificação concluída e os ajustes de navegação, foi publicada pelos PRs 719/720 em `production` no commit `c48ed30d`; build/rollout `2026-11-03-002`, com 100% do tráfego confirmado. Essa informação vem da entrega anterior, não de deploy ou conferência de produção deste checkout documental. As notas cronológicas abaixo continuam evidência histórica de 02/11, inclusive afirmações de pendência que já foram superadas.

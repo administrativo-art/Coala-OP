@@ -1,5 +1,8 @@
 # Plano — Fechamento financeiro mensal
 
+> **Situação em 22/12/2026: Publicado com pendência.** Fechar e reabrir o mês, trava, relatório. Risco: exige caixa aprovado, mas o depósito não exige. Sobre o crédito de 31/10, vale a decisão 15.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Situação em 2026-11-20, base `origin/main` `73236fb8`. Plano de produto; nenhuma implementação, consulta a produção, escrita financeira ou publicação foi feita para escrevê-lo. Plano-mãe das regras de período: [integração Stone v5, seções 7.5 e 7.5.1](plano-integracao-stone-conciliacao.md#75-fechamento-de-período).
 
 ## Objetivo
