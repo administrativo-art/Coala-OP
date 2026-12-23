@@ -1,5 +1,8 @@
 # Plano — Conciliação de recebimentos, 1ª parte (venda → conta Stone)
 
+> **Situação em 22/12/2026: Publicado com pendência.** "A receber" publicada. Tabela de taxas e Stone para Inter. Superado: a despesa mensal de taxas deu lugar ao reconhecimento por venda.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Situação em 2026-11-14. Chamado: `.ai-work/development-technology/2026-11-13-receipts-clarity/`. Plano-mãe: [integração Stone e conciliação de receitas v5](plano-integracao-stone-conciliacao.md).
 
 ## Situação atual verificada

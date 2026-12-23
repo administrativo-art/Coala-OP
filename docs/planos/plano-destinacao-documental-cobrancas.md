@@ -1,5 +1,8 @@
 # Plano — Destinação dos arquivos recebidos em Cobranças
 
+> **Situação em 22/12/2026: Publicado com pendência.** Histórico antigo e tipo "Boleto" no envio manual.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Decisão de produto:** 03/11/2026. **Base de implementação:** `origin/main` `774be394`, branch `fix/billing-document-destinations-20261103`.
 
 ## Situação verificada

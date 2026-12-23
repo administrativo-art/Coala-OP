@@ -1,5 +1,8 @@
 # Resolver Pix aprovado na Stone sem vínculo com venda PDV
 
+> **Situação em 22/12/2026: Publicado com pendência.** Publicado. Confirmar a aplicação no caso autorizado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Decisão de 17/11/2026
 
 O administrador pode resolver o caso com justificativa quando a Stone confirmou um Pix e não há cupom PDV comprovado. A resolução preserva o valor da captura de origem e registra a ausência de vínculo. O status próprio não entra nas conferências automáticas e a ação não lança receita, pagamento ou cupom.

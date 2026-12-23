@@ -1,5 +1,8 @@
 # Publicação das escalas do DP
 
+> **Situação em 22/12/2026: Publicado com pendência.** Excluir escala com revisão ativa segue bloqueado; homologação integrada a confirmar.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Decisão de produto: 31/10/2026. Estado: implementação local em verificação.
 
 ## Situação atual verificada

@@ -1,5 +1,8 @@
 # Recebimentos: pagamentos posteriores ao mês da venda
 
+> **Situação em 22/12/2026: Finalizado.** Publicado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Decisão18/11/2026: corrigir todas as competências, sem hardcode outubro/novembro. Implementação, commit e rollout autorizados; nenhuma operação financeira, importação/sincronização ou reprocessamento global de produção está autorizada.
 
 ## Situação verificada

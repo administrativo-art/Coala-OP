@@ -1,5 +1,8 @@
 # Plano — Estudo de fluxo de caixa
 
+> **Situação em 22/12/2026: Publicado com pendência.** Previsto × realizado e fontes de saldo. Superado: espécie pendente fica fora do saldo (plano de estágios).
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Evolução da tela **Financeiro › Fluxo de caixa › Visão do caixa** (`src/features/financial/pages/cash-flow-page.tsx`) para responder, numa só tela com abas, quatro perguntas: *consigo pagar tudo?*, *quanto entra e quando, e onde está o dinheiro que já foi vendido?*, *o negócio está saudável?* e *o que já entrou e saiu?*. Abas desde 17/11/2026: Próximas semanas, Entradas (incorpora Onde está o dinheiro), Saúde do negócio e Movimentações.
 
 Protótipo da primeira versão, aprovado em 15/11/2026 (superado pelos modelos de 17/11/2026 abaixo): artefato de design "Fluxo de caixa — Visão do caixa (padrão Coala)" (5 pranchas: Próximas semanas, Entradas, Onde está o dinheiro, Saúde do negócio, painel lateral da semana).

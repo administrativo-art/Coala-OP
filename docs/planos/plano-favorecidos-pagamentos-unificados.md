@@ -1,5 +1,8 @@
 # Plano — Favorecidos unificados para pagamentos
 
+> **Situação em 22/12/2026: Publicado com pendência.** Confirmar migração; decisões da seção 17.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Data do registro: 20/07/2026
 Status: implementado localmente em 20/07/2026, validado e sem rollout
 

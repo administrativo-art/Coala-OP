@@ -1,5 +1,8 @@
 # Redução de consultas e custo do Firebase
 
+> **Situação em 22/12/2026: Publicado com pendência.** Validar rotinas, segredos antigos, Scheduler de analytics e medir custo.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Situação em 10/12/2026: pacote inicial publicado em `4d462001`, com CI aprovado, cinco índices prontos e dez Functions atualizadas. Tiago solicitou concluir as pendências de aplicação e a limpeza delimitada; este complemento parte de `main` em `7315ddb3`. Exclusão de versões exige comprovar consumidores e preservar rollback. As seções abaixo mantêm as evidências e decisões das etapas anteriores.
 
 ## Evidências

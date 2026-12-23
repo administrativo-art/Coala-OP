@@ -1,5 +1,8 @@
 # Reconhecimento de cobranças tratadas na Caixa Financeira
 
+> **Situação em 22/12/2026: Publicado com pendência.** Conferir em produção os casos conhecidos.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Situação verificada em 03/12/2026
 
 A ingestão disponibiliza anexos e links autorizados, tenta extração e cruza despesas e previsões. O vínculo da Caixa que confirma um documento exige que a despesa ainda não tenha pedido. A projeção histórica não alcança mensagens pendentes sem referência, e o pedido aberto diretamente a partir da despesa não possui uma mensagem de origem.

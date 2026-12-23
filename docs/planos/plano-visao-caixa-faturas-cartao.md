@@ -1,5 +1,8 @@
 # Visão do caixa por fatura de cartão
 
+> **Situação em 22/12/2026: Finalizado.** Publicado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Situação verificada
 
 Em 18/11/2026 a Visão do caixa usa saldo global da compra com vencimento global, inclusive compras parceladas em cartão. Dois exemplos concentram R$ 1.536,46 em hoje, embora R$ 1.060,89 sejam parcelas futuras e R$ 475,57 sejam legado inconclusivo. A fatura atual está paga. Evidência privada: chamado cash-card-outflows-diagnosis-20261118.

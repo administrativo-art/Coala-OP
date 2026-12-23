@@ -1,8 +1,11 @@
 # Plano — Falta automática e declarada
 
+> **Situação em 22/12/2026: Publicado com pendência.** O código ESTÁ em produção (não "nada implementado") e sem a chave de desligar prevista. 220 faltas registradas, nenhuma nova desde 29/11; sem efeito pela regra atual de participação, mas voltam a valer se ela for ampliada com data anterior. Parecer do advogado pendente. O desconto sem o DP (opção A) foi revisto em 25/11/2026: o DP decide cada falta (plano de turno de cobertura, item 5). Pode haver escala alterada por essas faltas.
+> Conferido só no código do ramo `production`; a contagem de faltas vem de leitura do banco em 22/12; a execução atual da rotina não foi verificada. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Produto:** Coala OP e Coala Go
 
-**Status:** opção A escolhida pelo programador em 29/10/2026, contra a recomendação de Doc Brown (B). A rotina de desconto automático **só liga em produção depois da resposta do advogado** (seção 8); até lá a implementação fica atrás de uma chave desligada. Nada foi implementado.
+**Status:** opção A escolhida pelo programador em 29/10/2026, contra a recomendação de Doc Brown (B). A rotina de desconto automático **só liga em produção depois da resposta do advogado** (seção 8); até lá a implementação fica atrás de uma chave desligada. Nada foi implementado (situação de 29/10; hoje há código em produção, sem a chave: ver a nota do topo).
 
 **Última atualização:** 29/10/2026
 

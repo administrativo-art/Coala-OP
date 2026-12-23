@@ -1,5 +1,8 @@
 # Criação limitada de derivados no catálogo
 
+> **Situação em 22/12/2026: Finalizado.** Helper integrado e publicado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Estado e autorização — 14/12/2026
 
 Usuário autorizou cadastrar dois derivados Daus, confirmando os mesmos campos

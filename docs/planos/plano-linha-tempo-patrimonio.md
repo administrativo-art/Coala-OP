@@ -1,5 +1,8 @@
 # Linha do tempo do patrimônio
 
+> **Situação em 22/12/2026: Finalizado.** Publicado.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 ## Situação e decisão — 30/11/2026
 
 Pedido do programador: aplicar todas as melhorias sugeridas para o histórico.

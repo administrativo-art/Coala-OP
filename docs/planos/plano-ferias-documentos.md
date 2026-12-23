@@ -1,5 +1,8 @@
 # Documentos e histórico de férias
 
+> **Situação em 22/12/2026: Finalizado.** Publicado. Ensaio real de assinatura e pagamento não foi feito.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Autorizado: implementação local em 29/10/2026. Commit e rollout autorizados pelo usuário em 29/10/2026. Migração de registros históricos fora do escopo.
 
 - Preservar originais e decisões de descarte/correção, com autor, data e motivo.

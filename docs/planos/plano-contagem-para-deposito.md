@@ -1,5 +1,8 @@
 # Contar para depósito — contrato independente da auditoria
 
+> **Situação em 22/12/2026: Publicado com pendência.** Fase 2 habilitada. Falta provar a trilha real até o depósito.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 Data:13/12/2026. Estado: contrato escolhido por Gandalf/TARS/Leia e autorizado pelo usuário; fase1 backend publicada e verificada por Nemo em8b40261/rollout004/100%tráfego com11índicesREADY e entrada fechada. UI e habilitação fase2 versionada implementadas e validadas localmente; revisão/CI/promoção pendentes. Nenhuma operação financeira real na validação da interface.
 
 ## Situação atual e decisão

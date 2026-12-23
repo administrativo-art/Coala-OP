@@ -1,5 +1,8 @@
 # Plano — Fechamento do ponto por organização e política de hora extra completa
 
+> **Situação em 22/12/2026: Publicado com pendência.** Noturno desligado, participação restrita, dúvidas jurídicas do banco. Caíram o bloqueio do Doc Brown na equipe multirregional e o "não publicado". Superado: conversa de 48h passou a 12h. Conflito em aberto: assinatura para fechar.
+> Conferido só no código do ramo `production`; implantação e dados não verificados. O texto abaixo não foi reescrito; sobre o andamento, vale esta nota. Visão geral em [Plano 2026](plano-2026.md).
+
 **Estado:** decisões do programador em 25/11/2026. Base do cálculo implementada em `feat/ponto-politica-tolerancias` (sobre o PR #988), sem commit: ver seção 7. Muda cálculo de ponto, banco e folha: exige parecer de Doc Brown antes do commit das partes de cálculo (AGENTS.md). Telas aprovadas no canvas [Fechamento do ponto — telas](https://claude.ai/artifact/Q1qqEAFRYToLMmwuBiKM32). Relacionados: [Turno de cobertura](plano-turno-de-cobertura.md), [Revisão antecipada das batidas](plano-revisao-antecipada-ponto.md), [Falta automática](plano-falta-automatica.md), [Jornada e fechamento](plano-jornada-fechamento-rh.md).
 
 ## 1. Problema
