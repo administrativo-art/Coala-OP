@@ -37,6 +37,27 @@ export function canRetryDefinitivelyRejectedPayment(input: PaymentSubmissionRetr
     && paymentSubmissionAttemptCount(input) === 1;
 }
 
+const UNCERTAIN_PIX_FAILURES = new Set(["INTER_HTTP_502", "INTER_HTTP_503", "INTER_HTTP_504", "INTER_REQUEST_FAILED"]);
+
+export function needsSupplierPixBankCheck(input: PaymentSubmissionRetrySnapshot & {
+  sourceType?: string;
+  paymentRail?: string;
+  paidAt?: string | null;
+  endToEndId?: string | null;
+  supersededByPaymentRequestId?: string | null;
+}) {
+  return input.sourceType === "expense_supplier_pix"
+    && (input.paymentRail == null || input.paymentRail === "pix")
+    && input.status === "failed"
+    && !input.interRequestId
+    && !input.endToEndId
+    && !input.paidAt
+    && !input.supersededByPaymentRequestId
+    && Boolean(input.submissionStartedAt)
+    && paymentSubmissionAttemptCount(input) > 0
+    && UNCERTAIN_PIX_FAILURES.has(input.lastError?.code ?? "");
+}
+
 /** The bank explicitly allows removing its optional beneficiary field for this rejection. */
 export function omitRejectedBeneficiaryDocument(input: PaymentSubmissionRetrySnapshot & {
   sourceType?: string | null;

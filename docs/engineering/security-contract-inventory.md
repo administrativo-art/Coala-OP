@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **662**
-- Totalmente contratados: **662**
+- Arquivos de rota: **663**
+- Totalmente contratados: **663**
 - Legados congelados: **0**
 - Exceções temporárias: **0**
 - Violações: **0**
@@ -363,6 +363,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/financial/payment-requests/[id]/refresh` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/refresh/route.ts](../../src/app/api/financial/payment-requests/[id]/refresh/route.ts) |
 | `/api/financial/payment-requests/[id]/replacement-preflight` | GET ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/replacement-preflight/route.ts](../../src/app/api/financial/payment-requests/[id]/replacement-preflight/route.ts) |
 | `/api/financial/payment-requests/[id]/submit` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/submit/route.ts](../../src/app/api/financial/payment-requests/[id]/submit/route.ts) |
+| `/api/financial/payment-requests/[id]/supplier-pix-bank-check` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/[id]/supplier-pix-bank-check/route.ts](../../src/app/api/financial/payment-requests/[id]/supplier-pix-bank-check/route.ts) |
 | `/api/financial/payment-requests/adopt-inter` | POST ✓ | `CONTRACTED` | [src/app/api/financial/payment-requests/adopt-inter/route.ts](../../src/app/api/financial/payment-requests/adopt-inter/route.ts) |
 | `/api/financial/pdv-stone-review` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/pdv-stone-review/route.ts](../../src/app/api/financial/pdv-stone-review/route.ts) |
 | `/api/financial/pdv-stone-review/unlinked-resolution` | POST ✓ | `CONTRACTED` | [src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts](../../src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts) |

@@ -131,6 +131,7 @@ function help() {
   npx tsx scripts/financial/coala-authenticated-payment.mts expense-boleto-attach --email EMAIL --expense-id EXPENSE_ID --installment-number N --file PDF --amount-cents CENTAVOS --due-date AAAA-MM-DD --competence-month AAAA-MM --beneficiary-document CNPJ --document-reference REFERENCIA --barcode CODIGO --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts expense-boleto-prepare --email EMAIL --expense-id EXPENSE_ID --installment-number N --amount-cents CENTAVOS --scheduled-for AAAA-MM-DD --beneficiary-document CNPJ --barcode CODIGO --confirm-financial-actions
   npx tsx scripts/financial/coala-authenticated-payment.mts supplier-pix-prepare|supplier-pix-authorize|supplier-pix-send --email EMAIL --expense-id ID [--installment-number N] --supplier-entity-id ID --beneficiary-document CPF_OU_CNPJ --competence-month AAAA-MM --amount-cents CENTAVOS --confirm-financial-actions
+  npx tsx scripts/financial/coala-authenticated-payment.mts supplier-pix-record-check --email EMAIL --id REQUEST_ID --confirm-inter-not-found
   Para PF declarada, substitua --beneficiary-document por --operator-declared-person --scheduled-for AAAA-MM-DD em cada etapa. Para Pix documental, --scheduled-for é opcional; pedidos legados sem data seguem imediatos.
   supplier-pix-prepare aceita --previous-paid-request-id ID e --preserve-boleto para cobrança histórica PJ; compra NF PJ/Pix PF exige --invoice-access-key CHAVE --indication-reason MOTIVO --indication-evidence EVIDENCIA.
   npx tsx scripts/financial/coala-authenticated-payment.mts requests --email EMAIL --amount-cents CENTAVOS
@@ -766,6 +767,7 @@ function printStatus(request: Record<string, unknown>) {
     interRequestId: request.interRequestId ?? null, bankStatus: request.bankStatus ?? null,
     bankScheduledFor: request.bankScheduledFor ?? null,
     bankPreflight: request.bankPreflight ?? null,
+    ...(request.supplierPixBankCheck ? { supplierPixBankCheck: request.supplierPixBankCheck } : {}),
   })}\n`);
 }
 
@@ -811,7 +813,7 @@ async function runSalaryPixCommand(command: string, email: string) {
 async function main() {
   const command = process.argv[2];
   if (!command || command === "--help" || command === "help") return help();
-  if (![...salaryPixCommands, "inter-statement-review", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
+  if (![...salaryPixCommands, "inter-statement-review", "rep-p-signer-status", "catalog-product-rename", "catalog-product-create", "login", "session", "find", "inspect", "analyze", "recognize-expense-boleto", "link-forecast", "link-expense", "create-dare-expense", "expense-create", "expense-rateio", "reconcile-vivo", "document", "expense-invoices", "expense-invoice-download", "purchase-document-download", "lookup", "main-lookup", "purchase-items", "purchase-options", "purchase-categories", "purchase-units", "purchase-catalog-search", "supplier-create", "supplier-pix-profile", "purchase-create", "purchase-fiscal-link", "purchase-sync-expense", "purchase-confirm", "purchase-document-attach", "expense-boleto-attach", "expense-boleto-prepare", "supplier-pix-prepare", "supplier-pix-authorize", "supplier-pix-send", "supplier-pix-record-check", "requests", "status", "refresh", "replacement-preflight", "inter-credit-list", "inter-credit-preview", "inter-credit-confirm", "inter-credit-resume", "cancel-replace", "prepare", "prepare-pix", "authorize", "send", "retry-send", "adjust-overdue", "send-adjusted"].includes(command)) throw new PaymentCliError("Comando desconhecido. Use --help.");
   if (process.argv.includes("--google") && command !== "login" && command !== "session" && !process.argv.includes("--temporary-session")) {
     throw new PaymentCliError("Para Google, use login --google para guardar a sessão ou --temporary-session --google para uma execução.");
   }
@@ -1019,6 +1021,24 @@ async function main() {
       throw new PaymentCliError("reconcile-vivo analisa, vincula, autoriza e envia pagamentos. Repita com --confirm-financial-actions somente após conferir as duas cobranças.");
     }
     return reconcileVivo(await commandToken(email));
+  }
+  if (command === "supplier-pix-record-check") {
+    if (!process.argv.includes("--confirm-inter-not-found")) {
+      throw new PaymentCliError("Use --confirm-inter-not-found após consultar as aprovações e o extrato da conta pagadora no Inter.");
+    }
+    const id = requireOption("id");
+    if (!/^[a-zA-Z0-9_-]{1,250}$/.test(id)) throw new PaymentCliError("ID de solicitação inválido.");
+    const token = await commandToken(email);
+    const response = await paymentCliFetch(`${COALA_URL}/api/financial/payment-requests/${encodeURIComponent(id)}/supplier-pix-bank-check`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new PaymentCliError(`O Coala não confirmou o registro da conferência (HTTP ${response.status}).`);
+    const { check } = await paymentCliJson<{ check?: Record<string, unknown> }>(response);
+    if (check?.outcome !== "not_found_in_app" || typeof check.checkedAt !== "string") {
+      throw new PaymentCliError("O Coala não retornou o registro esperado. Consulte a solicitação.");
+    }
+    stdout.write(`${JSON.stringify({ id, check })}\n`);
+    return;
   }
   if (command === "supplier-pix-prepare" || command === "supplier-pix-authorize" || command === "supplier-pix-send") {
     if (!process.argv.includes("--confirm-financial-actions")) {

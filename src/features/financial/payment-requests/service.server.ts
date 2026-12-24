@@ -13,6 +13,7 @@ import { normalizeBrazilianDocument } from "../beneficiaries/normalization";
 import { createBeneficiarySnapshot, resolveDeclaredEntityPixBeneficiary, resolvePaymentBeneficiary, resolveValidatedEntityPixBeneficiary } from "../beneficiaries/resolver.server";
 import type { PaymentBeneficiaryReference } from "../beneficiaries/types";
 import { createAndStoreConfirmedPaymentProof } from "@/lib/integrations/inter/proof.server";
+import { InterApiError } from "@/lib/integrations/inter/error";
 import { safeInterPaymentError } from "@/lib/integrations/inter/payment-error";
 import { cancelInterBarcodePayment, findInterBarcodePaymentsByCode, getInterBarcodePayment, mapInterBarcodeStatus, submitInterBarcodePayment } from "@/lib/integrations/inter/barcode-payments.server";
 import { getInterPixStatus, isInterPixCancelled, mapInterPixStatus, submitInterPix } from "@/lib/integrations/inter/pix-payments.server";
@@ -2242,7 +2243,10 @@ export async function submitPaymentRequest(
     });
     return request;
   } catch (error) {
-    if (restoreBeforeBank && !bankCallStarted) {
+    // The Inter client gets its OAuth token before making the Pix POST.
+    const supplierPixAuthenticationFailed = pending.sourceType === "expense_supplier_pix"
+      && bankCallStarted && error instanceof InterApiError && error.operation === "oauth-token";
+    if (restoreBeforeBank && (!bankCallStarted || supplierPixAuthenticationFailed)) {
       const at = new Date().toISOString();
       await financialDbAdmin.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(requestRef);
@@ -2263,7 +2267,8 @@ export async function submitPaymentRequest(
           updatedAt: at,
         }, { merge: true });
         transaction.create(requestRef.collection("events").doc(), {
-          type: isSalaryReplacement(pending) ? "LOCAL_SALARY_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
+          type: supplierPixAuthenticationFailed ? "SUPPLIER_PIX_OAUTH_FAILED_BEFORE_SUBMISSION"
+            : isSalaryReplacement(pending) ? "LOCAL_SALARY_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
             : pending.sourceType === "expense_supplier_pix" ? "LOCAL_SUPPLIER_PIX_VALIDATION_BLOCKED_BEFORE_INTER"
               : "LOCAL_RECEIPT_VALIDATION_BLOCKED_BEFORE_INTER",
           at,

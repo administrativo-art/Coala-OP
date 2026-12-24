@@ -51,7 +51,7 @@ import {
   type PaymentRequestFilter,
   type StageGroup,
 } from "./presentation";
-import { canCreateCorrectedPaymentRequest, canRetryDefinitivelyRejectedPayment, paymentSubmissionAttemptCount } from "./submission-retry";
+import { canCreateCorrectedPaymentRequest, canRetryDefinitivelyRejectedPayment, needsSupplierPixBankCheck, paymentSubmissionAttemptCount } from "./submission-retry";
 
 /* -------------------------------------------------------------------------- */
 /*  Estágios                                                                    */
@@ -162,7 +162,7 @@ function dueInfo(item: BankPaymentRequest): DueInfo {
 /*  Ação por linha                                                              */
 /* -------------------------------------------------------------------------- */
 
-type RowActionKind = "authorize" | "submit" | "refresh" | "proof" | "review" | "continue_published";
+type RowActionKind = "authorize" | "submit" | "refresh" | "proof" | "review" | "continue_published" | "record_bank_check";
 type RowAction = { kind: RowActionKind; label: string; primary: boolean } | null;
 
 function rowAction(
@@ -173,6 +173,11 @@ function rowAction(
 ): RowAction {
   const pr = perms.financial?.paymentRequests;
   if (!pr) return null;
+
+  if (pr.refresh && needsSupplierPixBankCheck(item)
+    && item.supplierPixBankCheck?.submissionStartedAt !== item.submissionStartedAt) {
+    return { kind: "record_bank_check", label: "Registrar conferência no Inter", primary: false };
+  }
 
   if (item.status === "awaiting_financial_authorization" && pr.authorize) {
     const combined = item.sourceType === "financial_inbox" && pr.submit && submissionAvailable;
@@ -246,6 +251,7 @@ export function PaymentRequestsPage() {
 
   const [authorizeTarget, setAuthorizeTarget] = useState<BankPaymentRequest | null>(null);
   const [submitTarget, setSubmitTarget] = useState<BankPaymentRequest | null>(null);
+  const [bankCheckTarget, setBankCheckTarget] = useState<BankPaymentRequest | null>(null);
   const [batchOpen, setBatchOpen] = useState(false);
 
   const pr = permissions.financial?.paymentRequests;
@@ -301,6 +307,7 @@ export function PaymentRequestsPage() {
   async function runAction(item: BankPaymentRequest, kind: RowActionKind) {
     if (kind === "authorize") return setAuthorizeTarget(item);
     if (kind === "submit") return setSubmitTarget(item);
+    if (kind === "record_bank_check") return setBankCheckTarget(item);
     if (kind === "proof") return void openProof(item.id);
     if (kind === "continue_published" && submissionBaseUrl) {
       window.open(`${submissionBaseUrl}${FINANCIAL_ROUTES.paymentRequests}`, "_blank", "noopener,noreferrer");
@@ -346,6 +353,19 @@ export function PaymentRequestsPage() {
       await load();
     } catch (error) {
       toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha na operação." });
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function confirmBankCheck(item: BankPaymentRequest) {
+    setWorking(`${item.id}:record_bank_check`);
+    try {
+      await api(`/api/financial/payment-requests/${encodeURIComponent(item.id)}/supplier-pix-bank-check`, { method: "POST" });
+      toast({ title: "Conferência no Inter registrada." });
+      await load();
+    } catch (error) {
+      toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao registrar a conferência." });
     } finally {
       setWorking(null);
     }
@@ -693,6 +713,28 @@ export function PaymentRequestsPage() {
               }}
             >
               Enviar ao Inter
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={Boolean(bankCheckTarget)} onOpenChange={(open) => !open && setBankCheckTarget(null)}>
+        <AlertDialogContent className="rounded-ds-modal border-ds-border bg-ds-surface font-ds shadow-ds-modal">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Registrar conferência no Inter?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {bankCheckTarget ? `${bankCheckTarget.description} · ${formatCurrency(bankCheckTarget.amount)}. ` : ""}
+              Confirme que você consultou as ordens para aprovação e o extrato da conta pagadora no Inter e não encontrou este Pix. O envio permanece bloqueado até a confirmação do banco.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => {
+              const target = bankCheckTarget;
+              setBankCheckTarget(null);
+              if (target) void confirmBankCheck(target);
+            }}>
+              Registrar que não localizei o Pix
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1153,6 +1195,17 @@ function DetailDrawer({
                 O mesmo registro não pode ser reenviado após duas recusas definitivas. Revise ou reprocesse a cobrança; o sistema consultará o Inter e criará uma nova versão para autorização, preservando esta tentativa.
               </p>
             ) : null}
+          </div>
+        ) : null}
+        {needsSupplierPixBankCheck(item) ? (
+          <div className="mt-4 rounded-ds-btn-lg bg-ds-warn-bg p-3.5">
+            <p className="text-[11.5px] font-extrabold text-ds-warn">Pix sem protocolo do Inter</p>
+            <p className="mt-1 text-xs leading-relaxed text-ds-warn">
+              {item.supplierPixBankCheck?.submissionStartedAt === item.submissionStartedAt && item.supplierPixBankCheck
+                ? `Conferência registrada em ${formatFinancialDateTime(item.supplierPixBankCheck.checkedAt)}. A ordem não foi localizada no aplicativo.`
+                : "Consulte as ordens para aprovação e o extrato na conta pagadora do Inter."}
+              {" "}O reenvio depende da confirmação do banco sobre a primeira tentativa.
+            </p>
           </div>
         ) : null}
         {requiresBeneficiaryReview(item) ? (
