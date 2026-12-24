@@ -99,6 +99,11 @@ type BankPaymentRequestBase = {
   authorizedAt?: string;
   submissionStartedAt?: string;
   submissionAttemptCount?: number;
+  supplierPixBankCheck?: {
+    checkedAt: string;
+    submissionStartedAt: string;
+    outcome: "not_found_in_app";
+  };
   submissionReservationId?: string;
   salaryPixDispatchedAt?: string;
   submittedAt?: string;

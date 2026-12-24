@@ -150,6 +150,49 @@ test("Pix de fornecedor sem substituição autoriza a primeira ordem e recusa or
   }
 });
 
+test("CLI registra conferência do Pix somente com confirmação e sem chamar envio", () => {
+  for (const confirmed of [false, true]) {
+    const source = `
+      import assert from 'node:assert/strict';
+      import childProcess from 'node:child_process';
+      import {syncBuiltinESMExports} from 'node:module';
+      import {pathToFileURL} from 'node:url';
+      const confirmed = ${confirmed};
+      let posts = 0;
+      childProcess.spawnSync = () => {
+        assert.equal(confirmed, true);
+        return {status:0, stdout:'REFRESH_FICTICIO', stderr:''};
+      };
+      syncBuiltinESMExports();
+      process.on('exit', () => assert.equal(posts, Number(confirmed)));
+      globalThis.fetch = async (url, init) => {
+        assert.equal(confirmed, true);
+        const target = new URL(url);
+        if (target.hostname === 'securetoken.googleapis.com') {
+          return Response.json({id_token:'TOKEN_FICTICIO', refresh_token:'REFRESH_FICTICIO', user_id:'demo'});
+        }
+        if (target.hostname === 'identitytoolkit.googleapis.com' && target.pathname.endsWith('/accounts:lookup')) {
+          return Response.json({users:[{email:'demo@example.invalid'}]});
+        }
+        assert.equal(target.href, 'https://op.coalashakes.com/api/financial/payment-requests/request_demo_123/supplier-pix-bank-check');
+        assert.equal(init.method, 'POST');
+        assert.equal(init.headers.Authorization, 'Bearer TOKEN_FICTICIO');
+        posts += 1;
+        return Response.json({check:{outcome:'not_found_in_app', checkedAt:'2026-12-24T13:00:00Z'}});
+      };
+      process.argv = [process.execPath, ${JSON.stringify(cli)}, 'supplier-pix-record-check', '--email', 'demo@example.invalid', '--id', 'request_demo_123', ...(confirmed ? ['--confirm-inter-not-found'] : [])];
+      await import(pathToFileURL(${JSON.stringify(cli)}).href);
+    `;
+    const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", source], {
+      encoding: "utf8", timeout: 15_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, confirmed ? 0 : 1, result.stderr);
+    if (confirmed) assert.equal(JSON.parse(result.stdout).check.outcome, "not_found_in_app");
+    else assert.match(result.stderr, /--confirm-inter-not-found/);
+  }
+});
+
 test("dispatcher usa sessão temporária sem consultar o Chaves", () => {
   const source = `
     import assert from 'node:assert/strict';

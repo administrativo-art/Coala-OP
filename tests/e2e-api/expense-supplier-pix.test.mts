@@ -380,6 +380,46 @@ test("API E2E: prepara Pix por despesa e bloqueia envio divergente antes do banc
   assert.equal((await requests.doc(purchaseRequestId).get()).get("interRequestId"), undefined);
   await expenses.doc(goodsId).update({ totalValue: 130 });
 
+  const checkPath = `/api/financial/payment-requests/${purchaseRequestId}/supplier-pix-bank-check`;
+  assert.equal((await post(checkPath, token)).status, 409, "não registra conferência antes da tentativa");
+  const { InterApiError } = await import("../../src/lib/integrations/inter/error");
+  const pixActor = { uid: "supplier-pix-admin" };
+  const interUnavailable = (operation: "oauth-token" | "api-request") => new InterApiError({
+    code: "INTER_HTTP_503", statusCode: 503, retryable: true, operation,
+  });
+  await assert.rejects(submitPurchasePix(purchaseRequestId, pixActor, undefined, async () => {
+    throw interUnavailable("oauth-token");
+  }));
+  const purchaseRequestRef = requests.doc(purchaseRequestId);
+  const afterOAuthFailure = await purchaseRequestRef.get();
+  assert.equal(afterOAuthFailure.get("status"), "ready_to_submit");
+  assert.equal(afterOAuthFailure.get("submissionAttemptCount"), undefined);
+
+  await assert.rejects(submitPurchasePix(purchaseRequestId, pixActor, undefined, async () => {
+    throw interUnavailable("api-request");
+  }));
+  const afterGatewayFailure = await purchaseRequestRef.get();
+  assert.equal(afterGatewayFailure.get("status"), "failed");
+  assert.equal(afterGatewayFailure.get("submissionAttemptCount"), 1);
+  assert.equal((await post(checkPath, restricted)).status, 403);
+  await db.collection("profiles").doc("supplier-pix-unit-a").update({ "permissions.financial.paymentRequests.refresh": true });
+  assert.equal((await post(checkPath, scopedToken)).status, 404, "permissão de consulta não concede acesso à unidade de outra despesa");
+  const checks = await Promise.all([post(checkPath, token), post(checkPath, token)]);
+  for (const response of checks) assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const [first, second] = await Promise.all(checks.map(response => response.json()));
+  assert.deepEqual(first, second);
+  assert.equal(first.check.outcome, "not_found_in_app");
+  assert.equal(first.check.submissionStartedAt, afterGatewayFailure.get("submissionStartedAt"));
+  const audit = await purchaseRequestRef.collection("events").where("type", "==", "SUPPLIER_PIX_NOT_FOUND_IN_APP_RECORDED").get();
+  assert.equal(audit.size, 1);
+  assert.equal(audit.docs[0].get("actorId"), pixActor.uid);
+  await assert.rejects(submitPurchasePix(purchaseRequestId, pixActor, undefined, async () => {
+    assert.fail("conferência manual não autoriza novo POST");
+  }), /Envio anterior exige conferência manual/);
+  assert.equal((await purchaseRequestRef.get()).get("status"), "failed");
+  assert.equal((await purchaseRequestRef.get()).get("interRequestId"), undefined);
+  assert.equal((await expenses.doc(goodsId).get()).get("status"), "pending");
+
   const results = await Promise.all([prepare(), prepare()]);
   const requestId = `expense_supplier_pix_${expenseId}`;
   for (const response of results) {
