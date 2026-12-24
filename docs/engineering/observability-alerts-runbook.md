@@ -116,11 +116,11 @@ Usar `AttemptFinished`, nunca `AttemptStarted`. Os thresholds abaixo derivam da 
 
 | Job | Criticidade e sucesso esperado | Threshold proposto | Ação |
 |---|---|---|---|
-| `interStatementSync` | financeiro; `OK` a cada 15 min entre 06–23 BRT; rota idempotente; até 2 retries | 3 `AttemptFinished ERROR` em 20 min; **provisório CRITICAL** se nenhuma conclusão `OK` por 45 min dentro da janela | HIGH no ciclo terminal; escalar pela duração/impacto |
+| `interStatementSync` | financeiro; ciclo a cada 30 min, de 06h a 23h30 em Belém; rota idempotente | 3 `AttemptFinished ERROR` em 20 min; ausência de sucesso depende de calendário e heartbeat ainda não publicados | HIGH no ciclo terminal; escalar pela duração/impacto |
 | `interCobrancaReconciliation` | financeiro; a cada 2 h, 08–18 BRT em dias úteis; 2 retries | 3 erros em 15 min para uma execução | HIGH |
 | `cashDepositDailyReconciliation` | financeiro; 07:00 BRT; 2 retries | 3 erros em 15 min ou ausência de `OK` após a janela de retry | HIGH no mesmo dia |
 | `cashClosureDailySync` | financeiro; 06:00 BRT; 2 retries | 3 erros em 15 min ou ausência de `OK` após a janela de retry | HIGH no mesmo dia |
-| `interPaymentReconciliation` | fallback financeiro somente de consulta/conciliação; a cada 5 min; 1 retry | **provisório:** 4 erros em 15 min, equivalentes a dois ciclos esgotados; um ciclo isolado é MEDIUM | HIGH se dois ciclos consecutivos |
+| `interPaymentReconciliation` | fallback financeiro; a cada 30 min; 1 retry | 4 `AttemptFinished ERROR` em 45 min para cobrir dois ciclos esgotados; um ciclo isolado é MEDIUM | HIGH se dois ciclos consecutivos |
 | `checklistDailyGenerate` | gera operação do dia às 00:05 BRT; 2 retries | triagem obrigatória antes de paging | sem policy/mute na Fase A |
 | `expireQuotations` | expira estado de compras às 00:30 BRT; 2 retries | triagem obrigatória antes de paging | sem policy/mute na Fase A |
 | `checkFieldMapConsistency` | compara semanalmente o mapa de campos com a API Bizneo | triagem obrigatória antes de paging | sem policy/mute na Fase A |

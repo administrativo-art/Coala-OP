@@ -12,7 +12,7 @@ const reconciliationUrl = defineString('INTER_PAYMENT_RECONCILIATION_URL');
  * os demais pagamentos nunca são criados ou reenviados por este agendamento.
  */
 export const interPaymentReconciliation = onSchedule({
-  schedule: 'every 5 minutes',
+  schedule: '*/30 * * * *',
   timeZone: 'America/Belem',
   retryCount: 1,
   timeoutSeconds: 300,
