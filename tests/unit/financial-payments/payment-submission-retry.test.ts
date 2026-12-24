@@ -5,6 +5,7 @@ import {
   canCreateCorrectedPaymentRequest,
   canRetryDefinitivelyRejectedPayment,
   hasFreshClearBankPreflight,
+  needsSupplierPixBankCheck,
   omitRejectedBeneficiaryDocument,
   paymentSubmissionAttemptCount,
 } from "../../../src/features/financial/payment-requests/submission-retry";
@@ -19,6 +20,18 @@ test("permite uma única retomada após rejeição HTTP 400 sem ID bancário", (
   assert.equal(paymentSubmissionAttemptCount(rejected), 1);
   assert.equal(canRetryDefinitivelyRejectedPayment(rejected), true);
   assert.equal(canRetryDefinitivelyRejectedPayment({ ...rejected, submissionAttemptCount: 2 }), false);
+});
+
+test("Pix de fornecedor com retorno incerto exige conferência e mantém o reenvio bloqueado", () => {
+  const uncertain = { ...rejected, sourceType: "expense_supplier_pix", lastError: { code: "INTER_HTTP_503" } };
+  assert.equal(needsSupplierPixBankCheck(uncertain), true);
+  assert.equal(canRetryDefinitivelyRejectedPayment(uncertain), false);
+  assert.equal(needsSupplierPixBankCheck({ ...uncertain, status: "ready_to_submit" }), false);
+  assert.equal(needsSupplierPixBankCheck({ ...uncertain, interRequestId: "bank-id" }), false);
+  assert.equal(needsSupplierPixBankCheck({ ...uncertain, lastError: rejected.lastError }), false);
+  assert.equal(needsSupplierPixBankCheck({ ...uncertain, paymentRail: "barcode" }), false);
+  assert.equal(needsSupplierPixBankCheck({ ...uncertain, supersededByPaymentRequestId: "replacement" }), false);
+  assert.equal(needsSupplierPixBankCheck({ ...uncertain, submissionStartedAt: undefined }), false);
 });
 
 test("pré-validação bancária clara só pode ser reaproveitada por cinco minutos", () => {

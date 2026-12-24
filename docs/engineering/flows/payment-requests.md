@@ -69,6 +69,10 @@ No caminho legado `generated_receipt`, o POST geral de solicitações exige uma 
 
 ## Retorno bancário e comprovante
 
+Para Pix de fornecedor com falha de transporte ou retorno 502, 503 ou 504 sem protocolo, a ordem permanece em `failed`. Consulte as ordens para aprovação e o extrato na mesma conta pagadora. Se o Pix não aparecer, use **Registrar conferência no Inter** no detalhe da solicitação ou `supplier-pix-record-check --email EMAIL --id REQUEST_ID --confirm-inter-not-found`. A rota `POST /api/financial/payment-requests/[id]/supplier-pix-bank-check` exige as permissões e o escopo de `refresh`. Ela registra uma observação e um evento por tentativa com operador e horário, sem chamar o banco ou alterar a ordem, a despesa ou a aprovação. Abrir chamado no Inter permite que o banco determine se aceitou a tentativa original. O `codigoSolicitacao`, quando existente, é a referência da consulta de Pix. A ausência de uma ordem no aplicativo não comprova recusa bancária. O reenvio após um resultado incerto continua bloqueado.
+
+Se a autenticação OAuth do próprio cliente do Inter falhar antes do POST de Pix de fornecedor, o servidor restaura o estado anterior e registra `SUPPLIER_PIX_OAUTH_FAILED_BEFORE_SUBMISSION`, preservando a chave, a autorização interna e o contador de envios. Uma falha 503 no endpoint de pagamento, depois de iniciada a chamada, segue o fluxo de conferência acima.
+
 ### Autorização do comprovante e da atualização de situação
 
 O GET de `/api/financial/payment-requests/[id]/proof` exige `financial.view`, `paymentRequests.view` e `paymentRequests.viewProof`. O POST de `/api/financial/payment-requests/[id]/refresh` exige as duas leituras e `paymentRequests.refresh`. O administrador padrão dispensa essas flags e continua sujeito ao vínculo do recurso e ao workspace. Autorizar e enviar pagamentos têm permissões próprias.

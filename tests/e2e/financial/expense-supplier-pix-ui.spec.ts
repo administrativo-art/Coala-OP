@@ -4,6 +4,52 @@ import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { E2E_USER } from "../support/global-setup";
 import { assertFirestoreEmulatorSafety } from "../../helpers/firestore-emulator-safety.mjs";
 
+test("registra a conferência do Pix sem protocolo e mantém o envio bloqueado", async ({ page }) => {
+  test.setTimeout(420_000);
+  const projectId = "demo-coala-e2e";
+  assertFirestoreEmulatorSafety({ projectId });
+  const app = getApps().find((candidate) => candidate.name === "supplier-pix-bank-check-e2e")
+    ?? initializeApp({ projectId }, "supplier-pix-bank-check-e2e");
+  const db = getFirestore(app, "coala-financeiro");
+  const expense = db.collection("expenses").doc("supplier-pix-bank-check-e2e");
+  const request = db.collection("bankPaymentRequests").doc(`expense_supplier_pix_${expense.id}`);
+  const description = "Pix de teste sem protocolo";
+  const at = new Date().toISOString();
+  try {
+    await expense.set({ workspaceId: "coala", unitId: "loja-e2e", status: "pending", paymentRequestId: request.id });
+    await request.set({
+      workspaceId: "coala", sourceType: "expense_supplier_pix", sourceId: expense.id, expenseId: expense.id,
+      paymentRail: "pix", status: "failed", amount: 50, description,
+      beneficiaryReference: { sourceType: "entity", sourceId: "pix-check-e2e" },
+      beneficiarySnapshot: { name: "Fornecedor sintético", pixKeyMasked: "***" },
+      createdAt: at, updatedAt: at, submissionStartedAt: at, submissionAttemptCount: 1,
+      lastError: { code: "INTER_HTTP_503", safeMessage: "Serviço temporariamente indisponível.", occurredAt: at },
+    });
+
+    await page.goto("/login");
+    await page.getByLabel("E-mail").fill(E2E_USER.email);
+    await page.getByLabel("Senha").fill(E2E_USER.password);
+    await page.getByRole("button", { name: "Entrar no sistema" }).click();
+    await expect(page.getByRole("button", { name: "Entrar no sistema" })).toBeHidden();
+    await page.goto("/dashboard/financial/expenses/authorizations", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: description }).click();
+    const details = page.getByRole("dialog", { name: description });
+    await details.getByRole("button", { name: "Registrar conferência no Inter" }).click();
+    const confirmation = page.getByRole("alertdialog", { name: "Registrar conferência no Inter?" });
+    await expect(confirmation).toContainText("O envio permanece bloqueado");
+    await confirmation.getByRole("button", { name: "Registrar que não localizei o Pix" }).click();
+    await expect(details.getByText("Conferência registrada em", { exact: false })).toBeVisible();
+    await expect(details.getByRole("button", { name: /enviar ao Inter/i })).toHaveCount(0);
+    const recorded = await request.get();
+    expect(recorded.get("supplierPixBankCheck.outcome")).toBe("not_found_in_app");
+    expect(recorded.get("submissionAttemptCount")).toBe(1);
+    expect(recorded.get("status")).toBe("failed");
+  } finally {
+    await db.recursiveDelete(request);
+    await expense.delete();
+  }
+});
+
 test("despesa real prepara Pix separado da baixa manual e mostra erro seguro", async ({ page }) => {
   test.setTimeout(420_000);
   assertFirestoreEmulatorSafety({ projectId: "demo-coala-e2e" });
@@ -149,8 +195,8 @@ test("compra confirmada exige indicação explícita para Pix de outra entidade"
   const competence = new Date(now.getFullYear(), now.getMonth(), 1, 12);
   try {
     await Promise.all([
-      supplier.set({ name: "Fornecedor Fictício E2E", type: "pessoa_juridica", document: "11222333000181", status: "active" }),
-      receiver.set({ name: "Recebedora Fictícia E2E", type: "pessoa_fisica", document: "52998224725", status: "active" }),
+      supplier.set({ workspaceId: "coala", name: "Fornecedor Fictício E2E", type: "pessoa_juridica", document: "11222333000181", status: "active" }),
+      receiver.set({ workspaceId: "coala", name: "Recebedora Fictícia E2E", type: "pessoa_fisica", document: "52998224725", status: "active" }),
       order.set({ workspaceId: "coala", status: "confirmed", supplierId: supplier.id, supplierName: "Fornecedor Fictício E2E",
         destinationKioskId: "loja-e2e", invoiceAccessKey: key, invoiceNumber: "1", fiscal: { number: "1", issuerCnpj: "11222333000181", totalCents: 5950 },
         linkedExpenseId: expense.id, totalEstimated: 79.5, deliveryFee: 20, freightPaymentMode: "separate", createdAt: now.toISOString() }),
@@ -173,7 +219,8 @@ test("compra confirmada exige indicação explícita para Pix de outra entidade"
     await page.goto(`/dashboard/financial/expenses?expense=${expense.id}&competence=all`);
     await page.getByRole("button", { name: "Registrar pagamento" }).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText("Fornecedor da nota/compra")).toBeVisible();
+    await expect(dialog.getByText("Fornecedor da nota/compra", { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel("Quem recebe o Pix").locator(`option[value="${receiver.id}"]`)).toHaveCount(1);
     await dialog.getByLabel("Quem recebe o Pix").selectOption(receiver.id);
     await expect(dialog.getByText("NF 1", { exact: false })).toBeVisible();
     const prepare = dialog.getByRole("button", { name: "Solicitar Pix de R$ 59,50" });

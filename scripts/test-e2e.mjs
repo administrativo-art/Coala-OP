@@ -136,6 +136,8 @@ const child = spawn(
       ? 'npm run test:e2e:playwright -- tests/e2e/documents/archive.spec.ts --grep "Acervo mantém"'
       : inboxTreatmentOnly
       ? 'npm run test:e2e:playwright -- tests/e2e/financial/inbox.spec.ts --grep "boleto direto com falha"'
+      : process.argv.includes('--supplier-pix-bank-check')
+      ? 'npm run test:e2e:playwright -- tests/e2e/financial/expense-supplier-pix-ui.spec.ts --grep "registra a conferência do Pix"'
       : process.argv.includes('--billing-invoice-destinations')
       ? 'npm run test:e2e:playwright -- tests/e2e/financial/inbox.spec.ts --grep "confirma NF sem patrimônio|NF patrimonial confirmada"'
       : process.argv.includes('--archive-sources')
