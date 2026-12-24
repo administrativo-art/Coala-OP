@@ -25,7 +25,7 @@ function notFound() {
   return new AppError({ code: "PAYMENT_REQUEST_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Solicitação não encontrada." });
 }
 
-function expenseReferencesRequest(expense: FirebaseFirestore.DocumentData, request: BankPaymentRequest) {
+export function expenseReferencesRequest(expense: FirebaseFirestore.DocumentData, request: BankPaymentRequest) {
   if (expense.paymentRequestId === request.id && (request.installmentNumber == null
     || (request.sourceType === "expense_boleto" && request.installmentNumber === 1))) return true;
   return request.installmentNumber != null && Array.isArray(expense.installments) && expense.installments.some((item, index) =>

@@ -89,6 +89,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 
 ### Financeiro
 - [API Inter](plano-integracao-api-banco-inter-pagamentos.md): comprovante individual, nova tentativa. A aprovação automática de serviço está desligada de propósito (regra da Vivo).
+- **Conferência de Pix sem protocolo (24/12):** ajuste local validado em testes de API e interface registra a conferência no aplicativo com auditoria por tentativa. Quando o erro ocorre antes do POST, na autenticação OAuth, a ordem volta ao estado anterior e pode ser enviada pelo fluxo normal. Resultado bancário incerto permanece bloqueado. A retomada após 503 do endpoint de pagamento depende de confirmação do contrato de idempotência ou de uma forma de consulta por referência própria no Inter. Publicação pendente.
 - [Favorecidos](plano-favorecidos-pagamentos-unificados.md): confirmar migração; decisões em aberto.
 - [Pix por parcela](plano-pix-fornecedor-parcelas.md): homologação real.
 - [Cobranças tratadas](plano-caixa-tratamento-existente.md): conferir os casos conhecidos.
