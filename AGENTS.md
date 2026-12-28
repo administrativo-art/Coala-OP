@@ -30,6 +30,8 @@ Consulte o Advisor ao definir estratégia em trabalhos complexos ou críticos, r
 
 Encaminhe objetivo, limites, aceite, fontes e evidências mínimas, sem histórico inteiro ou justificativa indutiva ao revisor. Solicite resultado, arquivos, evidências, riscos, testes e pendências concisos. Em guias longos, localize o trecho pelo índice ou busca e leia só o necessário. Antes de repetir uma leitura ou ampliar uma consulta, identifique a lacuna que pode mudar a conclusão. Se a evidência ou skill já resolver o pedido, encerre. Preserve verificações obrigatórias e revisão independente. Após três rodadas de revisão e correção, pare a repetição, investigue a causa estrutural e retome com estratégia fundamentada. Falha conhecida não vira aprovação. Encerre com aceite demonstrado ou bloqueio específico, sem duplicar buscas.
 
+No Codex, ao iniciar um subagente sem herdar o histórico da sessão, inclua no pedido de delegação o formato **agente · modelo efetivo · esforço**. Peça que o subagente informe seu identificador e confirme modelo e esforço nos metadados da própria execução ou no último `turn_context` da sua sessão, após conferir a correspondência do ID. Use `não confirmado` para cada valor indisponível. Solicite somente os dados necessários para o cabeçalho, sem expor IDs privados ou conteúdo de sessões.
+
 O principal comunica delegações relevantes com nome, tarefa e resultado real, sem pedir aprovação de rotina nem expor raciocínio privado. Peça intervenção só para decisão indispensável, ambiguidade material, autorização específica ou bloqueio. Coordenação não autoriza pagamentos, transferências, banco, produção, publicação, migrações, comunicações externas ou acesso adicional. Preserve exceções estritamente no escopo original.
 
 ## Controles permanentes

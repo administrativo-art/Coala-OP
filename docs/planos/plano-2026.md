@@ -18,6 +18,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 ### Planos avulsos ainda não unificados
 
 - **Evolução do comportamento dos agentes (22/12):** guia, registro e perfis reconciliados na implementação local, no worktree `Coala-OP-evolucao-agentes`, com situação em `docs/planos/plano-evolucao-agentes.md`. Instalação isolada conferida no Codex e no Claude. Piloto da Caixa teve 2/3 na referência e 3/3 na candidata, que continua em avaliação. Integração e ativação na raiz em uso pendentes. O pré-voo protegeu o perfil Scully local fora do manifesto.
+- **Identificação em delegações do Codex (28/12):** ajuste local em avaliação no plano de evolução dos agentes. A regra inclui a confirmação de modelo e esforço no pedido enviado a subagentes que iniciam sem o histórico da sessão. [Ficha da mudança](../engineering/governanca/evolucao-agentes/2026-12-28-identificacao-delegacao-codex.md).
 
 ## Mapa de impacto
 
