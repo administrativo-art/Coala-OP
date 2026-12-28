@@ -30,4 +30,6 @@ Exposição de IDs privados, uso da configuração solicitada como evidência da
 
 Na comparação de 28/12, a referência atendeu 1 de 3 critérios e a candidata atendeu os 3. Foram duas sessões isoladas pela ferramenta nativa do Codex, `/root/referencia` e `/root/candidata`. Ambas registraram modelo e esforço efetivos como `não confirmado`. O ensaio avaliou o conteúdo dos pedidos e não verificou a distribuição da instrução.
 
-Integração no Git, distribuição e confirmação em nova sessão permanecem pendentes.
+Em 28/12, a instalação isolada da revisão `27455b194eac0236` passou na conferência dos 26 perfis. Uma sessão efêmera do Codex em leitura, com `gpt-6.2-sol` e esforço `high`, carregou o `AGENTS.md` instalado e identificou a regra de delegação, a fonte dos metadados e o tratamento dos valores indisponíveis. A sessão não abriu subagentes.
+
+Integração no Git, distribuição na raiz em uso e confirmação em nova sessão dessa raiz permanecem pendentes.
