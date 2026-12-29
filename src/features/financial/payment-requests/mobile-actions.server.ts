@@ -1,0 +1,78 @@
+import "server-only";
+
+import { createHash } from "node:crypto";
+import type { NextRequest } from "next/server";
+import { z } from "zod";
+
+import type { ServerUserContext } from "@/lib/auth-server";
+import { isInterConfigured } from "@/lib/integrations/inter/config.server";
+import { AppError } from "@/lib/observability";
+import { assertMobileAppAttested } from "@/lib/security/mobile-app-attestation.server";
+import { defineSecurityEnforcer } from "@/lib/security/enforcer";
+import { requireRouteUser } from "@/lib/security/route-access.server";
+import { WORKSPACE_ID } from "@/lib/workspace";
+import { canViewMobilePayments, mobilePaymentActions, toMobilePayment, type MobilePaymentAction } from "./mobile-view";
+import { authorizePaymentRequest, submitPaymentRequest } from "./service.server";
+import type { BankPaymentRequest } from "./types";
+import { loadPaymentRequestForAction } from "./workspace-scope.server";
+
+export type MobilePaymentContext = { params: Promise<{ id: string }> };
+/** What the person saw: a request that changed meanwhile is not authorized or sent. */
+const bodySchema = z.object({ version: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+type Body = z.infer<typeof bodySchema>;
+
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Belem" }).format(new Date());
+
+/** Covers amount, payee, dates and status, including what the phone only sees masked. */
+export function mobilePaymentVersion(request: BankPaymentRequest) {
+  return createHash("sha256").update(JSON.stringify([toMobilePayment(request), request.beneficiarySnapshot ?? null])).digest("hex");
+}
+
+export function mobilePaymentDetail(request: BankPaymentRequest, actor: ServerUserContext) {
+  return { payment: toMobilePayment(request), version: mobilePaymentVersion(request), actions: mobilePaymentActions(request, actor, { interConfigured: isInterConfigured(), today: today() }) };
+}
+
+export function mobilePaymentEnforcer(id: string, operation: "read" | "authorize" | "submit") {
+  return defineSecurityEnforcer<NextRequest, MobilePaymentContext, unknown, ServerUserContext, Body | null, BankPaymentRequest>({
+    id,
+    guarantees: ["authenticated-user", "active-user", "permission-checked", "workspace-scoped", "input-validated", "fields-allowlisted"],
+    async enforce({ request, routeContext }) {
+      const actor = await requireRouteUser(request, "MOBILE_PAYMENT");
+      assertMobileAppAttested(request, actor.decoded.uid);
+      const financial = actor.permissions.financial;
+      if (!canViewMobilePayments(actor)
+        || (operation !== "read" && !actor.isDefaultAdmin && financial?.paymentRequests?.[operation] !== true)) {
+        throw new AppError({ code: "MOBILE_PAYMENT_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Sem permissão para esta ação em pagamentos." });
+      }
+      let input: Body | null = null;
+      if (operation !== "read") {
+        const parsed = bodySchema.safeParse(await request.json().catch(() => undefined));
+        if (!parsed.success) throw new AppError({ code: "MOBILE_PAYMENT_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Confirmação de pagamento inválida." });
+        input = parsed.data;
+      }
+      const resource = await loadPaymentRequestForAction((await routeContext.params).id);
+      if (!resource || (resource.workspaceId ?? WORKSPACE_ID) !== actor.workspace_id) {
+        throw new AppError({ code: "MOBILE_PAYMENT_NOT_FOUND", kind: "NOT_FOUND", safeMessage: "Pagamento não encontrado." });
+      }
+      return { actor, input, resource };
+    },
+  });
+}
+
+export async function performMobilePaymentAction(operation: "authorize" | "submit", security: { actor: ServerUserContext; input: Body | null; resource: BankPaymentRequest }) {
+  const { actor, input, resource } = security;
+  const allowed = mobilePaymentDetail(resource, actor).actions;
+  const wanted: MobilePaymentAction[] = operation === "submit" ? ["submit"] : ["authorize", "authorize_and_submit"];
+  if (!allowed.some((action) => wanted.includes(action)) || input?.version !== mobilePaymentVersion(resource)) {
+    throw new AppError({ code: "MOBILE_PAYMENT_CHANGED", kind: "CONFLICT",
+      safeMessage: "Este pagamento mudou ou não aceita mais esta ação. Atualize e confira." });
+  }
+  const paymentActor = { uid: actor.decoded.uid, email: actor.decoded.email, name: actor.userDoc.username, workspaceId: actor.workspace_id };
+  try {
+    const updated = operation === "submit" ? await submitPaymentRequest(resource.id, paymentActor) : await authorizePaymentRequest(resource.id, paymentActor);
+    return mobilePaymentDetail(updated, actor);
+  } catch (cause) {
+    throw new AppError({ code: operation === "submit" ? "MOBILE_PAYMENT_SUBMISSION_FAILED" : "MOBILE_PAYMENT_AUTHORIZATION_CONFLICT",
+      kind: "CONFLICT", cause, safeMessage: "Não foi possível confirmar o resultado. Consulte a situação atual antes de qualquer nova tentativa." });
+  }
+}

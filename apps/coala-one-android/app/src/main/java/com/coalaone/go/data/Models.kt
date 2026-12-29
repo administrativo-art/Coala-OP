@@ -19,6 +19,8 @@ import kotlinx.serialization.ExperimentalSerializationApi
     val dueDate: String? = null, val scheduledFor: String? = null, val payeeName: String? = null, val payeeDocument: String? = null,
     val payerName: String? = null, val payerDocument: String? = null, val createdAt: String = "", val paidAt: String? = null, val errorMessage: String? = null)
 @Serializable data class PaymentList(val payments: List<PaymentItem> = emptyList(), val truncated: Boolean = false)
+/** What the server allows on this payment right now: "authorize", "authorize_and_submit" or "submit". */
+@Serializable data class PaymentDetailResponse(val payment: PaymentItem, val actions: List<String> = emptyList(), val version: String = "")
 @Serializable data class ProfileResponse(val profile: Profile, val modules: Modules)
 @Serializable data class AvatarResponse(val avatarUrl: String)
 @Serializable data class DeveloperViewAsUser(val id: String, val username: String, val email: String, val avatarUrl: String? = null, val jobRoleName: String? = null, val profileId: String = "")

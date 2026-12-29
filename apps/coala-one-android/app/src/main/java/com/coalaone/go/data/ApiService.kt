@@ -109,4 +109,7 @@ interface ApiService {
     @Streaming @GET("api/collaborator/payroll/payments") suspend fun payrollPaymentProof(@Query("competence") competence: String,
         @Query("view") view: String = "proof", @Query("cycleId") cycleId: String, @Query("source") source: String = "current",
         @Header("X-Coala-Local-Owner") expectedOwner: String): ResponseBody
+    @GET("api/mobile/payments/{id}") suspend fun payment(@Path("id") id: String): PaymentDetailResponse
+    @POST("api/mobile/payments/{id}/authorize") suspend fun authorizePayment(@Path("id") id: String, @Body body: okhttp3.RequestBody): PaymentDetailResponse
+    @POST("api/mobile/payments/{id}/submit") suspend fun submitPayment(@Path("id") id: String, @Body body: okhttp3.RequestBody): PaymentDetailResponse
 }
