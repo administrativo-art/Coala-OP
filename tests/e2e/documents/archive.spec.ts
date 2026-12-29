@@ -170,11 +170,20 @@ test("Acervo abre na Empresa, busca por termos e mostra a pasta do colaborador n
   // Pastas da empresa no modo Painel lateral.
   await sections.getByRole("link", { name: "Empresa", exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard\/documents$/, { timeout: 90_000 });
-  await expect(contents.getByRole("button", { name: /^Pasta:/ }).first()).toHaveAttribute("aria-label", "Pasta: 01 - Societário");
+  await expect(contents.getByRole("button", { name: "Pasta: 01 - Societário", exact: true })).toBeVisible();
+  await expect(contents.getByRole("button", { name: "Pasta: 11 - A classificar", exact: true })).toBeVisible();
+  const folderButtons = contents.getByRole("button", { name: /^Pasta:/ });
+  const folderLabels = () => folderButtons.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label") ?? ""));
+  const compareFolderLabels = new Intl.Collator("pt-BR", { sensitivity: "base", numeric: true }).compare;
+  const visibleFolderLabels = await folderLabels();
+  const ascendingFolderLabels = visibleFolderLabels.toSorted(compareFolderLabels);
+  expect(visibleFolderLabels).toEqual(ascendingFolderLabels);
   await page.getByRole("combobox", { name: "Ordenar documentos" }).selectOption("title-desc");
-  await expect(contents.getByRole("button", { name: /^Pasta:/ }).first()).toHaveAttribute("aria-label", "Pasta: 11 - A classificar");
+  const descendingFolderLabels = visibleFolderLabels.toSorted((left, right) => compareFolderLabels(right, left));
+  await expect.poll(folderLabels).toEqual(descendingFolderLabels);
   await page.getByRole("button", { name: "Título", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Ordenar documentos" })).toHaveValue("title-asc");
+  await expect.poll(folderLabels).toEqual(ascendingFolderLabels);
   await page.getByRole("button", { name: "Pasta: 06 - Contratos", exact: true }).click();
   await expect(page).toHaveURL(/category=Contratos/);
   const fileNames = () => contents.getByRole("button", { name: /^Arquivo:/ }).evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")));
