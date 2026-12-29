@@ -78,6 +78,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 ### Pessoas e RH
 - [Admissão](plano-admissao.md): auditoria do fluxo, efetivação como CLT, ensaio Autentique.
 - [Onboarding e assinatura](plano-onboarding-integracao-documentos-assinatura.md): ensaio real; texto muito desatualizado.
+- **Aviso ao alternar entre integrações (29/12).** Correção local que restringe as respostas da consulta de assinaturas à integração selecionada. Sem impacto nas pendências de Admissão ou de Onboarding e assinatura.
 - [Organizador de documentos](plano-correcao-organizador-documentos.md) ([checklist](../organizador-documentos-pendencias.md)): fila, testes, perfis e documentos legados.
 
 ### Documentos e privacidade
