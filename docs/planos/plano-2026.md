@@ -120,7 +120,7 @@ Origem: `Coala-OP/docs/planos/plano-auditoria-coala-one-fase-6.md`, que está **
 
 | Item | O que falta |
 | --- | --- |
-| Custódia do dinheiro (próximo a retomar) | Integrar a correção do teste (48 de 57 passam); provar contagem → malote → depósito → crédito |
+| Custódia do dinheiro (14.3) | Suíte de custódia e depósitos aprovada em 28/12 (57 de 57); concluir a conferência da autoria e da baixa única com o extrato e o histórico de lançamentos da amostra |
 | Primeira consulta lenta do Ponto | Reproduzir em processo novo e achar a causa |
 | Alçadas | Decidir se Administrador e Diretoria podem criar, autorizar, enviar e conciliar |
 | Alertas | Responsáveis, prazo de ciência, escalonamento |
