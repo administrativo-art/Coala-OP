@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { loadMobileExpenseContexts, loadMobilePayeeNames } from "@/features/financial/payment-requests/mobile-context.server";
-import { canViewMobilePayments, MOBILE_FAILED_STATUSES, MOBILE_SEND_STATUSES, mobilePaymentsFor, mobileRequestsFor } from "@/features/financial/payment-requests/mobile-view";
+import { canViewMobileExpense, canViewMobilePayments, MOBILE_FAILED_STATUSES, MOBILE_SEND_STATUSES, mobilePaymentsFor, mobileRequestsFor } from "@/features/financial/payment-requests/mobile-view";
 import { listPaymentRequests, listPaymentRequestsForBeneficiaryReview, listPaymentRequestsInStatuses } from "@/features/financial/payment-requests/repository.server";
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { AppError } from "@/lib/observability";
@@ -59,7 +59,8 @@ export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
   const requests = mobileRequestsFor([...recent, ...send, ...failed, ...review.requests], security.actor.workspace_id, WORKSPACE_ID);
   // The home screen only counts: it does not pay for the expense reads.
   const [contexts, names] = openOnly ? [new Map(), new Map()] : await Promise.all([
-    loadMobileExpenseContexts(requests.map((request) => request.expenseId), security.actor.workspace_id),
+    canViewMobileExpense(security.actor)
+      ? loadMobileExpenseContexts(requests.map((request) => request.expenseId), security.actor.workspace_id) : new Map(),
     loadMobilePayeeNames(requests, security.actor.workspace_id)]);
   return NextResponse.json(
     // At a limit something may be missing: the app says so and never claims "em dia".

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canViewMobilePayments, mobileBoletoCnpj, mobileDocument, mobileExpenseContext, mobileGroup, mobilePaymentsFor, mobileRegistryNames, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
+import { canViewMobilePayments, canViewMobileExpense, mobileBoletoCnpj, mobileDocument, mobileExpenseContext, mobileGroup, mobilePaymentsFor, mobileRegistryNames, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
 import type { BankPaymentRequest } from '../../src/features/financial/payment-requests/types';
 
 const boleto = {
@@ -94,4 +94,12 @@ test("nome do favorecido do boleto vem do cadastro só por CNPJ exato e sem ambi
   assert.equal(mobileRegistryNames([row("Imobiliária"), row("Homônima")], wanted, "w").size, 0);
   assert.equal(mobileRegistryNames([row("Alheia", "22222222000122", { workspaceId: "outro" })], wanted, "w").size, 0);
   assert.equal(mobileBoletoCnpj({ barcodeSnapshot: { beneficiaryDocument: "12345678901" } } as any), null);
+});
+
+test("dados da despesa só para quem vê despesas, e o fornecedor só em boleto", () => {
+  assert.equal(canViewMobileExpense({ permissions: { financial: { view: true } } }), false);
+  assert.equal(canViewMobileExpense({ permissions: { financial: { view: true, expenses: { view: true } } } }), true);
+  const context = { units: [], category: null, competence: null, supplier: "Pessoa Sintética" };
+  assert.equal(toMobilePayment({ ...boleto, paymentRail: "pix", barcodeSnapshot: undefined } as unknown as BankPaymentRequest, context).supplier, null);
+  assert.equal(toMobilePayment(boleto, context).supplier, "Pessoa Sintética");
 });

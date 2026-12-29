@@ -14,7 +14,7 @@ const request = (extra: Record<string, unknown> = {}) => ({ id: "expense_boleto_
 
 function harness() {
   const state = { inter: true, bank: [] as Record<string, unknown>[], bankError: false,
-    attachments: [] as Record<string, unknown>[], stored: { workspaceId: "w", storagePath: "p.pdf", sha256: "" } as Record<string, unknown> };
+    attachments: [] as Record<string, unknown>[], stored: { workspaceId: "w", storagePath: "p.pdf", sha256: "", barcode: LINE } as Record<string, unknown> };
   const load = serverModuleLoader({
     "firebase-admin/storage": { getStorage: () => ({ bucket: () => ({ file: () => ({ download: async () => [Buffer.from("pdf")] }) }) }) },
     "@/features/financial/inbox/repository.server": { getFinancialInboxMessage: async () => ({ workspaceId: "w", attachments: state.attachments }) },
@@ -61,15 +61,22 @@ test("PDF do boleto: cada origem pede a sua permissão e nunca escolhe arquivo n
   const inbox = actor({ view: true, inbox: { view: true } });
   assert.equal((await module.loadMobileBoletoDocument(request(), expenses))?.storagePath, "p.pdf");
   assert.equal(await module.loadMobileBoletoDocument(request(), inbox), null);
+  state.stored.barcode = "1".repeat(47);
+  assert.equal(await module.loadMobileBoletoDocument(request(), expenses), null);
+  state.stored.barcode = LINE;
   state.stored.workspaceId = "outro";
   assert.equal(await module.loadMobileBoletoDocument(request(), expenses), null);
 
   const fromInbox = request({ sourceType: "financial_inbox", sourceId: "m1" });
-  const pdf = (filename: string) => ({ filename, contentType: "application/pdf", storagePath: `${filename}.path`, sha256: null });
-  state.attachments = [pdf("nota.pdf"), pdf("boleto-12.pdf")];
-  assert.equal((await module.loadMobileBoletoDocument(fromInbox, inbox))?.storagePath, "boleto-12.pdf.path");
+  const pdf = (filename: string, barcode?: string) => ({ filename, contentType: "application/pdf", storagePath: `${filename}.path`, sha256: null,
+    extractedHints: barcode ? { barcode } : null });
+  state.attachments = [pdf("boleto-velho.pdf", "1".repeat(47)), pdf("anexo.pdf", LINE)];
+  assert.equal((await module.loadMobileBoletoDocument(fromInbox, inbox))?.storagePath, "anexo.pdf.path");
   assert.equal(await module.loadMobileBoletoDocument(fromInbox, expenses), null);
-  state.attachments = [pdf("a.pdf"), pdf("b.pdf")];
+  // A single PDF or a "boleto" name is not enough without the same line.
+  state.attachments = [pdf("boleto.pdf")];
+  assert.equal(await module.loadMobileBoletoDocument(fromInbox, inbox), null);
+  state.attachments = [pdf("a.pdf", LINE), pdf("b.pdf", LINE)];
   assert.equal(await module.loadMobileBoletoDocument(fromInbox, inbox), null);
 
   const sha256 = createHash("sha256").update("pdf").digest("hex");

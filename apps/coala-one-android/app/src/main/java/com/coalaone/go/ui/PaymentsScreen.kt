@@ -87,10 +87,12 @@ fun paymentActionLabel(action: String) = when (action) { "authorize" -> "Autoriz
 
 /** What the person reads before the second tap: amount, payee, due date and what it really does. */
 fun paymentConfirmation(action: String, item: PaymentItem): String {
-    val who = listOfNotNull(paymentMoney(item.amount), paymentTitle(item), item.payeeDocument, paymentDate(item.dueDate)?.let { "vence $it" }).joinToString(" · ")
+    // The second tap names only who the payment itself names; the expense is said apart, as such.
+    val reference = if (item.payeeName != null) null else "Na despesa: ${item.supplier ?: item.description}"
+    val who = listOfNotNull(paymentMoney(item.amount), item.payeeName ?: "favorecido sem nome no boleto", item.payeeDocument, paymentDate(item.dueDate)?.let { "vence $it" }).joinToString(" · ")
     val effect = if (action == "authorize") "Registra a autorização financeira no Coala. O envio ao banco é o passo seguinte."
         else "Pode efetuar ou agendar o pagamento. Só há aprovação no Inter se a conta exigir dupla aprovação."
-    return "$who\n$effect"
+    return listOfNotNull(who, reference, effect).joinToString("\n")
 }
 
 /** The situations the list can be narrowed to, in the order a payment goes through them. */
@@ -138,12 +140,18 @@ fun paymentsElsewhere(items: List<PaymentItem>, filters: Set<String>, month: Yea
         .mapNotNull { paymentListDate(it)?.let(YearMonth::from) }.filter { it != month }
         .groupingBy { it }.eachCount().toList().sortedBy { it.first }
 
+/** What still asks for the person but the chosen filters leave out. */
+fun paymentsFilteredOut(items: List<PaymentItem>, filters: Set<String>): List<Pair<String, Int>> =
+    listOf("ready", "attention", "rejected").filter { it !in filters }
+        .map { bucket -> bucket to items.count { paymentBucket(it) == bucket } }.filter { it.second > 0 }
+
 /** A boleto is only sent after Inter answered that it has nothing for that line. */
 fun paymentNeedsCheck(item: PaymentItem, action: String) = item.rail == "barcode" && action != "authorize"
 
 @HiltViewModel class PaymentsViewModel @Inject constructor(private val repository: ApiRepository) : FeedbackViewModel() {
     private val mutable = MutableStateFlow(PaymentsState())
     val state = mutable.asStateFlow()
+    private val checkedVersions = mutableMapOf<String, String>()
     private val opened = MutableStateFlow<PaymentOpen?>(null)
     val open = opened.asStateFlow()
     private val pdf = MutableStateFlow<ByteArray?>(null)
@@ -159,16 +167,17 @@ fun paymentNeedsCheck(item: PaymentItem, action: String) = item.rail == "barcode
     }
     private suspend fun read(id: String) {
         val answer = repository.api.payment(id)
-        val before = opened.value?.takeIf { it.id == id }?.version
         if (opened.value?.id == id) opened.value = PaymentOpen(id, answer.payment, answer.actions, version = answer.version, hasDocument = answer.hasDocument)
         // A payment that changed has to be asked about again.
-        val checks = if (before.isNullOrEmpty() || before == answer.version) mutable.value.checks else mutable.value.checks - id
+        val checks = if (checkedVersions[id]?.let { it != answer.version } == true) mutable.value.checks - id else mutable.value.checks
         mutable.value = mutable.value.copy(payments = mutable.value.payments?.map { if (it.id == id) answer.payment else it }, checks = checks)
     }
     private fun checked(id: String, check: PaymentBankCheck) { mutable.value = mutable.value.copy(checks = mutable.value.checks + (id to check)) }
     fun lookup() {
         val id = opened.value?.id ?: return
+        val version = opened.value?.version.orEmpty()
         run {
+            checkedVersions[id] = version
             checked(id, PaymentBankCheck("loading"))
             try { checked(id, repository.api.paymentBankCheck(id)) }
             catch (cause: Exception) {

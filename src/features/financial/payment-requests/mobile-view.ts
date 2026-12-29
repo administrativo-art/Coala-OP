@@ -100,7 +100,8 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
     units: context?.units ?? [],
     category: context?.category ?? null,
     competence: context?.competence ?? null,
-    supplier: context?.supplier ?? null,
+    // Only a boleto needs it to be recognised; other payments may name a person here.
+    supplier: request.paymentRail === "barcode" ? context?.supplier ?? null : null,
   };
 }
 
@@ -136,6 +137,11 @@ export function mobileRegistryNames(rows: Record<string, unknown>[], wanted: Rea
 
 export function canViewMobilePayments(actor: { isDefaultAdmin?: boolean; permissions: { financial?: { view?: boolean; paymentRequests?: { view?: boolean } } } }) {
   return actor.isDefaultAdmin === true || (actor.permissions.financial?.view === true && actor.permissions.financial?.paymentRequests?.view === true);
+}
+
+/** What the expense says (category, unit, competence, supplier) is shown only to who may see expenses. */
+export function canViewMobileExpense(actor: { isDefaultAdmin?: boolean; permissions: { financial?: { view?: boolean; expenses?: { view?: boolean } } } }) {
+  return actor.isDefaultAdmin === true || (actor.permissions.financial?.view === true && actor.permissions.financial?.expenses?.view === true);
 }
 
 /** "authorize_and_submit" is one server step: authorizing a termination or ASO payment already sends it. */

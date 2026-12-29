@@ -14,6 +14,8 @@ import { barcodeBankPreflight } from "./barcode-bank-preflight";
 import { expenseBoletoAttachmentId } from "./expense-boleto";
 import type { BankPaymentRequest } from "./types";
 
+const digits = (value: unknown) => String(value ?? "").replace(/\D/g, "");
+
 const BANK_STATUS = { paid: "Pago", rejected: "Recusado", approval_expired: "Aprovação expirada",
   awaiting_bank_approval: "Aguardando aprovação", scheduled: "Agendado", processing: "Processando" } as const;
 
@@ -58,18 +60,19 @@ export async function loadMobileBoletoDocument(request: BankPaymentRequest, acto
     const stored = await financialDbAdmin.collection("expenseBoletoAttachments")
       .doc(expenseBoletoAttachmentId(request.expenseId, installment ? Number(installment) : undefined)).get();
     const path = stored.get("storagePath");
-    if (stored.get("workspaceId") !== actor.workspace_id || typeof path !== "string") return null;
+    // Only the file of this very line: a swapped or re-issued boleto is not shown as this one.
+    const line = digits(request.barcodeSnapshot?.code);
+    if (stored.get("workspaceId") !== actor.workspace_id || typeof path !== "string" || !line || digits(stored.get("barcode")) !== line) return null;
     return { storagePath: path, sha256: stored.get("sha256") as string | undefined };
   }
   if (request.sourceType === "financial_inbox" && request.paymentRail === "barcode" && may("inbox")) {
     const message = await getFinancialInboxMessage(request.sourceId);
     if (message.workspaceId !== actor.workspace_id) return null;
+    // Same rule as the web: the file name proves nothing, the line read from the PDF does.
+    const line = digits(request.barcodeSnapshot?.code);
     const files = message.attachments.filter((file) => file.contentType === "application/pdf" && file.storagePath
-      && file.destination?.kind !== "non_asset_invoice");
-    const named = files.filter((file) => /boleto/i.test(`${file.documentNaming?.downloadName ?? ""} ${file.filename}`));
-    // With several PDFs and no single boleto, showing the wrong one is worse than showing none.
-    const chosen = named.length === 1 ? named[0] : files.length === 1 ? files[0] : null;
-    return chosen ? { storagePath: chosen.storagePath!, sha256: chosen.sha256 ?? undefined } : null;
+      && file.destination?.kind !== "non_asset_invoice" && line && digits(file.extractedHints?.barcode) === line);
+    return files.length === 1 ? { storagePath: files[0].storagePath!, sha256: files[0].sha256 ?? undefined } : null;
   }
   return null;
 }

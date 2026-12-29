@@ -8,6 +8,7 @@ import com.coalaone.go.ui.paymentFilters
 import com.coalaone.go.ui.paymentMatches
 import com.coalaone.go.ui.paymentNeedsCheck
 import com.coalaone.go.ui.paymentsElsewhere
+import com.coalaone.go.ui.paymentsFilteredOut
 import com.coalaone.go.ui.paymentsShown
 import com.coalaone.go.ui.paymentCompetence
 import com.coalaone.go.ui.paymentDueLine
@@ -88,5 +89,17 @@ class PaymentActionsTest {
     @Test fun onlyBoletoSendingAsksTheBankFirst() {
         assertTrue(paymentNeedsCheck(item, "submit") && paymentNeedsCheck(item, "authorize_and_submit"))
         assertTrue(!paymentNeedsCheck(item, "authorize") && !paymentNeedsCheck(item.copy(rail = "pix"), "submit"))
+    }
+
+    @Test fun confirmationNeverShowsTheExpenseSupplierAsThePayee() {
+        val text = paymentConfirmation("submit", item.copy(payeeName = null, supplier = "Fornecedor sintético", payeeDocument = "22.222.222/0001-22"))
+        assertTrue(text.contains("favorecido sem nome no boleto · 22.222.222/0001-22"))
+        assertTrue(text.contains("Na despesa: Fornecedor sintético"))
+    }
+
+    @Test fun filtersNeverHideWhatStillNeedsThePerson() {
+        val items = listOf(item, item.copy(group = "attention", status = "rejected"), item.copy(group = "attention", status = "failed"))
+        assertEquals(listOf("ready" to 1, "rejected" to 1), paymentsFilteredOut(items, setOf("attention")))
+        assertEquals(listOf("ready" to 1, "attention" to 1, "rejected" to 1), paymentsFilteredOut(items, setOf("paid")))
     }
 }

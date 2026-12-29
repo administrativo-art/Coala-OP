@@ -51,6 +51,8 @@ private fun date(value: LocalDate) = value.format(DateTimeFormatter.ofPattern("d
 private fun date(value: String?) = value?.takeIf { it.length >= 10 }?.let { runCatching { date(LocalDate.parse(it.substring(0, 10))) }.getOrNull() }
 private fun monthName(month: YearMonth) = month.format(DateTimeFormatter.ofPattern("MMMM", brazil))
 private fun monthTitle(month: YearMonth) = "${monthName(month).replaceFirstChar { it.uppercase() }} de ${month.year}"
+/** An overdue boleto is not sent from the app, so it is never "waiting for the check". */
+private fun paymentOverdue(item: PaymentItem) = item.dueDate?.take(10)?.let { it < today().toString() } == true
 private fun count(size: Int) = if (size == 1) "1 pagamento" else "$size pagamentos"
 
 /** "Amanhã · qua, 30 dez" */
@@ -109,7 +111,7 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
             if (current.hasDocument) Action("Abrir PDF arquivado", feedback.busy, secondary = true) { vm.openDocument() }
         }
         if (seeing && check?.result == "found") PaymentSheet("Pagamento encontrado no Inter", { seeing = false }) {
-            PaymentFacts(listOfNotNull("Favorecido" to paymentTitle(open), check.amount?.let { "Valor" to paymentMoney(it) },
+            PaymentFacts(listOfNotNull("Favorecido" to (open.payeeName ?: "Sem nome no boleto"), check.amount?.let { "Valor" to paymentMoney(it) },
                 check.status?.let { "Situação" to it }, date(check.date)?.let { "Data" to it }))
             check.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             Text("Com um pagamento no banco, o app não cria outra ordem para este boleto.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
@@ -130,8 +132,10 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
             ActiveFilters(filters) { chosen = (filters - it).joinToString(",") }
             Text(upper(count(shown.size)), color = Tokens.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 4.dp))
             // What needs the person never disappears behind a filter or another month.
-            val hidden = payments.count { paymentBucket(it) in setOf("attention", "rejected") }
-            if (hidden > 0 && "attention" !in filters) Elsewhere(if (hidden == 1) "1 pagamento em atenção" else "$hidden pagamentos em atenção") { chosen = "attention,rejected" }
+            paymentsFilteredOut(payments, filters).forEach { (bucket, size) ->
+                val what = when (bucket) { "ready" -> "para enviar"; "attention" -> "em atenção"; else -> "recusado${if (size == 1) "" else "s"} pelo Inter" }
+                Elsewhere("${count(size)} $what") { chosen = (filters + bucket).joinToString(",") }
+            }
             paymentsElsewhere(payments, filters, month).forEach { (other, size) ->
                 Elsewhere("${count(size)} em ${monthTitle(other).lowercase(brazil)}") { shownMonth = other.toString() }
             }
@@ -262,9 +266,9 @@ private enum class Tone { ROSE, INFO, WARNING, OK, DANGER, GREY }
 }
 
 /** The situation in words; a boleto ready to send also says what Inter answered about it. */
-@Composable private fun PaymentTag(item: PaymentItem, check: PaymentBankCheck? = null) {
+@Composable private fun PaymentTag(item: PaymentItem, check: PaymentBankCheck? = null, canAsk: Boolean = !paymentOverdue(item)) {
     val bucket = paymentBucket(item)
-    if (bucket == "ready" && item.rail == "barcode" && item.status == "ready_to_submit" && check?.result != "clear") {
+    if (canAsk && bucket == "ready" && item.rail == "barcode" && item.status == "ready_to_submit" && check?.result != "clear") {
         Tag(when (check?.result) { "found" -> "Já está no Inter"; "unavailable" -> "Consulta inconclusiva"; else -> "Consulta ao Inter pendente" }, Tone.WARNING)
         return
     }
@@ -294,18 +298,18 @@ private enum class Tone { ROSE, INFO, WARNING, OK, DANGER, GREY }
     }
 }
 
-@Composable private fun Hero(item: PaymentItem, line: String?, check: PaymentBankCheck? = null) {
+@Composable private fun Hero(item: PaymentItem, line: String?, check: PaymentBankCheck? = null, canAsk: Boolean = false) {
     CardBlock {
         Text(upper(paymentSubject(item).ifBlank { "Pagamento" }), color = Tokens.muted, style = MaterialTheme.typography.labelSmall)
         Text(paymentMoney(item.amount), style = MaterialTheme.typography.titleLarge.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Black))
         line?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        PaymentTag(item, check)
+        PaymentTag(item, check, canAsk)
     }
 }
 
 @Composable private fun PaymentReview(item: PaymentItem, check: PaymentBankCheck?, asksBank: Boolean) {
     val asked = date(item.scheduledFor)?.takeIf { it != date(item.dueDate) }?.let { " · envio pedido para ${it.take(5)}" }.orEmpty()
-    Hero(item, paymentDueLine(item, today(), ", ")?.plus(if (item.paidAt == null) asked else ""), check)
+    Hero(item, paymentDueLine(item, today(), ", ")?.plus(if (item.paidAt == null) asked else ""), check, asksBank)
     item.attentionReason?.let {
         CardBlock {
             Text("Por que está em atenção", style = MaterialTheme.typography.titleMedium)
@@ -353,7 +357,8 @@ private data class Step(val title: String, val text: String = "", val done: Bool
 
 /** The path of an order sent to Inter, told from where it is now. */
 private fun paymentSteps(item: PaymentItem): List<Pair<String, String>> = listOf(
-    "Aguardando aprovação no Inter" to "O banco recebeu a ordem.",
+    if (item.status == "submitting") "Enviando ao banco" to "O envio está em andamento."
+    else "Aguardando aprovação no Inter" to "O banco recebeu a ordem.",
     "Agendado no Inter" to "O banco confirmou a data.",
     "Processando" to "O banco está processando.",
     "Aguardando extrato" to "Aguardando o débito no extrato.",
