@@ -97,7 +97,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Compra local](plano-compra-local-leitura-nota.md): homologação, piloto de 30 notas.
 - [Caixa e depósitos](plano-fechamento-caixa-depositos.md) e [contagem](plano-contagem-para-deposito.md): provar a custódia até o crédito no banco.
 - [Conferência PDV](plano-fechamento-conferencia-pdv.md): confirmar recuperação de 12–13/12.
-- [Sangrias](plano-auditoria-quinzenal-caixa-sangrias.md): confirmar o novo modo; casos sem regra.
+- [Sangrias](plano-auditoria-quinzenal-caixa-sangrias.md): confirmar o novo modo e os casos sem regra. Em 29/12, o cenário E2E administrativo passou localmente após a atualização da expectativa sobre a política por ocorrência.
 - [Conferência Stone](plano-conferencia-stone-caixa.md): comprovar aplicação por unidade.
 - [Integração Stone](plano-integracao-stone-conciliacao.md) e [venda para conta](plano-conciliacao-recebimentos-conta-stone.md): demais unidades, Stone para Inter, tabela de taxas.
 - [Pix sem vínculo](plano-resolucao-pix-stone-sem-vinculo.md) e [devoluções](plano-verificacao-devolucoes-pix-stone.md): confirmar os casos reais.
