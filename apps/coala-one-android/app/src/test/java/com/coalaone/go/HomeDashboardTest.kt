@@ -64,11 +64,12 @@ class HomeDashboardTest {
             emptyList(), 0, readOnly = false).single().route)
     }
 
-    @Test fun paymentsSearchAndOrderByDueDate() {
+    @Test fun paymentsSearchAndOrderByDate() {
         fun item(id: String, due: String?, group: String = "send") = PaymentItem(id, group, "", "pix", 1.0, "Conta $id", due)
         val items = listOf(item("a", null), item("b", "2026-12-30"), item("c", "2026-12-29"), item("d", "2026-12-01", "paid"))
-        assertEquals(listOf("c", "b", "a"), paymentsShown(items, "send", "").map { it.id })
-        assertEquals(listOf("b"), paymentsShown(items, "send", " conta B ").map { it.id })
+        val december = java.time.YearMonth.of(2026, 12)
+        assertEquals(listOf("c", "b", "a"), paymentsShown(items, setOf("ready"), december, "").map { it.id })
+        assertEquals(listOf("b"), paymentsShown(items, setOf("ready"), december, " conta B ").map { it.id })
     }
 
     @Test fun menuGroupsOnlyWhatThePersonMayOpen() {

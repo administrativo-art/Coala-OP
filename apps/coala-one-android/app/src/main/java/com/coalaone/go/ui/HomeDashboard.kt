@@ -111,7 +111,7 @@ private const val VISIBLE_TODOS = 3
     var expanded by rememberSaveable { mutableStateOf(false) }
     CardBlock {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Para fazer", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("PARA FAZER", color = Tokens.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
             // The toggle lives in the header so the list never pushes the shortcuts further down.
             if (todos.size > VISIBLE_TODOS) TextButton({ expanded = !expanded }, Modifier.heightIn(min = 44.dp)) {
                 Text(if (expanded) "Ver menos" else "Ver todas (${todos.size}${if (hasMore) "+" else ""})", color = Tokens.wine)
@@ -123,8 +123,8 @@ private const val VISIBLE_TODOS = 3
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ModuleIcon(todo.route.substringBefore('/'), Modifier.size(30.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(todo.title, maxLines = if (expanded) 3 else 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, color = if (todo.warm) Tokens.warning else Tokens.ink)
-                    Text(todo.support, color = if (todo.warm) Tokens.ink else Tokens.muted, style = MaterialTheme.typography.bodySmall)
+                    Text(todo.title, maxLines = if (expanded) 3 else 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, lineHeight = 19.sp), color = if (todo.warm) Tokens.warning else Tokens.ink)
+                    Text(todo.support, color = if (todo.warm) Tokens.ink else Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
                 }
                 Text("›", color = Tokens.muted, style = MaterialTheme.typography.titleLarge)
             }

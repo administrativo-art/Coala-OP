@@ -49,7 +49,7 @@ class DesignScreensTest {
         compose.runOnIdle { assertFalse(WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView).isAppearanceLightStatusBars) }
         compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
         compose.onNodeWithText(", Tiago", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Para fazer").assertExists()
+        compose.onNodeWithText("Para fazer", ignoreCase = true).assertExists()
         snapshot("home")
         compose.onNodeWithText("Menu").performClick()
         compose.waitForIdle()

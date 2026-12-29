@@ -17,10 +17,15 @@ import kotlinx.serialization.ExperimentalSerializationApi
 /** A payment as the app may see it; the server never sends the barcode line or bank identifiers. */
 @Serializable data class PaymentItem(val id: String, val group: String, val statusLabel: String, val rail: String, val amount: Double, val description: String = "",
     val dueDate: String? = null, val scheduledFor: String? = null, val payeeName: String? = null, val payeeDocument: String? = null,
-    val payerName: String? = null, val payerDocument: String? = null, val createdAt: String = "", val paidAt: String? = null, val errorMessage: String? = null)
+    val payerName: String? = null, val payerDocument: String? = null, val createdAt: String = "", val paidAt: String? = null, val errorMessage: String? = null,
+    val status: String = "", val origin: String? = null, val attentionReason: String? = null, val payeeNote: String? = null,
+    val units: List<String> = emptyList(), val category: String? = null, val competence: String? = null, val supplier: String? = null, val statementMatched: Boolean = false)
 @Serializable data class PaymentList(val payments: List<PaymentItem> = emptyList(), val truncated: Boolean = false)
 /** What the server allows on this payment right now: "authorize", "authorize_and_submit" or "submit". */
-@Serializable data class PaymentDetailResponse(val payment: PaymentItem, val actions: List<String> = emptyList(), val version: String = "")
+@Serializable data class PaymentDetailResponse(val payment: PaymentItem, val actions: List<String> = emptyList(), val version: String = "", val hasDocument: Boolean = false)
+/** What Inter says about the boleto line: "clear", "found" or "unavailable". */
+@Serializable data class PaymentBankCheck(val result: String, val checkedAt: String? = null, val message: String? = null,
+    val status: String? = null, val date: String? = null, val amount: Double? = null)
 @Serializable data class ProfileResponse(val profile: Profile, val modules: Modules)
 @Serializable data class AvatarResponse(val avatarUrl: String)
 @Serializable data class DeveloperViewAsUser(val id: String, val username: String, val email: String, val avatarUrl: String? = null, val jobRoleName: String? = null, val profileId: String = "")

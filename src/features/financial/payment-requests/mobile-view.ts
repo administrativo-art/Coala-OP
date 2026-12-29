@@ -30,11 +30,47 @@ export function mobileGroup(request: BankPaymentRequest) {
   return ({ you: "send", risk: "attention", bank: "bank", done: "paid" } as const)[stageGroup(request)];
 }
 
+/** What the expense adds about a payment: what it is for, where and when it belongs. */
+export type MobileExpenseContext = { units: string[]; category: string | null; competence: string | null; supplier: string | null };
+
+const text = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : null;
+
+/** Person allocations give only their result centers: no employee name leaves the server. */
+export function mobileExpenseContext(expense: Record<string, unknown>): MobileExpenseContext {
+  const centers = (rows: unknown): string[] => [...new Set((Array.isArray(rows) ? rows as Record<string, unknown>[] : [])
+    .map((row) => text(row?.resultCenter) ?? text(row?.resultCenterName)).filter((name): name is string => Boolean(name)))];
+  const split = expense.isApportioned ? centers(expense.apportionments) : [];
+  const people = split.length ? [] : centers(expense.personAllocations);
+  const single = text(expense.resultCenterName) ?? text(expense.resultCenter);
+  return {
+    units: split.length ? split : people.length ? people : single ? [single] : [],
+    category: text(expense.accountPlanName),
+    competence: text(expense.competenceMonth) ?? text(expense.provisionCompetence),
+    supplier: text(expense.supplier),
+  };
+}
+
+const ORIGIN: Record<string, string> = {
+  financial_inbox: "Caixa de cobranças", expense_boleto: "Despesa", expense_pix: "Despesa", expense_supplier_pix: "Despesa",
+  termination: "Rescisão", aso: "ASO", document_receipt: "Recibo de documento", generated_receipt: "Recibo", vacation: "Férias",
+  purchase_order: "Pedido de compra", salary: "Salário", expense_complement: "Complemento de despesa", consultancy_provision: "Consultoria",
+};
+
+/** Why a payment is in "Atenção", in the words the person can act on. */
+function attentionReason(request: BankPaymentRequest) {
+  if (mobileGroup(request) !== "attention") return null;
+  const fallback = request.status === "rejected" ? "O Inter recusou a ordem."
+    : request.status === "approval_expired" ? "A aprovação no Inter expirou."
+    : request.status === "failed" ? "O envio falhou. Revise no Coala One."
+    : "Pago, mas o favorecido precisa de revisão no Coala One.";
+  return request.lastError?.safeMessage ?? request.beneficiaryVerificationWarning ?? fallback;
+}
+
 /**
  * What the Coala Go app may show about a payment. An explicit allowlist: no barcode line, Pix payload,
  * proof path, bank identifiers or actor e-mails leave the server.
  */
-export function toMobilePayment(request: BankPaymentRequest) {
+export function toMobilePayment(request: BankPaymentRequest, context?: MobileExpenseContext, registryName?: string | null) {
   const beneficiary = request.beneficiarySnapshot;
   const barcode = request.barcodeSnapshot;
   const pix = request.pixCopyPasteSnapshot;
@@ -47,24 +83,65 @@ export function toMobilePayment(request: BankPaymentRequest) {
     description: request.description,
     dueDate: barcode?.dueDate ?? pix?.dueDate ?? null,
     scheduledFor: request.scheduledFor ?? barcode?.scheduledFor ?? pix?.scheduledFor ?? null,
-    payeeName: beneficiary?.name ?? pix?.merchantName ?? null,
+    payeeName: beneficiary?.name ?? pix?.merchantName ?? registryName ?? null,
     payeeDocument: mobileDocument(beneficiary?.document ?? barcode?.beneficiaryDocument),
     payerName: request.legalEntitySnapshot?.legalName ?? null,
     payerDocument: mobileDocument(request.legalEntitySnapshot?.cnpj),
     createdAt: request.createdAt,
     paidAt: request.paidAt ?? null,
     errorMessage: request.lastError?.safeMessage ?? null,
+    status: request.status,
+    // "Pago e conciliado" only when the debit was found in the statement.
+    statementMatched: request.statementReconciliationStatus === "matched",
+    origin: request.bankInstructionOrigin === "inter_dda" ? "DDA do Inter" : ORIGIN[request.sourceType] ?? null,
+    attentionReason: attentionReason(request),
+    payeeNote: beneficiary?.identityKind === "operator_declared_person"
+      ? "CPF não informado. O banco não verificou a titularidade." : null,
+    units: context?.units ?? [],
+    category: context?.category ?? null,
+    competence: context?.competence ?? null,
+    // Only a boleto needs it to be recognised; other payments may name a person here.
+    supplier: request.paymentRail === "barcode" ? context?.supplier ?? null : null,
   };
 }
 
 /** Same rule as the web actions: a request without workspace belongs to the default one. */
-export function mobilePaymentsFor(requests: BankPaymentRequest[], workspaceId: string, defaultWorkspaceId: string) {
+export function mobileRequestsFor(requests: BankPaymentRequest[], workspaceId: string, defaultWorkspaceId: string) {
   const unique = new Map(requests.map((request) => [request.id, request]));
-  return [...unique.values()].filter((request) => (request.workspaceId ?? defaultWorkspaceId) === workspaceId).map(toMobilePayment);
+  return [...unique.values()].filter((request) => (request.workspaceId ?? defaultWorkspaceId) === workspaceId);
+}
+
+export function mobilePaymentsFor(requests: BankPaymentRequest[], workspaceId: string, defaultWorkspaceId: string,
+  contexts: ReadonlyMap<string, MobileExpenseContext> = new Map(), names: ReadonlyMap<string, string> = new Map()) {
+  return mobileRequestsFor(requests, workspaceId, defaultWorkspaceId)
+    .map((request) => toMobilePayment(request, contexts.get(request.expenseId ?? ""), names.get(mobileBoletoCnpj(request) ?? "")));
+}
+
+/** A boleto carries only the beneficiary's tax id; a CNPJ (never a CPF) may be named from the company registry. */
+export function mobileBoletoCnpj(request: BankPaymentRequest) {
+  const digits = (request.barcodeSnapshot?.beneficiaryDocument ?? "").replace(/\D/g, "");
+  return digits.length === 14 ? digits : null;
+}
+
+/** One name per CNPJ: when the registry disagrees with itself, none is shown. */
+export function mobileRegistryNames(rows: Record<string, unknown>[], wanted: ReadonlySet<string>, workspaceId: string) {
+  const found = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const cnpj = (text(row.document) ?? text(row.cnpj) ?? "").replace(/\D/g, "");
+    const name = text(row.name) ?? text(row.razao_social) ?? text(row.fantasyName);
+    if (!name || !wanted.has(cnpj) || (row.workspaceId && row.workspaceId !== workspaceId)) continue;
+    found.set(cnpj, (found.get(cnpj) ?? new Set()).add(name));
+  }
+  return new Map([...found].filter(([, names]) => names.size === 1).map(([cnpj, names]) => [cnpj, [...names][0]]));
 }
 
 export function canViewMobilePayments(actor: { isDefaultAdmin?: boolean; permissions: { financial?: { view?: boolean; paymentRequests?: { view?: boolean } } } }) {
   return actor.isDefaultAdmin === true || (actor.permissions.financial?.view === true && actor.permissions.financial?.paymentRequests?.view === true);
+}
+
+/** What the expense says (category, unit, competence, supplier) is shown only to who may see expenses. */
+export function canViewMobileExpense(actor: { isDefaultAdmin?: boolean; permissions: { financial?: { view?: boolean; expenses?: { view?: boolean } } } }) {
+  return actor.isDefaultAdmin === true || (actor.permissions.financial?.view === true && actor.permissions.financial?.expenses?.view === true);
 }
 
 /** "authorize_and_submit" is one server step: authorizing a termination or ASO payment already sends it. */

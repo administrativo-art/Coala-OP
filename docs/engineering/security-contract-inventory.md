@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **667**
-- Totalmente contratados: **667**
+- Arquivos de rota: **669**
+- Totalmente contratados: **669**
 - Legados congelados: **0**
 - Exceções temporárias: **0**
 - Violações: **0**
@@ -556,6 +556,8 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/mobile/payments` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/payments/route.ts](../../src/app/api/mobile/payments/route.ts) |
 | `/api/mobile/payments/[id]` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/payments/[id]/route.ts](../../src/app/api/mobile/payments/[id]/route.ts) |
 | `/api/mobile/payments/[id]/authorize` | POST ✓ | `CONTRACTED` | [src/app/api/mobile/payments/[id]/authorize/route.ts](../../src/app/api/mobile/payments/[id]/authorize/route.ts) |
+| `/api/mobile/payments/[id]/bank-check` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/payments/[id]/bank-check/route.ts](../../src/app/api/mobile/payments/[id]/bank-check/route.ts) |
+| `/api/mobile/payments/[id]/document` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/payments/[id]/document/route.ts](../../src/app/api/mobile/payments/[id]/document/route.ts) |
 | `/api/mobile/payments/[id]/submit` | POST ✓ | `CONTRACTED` | [src/app/api/mobile/payments/[id]/submit/route.ts](../../src/app/api/mobile/payments/[id]/submit/route.ts) |
 | `/api/mobile/profile` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/profile/route.ts](../../src/app/api/mobile/profile/route.ts) |
 | `/api/mobile/profile/photo` | POST ✓ | `CONTRACTED` | [src/app/api/mobile/profile/photo/route.ts](../../src/app/api/mobile/profile/photo/route.ts) |

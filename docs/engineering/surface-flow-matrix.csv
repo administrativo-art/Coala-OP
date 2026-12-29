@@ -766,3 +766,5 @@ page,src/app/treinamento/quiz/page.tsx,,docs/engineering/flows/training-quiz.md,
 api,src/app/api/mobile/payments/[id]/route.ts,,docs/engineering/flows/payment-requests.md,Detalhe de um pagamento no Coala Go com as acoes permitidas; GET sem escrita.
 api,src/app/api/mobile/payments/[id]/authorize/route.ts,,docs/engineering/flows/payment-requests.md,Autorizacao financeira pelo Coala Go com a permissao da web e atestacao; rescisao e ASO enviam ao banco.
 api,src/app/api/mobile/payments/[id]/submit/route.ts,,docs/engineering/flows/payment-requests.md,Envio ao Banco Inter pelo Coala Go com a permissao da web e atestacao; efeito externo.
+api,src/app/api/mobile/payments/[id]/bank-check/route.ts,,docs/engineering/flows/payment-requests.md,Consulta ao Inter da linha do boleto pelo Coala Go com a permissao de envio; leitura externa sem escrita.
+api,src/app/api/mobile/payments/[id]/document/route.ts,,docs/engineering/flows/payment-requests.md,PDF arquivado do boleto no Coala Go com a permissao de ver o arquivo na origem; GET sem escrita.
