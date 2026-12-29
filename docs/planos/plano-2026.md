@@ -97,7 +97,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Pix por parcela](plano-pix-fornecedor-parcelas.md): homologação real.
 - [Cobranças tratadas](plano-caixa-tratamento-existente.md): conferir os casos conhecidos.
 - [Compra local](plano-compra-local-leitura-nota.md): homologação, piloto de 30 notas.
-- [Caixa e depósitos](plano-fechamento-caixa-depositos.md) e [contagem](plano-contagem-para-deposito.md): provar a custódia até o crédito no banco.
+- [Caixa e depósitos](plano-fechamento-caixa-depositos.md) e [contagem](plano-contagem-para-deposito.md): provar a custódia até o crédito no banco. Em 29/12, o E2E dirigido confirmou que o endereço legado abre a mesma sessão pela rota de contagem para depósito.
 - [Conferência PDV](plano-fechamento-conferencia-pdv.md): confirmar recuperação de 12–13/12.
 - [Sangrias](plano-auditoria-quinzenal-caixa-sangrias.md): confirmar o novo modo e os casos sem regra. Em 29/12, o cenário E2E administrativo passou localmente após a atualização da expectativa sobre a política por ocorrência. O responsável definiu a tolerância contábil de cinco centavos entre nota e quitação. O ajuste mantém o recibo no Coala Go e baixa a pendência no Coala One quando a auditoria comprova o lançamento pela sangria.
 - [Conferência Stone](plano-conferencia-stone-caixa.md): comprovar aplicação por unidade.
