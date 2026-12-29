@@ -46,6 +46,7 @@ import com.coalaone.go.domain.TimeRules
 import com.coalaone.go.data.Modules
 import com.coalaone.go.auth.GoogleCredentialResult
 import com.coalaone.go.auth.requestGoogleWorkspaceCredential
+import com.coalaone.go.offline.awaitsUpload
 import com.coalaone.go.ui.*
 import android.Manifest
 import android.os.Build
@@ -400,7 +401,7 @@ private fun installUpdate(context: android.content.Context, file: File) {
     // When the profile cannot be refreshed offline, keep only the Point entry. Opening it
     // never grants access by itself: TimeViewModel still requires a valid local permit.
     val visibleModules = profileState.modulesForHome(dataOwner, developerViewAs.targetUserId != null)
-    val visiblePendingCount = if (developerViewAs.targetUserId == null) pending.size else 0
+    val visiblePendingCount = if (developerViewAs.targetUserId == null) pending.count { it.awaitsUpload() } else 0
     val goalUnit = remember(owner) { context.getSharedPreferences("goals", android.content.Context.MODE_PRIVATE).getString("unit:$owner", null) }
     // A entrada e o retorno de qualquer módulo refazem o resumo; o contexto impede vazamento entre alvo DEV e ator real.
     // Um efeito só para o resumo: dois faziam cada entrada no Início consultar tudo em dobro.

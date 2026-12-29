@@ -84,7 +84,7 @@ class ComposeFlowsTest {
             compose.waitUntil(10_000) { compose.onAllNodes(hasText("1 DE 1")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Enviar nota").performClick()
             compose.onNodeWithText("Foto recebida").assertIsDisplayed()
-            compose.onNodeWithText("Aguardando tratamento pelo financeiro.").assertExists()
+            compose.onNodeWithText("Aguardando tratamento pelo financeiro.").assertDoesNotExist()
             compose.onNodeWithText("A auditoria automática ainda não está configurada.").assertExists()
             compose.onNodeWithText("Confirmar compra").assertDoesNotExist()
             compose.onNodeWithText("Revisão obrigatória").assertDoesNotExist()
