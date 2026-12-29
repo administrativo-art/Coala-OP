@@ -78,6 +78,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 ### Pessoas e RH
 - [Admissão](plano-admissao.md): auditoria do fluxo, efetivação como CLT, ensaio Autentique.
 - [Onboarding e assinatura](plano-onboarding-integracao-documentos-assinatura.md): ensaio real; texto muito desatualizado.
+- **Aviso ao alternar entre integrações (29/12).** Correção local que restringe as respostas da consulta de assinaturas à integração selecionada. Sem impacto nas pendências de Admissão ou de Onboarding e assinatura.
 - [Organizador de documentos](plano-correcao-organizador-documentos.md) ([checklist](../organizador-documentos-pendencias.md)): fila, testes, perfis e documentos legados.
 
 ### Documentos e privacidade
@@ -87,6 +88,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Gerador](plano-gerador-documentos.md): retenção, modelos DOCX, IA, medição.
 - [Rastreabilidade](plano-rastreabilidade-pessoa.md): cobertura, censo, backfill, arquivar por origem.
 - [Arquivos de Cobranças](plano-destinacao-documental-cobrancas.md): histórico antigo, tipo "Boleto".
+- **Validação do PDF no envio de RH (29/12).** Correção local do falso aviso de senha no formulário. A leitura da estrutura distingue arquivo criptografado de arquivo ilegível. Sem impacto nas pendências do Plano 2026.
 
 ### Financeiro
 - [API Inter](plano-integracao-api-banco-inter-pagamentos.md): comprovante individual, nova tentativa. A aprovação automática de serviço está desligada de propósito (regra da Vivo).
