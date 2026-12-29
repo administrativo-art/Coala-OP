@@ -124,7 +124,9 @@ import javax.inject.Singleton
     )
     private val demoActions = mutableMapOf("demo-1" to listOf("submit"), "demo-2" to listOf("authorize"))
     override suspend fun payments(scope: String?) = PaymentList(demoPayments.filter { scope != "open" || it.group == "send" })
-    override suspend fun payment(id: String) = PaymentDetailResponse(demoPayments.first { it.id == id }, demoActions[id].orEmpty())
+    override suspend fun payment(id: String) = PaymentDetailResponse(demoPayments.first { it.id == id }, demoActions[id].orEmpty(), hasDocument = id == "demo-1")
+    override suspend fun paymentBankCheck(id: String) = PaymentBankCheck("clear", java.time.Instant.now().toString())
+    override suspend fun paymentDocument(id: String) = demoBoletoPdf().toResponseBody("application/pdf".toMediaType())
     override suspend fun authorizePayment(id: String, body: okhttp3.RequestBody) = demoMove(id, "send", "Pronto para enviar", listOf("submit"))
     override suspend fun submitPayment(id: String, body: okhttp3.RequestBody) = demoMove(id, "bank", "Aprovação no Inter", emptyList())
     private suspend fun demoMove(id: String, group: String, label: String, actions: List<String>): PaymentDetailResponse {
@@ -481,4 +483,15 @@ import javax.inject.Singleton
     override suspend fun payrollPaymentProof(competence: String, view: String, cycleId: String, source: String, expectedOwner: String): ResponseBody =
         "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF".toResponseBody("application/pdf".toMediaType())
     override suspend fun pair(request: PairScreen) = PairResponse(PairedScreen(request.screenId ?: "simulation-screen", if (request.screenId == null) "Tela 2" else "Tela 1", unitOf(request.kioskId).name, request.orientation), request.screenId == null)
+}
+
+/** A one-page sample, drawn here so the simulation needs no file. */
+private fun demoBoletoPdf(): ByteArray {
+    val document = android.graphics.pdf.PdfDocument()
+    val page = document.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(420, 260, 1).create())
+    val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK; textSize = 16f; isAntiAlias = true }
+    listOf("Boleto de simulação", "Beneficiário: Fornecedor de gelo de simulação", "Vencimento: 30/12/2026", "Valor: R$ 1.250,00")
+        .forEachIndexed { index, line -> page.canvas.drawText(line, 24f, 48f + index * 32f, paint) }
+    document.finishPage(page)
+    return java.io.ByteArrayOutputStream().also { document.writeTo(it); document.close() }.toByteArray()
 }

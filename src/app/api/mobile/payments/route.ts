@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { loadMobileExpenseContexts } from "@/features/financial/payment-requests/mobile-context.server";
+import { loadMobileExpenseContexts, loadMobilePayeeNames } from "@/features/financial/payment-requests/mobile-context.server";
 import { canViewMobilePayments, MOBILE_FAILED_STATUSES, MOBILE_SEND_STATUSES, mobilePaymentsFor, mobileRequestsFor } from "@/features/financial/payment-requests/mobile-view";
 import { listPaymentRequests, listPaymentRequestsForBeneficiaryReview, listPaymentRequestsInStatuses } from "@/features/financial/payment-requests/repository.server";
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
@@ -55,14 +55,16 @@ export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
   const limit = 500;
   const [send, failed, review, recent] = await Promise.all([listPaymentRequestsInStatuses(MOBILE_SEND_STATUSES, limit),
     listPaymentRequestsInStatuses(MOBILE_FAILED_STATUSES, limit), listPaymentRequestsForBeneficiaryReview(limit),
-    openOnly ? [] : listPaymentRequests()]);
+    openOnly ? [] : listPaymentRequests(limit)]);
   const requests = mobileRequestsFor([...recent, ...send, ...failed, ...review.requests], security.actor.workspace_id, WORKSPACE_ID);
   // The home screen only counts: it does not pay for the expense reads.
-  const contexts = openOnly ? new Map() : await loadMobileExpenseContexts(requests.map((request) => request.expenseId), security.actor.workspace_id);
+  const [contexts, names] = openOnly ? [new Map(), new Map()] : await Promise.all([
+    loadMobileExpenseContexts(requests.map((request) => request.expenseId), security.actor.workspace_id),
+    loadMobilePayeeNames(requests, security.actor.workspace_id)]);
   return NextResponse.json(
     // At a limit something may be missing: the app says so and never claims "em dia".
-    { payments: mobilePaymentsFor(requests, security.actor.workspace_id, WORKSPACE_ID, contexts),
-      truncated: send.length >= limit || failed.length >= limit || review.truncated },
+    { payments: mobilePaymentsFor(requests, security.actor.workspace_id, WORKSPACE_ID, contexts, names),
+      truncated: send.length >= limit || failed.length >= limit || review.truncated || recent.length >= limit },
     { headers: { "Cache-Control": "private, no-store" } },
   );
 });

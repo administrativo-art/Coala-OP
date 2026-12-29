@@ -1,6 +1,8 @@
+import { dbAdmin } from "@/lib/firebase-admin";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 
-import { mobileExpenseContext, type MobileExpenseContext } from "./mobile-view";
+import { mobileBoletoCnpj, mobileExpenseContext, mobileRegistryNames, type MobileExpenseContext } from "./mobile-view";
+import type { BankPaymentRequest } from "./types";
 
 const FIELDS = ["workspaceId", "isApportioned", "apportionments", "personAllocations", "resultCenterName", "resultCenter",
   "accountPlanName", "competenceMonth", "provisionCompetence", "supplier"];
@@ -17,4 +19,12 @@ export async function loadMobileExpenseContexts(expenseIds: (string | undefined)
     }
   }
   return contexts;
+}
+
+/** Company names for the boleto beneficiaries on screen, by exact CNPJ. */
+export async function loadMobilePayeeNames(requests: BankPaymentRequest[], workspaceId: string) {
+  const wanted = new Set(requests.map(mobileBoletoCnpj).filter((cnpj): cnpj is string => Boolean(cnpj)));
+  if (!wanted.size) return new Map<string, string>();
+  const entities = await dbAdmin.collection("entities").select("name", "document", "cnpj", "workspaceId").get();
+  return mobileRegistryNames(entities.docs.map((entity) => entity.data()), wanted, workspaceId);
 }

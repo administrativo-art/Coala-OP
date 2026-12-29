@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canViewMobilePayments, mobileDocument, mobileExpenseContext, mobileGroup, mobilePaymentsFor, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
+import { canViewMobilePayments, mobileBoletoCnpj, mobileDocument, mobileExpenseContext, mobileGroup, mobilePaymentsFor, mobileRegistryNames, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
 import type { BankPaymentRequest } from '../../src/features/financial/payment-requests/types';
 
 const boleto = {
@@ -53,7 +53,7 @@ test("documento de Pix já mascarado chega ao app e o conjunto de campos é fech
   assert.equal(item.payeeDocument, "***.***.***-09");
   assert.deepEqual(Object.keys(item).sort(), ["amount", "attentionReason", "category", "competence", "createdAt", "description", "dueDate",
     "errorMessage", "group", "id", "origin", "paidAt", "payeeDocument", "payeeName", "payeeNote", "payerDocument", "payerName", "rail",
-    "scheduledFor", "status", "statusLabel", "supplier", "units"]);
+    "scheduledFor", "statementMatched", "status", "statusLabel", "supplier", "units"]);
 });
 
 test('a unidade vem do rateio, das pessoas ou do centro, sem nome de colaborador', () => {
@@ -85,4 +85,13 @@ test('atenção explica o motivo; fora de atenção não há motivo', () => {
 test('pessoa declarada sem CPF leva a nota de titularidade', () => {
   const item = toMobilePayment({ ...boleto, status: 'paid', beneficiarySnapshot: { name: 'Sintética', identityKind: 'operator_declared_person' } } as never);
   assert.match(item.payeeNote!, /não verificou a titularidade/);
+});
+
+test("nome do favorecido do boleto vem do cadastro só por CNPJ exato e sem ambiguidade", () => {
+  const wanted = new Set(["22222222000122"]);
+  const row = (name: string, document = "22.222.222/0001-22", extra = {}) => ({ name, document, ...extra });
+  assert.equal(mobileRegistryNames([row("Imobiliária"), row("Outra", "33333333000133")], wanted, "w").get("22222222000122"), "Imobiliária");
+  assert.equal(mobileRegistryNames([row("Imobiliária"), row("Homônima")], wanted, "w").size, 0);
+  assert.equal(mobileRegistryNames([row("Alheia", "22222222000122", { workspaceId: "outro" })], wanted, "w").size, 0);
+  assert.equal(mobileBoletoCnpj({ barcodeSnapshot: { beneficiaryDocument: "12345678901" } } as any), null);
 });

@@ -70,7 +70,7 @@ function attentionReason(request: BankPaymentRequest) {
  * What the Coala Go app may show about a payment. An explicit allowlist: no barcode line, Pix payload,
  * proof path, bank identifiers or actor e-mails leave the server.
  */
-export function toMobilePayment(request: BankPaymentRequest, context?: MobileExpenseContext) {
+export function toMobilePayment(request: BankPaymentRequest, context?: MobileExpenseContext, registryName?: string | null) {
   const beneficiary = request.beneficiarySnapshot;
   const barcode = request.barcodeSnapshot;
   const pix = request.pixCopyPasteSnapshot;
@@ -83,7 +83,7 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
     description: request.description,
     dueDate: barcode?.dueDate ?? pix?.dueDate ?? null,
     scheduledFor: request.scheduledFor ?? barcode?.scheduledFor ?? pix?.scheduledFor ?? null,
-    payeeName: beneficiary?.name ?? pix?.merchantName ?? null,
+    payeeName: beneficiary?.name ?? pix?.merchantName ?? registryName ?? null,
     payeeDocument: mobileDocument(beneficiary?.document ?? barcode?.beneficiaryDocument),
     payerName: request.legalEntitySnapshot?.legalName ?? null,
     payerDocument: mobileDocument(request.legalEntitySnapshot?.cnpj),
@@ -91,6 +91,8 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
     paidAt: request.paidAt ?? null,
     errorMessage: request.lastError?.safeMessage ?? null,
     status: request.status,
+    // "Pago e conciliado" only when the debit was found in the statement.
+    statementMatched: request.statementReconciliationStatus === "matched",
     origin: request.bankInstructionOrigin === "inter_dda" ? "DDA do Inter" : ORIGIN[request.sourceType] ?? null,
     attentionReason: attentionReason(request),
     payeeNote: beneficiary?.identityKind === "operator_declared_person"
@@ -109,9 +111,27 @@ export function mobileRequestsFor(requests: BankPaymentRequest[], workspaceId: s
 }
 
 export function mobilePaymentsFor(requests: BankPaymentRequest[], workspaceId: string, defaultWorkspaceId: string,
-  contexts: ReadonlyMap<string, MobileExpenseContext> = new Map()) {
+  contexts: ReadonlyMap<string, MobileExpenseContext> = new Map(), names: ReadonlyMap<string, string> = new Map()) {
   return mobileRequestsFor(requests, workspaceId, defaultWorkspaceId)
-    .map((request) => toMobilePayment(request, contexts.get(request.expenseId ?? "")));
+    .map((request) => toMobilePayment(request, contexts.get(request.expenseId ?? ""), names.get(mobileBoletoCnpj(request) ?? "")));
+}
+
+/** A boleto carries only the beneficiary's tax id; a CNPJ (never a CPF) may be named from the company registry. */
+export function mobileBoletoCnpj(request: BankPaymentRequest) {
+  const digits = (request.barcodeSnapshot?.beneficiaryDocument ?? "").replace(/\D/g, "");
+  return digits.length === 14 ? digits : null;
+}
+
+/** One name per CNPJ: when the registry disagrees with itself, none is shown. */
+export function mobileRegistryNames(rows: Record<string, unknown>[], wanted: ReadonlySet<string>, workspaceId: string) {
+  const found = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const cnpj = (text(row.document) ?? text(row.cnpj) ?? "").replace(/\D/g, "");
+    const name = text(row.name);
+    if (!name || !wanted.has(cnpj) || (row.workspaceId && row.workspaceId !== workspaceId)) continue;
+    found.set(cnpj, (found.get(cnpj) ?? new Set()).add(name));
+  }
+  return new Map([...found].filter(([, names]) => names.size === 1).map(([cnpj, names]) => [cnpj, [...names][0]]));
 }
 
 export function canViewMobilePayments(actor: { isDefaultAdmin?: boolean; permissions: { financial?: { view?: boolean; paymentRequests?: { view?: boolean } } } }) {

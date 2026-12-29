@@ -11,7 +11,7 @@ import { assertMobileAppAttested } from "@/lib/security/mobile-app-attestation.s
 import { defineSecurityEnforcer } from "@/lib/security/enforcer";
 import { requireRouteUser } from "@/lib/security/route-access.server";
 import { WORKSPACE_ID } from "@/lib/workspace";
-import { canViewMobilePayments, mobilePaymentActions, toMobilePayment, type MobileExpenseContext, type MobilePaymentAction } from "./mobile-view";
+import { canViewMobilePayments, mobileBoletoCnpj, mobilePaymentActions, toMobilePayment, type MobileExpenseContext, type MobilePaymentAction } from "./mobile-view";
 import { authorizePaymentRequest, submitPaymentRequest } from "./service.server";
 import type { BankPaymentRequest } from "./types";
 import { loadPaymentRequestForAction } from "./workspace-scope.server";
@@ -30,11 +30,12 @@ export function mobilePaymentVersion(request: BankPaymentRequest) {
 }
 
 /** The expense context is only for reading: the version never depends on it. */
-export function mobilePaymentDetail(request: BankPaymentRequest, actor: ServerUserContext, context?: MobileExpenseContext) {
-  return { payment: toMobilePayment(request, context), version: mobilePaymentVersion(request), actions: mobilePaymentActions(request, actor, { interConfigured: isInterConfigured(), today: today() }) };
+export function mobilePaymentDetail(request: BankPaymentRequest, actor: ServerUserContext, context?: MobileExpenseContext,
+  names?: ReadonlyMap<string, string>) {
+  return { payment: toMobilePayment(request, context, names?.get(mobileBoletoCnpj(request) ?? "")), version: mobilePaymentVersion(request), actions: mobilePaymentActions(request, actor, { interConfigured: isInterConfigured(), today: today() }) };
 }
 
-export function mobilePaymentEnforcer(id: string, operation: "read" | "authorize" | "submit") {
+export function mobilePaymentEnforcer(id: string, operation: "read" | "bank-check" | "authorize" | "submit") {
   return defineSecurityEnforcer<NextRequest, MobilePaymentContext, unknown, ServerUserContext, Body | null, BankPaymentRequest>({
     id,
     guarantees: ["authenticated-user", "active-user", "permission-checked", "workspace-scoped", "input-validated", "fields-allowlisted"],
@@ -42,12 +43,13 @@ export function mobilePaymentEnforcer(id: string, operation: "read" | "authorize
       const actor = await requireRouteUser(request, "MOBILE_PAYMENT");
       assertMobileAppAttested(request, actor.decoded.uid);
       const financial = actor.permissions.financial;
-      if (!canViewMobilePayments(actor)
-        || (operation !== "read" && !actor.isDefaultAdmin && financial?.paymentRequests?.[operation] !== true)) {
+      // Asking the bank is part of sending: it takes the same permission.
+      const needed = operation === "bank-check" ? "submit" : operation === "read" ? null : operation;
+      if (!canViewMobilePayments(actor) || (needed && !actor.isDefaultAdmin && financial?.paymentRequests?.[needed] !== true)) {
         throw new AppError({ code: "MOBILE_PAYMENT_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Sem permissão para esta ação em pagamentos." });
       }
       let input: Body | null = null;
-      if (operation !== "read") {
+      if (operation === "authorize" || operation === "submit") {
         const parsed = bodySchema.safeParse(await request.json().catch(() => undefined));
         if (!parsed.success) throw new AppError({ code: "MOBILE_PAYMENT_INPUT_INVALID", kind: "VALIDATION", safeMessage: "Confirmação de pagamento inválida." });
         input = parsed.data;

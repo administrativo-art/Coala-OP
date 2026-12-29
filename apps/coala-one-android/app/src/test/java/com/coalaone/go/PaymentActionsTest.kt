@@ -3,6 +3,12 @@ package com.coalaone.go
 import com.coalaone.go.data.PaymentItem
 import com.coalaone.go.ui.paymentActionLabel
 import com.coalaone.go.ui.paymentBody
+import com.coalaone.go.ui.paymentBucket
+import com.coalaone.go.ui.paymentFilters
+import com.coalaone.go.ui.paymentMatches
+import com.coalaone.go.ui.paymentNeedsCheck
+import com.coalaone.go.ui.paymentsElsewhere
+import com.coalaone.go.ui.paymentsShown
 import com.coalaone.go.ui.paymentCompetence
 import com.coalaone.go.ui.paymentDueLine
 import com.coalaone.go.ui.paymentRelative
@@ -10,6 +16,7 @@ import com.coalaone.go.ui.paymentSubject
 import com.coalaone.go.ui.paymentTitle
 import com.coalaone.go.ui.paymentsOutstanding
 import java.time.LocalDate
+import java.time.YearMonth
 import com.coalaone.go.ui.paymentConfirmation
 import okio.Buffer
 import org.junit.Assert.assertEquals
@@ -53,5 +60,33 @@ class PaymentActionsTest {
 
     @Test fun paidPaymentsStayOutOfTheTotal() {
         assertEquals(1250.0, paymentsOutstanding(listOf(item, item.copy(status = "paid", group = "attention"))), 0.001)
+    }
+
+    @Test fun everyPaymentFallsInOneFilter() {
+        val ids = paymentFilters.map { it.first }.toSet()
+        val cases = listOf("send" to "draft", "send" to "ready_to_submit", "bank" to "submitting", "bank" to "awaiting_bank_approval",
+            "bank" to "scheduled", "bank" to "processing", "bank" to "awaiting_statement", "paid" to "paid", "attention" to "paid",
+            "attention" to "failed", "attention" to "rejected", "attention" to "approval_expired", "closed" to "cancelled")
+        cases.forEach { (group, status) -> assertTrue("$group/$status", paymentBucket(item.copy(group = group, status = status)) in ids) }
+        assertEquals("attention", paymentBucket(item.copy(group = "attention", status = "paid")))
+        assertEquals("rejected", paymentBucket(item.copy(group = "attention", status = "rejected")))
+    }
+
+    @Test fun monthNeverHidesWhatHasNoDateOrStillNeedsThePerson() {
+        val december = YearMonth.of(2026, 12)
+        val later = item.copy(id = "later", dueDate = "2027-01-11")
+        val undated = item.copy(id = "undated", dueDate = null)
+        assertEquals(listOf("p", "undated"), paymentsShown(listOf(undated, later, item), setOf("ready"), december, "").map { it.id })
+        assertEquals(listOf(YearMonth.of(2027, 1) to 1), paymentsElsewhere(listOf(item, later), setOf("ready"), december))
+    }
+
+    @Test fun searchReadsAmountAndName() {
+        assertTrue(paymentMatches(item, "1.250") && paymentMatches(item, "R$ 1250,00") && paymentMatches(item, "sintetica"))
+        assertTrue(!paymentMatches(item, "999"))
+    }
+
+    @Test fun onlyBoletoSendingAsksTheBankFirst() {
+        assertTrue(paymentNeedsCheck(item, "submit") && paymentNeedsCheck(item, "authorize_and_submit"))
+        assertTrue(!paymentNeedsCheck(item, "authorize") && !paymentNeedsCheck(item.copy(rail = "pix"), "submit"))
     }
 }
