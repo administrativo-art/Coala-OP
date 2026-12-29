@@ -34,6 +34,8 @@ Os [testes de integração de RH](../../../tests/unit/hr-onboarding) cobrem part
 
 [`POST /api/hr/upload`](../../../src/app/api/hr/upload/route.ts) é a entrada física. Para integração pública, resolve o token, rejeita processo fechado/cancelado/concluído ou link expirado e restringe substituição a documentos pendentes/reprovados. Aplica campo isca e limites em memória; aceita até 10 MB de PDF/JPEG/PNG com conferência dos bytes iniciais, rejeita PDF criptografado e restringe foto a JPEG/PNG. Há também ramos interno, vaga e banco de talentos; ver [recrutamento](recruitment.md).
 
+Após conferir o tipo e o tamanho, a rota lê a estrutura do PDF com `pdf-lib`. PDFs criptografados e PDFs cuja estrutura ou páginas não podem ser lidas recebem mensagens diferentes antes do registro e do armazenamento. A rota grava os bytes originais dos PDFs aceitos.
+
 Salva em `hr/onboarding/{token}/...` com nome único e token de download, e depois registra hash/extração e auditoria. A submissão pública do processo associa a referência posteriormente. Inferência: arquivo pode existir sem submissão concluída; Storage, extração, processo e auditoria não têm commit único. O handler usa acesso administrativo, portanto sua autorização precisa ser conferida diretamente, além das regras para acessos de cliente. Testes de expiração, reenvio, conteúdo real, URL/token de download, falha parcial e regras de Storage continuam pendentes; a localização do upload está concluída.
 
 ## Evidências da etapa 2
