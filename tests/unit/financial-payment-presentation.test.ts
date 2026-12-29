@@ -203,6 +203,22 @@ test("pago com revisão continua visível em Não pagos, Todos e Atenção", () 
   assert.equal(matchesPaymentRequestFilter(divergent, "done"), false);
 });
 
+test("pessoa sem CPF declarada pelo operador não fica em atenção por falta de validação", () => {
+  const declared = {
+    ...pix,
+    status: "paid",
+    beneficiaryVerificationStatus: "unavailable",
+    beneficiarySnapshot: { ...pix.beneficiarySnapshot, document: "", identityKind: "operator_declared_person" },
+  } as const;
+  assert.equal(paymentRequestDisplayStatus(declared), null);
+  assert.equal(stageGroup(declared), "done");
+  assert.equal(matchesPaymentRequestFilter(declared, "unpaid"), false);
+  // With a registered document the pending validation still asks for review.
+  assert.equal(stageGroup({ ...pix, status: "paid", beneficiaryVerificationStatus: "unavailable" }), "risk");
+  // A real divergence still asks for review, even for a declared person.
+  assert.equal(stageGroup({ ...declared, beneficiaryVerificationStatus: "divergent" }), "risk");
+});
+
 test("divergência histórica não esconde que o banco já confirmou o pagamento", () => {
   const legacy = {
     ...pix,

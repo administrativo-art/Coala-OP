@@ -1208,6 +1208,12 @@ function DetailDrawer({
             </p>
           </div>
         ) : null}
+        {item.status === "paid" && item.beneficiarySnapshot?.identityKind === "operator_declared_person"
+          && !requiresBeneficiaryReview(item) ? (
+          <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
+            CPF não informado; chave declarada pelo operador. O banco não verificou a titularidade.
+          </p>
+        ) : null}
         {requiresBeneficiaryReview(item) ? (
           <div className="mt-4 rounded-ds-btn-lg bg-ds-warn-bg p-3.5">
             <p className="text-[11.5px] font-extrabold text-ds-warn">
