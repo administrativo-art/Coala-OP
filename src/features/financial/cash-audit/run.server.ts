@@ -18,7 +18,8 @@ import { operatorPdvSourceHash } from "../cash-closures/operator-source-review.s
 import { isStoneCashChannel } from "../cash-closures/stone-count-proof";
 import { auditElectronicBinding, closeCashAuditElectronicChannels } from "./electronic-close.server";
 import { assertCashAuditAuthority, type CashAuditAuthority } from "./authority.server";
-import { addDays, belemDate, cashAuditConfigSchema, dueCashAuditWindow, hashAudit } from "./contract";
+import { addDays, belemDate, cashAuditConfigSchema, dueCashAuditWindow, hashAudit, matchesCashWithdrawalDocumentAmount } from "./contract";
+import { cashAuditPostedInboxPatch } from "./inbox-resolution";
 import { AuditBudgetExhausted, cycleRef, monthKey, monthRef, nextMonth } from "./budget.server";
 
 const configRef = () => db.collection("cashAuditConfigs").doc(WORKSPACE_ID);
@@ -236,7 +237,7 @@ async function inspectDay(authority: CashAuditAuthority, day: string,
       const expectedRecipient = proof?.recipientTaxId ? await findCashAuditRecipient(source, config.data.approvedRules
         .filter(rule => rule.unitId === source.unitId).flatMap(rule => rule.recipientTaxId ? [rule.recipientTaxId] : [])) : null;
       const receiptDescription = photo.analysis.items.map(item => item.description).join(", ");
-      const valid = proof && photo.analysis.amountCents === financial.paidCents
+      const valid = proof && matchesCashWithdrawalDocumentAmount(photo.analysis.amountCents, financial.paidCents)
         && (!proof.recipientTaxId || expectedRecipient === proof.recipientTaxId)
         && (financial.supplierTaxId ? financial.supplierTaxId === photo.analysis.supplierTaxId
           : normalizedIdentity(financial.description) === normalizedIdentity(receiptDescription));
@@ -363,7 +364,7 @@ export async function runCashAuditPage(unitId: string, analyze: typeof analyzeCa
     const unresolvedPdv = latestClosure?.pdvChangedAfterApproval && (!latestClosure.pdvOperatorSourceReviews?.length
       || latestClosure.pdvOperatorSourceReviews.some(review => !review.observedHash || review.observedHash !== review.appliedHash));
     // Recheck before committing a verified documentary decision for an existing effect.
-    await Promise.all(inspected.decisions.map(async decision => {
+    const postedReceipts = await Promise.all(inspected.decisions.map(async decision => {
       if (decision.reason !== "FINANCIAL_ALREADY_APPLIED_PHOTO_VERIFIED" || !decision.evidenceId) return;
       const [financial, archive, sourceEvidence, message] = await Promise.all([
         readWithdrawalFinancialOrigin({ ...decision, date: decision.day }, tx),
@@ -377,7 +378,10 @@ export async function runCashAuditPage(unitId: string, analyze: typeof analyzeCa
         || archive.get("captureSnapshot.text") !== message.get("ocrSnapshot.text")
         || message.get("cashAuditAnalysis.analysisHash") !== decision.treatmentProof?.analysisHash
         || message.get("cashAuditAnalysis.sha256") !== decision.evidenceSha256
+        || message.get("workspaceId") !== decision.workspaceId || message.get("unitId") !== decision.unitId
+        || message.get("withdrawalEvidence.sourceId") !== decision.sourceId
         || message.get("withdrawalEvidence.fingerprint") !== decision.fingerprint
+        || (message.get("linkedExpenseId") && message.get("linkedExpenseId") !== financial.expenseId)
         || sourceEvidence.get("source.fingerprint") !== decision.fingerprint
         || JSON.stringify(sourceEvidence.get("submissionIds")) !== JSON.stringify([archive.get("sourceMessageId")])
         || archive.get("status") !== "stored" || archive.get("sha256") !== decision.evidenceSha256
@@ -385,8 +389,13 @@ export async function runCashAuditPage(unitId: string, analyze: typeof analyzeCa
         || archive.get("sourceId") !== decision.sourceId || archive.get("businessDate") !== decision.day) {
         Object.assign(decision, { state: "needs_review", reason: "EXISTING_FINANCIAL_ORIGIN_UNPROVEN",
           treatedName: null, treatedDescription: null, treatmentProof: null });
+        return;
       }
+      if (message.get("cashAuditStatus") === "financial_applied" && message.get("linkedExpenseId") === financial.expenseId
+        && ["archived", "ignored", "reconciled"].includes(message.get("status"))) return;
+      return { ref: message.ref, patch: cashAuditPostedInboxPatch(financial.expenseId, now, message.get("status")) };
     }));
+    for (const receipt of postedReceipts) if (receipt) tx.update(receipt.ref, receipt.patch);
     for (const decision of inspected.decisions) tx.set(runRef.collection("decisions").doc(hashAudit([decision.scanId, decision.sourceId])), decision);
     const invocationLimited = inspected.blocked === "INVOCATION_MODELS" || inspected.blocked === "PAGE_TIME_BUDGET";
     const concurrentLateEvidence = priorPending.exists && priorPending.get("reason") === "LATE_EVIDENCE"

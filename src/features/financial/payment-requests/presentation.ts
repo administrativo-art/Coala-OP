@@ -39,7 +39,10 @@ const STATUS_GROUP: Record<BankPaymentRequestStatus, StageGroup> = {
 
 export function requiresBeneficiaryReview(item: BankPaymentRequest) {
   const paidOrSettledAtBank = item.status === "paid" || bankReportsPaymentSettled(item);
-  const explicitReview = ["divergent", "unavailable"].includes(item.beneficiaryVerificationStatus ?? "");
+  // A person without CPF, declared by the operator, can never be verified: only a real divergence asks for review.
+  const declaredWithoutDocument = item.beneficiarySnapshot?.identityKind === "operator_declared_person";
+  const explicitReview = item.beneficiaryVerificationStatus === "divergent"
+    || (item.beneficiaryVerificationStatus === "unavailable" && !declaredWithoutDocument);
   const legacyReceiverDivergence = item.lastError?.code === "BANK_RECONCILIATION_DIVERGENCE"
     && item.bankReconciliationDivergenceField === "receiver";
   return paidOrSettledAtBank && (explicitReview || legacyReceiverDivergence);

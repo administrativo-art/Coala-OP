@@ -79,15 +79,17 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 ### Pessoas e RH
 - [Admissão](plano-admissao.md): auditoria do fluxo, efetivação como CLT, ensaio Autentique.
 - [Onboarding e assinatura](plano-onboarding-integracao-documentos-assinatura.md): ensaio real; texto muito desatualizado.
+- **Aviso ao alternar entre integrações (29/12).** Correção local que restringe as respostas da consulta de assinaturas à integração selecionada. Sem impacto nas pendências de Admissão ou de Onboarding e assinatura.
 - [Organizador de documentos](plano-correcao-organizador-documentos.md) ([checklist](../organizador-documentos-pendencias.md)): fila, testes, perfis e documentos legados.
 
 ### Documentos e privacidade
-- [Acervo](plano-central-documental-acervo-fluxos-historico.md): homologar Autentique e Storage.
+- [Acervo](plano-central-documental-acervo-fluxos-historico.md): homologar Autentique e Storage. Em 28/12, os quatro E2Es locais do Acervo passaram no Chromium. O cenário da Empresa compara a ordem de todas as pastas visíveis em A–Z e Z–A.
 - [Nomenclatura](plano-nomenclatura-arquivo-documental.md): contraparte nos uploads, contratos PJ, renomear antigos.
 - [Garantia de pastas](plano-garantia-pastas-documentais.md): confirmar a rotina de descarte.
 - [Gerador](plano-gerador-documentos.md): retenção, modelos DOCX, IA, medição.
 - [Rastreabilidade](plano-rastreabilidade-pessoa.md): cobertura, censo, backfill, arquivar por origem.
 - [Arquivos de Cobranças](plano-destinacao-documental-cobrancas.md): histórico antigo, tipo "Boleto".
+- **Validação do PDF no envio de RH (29/12).** Correção local do falso aviso de senha no formulário. A leitura da estrutura distingue arquivo criptografado de arquivo ilegível. Sem impacto nas pendências do Plano 2026.
 
 ### Financeiro
 - [API Inter](plano-integracao-api-banco-inter-pagamentos.md): comprovante individual, nova tentativa. A aprovação automática de serviço está desligada de propósito (regra da Vivo).
@@ -96,9 +98,9 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Pix por parcela](plano-pix-fornecedor-parcelas.md): homologação real.
 - [Cobranças tratadas](plano-caixa-tratamento-existente.md): conferir os casos conhecidos.
 - [Compra local](plano-compra-local-leitura-nota.md): homologação, piloto de 30 notas.
-- [Caixa e depósitos](plano-fechamento-caixa-depositos.md) e [contagem](plano-contagem-para-deposito.md): provar a custódia até o crédito no banco.
+- [Caixa e depósitos](plano-fechamento-caixa-depositos.md) e [contagem](plano-contagem-para-deposito.md): provar a custódia até o crédito no banco. Em 29/12, o E2E dirigido confirmou que o endereço legado abre a mesma sessão pela rota de contagem para depósito.
 - [Conferência PDV](plano-fechamento-conferencia-pdv.md): confirmar recuperação de 12–13/12.
-- [Sangrias](plano-auditoria-quinzenal-caixa-sangrias.md): confirmar o novo modo; casos sem regra.
+- [Sangrias](plano-auditoria-quinzenal-caixa-sangrias.md): confirmar o novo modo e os casos sem regra. Em 29/12, o cenário E2E administrativo passou localmente após a atualização da expectativa sobre a política por ocorrência. O responsável definiu a tolerância contábil de cinco centavos entre nota e quitação. O ajuste mantém o recibo no Coala Go e baixa a pendência no Coala One quando a auditoria comprova o lançamento pela sangria.
 - [Conferência Stone](plano-conferencia-stone-caixa.md): comprovar aplicação por unidade.
 - [Integração Stone](plano-integracao-stone-conciliacao.md) e [venda para conta](plano-conciliacao-recebimentos-conta-stone.md): demais unidades, Stone para Inter, tabela de taxas.
 - [Pix sem vínculo](plano-resolucao-pix-stone-sem-vinculo.md) e [devoluções](plano-verificacao-devolucoes-pix-stone.md): confirmar os casos reais.
@@ -108,7 +110,9 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Retomada financeira](plano-retomada-financeiro-2026-09-22.md): agendador desligado, homologação.
 
 ### Operações e plataforma
+- **Observação E2E no CI (29/12).** O piloto concluiu os quatro grupos Playwright e as três APIs em cerca de 31 minutos, sem cancelamento por tempo. Os 108 cenários Playwright registraram 92 aprovações, 14 falhas e 2 casos pulados. Boleto e Instagram passaram, e conciliação registrou falha própria. O resumo foi gerado após os resultados. [Piloto no GitHub](https://github.com/administrativo-art/Coala-OP/actions/runs/52524108269) · [Política de testes](../engineering/governanca/verificacao-testes.md).
 - Reposição automática (`documentos/` no workspace): desligada; snapshot, migração, piloto. A margem de 15% do amendoim não está no plano.
+- **Coala Go, início novo (28/12):** "Para fazer", atalhos Ponto, Escala e Metas e Menu flutuante por área, publicação autorizada pelo usuário em 29/12 (branch `feat/coala-go-inicio-para-fazer`). Falta a conferência do usuário em aparelho. Em 29/12 o usuário decidiu levar autorizar e enviar ao app com as permissões da web, sem mudar alçadas (branch `feat/coala-go-autorizar-enviar`, publicação autorizada em 29/12). Pagamentos entrou primeiro só como consulta (rota `GET /api/mobile/payments`, mesmas permissões da web); a decisão de alçadas segue aberta.
 - [Conversão nas contagens](plano-correcao-contagem-unidades.md): regra para bag aberto.
 - [Custo do Firebase](plano-reducao-custo-firebase.md): validar rotinas, segredos antigos, Scheduler, medir custo.
 - **Agendamentos do Inter (22/12):** conferência dos pagamentos a cada 30 minutos, 24 horas por dia. Extrato a cada 30 minutos das 06h às 23h30 em Belém. Os dois agendamentos foram atualizados no Cloud Scheduler e responderam HTTP 200 no primeiro disparo natural das 20h. O alerta dos pagamentos cobre quatro erros em 45 minutos. A [mudança no código](https://github.com/administrativo-art/Coala-OP/pull/1282) aguarda a auditoria de dependências da branch principal. A economia na fatura continua pendente de medição.
@@ -121,7 +125,7 @@ Origem: `Coala-OP/docs/planos/plano-auditoria-coala-one-fase-6.md`, que está **
 
 | Item | O que falta |
 | --- | --- |
-| Custódia do dinheiro (próximo a retomar) | Integrar a correção do teste (48 de 57 passam); provar contagem → malote → depósito → crédito |
+| Custódia do dinheiro (14.3) | Suíte de custódia e depósitos aprovada em 28/12 (57 de 57); concluir a conferência da autoria e da baixa única com o extrato e o histórico de lançamentos da amostra |
 | Primeira consulta lenta do Ponto | Reproduzir em processo novo e achar a causa |
 | Alçadas | Decidir se Administrador e Diretoria podem criar, autorizar, enviar e conciliar |
 | Alertas | Responsáveis, prazo de ciência, escalonamento |

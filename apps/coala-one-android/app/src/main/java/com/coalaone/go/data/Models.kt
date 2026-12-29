@@ -13,7 +13,14 @@ import kotlinx.serialization.ExperimentalSerializationApi
     val organizationName: String? = null,
 )
 @Serializable data class Profile(val name: String, val email: String? = null, val role: String? = null, val avatarUrl: String? = null)
-@Serializable data class Modules(val localPurchase: Boolean = false, val stockCount: Boolean = false, val repositionReceipt: Boolean = false, val goals: Boolean = false, val schedule: Boolean = false, val signage: Boolean = false, val timeRecording: Boolean = false, val requests: Boolean = false)
+@Serializable data class Modules(val localPurchase: Boolean = false, val stockCount: Boolean = false, val repositionReceipt: Boolean = false, val goals: Boolean = false, val schedule: Boolean = false, val signage: Boolean = false, val timeRecording: Boolean = false, val requests: Boolean = false, val payments: Boolean = false)
+/** A payment as the app may see it; the server never sends the barcode line or bank identifiers. */
+@Serializable data class PaymentItem(val id: String, val group: String, val statusLabel: String, val rail: String, val amount: Double, val description: String = "",
+    val dueDate: String? = null, val scheduledFor: String? = null, val payeeName: String? = null, val payeeDocument: String? = null,
+    val payerName: String? = null, val payerDocument: String? = null, val createdAt: String = "", val paidAt: String? = null, val errorMessage: String? = null)
+@Serializable data class PaymentList(val payments: List<PaymentItem> = emptyList(), val truncated: Boolean = false)
+/** What the server allows on this payment right now: "authorize", "authorize_and_submit" or "submit". */
+@Serializable data class PaymentDetailResponse(val payment: PaymentItem, val actions: List<String> = emptyList(), val version: String = "")
 @Serializable data class ProfileResponse(val profile: Profile, val modules: Modules)
 @Serializable data class AvatarResponse(val avatarUrl: String)
 @Serializable data class DeveloperViewAsUser(val id: String, val username: String, val email: String, val avatarUrl: String? = null, val jobRoleName: String? = null, val profileId: String = "")

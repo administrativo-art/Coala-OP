@@ -21,7 +21,8 @@ Nenhuma tela foi conferida em emulador ou aparelho neste levantamento. Medidas, 
 | Paleta, fontes, tipografia, marca animada | `ui/Theme.kt` |
 | Preferência de movimento, aurora, barra de progresso, ícones dos módulos | `ui/Motion.kt` |
 | Página, barra superior, botões, campos, seletores, listas, cartões | `ui/Components.kt` |
-| Cartões do início, avatares, iniciais | `ui/HomeTiles.kt` |
+| Avatares e iniciais | `ui/HomeTiles.kt` |
+| "Para fazer", atalhos e Menu flutuante do início | `ui/HomeDashboard.kt` |
 | Navegação, início e perfil | `MainActivity.kt` |
 | Entrada, bloqueio e redefinição de senha | `ui/AuthScreens.kt` |
 | Escala, Metas e Signage | `ui/ModuleScreens.kt` |
@@ -132,7 +133,7 @@ Padrões recorrentes:
 | Elemento | Raio |
 | --- | --- |
 | Barra escura (só cantos de baixo) | 28 dp |
-| Cartão de módulo do início | 20 dp |
+| Cartão de atalho do início | 20 dp |
 | `CardBlock`, `ListRow`, estado vazio, passo do guia | 18 dp |
 | Blocos de Escala e Metas, seção da revisão, opção de orientação | 16 dp |
 | Seletor de unidade, botão principal, quadro de ícone, caixa de número | 14 dp |
@@ -146,7 +147,7 @@ Padrões recorrentes:
 - **Espaço entre blocos:** 10 dp no corpo da página; 8 dp dentro do rodapé; 10–12 dp dentro de cartões.
 - **Área de toque mínima:** 44 dp (botões da barra, navegação de semana) e 48 dp (botões, caixas de marcar, olho da senha, passos − / +). Um desenho menor fica dentro de uma área de toque maior — o quadrado de 38 dp da barra fica numa área de 44 dp.
 - **Bordas:** 1 dp; 2 dp quando o item está selecionado ou aberto.
-- **Sombra:** os cartões de módulo do início são planos com borda; Compra local segue o mesmo tamanho e hierarquia dos demais serviços.
+- **Sombra:** os cartões de atalho do início são planos com borda; só o menu flutuante tem sombra (8 dp), porque fica sobre o conteúdo.
 
 ## Ícones
 
@@ -158,7 +159,7 @@ Padrões recorrentes:
 
 ### Ícones dos módulos (`ModuleIcon`, `ui/Motion.kt`)
 
-Desenhados numa grade de 44 × 44, traço de 2, e escalados para 34 dp nos cartões do início. Cada um tem um movimento próprio em laço:
+Desenhados numa grade de 44 × 44, traço de 2, e escalados para 25 dp nos atalhos do início e 32 dp no Menu. Cada um tem um movimento próprio em laço:
 
 | Módulo | Desenho | Movimento | Ciclo |
 | --- | --- | --- | --- |
@@ -231,7 +232,7 @@ Animação nunca é o único sinal de um estado e nunca simula resposta do servi
 | Progresso | Metas, etapas (`AnimatedProgress`) | A barra cresce de zero ao valor ao entrar na tela. 1,2 s nas barras grandes de Metas, 1 s nas de pessoa e de unidade, 0,8 s na meta do dia, 0,3 s no avanço de etapa. Curva de desaceleração (0,2 · 0,8 · 0,2 · 1) |
 | Troca de tela | Navegação (`AppNavigation`) | Entrar: fade de 280 ms com subida de 6 px. Sair: fade de 160 ms. Voltar: a tela anterior reaparece em fade de 280 ms e a atual some em 160 ms descendo 6 px |
 | Cartão que cresce | `CardBlock` | Mudança de altura interpolada (`animateContentSize`) quando o conteúdo aparece ou some |
-| Ícones dos módulos | Cartões do início | Ver [Ícones dos módulos](#ícones-dos-módulos-moduleicon-uimotionkt) |
+| Ícones dos módulos | Atalhos do início e Menu | Ver [Ícones dos módulos](#ícones-dos-módulos-moduleicon-uimotionkt) |
 | Endereço digitado | Guia do Signage (`UrlTypingMonitor`) | O endereço é digitado em 70% de um ciclo de 5,2 s e fica inteiro no restante; cursor `pink` piscando |
 | Puxar para atualizar | Listas (`Page` com `onRefresh`) | Indicador padrão do Material. Só aparece quando a pessoa puxou e some 350 ms depois que o carregamento termina |
 | Carregando | Qualquer tela (`feedback.busy`) | Véu `dark` a 72% sobre a tela inteira, com anel girando `pink` de 38 dp e "Aguarde…". Bloqueia toques |
@@ -291,7 +292,7 @@ Enquanto a tela está ocupada, os botões da barra ficam desabilitados e a 40% d
 
 - **Etapa 1 — unidades:** um cartão por unidade com sangria aguardando nota, com nome, quantidade e, quando houver, notas anexadas neste aparelho. Unidade sem sangria não aparece. Abaixo, "Recurso da empresa" mantém a compra com revisão. Sangria fora da lista não admite envio sem origem: atualizar e selecionar o movimento correto.
 - **Filtro (etapa 1):** só organização e grupo. Organização no cabeçalho escuro com `UnitPickerHeader`; grupos em `FilterChip`s com rolagem horizontal. **Sem números** nas opções (a contagem fica nos cartões). Aparecem todas as organizações e grupos acessíveis; o filtro só aparece com mais de uma opção. A última escolha fica salva no aparelho por conta.
-- **Etapa 2 — sangrias da unidade:** tocar no cartão abre as sangrias daquela unidade. Selecionar fixa origem, unidade e dia operacional. Anexar uma imagem JPG/PNG/WEBP e tocar em **Enviar nota** termina em **Nota recebida**, com estado da leitura rápida e tratamento financeiro pendente. Não abre revisão nem confirmação de compra. Falha de OCR não impede guardar a foto.
+- **Etapa 2 — sangrias da unidade:** tocar no cartão abre as sangrias daquela unidade. Selecionar fixa origem, unidade e dia operacional. Anexar uma imagem JPG/PNG/WEBP e tocar em **Enviar nota** termina em **Nota recebida**, com a confirmação do vínculo e o resultado da leitura rápida. O Financeiro acompanha o tratamento no Coala One. Falha de OCR não impede guardar a foto.
 - **Recebimento:** fica no próprio cartão da sangria, com **Ver recebimento**. O recibo conserva origem e dia, não entra no limite de vinte envios pendentes e os bytes locais só são retirados depois do aceite durável. A auditoria automática ainda não está configurada nesta entrega. Envio offline preserva UUID, origem e imagem para a próxima tentativa.
 - **Tentativa sem resposta:** a leitura OCR é guardada cifrada antes da requisição e reutilizada com o mesmo UUID, imagem e horário. **Conferir recebimento** reconcilia uma tentativa com erro; recibo de outro UUID é recusado. Se o servidor ainda estiver processando, a foto continua no aparelho para consulta/retry. O novo ramo não oferece cancelar a sangria ou retirar uma nota já recebida.
 - **Notas antigas:** uma nota já analisada pela versão anterior conserva revisão/cancelamento existentes; não é convertida nem reenviada automaticamente como nova evidência. Sem origem e sem aceite, permanece guardada para conferência no financeiro. Compra por recurso da empresa continua com revisão e confirmação humanas.
@@ -350,13 +351,16 @@ Uma ação principal por rodapé. Rótulo no formato verbo + objeto ("Baixar atu
 - **`ProfileAvatar`:** círculo de 54 dp em degradê `pink` → `indigo`, com foto ou iniciais, e um lápis no canto inferior direito. Toque abre o perfil.
 - **Iniciais:** de pessoa, primeira letra do primeiro e do último nome; de unidade, duas letras ignorando palavras genéricas ("Unidade Tirirical" → TR).
 
-### Cartões do início (`HomeTile`)
+### Início: "Para fazer", atalhos e Menu (`ui/HomeDashboard.kt`)
 
-- **Jornada de trabalho:** **Ponto** e **Escala** são cartões diretos na primeira grade; Ponto nunca fica escondido em submenu. Acima deles, quando liberado, o cartão mostra hora oficial, turno e sequência do dia e abre a folha de batida na própria tela inicial. O cartão Escala escreve também o turno de hoje na descrição e repete o horário no selo; falha de leitura aparece como indisponibilidade, não como ausência de turno. Ao voltar de Ponto ou trocar o alvo DEV, perfil, módulos e resumo são relidos; o contexto da tela oculta sincronamente qualquer snapshot da pessoa anterior e descarta respostas atrasadas antes de renderizar nome, foto, permissões ou jornada. Ao reiniciar o app, um alvo DEV persistido é restaurado no estado da tela antes da primeira leitura e reconciliado com o servidor. Contagens e retornos de operações guardadas localmente no aparelho, como notas pendentes e atualização de foto, nunca são apresentados no contexto de outro usuário.
-- **Outros serviços:** Solicitações, Compra local e os demais módulos usam a mesma grade de duas colunas, com cartões de mesma altura; ícone num quadro de 44 dp, selo de estado no canto superior direito, título e uma linha de descrição.
-- **Selos:** "Em curso" (contagem aberta, cor de aviso), número de reposições a receber, horário do turno de hoje, percentual da meta.
-- **Liberação:** Ponto, Escala e Solicitações respeitam separadamente os módulos do grupo `app` somados à permissão de colaborador do sistema.
-- Só aparecem os módulos que o perfil libera. Sem nenhum: "Nenhum módulo liberado".
+**Decidido (programador, 28/12/2026):** o início mostra, nesta ordem, o cartão do ponto, **Para fazer** e três atalhos: **Ponto**, **Escala** e **Metas**. Os demais módulos saem do início e ficam no **Menu**. Substitui a grade "Outros serviços" e a barra "N avisos".
+
+- **Para fazer:** pendências do ponto e pagamentos com problema (em cor de aviso), pagamentos a enviar, entregas a receber, contagem em curso, notas aguardando envio e, por último, contracheques e respostas do RH. Cada linha tem o ícone do módulo. Mostra três linhas de título curto; "Ver todas (N)", no cabeçalho do cartão, abre o restante no lugar (no protótipo abria uma tela à parte). "Carregar mais avisos" continua disponível.
+- **"Você está em dia" só com tudo conferido.** Enquanto carrega, "Conferindo pendências…"; se alguma fonte permitida falhar, "Não foi possível conferir tudo". Ausência de resposta nunca vira lista vazia.
+- **Pagamentos:** aparece para quem já tem `financial.view` e `paymentRequests.view`. Lista os pedidos abertos e os 100 mais recentes em "A enviar" (por vencimento), "Atenção", "No banco", "Pagos" e "Encerrados", com total, busca e detalhe. CPF chega mascarado. No detalhe, **Autorizar** e **Enviar ao Inter** são dois passos, só quando o servidor oferece a ação (em rescisão e ASO é um só: "Autorizar e enviar"). Cada um relê o pagamento e pede confirmação com valor, favorecido e vencimento; o aviso diz que o envio pode efetuar ou agendar o pagamento. Falha ou falta de resposta é resultado desconhecido: o app relê e nunca reenvia sozinho. Em "Visualizar como" não há botões. Reenvio de recusado, boleto vencido, lote e recibo ficam no Coala One.
+- **Atalhos:** um terço da largura cada, com o estado do dia (batidas, turno, percentual da meta com barra). Sem a liberação do módulo, o cartão não aparece.
+- **Menu flutuante "Início | Menu":** centralizado sobre o conteúdo, em `raised`, alvo de 48 dp. Aparece em telas sem ação no rodapé, mesmo com erro ou aviso (fica acima da mensagem); some com o teclado. O conteúdo ganha 72 dp no fim para o último item passar por cima dele.
+- **Folha do Menu:** módulos permitidos agrupados pelas áreas do Coala One (Pessoal, Operacional, Financeiro, Comercial, Marketing), quatro por linha; áreas com um só módulo dividem a linha.
 
 ## Comportamento de abertura das telas
 
@@ -364,7 +368,7 @@ Uma ação principal por rodapé. Rótulo no formato verbo + objeto ("Baixar atu
 | --- | --- | --- |
 | Escala | Em **"Todas as unidades"**, visão "Equipe", semana atual, dia de hoje. Toda vez que a pessoa entra na tela, volta para "Todas as unidades"; a unidade escolhida vale até sair (e sobrevive a girar o aparelho). Com uma unidade só, abre nela, sem seletor ativo | **Decidido** (2026-10-14) |
 | Metas | Na última escolha da pessoa neste aparelho — unidade ou "Todas as unidades" —, guardada por conta. Sem escolha guardada, na primeira unidade | Como está hoje |
-| Início | Saudação; resumo informativo da jornada; Ponto e Escala diretos; depois os demais serviços | Decidido (2026-10-22) |
+| Início | Saudação; resumo informativo da jornada; "Para fazer"; atalhos Ponto, Escala e Metas; demais módulos no Menu | Decidido (2026-12-28) |
 | Signage | Lista de unidades; depois o painel da unidade; depois o guia em passos | Como está hoje |
 | Ponto | Operação de hoje; cartões abrem Registros, Histórico de ajustes, Banco de horas e Espelhos mensais. Os três primeiros reutilizam Detalhe do dia. Sem "Todas as unidades": a batida precisa de uma unidade; turno Entre unidades permite escolher a unidade atual | Decidido (2026-10-23) |
 | Solicitações | A entrada usa cartões: Jornada contém ausência e troca de turno; Benefícios contém vale-transporte. Ausência e troca também podem começar no dia escolhido da Escala. Ajuste de ponto fica exclusivamente em Ponto, ligado ao dia e às batidas | Decidido (2026-10-22) |
@@ -378,7 +382,7 @@ A regra da Escala está em `ModulesState.selectedScheduleUnit` (valor inicial `R
 
 **Como está hoje.**
 
-- Uma pilha simples: início → módulo. O perfil abre pelo avatar.
+- Uma pilha simples: início → módulo. O menu flutuante volta ao início ou abre outro módulo sem empilhar um sobre o outro. O perfil abre pelo avatar.
 - **Voltar** da barra e do sistema fazem o mesmo. Dentro de fluxos em níveis (Signage, etapas), voltar recua um nível antes de sair da tela.
 - Voltar fica bloqueado enquanto a tela está ocupada.
 - Tarefas de conta ficam no **perfil**, fora do início: foto, versão do app, atualização e "Sair da conta".
@@ -459,13 +463,13 @@ Preparo e renovação continuam automáticos e invisíveis como operação técn
 
 Em Registros, quando há pedidos abertos, um `CardBlock` no topo mostra "N dias para revisar" com a ação secundária "Ver dias para revisar" (alterna o filtro). O dia aberto mostra o `ReviewCard` (fundo `Tokens.accentSoft`): motivo do DP ou da rotina e a ação secundária "Revisei este dia"; em dia ímpar ou sem batidas a ação não aparece e o texto orienta ajuste ou ausência. O chip "Para revisar" usa `Tokens.wine` sobre `Tokens.accentSoft`. Na Política de jornada de cobertura, o dia aberto mostra "Pode estender até HH:MM" em texto `Tokens.muted`.
 
-**Decidido (03/12/2026) — aviso de pendências do ponto:** o cartão inteiro é o alvo do toque (sem botão dentro), com `titleMedium` no título, `bodyLarge` nas datas e "Toque para resolver"; abre a tela **Pendências do ponto**, que é o único lugar da lista de devolutivas (não repetir em Registros). Na visualização como outra pessoa o cartão também abre a tela, com "somente consulta" no lugar de "Toque para resolver"; o servidor recusa qualquer envio (decisão do programador, 03/12/2026, Coala Go 0.3.51).
+**Decidido (03/12/2026) — aviso de pendências do ponto:** o cartão inteiro é o alvo do toque (sem botão dentro), com `titleMedium` no título, `bodyLarge` nas datas e "Toque para resolver"; abre a tela **Pendências do ponto**, que é o único lugar da lista de devolutivas (não repetir em Registros). Na visualização como outra pessoa o cartão também abre a tela, com "somente consulta" no lugar de "Toque para resolver"; o servidor recusa qualquer envio (decisão do programador, 03/12/2026, Coala Go 0.3.51). Desde 28/12/2026, no início esse aviso é a primeira linha de "Para fazer", em cor de aviso, e o cartão inteiro segue como alvo do toque.
 
 ## Contracheque pessoal e avisos condensados (09/12/2026)
 
 **Decidido (programador, 09/12/2026): aplicar a prévia do app.** Substitui a primeira tela publicada no mesmo dia (contagem por origem com botão "Ver avisos", entrada em largura total e detalhe em cartões soltos).
 
-**Início.** Uma barra só, recolhida, com o título "N avisos" (`N+` quando há mais para carregar) e `DropdownChevron`; a barra inteira abre e recolhe. Aberta, cada aviso é uma linha tocável com título e apoio: "Contracheque de <mês> disponível" com "Revisar e assinar", "Continuar assinatura", "Assinatura em acompanhamento" ou "Finalize a conversa para decidir"; "O RH respondeu sua dúvida" abre a conversa direto. O cartão de pendências do ponto continua igual. A entrada é o bloco **Contracheques** ("Recibos e pagamentos") dentro da grade de módulos, sem depender das permissões deles e ausente em Visualizar como.
+**Início.** Os avisos de contracheque são linhas de "Para fazer" (substituiu a barra "N avisos" em 28/12/2026). Cada linha tem título e apoio e abre o mês ou a conversa.
 
 **Ano.** Sobretítulo "Contracheques", ano como título e setas ‹ ›. Grade de 12 meses em 2×6: "Disponível", "✓ Assinado" (fundo `Tokens.okBg`), "Não assinado", "Consultar pagamento" (mês sem contracheque, esmaecido, ainda tocável) ou "Ainda não" (futuro, desativado). A paginação "Carregar mais meses" continua.
 

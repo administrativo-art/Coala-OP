@@ -90,3 +90,20 @@ export function cashAuditWindowForDay(config: CashAuditConfig, day: string): Cas
   const runDate = addDays(config.firstRunDate, offset * 15);
   return { from: addDays(runDate, -15), through: runDate, runDate };
 }
+const CASH_WITHDRAWAL_AMOUNT_TOLERANCE_CENTS = 5;
+
+export function matchesCashWithdrawalDocumentAmount(documentCents: number | null, paidCents: number): boolean {
+  return documentCents !== null && Number.isSafeInteger(documentCents) && documentCents > 0
+    && Number.isSafeInteger(paidCents) && paidCents > 0
+    && Math.abs(documentCents - paidCents) <= CASH_WITHDRAWAL_AMOUNT_TOLERANCE_CENTS;
+}
+
+/** Proven change has priority over the accounting tolerance. */
+export function auditedStockChangeCents(documentCents: number, withdrawalCents: number, hasUniqueChange: boolean): number | null {
+  const difference = withdrawalCents - documentCents;
+  if (hasUniqueChange && difference > 0 && documentCents > 0
+    && Number.isSafeInteger(withdrawalCents) && Number.isSafeInteger(documentCents)) {
+    return difference;
+  }
+  return matchesCashWithdrawalDocumentAmount(documentCents, withdrawalCents) ? 0 : null;
+}

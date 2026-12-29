@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'crypto';
 import { getStorage } from 'firebase-admin/storage';
 import { adminApp } from '@/lib/firebase-admin';
 import { assertHrAccess } from '@/features/hr/lib/server-access';
+import { classifyHrUploadPdf } from '@/features/hr/lib/upload-pdf';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
 import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { getFeatureFlags } from '@/lib/feature-flags';
@@ -54,10 +55,6 @@ function hasExpectedFileSignature(buffer: Buffer, mimeType: string) {
     return buffer.length >= signature.length && signature.every((byte, index) => buffer[index] === byte);
   }
   return false;
-}
-
-function looksEncryptedPdf(buffer: Buffer) {
-  return buffer.includes(Buffer.from('/Encrypt', 'ascii'));
 }
 
 function getClientKey(request: NextRequest) {
@@ -281,16 +278,18 @@ export const POST = secureRoute({ contract: uploadContract, enforcer: uploadEnfo
     ? `hr/onboarding/${onboardingToken}/${Date.now()}-${token}-${safeName}`
     : `hr/resumes/${scope}/${Date.now()}-${token}-${safeName}`;
 
-  const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
   const buffer = Buffer.from(await file.arrayBuffer());
 
   if (!hasExpectedFileSignature(buffer, file.type)) {
     return jsonError('O conteúdo do arquivo não corresponde a um PDF, JPG ou PNG válido.');
   }
-  if (file.type === 'application/pdf' && looksEncryptedPdf(buffer)) {
-    return jsonError('PDF protegido por senha não é aceito. Envie uma cópia sem proteção.');
+  if (file.type === 'application/pdf') {
+    const pdf = await classifyHrUploadPdf(buffer);
+    if (pdf === 'encrypted') return jsonError('Este PDF está criptografado. Envie uma cópia sem proteção.');
+    if (pdf === 'unreadable') return jsonError('Não foi possível ler este PDF. Envie um arquivo PDF válido.');
   }
 
+  const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
   const contentHash = createHash('sha256').update(buffer).digest('hex');
   const claim = onboardingToken ? await registerOnboardingUpload(onboardingToken, objectPath, onboardingDocumentId, contentHash) : null;
   await bucket.file(objectPath).save(buffer, {

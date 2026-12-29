@@ -81,7 +81,9 @@ test("admin cadastra rotina suspensa, consulta períodos paginados e mantém exc
     expect((await configRef.get()).get("config.enabled")).toBe(false);
     expect((await configRef.get()).get("revision")).toBe(1);
     await page.getByRole("combobox", { name: "Classificação" }).selectOption("documented_occurrence_v1");
-    await expect(page.getByText("A política por ocorrência usa documento, cadastros e contagem já concluída.", { exact: false })).toBeVisible();
+    const occurrenceExplanation = page.getByText("compras comprovadas pela nota e pela contagem já concluída", { exact: false });
+    await expect(occurrenceExplanation).toBeVisible();
+    await expect(occurrenceExplanation).toContainText("Despesas diretas por ocorrência ficam em revisão até haver comprovação fiscal independente.");
     await expect(page.getByLabel("Rotina habilitada", { exact: true })).toBeEnabled();
     await page.getByLabel("Rotina habilitada", { exact: true }).check();
     const occurrenceSave = page.waitForResponse(response => response.url().endsWith("/api/financial/cash-audit/config") && response.request().method() === "PUT");

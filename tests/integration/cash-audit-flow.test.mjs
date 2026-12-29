@@ -105,8 +105,8 @@ async function scenario({ kind = "direct_expense", amount = 1000, total = amount
       unitId: unit, businessDate: day, sourceId: source.sourceId, status: "stored", storagePath: path,
       sha256, size: image.length, contentType: "image/jpeg", cashEvidenceIdentity: `${unit}-identity`, submissionId: messageId });
     await own(db.collection("financialInboxMessages").doc(messageId)).set({ workspaceId: WORKSPACE_ID,
-      unitId: unit, cashAuditStatus: "awaiting_audit", cashEvidenceIdentity: `${unit}-identity`,
-      withdrawalEvidence: { fingerprint: source.fingerprint }, mobilePurchaseAnalysis: visual, ocrSnapshot: { text: ocrText } });
+      unitId: unit, status: "pending_review", cashAuditStatus: "awaiting_audit", cashEvidenceIdentity: `${unit}-identity`,
+      withdrawalEvidence: { sourceId: source.sourceId, fingerprint: source.fingerprint }, mobilePurchaseAnalysis: visual, ocrSnapshot: { text: ocrText } });
   }
   await own(db.collection("accounts").doc(accountId)).set({ name: kind === "stock_purchase" ? `Compras de insumos ${unit}` : `Conta teste ${unit}`, active: true, isGroup: false,
     ...(kind === "stock_purchase" ? { parentId: "estoque_compras_insumos_v2", is_dre_account: false }
@@ -202,7 +202,8 @@ test("51 sources continue at source 51 after a 100-call invocation", async () =>
       unitId: s.unit, businessDate: day, sourceId: source.sourceId, status: "stored", storagePath: path,
       sha256, size: image.length, contentType: "image/jpeg", cashEvidenceIdentity: `${s.unit}-identity`, submissionId: messageId });
     batch.set(own(db.collection("financialInboxMessages").doc(messageId)), { workspaceId: WORKSPACE_ID,
-      unitId: s.unit, cashEvidenceIdentity: `${s.unit}-identity`, withdrawalEvidence: { fingerprint: source.fingerprint },
+      unitId: s.unit, status: "pending_review", cashEvidenceIdentity: `${s.unit}-identity`,
+      withdrawalEvidence: { sourceId: source.sourceId, fingerprint: source.fingerprint },
       mobilePurchaseAnalysis: visual, ocrSnapshot: { text: "EMITENTE 12345678000195" } });
   }
   await batch.commit();
@@ -296,8 +297,8 @@ test("an absent first fortnight stays pending while the next fortnight discovers
   assert.equal((await db.collection("cashAuditWindows").doc(olderRun).get()).get("status"), "needs_review");
 });
 
-test("photo original, two model reads, direct expense, settlement and closure guard", async () => {
-  const s = await scenario();
+test("photo original, two model reads, direct expense within tolerance and financial settlement", async () => {
+  const s = await scenario({ total: 1005 });
   const result = await s.run();
   assert.equal(result.status, "processing"); // one day per page; the missing count remains pending
   assert.deepEqual(s.counts, { download: 1, extract: 1, verify: 1 });
@@ -305,7 +306,13 @@ test("photo original, two model reads, direct expense, settlement and closure gu
   const expense = await db.collection("expenses").doc(expenseId).get();
   assert.equal(expense.get("status"), "paid");
   assert.equal(expense.get("totalValue"), 10);
+  assert.equal(expense.get("cashAuditProof.documentAmountCents"), 1005);
   assert.equal(expense.get("sourceSettlement.sourceId"), s.source.sourceId);
+  const message = await db.collection("financialInboxMessages").doc(s.messageId).get();
+  assert.equal(message.get("linkedExpenseId"), expenseId);
+  assert.equal(message.get("status"), "reconciled");
+  assert.equal(message.get("resolution.financialState"), "reconciled");
+  assert.equal((await db.collection("localPurchases").doc(expenseId).get()).exists, false);
   assert.equal((await db.collection("financialSourceSettlements").doc(s.source.sourceId).get()).get("expenseId"), expenseId);
   assert.equal((await db.collection("cashClosures").doc(s.closureId).collection("withdrawals").doc(s.source.sourceId).get()).get("active"), true);
   assert.equal((await db.collection("cashAuditWindows").doc(s.runId).collection("decisions").get()).docs[0].get("reason"), "DIRECT_EXPENSE_APPLIED");
@@ -314,6 +321,17 @@ test("photo original, two model reads, direct expense, settlement and closure gu
     const header = await tx.get(closureRef), lines = await tx.get(closureRef.collection("lines"));
     await assertWithdrawalsClassified(tx, { id: header.id, ...header.data() }, lines.docs.map(row => ({ id: row.id, ...row.data() })), "operator");
   }, { readOnly: true });
+});
+
+test("a one-cent excess over the tolerance keeps the direct expense pending", async () => {
+  const s = await scenario({ total: 1006 });
+  await s.run();
+  const expense = db.collection("expenses").doc(`cash_withdrawal_${s.source.sourceId}_1`);
+  const message = await db.collection("financialInboxMessages").doc(s.messageId).get();
+  const decisions = await db.collection("cashAuditWindows").doc(s.runId).collection("decisions").get();
+  assert.equal((await expense.get()).exists, false);
+  assert.equal(message.get("status"), "pending_review");
+  assert.equal(decisions.docs[0].get("reason"), "CASH_AUDIT_AMOUNT_OR_SOURCE_MISMATCH");
 });
 
 test("complete human count lets the audit service finalize the operator; stale count remains open", async () => {
@@ -470,6 +488,9 @@ test("stock purchase claims one positive completed count and never writes stock"
   const purchase = await db.collection("localPurchases").doc(expenseId).get();
   assert.equal(purchase.get("cashAuditSagaStatus"), "verified");
   assert.equal(purchase.get("stockEntryStatus"), "not_needed");
+  const receipt = await db.collection("financialInboxMessages").doc(s.messageId).get();
+  assert.equal(receipt.get("status"), "reconciled");
+  assert.equal(receipt.get("linkedExpenseId"), expenseId);
   assert.deepEqual(purchase.get("stockLines"), []);
   assert.equal(purchase.get("countEntryReferences")[0].movementId, s.movementId);
   assert.equal(purchase.get("items")[0].countQuantity, 4);
@@ -742,6 +763,9 @@ async function verifyPhase1Purchase(historical, brandMismatch = false, directExp
       const decisions = await runRef.collection("decisions").get();
       assert.ok(decisions.docs.some(row => row.get("evidenceId") === messageId
         && row.get("reason") === (mismatchExisting ? "EXISTING_FINANCIAL_PHOTO_UNPROVEN" : "FINANCIAL_ALREADY_APPLIED_PHOTO_VERIFIED")));
+      const receipt = await messageRef.get();
+      assert.equal(receipt.get("status"), mismatchExisting ? "pending_review" : "reconciled");
+      assert.equal(receipt.get("linkedExpenseId"), mismatchExisting ? null : expenseRef.id);
       assert.equal(classifier.mock.callCount(), 0);
       assert.equal(extract.mock.callCount(), 1);
       const replay = await send();
@@ -758,6 +782,16 @@ async function verifyPhase1Purchase(historical, brandMismatch = false, directExp
       }
       assert.equal((await db.collection("expenses").where("sourceSettlement.sourceId", "==", s.source.sourceId).get()).size, 1);
       assert.deepEqual(await stockState(), originalStock);
+      if (!mismatchExisting) {
+        const original = (await archiveRef.get()).data();
+        await classifyCashWithdrawal(s.closureId, { action: "unlink", sourceId: s.source.sourceId, reason: "Corrigir classificação" }, context);
+        const reopened = await messageRef.get();
+        assert.equal(reopened.get("status"), "pending_review");
+        assert.equal(reopened.get("cashAuditStatus"), "verified_evidence");
+        assert.equal(reopened.get("linkedExpenseId"), null);
+        assert.equal((await expenseRef.get()).get("status"), "cancelled");
+        assert.deepEqual((await archiveRef.get()).data(), original);
+      }
       return;
     }
     if (expectedFailure) {

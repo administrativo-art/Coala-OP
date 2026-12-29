@@ -105,6 +105,9 @@ fun shortDate(value: String?): String? {
 }
 @Composable fun Page(title: String, feedback: Feedback = Feedback(), onBack: (() -> Unit)? = null, footer: (@Composable ColumnScope.() -> Unit)? = null, header: (@Composable ColumnScope.() -> Unit)? = null, onRefresh: (() -> Unit)? = null, showConnectivityNotice: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val online = rememberOnline()
+    // The floating "Início | Menu" never competes with a footer action or a message, and leaves with the keyboard.
+    @OptIn(ExperimentalLayoutApi::class)
+    val dock = LocalFloatingDock.current?.takeIf { footer == null && !WindowInsets.isImeVisible }
     CompositionLocalProvider(LocalContentColor provides Tokens.ink) {
     Box(Modifier.fillMaxSize().background(Tokens.page).imePadding()) {
         Column(Modifier.fillMaxSize()) {
@@ -125,19 +128,25 @@ fun shortDate(value: String?): String? {
                 key(title) {
                     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                         Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+                        // Room to scroll the last item above the floating menu.
+                        if (dock != null) Spacer(Modifier.height(72.dp))
                     }
                 }
             }
             // Lists refresh by pulling down; there is no refresh button in the bar.
+            // The dock floats over the list only, so error and notice messages below it stay readable.
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             @OptIn(ExperimentalMaterial3Api::class)
             if (onRefresh != null) {
                 // The indicator only shows for a pull the person made, and always goes away: tying it straight to
                 // "busy" left it stuck on screen when a load finished within a frame.
                 var pulled by remember { mutableStateOf(false) }
                 LaunchedEffect(pulled, feedback.busy) { if (pulled && !feedback.busy) { kotlinx.coroutines.delay(350); pulled = false } }
-                androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = pulled, onRefresh = { pulled = true; onRefresh() }, modifier = Modifier.weight(1f).fillMaxWidth()) { body() }
+                androidx.compose.material3.pulltorefresh.PullToRefreshBox(isRefreshing = pulled, onRefresh = { pulled = true; onRefresh() }, modifier = Modifier.fillMaxSize()) { body() }
             }
-            else Box(Modifier.weight(1f).fillMaxWidth()) { body() }
+            else Box(Modifier.fillMaxSize()) { body() }
+            dock?.let { Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) { it() } }
+            }
             val hasFooter = footer != null || feedback.error != null || feedback.notice != null
             if (hasFooter && footer != null) HorizontalDivider(color = Tokens.border)
             Column(Modifier.fillMaxWidth().then(if (footer != null) Modifier.background(Tokens.surface) else Modifier).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).padding(horizontal = 16.dp, vertical = if (hasFooter) 12.dp else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {

@@ -87,21 +87,3 @@ fun personColor(hex: String?): Color? = hex?.trim()?.takeIf { Regex("#[0-9a-fA-F
         Box(Modifier.align(Alignment.BottomEnd).size(22.dp).background(Tokens.dark, CircleShape).border(1.dp, Tokens.onDark.copy(alpha = .2f), CircleShape), contentAlignment = Alignment.Center) { Text("✎", color = Tokens.onDark, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.sp)) }
     }
 }
-
-@Composable fun HomeTile(title: String, route: String, modifier: Modifier = Modifier, pending: Int = 0, badge: String? = null,
-    badgeWarm: Boolean = false, subtitle: String? = null, onClick: () -> Unit) {
-    val visibleBadge = badge ?: pending.takeIf { it > 0 }?.let { if (it == 1) "1 nota" else "$it notas" }
-    Card(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, Tokens.border),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp), colors = CardDefaults.cardColors(containerColor = Tokens.surface)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Box(Modifier.size(44.dp).background(Tokens.soft, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) { ModuleIcon(route, Modifier.size(34.dp)) }
-                Spacer(Modifier.weight(1f))
-                // Status of the module at a glance, as in the prototype.
-                visibleBadge?.let { StatusChip(it, if (badgeWarm) Tokens.warning else Tokens.info, if (badgeWarm) Tokens.warningBg else Tokens.infoBg) }
-            }
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp))
-            Text(subtitle ?: when (route) { "payroll" -> "Recibos e pagamentos"; "purchase" -> "Notas e compras da unidade"; "count" -> "Saídas e sobras do turno"; "receive" -> "O que chegou da reposição"; "schedule" -> "Turnos, folgas e trocas"; "goals" -> "O que falta e o placar da equipe"; "time" -> "Bater ponto e ver registros"; "requests" -> "Ausências, trocas e benefícios"; else -> "Conecte os monitores" }, color = Tokens.muted, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp))
-        }
-    }
-}

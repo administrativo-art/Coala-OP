@@ -47,7 +47,7 @@ import javax.inject.Singleton
         return ProfileResponse(
             if (target == null) Profile(simulatedUserName, "administrativo@coalashakes.com", "Diretor geral")
             else Profile(target.username, target.email, target.jobRoleName.orEmpty()),
-            Modules(true, true, true, true, true, true, true, true),
+            Modules(true, true, true, true, true, true, true, true, true),
         )
     }
     override suspend fun developerViewAs(): DeveloperViewAsDirectory {
@@ -115,6 +115,24 @@ import javax.inject.Singleton
             ScheduleUnit(row.id, row.name, people, shifts)
         })
     }
+    private val demoPayments = mutableListOf(
+        PaymentItem("demo-1", "send", "Pronto para enviar", "barcode", 1250.0, "Boleto de simulação · gelo", "2026-12-30", "2026-12-30", null, "22.222.222/0001-22", "Empresa de simulação", "11.111.111/0004-91", "2026-12-20T12:00:00Z"),
+        PaymentItem("demo-2", "send", "Aguarda autorização", "pix", 350.5, "Pix de simulação · manutenção", null, null, "Fornecedor de simulação", "33.333.333/0001-33", "Empresa de simulação", "11.111.111/0004-91", "2026-12-21T12:00:00Z"),
+        PaymentItem("demo-3", "bank", "Aguarda aprovação no banco", "pix", 980.0, "Pix de simulação · embalagens", null, "2026-12-29", "Fornecedor de simulação", "33.333.333/0001-33", createdAt = "2026-12-18T12:00:00Z"),
+        PaymentItem("demo-4", "paid", "Pago", "barcode", 410.0, "Boleto de simulação · internet", "2026-12-15", createdAt = "2026-12-10T12:00:00Z", paidAt = "2026-12-15T12:00:00Z"),
+    )
+    private val demoActions = mutableMapOf("demo-1" to listOf("submit"), "demo-2" to listOf("authorize"))
+    override suspend fun payments(scope: String?) = PaymentList(demoPayments.filter { scope != "open" || it.group == "send" })
+    override suspend fun payment(id: String) = PaymentDetailResponse(demoPayments.first { it.id == id }, demoActions[id].orEmpty())
+    override suspend fun authorizePayment(id: String, body: okhttp3.RequestBody) = demoMove(id, "send", "Pronto para enviar", listOf("submit"))
+    override suspend fun submitPayment(id: String, body: okhttp3.RequestBody) = demoMove(id, "bank", "Aprovação no Inter", emptyList())
+    private suspend fun demoMove(id: String, group: String, label: String, actions: List<String>): PaymentDetailResponse {
+        val index = demoPayments.indexOfFirst { it.id == id }
+        demoPayments[index] = demoPayments[index].copy(group = group, statusLabel = label)
+        demoActions[id] = actions
+        return payment(id)
+    }
+
     override suspend fun goalUnits() = GoalUnits(units)
     override suspend fun goalsOverview(): GoalsOverview {
         val rows = units.map { unit -> OverviewUnit(unit.id, unit.name, goals(unit.id).goals.map { OverviewGoal(it.id, it.typeLabel, it.startDate, it.endDate, it.summary.cumulative, it.summary.currentValue, it.summary.levels.first().amount, it.summary.percentOfTarget) }) }

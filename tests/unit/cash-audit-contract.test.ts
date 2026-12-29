@@ -1,6 +1,40 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { cashAuditConfigSchema, cashAuditConfigInputSchema, dueCashAuditWindow, cashAuditWindowForDay, auditDayInWindow, hashAudit } from "../../src/features/financial/cash-audit/contract";
+import { auditedStockChangeCents, matchesCashWithdrawalDocumentAmount } from "../../src/features/financial/cash-audit/contract";
+import { cashAuditPostedInboxPatch } from "../../src/features/financial/cash-audit/inbox-resolution";
+
+test("compares the note and paid amount within five centavos in both directions", () => {
+  for (const total of [3095, 3099, 3100, 3101, 3105]) {
+    assert.equal(matchesCashWithdrawalDocumentAmount(total, 3100), true);
+  }
+  for (const total of [3094, 3106, null, 0, 3100.5]) {
+    assert.equal(matchesCashWithdrawalDocumentAmount(total, 3100), false);
+  }
+});
+
+test("an exclusive stock change takes priority over an accounting difference", () => {
+  assert.equal(auditedStockChangeCents(3105, 3100, false), 0);
+  assert.equal(auditedStockChangeCents(3095, 3100, false), 0);
+  assert.equal(auditedStockChangeCents(3095, 3100, true), 5);
+  assert.equal(auditedStockChangeCents(3094, 3100, true), 6);
+  assert.equal(auditedStockChangeCents(3094, 3100, false), null);
+  assert.equal(auditedStockChangeCents(3106, 3100, false), null);
+});
+
+test("an applied cash expense resolves the financial inbox item without changing bank state", () => {
+  const patch = cashAuditPostedInboxPatch("expense", "2026-12-29T12:00:00Z", "pending_review");
+  assert.equal(patch.cashAuditStatus, "financial_applied");
+  assert.equal(patch.linkedExpenseId, "expense");
+  assert.ok("status" in patch);
+  assert.equal(patch.status, "reconciled");
+  assert.equal(patch.resolution?.targetId, "expense");
+  assert.equal(patch.resolution?.financialState, "reconciled");
+  assert.equal("bankState" in patch, false);
+  for (const status of ["archived", "ignored"]) {
+    assert.equal("status" in cashAuditPostedInboxPatch("expense", "2026-12-29T12:00:00Z", status), false);
+  }
+});
 
 const config = cashAuditConfigSchema.parse({ enabled: true, unitIds: ["matriz"], firstRunDate: "2026-12-15",
   intervalDays: 15, timeZone: "America/Belem", pageDays: 2, maxModelCalls: 10, classificationPolicy: "documented_occurrence_v1", approvedRules: [], rulesVersion: hashAudit([]) });
