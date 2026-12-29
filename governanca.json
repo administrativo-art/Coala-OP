@@ -1,0 +1,13 @@
+{
+  "versao": "0.2.0",
+  "revisao": "a8e7771ccc47f84d016d227c3ab8aa916570e5f9",
+  "titular": "Titular do Coala One, conforme a alçada local",
+  "risco": "critico",
+  "perfis": ["codex.md", "claude-code.md"],
+  "instrucoes": "AGENTS.md",
+  "contexto": "docs/engineering/governanca/adocao-gover-geral.md",
+  "estado": "docs/engineering/governanca/adocao-gover-geral.md",
+  "indice": "docs/engineering/system-map.md",
+  "acompanhamento": "docs/engineering/governanca/acompanhamento-gover-geral.csv",
+  "excecoes": []
+}
