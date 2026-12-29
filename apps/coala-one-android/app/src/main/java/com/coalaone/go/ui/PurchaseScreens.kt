@@ -41,6 +41,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.coalaone.go.data.*
 import com.coalaone.go.domain.Rules
+import com.coalaone.go.offline.awaitsUpload
 
 private fun centsText(value: Long) = java.math.BigDecimal.valueOf(value, 2).toPlainString().replace('.', ',')
 internal fun parseMoneyEntry(value: String): Long? {
@@ -234,7 +235,6 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                     withdrawal.reason?.takeIf(String::isNotBlank)?.let { Text("Motivo no PDV: $it", style = MaterialTheme.typography.bodySmall) }
                 }
                 Text(when (evidence.ocrStatus) { "complete" -> "Leitura rápida concluída."; "partial" -> "Leitura rápida parcial. A foto permanece disponível para conferência."; else -> "A leitura rápida não ficou disponível. A foto foi guardada." }, color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
-                Text("Aguardando tratamento pelo financeiro.", color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
                 if (!evidence.auditConfigured) Text("A auditoria automática ainda não está configurada.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
             }
         } else if (review != null) {
@@ -339,7 +339,7 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
                 val loose = state.queue.filter { row -> state.queueWithdrawals[row.id]?.let { source -> pending.none { it.sourceId == source } } ?: true }
                 if (loose.isNotEmpty()) {
                     Text("Notas guardadas no aparelho", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-                    if (state.queue.any { it.state != "UPLOADED" }) Action("Sincronizar pendências", feedback.busy, secondary = true) { vm.sync() }
+                    if (state.queue.any { it.awaitsUpload() }) Action("Sincronizar pendências", feedback.busy, secondary = true) { vm.sync() }
                     loose.forEach { row -> CardBlock { QueuedNote(row, discarding == row.id, feedback.busy, state.queueWithdrawals[row.id] != null && row.state != "UPLOADED", { vm.resume(row) }, { discarding = row.id }, { discarding = null }) { vm.discard(row.id); discarding = null } } }
                 }
             } else {
@@ -409,7 +409,14 @@ internal fun moneyEntryAfterInput(value: String): Pair<Long?, String>? {
 }
 /** A note kept on the phone: where it stands, how to pick it up again, and how to give it up. */
 @Composable private fun QueuedNote(row: com.coalaone.go.offline.QueueRow, confirming: Boolean, busy: Boolean, captureOnly: Boolean, onResume: () -> Unit, onAskDiscard: () -> Unit, onKeep: () -> Unit, onDiscard: () -> Unit) {
-    Text(when (row.state) { "RECEIVED" -> "Nota recebida · aguardando tratamento"; "UPLOADED" -> "Nota enviada · revisão pendente"; "BLOCKED" -> "Revise o envio antes de tentar novamente"; else -> "Nota aguardando envio" }, color = Tokens.warning, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp))
+    val status = when (row.state) {
+        "RECEIVED" -> "Nota recebida"
+        "UPLOADED" -> "Nota enviada · revisão pendente"
+        "BLOCKED" -> "Revise o envio antes de tentar novamente"
+        else -> "Nota aguardando envio"
+    }
+    Text(status, color = if (row.state == "RECEIVED") Tokens.ok else Tokens.warning,
+        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.5.sp))
     row.error?.let { Text(it, color = Tokens.danger, style = MaterialTheme.typography.bodySmall) }
     if (row.state == "RECEIVED") Action("Ver recebimento", busy, secondary = true, onClick = onResume)
     else if (confirming) InlineConfirmation(if (captureOnly) "Conferir se a foto já foi recebida? O envio pendente permanece protegido." else "Cancelar esta nota? Ela sai do aparelho e do financeiro, e a sangria fica livre para outra nota.", busy, onKeep, "Voltar", if (captureOnly) "Conferir recebimento" else "Cancelar nota", onDiscard)

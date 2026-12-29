@@ -1,5 +1,7 @@
 # Auditoria quinzenal de sangrias
 
+**Conferência de valor da sangria.** A auditoria aceita até cinco centavos, inclusive, entre o total fiscal comprovado e a quitação. O valor da nota permanece na prova fiscal e a despesa registra a saída líquida comprovada do PDV. Troco comprovado por suprimento exclusivo tem prioridade sobre a tolerância. O lançamento aproveita a despesa oriunda da sangria e a resolução financeira é baixada após comprovação do efeito. Para compra de estoque, a baixa aguarda a revalidação da entrada já feita na contagem. Ao desfazer uma despesa manual conferida pela auditoria, a transação reabre a nota ativa no Financeiro e preserva o original.
+
 ## Interface
 
 A tela da auditoria consulta unidades no catálogo administrativo e períodos paginados. O leitor usa as unidades permitidas do overview de caixa, que exige filial PDV configurada. O administrador prepara a configuração suspensa, escolhe a data do primeiro disparo, unidades e limites e salva com `expectedRevision`; a API calcula `rulesVersion`. O período inicial mostrado vai dos quinze dias anteriores ao disparo até sua véspera, em datas civis de Belém. A lista de janelas mostra o último dia incluído, a véspera do limite superior exclusivo `through`. A ativação ou suspensão exige marcar a situação e salvar explicitamente. O modo legado só ativa com pelo menos uma regra aprovada. A política explícita `documented_occurrence_v1` pode ativar com a lista vazia, e a configuração suspensa também aceita lista vazia. O GET da configuração não cria defaults.
