@@ -75,24 +75,41 @@ test("quality concentra os gates obrigatórios sem instalações root duplicadas
   assert.doesNotMatch(workflow, /name: firestore-rules|name: functions/);
 });
 
-test("E2E de observação cobre PRs para main, semanal e manual com uma preparação", () => {
+test("E2E de observação cobre PRs para main, semanal e manual em jobs independentes", () => {
   const workflow = readFileSync(join(workflowRoot, "e2e-observation.yml"), "utf8");
   assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
   assert.match(workflow, /^\s*schedule:\s*$/m);
   assert.match(workflow, /^  pull_request:\n    branches: \[main\]$/m);
   assert.doesNotMatch(workflow, /pull_request_target|paths-ignore:|paths:|branches-ignore:|production/);
   assert.doesNotMatch(workflow, /^\s*push:\s*$/m);
+  assert.match(workflow, /^permissions:\n  contents: read\n\n/m);
   assert.match(workflow, /cancel-in-progress: true/);
-  assert.equal([...workflow.matchAll(/continue-on-error: true/g)].length, 4);
-  assert.match(workflow, /name: Observation summary\n\s+if: always\(\)/);
-  assert.equal([...workflow.matchAll(/^\s+run: npm ci\s*$/gm)].length, 1);
-  assert.equal([...workflow.matchAll(/playwright install --with-deps chromium/g)].length, 1);
-  for (const command of [
-    "npm run test:e2e",
-    "node scripts/test-reconciliation-api-e2e.mjs",
-    "node scripts/test-expense-boleto-e2e.mjs",
-    "node scripts/test-instagram-schedule-e2e.mjs",
-  ]) {
-    assert.ok(workflow.includes(command), `${command} deve permanecer na observação`);
+  assert.doesNotMatch(workflow, /continue-on-error:/);
+
+  const jobs = Object.fromEntries([...workflow.matchAll(/^  (playwright|api|summary):\n((?: {4}.*\n|\n)*)/gm)]
+    .map(([, name, body]) => [name, body]));
+  for (const job of [jobs.playwright, jobs.api]) {
+    assert.ok(job);
+    assert.match(job, /fail-fast: false/);
+    assert.doesNotMatch(job, /^    needs:/m);
+    assert.equal([...job.matchAll(/^\s+run: npm ci\s*$/gm)].length, 1);
   }
+  assert.match(jobs.playwright, /shard: \[1, 2, 3, 4\]/);
+  assert.match(jobs.playwright, /E2E_SHARD: \$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}/);
+  assert.match(jobs.playwright, /playwright install --with-deps chromium/);
+  assert.match(jobs.playwright, /run: npm run test:e2e/);
+
+  assert.doesNotMatch(jobs.api, /install.*chromium/i);
+  assert.match(jobs.api, /run: node "scripts\/\$E2E_API_SCRIPT"/);
+  for (const script of [
+    "test-reconciliation-api-e2e.mjs",
+    "test-expense-boleto-e2e.mjs",
+    "test-instagram-schedule-e2e.mjs",
+  ]) {
+    assert.ok(jobs.api.includes(`script: ${script}`), `${script} deve permanecer na observação`);
+  }
+  assert.match(jobs.summary, /needs: \[playwright, api\]/);
+  assert.match(jobs.summary, /if: \$\{\{ always\(\) \}\}/);
+  assert.match(jobs.summary, /needs\.playwright\.result/);
+  assert.match(jobs.summary, /needs\.api\.result/);
 });
