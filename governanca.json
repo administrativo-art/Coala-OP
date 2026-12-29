@@ -1,6 +1,6 @@
 {
-  "versao": "0.1.0",
-  "revisao": "3bdf741abf84230f8a438086810e5a20f98701ad",
+  "versao": "0.2.0",
+  "revisao": "a8e7771ccc47f84d016d227c3ab8aa916570e5f9",
   "titular": "Titular do Coala One, conforme a alçada local",
   "risco": "critico",
   "perfis": ["codex.md", "claude-code.md"],

@@ -19,7 +19,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 
 - **Evolução do comportamento dos agentes (22/12):** guia, registro e perfis reconciliados na implementação local, no worktree `Coala-OP-evolucao-agentes`, com situação em `docs/planos/plano-evolucao-agentes.md`. Instalação isolada conferida no Codex e no Claude. Piloto da Caixa teve 2/3 na referência e 3/3 na candidata, que continua em avaliação. Integração e ativação na raiz em uso pendentes. O pré-voo protegeu o perfil Scully local fora do manifesto.
 - **Identificação em delegações do Codex (28/12):** integrada em `main` pelo PR #1289. A regra inclui a confirmação de modelo e esforço no pedido enviado a subagentes que iniciam sem o histórico da sessão. A ativação na raiz em uso segue a [ficha da mudança](../engineering/governanca/evolucao-agentes/2026-12-28-identificacao-delegacao-codex.md).
-- **Adoção do Gover-Geral (28/12):** piloto documental da revisão `v0.1.0` no Coala-OP. A frente de evolução dos agentes ganha referência fixada, acompanhamento dos documentos e critérios de retomada. [Registro de adoção](../engineering/governanca/adocao-gover-geral.md).
+- **Adoção do Gover-Geral (28–29/12):** o piloto documental começou com a revisão `0.1.0`. A revisão `0.2.0` acrescenta o diagnóstico antes de corrigir às instruções locais. A adoção registra a referência fixada, o acompanhamento dos documentos e os critérios de retomada. [Registro de adoção](../engineering/governanca/adocao-gover-geral.md).
 
 ## Mapa de impacto
 

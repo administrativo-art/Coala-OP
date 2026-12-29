@@ -1,8 +1,10 @@
 # Adoção do Gover-Geral no Coala-OP
 
-**28/12/2026 · piloto documental local.** Referência `v0.1.0` fixada pelo [registro de adoção](../../../governanca.json), a partir do Coala-OP `34b6508e9`. O Coala One integra operação, estoque, pessoas, documentos e finanças. O projeto é crítico pela natureza dos dados e dos efeitos de parte dos seus fluxos.
+**29/12/2026 · adoção documental.** Revisão `0.2.0` fixada pelo [registro de adoção](../../../governanca.json). O piloto de 28/12 comparou a revisão `0.1.0` com o Coala-OP `34b6508e9`. O Coala One integra operação, estoque, pessoas, documentos e finanças. O projeto é crítico pela natureza dos dados e dos efeitos de parte dos seus fluxos.
 
-O mínimo universal vem da revisão fixada. Codex e Claude Code têm perfis tecnológicos próprios. A atuação no Coala segue a [entrada local](../../../AGENTS.md) e as autorizações vigentes. As regras de ponto, folha, pagamentos, conciliação e publicação permanecem nas fontes locais competentes. A referência central é consultada por pessoas e ambientes já autorizados. O piloto usa o verificador local da referência sem incluir seu conteúdo no Coala-OP ou ampliar acesso no CI.
+O mínimo universal vem da revisão fixada. Codex e Claude Code têm perfis tecnológicos próprios. A atuação no Coala segue a [entrada local](../../../AGENTS.md) e as autorizações vigentes. As regras de ponto, folha, pagamentos, conciliação e publicação permanecem nas fontes locais competentes. As instruções locais incorporam as orientações aplicáveis à rotina. Consulte a revisão fixada ao avaliar uma atualização ou resolver uma referência expressa. O verificador da governança é executado a partir da cópia de referência por quem já tem acesso.
+
+A versão `0.2.0` acrescenta [diagnóstico antes de corrigir](https://github.com/Tbrasill/Gover-Geral/blob/a8e7771ccc47f84d016d227c3ab8aa916570e5f9/universal/agentes.md#diagn%C3%B3stico-antes-de-corrigir). No Coala, a regra entra no [AGENTS.md do workspace](../../../workspace/AGENTS.md#diagnóstico-antes-de-corrigir) e se aplica aos pedidos de investigação e correção, com os controles locais de cada fluxo. Veja a [ficha de adoção](evolucao-agentes/2026-12-29-diagnostico-antes-de-corrigir.md).
 
 ## Fontes para começar ou retomar
 
