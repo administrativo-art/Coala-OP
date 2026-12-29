@@ -3,6 +3,7 @@
 import { apiErrorMessage } from "@/lib/api-error-message";
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { readOnboardingSignatures } from '@/features/hr/onboarding/signature-workflow-read';
 import dynamic from 'next/dynamic';
 import { IntegrationSubfieldEditor } from '@/features/hr/integration/IntegrationTemplateManager';
 import type { IntegrationTemplateMetadataClient } from '@/features/hr/integration/client';
@@ -1950,7 +1951,12 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
   const [linkClock, setLinkClock] = useState(() => Date.now());
   const [finalizationDraft, setFinalizationDraft] = useState<OnboardingFinalizationSettings>(() => getFinalizationDraft(null));
-  const [signatureWorkflow, setSignatureWorkflow] = useState<SignatureWorkflowPayload | null>(null);
+  const [signatureState, setSignatureState] = useState<{
+    processId: string;
+    workflow: SignatureWorkflowPayload | null;
+    error: string | null;
+  } | null>(null);
+  const signatureRead = useRef<AbortController | null>(null);
   const [signatureBusy, setSignatureBusy] = useState<string | null>(null);
   const [signaturePlacementOpen, setSignaturePlacementOpen] = useState(false);
   const [asoGuideBusy, setAsoGuideBusy] = useState(false);
@@ -2036,6 +2042,8 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     const requestedId = new URLSearchParams(window.location.search).get('process');
     const requested = requestedId ? processes.find(process => process.id === requestedId) : null;
     if (!requested || selectedId === requested.id) return;
+    setError(null);
+    setSignatureState(null);
     setSelectedId(requested.id);
     setPhaseId(requested.currentStage ?? requested.stages?.[0]?.id ?? null);
     setAsoPhaseIndex(null);
@@ -2045,21 +2053,40 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     setView('detail');
   }, [processes, selectedId]);
 
+  const signatureProcessId = view === 'detail' && canViewSignatures && selectedProcess?.status !== 'cancelled'
+    ? selectedProcess?.id
+    : undefined;
+  const signatureTransportAnswer = selectedProcess?.publicFormAnswers?.wantsTransportVoucher;
+  const currentSignatureState = signatureState?.processId === signatureProcessId ? signatureState : null;
+  const signatureWorkflow = currentSignatureState?.workflow ?? null;
+  const detailError = error ?? currentSignatureState?.error;
+
+  function setSignatureWorkflow(workflow: SignatureWorkflowPayload) {
+    setSignatureState(current => current && current.processId === signatureProcessId
+      ? { ...current, workflow, error: null }
+      : current);
+  }
+
   const loadSignatureWorkflow = useCallback(async () => {
-    if (!selectedProcess?.id || !canViewSignatures) {
-      setSignatureWorkflow(null);
-      return;
-    }
-    try {
-      const payload = await apiFetch(
-        `/api/hr/onboarding/${selectedProcess.id}/signature-documents`,
-        getToken
-      ) as SignatureWorkflowPayload;
-      setSignatureWorkflow(payload);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Falha ao carregar documentos para assinatura.');
-    }
-  }, [canViewSignatures, getToken, selectedProcess?.id, selectedProcess?.publicFormAnswers?.wantsTransportVoucher]);
+    if (!signatureProcessId) return;
+    signatureRead.current?.abort();
+    const controller = new AbortController();
+    signatureRead.current = controller;
+    const result = await readOnboardingSignatures(signatureProcessId, controller.signal, signal =>
+      apiFetch<SignatureWorkflowPayload>(
+        `/api/hr/onboarding/${signatureProcessId}/signature-documents`, getToken, { signal },
+      ),
+    );
+    if (!result || controller.signal.aborted) return;
+    setSignatureState(current => {
+      if (controller.signal.aborted) return current;
+      return {
+        processId: result.processId,
+        workflow: result.workflow ?? (current?.processId === result.processId ? current.workflow : null),
+        error: result.error,
+      };
+    });
+  }, [getToken, signatureProcessId]);
 
   const refreshSelectedProcess = useCallback(async () => {
     if (!selectedProcess?.id) return;
@@ -2072,9 +2099,10 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   }, [getToken, onProcessUpdated, selectedProcess?.id]);
 
   useEffect(() => {
-    if (view !== 'detail' || !selectedProcess?.id) return;
+    if (!signatureProcessId) return;
     void loadSignatureWorkflow();
-  }, [loadSignatureWorkflow, selectedProcess?.id, view]);
+    return () => signatureRead.current?.abort();
+  }, [loadSignatureWorkflow, signatureProcessId, signatureTransportAnswer]);
 
   useEffect(() => {
     const accessPending = Boolean(
@@ -2719,6 +2747,8 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   }
 
   function openProcess(process: OnboardingProcess) {
+    setError(null);
+    setSignatureState(null);
     setSelectedId(process.id);
     setPhaseId(process.currentStage ?? process.stages?.[0]?.id ?? null);
     setAsoPhaseIndex(null);
@@ -2732,6 +2762,8 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   }
 
   function closeProcess() {
+    setError(null);
+    setSignatureState(null);
     setView('grid');
     setSelectedId(null);
     setPhaseId(null);
@@ -3450,7 +3482,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
           </div>
         </div>
 
-        {error && <div className="px-6 pt-4"><ErrorLine msg={error} /></div>}
+        {detailError && <div className="px-6 pt-4"><ErrorLine msg={detailError} /></div>}
 
         {selectedProcess.status === 'cancelled' ? (
           <div className="px-6 pt-4">

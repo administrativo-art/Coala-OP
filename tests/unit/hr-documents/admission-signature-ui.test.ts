@@ -17,6 +17,14 @@ const [componentSource, participantCardSource, routeSource] = await Promise.all(
   ),
 ]);
 
+test("exibe a leitura de assinaturas somente na integração selecionada e disponível", () => {
+  assert.match(componentSource, /const signatureProcessId = view === 'detail' && canViewSignatures && selectedProcess\?\.status !== 'cancelled'/);
+  assert.match(componentSource, /signatureState\?\.processId === signatureProcessId \? signatureState : null/);
+  assert.match(componentSource, /const detailError = error \?\? currentSignatureState\?\.error/);
+  assert.match(componentSource, /if \(!signatureProcessId\) return;[\s\S]*?readOnboardingSignatures\(signatureProcessId, controller\.signal/);
+  assert.match(componentSource, /return \(\) => signatureRead\.current\?\.abort\(\)/);
+});
+
 test("trata o kit como unidade com revisão única e prévia completa", () => {
   const selectionStart = componentSource.indexOf("1. Documentos do pacote");
   const trackingStart = componentSource.indexOf(
