@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { NextRequest } from "next/server";
 import { getStorage } from "firebase-admin/storage";
+import { PDFDict, PDFDocument, PDFName, PDFString } from "pdf-lib";
 import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-safety.mjs";
 import { enableServerOnlyTestImports } from "../helpers/server-only-runtime.mjs";
 assertFirestoreEmulatorSafety({ projectId: "demo-coala-repository" });
@@ -10,8 +13,67 @@ const { adminApp, dbAdmin, authAdmin } = await import("../../src/lib/firebase-ad
 const { hrDbAdmin } = await import("../../src/lib/firebase-rh-admin.ts");
 const { discardCancelledOnboardingDocuments } = await import("../../src/lib/hr/onboarding-document-discard.server.ts");
 const job = await import("../../src/app/api/jobs/hr/onboarding-document-discard/route.ts");
+const upload = await import("../../src/app/api/hr/upload/route.ts");
 const { projectDocumentReceiptPaid } = await import("../../src/features/financial/payment-requests/document-receipt-projection.server.ts");
 const { submitOpenOnboardingProcess } = await import("../../src/lib/hr/onboarding-process-write.server.ts");
+
+test("envio público de PDF só armazena e registra os bytes originais de arquivo aceito", async (t) => {
+  const token = "synthetic-onboarding-pdf-upload";
+  const prefix = `hr/onboarding/${token}/`;
+  const processRef = hrDbAdmin.collection("onboardingProcesses").doc("synthetic-onboarding-pdf-upload");
+  const files = processRef.collection("documentFiles");
+  const bucket = getStorage(adminApp).bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
+  await processRef.set({
+    publicToken: token, status: "collecting_documents",
+    publicTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    documents: [{ id: "synthetic_pdf", status: "pending" }],
+  });
+  t.after(async () => {
+    const [objects] = await bucket.getFiles({ prefix });
+    await Promise.all(objects.map(object => object.delete({ ignoreNotFound: true })));
+    await hrDbAdmin.recursiveDelete(processRef);
+  });
+
+  async function sendPdf(bytes) {
+    const form = new FormData();
+    form.set("onboardingToken", token);
+    form.set("onboardingDocumentId", "synthetic_pdf");
+    form.set("file", new File([bytes], "synthetic.pdf", { type: "application/pdf" }));
+    return upload.POST(new NextRequest("http://localhost/api/hr/upload", { method: "POST", body: form }), {
+      params: Promise.resolve({}),
+    });
+  }
+
+  const protectedPdf = await readFile(new URL("../fixtures/pdf/hr-upload-password.pdf", import.meta.url));
+  const rejected = [
+    [protectedPdf, /criptografado/],
+    [Buffer.from("%PDF-1.7\n"), /Não foi possível ler/],
+    [new Uint8Array(10 * 1024 * 1024 + 1), /até 10 MB/],
+  ];
+  for (const [bytes, message] of rejected) {
+    const response = await sendPdf(bytes);
+    assert.equal(response.status, 400);
+    const { error } = await response.json();
+    assert.match(typeof error === "string" ? error : error.message, message);
+  }
+  assert.equal((await files.get()).size, 0);
+  assert.equal((await bucket.getFiles({ prefix }))[0].length, 0);
+
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  pdf.context.lookup(pdf.context.trailerInfo.Info, PDFDict).set(PDFName.of("Title"), PDFString.of("Documento /Encrypt"));
+  const bytes = Buffer.from(await pdf.save({ useObjectStreams: false }));
+  assert.ok(bytes.includes(Buffer.from("/Encrypt")));
+  const response = await sendPdf(bytes);
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.equal(result.sha256, createHash("sha256").update(bytes).digest("hex"));
+  assert.ok(result.path.startsWith(prefix));
+  assert.deepEqual((await bucket.file(result.path).download())[0], bytes);
+  const stored = await files.get();
+  assert.equal(stored.size, 1);
+  assert.equal(stored.docs[0].get("status"), "stored");
+});
 
 test("admissão: descarte físico, retomada justa e eventos tardios mantêm o encerramento", async (t) => {
   const refs = [], objects = [], bucket = getStorage(adminApp).bucket(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET);
