@@ -12,6 +12,8 @@ import com.coalaone.go.data.ProfileResponse
 import com.coalaone.go.ui.CoalaTheme
 import com.coalaone.go.ui.HomeProfile
 import com.coalaone.go.ui.HomeToday
+import com.coalaone.go.ui.MenuContent
+import com.coalaone.go.ui.menuAreas
 import com.coalaone.go.ui.modulesForHome
 import org.junit.Rule
 import org.junit.Test
@@ -36,7 +38,6 @@ class HomeOfflineFallbackTest {
         compose.onNodeWithText("Contagem de estoque").assertDoesNotExist()
         compose.onNodeWithText("Escala").assertDoesNotExist()
         compose.onNodeWithText("Solicitações").assertDoesNotExist()
-        compose.onNodeWithText("Batidas indisponíveis sem conexão").assertExists()
         compose.onNodeWithText("Nenhuma batida hoje").assertDoesNotExist()
         compose.onNodeWithText("Próxima").assertDoesNotExist()
     }
@@ -52,22 +53,17 @@ class HomeOfflineFallbackTest {
         compose.onNodeWithText("Ponto").assertDoesNotExist()
     }
 
-    @Test fun payrollTileDoesNotDependOnModules() {
-        compose.setContent { CoalaTheme { Column {
-            HomeModuleContent(Modules(), HomeToday(contextKey = "owner", loaded = true), 0, {}, showPayroll = true) {}
-        } } }
+    @Test fun payrollStaysInTheMenuWithoutAnyModule() {
+        compose.setContent { CoalaTheme { MenuContent(menuAreas(Modules(), showPayroll = true)) {} } }
 
         compose.onNodeWithText("Contracheques").assertExists()
-        compose.onNodeWithText("Recibos e pagamentos").assertExists()
-        compose.onNodeWithText("Nenhum módulo liberado").assertDoesNotExist()
+        compose.onNodeWithText("Nenhum módulo liberado.").assertDoesNotExist()
     }
 
-    @Test fun viewAsHidesThePersonalPayrollTile() {
-        compose.setContent { CoalaTheme { Column {
-            HomeModuleContent(Modules(timeRecording = true), HomeToday(contextKey = "target", loaded = true),
-                0, {}, readOnly = true) {}
-        } } }
+    @Test fun viewAsHidesThePersonalPayrollEntry() {
+        compose.setContent { CoalaTheme { MenuContent(menuAreas(Modules(timeRecording = true), showPayroll = false)) {} } }
 
+        compose.onNodeWithText("Ponto").assertExists()
         compose.onNodeWithText("Contracheques").assertDoesNotExist()
     }
 

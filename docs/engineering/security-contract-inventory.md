@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **663**
-- Totalmente contratados: **663**
+- Arquivos de rota: **664**
+- Totalmente contratados: **664**
 - Legados congelados: **0**
 - Exceções temporárias: **0**
 - Violações: **0**
@@ -553,6 +553,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/mobile/app-attestation` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/app-attestation/route.ts](../../src/app/api/mobile/app-attestation/route.ts) |
 | `/api/mobile/auth/google-migration` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/auth/google-migration/route.ts](../../src/app/api/mobile/auth/google-migration/route.ts) |
 | `/api/mobile/corporate-device` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/corporate-device/route.ts](../../src/app/api/mobile/corporate-device/route.ts) |
+| `/api/mobile/payments` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/payments/route.ts](../../src/app/api/mobile/payments/route.ts) |
 | `/api/mobile/profile` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/profile/route.ts](../../src/app/api/mobile/profile/route.ts) |
 | `/api/mobile/profile/photo` | POST ✓ | `CONTRACTED` | [src/app/api/mobile/profile/photo/route.ts](../../src/app/api/mobile/profile/photo/route.ts) |
 | `/api/mobile/push/devices` | DELETE ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/push/devices/route.ts](../../src/app/api/mobile/push/devices/route.ts) |

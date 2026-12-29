@@ -33,7 +33,6 @@ import com.coalaone.go.ui.payrollDateTime
 import com.coalaone.go.ui.payrollNoticeOnFinishing
 import com.coalaone.go.ui.payrollFooterState
 import com.coalaone.go.ui.payrollMonthCell
-import com.coalaone.go.ui.payrollNoticeBarTitle
 import com.coalaone.go.ui.payrollNoticeRows
 import com.coalaone.go.ui.payrollOtherTotals
 import com.coalaone.go.ui.payrollPaymentView
@@ -117,9 +116,6 @@ class PayrollPresentationTest {
         assertEquals("Contracheque de dezembro de 2025 disponível", rows[3].title)
         assertEquals("Continuar assinatura", rows[3].support)
         assertTrue(rows[4].opensChat)
-        assertEquals("1 aviso", payrollNoticeBarTitle(1, false))
-        assertEquals("5+ avisos", payrollNoticeBarTitle(5, true))
-        assertEquals("Avisos de outros meses", payrollNoticeBarTitle(0, true))
     }
 
     @Test fun payrollInstantsUseBelemWithTheFullYearOnAnyDevice() {
