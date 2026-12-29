@@ -25,7 +25,8 @@ const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Belem"
 
 /** Covers amount, payee, dates and status, including what the phone only sees masked. */
 export function mobilePaymentVersion(request: BankPaymentRequest) {
-  return createHash("sha256").update(JSON.stringify([toMobilePayment(request), request.beneficiarySnapshot ?? null])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([toMobilePayment(request), request.beneficiarySnapshot ?? null,
+    request.barcodeSnapshot ?? null, request.pixCopyPasteSnapshot ?? null])).digest("hex");
 }
 
 export function mobilePaymentDetail(request: BankPaymentRequest, actor: ServerUserContext) {
