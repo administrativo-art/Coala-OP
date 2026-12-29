@@ -4,6 +4,8 @@ import com.coalaone.go.ui.HomeToday
 import com.coalaone.go.ui.punchShortcut
 import com.coalaone.go.data.Modules
 import com.coalaone.go.data.PaymentItem
+import com.coalaone.go.offline.QueueRow
+import com.coalaone.go.offline.awaitsUpload
 import com.coalaone.go.ui.*
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -12,6 +14,18 @@ class HomeDashboardTest {
     private val all = Modules(localPurchase = true, stockCount = true, repositionReceipt = true, goals = true,
         schedule = true, signage = true, timeRecording = true, requests = true)
     private val answered = HomeToday(loaded = true, pendingDaysAvailable = true, countsAvailable = true, repositionsAvailable = true)
+
+    @Test fun onlyNotesThatStillNeedUploadAreCounted() {
+        val received = QueueRow(owner = "owner", id = "receipt", createdAt = 0, state = "RECEIVED")
+        val uploaded = received.copy(id = "uploaded", state = "UPLOADED")
+        val pending = received.copy(id = "pending", state = "READY")
+        val blocked = received.copy(id = "blocked", state = "BLOCKED")
+        val acknowledged = listOf(received, uploaded)
+
+        assertEquals(0, acknowledged.count { it.awaitsUpload() })
+        assertEquals(listOf("pending", "blocked"), (acknowledged + pending + blocked).filter { it.awaitsUpload() }.map { it.id })
+    }
+
     private fun state(today: HomeToday, modules: Modules? = all, unavailable: Boolean = false, payroll: Boolean = true,
         payrollLoaded: Boolean = true, payrollFailed: Boolean = false) =
         homeTodoState(modules, unavailable, today, payroll, payrollLoaded, payrollFailed)

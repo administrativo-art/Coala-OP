@@ -16,6 +16,8 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+internal fun QueueRow.awaitsUpload(): Boolean = state == "READY" || state == "BLOCKED"
+
 interface UploadQueue {
     fun observe(uid: String): Flow<List<QueueRow>>
     suspend fun enqueue(uid: String, upload: PendingUpload)
