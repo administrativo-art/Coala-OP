@@ -58,6 +58,7 @@ Use o backend financeiro autenticado e as confirmações específicas. A aprova�
 - Verificação antes de concluir · Política de testes E2E → `docs/engineering/governanca/verificacao-testes.md`
 - CLI e navegador → `docs/engineering/governanca/cli-navegador.md`
 - Evolução de instruções dos agentes e registro de incorporações → `docs/engineering/governanca/evolucao-agentes.md`
+- Versão de governança geral, fontes e retomada → `docs/engineering/governanca/adocao-gover-geral.md`
 - Registro de compras a partir de comprovantes · Limpeza de scripts operacionais → `docs/engineering/governanca/compras-scripts.md`
 - Firestore, polling e controle de custo → `docs/engineering/governanca/firestore-custos.md`
 - Pagamentos bancários → `docs/engineering/governanca/banco.md`

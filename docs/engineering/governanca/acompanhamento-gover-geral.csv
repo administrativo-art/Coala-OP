@@ -1,0 +1,56 @@
+id;aplicabilidade;fonte;estado;responsavel;revisado_em;evidencia;justificativa
+01.01;exigivel;README.md;documentado;Produto;;;
+01.02;exigivel;docs/engineering/business-rules.md;documentado;Produto;;;
+01.03;opcional;;pendente;Produto;;;
+01.04;opcional;docs/planos/plano-2026.md;documentado;Produto;;;
+01.05;exigivel;docs/planos/plano-2026.md;documentado;Produto;;;
+02.01;exigivel;docs/engineering/system-map.md;documentado;Desenvolvimento e Tecnologia;;;
+02.02;exigivel;docs/engineering/decisions/README.md;pendente;Desenvolvimento e Tecnologia;;;O índice registra os critérios de ADR. Decisões aprovadas entram quando houver mudança estrutural.
+02.03;exigivel;docs/engineering/access-and-privacy.md;pendente;Desenvolvimento e Tecnologia;;;O registro de fontes pessoais cobre parte dos domínios. Conferir dicionários e responsável por conjunto de dados.
+02.04;exigivel;docs/engineering/security-contract-inventory.md;documentado;Desenvolvimento e Tecnologia;;;
+02.05;exigivel;docs/engineering/modules/platform-integrations.md;documentado;Desenvolvimento e Tecnologia;;;
+03.01;exigivel;README.md;documentado;Desenvolvimento e Tecnologia;;;
+03.02;exigivel;AGENTS.md;documentado;Desenvolvimento e Tecnologia;;;
+03.03;exigivel;docs/engineering/governanca/codigo-worktrees.md;documentado;Desenvolvimento e Tecnologia;;;
+03.04;exigivel;docs/engineering/development-technology-work-record.md;documentado;Desenvolvimento e Tecnologia;;;
+03.05;exigivel;.agents/skills/coala-security-supply-chain/SKILL.md;pendente;Desenvolvimento e Tecnologia;;;O guia e a checagem de vulnerabilidades são evidência parcial. Confirmar inventário de licenças.
+04.01;opcional;;pendente;Produto e Design;;;
+04.02;exigivel;docs/engineering/dashboard-areas.md;documentado;Produto e Design;;;
+04.03;opcional;docs/engineering/route-inventory.md;documentado;Produto e Design;;;
+04.04;exigivel;;pendente;Produto e Design;;;Identificar critérios e evidências de acessibilidade nos fluxos prioritários.
+04.05;exigivel;;pendente;Produto e Design;;;Vincular resultados de validação aos fluxos e canais em uso.
+05.01;exigivel;docs/engineering/access-and-privacy.md;documentado;Segurança e Privacidade;;;
+05.02;exigivel;.agents/skills/coala-security-audit/SKILL.md;documentado;Segurança e Privacidade;;;
+05.03;exigivel;docs/engineering/access-and-privacy.md;pendente;Segurança e Privacidade;;;Inventário de fontes e retenção ainda tem lacunas por domínio.
+05.04;exigivel;;pendente;Segurança e Privacidade;;;Identificar a evidência de avaliação nos fluxos aplicáveis com dados reais.
+05.05;exigivel;SECURITY.md;pendente;Segurança e Privacidade;;;Revisar donos, escopo e ciclo de vida das chaves na frente de acessos do Plano 2026.
+06.01;exigivel;docs/engineering/governanca/verificacao-testes.md;documentado;Qualidade;;;
+06.02;exigivel;docs/engineering/flow-coverage.md;documentado;Qualidade;;;
+06.03;exigivel;docs/engineering/flow-verification.md;documentado;Qualidade;;;
+06.04;exigivel;docs/engineering/coala-go-parity.md;pendente;Qualidade;;;Vincular as revisões e ambientes cobertos à medição de desempenho e aos testes de dispositivo.
+06.05;exigivel;docs/engineering/issue-protocol.md;documentado;Qualidade;;;
+07.01;exigivel;.github/workflows/verify.yml;documentado;Operação e Tecnologia;;;
+07.02;exigivel;docs/engineering/governanca/publicacao.md;pendente;Operação e Tecnologia;;;Amarrar a evidência da promoção ao SHA aprovado e à revisão entregue.
+07.03;exigivel;docs/engineering/observability-alerts-runbook.md;pendente;Operação e Tecnologia;;;Completar responsáveis, prazo de ciência e escalonamento dos alertas.
+07.04;exigivel;docs/planos/plano-2026.md;pendente;Operação e Tecnologia;;;Definir perda tolerável, prazo de recuperação e evidência de restauração na frente de auditoria.
+07.05;exigivel;docs/engineering/error-triage-runbook.md;documentado;Operação e Tecnologia;;;
+08.01;exigivel;docs/planos/plano-2026.md;pendente;Produto e Tecnologia;;;Usar histórico Git e evidência sanitizada de cada entrega. Confirmar cobertura das versões relevantes.
+08.02;exigivel;;pendente;Produto e Tecnologia;;;Identificar onde ficam as notas dos fluxos que mudam para o usuário.
+08.03;exigivel;docs/engineering/coala-go-device-migration.md;documentado;Produto e Tecnologia;;;
+08.04;opcional;docs/planos/plano-2026.md;documentado;Produto e Tecnologia;;;
+08.05;exigivel;docs/engineering/observability.md;documentado;Produto e Tecnologia;;;
+09.01;exigivel;docs/engineering/flows/help.md;documentado;Produto e Atendimento;;;
+09.02;exigivel;;pendente;Produto e Atendimento;;;Mapear o procedimento vigente de administração e revogação de acesso.
+09.03;exigivel;docs/engineering/flows/help.md;documentado;Produto e Atendimento;;;
+09.04;exigivel;;pendente;Produto e Atendimento;;;Identificar as versões vigentes de termos e avisos por finalidade e público.
+09.05;exigivel;docs/engineering/flows/people-access.md;documentado;Produto e Atendimento;;;
+10.01;exigivel;;pendente;Titular e Operação;;;Inventariar titularidade e acesso a ativos operacionais.
+10.02;exigivel;docs/engineering/development-technology-work-record.md;pendente;Titular e Operação;;;O registro de retomada ajuda na sucessão. Conferir responsáveis e custódia de ativos.
+10.03;exigivel;docs/engineering/coala-go-device-migration.md;documentado;Titular e Operação;;;
+10.04;exigivel;;pendente;Titular e Operação;;;Mapear responsabilidades, formatos e evidência de exportação e saída.
+10.05;nao_aplicavel;;pendente;Titular e Operação;;;O produto está em operação. Reclassificar antes de encerrar ou descartar ativos.
+11.01;exigivel;AGENTS.md;pendente;Desenvolvimento e Tecnologia;;;O protocolo do Codex está integrado. A ativação no ambiente vigente deve constar da ficha correspondente.
+11.02;exigivel;docs/engineering/governanca/adocao-gover-geral.md;documentado;Desenvolvimento e Tecnologia;;;
+11.03;exigivel;docs/planos/plano-2026.md;documentado;Desenvolvimento e Tecnologia;;;
+11.04;exigivel;docs/engineering/system-map.md;documentado;Desenvolvimento e Tecnologia;;;
+11.05;exigivel;.github/workflows/verify.yml;documentado;Desenvolvimento e Tecnologia;;;

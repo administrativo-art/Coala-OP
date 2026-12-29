@@ -1,6 +1,6 @@
 # Identificação em delegações do Codex
 
-**Estado em 28/12/2026 · em avaliação.** Mudança aprovada pelo usuário para preparação local no workspace do Coala. A regra se aplica à sessão principal do Codex ao iniciar um subagente sem o histórico da conversa.
+**Estado em 28/12/2026 · integrada em `main`, ativação a confirmar.** A regra se aplica à sessão principal do Codex ao iniciar um subagente sem o histórico da conversa.
 
 ## Origem e fonte
 
@@ -32,4 +32,4 @@ Na comparação de 28/12, a referência atendeu 1 de 3 critérios e a candidata 
 
 Em 28/12, a instalação isolada da revisão `27455b194eac0236` passou na conferência dos 26 perfis. Uma sessão efêmera do Codex em leitura, com `gpt-6.2-sol` e esforço `high`, carregou o `AGENTS.md` instalado e identificou a regra de delegação, a fonte dos metadados e o tratamento dos valores indisponíveis. A sessão não abriu subagentes.
 
-Integração no Git, distribuição na raiz em uso e confirmação em nova sessão dessa raiz permanecem pendentes.
+O PR #1289 integrou a regra em `main` no commit `34b6508e9`. A instrução foi localizada no `AGENTS.md` da raiz em uso. A confirmação do carregamento e do comportamento em uma sessão nova dessa raiz permanece pendente.
