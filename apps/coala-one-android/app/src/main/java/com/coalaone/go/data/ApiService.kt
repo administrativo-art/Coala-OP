@@ -10,6 +10,7 @@ interface ApiService {
     @GET("api/app/version?packageName=coalaone.go") suspend fun release(): Release
     @POST("api/auth/forgot-password") suspend fun reset(@Body request: ResetRequest)
     @GET("api/mobile/profile") suspend fun profile(): ProfileResponse
+    @GET("api/mobile/payments") suspend fun payments(@Query("scope") scope: String? = null): PaymentList
     @GET("api/mobile/auth/google-migration") suspend fun googleMigrationStatus(): GoogleMigrationStatus
     @POST("api/mobile/auth/google-migration") suspend fun migrateGoogle(@Body request: GoogleMigrationRequest): GoogleMigrationResult
     @GET("api/mobile/corporate-device") suspend fun corporateDevice(@Query("installationId") installationId: String): CorporateDeviceStatus

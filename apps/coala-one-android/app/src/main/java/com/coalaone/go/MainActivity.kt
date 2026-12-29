@@ -1,5 +1,6 @@
 package com.coalaone.go
 
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import android.content.Intent
@@ -196,8 +197,26 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
     val developerViewAs by session.developerViewAs.collectAsStateWithLifecycle()
     val back: () -> Unit = { nav.popBackStack(); Unit }
     val motion = LocalMotionEnabled.current
+    val identity by session.state.collectAsStateWithLifecycle()
+    val viewing = developerViewAs.targetUserId != null
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val entryNow by nav.currentBackStackEntryAsState()
+    val dock: @Composable () -> Unit = {
+        FloatingDock(atHome = entryNow?.destination?.route == "home", onHome = { nav.popBackStack("home", inclusive = false) }, onMenu = { menuOpen = true })
+    }
+    val current = entryNow
+    if (menuOpen && current != null) {
+        val homeBackEntry = remember(current) { nav.getBackStackEntry("home") }
+        val homeVm: HomeViewModel = hiltViewModel(homeBackEntry)
+        val profile by homeVm.profile.collectAsStateWithLifecycle()
+        val owner = developerViewAs.targetUserId ?: identity.identity?.uid.orEmpty()
+        MenuSheet(menuAreas(profile.modulesForHome(owner, viewing), showPayroll = !viewing), { menuOpen = false }) { route ->
+            menuOpen = false
+            nav.navigate(route) { popUpTo("home"); launchSingleTop = true }
+        }
+    }
     CompositionLocalProvider(LocalDeveloperViewAsName provides developerViewAs.targetName,
-        LocalDeveloperViewAsActive provides (developerViewAs.targetUserId != null)) { NavHost(nav, startDestination = "home",
+        LocalDeveloperViewAsActive provides viewing, LocalFloatingDock provides dock) { NavHost(nav, startDestination = "home",
         enterTransition = { fadeIn(tween(if (motion) 280 else 0)) + slideInVertically(tween(if (motion) 280 else 0)) { if (motion) 6 else 0 } },
         exitTransition = { fadeOut(tween(if (motion) 160 else 0)) },
         popEnterTransition = { fadeIn(tween(if (motion) 280 else 0)) },
@@ -215,6 +234,8 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
             onRequestSwap = { date -> nav.navigate("requests/swap/$date") }) }
         composable("goals") { GoalsScreen(hiltViewModel(), back) }
         composable("signage") { SignageScreen(hiltViewModel(), back) }
+        composable("payments") { PaymentsScreen(hiltViewModel(), back) }
+        composable("payments/attention") { PaymentsScreen(hiltViewModel(), back, "attention") }
         composable("time") { entry -> TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back,
             onInformAbsence = { date -> nav.navigate("requests/absence/$date") }) }
         composable("time/register") { entry -> TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back, startConfirming = true,
@@ -373,7 +394,6 @@ private fun installUpdate(context: android.content.Context, file: File) {
     }
     val noticeRaw by payrollVm.homeNotices.collectAsStateWithLifecycle()
     val notices = noticeRaw.visibleFor(owner, developerViewAs.targetUserId != null)
-    var alertsExpanded by rememberSaveable(dataOwner) { mutableStateOf(false) }
     // A recomposição ocorre antes do LaunchedEffect: filtre perfil e resumo antigos de forma síncrona.
     val state = profileState.visibleFor(dataOwner)
     val visibleToday = today.visibleFor(dataOwner)
@@ -383,11 +403,9 @@ private fun installUpdate(context: android.content.Context, file: File) {
     val visiblePendingCount = if (developerViewAs.targetUserId == null) pending.size else 0
     val goalUnit = remember(owner) { context.getSharedPreferences("goals", android.content.Context.MODE_PRIVATE).getString("unit:$owner", null) }
     // A entrada e o retorno de qualquer módulo refazem o resumo; o contexto impede vazamento entre alvo DEV e ator real.
-    LaunchedEffect(state?.modules, dataOwner) { state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) } }
-    LaunchedEffect(dataOwner, online) {
-        vm.refresh(dataOwner)
-        state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) }
-    }
+    // Um efeito só para o resumo: dois faziam cada entrada no Início consultar tudo em dobro.
+    LaunchedEffect(state?.modules, dataOwner, online) { state?.modules?.let { vm.loadToday(it, goalUnit, dataOwner, force = true) } }
+    LaunchedEffect(dataOwner, online) { vm.refresh(dataOwner) }
     val currentModules by rememberUpdatedState(state?.modules)
     val currentDataOwner by rememberUpdatedState(dataOwner)
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -429,28 +447,23 @@ private fun installUpdate(context: android.content.Context, file: File) {
             Action("Baixar atualização", updateFeedback.busy) { update.download { file -> installUpdate(context, file) } }
             updateFeedback.error?.let { Text(it, color = Tokens.danger) }
         } }
-        val noticeRows = payrollNoticeRows(notices.items, java.time.LocalDate.now().year)
-        val pointDays = if (visibleModules?.timeRecording == true) visibleToday.pendingDays else emptyList()
-        val alertCount = pointDays.size + noticeRows.size
-        if (alertCount > 0 || notices.hasMore) NoticeBar(payrollNoticeBarTitle(alertCount, notices.hasMore), alertsExpanded,
-            { alertsExpanded = !alertsExpanded }) {
-            if (pointDays.isNotEmpty()) PendingDaysNotice(pointDays, developerViewAs.targetUserId != null) { navigate("time/pending") }
-            noticeRows.forEach { row ->
-                NoticeRow(row.title, row.support) {
-                    payrollVm.openMonth(row.competence, chat = row.opensChat)
-                    navigate("payroll")
-                }
-            }
-            if (notices.hasMore) {
-                Text("Há mais avisos de outros meses para consultar.", color = Tokens.muted)
-                Action("Carregar mais avisos", notices.busy, secondary = true) { payrollVm.refreshHomeNotices(more = true) }
-            }
-        }
-        if (notices.error != null) CardBlock { Text("Não foi possível atualizar avisos.", color = Tokens.danger)
-            Action("Tentar novamente", notices.busy, secondary = true) { payrollVm.refreshHomeNotices() } }
         HomeModuleContent(visibleModules, visibleToday, visiblePendingCount, navigate,
             readOnly = developerViewAs.targetUserId != null,
-            showPayroll = developerViewAs.targetUserId == null) { punching = true }
+            showPayroll = developerViewAs.targetUserId == null,
+            todo = {
+                val viewing = developerViewAs.targetUserId != null
+                val rows = payrollNoticeRows(notices.items, java.time.LocalDate.now().year)
+                val payroll = rows.map { HomeTodo("payroll:${it.competence}:${it.opensChat}", it.title, it.support, "payroll") }
+                val todos = homeTodos(visibleModules, visibleToday, payroll, visiblePendingCount, viewing)
+                val sources = homeTodoState(visibleModules, profileState.unavailable, visibleToday, payrollApplies = !viewing,
+                    payrollLoaded = notices.loaded, payrollFailed = notices.error != null)
+                TodoCard(todos, sources, notices.hasMore, notices.busy, { payrollVm.refreshHomeNotices(more = true) }) { item ->
+                    rows.firstOrNull { item.key == "payroll:${it.competence}:${it.opensChat}" }?.let { payrollVm.openMonth(it.competence, chat = it.opensChat) }
+                    navigate(item.route)
+                }
+                if (notices.error != null) CardBlock { Text("Não foi possível atualizar avisos.", color = Tokens.danger)
+                    Action("Tentar novamente", notices.busy, secondary = true) { payrollVm.refreshHomeNotices() } }
+            }) { punching = true }
         state?.modules?.let { modules ->
             if (punching) PunchSheet(timeVm, onOpenTime = { navigate("time") }) {
                 punching = false
@@ -459,77 +472,32 @@ private fun installUpdate(context: android.content.Context, file: File) {
         }
     }
 }
-/** Uma barra só para todos os avisos: a linha inteira abre e recolhe. */
-@Composable private fun NoticeBar(title: String, open: Boolean, onToggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(Tokens.surface).border(1.dp, if (open) Tokens.accent else Tokens.border, shape)) {
-        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (open) "Recolher avisos" else "Ver avisos", onClick = onToggle)
-            .heightIn(min = 52.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            DropdownChevron(open, Tokens.muted)
-        }
-        if (open) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
-    }
-}
-@Composable private fun NoticeRow(title: String, support: String, onOpen: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Tokens.soft)
-        .clickable(role = Role.Button, onClick = onOpen).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(support, color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
-        }
-        Text("›", color = Tokens.muted, style = MaterialTheme.typography.titleLarge)
-    }
-}
-/** Aviso fixo na tela inicial: fica enquanto houver dia com pendência de ponto, e os dias se acumulam. */
-@Composable private fun PendingDaysNotice(dates: List<String>, readOnly: Boolean, onOpen: () -> Unit) {
-    val label = dates.joinToString(", ") { it.substring(8, 10) + "/" + it.substring(5, 7) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Tokens.warningBg)
-        .clickable(role = Role.Button, onClickLabel = "Ver pendências do ponto") { onOpen() }
-        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(if (dates.size == 1) "1 dia com pendência no ponto" else "${dates.size} dias com pendência no ponto", color = Tokens.warning, style = MaterialTheme.typography.titleMedium)
-        Text(label, color = Tokens.ink, style = MaterialTheme.typography.bodyLarge)
-        // Em "Visualizar como" a tela abre para consulta; o servidor recusa qualquer envio.
-        Text(if (readOnly) "Toque para ver · somente consulta" else "Toque para resolver", color = Tokens.warning, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
-    }
-}
 @Composable internal fun HomeModuleContent(modules: Modules?, visibleToday: HomeToday, visiblePendingCount: Int,
     navigate: (String) -> Unit, readOnly: Boolean = false, showPayroll: Boolean = false,
-    onRecord: () -> Unit = { navigate("time/register") }) {
+    todo: @Composable () -> Unit = {}, onRecord: () -> Unit = { navigate("time/register") }) {
     // Contracheques é consulta pessoal e não depende dos módulos do perfil.
     if (modules == null && !showPayroll) return
     if (modules?.timeRecording == true) HomeTimeSummary(visibleToday, if (readOnly) null else onRecord) { date -> navigate("time/day/$date") }
+    // Ponto, Escala and Metas stay one tap away; every other module lives in the floating Menu.
+    todo()
     val journey = listOf(Triple(modules?.timeRecording == true, "Ponto", "time"), Triple(modules?.schedule == true, "Escala", "schedule")).filter { it.first }
-    if (journey.isNotEmpty()) {
-        Text("JORNADA DE TRABALHO", color = Tokens.wine, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.2.sp), modifier = Modifier.padding(top = 4.dp))
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            journey.forEach { (_, title, route) ->
-                val badge = if (route == "time") visibleToday.timePunches.takeIf { it.isNotEmpty() }?.size?.let { "$it batida${if (it == 1) "" else "s"}" } else visibleToday.shiftShort
-                val subtitle = if (route == "schedule") when {
-                    !visibleToday.loaded -> "Carregando turno de hoje"
-                    visibleToday.scheduleAvailable == false -> "Turno de hoje indisponível · atualizar"
-                    visibleToday.shift != null -> "Hoje · ${visibleToday.shift}"
-                    else -> "Sem turno hoje · ver escala"
-                } else null
-                HomeTile(title, route, Modifier.weight(1f).fillMaxHeight(), badge = badge, subtitle = subtitle) { navigate(route) }
+    val shortcuts = journey + listOfNotNull(Triple(true, "Metas", "goals").takeIf { modules?.goals == true })
+    if (shortcuts.isNotEmpty()) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        shortcuts.forEach { (_, title, route) ->
+            val info = when (route) {
+                "time" -> punchShortcut(visibleToday, java.time.LocalDate.now().toString())
+                "schedule" -> when {
+                    !visibleToday.loaded -> "Carregando"
+                    visibleToday.scheduleAvailable == false -> "Indisponível"
+                    else -> visibleToday.shiftShort?.let { "Hoje $it" } ?: "Sem turno hoje"
+                }
+                else -> visibleToday.goalPercent?.let { "${Math.round(it)}% da meta" } ?: "Ver metas"
             }
-            if (journey.size == 1) Spacer(Modifier.weight(1f))
+            ShortcutTile(title, route, info, Modifier.weight(1f).fillMaxHeight(),
+                progress = visibleToday.goalPercent?.takeIf { route == "goals" }?.let { (it / 100).toFloat() }) { navigate(route) }
         }
     }
-    val tiles = listOf(Triple(showPayroll, "Contracheques", "payroll"), Triple(modules?.requests == true, "Solicitações", "requests"), Triple(modules?.localPurchase == true, "Compra local", "purchase"), Triple(modules?.stockCount == true, "Contagem de estoque", "count"), Triple(modules?.repositionReceipt == true, "Recebimento", "receive"), Triple(modules?.goals == true, "Metas", "goals"), Triple(modules?.signage == true, "Signage", "signage")).filter { it.first }
-    if (tiles.isNotEmpty()) Text("OUTROS SERVIÇOS", color = Tokens.wine, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 1.2.sp), modifier = Modifier.padding(top = 4.dp))
-    tiles.chunked(2).forEach { row ->
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            row.forEach { (_, title, route) ->
-                val badge = when (route) { "count" -> "Em curso".takeIf { visibleToday.openCounts.isNotEmpty() }; "receive" -> visibleToday.repositions?.takeIf { it > 0 }?.toString(); "goals" -> visibleToday.goalPercent?.let { "${Math.round(it)}%" }; else -> null }
-                HomeTile(title, route, Modifier.weight(1f).fillMaxHeight(), pending = if (route == "purchase") visiblePendingCount else 0, badge = badge, badgeWarm = route == "count") { navigate(route) }
-            }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
-        }
-    }
-    if (modules != null && !showPayroll && !(modules.localPurchase || modules.stockCount || modules.repositionReceipt || modules.schedule || modules.goals || modules.signage || modules.timeRecording || modules.requests)) EmptyState("Nenhum módulo liberado", "Seu perfil não tem módulos liberados para o aplicativo.")
+    if (modules != null && !showPayroll && menuAreas(modules, false).isEmpty()) EmptyState("Nenhum módulo liberado", "Seu perfil não tem módulos liberados para o aplicativo.")
 }
 /** Account chores live here, off the home screen: photo, refresh, update check and sign-out. */
 @Composable private fun ProfileScreen(vm: HomeViewModel, session: SessionViewModel, update: UpdateViewModel, corporateDevice: CorporateDeviceViewModel, onBack: () -> Unit, onPrepareBiometric: () -> Unit, onDisableBiometric: () -> Unit) {

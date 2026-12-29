@@ -32,6 +32,14 @@ class DesignScreensTest {
         }
     }
 
+    /** The sheet lives in its own window, so the whole screen is captured. */
+    private fun deviceSnapshot(name: String) {
+        compose.waitForIdle()
+        val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        val directory = compose.activity.getExternalFilesDir(null)!!
+        File(directory, "design-$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     @Test fun captureNativeScreensAndExerciseGoalTabsAndScheduleDays() {
         // Test-only window: the production activity retains FLAG_SECURE unchanged.
         compose.activityRule.scenario.onActivity { it.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
@@ -40,9 +48,15 @@ class DesignScreensTest {
         assertTrue("Disabled CTA must remain visible on the dark surface", login.toPixelMap()[login.width / 2, login.height / 4].red > .2f)
         compose.runOnIdle { assertFalse(WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView).isAppearanceLightStatusBars) }
         compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
-        compose.onNodeWithText("Heucilene Ribeiro", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Compra local").assertExists()
+        compose.onNodeWithText(", Tiago", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Para fazer").assertExists()
         snapshot("home")
+        compose.onNodeWithText("Menu").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("OPERACIONAL").assertIsDisplayed()
+        compose.onNodeWithText("Compra local").assertIsDisplayed()
+        deviceSnapshot("menu")
+        androidx.test.espresso.Espresso.pressBack()
         compose.runOnIdle { assertFalse(WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView).isAppearanceLightStatusBars) }
         compose.onNodeWithText("Metas").performScrollTo().performClick()
         // Goals open straight on a unit; the header shows it with "Trocar unidade".
@@ -57,20 +71,20 @@ class DesignScreensTest {
         snapshot("goals")
         compose.onNodeWithContentDescription("Voltar").performClick()
         compose.onNodeWithText("Escala").performScrollTo().performClick()
-        compose.onNodeWithText("Heucilene Ribeiro", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Tiago", substring = true).assertExists()
         compose.onNodeWithText("Só a minha").performScrollTo().performClick()
         snapshot("schedule")
         compose.onNodeWithContentDescription("Voltar").performClick()
-        compose.onNodeWithText("Compra local").performScrollTo().performClick()
+        compose.openFromMenu("Compra local")
         snapshot("purchase")
         compose.onNodeWithContentDescription("Voltar").performClick()
-        compose.onNodeWithText("Contagem de estoque").performScrollTo().performClick()
+        compose.openFromMenu("Contagem de estoque")
         compose.onNodeWithText("Unidade de simulação").assertExists()
         snapshot("count-units")
         compose.onNodeWithText("Unidade de simulação").performScrollTo().performClick()
         snapshot("count")
         compose.onNodeWithText("Salvar e sair").performClick()
-        compose.onNodeWithText("Recebimento").performScrollTo().performClick()
+        compose.openFromMenu("Recebimento")
         compose.onNodeWithText("Unidade de simulação").assertExists()
         snapshot("receipt-list")
         compose.onNodeWithText("Unidade de simulação").performScrollTo().performClick()
@@ -78,7 +92,7 @@ class DesignScreensTest {
         compose.onNodeWithContentDescription("Voltar").performClick()
         compose.onNodeWithContentDescription("Voltar").performClick()
         // Signage: unit -> panel of the unit -> four-step walkthrough -> connected.
-        compose.onNodeWithText("Signage").performScrollTo().performClick()
+        compose.openFromMenu("Signage")
         compose.onNodeWithText("Unidade de simulação").performScrollTo().performClick()
         snapshot("signage-unit")
         compose.onNodeWithText("Adicionar tela").performClick()
@@ -93,8 +107,8 @@ class DesignScreensTest {
         compose.onNodeWithText("Tela 2 conectada em Unidade de simulação.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Voltar").performClick()
         compose.onNodeWithContentDescription("Voltar").performClick()
-        compose.onNodeWithContentDescription("Abrir perfil: foto, versão e sair").performClick()
-        compose.onNodeWithText("Heucilene Ribeiro").assertIsDisplayed()
+        compose.onNodeWithText("✎").performClick()
+        compose.onNodeWithText("Tiago Brasil").assertExists()
         compose.onNodeWithText("Sair da conta").performScrollTo().assertExists()
         snapshot("profile")
     }

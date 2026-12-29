@@ -671,6 +671,7 @@ api,src/app/api/goals/employee-goals/route.ts,,docs/engineering/flows/goals.md,C
 api,src/app/api/goals/schedule-shifts/route.ts,,docs/engineering/flows/goals.md,Leitura autenticada da escala oficial para distribuicao de metas por unidade e pessoas permitidas.
 api,src/app/api/goals/periods/[periodId]/status/route.ts,,docs/engineering/flows/goals.md,Encerra cancela ou reabre meta no servidor; relê escala e exclui cobertura externa antes de congelar prêmio.
 api,src/app/api/dp/mobile-schedule/route.ts,,docs/engineering/flows/collaborator-schedule.md,Escala publicada das unidades do proprio usuario para o aplicativo; mesma regra do portal do colaborador; GET sem escrita.
+api,src/app/api/mobile/payments/route.ts,,docs/engineering/access-and-privacy.md,Consulta de pagamentos no Coala Go com as permissoes financeiras da web; campos liberados e CPF mascarado; GET sem escrita.
 api,src/app/api/mobile/profile/route.ts,,docs/engineering/access-and-privacy.md,Cartao do proprio usuario (nome cargo foto) e modulos do aplicativo liberados pelo perfil; GET sem escrita.
 api,src/app/api/mobile/profile/photo/route.ts,,docs/engineering/access-and-privacy.md,Troca da propria foto de perfil pelo aplicativo no mesmo caminho e campo do perfil web; imagem validada por conteudo.
 api,src/app/api/signage/mobile/route.ts,,docs/engineering/flows/signage.md,Unidades e telas do escopo do usuario para o modulo Signage do aplicativo; exige app.signage.manage; GET sem escrita e sem codigo de acesso.

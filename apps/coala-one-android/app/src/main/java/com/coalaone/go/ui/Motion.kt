@@ -150,6 +150,11 @@ val LocalMotionEnabled = staticCompositionLocalOf { true }
                     drawRoundRect(Tokens.indigo, Offset(4f, 7f), Size(36f, 25f), androidx.compose.ui.geometry.CornerRadius(3f), style = stroke)
                     line(22f, 32f, 22f, 38f, Tokens.indigo); line(14f, 38f, 30f, 38f, Tokens.indigo)
                 }
+                "payments" -> {
+                    drawRoundRect(Tokens.indigo, Offset(5f, 11f), Size(34f, 22f), androidx.compose.ui.geometry.CornerRadius(3f), style = stroke)
+                    drawCircle(Tokens.accent, 5f, Offset(22f, 22f), style = stroke)
+                    line(10f, 22f, 12f, 22f, Tokens.indigo); line(32f, 22f, 34f, 22f, Tokens.indigo)
+                }
                 "biometric" -> {
                     val pulse = if (animated) 1f + .15f * sin(phase * 2 * Math.PI.toFloat()) else 1f
                     if (animated) drawCircle(Tokens.pink.copy(alpha = .5f * (1 - phase)), 20f * (1 + .5f * phase), Offset(22f, 22f), style = Stroke(1f))
