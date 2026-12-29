@@ -66,6 +66,28 @@ export async function listPaymentRequests(limit = 100) {
   return snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as BankPaymentRequest));
 }
 
+/** Every request in one of the given statuses; no ordering, so the automatic single-field index serves it. */
+export async function listPaymentRequestsInStatuses(statuses: BankPaymentRequestStatus[], limit = 500) {
+  const snapshot = await financialDbAdmin.collection("bankPaymentRequests").where("status", "in", statuses).limit(limit).get();
+  return snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as BankPaymentRequest));
+}
+
+/**
+ * Settled requests whose beneficiary still needs a look: their status is no longer open, so the
+ * status query misses them. The caller classifies; these single-field queries only find candidates.
+ */
+export async function listPaymentRequestsForBeneficiaryReview(limit = 500) {
+  const collection = financialDbAdmin.collection("bankPaymentRequests");
+  const snapshots = await Promise.all([
+    collection.where("beneficiaryVerificationStatus", "in", ["divergent", "unavailable"]).limit(limit).get(),
+    collection.where("lastError.code", "==", "BANK_RECONCILIATION_DIVERGENCE").limit(limit).get(),
+  ]);
+  return {
+    requests: snapshots.flatMap((snapshot) => snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as BankPaymentRequest))),
+    truncated: snapshots.some((snapshot) => snapshot.size >= limit),
+  };
+}
+
 export async function addPaymentEvent(requestId: string, type: string, actor: PaymentActor | "system", data: Record<string, unknown> = {}, eventId: string = randomUUID()) {
   const at = new Date().toISOString();
   await paymentRequestRef(requestId).collection("events").doc(eventId).create({

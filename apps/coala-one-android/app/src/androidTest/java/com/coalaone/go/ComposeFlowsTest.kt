@@ -42,7 +42,7 @@ class ComposeFlowsTest {
     }
     @Test fun simulatedStockCountCompletesAndCancellationRequiresConfirmation() {
         compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
-        compose.onNodeWithText("Contagem de estoque").performScrollTo().performClick()
+        compose.openFromMenu("Contagem de estoque")
         compose.onNodeWithText("Unidade de simulação").performScrollTo().performClick()
         compose.onAllNodesWithContentDescription("Saída do turno").onFirst().performScrollTo().performTextInput("1")
         compose.onNodeWithText("Próximo").performClick()
@@ -58,7 +58,7 @@ class ComposeFlowsTest {
     }
     @Test fun receiptDivergenceIsBlockedThenExplainedAndConfirmed() {
         compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
-        compose.onNodeWithText("Recebimento").performScrollTo().performClick()
+        compose.openFromMenu("Recebimento")
         compose.onNodeWithText("Unidade de simulação").performScrollTo().performClick()
         compose.onAllNodesWithContentDescription("Recebido").onFirst().performScrollTo().performTextReplacement("0")
         compose.onNodeWithText("Confirmar recebimento").performClick()
@@ -77,8 +77,8 @@ class ComposeFlowsTest {
         try {
             Intents.intending(IntentMatchers.hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri)))
             compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
-            compose.onNodeWithText("Compra local").performScrollTo().performClick()
-            compose.onNodeWithText("Unidade de simulação").performScrollTo().performClick()
+            compose.openFromMenu("Compra local")
+            compose.onNode(hasText("Unidade de simulação") and hasText("aguardando nota", substring = true)).performScrollTo().performClick()
             compose.onNodeWithText("Motivo: Compra de gelo").performScrollTo().performClick()
             compose.onNodeWithText("Arquivo").performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(hasText("1 DE 1")).fetchSemanticsNodes().isNotEmpty() }
@@ -97,7 +97,7 @@ class ComposeFlowsTest {
     }
     @Test fun historicalWithdrawalLoadsPastEmptyCursorPageAndKeepsDecemberFifth() {
         compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
-        compose.onNodeWithText("Compra local").performScrollTo().performClick()
+        compose.openFromMenu("Compra local")
         compose.onAllNodesWithText("Unidade de simulação").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("Data da sangria (DD/MM/AAAA)").performScrollTo().performTextInput("05/12/2026")
         compose.onNodeWithText("Buscar nessa data").performScrollTo().performClick()
@@ -114,7 +114,7 @@ class ComposeFlowsTest {
         try {
             Intents.intending(IntentMatchers.hasAction(Intent.ACTION_OPEN_DOCUMENT)).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri)))
             compose.onNodeWithText("Explorar simulação").performScrollTo().performClick()
-            compose.onNodeWithText("Compra local").performScrollTo().performClick()
+            compose.openFromMenu("Compra local")
             compose.onNodeWithText("Recurso da empresa").performScrollTo().performClick()
             compose.onAllNodesWithText("Arquivo").onFirst().performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodes(hasText("1 DE 2")).fetchSemanticsNodes().isNotEmpty() }
