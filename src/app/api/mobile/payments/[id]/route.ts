@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { mobilePaymentDetail, mobilePaymentEnforcer } from "@/features/financial/payment-requests/mobile-actions.server";
+import { loadMobileExpenseContexts } from "@/features/financial/payment-requests/mobile-context.server";
 import { defineSecurityContract } from "@/lib/security/route-contract";
 import { secureRoute } from "@/lib/security/secure-route.server";
 
@@ -26,5 +27,7 @@ export const GET = secureRoute({
   observability: { source: "api-financial", operation: "mobile-read-payment" },
 }, async ({ security }) => {
   const headers = { "Cache-Control": "private, no-store" };
-  return NextResponse.json(mobilePaymentDetail(security.resource, security.actor), { headers });
+  const { resource, actor } = security;
+  const contexts = await loadMobileExpenseContexts([resource.expenseId], actor.workspace_id);
+  return NextResponse.json(mobilePaymentDetail(resource, actor, contexts.get(resource.expenseId ?? "")), { headers });
 });

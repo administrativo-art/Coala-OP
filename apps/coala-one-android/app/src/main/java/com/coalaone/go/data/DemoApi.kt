@@ -116,10 +116,11 @@ import javax.inject.Singleton
         })
     }
     private val demoPayments = mutableListOf(
-        PaymentItem("demo-1", "send", "Pronto para enviar", "barcode", 1250.0, "Boleto de simulação · gelo", "2026-12-30", "2026-12-30", null, "22.222.222/0001-22", "Empresa de simulação", "11.111.111/0004-91", "2026-12-20T12:00:00Z"),
-        PaymentItem("demo-2", "send", "Aguarda autorização", "pix", 350.5, "Pix de simulação · manutenção", null, null, "Fornecedor de simulação", "33.333.333/0001-33", "Empresa de simulação", "11.111.111/0004-91", "2026-12-21T12:00:00Z"),
-        PaymentItem("demo-3", "bank", "Aguarda aprovação no banco", "pix", 980.0, "Pix de simulação · embalagens", null, "2026-12-29", "Fornecedor de simulação", "33.333.333/0001-33", createdAt = "2026-12-18T12:00:00Z"),
-        PaymentItem("demo-4", "paid", "Pago", "barcode", 410.0, "Boleto de simulação · internet", "2026-12-15", createdAt = "2026-12-10T12:00:00Z", paidAt = "2026-12-15T12:00:00Z"),
+        PaymentItem("demo-1", "send", "Pronto para enviar", "barcode", 1250.0, "Boleto de simulação · gelo", "2026-12-30", "2026-12-30", null, "22.222.222/0001-22", "Empresa de simulação", "11.111.111/0004-91", "2026-12-20T12:00:00Z", status = "ready_to_submit", origin = "Caixa de cobranças", units = listOf("Quiosque de simulação"), category = "Insumos", competence = "2026-12", supplier = "Fornecedor de gelo de simulação"),
+        PaymentItem("demo-2", "send", "Aguarda autorização", "pix", 350.5, "Pix de simulação · manutenção", null, null, "Fornecedor de simulação", "33.333.333/0001-33", "Empresa de simulação", "11.111.111/0004-91", "2026-12-21T12:00:00Z", status = "awaiting_financial_authorization", origin = "Despesa", units = listOf("Quiosque A", "Quiosque B"), category = "Manutenção", competence = "2026-12"),
+        PaymentItem("demo-3", "bank", "Aguarda aprovação no banco", "pix", 980.0, "Pix de simulação · embalagens", null, "2026-12-29", "Fornecedor de simulação", "33.333.333/0001-33", createdAt = "2026-12-18T12:00:00Z", status = "awaiting_bank_approval", origin = "Despesa", units = listOf("Quiosque de simulação"), category = "Embalagens", competence = "2026-12"),
+        PaymentItem("demo-4", "paid", "Pago", "barcode", 410.0, "Boleto de simulação · internet", "2026-12-15", createdAt = "2026-12-10T12:00:00Z", paidAt = "2026-12-15T12:00:00Z", status = "paid", origin = "Despesa", units = listOf("Quiosque A"), category = "Internet", competence = "2026-11"),
+        PaymentItem("demo-5", "attention", "Falha / revisão", "barcode", 270.45, "Plano de simulação", "2026-12-20", createdAt = "2026-12-12T12:00:00Z", status = "failed", origin = "Despesa", units = listOf("Quiosque A"), category = "Plano odontológico", competence = "2026-12", supplier = "Operadora de simulação", attentionReason = "O banco recusou: pagamento já efetuado para este título."),
     )
     private val demoActions = mutableMapOf("demo-1" to listOf("submit"), "demo-2" to listOf("authorize"))
     override suspend fun payments(scope: String?) = PaymentList(demoPayments.filter { scope != "open" || it.group == "send" })

@@ -11,7 +11,7 @@ import { assertMobileAppAttested } from "@/lib/security/mobile-app-attestation.s
 import { defineSecurityEnforcer } from "@/lib/security/enforcer";
 import { requireRouteUser } from "@/lib/security/route-access.server";
 import { WORKSPACE_ID } from "@/lib/workspace";
-import { canViewMobilePayments, mobilePaymentActions, toMobilePayment, type MobilePaymentAction } from "./mobile-view";
+import { canViewMobilePayments, mobilePaymentActions, toMobilePayment, type MobileExpenseContext, type MobilePaymentAction } from "./mobile-view";
 import { authorizePaymentRequest, submitPaymentRequest } from "./service.server";
 import type { BankPaymentRequest } from "./types";
 import { loadPaymentRequestForAction } from "./workspace-scope.server";
@@ -29,8 +29,9 @@ export function mobilePaymentVersion(request: BankPaymentRequest) {
     request.barcodeSnapshot ?? null, request.pixCopyPasteSnapshot ?? null])).digest("hex");
 }
 
-export function mobilePaymentDetail(request: BankPaymentRequest, actor: ServerUserContext) {
-  return { payment: toMobilePayment(request), version: mobilePaymentVersion(request), actions: mobilePaymentActions(request, actor, { interConfigured: isInterConfigured(), today: today() }) };
+/** The expense context is only for reading: the version never depends on it. */
+export function mobilePaymentDetail(request: BankPaymentRequest, actor: ServerUserContext, context?: MobileExpenseContext) {
+  return { payment: toMobilePayment(request, context), version: mobilePaymentVersion(request), actions: mobilePaymentActions(request, actor, { interConfigured: isInterConfigured(), today: today() }) };
 }
 
 export function mobilePaymentEnforcer(id: string, operation: "read" | "authorize" | "submit") {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { canViewMobilePayments, MOBILE_FAILED_STATUSES, MOBILE_SEND_STATUSES, mobilePaymentsFor } from "@/features/financial/payment-requests/mobile-view";
+import { loadMobileExpenseContexts } from "@/features/financial/payment-requests/mobile-context.server";
+import { canViewMobilePayments, MOBILE_FAILED_STATUSES, MOBILE_SEND_STATUSES, mobilePaymentsFor, mobileRequestsFor } from "@/features/financial/payment-requests/mobile-view";
 import { listPaymentRequests, listPaymentRequestsForBeneficiaryReview, listPaymentRequestsInStatuses } from "@/features/financial/payment-requests/repository.server";
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { AppError } from "@/lib/observability";
@@ -55,9 +56,12 @@ export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
   const [send, failed, review, recent] = await Promise.all([listPaymentRequestsInStatuses(MOBILE_SEND_STATUSES, limit),
     listPaymentRequestsInStatuses(MOBILE_FAILED_STATUSES, limit), listPaymentRequestsForBeneficiaryReview(limit),
     openOnly ? [] : listPaymentRequests()]);
+  const requests = mobileRequestsFor([...recent, ...send, ...failed, ...review.requests], security.actor.workspace_id, WORKSPACE_ID);
+  // The home screen only counts: it does not pay for the expense reads.
+  const contexts = openOnly ? new Map() : await loadMobileExpenseContexts(requests.map((request) => request.expenseId), security.actor.workspace_id);
   return NextResponse.json(
     // At a limit something may be missing: the app says so and never claims "em dia".
-    { payments: mobilePaymentsFor([...recent, ...send, ...failed, ...review.requests], security.actor.workspace_id, WORKSPACE_ID),
+    { payments: mobilePaymentsFor(requests, security.actor.workspace_id, WORKSPACE_ID, contexts),
       truncated: send.length >= limit || failed.length >= limit || review.truncated },
     { headers: { "Cache-Control": "private, no-store" } },
   );
