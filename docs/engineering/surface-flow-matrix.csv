@@ -763,3 +763,6 @@ api,src/app/api/treinamento/quiz/attempts/[attemptId]/submit/route.ts,,docs/engi
 api,src/app/api/treinamento/quiz/sessions/route.ts,,docs/engineering/flows/training-quiz.md,POST cria e conduz sessões por turno com organizador autenticado e diretório restrito.
 api,src/app/api/treinamento/quiz/ranking/route.ts,,docs/engineering/flows/training-quiz.md,GET ranking de ate 100 colaboradores; secureRoute active-user; sem escrita.
 page,src/app/treinamento/quiz/page.tsx,,docs/engineering/flows/training-quiz.md,Entrada externa classificada no external-page-map; acesso livre a colaborador autenticado.
+api,src/app/api/mobile/payments/[id]/route.ts,,docs/engineering/flows/payment-requests.md,Detalhe de um pagamento no Coala Go com as acoes permitidas; GET sem escrita.
+api,src/app/api/mobile/payments/[id]/authorize/route.ts,,docs/engineering/flows/payment-requests.md,Autorizacao financeira pelo Coala Go com a permissao da web e atestacao; rescisao e ASO enviam ao banco.
+api,src/app/api/mobile/payments/[id]/submit/route.ts,,docs/engineering/flows/payment-requests.md,Envio ao Banco Inter pelo Coala Go com a permissao da web e atestacao; efeito externo.
