@@ -11,15 +11,45 @@ const date = "2026-11-10", owned = [], units = [], users = [], originalFetch = g
 const env = { PDVLEGAL_COD_EMPRESA: "demo", PDVLEGAL_TOKEN: "demo", PDVLEGAL_USERNAME: "demo", PDVLEGAL_PASSWORD: "demo", COUNT_FOR_DEPOSIT_WRITES_ENABLED: "true" };
 const beforeEnv = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
 Object.assign(process.env, env);
+const providerUsers = [41, 42, 43].map(codigo => ({
+  codigo,
+  nome: "Demo",
+  codFilial: 101,
+  ativo: true,
+}));
 globalThis.fetch = async (input, init) => {
-  const url = String(input);
-  if (url.startsWith("https://api.tabletcloud.com.br")) {
-    if (url.endsWith("/token")) return Response.json({ access_token: "demo" });
-    if (url.endsWith("/usuariopdv/get")) return Response.json([41,42,43].map(codigo => ({ codigo, nome: "Demo", codFilial: 101, ativo: true })));
-    throw Error("Unexpected mocked provider endpoint");
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.origin !== "https://api.tabletcloud.com.br") return originalFetch(input, init);
+
+  if (url.pathname.endsWith("/token")) return Response.json({ access_token: "demo" });
+  if (url.pathname.endsWith("/usuariopdv/get")) return Response.json(providerUsers);
+
+  const scope = url.pathname.match(/\/(conferenciacaixa|cupom)\/get\/(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})\/(\d+)$/);
+  if (!scope) throw new Error("Unexpected mocked provider route");
+  const [, endpoint, from, to, branchId] = scope;
+  assert.equal(from, to);
+  const operators = providerUsers.filter(user => user.codFilial === Number(branchId));
+  if (endpoint === "cupom") {
+    return Response.json(operators.map(user => ({
+      codcupom: user.codigo,
+      usuariorecebimento_id: user.codigo,
+      terminal_id: "T",
+      dtrecebimento: `${from}T15:00:00`,
+      valortotal: 81,
+      formaPgtos: [{ nome: "DINHEIRO", valortotal: 81 }],
+    })));
   }
-  return originalFetch(input, init);
+  return Response.json(operators.map(user => ({
+    codigo: user.codigo,
+    codloja: user.codFilial,
+    codusuario: user.codigo,
+    terminal_id: "T",
+    dt_inicial: `${from}T12:00:00`,
+    dt_final: `${from}T21:00:00`,
+    itens: [{ codformapgto: 1, descricaoformapgto: "DINHEIRO", valorpdv: 81, valorinformado: 81, diferenca: 0 }],
+  })));
 };
+
 async function fixture(name) {
   const unit = `deposit-precomposition-${name}`; units.push(unit);
   await main.collection("kiosks").doc(unit).set({ name: "Demo", pdvFilialId: "101" });
