@@ -25,6 +25,6 @@ export async function loadMobileExpenseContexts(expenseIds: (string | undefined)
 export async function loadMobilePayeeNames(requests: BankPaymentRequest[], workspaceId: string) {
   const wanted = new Set(requests.map(mobileBoletoCnpj).filter((cnpj): cnpj is string => Boolean(cnpj)));
   if (!wanted.size) return new Map<string, string>();
-  const entities = await dbAdmin.collection("entities").select("name", "document", "cnpj", "workspaceId").get();
+  const entities = await dbAdmin.collection("entities").select("name", "razao_social", "fantasyName", "document", "cnpj", "workspaceId").get();
   return mobileRegistryNames(entities.docs.map((entity) => entity.data()), wanted, workspaceId);
 }

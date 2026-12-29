@@ -128,7 +128,7 @@ export function mobileRegistryNames(rows: Record<string, unknown>[], wanted: Rea
   const found = new Map<string, Set<string>>();
   for (const row of rows) {
     const cnpj = (text(row.document) ?? text(row.cnpj) ?? "").replace(/\D/g, "");
-    const name = text(row.name);
+    const name = text(row.name) ?? text(row.razao_social) ?? text(row.fantasyName);
     if (!name || !wanted.has(cnpj) || (row.workspaceId && row.workspaceId !== workspaceId)) continue;
     found.set(cnpj, (found.get(cnpj) ?? new Set()).add(name));
   }
