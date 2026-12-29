@@ -64,7 +64,7 @@ test('Início relê relógio e turno por pessoa, e o tema visual segue a hora do
   assert.match(home, /val dataOwner = developerViewAs\.targetUserId \?: owner/);
   assert.match(home, /val state = profileState\.visibleFor\(dataOwner\)/);
   assert.match(home, /val visibleToday = today\.visibleFor\(dataOwner\)/);
-  assert.match(home, /val visiblePendingCount = if \(developerViewAs\.targetUserId == null\) pending\.size else 0/);
+  assert.match(home, /val visiblePendingCount = if \(developerViewAs\.targetUserId == null\) pending\.count \{ it\.awaitsUpload\(\) \} else 0/);
   assert.match(home, /homeTodos\(visibleModules, visibleToday, payroll, visiblePendingCount, viewing\)/);
   assert.match(home, /vm\.loadToday\(it, goalUnit, dataOwner, force = true\)/);
   assert.match(home, /Lifecycle\.Event\.ON_STOP\) paused = true/);
