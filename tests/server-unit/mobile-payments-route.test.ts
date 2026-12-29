@@ -24,6 +24,7 @@ test("rota de pagamentos do app exige atestação e permissão, valida o escopo,
       return handler({ security: await enforcer.enforce({ request: next }) });
     } },
     "@/features/financial/payment-requests/mobile-view": view,
+    "@/features/financial/payment-requests/mobile-context.server": { loadMobileExpenseContexts: async () => new Map(), loadMobilePayeeNames: async () => new Map() },
     "@/features/financial/payment-requests/repository.server": {
       listPaymentRequestsInStatuses: async (statuses: string[]) => statuses.includes("ready_to_submit")
         ? Array.from({ length: openCount }, (_, index) => request(`open-${index}`)) : [],

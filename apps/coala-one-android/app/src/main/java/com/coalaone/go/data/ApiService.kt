@@ -110,6 +110,8 @@ interface ApiService {
         @Query("view") view: String = "proof", @Query("cycleId") cycleId: String, @Query("source") source: String = "current",
         @Header("X-Coala-Local-Owner") expectedOwner: String): ResponseBody
     @GET("api/mobile/payments/{id}") suspend fun payment(@Path("id") id: String): PaymentDetailResponse
+    @GET("api/mobile/payments/{id}/bank-check") suspend fun paymentBankCheck(@Path("id") id: String): PaymentBankCheck
+    @Streaming @GET("api/mobile/payments/{id}/document") suspend fun paymentDocument(@Path("id") id: String): ResponseBody
     @POST("api/mobile/payments/{id}/authorize") suspend fun authorizePayment(@Path("id") id: String, @Body body: okhttp3.RequestBody): PaymentDetailResponse
     @POST("api/mobile/payments/{id}/submit") suspend fun submitPayment(@Path("id") id: String, @Body body: okhttp3.RequestBody): PaymentDetailResponse
 }

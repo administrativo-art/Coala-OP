@@ -23,6 +23,10 @@ function harness() {
     "@/lib/security/secure-route.server": { secureRoute: ({ enforcer }: any, handler: any) => async (request: Request, routeContext: unknown) =>
       handler({ security: await enforcer.enforce({ request, routeContext }) }) },
     "./mobile-view": view,
+    "@/features/financial/payment-requests/mobile-context.server": { loadMobileExpenseContexts: async () => new Map(), loadMobilePayeeNames: async () => new Map() },
+    "@/features/financial/payment-requests/mobile-boleto.server": { loadMobileBoletoDocument: async () => null,
+      readMobileBoletoDocument: async () => null,
+      checkMobileBoletoBank: async () => { state.calls.push("bank-check"); return { result: "clear", checkedAt: "2026-12-01T00:00:00Z" }; } },
     "./workspace-scope.server": { loadPaymentRequestForAction: async (id: string) => id === "p1" ? state.resource : null },
     "./service.server": {
       authorizePaymentRequest: async () => { state.calls.push("authorize"); if (state.fail) throw new Error("banco"); return { ...state.resource, status: "ready_to_submit" }; },
@@ -34,7 +38,8 @@ function harness() {
   const read = async (id = "p1") => (await module("").GET(new Request("https://demo.invalid/x"), context(id))).json();
   const post = async (operation: "authorize" | "submit", body?: unknown) =>
     (await module(`${operation}/`).POST(new Request("https://demo.invalid/x", { method: "POST", body: JSON.stringify(body ?? { version: (await read()).version }) }), context("p1"))).json();
-  return { state, read, post };
+  const get = async (path: "bank-check/" | "document/") => (await module(path).GET(new Request("https://demo.invalid/x"), context("p1"))).json();
+  return { state, read, post, get };
 }
 
 test("autorizar e enviar são dois passos, e cada um exige a própria permissão", async () => {
@@ -93,4 +98,16 @@ test("falha depois de chamar o banco vira resultado desconhecido", async () => {
   state.fail = true; state.resource = { ...base, status: "ready_to_submit" };
   await assert.rejects(post("submit"), /SUBMISSION_FAILED/);
   assert.deepEqual(state.calls, ["submit"]);
+});
+
+test("consulta ao Inter exige a permissão de envio e vale só para boleto; PDF ausente é recusado", async () => {
+  const { state, get } = harness();
+  state.resource = { ...base, status: "ready_to_submit" };
+  assert.equal((await get("bank-check/")).result, "clear");
+  state.submit = false;
+  await assert.rejects(get("bank-check/"), /FORBIDDEN/);
+  state.submit = true; state.resource = { ...base, paymentRail: "pix" };
+  await assert.rejects(get("bank-check/"), /NOT_BOLETO/);
+  await assert.rejects(get("document/"), /DOCUMENT_NOT_FOUND/);
+  assert.deepEqual(state.calls, ["bank-check"]);
 });

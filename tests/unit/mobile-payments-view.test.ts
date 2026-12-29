@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canViewMobilePayments, mobileDocument, mobileGroup, mobilePaymentsFor, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
+import { canViewMobilePayments, canViewMobileExpense, mobileBoletoCnpj, mobileDocument, mobileExpenseContext, mobileGroup, mobilePaymentsFor, mobileRegistryNames, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
 import type { BankPaymentRequest } from '../../src/features/financial/payment-requests/types';
 
 const boleto = {
@@ -51,6 +51,55 @@ test("documento de Pix já mascarado chega ao app e o conjunto de campos é fech
   const item = toMobilePayment({ id: "p", status: "ready_to_submit", sourceType: "expense_pix", amount: 1, description: "d", createdAt: "2026-12-01",
     beneficiarySnapshot: { name: "Sintético", document: "***.***.***-09" } } as never);
   assert.equal(item.payeeDocument, "***.***.***-09");
-  assert.deepEqual(Object.keys(item).sort(), ["amount", "createdAt", "description", "dueDate", "errorMessage", "group", "id", "paidAt",
-    "payeeDocument", "payeeName", "payerDocument", "payerName", "rail", "scheduledFor", "statusLabel"]);
+  assert.deepEqual(Object.keys(item).sort(), ["amount", "attentionReason", "category", "competence", "createdAt", "description", "dueDate",
+    "errorMessage", "group", "id", "origin", "paidAt", "payeeDocument", "payeeName", "payeeNote", "payerDocument", "payerName", "rail",
+    "scheduledFor", "statementMatched", "status", "statusLabel", "supplier", "units"]);
+});
+
+test('a unidade vem do rateio, das pessoas ou do centro, sem nome de colaborador', () => {
+  const split = mobileExpenseContext({ isApportioned: true, apportionments: [{ resultCenter: 'Quiosque A' }, { resultCenterName: 'Quiosque B' }] });
+  assert.deepEqual(split.units, ['Quiosque A', 'Quiosque B']);
+  const people = mobileExpenseContext({ accountPlanName: 'Plano odontológico', provisionCompetence: '2026-10',
+    personAllocations: [{ employeeName: 'Pessoa Sintética', resultCenter: 'Quiosque A' }, { employeeName: 'Outra', resultCenter: 'Quiosque A' }] });
+  assert.deepEqual(people, { units: ['Quiosque A'], category: 'Plano odontológico', competence: '2026-10', supplier: null });
+  const single = mobileExpenseContext({ resultCenterName: 'Quiosque C', referenceResultCenterName: 'Centro administrativo', competenceMonth: '2026-12' });
+  assert.deepEqual(single.units, ['Quiosque C']);
+  assert.deepEqual(mobileExpenseContext({ referenceResultCenterName: 'Centro administrativo' }).units, []);
+});
+
+test('o contexto da despesa não muda o favorecido e não vaza nome de colaborador', () => {
+  const context = mobileExpenseContext({ supplier: 'Fornecedor na despesa', personAllocations: [{ employeeName: 'Pessoa Sintética', resultCenter: 'A' }] });
+  const [item] = mobilePaymentsFor([{ ...boleto, expenseId: 'x' }], 'w', 'w', new Map([['x', context]]));
+  assert.equal(item.payeeName, null);
+  assert.equal(item.supplier, 'Fornecedor na despesa');
+  assert.equal(item.origin, 'Despesa');
+  assert.doesNotMatch(JSON.stringify(item), /Pessoa Sintética/);
+});
+
+test('atenção explica o motivo; fora de atenção não há motivo', () => {
+  assert.equal(toMobilePayment({ ...boleto, status: 'failed' } as BankPaymentRequest).attentionReason, 'O envio falhou. Revise no Coala One.');
+  assert.equal(toMobilePayment({ ...boleto, status: 'failed', lastError: { safeMessage: 'Recusa sintética' } } as never).attentionReason, 'Recusa sintética');
+  assert.equal(toMobilePayment(boleto).attentionReason, null);
+});
+
+test('pessoa declarada sem CPF leva a nota de titularidade', () => {
+  const item = toMobilePayment({ ...boleto, status: 'paid', beneficiarySnapshot: { name: 'Sintética', identityKind: 'operator_declared_person' } } as never);
+  assert.match(item.payeeNote!, /não verificou a titularidade/);
+});
+
+test("nome do favorecido do boleto vem do cadastro só por CNPJ exato e sem ambiguidade", () => {
+  const wanted = new Set(["22222222000122"]);
+  const row = (name: string, document = "22.222.222/0001-22", extra = {}) => ({ name, document, ...extra });
+  assert.equal(mobileRegistryNames([row("Imobiliária"), row("Outra", "33333333000133")], wanted, "w").get("22222222000122"), "Imobiliária");
+  assert.equal(mobileRegistryNames([row("Imobiliária"), row("Homônima")], wanted, "w").size, 0);
+  assert.equal(mobileRegistryNames([row("Alheia", "22222222000122", { workspaceId: "outro" })], wanted, "w").size, 0);
+  assert.equal(mobileBoletoCnpj({ barcodeSnapshot: { beneficiaryDocument: "12345678901" } } as any), null);
+});
+
+test("dados da despesa só para quem vê despesas, e o fornecedor só em boleto", () => {
+  assert.equal(canViewMobileExpense({ permissions: { financial: { view: true } } }), false);
+  assert.equal(canViewMobileExpense({ permissions: { financial: { view: true, expenses: { view: true } } } }), true);
+  const context = { units: [], category: null, competence: null, supplier: "Pessoa Sintética" };
+  assert.equal(toMobilePayment({ ...boleto, paymentRail: "pix", barcodeSnapshot: undefined } as unknown as BankPaymentRequest, context).supplier, null);
+  assert.equal(toMobilePayment(boleto, context).supplier, "Pessoa Sintética");
 });
