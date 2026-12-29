@@ -1,19 +1,9 @@
 package com.coalaone.go.ui
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.coalaone.go.data.ApiRepository
 import com.coalaone.go.data.AppFailure
 import com.coalaone.go.data.ErrorCategory
+import com.coalaone.go.data.PaymentBankCheck
 import com.coalaone.go.data.Errors
 import com.coalaone.go.data.PaymentItem
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -24,6 +14,11 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import kotlinx.coroutines.flow.asStateFlow
 import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import javax.inject.Inject
 
@@ -31,10 +26,49 @@ fun paymentMoney(value: Double): String = NumberFormat.getCurrencyInstance(Local
 
 private fun paymentDate(value: String?): String? = value?.takeIf { it.length >= 10 }?.let { "${it.substring(8, 10)}/${it.substring(5, 7)}/${it.substring(0, 4)}" }
 
+fun paymentTitle(item: PaymentItem): String = item.payeeName ?: item.supplier ?: item.description.ifBlank { "Pagamento" }
+
+/** What it is for and where: "Aluguel · Quiosque Shopping do Automóvel". */
+fun paymentSubject(item: PaymentItem): String {
+    val where = when (item.units.size) { 0 -> null; 1 -> item.units.first(); else -> "${item.units.size} unidades" }
+    return listOfNotNull(item.category, where).joinToString(" · ").ifBlank { item.description }
+}
+
+fun paymentRelative(value: String?, today: LocalDate): String? {
+    val date = value?.takeIf { it.length >= 10 }?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() } ?: return null
+    return when (val days = ChronoUnit.DAYS.between(today, date)) {
+        0L -> "hoje"; 1L -> "amanhã"; -1L -> "ontem"
+        else -> if (days > 0) "em $days dias" else "há ${-days} dias"
+    }
+}
+
+/** "Vence amanhã", "Venceu há 9 dias" or, once paid, the payment date. */
+fun paymentDueLine(item: PaymentItem, today: LocalDate, separator: String = " · "): String? {
+    paymentDate(item.paidAt)?.let { return "Pago em $it" }
+    val date = paymentDate(item.dueDate) ?: return null
+    val relative = paymentRelative(item.dueDate, today) ?: return "Vence $date"
+    val verb = if (relative == "ontem" || relative.startsWith("há")) "Venceu" else "Vence"
+    return "$verb $relative$separator$date"
+}
+
+fun paymentCompetence(value: String?): String? {
+    val month = value?.let { runCatching { YearMonth.parse(it) }.getOrNull() } ?: return value
+    return month.format(DateTimeFormatter.ofPattern("MMMM 'de' yyyy", Locale.forLanguageTag("pt-BR"))).replaceFirstChar { it.uppercase() }
+}
+
+/** What still has to leave the account: a payment already made never enters the total. */
+fun paymentsOutstanding(items: List<PaymentItem>): Double = items.filter { it.status != "paid" }.sumOf { it.amount }
+
+private fun paymentDay(): LocalDate = LocalDate.now(ZoneId.of("America/Fortaleza"))
+
+private fun paymentDocumentLabel(document: String) = if ('/' in document) "CNPJ $document" else "CPF $document"
+
 /** null payments = not loaded yet or the read failed; an empty list is only shown after an answer. */
-data class PaymentsState(val owner: String? = null, val payments: List<PaymentItem>? = null, val truncated: Boolean = false)
+data class PaymentsState(val owner: String? = null, val payments: List<PaymentItem>? = null, val truncated: Boolean = false,
+    val checks: Map<String, PaymentBankCheck> = emptyMap())
 /** The open payment as last read by id. [confirming] is the action awaiting the second tap. */
-data class PaymentOpen(val id: String, val item: PaymentItem? = null, val actions: List<String> = emptyList(), val confirming: String? = null, val version: String = "")
+data class PaymentOpen(val id: String, val item: PaymentItem? = null, val actions: List<String> = emptyList(), val confirming: String? = null,
+    val version: String = "", val hasDocument: Boolean = false)
 
 private const val UNKNOWN_RESULT = "Não sabemos se o pedido foi concluído. Confira a situação antes de tentar de novo."
 
@@ -53,19 +87,78 @@ fun paymentActionLabel(action: String) = when (action) { "authorize" -> "Autoriz
 
 /** What the person reads before the second tap: amount, payee, due date and what it really does. */
 fun paymentConfirmation(action: String, item: PaymentItem): String {
-    val who = listOfNotNull(paymentMoney(item.amount), item.payeeName ?: item.description, paymentDate(item.dueDate)?.let { "vence $it" }).joinToString(" · ")
+    // The second tap names only who the payment itself names; the expense is said apart, as such.
+    val reference = if (item.payeeName != null) null else "Na despesa: ${item.supplier ?: item.description}"
+    val who = listOfNotNull(paymentMoney(item.amount), item.payeeName ?: "favorecido sem nome no boleto", item.payeeDocument, paymentDate(item.dueDate)?.let { "vence $it" }).joinToString(" · ")
     val effect = if (action == "authorize") "Registra a autorização financeira no Coala. O envio ao banco é o passo seguinte."
         else "Pode efetuar ou agendar o pagamento. Só há aprovação no Inter se a conta exigir dupla aprovação."
-    return "$who\n$effect"
+    return listOfNotNull(who, reference, effect).joinToString("\n")
 }
+
+/** The situations the list can be narrowed to, in the order a payment goes through them. */
+val paymentFilters = listOf("ready" to "Para enviar", "attention" to "Em atenção", "approval" to "Aguardando aprovação no Inter",
+    "scheduled" to "Agendado no Inter", "processing" to "Processando", "statement" to "Aguardando extrato", "paid" to "Pago",
+    "rejected" to "Recusado pelo Inter", "closed" to "Encerrados")
+
+/** Every payment falls in exactly one filter. */
+fun paymentBucket(item: PaymentItem): String = when {
+    item.group == "closed" -> "closed"
+    item.status == "rejected" || item.status == "approval_expired" -> "rejected"
+    item.group == "attention" -> "attention"
+    item.group == "send" -> "ready"
+    item.status == "scheduled" -> "scheduled"
+    item.status == "processing" -> "processing"
+    item.status == "awaiting_statement" -> "statement"
+    item.group == "paid" -> "paid"
+    else -> "approval"
+}
+
+/** The day a payment sits on: when it was paid, else when it is asked for, else when it is due. */
+fun paymentListDate(item: PaymentItem): LocalDate? = (item.paidAt ?: item.scheduledFor ?: item.dueDate)
+    ?.takeIf { it.length >= 10 }?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+
+private fun plain(value: String) = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
+
+/** "Valor ou favorecido": numbers look at the amount, words at who and what. */
+fun paymentMatches(item: PaymentItem, query: String): Boolean {
+    val who = plain((listOfNotNull(paymentTitle(item), item.payeeName, item.supplier, item.description, item.category, item.payeeDocument) + item.units).joinToString(" "))
+    val amount = String.format(Locale.US, "%.2f", item.amount).filter { it.isDigit() }
+    return plain(query).replace("r$", "").split(' ').filter { it.isNotBlank() }.all { term ->
+        val digits = term.filter { it.isDigit() }
+        if (digits.isNotEmpty() && term.all { it.isDigit() || it == '.' || it == ',' }) amount.contains(digits) else who.contains(term)
+    }
+}
+
+/** One month of the chosen situations; a payment without any date is never hidden by the month. */
+fun paymentsShown(items: List<PaymentItem>, filters: Set<String>, month: YearMonth, query: String): List<PaymentItem> =
+    items.filter { item -> paymentBucket(item) in filters && paymentMatches(item, query) && paymentListDate(item).let { it == null || YearMonth.from(it) == month } }
+        .sortedWith(compareBy({ paymentListDate(it) ?: LocalDate.MAX }, { paymentTitle(it) }))
+
+/** What still asks for the person in other months, so changing the month never hides it. */
+fun paymentsElsewhere(items: List<PaymentItem>, filters: Set<String>, month: YearMonth): List<Pair<YearMonth, Int>> =
+    items.filter { paymentBucket(it) in filters && paymentBucket(it) in setOf("ready", "attention", "rejected") }
+        .mapNotNull { paymentListDate(it)?.let(YearMonth::from) }.filter { it != month }
+        .groupingBy { it }.eachCount().toList().sortedBy { it.first }
+
+/** What still asks for the person but the chosen filters leave out. */
+fun paymentsFilteredOut(items: List<PaymentItem>, filters: Set<String>): List<Pair<String, Int>> =
+    listOf("ready", "attention", "rejected").filter { it !in filters }
+        .map { bucket -> bucket to items.count { paymentBucket(it) == bucket } }.filter { it.second > 0 }
+
+/** A boleto is only sent after Inter answered that it has nothing for that line. */
+fun paymentNeedsCheck(item: PaymentItem, action: String) = item.rail == "barcode" && action != "authorize"
 
 @HiltViewModel class PaymentsViewModel @Inject constructor(private val repository: ApiRepository) : FeedbackViewModel() {
     private val mutable = MutableStateFlow(PaymentsState())
     val state = mutable.asStateFlow()
+    private val checkedVersions = mutableMapOf<String, String>()
     private val opened = MutableStateFlow<PaymentOpen?>(null)
     val open = opened.asStateFlow()
+    private val pdf = MutableStateFlow<ByteArray?>(null)
+    val document = pdf.asStateFlow()
 
     fun close() { if (!feedback.value.busy) opened.value = null }
+    fun closeDocument() { pdf.value = null }
     fun show(id: String) {
         // Opening during a refresh would skip the read and leave the detail without actions.
         if (feedback.value.busy) return
@@ -74,8 +167,28 @@ fun paymentConfirmation(action: String, item: PaymentItem): String {
     }
     private suspend fun read(id: String) {
         val answer = repository.api.payment(id)
-        if (opened.value?.id == id) opened.value = PaymentOpen(id, answer.payment, answer.actions, version = answer.version)
-        mutable.value = mutable.value.copy(payments = mutable.value.payments?.map { if (it.id == id) answer.payment else it })
+        if (opened.value?.id == id) opened.value = PaymentOpen(id, answer.payment, answer.actions, version = answer.version, hasDocument = answer.hasDocument)
+        // A payment that changed has to be asked about again.
+        val checks = if (checkedVersions[id]?.let { it != answer.version } == true) mutable.value.checks - id else mutable.value.checks
+        mutable.value = mutable.value.copy(payments = mutable.value.payments?.map { if (it.id == id) answer.payment else it }, checks = checks)
+    }
+    private fun checked(id: String, check: PaymentBankCheck) { mutable.value = mutable.value.copy(checks = mutable.value.checks + (id to check)) }
+    fun lookup() {
+        val id = opened.value?.id ?: return
+        val version = opened.value?.version.orEmpty()
+        run {
+            checkedVersions[id] = version
+            checked(id, PaymentBankCheck("loading"))
+            try { checked(id, repository.api.paymentBankCheck(id)) }
+            catch (cause: Exception) {
+                checked(id, PaymentBankCheck("unavailable"))
+                if (cause is CancellationException) throw cause
+            }
+        }
+    }
+    fun openDocument() {
+        val id = opened.value?.id ?: return
+        run { pdf.value = repository.api.paymentDocument(id).use { it.bytes() } }
     }
     /** Reads again before asking: the confirmation never shows a stale amount. */
     fun ask(action: String) {
@@ -83,7 +196,9 @@ fun paymentConfirmation(action: String, item: PaymentItem): String {
         run {
             read(id)
             val current = opened.value ?: return@run
-            if (action in current.actions) opened.value = current.copy(confirming = action)
+            val item = current.item ?: return@run
+            if (action in current.actions && (!paymentNeedsCheck(item, action) || mutable.value.checks[id]?.result == "clear"))
+                opened.value = current.copy(confirming = action)
         }
     }
     fun cancel() { opened.value = opened.value?.copy(confirming = null) }
@@ -99,17 +214,20 @@ fun paymentConfirmation(action: String, item: PaymentItem): String {
                 val body = paymentBody(current.version)
                 if (action == "submit") repository.api.submitPayment(current.id, body) else repository.api.authorizePayment(current.id, body)
                 read(current.id)
+                // Sent: back to the list, with the notice.
+                if (action != "authorize") opened.value = null
             } catch (cause: Exception) {
                 if (cause is CancellationException) throw cause
                 // Anything but success is unknown until the server says otherwise: read, never resend.
                 val server = (Errors.withServerMessage(cause) as? AppFailure)?.message
+                mutable.value = mutable.value.copy(checks = mutable.value.checks - current.id)
                 try { read(current.id) } catch (again: Exception) { if (again is CancellationException) throw again }
                 throw AppFailure(ErrorCategory.CONFLICT, false, server ?: UNKNOWN_RESULT)
             }
         }
     }
     fun load(owner: String) {
-        if (mutable.value.owner != owner) { mutable.value = PaymentsState(owner); opened.value = null }
+        if (mutable.value.owner != owner) { mutable.value = PaymentsState(owner); opened.value = null; pdf.value = null }
         run {
             try {
                 val answer = repository.api.payments()
@@ -120,85 +238,5 @@ fun paymentConfirmation(action: String, item: PaymentItem): String {
                 throw cause
             }
         }
-    }
-}
-
-private val filters = listOf("send" to "A enviar", "attention" to "Atenção", "bank" to "No banco", "paid" to "Pagos", "closed" to "Encerrados")
-
-/** One filter, narrowed by the search; what is still to send goes by due date, undated last. */
-fun paymentsShown(items: List<PaymentItem>, filter: String, query: String): List<PaymentItem> {
-    val term = query.trim()
-    val shown = items.filter { it.group == filter && (term.isEmpty() ||
-        listOfNotNull(it.description, it.payeeName, it.payeeDocument).any { text -> text.contains(term, ignoreCase = true) }) }
-    return if (filter == "send") shown.sortedBy { it.dueDate ?: "9999" } else shown
-}
-
-/** Authorize and send follow what the server allows; resending, batches and overdue boletos stay on the web. */
-@Composable fun PaymentsScreen(vm: PaymentsViewModel, onBack: () -> Unit, initialFilter: String = "send") {
-    val state by vm.state.collectAsStateWithLifecycle(); val feedback by vm.feedback.collectAsStateWithLifecycle()
-    val owner = LocalOwner.current
-    val dataOwner = if (LocalDeveloperViewAsActive.current) "view-as:${LocalDeveloperViewAsName.current}" else owner
-    LaunchedEffect(dataOwner) { vm.load(dataOwner) }
-    var filter by rememberSaveable { mutableStateOf(initialFilter) }
-    var query by rememberSaveable { mutableStateOf("") }
-    val opened by vm.open.collectAsStateWithLifecycle()
-    val payments = state.payments?.takeIf { state.owner == dataOwner }
-    val current = opened?.takeIf { payments != null }
-    val open = current?.item
-    val readOnly = LocalDeveloperViewAsActive.current
-    BackHandler(enabled = current != null) { vm.close() }
-    if (current != null && open != null) Page("Pagamento", feedback, { vm.close() },
-        footer = if (readOnly || current.actions.isEmpty()) null else ({
-            val asking = current.confirming
-            if (asking != null) InlineConfirmation(paymentConfirmation(asking, open), feedback.busy, { vm.cancel() }, "Confirmar: ${paymentActionLabel(asking).replaceFirstChar { it.lowercase() }}") { vm.confirm() }
-            else current.actions.forEach { action -> Action(paymentActionLabel(action), feedback.busy) { vm.ask(action) } }
-        })) { PaymentDetail(open) }
-    else Page("Pagamentos", feedback, onBack, onRefresh = { vm.load(dataOwner) }) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            filters.forEach { (id, label) ->
-                FilterChip(selected = filter == id, onClick = { filter = id }, label = { Text("$label (${payments?.count { it.group == id } ?: 0})") },
-                    modifier = Modifier.heightIn(min = 44.dp),
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Tokens.accentSoft, selectedLabelColor = Tokens.wine))
-            }
-        }
-        when {
-            payments == null -> if (feedback.error != null) Action("Tentar novamente", feedback.busy, secondary = true) { vm.load(dataOwner) }
-            else -> {
-                if (state.truncated) Text("A lista pode estar incompleta, e o total também. Confira no Coala One.", color = Tokens.danger, style = MaterialTheme.typography.bodyMedium)
-                Field("Buscar", query) { query = it }
-                val shown = paymentsShown(payments, filter, query)
-                if (shown.isNotEmpty()) Text("Total: ${paymentMoney(shown.sumOf { it.amount })}", style = MaterialTheme.typography.titleMedium)
-                if (shown.isEmpty()) EmptyState("Nada nesta lista", "Puxe a tela para atualizar.")
-                shown.forEach { item ->
-                    ListRow(item.description.ifBlank { "Pagamento" },
-                        listOfNotNull(paymentMoney(item.amount), paymentDate(item.dueDate)?.let { "vence $it" }, item.statusLabel).joinToString(" · ")) { vm.show(item.id) }
-                }
-                if (payments.size >= 100 && filter in setOf("bank", "paid", "closed")) Text("A lista mostra os pagamentos mais recentes. Os antigos estão no Coala One.", color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-}
-
-@Composable private fun PaymentDetail(item: PaymentItem) {
-    CardBlock {
-        Text(paymentMoney(item.amount), style = MaterialTheme.typography.titleLarge.copy(fontSize = 30.sp, lineHeight = 36.sp))
-        Text(item.description.ifBlank { "Pagamento" }, style = MaterialTheme.typography.titleMedium)
-        StatusChip(item.statusLabel, Tokens.info, Tokens.infoBg)
-    }
-    CardBlock {
-        PaymentField("Forma", when (item.rail) { "barcode" -> "Boleto"; "pix_copy_paste" -> "Pix copia e cola"; else -> "Pix" })
-        PaymentField("Favorecido", listOfNotNull(item.payeeName, item.payeeDocument).joinToString("\n").ifBlank { "Não informado" })
-        PaymentField("Pagador", listOfNotNull(item.payerName, item.payerDocument).joinToString("\n").ifBlank { "Não informado" })
-        paymentDate(item.dueDate)?.let { PaymentField("Vencimento", it) }
-        paymentDate(item.scheduledFor)?.let { PaymentField("Agendado para", it) }
-        paymentDate(item.paidAt)?.let { PaymentField("Pago em", it) }
-    }
-    item.errorMessage?.let { Text(it, color = Tokens.danger, style = MaterialTheme.typography.bodyMedium) }
-}
-
-@Composable private fun PaymentField(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, color = Tokens.muted, style = MaterialTheme.typography.bodySmall)
-        Text(value, style = MaterialTheme.typography.bodyLarge)
     }
 }
