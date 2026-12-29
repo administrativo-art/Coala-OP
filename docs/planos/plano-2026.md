@@ -81,7 +81,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Organizador de documentos](plano-correcao-organizador-documentos.md) ([checklist](../organizador-documentos-pendencias.md)): fila, testes, perfis e documentos legados.
 
 ### Documentos e privacidade
-- [Acervo](plano-central-documental-acervo-fluxos-historico.md): homologar Autentique e Storage.
+- [Acervo](plano-central-documental-acervo-fluxos-historico.md): homologar Autentique e Storage. Em 28/12, os quatro E2Es locais do Acervo passaram no Chromium. O cenário da Empresa compara a ordem de todas as pastas visíveis em A–Z e Z–A.
 - [Nomenclatura](plano-nomenclatura-arquivo-documental.md): contraparte nos uploads, contratos PJ, renomear antigos.
 - [Garantia de pastas](plano-garantia-pastas-documentais.md): confirmar a rotina de descarte.
 - [Gerador](plano-gerador-documentos.md): retenção, modelos DOCX, IA, medição.
