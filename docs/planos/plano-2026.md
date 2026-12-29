@@ -107,7 +107,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - [Retomada financeira](plano-retomada-financeiro-2026-09-22.md): agendador desligado, homologação.
 
 ### Operações e plataforma
-- **Observação E2E no CI (29/12).** Validação local confirmou os 108 cenários divididos em quatro grupos Playwright, cada cenário em um único grupo. As três APIs têm jobs isolados. A validação de execução local registrou resultados por fluxo, com falhas no Acervo, na conciliação e no Pix parcelado. A primeira execução da nova configuração no GitHub deve confirmar o isolamento e medir a duração dos grupos. [Política de testes](../engineering/governanca/verificacao-testes.md).
+- **Observação E2E no CI (29/12).** O piloto concluiu os quatro grupos Playwright e as três APIs em cerca de 31 minutos, sem cancelamento por tempo. Os 108 cenários Playwright registraram 92 aprovações, 14 falhas e 2 casos pulados. Boleto e Instagram passaram, e conciliação registrou falha própria. O resumo foi gerado após os resultados. [Piloto no GitHub](https://github.com/administrativo-art/Coala-OP/actions/runs/52524108269) · [Política de testes](../engineering/governanca/verificacao-testes.md).
 - Reposição automática (`documentos/` no workspace): desligada; snapshot, migração, piloto. A margem de 15% do amendoim não está no plano.
 - [Conversão nas contagens](plano-correcao-contagem-unidades.md): regra para bag aberto.
 - [Custo do Firebase](plano-reducao-custo-firebase.md): validar rotinas, segredos antigos, Scheduler, medir custo.
