@@ -85,7 +85,7 @@ data class PayrollState(val owner: String? = null, val year: Int = YearMonth.now
 fun PayrollState.visibleFor(owner: String, viewingAs: Boolean): PayrollState =
     takeIf { !viewingAs && it.owner == owner } ?: PayrollState(owner = owner)
 data class PayrollHomeNotices(val owner: String? = null, val items: List<PayrollNotice> = emptyList(),
-    val hasMore: Boolean = false, val nextCursor: String? = null, val busy: Boolean = false, val error: String? = null)
+    val hasMore: Boolean = false, val nextCursor: String? = null, val busy: Boolean = false, val error: String? = null, val loaded: Boolean = false)
 fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHomeNotices =
     takeIf { !viewingAs && it.owner == owner } ?: PayrollHomeNotices(owner = owner)
 
@@ -137,7 +137,7 @@ fun PayrollHomeNotices.visibleFor(owner: String, viewingAs: Boolean): PayrollHom
                 val page = api().payrollNotices(cursor = cursor, expectedOwner = owner)
                 if (activeHomeNotices(owner, version)) noticeMutable.value = noticeMutable.value.copy(
                     items = if (more) (noticeMutable.value.items + page.items).distinctBy { it.competence } else page.items,
-                    hasMore = page.hasMore, nextCursor = page.nextCursor)
+                    hasMore = page.hasMore, nextCursor = page.nextCursor, loaded = true)
             } catch (cause: CancellationException) { throw cause }
             catch (cause: Exception) { if (activeHomeNotices(owner, version)) noticeMutable.value = noticeMutable.value.copy(
                 error = Errors.classify(Errors.withServerMessage(cause)).message) }

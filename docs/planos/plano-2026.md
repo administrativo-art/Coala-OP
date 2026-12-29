@@ -108,6 +108,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 
 ### Operações e plataforma
 - Reposição automática (`documentos/` no workspace): desligada; snapshot, migração, piloto. A margem de 15% do amendoim não está no plano.
+- **Coala Go, início novo (28/12):** "Para fazer", atalhos Ponto, Escala e Metas e Menu flutuante por área, publicação autorizada pelo usuário em 29/12 (branch `feat/coala-go-inicio-para-fazer`). Falta a conferência do usuário em aparelho. Pagamentos entrou só como consulta (rota `GET /api/mobile/payments`, mesmas permissões da web); autorizar e enviar pelo celular aguardam decisão do usuário e a de alçadas.
 - [Conversão nas contagens](plano-correcao-contagem-unidades.md): regra para bag aberto.
 - [Custo do Firebase](plano-reducao-custo-firebase.md): validar rotinas, segredos antigos, Scheduler, medir custo.
 - **Agendamentos do Inter (22/12):** conferência dos pagamentos a cada 30 minutos, 24 horas por dia. Extrato a cada 30 minutos das 06h às 23h30 em Belém. Os dois agendamentos foram atualizados no Cloud Scheduler e responderam HTTP 200 no primeiro disparo natural das 20h. O alerta dos pagamentos cobre quatro erros em 45 minutos. A [mudança no código](https://github.com/administrativo-art/Coala-OP/pull/1282) aguarda a auditoria de dependências da branch principal. A economia na fatura continua pendente de medição.

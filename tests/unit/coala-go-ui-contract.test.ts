@@ -8,6 +8,7 @@ const components = readFileSync(`${native}ui/Components.kt`, 'utf8');
 const modulesViewModel = readFileSync(`${native}ui/ModulesViewModel.kt`, 'utf8');
 const purchase = readFileSync(`${native}ui/PurchaseScreens.kt`, 'utf8');
 const activity = readFileSync(`${native}MainActivity.kt`, 'utf8');
+const dashboard = readFileSync(`${native}ui/HomeDashboard.kt`, 'utf8');
 const homeViewModel = readFileSync(`${native}ui/HomeViewModel.kt`, 'utf8');
 const sessionViewModel = readFileSync(`${native}ui/SessionViewModel.kt`, 'utf8');
 const theme = readFileSync(`${native}ui/Theme.kt`, 'utf8');
@@ -64,12 +65,12 @@ test('Início relê relógio e turno por pessoa, e o tema visual segue a hora do
   assert.match(home, /val state = profileState\.visibleFor\(dataOwner\)/);
   assert.match(home, /val visibleToday = today\.visibleFor\(dataOwner\)/);
   assert.match(home, /val visiblePendingCount = if \(developerViewAs\.targetUserId == null\) pending\.size else 0/);
-  assert.match(home, /pending = if \(route == "purchase"\) visiblePendingCount else 0/);
+  assert.match(home, /homeTodos\(visibleModules, visibleToday, payroll, visiblePendingCount, viewing\)/);
   assert.match(home, /vm\.loadToday\(it, goalUnit, dataOwner, force = true\)/);
   assert.match(home, /Lifecycle\.Event\.ON_STOP\) paused = true/);
   assert.match(home, /Lifecycle\.Event\.ON_START && paused[\s\S]*?vm\.refresh\(currentDataOwner\)[\s\S]*?vm\.loadToday\(it, goalUnit, currentDataOwner, force = true\)/);
-  assert.match(home, /visibleToday\.scheduleAvailable == false -> "Turno de hoje indisponível · atualizar"/);
-  assert.match(home, /visibleToday\.shift != null -> "Hoje · \$\{visibleToday\.shift\}"/);
+  assert.match(home, /visibleToday\.scheduleAvailable == false -> "Indisponível"/);
+  assert.match(home, /visibleToday\.shiftShort\?\.let \{ "Hoje \$it" \} \?: "Sem turno hoje"/);
   assert.match(homeViewModel, /fun HomeToday\.visibleFor\(contextKey: String\)[\s\S]*?it\.contextKey == contextKey/);
   assert.match(homeViewModel, /fun HomeProfile\.visibleFor\(contextKey: String\)[\s\S]*?this\.contextKey == contextKey/);
   assert.match(homeViewModel, /refresh\(developerViewAsStore\.current\(\) \?: mode\.identity\(\)\.uid\)/);
@@ -235,12 +236,19 @@ test('Troca de turno permanece em Solicitações e consome o contrato central', 
   assert.match(timeModels, /data class ShiftSwapViewerActions/);
 });
 
+test('Menu flutuante não disputa o rodapé e "em dia" exige todas as fontes', () => {
+  assert.match(components, /LocalFloatingDock\.current\?\.takeIf \{ footer == null && !WindowInsets\.isImeVisible/);
+  assert.match(dashboard, /false in sources -> HomeTodoState\.INCOMPLETE/);
+  assert.match(activity, /popUpTo\("home"\)/);
+});
+
 test('Jornada fica direta no início e separa consultas, escala e benefícios', () => {
   assert.match(activity, /HomeModuleContent\(visibleModules, visibleToday, visiblePendingCount, navigate,[\s\S]*?readOnly = developerViewAs\.targetUserId != null/);
   assert.match(activity, /if \(readOnly\) null else onRecord/);
   assert.match(activity, /navigate\("time\/day\/\$date"\)/);
-  assert.match(home, /JORNADA DE TRABALHO/);
   assert.match(home, /Triple\(modules\?\.timeRecording == true, "Ponto", "time"\), Triple\(modules\?\.schedule == true, "Escala", "schedule"\)/);
+  assert.match(home, /TodoCard\(todos, sources/);
+  assert.doesNotMatch(home, /OUTROS SERVIÇOS|NoticeBar/);
   assert.match(time, /Triple\("records", "Registros"/);
   assert.match(time, /Triple\("adjustments", "Histórico de ajustes"/);
   assert.match(time, /Text\("BENEFÍCIOS"/);
@@ -254,7 +262,7 @@ test('Ponto e Solicitações aparecem só com a liberação do grupo app e a per
   assert.match(profileRoute, /timeRecording: collaborator && app\?\.timeRecording\?\.mark === true/);
   assert.match(profileRoute, /requests: collaborator && app\?\.requests\?\.create === true/);
   assert.match(home, /Triple\(modules\?\.timeRecording == true, "Ponto", "time"\), Triple\(modules\?\.schedule == true, "Escala", "schedule"\)/);
-  assert.match(home, /Triple\(modules\?\.requests == true, "Solicitações", "requests"\)/);
+  assert.match(dashboard, /Triple\(modules\?\.requests == true, "Solicitações", "requests"\)/);
 });
 
 test('Compra local abre por unidade, retoma vínculo e nota no cartão da sangria e filtra só por organização e grupo', () => {

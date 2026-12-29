@@ -23,7 +23,10 @@ data class HomeToday(val contextKey: String? = null, val loaded: Boolean = false
     val pendingDays: List<String> = emptyList(),
     val timeTreatmentsAvailable: Boolean? = null, val timeOfflinePending: Int = 0,
     val timeClockSource: com.coalaone.go.domain.ClockSource = com.coalaone.go.domain.ClockSource.NONE,
-    val goalUnit: String? = null, val goalToday: Double? = null, val goalDaily: Double? = null, val goalPercent: Double? = null, val openCounts: List<String> = emptyList(), val repositions: Int? = null)
+    val goalUnit: String? = null, val goalToday: Double? = null, val goalDaily: Double? = null, val goalPercent: Double? = null, val openCounts: List<String> = emptyList(), val repositions: Int? = null,
+    /** null while loading, false when the read failed: "Você está em dia" needs every one of them true. */
+    val pendingDaysAvailable: Boolean? = null, val countsAvailable: Boolean? = null, val repositionsAvailable: Boolean? = null,
+    val paymentsToSend: Int = 0, val paymentsToSendTotal: Double = 0.0, val paymentsInAttention: Int = 0, val paymentsAvailable: Boolean? = null)
 /** Never expose a summary loaded for another owner while Compose schedules the next reload. */
 fun HomeToday.visibleFor(contextKey: String) = takeIf { it.contextKey == contextKey } ?: HomeToday(contextKey = contextKey)
 /** Profile and module grants must never be rendered for a different real/view-as identity. */
@@ -152,6 +155,7 @@ fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean):
             val previous = now.minusDays(1)
             val counts = async { if (modules.stockCount) quiet { repository.countContext().openSessions.map { it.kioskName } } else null }
             val repositions = async { if (modules.repositionReceipt) quiet { repository.repositions().activities.size } else null }
+            val payments = async { if (modules.payments) quiet { repository.api.payments("open") } else null }
             val goals = async {
                 if (!modules.goals) null else quiet {
                     val units = repository.api.goalUnits().units
@@ -222,10 +226,18 @@ fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean):
             val treatments = timeTreatments.await()
             next = if (treatments == null) next.copy(timeTreatmentsAvailable = false)
                 else next.copy(timeTreatments = treatments, timeTreatmentsAvailable = true)
-            pendingDays.await()?.let { next = next.copy(pendingDays = it) }
+            val days = pendingDays.await()
+            next = next.copy(pendingDays = days.orEmpty(), pendingDaysAvailable = days != null)
             publishToday(contextKey, generation, next)
-            counts.await()?.let { next = next.copy(openCounts = it) }
-            repositions.await()?.let { next = next.copy(repositions = it) }
+            val open = counts.await()
+            next = next.copy(openCounts = open.orEmpty(), countsAvailable = open != null)
+            val receipts = repositions.await()
+            next = next.copy(repositions = receipts, repositionsAvailable = receipts != null)
+            val answer = payments.await()
+            val openPayments = answer?.payments
+            val toSend = openPayments.orEmpty().filter { it.group == "send" }
+            next = next.copy(paymentsToSend = toSend.size, paymentsToSendTotal = toSend.sumOf { it.amount },
+                paymentsInAttention = openPayments.orEmpty().count { it.group == "attention" }, paymentsAvailable = answer != null && !answer.truncated)
             goals.await()?.let { (name, data) ->
                 data.goals.firstOrNull()?.let { goal -> next = next.copy(goalUnit = name, goalToday = goal.days.firstOrNull { it.date == data.today }?.value, goalDaily = goal.summary.dailyTarget, goalPercent = goal.summary.percentOfTarget) }
             }

@@ -109,13 +109,6 @@ internal fun payrollNoticeRows(items: List<PayrollNotice>, currentYear: Int): Li
     )
 }
 
-internal fun payrollNoticeBarTitle(count: Int, hasMore: Boolean): String = when {
-    count == 0 -> "Avisos de outros meses"
-    hasMore -> "$count+ avisos"
-    count == 1 -> "1 aviso"
-    else -> "$count avisos"
-}
-
 internal enum class PayrollFooterState { Loading, Decide, ConversationOpen, RectificationPending, ContinueSignature, InProgress, Signed, Refused }
 
 /**
