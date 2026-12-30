@@ -44,6 +44,7 @@ import {
 import { DPVacationEditorPanel } from '@/components/dp/dp-vacation-editor-panel';
 import { DPVacationDecisionPanel } from '@/components/dp/dp-vacation-decision-panel';
 import {
+  mergeVacationPaymentRead,
   shouldDisplayVacationWorkflow,
   VACATION_WORKFLOW_DISPLAY_STAGE_META,
   vacationWorkflowDisplayStageId,
@@ -512,6 +513,41 @@ export function DPFeriasProfile({
   // abrir outro registro com as mesmas datas.
   const drawerWorkflowVacation = workflowVacations.find(vacation => vacation.id === selectedWorkflowVacationId);
   const selectedWorkflowVacation = drawerWorkflowVacation ?? workflowVacations[0];
+  const visiblePaymentOrderId = drawerWorkflowVacation?.workflow?.payment.paymentRequestId;
+  const visiblePaymentId = workflowDrawerOpen && drawerWorkflowVacation?.workflow?.currentStage === 'payment'
+    && visiblePaymentOrderId ? drawerWorkflowVacation.id : null;
+
+  React.useEffect(() => {
+    if (!visiblePaymentId || !visiblePaymentOrderId || workflowBusy) return;
+    const params = new URLSearchParams({ userId, recordId: visiblePaymentId });
+    const lifetime = new AbortController();
+    let pending = false;
+    async function refreshVisiblePayment() {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const { vacations: [record] } = await api<{ vacations: DPVacationRecord[] }>(
+          `/api/dp/vacations?${params}`, { signal: lifetime.signal },
+        );
+        if (!record || record.id !== visiblePaymentId || lifetime.signal.aborted) return;
+        setVacationHistory((current) => current.some((item) => item.id === record.id)
+          ? current.map((item) => item.id === record.id ? mergeVacationPaymentRead(item, record) : item)
+          : record.workflow?.payment.paymentRequestId === visiblePaymentOrderId ? [...current, record] : current);
+      } catch {
+        // A consulta seguinte pode recuperar uma falha transitória sem alterar a trilha.
+      } finally {
+        pending = false;
+      }
+    }
+    void refreshVisiblePayment();
+    const timer = window.setInterval(() => void refreshVisiblePayment(), 30_000);
+    document.addEventListener('visibilitychange', refreshVisiblePayment);
+    return () => {
+      lifetime.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisiblePayment);
+    };
+  }, [api, userId, visiblePaymentId, visiblePaymentOrderId, workflowBusy]);
 
   React.useEffect(() => {
     if (!workflowVacations.length) {

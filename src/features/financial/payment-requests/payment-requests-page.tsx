@@ -1,7 +1,7 @@
 "use client";
 
 import { apiErrorMessage } from "@/lib/api-error-message";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, CircleHelp, ExternalLink, FileText, Loader2, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { PageContainer } from "@/components/layout/page-container";
 import { FinancialAccessGuard } from "@/features/financial/components/financial-access-guard";
+import { ExpensePeriodFilter, type ExpensePeriodPreset } from "@/features/financial/components/expenses/expense-period-filter";
 import { FINANCIAL_ROUTES } from "@/features/financial/lib/constants";
 import type { BankPaymentRequest, BankPaymentRequestStatus } from "./types";
 import {
@@ -52,6 +53,7 @@ import {
   type StageGroup,
 } from "./presentation";
 import { canCreateCorrectedPaymentRequest, canRetryDefinitivelyRejectedPayment, needsSupplierPixBankCheck, paymentSubmissionAttemptCount } from "./submission-retry";
+import { recentRequestPeriod } from "./request-period";
 
 /* -------------------------------------------------------------------------- */
 /*  Estágios                                                                    */
@@ -164,6 +166,7 @@ function dueInfo(item: BankPaymentRequest): DueInfo {
 
 type RowActionKind = "authorize" | "submit" | "refresh" | "proof" | "review" | "continue_published" | "record_bank_check";
 type RowAction = { kind: RowActionKind; label: string; primary: boolean } | null;
+type RequestListPeriod = { preset: ExpensePeriodPreset; dateFrom: string; dateTo: string };
 
 function rowAction(
   item: BankPaymentRequest,
@@ -248,6 +251,13 @@ export function PaymentRequestsPage() {
   const [reviewWorking, setReviewWorking] = useState<"analyze" | "recover" | null>(null);
   const [submissionAvailable, setSubmissionAvailable] = useState(false);
   const [submissionBaseUrl, setSubmissionBaseUrl] = useState<string | null>(null);
+  const [period, setPeriod] = useState<RequestListPeriod>(() => ({ preset: "last_30_days", ...recentRequestPeriod() }));
+  const currentPeriod = useRef(period);
+  const listRequest = useRef<AbortController | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [unverifiedVacationSubmissions, setUnverifiedVacationSubmissions] = useState<string[]>([]);
+  const submittingRequests = useRef(new Set<string>());
 
   const [authorizeTarget, setAuthorizeTarget] = useState<BankPaymentRequest | null>(null);
   const [submitTarget, setSubmitTarget] = useState<BankPaymentRequest | null>(null);
@@ -271,24 +281,57 @@ export function PaymentRequestsPage() {
     [firebaseUser],
   );
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (cursor?: string) => {
     if (!firebaseUser) return;
-    setLoading(true);
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    setLoading(!cursor);
+    setLoadingMore(Boolean(cursor));
+    const { dateFrom, dateTo } = currentPeriod.current;
+    const params = new URLSearchParams();
+    if (dateFrom && dateTo) {
+      params.set("from", dateFrom);
+      params.set("to", dateTo);
+    }
+    if (cursor) params.set("cursor", cursor);
     try {
-      const payload = await api("/api/financial/payment-requests");
-      setItems(payload.requests ?? []);
+      const payload = await api(`/api/financial/payment-requests/history?${params}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const requests: BankPaymentRequest[] = payload.requests ?? [];
+      setItems((previous) => cursor
+        ? [...new Map([...previous, ...requests].map((request) => [request.id, request])).values()]
+        : requests);
+      setUnverifiedVacationSubmissions((previous) =>
+        previous.filter((id) => !requests.some((request) => request.id === id))
+      );
+      setNextCursor(payload.nextCursor ?? null);
       setSubmissionAvailable(payload.submissionAvailable === true);
       setSubmissionBaseUrl(typeof payload.submissionBaseUrl === "string" ? payload.submissionBaseUrl : null);
     } catch (error) {
-      toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar." });
+      if (!controller.signal.aborted) toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha ao carregar." });
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, [api, firebaseUser, toast]);
 
   useEffect(() => {
     void load();
+    return () => listRequest.current?.abort();
   }, [load]);
+
+  function applyPeriod(value: RequestListPeriod) {
+    currentPeriod.current = value;
+    setPeriod(value);
+    setItems([]);
+    setNextCursor(null);
+    setSelected([]);
+    setDrawerId(null);
+    void load();
+  }
 
   /* --- ações --- */
 
@@ -306,7 +349,13 @@ export function PaymentRequestsPage() {
 
   async function runAction(item: BankPaymentRequest, kind: RowActionKind) {
     if (kind === "authorize") return setAuthorizeTarget(item);
-    if (kind === "submit") return setSubmitTarget(item);
+    if (kind === "submit") {
+      if (item.sourceType === "vacation" && item.status === "ready_to_submit") {
+        if (unverifiedVacationSubmissions.includes(item.id)) return;
+        return confirmSubmit(item);
+      }
+      return setSubmitTarget(item);
+    }
     if (kind === "record_bank_check") return setBankCheckTarget(item);
     if (kind === "proof") return void openProof(item.id);
     if (kind === "continue_published" && submissionBaseUrl) {
@@ -346,6 +395,8 @@ export function PaymentRequestsPage() {
   }
 
   async function confirmSubmit(item: BankPaymentRequest) {
+    if (submittingRequests.current.has(item.id)) return;
+    submittingRequests.current.add(item.id);
     setWorking(`${item.id}:submit`);
     try {
       await api(`/api/financial/payment-requests/${item.id}/submit`, { method: "POST" });
@@ -353,8 +404,13 @@ export function PaymentRequestsPage() {
       await load();
     } catch (error) {
       toast({ variant: "destructive", title: error instanceof Error ? error.message : "Falha na operação." });
+      if (item.sourceType === "vacation") {
+        setUnverifiedVacationSubmissions((previous) => [...previous, item.id]);
+        await load();
+      }
     } finally {
-      setWorking(null);
+      submittingRequests.current.delete(item.id);
+      setWorking((value) => value === `${item.id}:submit` ? null : value);
     }
   }
 
@@ -532,7 +588,7 @@ export function PaymentRequestsPage() {
           <Button variant="on-dark-secondary" size="md" asChild>
             <Link href={FINANCIAL_ROUTES.expenses}><ArrowLeft aria-hidden="true" className="mr-2 h-4 w-4" />Despesas</Link>
           </Button>
-          <Button variant="on-dark-secondary" size="md" onClick={() => void load()} disabled={loading}>
+          <Button variant="on-dark-secondary" size="md" onClick={() => void load()} disabled={loading || loadingMore}>
             <RefreshCw aria-hidden="true" className={cn("mr-2 h-4 w-4", loading && "animate-spin")} />
             Atualizar lista
           </Button>
@@ -551,7 +607,20 @@ export function PaymentRequestsPage() {
           ))}
         </>}
       >
-        <ControlSearch value={query} onChange={setQuery} placeholder="Buscar por descrição, beneficiário ou valor…" />
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <ControlSearch value={query} onChange={setQuery} placeholder="Buscar por descrição, beneficiário ou valor…" />
+          </div>
+          <ExpensePeriodFilter
+            history
+            preset={period.preset}
+            dateFrom={period.dateFrom}
+            dateTo={period.dateTo}
+            onApply={applyPeriod}
+            className="h-9 min-w-0 sm:w-auto"
+          />
+        </div>
+        {nextCursor ? <p className="text-xs text-white/70">Busca e totais das {items.length} solicitações carregadas neste período.</p> : null}
         <FilterChips
           allLabel={TABS[0].label}
           allCount={items.filter((item) => matchesPaymentRequestFilter(item, TABS[0].key)).length}
@@ -585,9 +654,9 @@ export function PaymentRequestsPage() {
           </div>
         ) : visible.length === 0 ? (
           <div className="m-4 rounded-[18px] border border-dashed border-ds-border px-6 py-14 text-center text-sm text-ds-ink-muted">
-            {items.length === 0
-              ? "Nenhuma solicitação bancária foi criada."
-              : "Nenhuma solicitação neste estágio."}
+            {nextCursor ? "Nenhum resultado entre as solicitações carregadas."
+              : items.length === 0 ? "Nenhuma solicitação bancária no período."
+                : "Nenhuma solicitação neste estágio."}
           </div>
         ) : (
           <ul>
@@ -598,7 +667,8 @@ export function PaymentRequestsPage() {
                 selected={selected.includes(item.id)}
                 selectable={selectable(item)}
                 busy={working?.startsWith(`${item.id}:`) ?? false}
-                action={rowAction(item, permissions, submissionAvailable, submissionBaseUrl)}
+                action={unverifiedVacationSubmissions.includes(item.id)
+                  ? null : rowAction(item, permissions, submissionAvailable, submissionBaseUrl)}
                 onOpen={() => setDrawerId(item.id)}
                 onToggle={() => toggleSelect(item)}
                 onAction={(kind) => void runAction(item, kind)}
@@ -606,6 +676,13 @@ export function PaymentRequestsPage() {
             ))}
           </ul>
         )}
+        {nextCursor && !loading ? (
+          <div className="flex justify-center border-t border-ds-divider p-3">
+            <Button variant="ds-secondary" disabled={loadingMore} onClick={() => void load(nextCursor)}>
+              {loadingMore ? "Carregando…" : "Carregar mais solicitações"}
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       {/* Barra de ações em lote */}
@@ -628,7 +705,8 @@ export function PaymentRequestsPage() {
         >
           <DetailDrawer
             item={drawerItem}
-            action={rowAction(drawerItem, permissions, submissionAvailable, submissionBaseUrl)}
+            action={unverifiedVacationSubmissions.includes(drawerItem.id)
+              ? null : rowAction(drawerItem, permissions, submissionAvailable, submissionBaseUrl)}
             busy={working?.startsWith(`${drawerItem.id}:`) ?? false}
             canViewProof={!!pr?.viewProof}
             onAction={(kind) => void runAction(drawerItem, kind)}
