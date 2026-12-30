@@ -25,7 +25,7 @@ export function formatFinancialDateTime(value?: string | null) {
   }).format(date).replace(",", "");
 }
 
-function financialDateKey(value: Date) {
+export function financialDateKey(value: Date) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: FINANCIAL_TIME_ZONE,
     year: "numeric",

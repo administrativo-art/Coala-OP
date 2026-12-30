@@ -3,7 +3,7 @@ import type { ProtectedPaymentDestination } from "./types";
 
 const VERSION = "v1";
 
-function resolveKey(explicitKey?: string) {
+export function resolvePaymentDataKey(explicitKey?: string) {
   const raw = explicitKey ?? process.env.PAYMENT_DATA_ENCRYPTION_KEY ?? "";
   if (!raw) {
     throw new Error("PAYMENT_DATA_ENCRYPTION_KEY não configurada.");
@@ -21,7 +21,7 @@ export function encryptPaymentDestination(
   explicitKey?: string,
 ) {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", resolveKey(explicitKey), iv);
+  const cipher = createCipheriv("aes-256-gcm", resolvePaymentDataKey(explicitKey), iv);
   const payload = Buffer.from(JSON.stringify(value), "utf8");
   const encrypted = Buffer.concat([cipher.update(payload), cipher.final()]);
   const tag = cipher.getAuthTag();
@@ -36,7 +36,7 @@ export function decryptPaymentDestination(
   if (version !== VERSION || !ivRaw || !tagRaw || !encryptedRaw) {
     throw new Error("Dados de pagamento protegidos em formato inválido.");
   }
-  const decipher = createDecipheriv("aes-256-gcm", resolveKey(explicitKey), Buffer.from(ivRaw, "base64url"));
+  const decipher = createDecipheriv("aes-256-gcm", resolvePaymentDataKey(explicitKey), Buffer.from(ivRaw, "base64url"));
   decipher.setAuthTag(Buffer.from(tagRaw, "base64url"));
   const decrypted = Buffer.concat([
     decipher.update(Buffer.from(encryptedRaw, "base64url")),
