@@ -2281,7 +2281,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   }
 
   async function allowIdentityCorrection(process: OnboardingProcess) {
-    const reason = window.prompt('Informe o motivo para liberar a correção de nome e CPF:')?.trim();
+    const reason = window.prompt('Informe o motivo para reabrir o formulário (nome, CPF e filhos):')?.trim();
     if (!reason) return;
     await patchProcess(process.id, { action: 'allow_identity_correction', reason });
   }
