@@ -1,8 +1,11 @@
 import { enqueueExpenseBoletoInboxProjection, projectExpenseBoletoInboxAfterCommit } from "../inbox/expense-boleto-projection.server";
 import { randomUUID } from "node:crypto";
+import { FieldPath } from "firebase-admin/firestore";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
+import { WORKSPACE_ID } from "@/lib/workspace";
 import type { BankPaymentRequest, BankPaymentRequestStatus, PaymentActor } from "./types";
 import { canRevalidatePaidBeneficiary, planPaidBeneficiaryReview } from "./beneficiary-review";
+import type { PaymentRequestCursor } from "./history-cursor.server";
 
 const COLLECTION = "bankPaymentRequests";
 
@@ -64,6 +67,42 @@ export async function findPaymentRequestByInterId(interRequestId: string) {
 export async function listPaymentRequests(limit = 100) {
   const snapshot = await financialDbAdmin.collection(COLLECTION).orderBy("createdAt", "desc").limit(limit).get();
   return snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as BankPaymentRequest));
+}
+
+export async function listPaymentRequestHistory(input: {
+  workspaceId: string;
+  start?: string;
+  end?: string;
+  cursor?: PaymentRequestCursor;
+}) {
+  const pageSize = 100;
+  const maximumBatches = 3;
+  let query = financialDbAdmin.collection("bankPaymentRequests")
+    .orderBy("createdAt", "desc").orderBy(FieldPath.documentId(), "desc");
+  if (input.start) query = query.where("createdAt", ">=", input.start);
+  if (input.end) query = query.where("createdAt", "<", input.end);
+
+  const requests: BankPaymentRequest[] = [];
+  let cursor = input.cursor;
+  let hasMore = false;
+  // Requests predating workspaceId belong to the financial database's default workspace.
+  for (let batch = 0; batch < maximumBatches && requests.length <= pageSize; batch++) {
+    const page = await (cursor ? query.startAfter(cursor.createdAt, cursor.id) : query).limit(pageSize + 1).get();
+    for (const snapshot of page.docs) {
+      const request = { ...snapshot.data(), id: snapshot.id } as BankPaymentRequest;
+      if ((request.workspaceId ?? WORKSPACE_ID) === input.workspaceId) requests.push(request);
+    }
+    const last = page.docs.at(-1);
+    hasMore = requests.length > pageSize || page.size > pageSize;
+    if (last) cursor = { createdAt: last.get("createdAt"), id: last.id };
+    if (page.size <= pageSize) break;
+  }
+  const visible = requests.slice(0, pageSize);
+  const lastVisible = visible.at(-1);
+  const continuation = requests.length > pageSize && lastVisible
+    ? { createdAt: lastVisible.createdAt, id: lastVisible.id }
+    : cursor;
+  return { requests: visible, nextCursor: hasMore ? continuation ?? null : null };
 }
 
 /** Every request in one of the given statuses; no ordering, so the automatic single-field index serves it. */

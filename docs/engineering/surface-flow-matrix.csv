@@ -313,6 +313,7 @@ api,src/app/api/financial/payment-requests/[id]/supplier-pix-bank-check/route.ts
 api,src/app/api/financial/payment-requests/[id]/replacement-preflight/route.ts,,docs/engineering/flows/payment-requests.md,Previa somente leitura da prova bancaria de substituicao por ID exato; DTO limitado e permissoes de leitura e refresh; nao grava nem envia.
 api,src/app/api/financial/payment-requests/[id]/submit/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/payment-requests/adopt-inter/route.ts,,docs/engineering/flows/payment-requests.md,Vincula agendamento DDA ja existente no Inter a despesa ou provisao com conferencia bancaria e auditoria; nao envia pagamento.
+api,src/app/api/financial/payment-requests/history/route.ts,,docs/engineering/flows/payment-requests.md,Consulta paginada de solicitações por período e workspace com cursor protegido.
 api,src/app/api/financial/payment-requests/route.ts,,docs/engineering/flows/payment-requests.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/pdv-stone-review/route.ts,,docs/engineering/flows/stone-sales-review.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/pdv-stone-review/unlinked-resolution/route.ts,,docs/engineering/flows/stone-sales-review.md,Registra a resolução auditada de um Pix Stone sem vínculo.

@@ -122,10 +122,33 @@ function paymentStatusLabel(status: DPVacationWorkflow['payment']['status']) {
   if (status === 'awaiting_financial_authorization') return 'Aguardando autorização do Financeiro';
   if (status === 'ready_to_submit') return 'Autorizado; aguardando envio ao banco';
   if (status === 'awaiting_bank_approval') return 'Aguardando aprovação no banco';
-  if (status === 'scheduled') return 'Agendado';
+  if (status === 'scheduled') return 'Agendado no Inter';
   if (status === 'processing') return 'Processando';
   if (status === 'paid') return 'Pago';
   return 'Ajuste necessário';
+}
+
+function paymentNextAction(status: DPVacationWorkflow['payment']['status']) {
+  switch (status) {
+    case 'not_started':
+      return { owner: 'RH', title: 'Preparar o pagamento', description: 'O recibo aprovado será enviado ao Financeiro para autorização.' };
+    case 'preparing':
+      return { owner: 'Sistema', title: 'Preparando o pagamento', description: 'A solicitação financeira está sendo criada e vinculada à trilha.' };
+    case 'awaiting_financial_authorization':
+      return { owner: 'Financeiro', title: 'Aguardando autorização do Financeiro' };
+    case 'ready_to_submit':
+      return { owner: 'Financeiro', title: 'Enviar o pagamento ao Inter' };
+    case 'awaiting_bank_approval':
+      return { owner: 'Financeiro', title: 'Aguardando aprovação no Inter' };
+    case 'scheduled':
+      return { owner: 'Banco Inter', title: 'Aguardando pagamento na data agendada' };
+    case 'processing':
+      return { owner: 'Banco Inter', title: 'Aguardando confirmação do pagamento' };
+    case 'paid':
+      return { owner: 'Sistema', title: 'Pagamento confirmado', description: 'O recibo pode avançar para assinatura.' };
+    case 'failed':
+      return { owner: 'Financeiro', title: 'Revisar a situação do pagamento', description: 'Confira a solicitação vinculada para identificar a pendência.' };
+  }
 }
 
 function emailStatusLabel(status?: DPVacationWorkflow['accountant']['emailStatus'] | null) {
@@ -393,27 +416,23 @@ function nextAction(workflow: DPVacationWorkflow) {
       ? 'O arquivo já foi preservado e está sendo preparado para a auditoria.'
       : 'Compare o PDF original com os dados extraídos antes da aprovação.',
   };
-  if (step.id === 'payment') return {
-    owner: ['not_started', 'failed'].includes(workflow.payment.status)
-      ? 'RH'
-      : workflow.payment.status === 'preparing'
-        ? 'Sistema'
-        : 'Financeiro',
-    title: workflow.payment.status === 'not_started'
-      ? 'Preparar o pagamento'
-      : workflow.payment.status === 'preparing'
-        ? 'Preparando o pagamento'
-        : workflow.payment.status === 'failed'
-          ? 'Corrigir a preparação do pagamento'
-          : 'Aguardando autorização e confirmação do Financeiro',
-    description: workflow.payment.status === 'failed'
-      ? 'Confira o vínculo, CPF e chave Pix da colaboradora antes de tentar novamente.'
-      : workflow.payment.status === 'not_started'
-        ? 'O recibo aprovado será enviado ao Financeiro para autorização e processamento.'
-        : workflow.payment.status === 'preparing'
-          ? 'A solicitação financeira está sendo criada e vinculada à trilha.'
-      : 'O recibo somente será liberado para assinatura depois da confirmação bancária.',
-  };
+  if (step.id === 'payment') {
+    if (workflow.payment.bankSettlementConfirmed && workflow.payment.status !== 'paid') return {
+      owner: 'Sistema',
+      title: 'Pagamento confirmado no Inter',
+      description: 'O Coala está concluindo a baixa e preparando o comprovante e o recibo para assinatura.',
+    };
+    if (workflow.payment.status === 'failed' && !workflow.payment.paymentRequestId) return {
+      owner: 'RH',
+      title: 'Corrigir a preparação do pagamento',
+      description: 'Confira o vínculo, CPF e chave Pix da colaboradora antes de tentar novamente.',
+    };
+    const action = paymentNextAction(workflow.payment.status);
+    return {
+      ...action,
+      description: action.description ?? 'O recibo será liberado para assinatura após a confirmação do pagamento.',
+    };
+  }
   if (step.id === 'receipt_signature') return {
     owner: ['ready', 'failed'].includes(workflow.receiptSignature.status)
       ? 'RH'
@@ -1394,26 +1413,26 @@ export function DPVacationWorkflowPanel({
             </div>
             <p className="mt-1 text-[11px] font-semibold text-slate-500">
               {selectedStage === 'payment'
-                ? `Prazo de pagamento: ${formatDate(workflow.payment.dueAt)}. A autorização bancária permanece com o Financeiro.`
+                ? `Prazo de pagamento: ${formatDate(workflow.payment.dueAt)}.`
                 : selectedStage === 'receipt_signature'
                   ? 'O recibo só é liberado para assinatura depois da confirmação do pagamento.'
                   : 'Confira o conjunto documental e encerre formalmente a trilha de férias.'}
             </p>
           </div>
           <div className="p-4">
-            {selectedStage === 'payment' ? (
-              <Substep done={paymentPaid} active={!paymentPaid && workflow.currentStage === 'payment'} label="Financeiro" detail={paymentPaid ? 'Pagamento confirmado' : 'Autorizar e acompanhar'} />
-            ) : selectedStage === 'receipt_signature' ? (
+            {selectedStage === 'receipt_signature' ? (
               <Substep done={receiptSigned} active={paymentPaid && !receiptSigned} label="Assinar recibo" detail={receiptSigned ? 'Assinatura concluída' : paymentPaid ? 'Aguardando assinatura do colaborador' : 'Bloqueado até o pagamento'} />
-            ) : (
+            ) : selectedStage === 'closure' ? (
               <Substep done={workflow.closure.status === 'completed'} active={workflow.closure.status === 'ready'} label="Finalizar no RH" detail={workflow.closure.status === 'completed' ? 'Trilha encerrada' : 'Após assinatura do recibo'} />
-            )}
+            ) : null}
           </div>
           {selectedStage === 'payment' && workflow.receipt.status === 'approved' ? (
             <div className="mx-4 mb-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-[11px] font-black text-sky-950">{paymentStatusLabel(workflow.payment.status)}</p>
+                  <p className="text-[11px] font-black text-sky-950">
+                    {workflow.payment.bankSettlementConfirmed && !paymentPaid ? 'Pago no Inter · aguardando baixa' : paymentStatusLabel(workflow.payment.status)}
+                  </p>
                   <p className="mt-0.5 text-[10px] font-semibold text-sky-700">
                     {formatMoney(workflow.payment.amount)} · prazo legal {formatDate(workflow.payment.dueAt)}
                     {workflow.payment.scheduledFor ? ` · programado para ${formatDate(workflow.payment.scheduledFor)}` : ''}

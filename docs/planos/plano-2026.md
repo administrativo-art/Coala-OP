@@ -98,6 +98,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - **Validação do PDF no envio de RH (29/12).** Correção local do falso aviso de senha no formulário. A leitura da estrutura distingue arquivo criptografado de arquivo ilegível. Sem impacto nas pendências do Plano 2026.
 
 ### Financeiro
+- **Autorizações bancárias (30/12).** A visão inicial usa os últimos 30 dias pela data da solicitação e consulta o histórico paginado pelo calendário. O envio de férias já autorizadas usa um clique e a trilha do DP acompanha a mesma ordem em segundo plano. Sem impacto nas pendências do Plano 2026. [Fluxo de pagamentos](../engineering/flows/payment-requests.md#entrada-e-percurso).
 - [API Inter](plano-integracao-api-banco-inter-pagamentos.md): comprovante individual, nova tentativa. A aprovação automática de serviço está desligada de propósito (regra da Vivo).
 - **Conferência de Pix sem protocolo (24/12):** ajuste local validado em testes de API e interface registra a conferência no aplicativo com auditoria por tentativa. Quando o erro ocorre antes do POST, na autenticação OAuth, a ordem volta ao estado anterior e pode ser enviada pelo fluxo normal. Resultado bancário incerto permanece bloqueado. A retomada após 503 do endpoint de pagamento depende de confirmação do contrato de idempotência ou de uma forma de consulta por referência própria no Inter. Publicação pendente.
 - [Favorecidos](plano-favorecidos-pagamentos-unificados.md): confirmar migração; decisões em aberto.

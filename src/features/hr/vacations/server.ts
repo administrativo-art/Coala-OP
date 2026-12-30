@@ -2169,7 +2169,7 @@ function vacationPaymentStatus(status: string): DPVacationWorkflow['payment']['s
   if (status === 'awaiting_bank_approval') return 'awaiting_bank_approval';
   if (status === 'scheduled') return 'scheduled';
   if (status === 'paid') return 'paid';
-  if (['failed', 'rejected', 'approval_expired'].includes(status)) return 'failed';
+  if (['failed', 'rejected', 'approval_expired', 'cancelled'].includes(status)) return 'failed';
   return 'processing';
 }
 
@@ -2932,7 +2932,7 @@ export async function listVacationEvents(
 
 export async function listVacations(
   request: NextRequest,
-  options: { userId: string; limit: number; cursor?: string | null },
+  options: { userId: string; limit: number; cursor?: string | null; recordId?: string | null },
 ) {
   const context = await requireUser(request);
   if (!canManageVacation(context, 'view')
@@ -2952,15 +2952,52 @@ export async function listVacations(
     }
     query = query.startAfter(cursor);
   }
-  const snapshot = await query.limit(options.limit + 1).get();
-  const hasMore = snapshot.size > options.limit;
-  const documents = snapshot.docs.slice(0, options.limit);
+  const single = options.recordId ? await dbAdmin.collection('dp_vacations').doc(options.recordId).get() : null;
+  if (single && (!single.exists || single.get('userId') !== options.userId)) throw notFound();
+  const documents = single ? [single] : (await query.limit(options.limit + 1).get()).docs;
+  const hasMore = documents.length > options.limit;
+  const records = documents.slice(0, options.limit).map((document): Record<string, unknown> & { id: string } => ({
+    ...document.data(), id: document.id,
+  }));
+  // Consult the same order as Finance without making a bank call or advancing the receipt workflow.
+  const paymentIds = new Set<string>();
+  for (const record of records) {
+    const workflow = record.workflow as DPVacationWorkflow | undefined;
+    const id = workflow?.payment.paymentRequestId;
+    if (workflow?.status === 'active' && workflow.currentStage === 'payment'
+      && id && /^[a-zA-Z0-9_-]{1,250}$/.test(id)) paymentIds.add(id);
+  }
+  const paymentRequests = paymentIds.size ? await financialDbAdmin.getAll(
+    ...[...paymentIds].map((id) => financialDbAdmin.collection('bankPaymentRequests').doc(id)),
+    { fieldMask: ['sourceType', 'sourceId', 'workspaceId', 'status', 'scheduledFor', 'bankScheduledFor', 'updatedAt'] },
+  ) : [];
+  const orders = new Map(paymentRequests.map((payment) => [payment.id, payment.data()]));
   return {
-    vacations: documents.map((document) => ({
-      id: document.id,
-      ...serialize(document.data()) as Record<string, unknown>,
-    })),
-    nextCursor: hasMore ? documents.at(-1)?.id ?? null : null,
+    vacations: records.map((record) => {
+      const workflow = record.workflow as DPVacationWorkflow | undefined;
+      const order = orders.get(workflow?.payment.paymentRequestId ?? '');
+      if (workflow?.status !== 'active' || workflow.currentStage !== 'payment' || workflow.payment.status === 'paid'
+        || order?.sourceType !== 'vacation' || order.sourceId !== record.id || order.workspaceId !== context.workspace_id) {
+        return serialize(record);
+      }
+      // Completion, proof and release to signature are handled by the bank reconciliation flow.
+      const status = order.status === 'paid' ? 'processing' : vacationPaymentStatus(String(order.status));
+      return serialize({
+        ...record,
+        workflow: {
+          ...workflow,
+          payment: {
+            ...workflow.payment,
+            status,
+            financialOrderObservedAt: typeof order.updatedAt === 'string' ? order.updatedAt : null,
+            bankSettlementConfirmed: order.status === 'paid',
+            scheduledFor: order.bankScheduledFor ?? order.scheduledFor ?? workflow.payment.scheduledFor ?? null,
+            lastError: status === 'failed' ? workflow.payment.lastError : null,
+          },
+        },
+      });
+    }),
+    nextCursor: hasMore ? records.at(-1)?.id ?? null : null,
   };
 }
 
