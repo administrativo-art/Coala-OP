@@ -1,5 +1,8 @@
 "use client";
 
+import { Button } from '@/components/ui/button';
+import { OnboardingDataStage, type DataStageLink } from '@/features/hr/onboarding/data-stage';
+import { onboardingFieldCorrectionsPending } from '@/lib/hr/onboarding-field-corrections';
 import { apiErrorMessage } from "@/lib/api-error-message";
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
@@ -35,7 +38,7 @@ import { OnboardingDetailNavigation, onboardingConceptualStageNumber } from '@/f
 import { OnboardingDocumentWorkbench } from '@/features/hr/onboarding/document-workbench';
 import { readHrJsonResponse } from '@/features/hr/lib/client-response';
 import { applicableOnboardingDocuments, isOnboardingDocumentRequired, presentOnboardingDocumentForAnswers } from '@/features/hr/onboarding/document-applicability';
-import { allowedOnboardingResubmissionDocuments, isOnboardingDocumentResubmission, onboardingPublicLinkExpiresAt, onboardingPublicLinkExpired, onboardingPublicLinkExtensionUsed, onboardingDocumentsToReturn, onboardingCtpsReturnable, onboardingResubmissionOpen, onboardingInviteRenewable } from '@/lib/hr/onboarding-public-link';
+import { allowedOnboardingResubmissionDocuments, isOnboardingDocumentResubmission, onboardingPublicLinkExpiresAt, onboardingPublicLinkExpired, onboardingPublicLinkExtensionUsed, onboardingDocumentsToReturn, onboardingCtpsReturnable, onboardingFieldsReturnable, onboardingResubmissionOpen, onboardingInviteRenewable } from '@/lib/hr/onboarding-public-link';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
 import { UserPlus, Mail, FileText, Calendar, Clock, CheckCircle2, XCircle, ArrowRight, Loader2, X, Trash2, AlertTriangle, Briefcase, ChevronDown, ChevronRight, Paperclip, Archive, Plus, Pencil, FolderOpen, Copy, ArrowLeft, Users, RotateCw, Download, Send, Eye, Wallet, RefreshCw, GraduationCap, Check, FileCheck2, Info, LockKeyhole, ShieldCheck } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -3001,7 +3004,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   const inviteExpired = canManage && !processIsReadOnly
     && !!(selectedProcess.hasPublicLink || selectedProcess.publicToken)
     && onboardingInviteRenewable(selectedProcess, new Date(linkClock));
-  const canReleaseResubmission = canManage && (documentsToReturn.length > 0 || ctpsReturnable)
+  const canReleaseResubmission = canManage && (documentsToReturn.length > 0 || ctpsReturnable || onboardingFieldsReturnable(selectedProcess))
     && !(linkActive && selectedProcess.identityCorrection?.status === 'authorized' && !resubmissionMode);
   const publicLink = linkActive && selectedProcess.publicToken
     ? `${PUBLIC_RECRUITMENT_URL}/onboarding/${selectedProcess.publicToken}`
@@ -3406,242 +3409,59 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     genericDesc = 'Liderança acompanha os primeiros 90 dias. Avaliações e feedbacks registrados neste período contam para a efetivação.';
   }
 
-  return (
-    <div className="w-full min-w-0 space-y-4 overflow-x-hidden" style={{ animation: 'none' }}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={closeProcess}
-          className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-[13px] font-bold text-slate-600 hover:bg-slate-50 hover:text-slate-800"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Voltar aos candidatos
-        </button>
-        {canCancelSelectedProcess ? (
-          <button
-            type="button"
-            onClick={() => { setCancelReasonDraft(''); setShowCancelModal(true); }}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-rose-200 bg-white px-3.5 text-[12.5px] font-black text-rose-700 hover:bg-rose-50"
-          >
-            <Archive className="h-4 w-4" />
-            Encerrar integração
-          </button>
+  const inDataStage = activeKind === 'coleta' || activeKind === 'revisao';
+  const isPjStage = (selectedProcess.employmentRelationshipType as string | null | undefined) === 'pj';
+  const linkExpiresAt = onboardingPublicLinkExpiresAt(selectedProcess);
+  const linkHours = linkExpiresAt ? Math.max(0, Math.ceil((linkExpiresAt.getTime() - linkClock) / 3_600_000)) : 0;
+  const linkEmail = resubmissionMode ? selectedProcess.documentResubmissionEmail : selectedProcess.publicLinkEmail;
+  const dataStageLink: DataStageLink = linkActive && linkEmail?.status === 'failed'
+    ? { tone: 'bad', label: 'e-mail não entregue' }
+    : linkActive
+      ? { tone: linkHours < 12 ? 'warn' : 'active', label: `link ativo · ${linkHours}h` }
+      : inviteExpired || (resubmissionMode && !selectedProcess.publicTokenClosedAt && onboardingPublicLinkExpired(selectedProcess, new Date(linkClock)))
+        ? { tone: 'bad', label: 'link vencido' }
+        : { tone: 'closed', label: 'link encerrado' };
+  const canOfferIdentityCorrection = canManage && !processIsReadOnly && !returnOpen
+    && Boolean(selectedProcess.publicFormSubmittedAt)
+    && (selectedProcess.identityCorrection?.status !== 'authorized' || !linkActive);
+  const dataStageMissing = isCurrentPhase && !processIsReadOnly && selectedProcess.publicFormSubmittedAt
+    ? [
+        accountantDocumentsReady ? '' : 'documentos',
+        accountantAsoReady ? '' : 'ASO',
+        ctpsReturnable ? 'CTPS' : '',
+        onboardingFieldCorrectionsPending(selectedProcess) ? 'correções' : '',
+      ].filter(Boolean)
+    : [];
+  const linkCard = linkActive || inviteExpired || canOfferIdentityCorrection ? (
+    <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+      <div className="min-w-0 text-[11.5px] font-semibold text-slate-500">
+        <p className="text-[12.5px] font-black text-slate-900">{resubmissionMode ? 'Link de reenvio' : 'Link do formulário'}</p>
+        <p>
+          {linkActive
+            ? `${formatOnboardingLinkRemaining(selectedProcess, linkClock)} · vai só para ${selectedProcess.candidateEmail ?? 'e-mail não informado'}`
+            : inviteExpired ? 'O prazo venceu antes do envio. O que a pessoa já salvou continua no novo link.' : 'Link encerrado.'}
+        </p>
+        {(linkActive || inviteExpired) && selectedProcess.publicDraftProgress ? (
+          <p className="text-blue-700">Salvo e ainda não enviado: {selectedProcess.publicDraftProgress.saved}{selectedProcess.publicDraftProgress.total ? ` de ${selectedProcess.publicDraftProgress.total}` : ''} arquivo(s).</p>
         ) : null}
       </div>
-
-      <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_8px_30px_-14px_rgba(15,23,42,0.2)]">
-        <div className="flex flex-wrap items-start justify-between gap-5 border-b border-slate-100 p-6">
-          <div className="min-w-0">
-            <div className="flex flex-wrap gap-2">
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-[10.5px] font-black uppercase tracking-wide text-slate-600">
-                {ONBOARDING_STATUS_LABELS[selectedProcess.status] ?? selectedProcess.status}
-              </span>
-              <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10.5px] font-black uppercase tracking-wide ${selectedHealthMeta.badgeClass}`}>
-                <span className={`h-2 w-2 rounded-full ${selectedHealthMeta.dotClass}`} />
-                {selectedHealthMeta.label}
-              </span>
-              <span className={`rounded-full px-3 py-1 text-[10.5px] font-black uppercase tracking-wide ${
-                linkActive ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-400'
-              }`}>
-                {linkActive
-                  ? formatOnboardingLinkRemaining(selectedProcess, linkClock)
-                  : selectedProcess.status === 'cancelled' ? 'Link encerrado' : 'Prazo expirado'}
-              </span>
-            </div>
-            <div className="mt-3.5 flex items-center gap-3">
-              <span
-                className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl text-[15px] font-black text-white"
-                style={{ backgroundColor: accent }}
-              >
-                {profilePhotoUrl ? (
-                  <img src={profilePhotoUrl} alt={selectedProcess.candidateName ?? 'Foto da candidata'} className="h-full w-full object-cover" />
-                ) : candidateInitials(selectedProcess.candidateName)}
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-xl font-black tracking-tight text-slate-900">{selectedProcess.candidateName ?? 'Candidato sem nome'}</h2>
-                <p className="mt-0.5 text-[13.5px] font-medium text-slate-500">{selectedProcess.candidateEmail ?? 'E-mail não informado'}</p>
-              </div>
-            </div>
-            <p className="mt-3 text-[13.5px] font-bold text-slate-600">
-              {selectedProcess.jobRoleName ?? 'Cargo não informado'}
-              {selectedProcess.functionName ? ` · ${selectedProcess.functionName}` : ''}
-              {selectedProcess.unitName ? ` · ${selectedProcess.unitName}` : ''}
-            </p>
-            <span className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-black ${selectedProcess.expectedAdmissionDate ? 'border-violet-200 bg-violet-50 text-violet-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
-              <Calendar className="h-3.5 w-3.5 shrink-0" />
-              Data de admissão: {formatOnboardingDateOnly(selectedProcess.expectedAdmissionDate)}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
-              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Documentos</div>
-              <div className="mt-1 text-[19px] font-black text-emerald-600">{progress.approved}/{progress.total}</div>
-              <div className="text-[10px] font-semibold text-stone-400">aprovados</div>
-            </div>
-            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
-              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Etapa</div>
-              <div className="mt-1 text-[19px] font-black text-slate-950">{onboardingConceptualStageNumber(selectedProcess)}/7</div>
-              <div className="text-[10px] font-semibold text-stone-400">do processo</div>
-            </div>
-            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
-              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Parada</div>
-              <div className={`mt-1 text-[19px] font-black ${selectedOperationalStatus.daysInStage > 2 ? 'text-amber-600' : 'text-slate-950'}`}>{selectedOperationalStatus.daysInStage}d</div>
-              <div className="text-[10px] font-semibold text-stone-400">nesta etapa</div>
-            </div>
-            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
-              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Responsável</div>
-              <div className="mt-2 text-[13px] font-black text-slate-950">{selectedOperationalStatus.responsible === 'rh' ? 'RH' : selectedOperationalStatus.responsible === 'person' ? 'Pessoa' : selectedOperationalStatus.responsible === 'third_party' ? 'Terceiro' : selectedOperationalStatus.responsible === 'system' ? 'Sistema' : 'Concluído'}</div>
-              <div className="mt-1 text-[10px] font-semibold text-stone-400">próxima ação</div>
-            </div>
-          </div>
-        </div>
-
-        {detailError && <div className="px-6 pt-4"><ErrorLine msg={detailError} /></div>}
-
-        {selectedProcess.status === 'cancelled' ? (
-          <div className="px-6 pt-4">
-            <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3.5">
-              <div className="flex items-start gap-3">
-                <Archive className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-                <div className="min-w-0">
-                  <p className="text-xs font-black uppercase tracking-wide text-rose-700">Integração encerrada sem finalização</p>
-                  <p className="mt-1 whitespace-pre-wrap wrap-break-word text-sm font-semibold leading-relaxed text-rose-950">{selectedProcess.cancelReason ?? 'Motivo não registrado.'}</p>
-            <p className="mt-2 text-xs font-semibold text-rose-800">{selectedProcess.documentDiscard?.status === 'completed' ? (selectedProcess.documentDiscard.storageRecoverySeconds ? `Arquivos removidos do Coala, sem lixeira. Prazo técnico de proteção do armazenamento: ${Math.ceil(selectedProcess.documentDiscard.storageRecoverySeconds / 86400)} dias após a exclusão.` : 'Arquivos da admissão excluídos definitivamente.') : 'Exclusão de arquivos pendente.'}</p>
-            {canManage && selectedProcess.documentDiscard?.status !== 'completed' ? <button type="button" disabled={updating === `${selectedProcess.id}:retry_document_discard`} onClick={() => void patchProcess(selectedProcess.id, { action: 'retry_document_discard' })} className="mt-2 rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs font-bold text-rose-800">Concluir exclusão dos arquivos</button> : null}
-                  <p className="mt-2 text-[11px] font-bold text-rose-600">
-                    {selectedProcess.cancelledAt ? `Encerrada em ${formatOnboardingDate(selectedProcess.cancelledAt)}` : 'Data não registrada'}
-                    {selectedProcess.cancelledByEmail ? ` · por ${selectedProcess.cancelledByEmail}` : ''}
-                    {` · etapa: ${cancellationStage}`}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+      <div className="flex flex-wrap gap-2">
+        {canResendInvite ? (
+          <Button type="button" size="sm" variant="outline" disabled={updating === `${selectedProcess.id}:resend_public_link`} onClick={() => void patchProcess(selectedProcess.id, { action: 'resend_public_link' })}>Reenviar convite</Button>
         ) : null}
-
-        <div className="px-6 pt-4">
-          <OnboardingDetailNavigation
-            process={selectedProcess}
-            activePhaseId={activePhaseId}
-            onSelect={setPhaseId}
-          />
-        </div>
-
-        <div className="px-6 pt-4">
-          <section className={`rounded-2xl border p-4 ${selectedHealthMeta.badgeClass}`} aria-labelledby="onboarding-next-action-title">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex min-w-0 flex-1 items-start gap-3">
-                <span className={`mt-1 h-3 w-3 shrink-0 rounded-full ${selectedHealthMeta.dotClass}`} />
-                <div className="min-w-0">
-                  <p id="onboarding-next-action-title" className="text-[10px] font-black uppercase tracking-[0.09em] opacity-70">O que falta para avançar</p>
-                  <h3 className="mt-1 text-sm font-black">{selectedOperationalStatus.headline}</h3>
-                  <p className="mt-1 text-xs font-semibold leading-relaxed opacity-80">{selectedOperationalStatus.detail}</p>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2 text-[10.5px] font-black">
-                {selectedOperationalStatus.responsible !== 'none' ? (
-                  <span className="rounded-lg border border-current/20 bg-white/70 px-2.5 py-1.5">
-                    Responsável: {selectedOperationalStatus.responsible === 'rh'
-                      ? 'RH'
-                      : selectedOperationalStatus.responsible === 'person'
-                        ? 'Pessoa'
-                        : selectedOperationalStatus.responsible === 'third_party'
-                          ? 'Terceiro'
-                          : 'Sistema'}
-                  </span>
-                ) : null}
-                {selectedOperationalStatus.daysInStage > 0 ? (
-                  <span className="rounded-lg border border-current/20 bg-white/70 px-2.5 py-1.5">
-                    {selectedOperationalStatus.daysInStage}d na etapa
-                  </span>
-                ) : null}
-              </div>
-            </div>
-            {['documents', 'document_review'].includes(selectedProcess.currentStage ?? 'documents') ? (
-              <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                {firstStageChecklist.map(item => (
-                  <div key={item.label} className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 ${item.done ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-current/20 bg-white/70'}`}>
-                    {item.done ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" /> : <Clock className="h-4 w-4 shrink-0 opacity-70" />}
-                    <span className="min-w-0 flex-1 text-[11.5px] font-black leading-snug">{item.label}</span>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-black uppercase ${item.done ? 'bg-emerald-100 text-emerald-700' : 'bg-white/80'}`}>{item.done ? 'Concluído' : 'Pendente'}</span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </section>
-        </div>
-
-        <div className="flex flex-wrap items-start gap-5 p-6">
-          {/* timeline */}
-
-          {/* phase panel */}
-          <div className="min-w-0 flex-1">
-            {isFuturePhase ? (
-              <div role="alert" className="mt-4 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 text-amber-950 shadow-xs">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
-                  <AlertTriangle className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-black uppercase tracking-wide">Etapa bloqueada</p>
-                  <p className="mt-1 text-xs font-semibold leading-relaxed text-amber-800">
-                    Esta etapa ainda não está liberada. Conclua os requisitos das etapas anteriores para habilitar as ações.
-                  </p>
-                </div>
-              </div>
-            ) : null}
-
-            {/* PRIMEIRA FASE CONSOLIDADA: COLETA, CONFERÊNCIA E ASO */}
-            {(activeKind === 'coleta' || activeKind === 'revisao') && (
-              <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
-                <div className="order-2 flex min-w-0 flex-col gap-4 lg:col-start-2">
-                <section className="order-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <button
-                  type="button"
-                  onClick={() => setCandidateDataCollapsed(current => !current)}
-                  className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-left"
-                  aria-expanded={!candidateDataCollapsed}
-                >
-                  <span className="text-xs font-black uppercase tracking-wide text-slate-500">Dados fornecidos pelo candidato</span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide ${
-                      selectedProcess.publicFormSubmittedAt ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                    }`}>
-                      {selectedProcess.publicFormSubmittedAt ? 'Enviado' : 'Aguardando'}
-                    </span>
-                    <span className={`grid h-8 w-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-transform ${candidateDataCollapsed ? '-rotate-90' : ''}`}>
-                      <ChevronDown className="h-4 w-4" />
-                    </span>
-                  </span>
-                </button>
-                {!candidateDataCollapsed ? <>
-                <div className="mt-3 grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">
-                  {formRows.map(([label, value]) => (
-                    <div key={label} className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5">
-                      <div className="wrap-break-word text-[10.5px] font-black uppercase leading-tight tracking-wide text-slate-400 wrap-anywhere">{label}</div>
-                      <div className="mt-1 whitespace-pre-wrap wrap-break-word text-[13px] font-bold text-slate-700">{value}</div>
-                    </div>
-                  ))}
-                </div>
-                {showConsentDecisions ? (
-                  <div className="mt-3 border-t border-slate-100 pt-3">
-                    <p className="text-[10.5px] font-black uppercase tracking-wide text-slate-500">Autorizações e ciências</p>
-                    <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                      {consentDecisions.map(decision => (
-                        <div key={decision.label} className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${decision.accepted ? 'border-emerald-200 bg-emerald-50' : decision.answered ? 'border-rose-300 bg-rose-50' : 'border-amber-200 bg-amber-50'}`}>
-                          {decision.accepted ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : decision.answered ? <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" /> : <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
-                          <div className="min-w-0">
-                            <p className="text-[10px] font-black uppercase tracking-wide text-slate-500">{decision.label}</p>
-                            <p className={`mt-0.5 text-xs font-black ${decision.accepted ? 'text-emerald-800' : decision.answered ? 'text-rose-700' : 'text-amber-700'}`}>{decision.accepted ? decision.acceptedLabel : decision.answered ? decision.deniedLabel : 'Sem registro'}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-                </> : null}
-                </section>
-
-                {canViewAso ? <div className="order-1 rounded-2xl border border-cyan-300 bg-cyan-50/70 p-4 shadow-xs">
+        {inviteExpired ? (
+          <Button type="button" size="sm" disabled={updating === `${selectedProcess.id}:resend_public_link`} onClick={() => void patchProcess(selectedProcess.id, { action: 'resend_public_link' })}>Enviar novo link</Button>
+        ) : null}
+        {canManage && linkActive && !resubmissionMode && !selectedProcess.publicTokenClosedAt && !onboardingPublicLinkExtensionUsed(selectedProcess) ? (
+          <Button type="button" size="sm" variant="outline" disabled={updating === `${selectedProcess.id}:extend_public_link`} onClick={() => void patchProcess(selectedProcess.id, { action: 'extend_public_link' })}>Prorrogar 24h</Button>
+        ) : null}
+        {canOfferIdentityCorrection ? (
+          <Button type="button" size="sm" variant="outline" disabled={updating === `${selectedProcess.id}:allow_identity_correction`} onClick={() => void allowIdentityCorrection(selectedProcess)}>Reabrir formulário (nome, CPF e filhos)</Button>
+        ) : null}
+      </div>
+    </section>
+  ) : null;
+  const asoPanel = canViewAso ? <div className="order-1 rounded-2xl border border-cyan-300 bg-cyan-50/70 p-4 shadow-xs">
                   <button
                     type="button"
                     onClick={() => setAsoCollapsed(current => !current)}
@@ -3657,13 +3477,13 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                       <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide ${asoWorkflow?.asoDocument?.status === 'approved' ? 'bg-emerald-100 text-emerald-700' : asoProcessStarted ? 'bg-blue-100 text-blue-700' : asoRequest ? 'bg-violet-100 text-violet-700' : 'bg-amber-100 text-amber-700'}`}>
                         {asoWorkflow?.asoDocument?.status === 'approved' ? 'Concluído' : asoProcessStarted ? 'Em andamento' : asoRequestReady ? 'Pronto para envio' : 'Em preparação'}
                       </span>
-                      <span className={`grid h-8 w-8 place-items-center rounded-lg border border-cyan-200 bg-white text-cyan-700 transition-transform ${asoCollapsed ? '-rotate-90' : ''}`}>
+                      {isPjStage ? <span className={`grid h-8 w-8 place-items-center rounded-lg border border-cyan-200 bg-white text-cyan-700 transition-transform ${asoCollapsed ? '-rotate-90' : ''}`}>
                         <ChevronDown className="h-4 w-4" />
-                      </span>
+                      </span> : null}
                     </span>
                   </button>
 
-                  {asoCollapsed ? (
+                  {asoCollapsed && isPjStage ? (
                     <div className="mt-3 grid gap-2 grid-cols-[repeat(auto-fit,minmax(112px,1fr))]" aria-label={`${asoCompletedStepCount} de ${asoProgressSteps.length} etapas do ASO concluídas`}>
                       {asoStepLabels.map((label, index) => {
                         const state = asoStepStates[index];
@@ -3905,7 +3725,280 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                       </section>
                     ) : null}
                   </>}
-                </div> : null}
+                </div> : null;
+
+  return (
+    <div className="w-full min-w-0 space-y-4 overflow-x-hidden" style={{ animation: 'none' }}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={closeProcess}
+          className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-[13px] font-bold text-slate-600 hover:bg-slate-50 hover:text-slate-800"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Voltar aos candidatos
+        </button>
+        {canCancelSelectedProcess ? (
+          <button
+            type="button"
+            onClick={() => { setCancelReasonDraft(''); setShowCancelModal(true); }}
+            className="inline-flex h-9 items-center gap-2 rounded-xl border border-rose-200 bg-white px-3.5 text-[12.5px] font-black text-rose-700 hover:bg-rose-50"
+          >
+            <Archive className="h-4 w-4" />
+            Encerrar integração
+          </button>
+        ) : null}
+      </div>
+
+      <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-[0_8px_30px_-14px_rgba(15,23,42,0.2)]">
+        <div className="flex flex-wrap items-start justify-between gap-5 border-b border-slate-100 p-6">
+          <div className="min-w-0">
+            <div className="flex flex-wrap gap-2">
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-[10.5px] font-black uppercase tracking-wide text-slate-600">
+                {ONBOARDING_STATUS_LABELS[selectedProcess.status] ?? selectedProcess.status}
+              </span>
+              <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10.5px] font-black uppercase tracking-wide ${selectedHealthMeta.badgeClass}`}>
+                <span className={`h-2 w-2 rounded-full ${selectedHealthMeta.dotClass}`} />
+                {selectedHealthMeta.label}
+              </span>
+              <span className={`rounded-full px-3 py-1 text-[10.5px] font-black uppercase tracking-wide ${
+                linkActive ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-400'
+              }`}>
+                {linkActive
+                  ? formatOnboardingLinkRemaining(selectedProcess, linkClock)
+                  : selectedProcess.status === 'cancelled' ? 'Link encerrado' : 'Prazo expirado'}
+              </span>
+            </div>
+            <div className="mt-3.5 flex items-center gap-3">
+              <span
+                className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl text-[15px] font-black text-white"
+                style={{ backgroundColor: accent }}
+              >
+                {profilePhotoUrl ? (
+                  <img src={profilePhotoUrl} alt={selectedProcess.candidateName ?? 'Foto da candidata'} className="h-full w-full object-cover" />
+                ) : candidateInitials(selectedProcess.candidateName)}
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-xl font-black tracking-tight text-slate-900">{selectedProcess.candidateName ?? 'Candidato sem nome'}</h2>
+                <p className="mt-0.5 text-[13.5px] font-medium text-slate-500">{selectedProcess.candidateEmail ?? 'E-mail não informado'}</p>
+              </div>
+            </div>
+            <p className="mt-3 text-[13.5px] font-bold text-slate-600">
+              {selectedProcess.jobRoleName ?? 'Cargo não informado'}
+              {selectedProcess.functionName ? ` · ${selectedProcess.functionName}` : ''}
+              {selectedProcess.unitName ? ` · ${selectedProcess.unitName}` : ''}
+            </p>
+            <span className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-black ${selectedProcess.expectedAdmissionDate ? 'border-violet-200 bg-violet-50 text-violet-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
+              <Calendar className="h-3.5 w-3.5 shrink-0" />
+              Data de admissão: {formatOnboardingDateOnly(selectedProcess.expectedAdmissionDate)}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
+              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Documentos</div>
+              <div className="mt-1 text-[19px] font-black text-emerald-600">{progress.approved}/{progress.total}</div>
+              <div className="text-[10px] font-semibold text-stone-400">aprovados</div>
+            </div>
+            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
+              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Etapa</div>
+              <div className="mt-1 text-[19px] font-black text-slate-950">{onboardingConceptualStageNumber(selectedProcess)}/7</div>
+              <div className="text-[10px] font-semibold text-stone-400">do processo</div>
+            </div>
+            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
+              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Parada</div>
+              <div className={`mt-1 text-[19px] font-black ${selectedOperationalStatus.daysInStage > 2 ? 'text-amber-600' : 'text-slate-950'}`}>{selectedOperationalStatus.daysInStage}d</div>
+              <div className="text-[10px] font-semibold text-stone-400">nesta etapa</div>
+            </div>
+            <div className="min-w-[92px] rounded-2xl border border-[#eeebe4] bg-[#faf9f6] px-4 py-2.5">
+              <div className="text-[9.5px] font-black uppercase tracking-wide text-stone-400">Responsável</div>
+              <div className="mt-2 text-[13px] font-black text-slate-950">{selectedOperationalStatus.responsible === 'rh' ? 'RH' : selectedOperationalStatus.responsible === 'person' ? 'Pessoa' : selectedOperationalStatus.responsible === 'third_party' ? 'Terceiro' : selectedOperationalStatus.responsible === 'system' ? 'Sistema' : 'Concluído'}</div>
+              <div className="mt-1 text-[10px] font-semibold text-stone-400">próxima ação</div>
+            </div>
+          </div>
+        </div>
+
+        {detailError && <div className="px-6 pt-4"><ErrorLine msg={detailError} /></div>}
+
+        {selectedProcess.status === 'cancelled' ? (
+          <div className="px-6 pt-4">
+            <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3.5">
+              <div className="flex items-start gap-3">
+                <Archive className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                <div className="min-w-0">
+                  <p className="text-xs font-black uppercase tracking-wide text-rose-700">Integração encerrada sem finalização</p>
+                  <p className="mt-1 whitespace-pre-wrap wrap-break-word text-sm font-semibold leading-relaxed text-rose-950">{selectedProcess.cancelReason ?? 'Motivo não registrado.'}</p>
+            <p className="mt-2 text-xs font-semibold text-rose-800">{selectedProcess.documentDiscard?.status === 'completed' ? (selectedProcess.documentDiscard.storageRecoverySeconds ? `Arquivos removidos do Coala, sem lixeira. Prazo técnico de proteção do armazenamento: ${Math.ceil(selectedProcess.documentDiscard.storageRecoverySeconds / 86400)} dias após a exclusão.` : 'Arquivos da admissão excluídos definitivamente.') : 'Exclusão de arquivos pendente.'}</p>
+            {canManage && selectedProcess.documentDiscard?.status !== 'completed' ? <button type="button" disabled={updating === `${selectedProcess.id}:retry_document_discard`} onClick={() => void patchProcess(selectedProcess.id, { action: 'retry_document_discard' })} className="mt-2 rounded-xl border border-rose-300 bg-white px-3 py-2 text-xs font-bold text-rose-800">Concluir exclusão dos arquivos</button> : null}
+                  <p className="mt-2 text-[11px] font-bold text-rose-600">
+                    {selectedProcess.cancelledAt ? `Encerrada em ${formatOnboardingDate(selectedProcess.cancelledAt)}` : 'Data não registrada'}
+                    {selectedProcess.cancelledByEmail ? ` · por ${selectedProcess.cancelledByEmail}` : ''}
+                    {` · etapa: ${cancellationStage}`}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="px-6 pt-4">
+          <OnboardingDetailNavigation
+            process={selectedProcess}
+            activePhaseId={activePhaseId}
+            onSelect={setPhaseId}
+          />
+        </div>
+
+        {inDataStage && !isPjStage ? null : <div className="px-6 pt-4">
+          <section className={`rounded-2xl border p-4 ${selectedHealthMeta.badgeClass}`} aria-labelledby="onboarding-next-action-title">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <span className={`mt-1 h-3 w-3 shrink-0 rounded-full ${selectedHealthMeta.dotClass}`} />
+                <div className="min-w-0">
+                  <p id="onboarding-next-action-title" className="text-[10px] font-black uppercase tracking-[0.09em] opacity-70">O que falta para avançar</p>
+                  <h3 className="mt-1 text-sm font-black">{selectedOperationalStatus.headline}</h3>
+                  <p className="mt-1 text-xs font-semibold leading-relaxed opacity-80">{selectedOperationalStatus.detail}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 text-[10.5px] font-black">
+                {selectedOperationalStatus.responsible !== 'none' ? (
+                  <span className="rounded-lg border border-current/20 bg-white/70 px-2.5 py-1.5">
+                    Responsável: {selectedOperationalStatus.responsible === 'rh'
+                      ? 'RH'
+                      : selectedOperationalStatus.responsible === 'person'
+                        ? 'Pessoa'
+                        : selectedOperationalStatus.responsible === 'third_party'
+                          ? 'Terceiro'
+                          : 'Sistema'}
+                  </span>
+                ) : null}
+                {selectedOperationalStatus.daysInStage > 0 ? (
+                  <span className="rounded-lg border border-current/20 bg-white/70 px-2.5 py-1.5">
+                    {selectedOperationalStatus.daysInStage}d na etapa
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            {['documents', 'document_review'].includes(selectedProcess.currentStage ?? 'documents') ? (
+              <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                {firstStageChecklist.map(item => (
+                  <div key={item.label} className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 ${item.done ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-current/20 bg-white/70'}`}>
+                    {item.done ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" /> : <Clock className="h-4 w-4 shrink-0 opacity-70" />}
+                    <span className="min-w-0 flex-1 text-[11.5px] font-black leading-snug">{item.label}</span>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-black uppercase ${item.done ? 'bg-emerald-100 text-emerald-700' : 'bg-white/80'}`}>{item.done ? 'Concluído' : 'Pendente'}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </section>
+        </div>}
+
+        <div className="flex flex-wrap items-start gap-5 p-6">
+          {/* timeline */}
+
+          {/* phase panel */}
+          <div className="min-w-0 flex-1">
+            {isFuturePhase ? (
+              <div role="alert" className="mt-4 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 text-amber-950 shadow-xs">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-amber-100 text-amber-700">
+                  <AlertTriangle className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-black uppercase tracking-wide">Etapa bloqueada</p>
+                  <p className="mt-1 text-xs font-semibold leading-relaxed text-amber-800">
+                    Esta etapa ainda não está liberada. Conclua os requisitos das etapas anteriores para habilitar as ações.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {/* PRIMEIRA FASE CONSOLIDADA: COLETA, CONFERÊNCIA E ASO */}
+            {inDataStage && !isPjStage ? (
+              <OnboardingDataStage
+                process={selectedProcess}
+                documents={reviewDocuments}
+                documentsToReturn={documentsToReturn}
+                getToken={getToken}
+                patch={payload => patchProcess(selectedProcess.id, payload as Parameters<typeof patchProcess>[1])}
+                busyAction={updating}
+                canReviewDocuments={canReviewDocuments}
+                reviewOpen={activeKind === 'revisao' && canActOnCurrentPhase && !processIsReadOnly && Boolean(selectedProcess.publicFormSubmittedAt)}
+                returnOpen={returnOpen}
+                canDevolve={canReleaseResubmission}
+                ctpsPending={ctpsReturnable}
+                link={dataStageLink}
+                linkCard={linkCard}
+                extraRows={[['Período de experiência', probationPeriodLabel]]}
+                consents={showConsentDecisions ? (
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <p className="text-[10.5px] font-black uppercase tracking-wide text-slate-500">Autorizações e ciências</p>
+                    <div className="mt-2 grid gap-2">
+                      {consentDecisions.map(decision => (
+                        <p key={decision.label} className={`flex flex-wrap justify-between gap-2 rounded-lg px-2 py-1.5 text-xs font-bold ${decision.accepted ? 'bg-emerald-50 text-emerald-800' : decision.answered ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'}`}>
+                          <span className="text-slate-600">{decision.label}</span>
+                          <span>{decision.accepted ? decision.acceptedLabel : decision.answered ? decision.deniedLabel : 'Sem registro'}</span>
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                aso={canViewAso ? {
+                  badge: asoWorkflow?.asoDocument?.status === 'approved' ? '✓' : selectedProcess.publicFormSubmittedAt ? `${asoCurrentStep}/5` : '',
+                  panel: asoPanel,
+                } : null}
+                missing={dataStageMissing}
+              />
+            ) : null}
+            {inDataStage && isPjStage && (
+              <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+                <div className="order-2 flex min-w-0 flex-col gap-4 lg:col-start-2">
+                <section className="order-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setCandidateDataCollapsed(current => !current)}
+                  className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-left"
+                  aria-expanded={!candidateDataCollapsed}
+                >
+                  <span className="text-xs font-black uppercase tracking-wide text-slate-500">Dados fornecidos pelo candidato</span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wide ${
+                      selectedProcess.publicFormSubmittedAt ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                    }`}>
+                      {selectedProcess.publicFormSubmittedAt ? 'Enviado' : 'Aguardando'}
+                    </span>
+                    <span className={`grid h-8 w-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-transform ${candidateDataCollapsed ? '-rotate-90' : ''}`}>
+                      <ChevronDown className="h-4 w-4" />
+                    </span>
+                  </span>
+                </button>
+                {!candidateDataCollapsed ? <>
+                <div className="mt-3 grid gap-2.5 grid-cols-[repeat(auto-fill,minmax(150px,1fr))]">
+                  {formRows.map(([label, value]) => (
+                    <div key={label} className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5">
+                      <div className="wrap-break-word text-[10.5px] font-black uppercase leading-tight tracking-wide text-slate-400 wrap-anywhere">{label}</div>
+                      <div className="mt-1 whitespace-pre-wrap wrap-break-word text-[13px] font-bold text-slate-700">{value}</div>
+                    </div>
+                  ))}
+                </div>
+                {showConsentDecisions ? (
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <p className="text-[10.5px] font-black uppercase tracking-wide text-slate-500">Autorizações e ciências</p>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                      {consentDecisions.map(decision => (
+                        <div key={decision.label} className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${decision.accepted ? 'border-emerald-200 bg-emerald-50' : decision.answered ? 'border-rose-300 bg-rose-50' : 'border-amber-200 bg-amber-50'}`}>
+                          {decision.accepted ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : decision.answered ? <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" /> : <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-black uppercase tracking-wide text-slate-500">{decision.label}</p>
+                            <p className={`mt-0.5 text-xs font-black ${decision.accepted ? 'text-emerald-800' : decision.answered ? 'text-rose-700' : 'text-amber-700'}`}>{decision.accepted ? decision.acceptedLabel : decision.answered ? decision.deniedLabel : 'Sem registro'}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                </> : null}
+                </section>
+
+                {asoPanel}
 
                 <div className="order-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 shadow-xs">
                   <div className="min-w-0">

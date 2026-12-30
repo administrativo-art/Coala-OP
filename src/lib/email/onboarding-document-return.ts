@@ -59,14 +59,14 @@ export async function sendOnboardingDocumentReturnEmail(input: LinkEmailInput & 
   return deliver(input, {
     documentId: `${input.onboardingId}_document_return_${onboardingObjectKey(`${input.token}:${input.expiresAt}`).slice(0, 24)}`,
     category: "onboarding_document_return",
-    subject: "Coala Shakes: precisamos de alguns documentos",
+    subject: "Coala Shakes: precisamos de alguns ajustes",
     operation: "document_return_email",
     code: "ONBOARDING_RETURN_EMAIL_FAILED",
     html: renderDocumentReturnEmail({ candidateName: input.candidateName, items: input.items, deadlineLabel: deadline, actionUrl }),
     text: [
       `Olá, ${input.candidateName}!`,
       "",
-      "Para continuar a sua formalização, precisamos que você envie:",
+      "Para continuar a sua formalização, precisamos que você envie ou corrija:",
       ...input.items.map(item => `- ${item}`),
       "",
       `O motivo de cada item aparece no link: ${actionUrl}`,

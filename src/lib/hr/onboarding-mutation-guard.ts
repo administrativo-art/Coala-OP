@@ -11,6 +11,9 @@ const SAME_VERSION_ACTIONS = new Set([
   "allow_identity_correction",
   "extend_public_link",
   "resend_public_link",
+  "mark_field_correction",
+  "clear_field_correction",
+  "advance_stage",
 ]);
 
 export function onboardingActionRequiresSameVersion(action: string) {

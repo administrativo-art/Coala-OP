@@ -33,7 +33,7 @@ test("devolução: e-mail que falha não lança e reenvio sem número e série �
   }));
   const { submitOnboardingDocumentReplacements } = await import("../../src/lib/hr/onboarding-document-resubmission.server");
   const attempt = (code: string) => assert.rejects(
-    submitOnboardingDocumentReplacements({
+    submitOnboardingDocumentReplacements({ sanitizeAnswers: answers => answers, documentsForAnswers: (_answers, documents) => documents,
       ref: { id: "proc", collection: () => ({ doc: () => ({}) }) } as never,
       token: "token-sintetico-1234567890", bucket: "bucket", files: { pis: {} }, extractions: new Map(),
     }),
