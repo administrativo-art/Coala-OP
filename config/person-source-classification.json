@@ -191,19 +191,19 @@
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(source.collection)",
-      "functionSha256": "01b766e8b381f60afe34332ec49d2c8bc8b805f907a3fa2d599f40bb50ab7049"
+      "functionSha256": "1727acd5f65d2f6541eae549b18e33778a41f69781e6519a31c046cc1c78473c"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collection(\"employees\").doc(value).collection(source.collection)",
-      "functionSha256": "01b766e8b381f60afe34332ec49d2c8bc8b805f907a3fa2d599f40bb50ab7049"
+      "functionSha256": "1727acd5f65d2f6541eae549b18e33778a41f69781e6519a31c046cc1c78473c"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",
       "function": "collectPersonSource",
       "call": "db.collectionGroup(source.collection)",
-      "functionSha256": "01b766e8b381f60afe34332ec49d2c8bc8b805f907a3fa2d599f40bb50ab7049"
+      "functionSha256": "1727acd5f65d2f6541eae549b18e33778a41f69781e6519a31c046cc1c78473c"
     },
     {
       "file": "src/features/privacy/person-inventory.server.ts",

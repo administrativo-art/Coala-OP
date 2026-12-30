@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import { FIREBASE_TEST_CREDENTIAL_ENV_KEYS } from "../tests/helpers/firestore-emulator-safety.mjs";
 
 const TEST_PROJECT_ID = "demo-coala-e2e";
+const diaristsOnly = process.argv.includes("--dp-diarists");
 const payrollPortalOnly = process.argv.includes("--dp-payroll-portal");
 const inboxTreatmentOnly = process.argv.includes("--inbox-treatment");
 
@@ -82,6 +83,9 @@ const env = {
     NEXT_PUBLIC_ACCOUNTANT_PORTAL_PREVIEW: "0", NODE_OPTIONS: [process.env.NODE_OPTIONS, "--import=tsx"].filter(Boolean).join(" "),
   } : {}),
   ...(inboxTreatmentOnly ? { NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '8180', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '9190' } : {}),
+  ...(diaristsOnly ? {
+    E2E_PORT: '3027', NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT: '18093', NEXT_PUBLIC_AUTH_EMULATOR_PORT: '19093',
+  } : {}),
 };
 
 const child = spawn(
@@ -91,7 +95,7 @@ const child = spawn(
     "--project",
     TEST_PROJECT_ID,
     "--config",
-    process.argv.includes("--cash-native") ? "firebase.cash-native.test.json" : (inboxTreatmentOnly || payrollPortalOnly) ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
+    diaristsOnly ? "firebase.diarists.test.json" : process.argv.includes("--cash-native") ? "firebase.cash-native.test.json" : (inboxTreatmentOnly || payrollPortalOnly) ? "firebase.boleto-e2e.json" : process.argv.includes("--salary-history") ? "firebase.salary-history.test.json" : "firebase.e2e.json",
     "--only",
     "auth,firestore",
     process.argv.includes('--quiz')
@@ -112,6 +116,8 @@ const child = spawn(
       ? 'npm run test:e2e:playwright -- tests/e2e/assets/maintenance.spec.ts'
       : process.argv.includes('--time-closure-record')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/time-closure-record.spec.ts'
+      : diaristsOnly
+      ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-diarists.spec.ts'
       : process.argv.includes('--dp-shift-swap-approval')
       ? 'npm run test:e2e:playwright -- tests/e2e/hr/dp-shift-swap-approval.spec.ts'
       : process.argv.includes('--dp-coverage-candidates-real')

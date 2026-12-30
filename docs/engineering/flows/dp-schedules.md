@@ -1,10 +1,32 @@
 # Escalas do DP
 
+## Cobertura por diarista
+
+O DP cadastra a pessoa uma vez por empresa. Nome completo e CPF válido são obrigatórios. Telefone, chave Pix e valor padrão em reais são opcionais. O CPF continua reservado quando o cadastro é inativado. Para voltar a trabalhar com a mesma pessoa, reative o cadastro. A indisponibilidade temporária tem data inicial e final inclusivas e impede novos lançamentos sobre o período.
+
+Na escala, escolha a unidade, as datas da competência, a diarista, o turno do catálogo e o motivo. Indique quem será substituído se necessário. A confirmação grava uma cobertura por data. A alteração é operacional e imediata, separada da publicação do rascunho dos colaboradores. Confirme antes de salvar. A cobertura não cria usuário, contrato, jornada mensal 5×2, marcação de ponto, falta, lançamento de folha ou pagamento. O registro não decide o enquadramento da relação de trabalho.
+
+Cada ocorrência preserva o nome e o horário registrados. O serviço confere a agenda entre unidades, inclusive turnos que atravessam a meia-noite, e aplica intervalo mínimo de 11 horas entre as coberturas da mesma diarista. Uma ocorrência já iniciada é preservada. Edite, substitua ou cancele as futuras individualmente. A inativação permite manter todas, cancelar todas as futuras ou selecionar quais cancelar. Se a agenda mudar entre a prévia e o envio, confira a lista novamente. Acima de 200 ocorrências futuras, o cancelamento integral é bloqueado até reduzir a lista. A escala com histórico de cobertura fica protegida contra exclusão.
+
+O cadastro em `/api/dp/diarists` exige `dp.view`, `dp.diarists.manage` e acesso a todas as unidades, ou administrador padrão. A rota `/api/dp/schedules/[scheduleId]/diarist-coverages` exige acesso à unidade e à escala. Para escrever ou cancelar, inclusive na inativação, são necessárias visão, edição e publicação de escalas. A busca operacional omite CPF, telefone, chave Pix, valor e justificativa de indisponibilidade. Evite dados privados em motivos de cobertura, que ficam visíveis na escala.
+
+O servidor controla repetição por identificador de solicitação e concorrência por versão. Os eventos registram autor, horário e ação. O histórico de cobertura preserva os estados anterior e posterior. A consulta retorna os 50 eventos mais recentes. Listas usam páginas de até 50 itens. A lista do DP avança por páginas vazias do filtro de situação até encontrar resultados ou chegar ao fim. Após cinco consultas na mesma ação, use **Carregar mais diaristas** para continuar. Publique os índices do Firestore antes de liberar o fluxo.
+
+No editor, **Lançar no dia → Cobertura por diarista** permite buscar por nome. O DP autorizado também pode cadastrar na hora ou buscar pelo CPF exato. O alerta de escala vazia considera a cobertura agendada como presença planejada nessa data. Cancelamentos continuam consultáveis e saem da contagem. Uma cobertura parcial elimina o aviso de dia inteiramente vazio, sem certificar todas as horas de funcionamento. O indicador de virada do catálogo determina o dia de término, mesmo quando o horário final supera o inicial. A indicação de uma pessoa substituída não muda seu turno nem justifica sua falta.
+
+A lista do DP entrega somente nome, identificador e situação. Os campos privados ficam na consulta individual. Turnos antigos com fim anterior ao início atravessam a meia-noite mesmo sem indicação explícita. Horários iguais exigem a indicação de virada. A verificação de fechamento considera até 20 escalas do mesmo ambiente em até 100 registros da unidade e competência. Se a consulta exceder esses limites, o sistema bloqueia a gravação para evitar ignorar um fechamento.
+
+A grade consulta até cinco páginas por ação, priorizando a primeira página das unidades. A contagem de dias vazios aguarda a leitura completa. O seletor consulta uma página por ação. A busca por CPF e a edição podem consultar uma candidata por ID com o mesmo controle de publicação e unidade. A gravação confere os dias fechados dentro da transação, considerando o rascunho quando presente. A prévia de inativação omite a pessoa substituída e os motivos operacionais. O motivo privado da inativação permanece no cadastro. A escala recebe uma mensagem fixa de cancelamento.
+
+### Origem dos dias fechados
+
+A criação direta aceita somente o rascunho inicial com ID `AAAA-MM--unidade`, unidade ativa, acesso e empresa correspondente. O ID da unidade precisa ser compatível com a codificação do cliente sem caracteres escapados. Unidades antigas com caracteres que exigem escape precisam de análise antes de criar uma nova escala. O fechamento é gravado pelo serviço autorizado de dias fechados. As regras recusam os campos de fechamento na criação direta e continuam recusando atualização e exclusão pelo cliente. A regra não reescreve documentos anteriores.
+
 ## Alerta de escala vazia por unidade
 
 Na edição da unidade, **Alerta de escala vazia** é um único seletor. Unidades antigas com `coverageMode=fixed_hours` ou `on_demand` aparecem ligadas; `disabled` permanece desligada. Unidade nova nasce desligada. O campo legado continua persistido para preservar as configurações existentes; ao ligar uma unidade nova, grava-se `fixed_hours`, sem exigir horário de funcionamento.
 
-No editor mensal, uma unidade com alerta ligado sinaliza cada data sem turno de trabalho naquela unidade. DSR não conta como turno; um turno de qualquer duração elimina o aviso daquele dia. O alerta não verifica lacunas entre horários, mínimo de pessoas ou setores. As janelas antigas de demanda e horários de funcionamento continuam armazenados, mas não alimentam esse aviso. Essa regra é visual no editor; não altera a validação de publicação, o registro de ponto nem os dados da escala. A CLI local da Natasha ainda interpreta os campos legados de cobertura para seu planejamento separado.
+No editor mensal, uma unidade com alerta ligado sinaliza cada data sem turno de trabalho nem cobertura agendada de diarista naquela unidade. DSR não conta como turno; um turno de qualquer duração elimina o aviso daquele dia. O alerta não verifica lacunas entre horários, mínimo de pessoas ou setores. As janelas antigas de demanda e horários de funcionamento continuam armazenados, mas não alimentam esse aviso. Essa regra é visual no editor; não altera a validação de publicação, o registro de ponto nem os dados da escala. A CLI local da Natasha ainda interpreta os campos legados de cobertura para seu planejamento separado.
 
 O cartão **Escala vazia** conta datas distintas com ao menos uma unidade vazia. Já a meta de dias preenchidos na lista e na visão mensal é calculada separadamente a partir de horários de funcionamento ou definições de turno, sem consultar o seletor do alerta.
 
