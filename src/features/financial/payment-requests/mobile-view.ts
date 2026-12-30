@@ -1,5 +1,6 @@
 import { paymentRequestDisplayStatus, stageGroup } from "./presentation";
 import type { BankPaymentRequest, BankPaymentRequestStatus } from "./types";
+import { financialMonthKey, isValidFinancialDateIso } from "../lib/financial-dates";
 
 /** Statuses that still wait for the person; the home reads only these, however old they are. */
 export const MOBILE_SEND_STATUSES: BankPaymentRequestStatus[] = ["draft", "awaiting_financial_authorization", "ready_to_submit"];
@@ -74,6 +75,9 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
   const beneficiary = request.beneficiarySnapshot;
   const barcode = request.barcodeSnapshot;
   const pix = request.pixCopyPasteSnapshot;
+  const asoIssueMonth = request.sourceType === "aso"
+    ? isValidFinancialDateIso(request.createdAt) ? request.createdAt.slice(0, 7) : financialMonthKey(request.createdAt)
+    : null;
   return {
     id: request.id,
     group: mobileGroup(request),
@@ -99,7 +103,7 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
       ? "CPF não informado. O banco não verificou a titularidade." : null,
     units: context?.units ?? [],
     category: context?.category ?? null,
-    competence: context?.competence ?? null,
+    competence: context?.competence ?? asoIssueMonth,
     // Only a boleto needs it to be recognised; other payments may name a person here.
     supplier: request.paymentRail === "barcode" ? context?.supplier ?? null : null,
   };

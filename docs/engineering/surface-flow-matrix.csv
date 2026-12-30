@@ -208,6 +208,7 @@ api,src/app/api/dp/vacations/[vacationId]/assets/[kind]/route.ts,,docs/engineeri
 api,src/app/api/dp/vacations/[vacationId]/events/route.ts,,docs/engineering/flows/vacation-payment-closure.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/dp/vacations/[vacationId]/notice/route.ts,,docs/engineering/flows/vacation-notice.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts,,docs/engineering/flows/vacation-receipts.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/dp/vacations/[vacationId]/receipt-documents/route.ts,,docs/engineering/flows/vacation-receipts.md,Anexo autenticado pelo DP para conferencia do recibo.
 api,src/app/api/dp/vacations/[vacationId]/route.ts,,docs/engineering/flows/vacation-payment-closure.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/dp/vacations/route.ts,,docs/engineering/flows/vacation-payment-closure.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/financial/accounts/route.ts,,docs/engineering/flows/expenses.md,Destino de investigacao; conferir metodo e ramo no handler.
