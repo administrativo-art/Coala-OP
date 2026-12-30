@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **671**
-- Totalmente contratados: **671**
+- Arquivos de rota: **672**
+- Totalmente contratados: **672**
 - Legados congelados: **0**
 - Exceções temporárias: **0**
 - Violações: **0**
@@ -243,6 +243,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/dp/vacations/[vacationId]/assets/[kind]` | GET ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/assets/[kind]/route.ts](../../src/app/api/dp/vacations/[vacationId]/assets/[kind]/route.ts) |
 | `/api/dp/vacations/[vacationId]/events` | GET ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/events/route.ts](../../src/app/api/dp/vacations/[vacationId]/events/route.ts) |
 | `/api/dp/vacations/[vacationId]/notice` | GET ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/notice/route.ts](../../src/app/api/dp/vacations/[vacationId]/notice/route.ts) |
+| `/api/dp/vacations/[vacationId]/receipt-documents` | POST ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/receipt-documents/route.ts](../../src/app/api/dp/vacations/[vacationId]/receipt-documents/route.ts) |
 | `/api/dp/vacations/[vacationId]/receipt-documents/[documentId]` | GET ✓ | `CONTRACTED` | [src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts](../../src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts) |
 | `/api/financial/accounts` | DELETE ✓, PATCH ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/accounts/route.ts](../../src/app/api/financial/accounts/route.ts) |
 | `/api/financial/acquirer-fees` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/financial/acquirer-fees/route.ts](../../src/app/api/financial/acquirer-fees/route.ts) |

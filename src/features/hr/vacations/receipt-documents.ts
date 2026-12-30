@@ -1,6 +1,16 @@
 import type { DPVacationReceiptDocument, DPVacationWorkflow } from '@/types';
 
 type Receipt = DPVacationWorkflow['receipt'];
+type Accountant = DPVacationWorkflow['accountant'];
+
+export function completeVacationAccountantReceipt(accountant: Accountant): Accountant {
+  const portalWasEnabled = accountant.status === 'sent' || accountant.status === 'receipt_received';
+  return {
+    ...accountant,
+    status: 'completed',
+    ...(portalWasEnabled ? {} : { tokenHash: null, tokenExpiresAt: null }),
+  };
+}
 
 export type VacationReceiptExpectedValues = {
   employeeName?: string | null;

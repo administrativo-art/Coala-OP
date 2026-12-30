@@ -43,7 +43,7 @@ test('aprova e cancela férias com justificativa e histórico auditável', async
   await expect(page.getByText('Férias canceladas formalmente pelo RH.', { exact: true })).toBeVisible();
 });
 
-test('descarte exige motivo e preserva o arquivo no histórico interno', async ({ page }) => {
+test('descarte exige motivo, preserva o arquivo no histórico e permite anexar recibo pelo DP', async ({ page }) => {
   test.setTimeout(600_000);
   const { assertFirestoreEmulatorSafety } = await import('../../helpers/firestore-emulator-safety.mjs');
   assertFirestoreEmulatorSafety({ projectId: 'demo-coala-e2e' });
@@ -60,6 +60,8 @@ test('descarte exige motivo e preserva o arquivo no histórico interno', async (
     endDate: original.endDate, asOfDate: '2026-01-01', now: new Date().toISOString(), actorId: E2E_USER.uid });
   workflow.currentStage = 'receipt_review';
   workflow.notice.status = 'signed';
+  workflow.notice.signedStoragePath = 'synthetic/signed.pdf';
+  workflow.notice.signedHashSha256 = 'c'.repeat(64);
   workflow.accountant.status = 'receipt_received';
   workflow.receipt = { ...workflow.receipt, status: 'review_pending', documents: [{ id: documentId,
     fileName: 'Documento para conferencia.pdf', mimeType: 'application/pdf', storagePath: 'synthetic/immutable.pdf',
@@ -74,6 +76,18 @@ test('descarte exige motivo e preserva o arquivo no histórico interno', async (
     await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
     await page.goto(`/dashboard/dp/ferias/${E2E_VACATION.employeeId}`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Ver etapas' }).first().click();
+    await expect(page.getByRole('button', { name: 'Anexar recibo' })).toBeVisible();
+    await page.route(`**/api/dp/vacations/${E2E_VACATION.vacationId}/receipt-documents`, async (route) => {
+      const request = route.request();
+      expect(request.method()).toBe('POST');
+      expect(request.headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/);
+      expect(request.postData()).toContain('recibo-do-dp.pdf');
+      await route.fulfill({ status: 201, json: { ok: true, uploadedCount: 1 } });
+    }, { times: 1 });
+    await page.getByLabel('Arquivo do recibo de férias').setInputFiles({
+      name: 'recibo-do-dp.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 sintético'),
+    });
+    await expect(page.getByText('Recibo anexado para conferência.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Descartar', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Descartar arquivo de recibo?' });
     await expect(dialog.getByRole('button', { name: 'Descartar', exact: true })).toBeDisabled();
