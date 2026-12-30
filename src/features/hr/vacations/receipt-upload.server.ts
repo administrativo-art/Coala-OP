@@ -296,7 +296,8 @@ async function persistVacationReceipt(params: ReceiptUploadInput, access: Receip
     throw publicError(`Este processo aceita no máximo ${MAX_RECEIPT_DOCUMENTS} arquivos.`, 409);
   }
 
-  const versionReferences = prepared.map((item) => vacationRef.collection('receiptVersions').doc(item.id));
+  const receiptVersions = vacationRef.collection('receiptVersions');
+  const versionReferences = prepared.map((item) => receiptVersions.doc(item.id));
   const existingVersions = await Promise.all(versionReferences.map((reference) => reference.get()));
   if (existingVersions.some((document) => document.exists)) {
     throw publicError('Um dos arquivos selecionados já foi enviado.', 409);
@@ -456,7 +457,7 @@ async function persistVacationReceipt(params: ReceiptUploadInput, access: Receip
   } catch (error) {
     await Promise.all(prepared.filter((item) => storedPaths.includes(item.storagePath)).map(async (item) => {
       // Não remova o original se a transação tiver sido confirmada apesar de erro na resposta.
-      const version = await vacationRef.collection('receiptVersions').doc(item.id).get().catch(() => null);
+      const version = await receiptVersions.doc(item.id).get().catch(() => null);
       if (version && version.get('storagePath') !== item.storagePath) {
         await bucket.file(item.storagePath).delete({ ignoreNotFound: true }).catch(() => undefined);
       }
@@ -527,7 +528,7 @@ async function persistVacationReceipt(params: ReceiptUploadInput, access: Receip
       updatedAt: new Date(completedAt),
     });
     applied.forEach((result) => {
-      transaction.update(vacationRef.collection('receiptVersions').doc(result.id), {
+      transaction.update(receiptVersions.doc(result.id), {
         status: result.analysis ? 'review_pending' : 'analysis_failed',
         analysis: result.analysis,
         analysisEventId: result.eventId,

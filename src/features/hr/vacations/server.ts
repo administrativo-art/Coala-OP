@@ -827,12 +827,13 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
     return { sent: true, idempotent: true, recipientEmail: workflow.accountant.recipientEmail ?? null };
   }
   const reserved = workflow.accountant;
+  const emailCommunications = hrDbAdmin.collection('emailCommunications');
   const hasReservation = reserved.status === 'sending' || (reserved.status === 'failed' && reserved.emailStatus === 'failed');
   const reservedRound = reserved.correctionRound ?? 0;
   const reservedId = `vacation_accountant_${vacationId}_${reservedRound}`;
   let retryPermitted = false;
   if (hasReservation && reserved.communicationId === reservedId && reserved.tokenHash) {
-    const journal = await hrDbAdmin.collection('emailCommunications').doc(reservedId).get();
+    const journal = await emailCommunications.doc(reservedId).get();
     const providerId = journal.get('providerId');
     const acceptedAt = journal.get('acceptedAt');
     const journalStatus = journal.get('status');
@@ -907,7 +908,7 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
   const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex');
   const tokenExpiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString();
   const communicationId = `vacation_accountant_${vacationId}_${correctionRound}`;
-  const communicationRef = hrDbAdmin.collection('emailCommunications').doc(communicationId);
+  const communicationRef = emailCommunications.doc(communicationId);
   const requestedAt = new Date().toISOString();
   await dbAdmin.runTransaction(async (transaction) => {
     const fresh = await transaction.get(vacationRef);
