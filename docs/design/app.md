@@ -235,7 +235,8 @@ Animação nunca é o único sinal de um estado e nunca simula resposta do servi
 | Ícones dos módulos | Atalhos do início e Menu | Ver [Ícones dos módulos](#ícones-dos-módulos-moduleicon-uimotionkt) |
 | Endereço digitado | Guia do Signage (`UrlTypingMonitor`) | O endereço é digitado em 70% de um ciclo de 5,2 s e fica inteiro no restante; cursor `pink` piscando |
 | Puxar para atualizar | Listas (`Page` com `onRefresh`) | Indicador padrão do Material. Só aparece quando a pessoa puxou e some 350 ms depois que o carregamento termina |
-| Carregando | Qualquer tela (`feedback.busy`) | Véu `dark` a 72% sobre a tela inteira, com anel girando `pink` de 38 dp e "Aguarde…". Bloqueia toques |
+| Abertura do Início | Primeira consulta do perfil do usuário atual | Tela inteira com a aurora do login, marca Coala Go, texto "Preparando seu Início…" e barra rosa indeterminada. Com movimento reduzido, a marca e o texto sinalizam a espera. O Início abre quando a consulta termina, inclusive se o perfil estiver indisponível |
+| Carregando uma tela aberta | `feedback.busy` | Véu `dark` a 72% sobre a tela inteira, com anel girando `pink` de 38 dp e "Aguarde…". Bloqueia toques |
 | Folha de seleção | `PickerSheet` | Folha que sobe da base (`ModalBottomSheet` do Material), com o movimento padrão do componente |
 
 Não há vibração, som nem animação de celebração.
