@@ -582,8 +582,8 @@ export async function createInboxBarcodePaymentRequest(input: {
     sourceId: input.inboxMessageId,
     expenseId: String(message.linkedExpenseId),
     installmentNumber,
-    ...(pepper ? { legalEntitySnapshot: pepper.rule.payer } : {}),
     paymentRail: "barcode",
+    ...(pepper ? { legalEntitySnapshot: pepper.rule.payer } : {}),
     barcodeSnapshot: {
       type: "barcode" as const,
       code,
