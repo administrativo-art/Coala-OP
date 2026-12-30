@@ -811,8 +811,10 @@ export const ONBOARDING_REJECTION_REASONS = [
 ];
 
 /** Só os motivos padronizados são mostrados à pessoa; outras anotações são internas. */
-export function onboardingReturnReason(document: { status?: string; note?: string | null }) {
+export function onboardingReturnReason(document: { status?: string; note?: string | null; personNote?: string | null }) {
   if (document.status !== "rejected") return "Ainda não recebemos este documento.";
+  // `personNote` é o texto que o RH escreveu para a pessoa; `note` antigo é interno.
+  if (document.personNote?.trim()) return document.personNote.trim();
   return document.note && ONBOARDING_REJECTION_REASONS.includes(document.note)
     ? document.note
     : "Envie uma nova cópia legível e completa.";

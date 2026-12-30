@@ -1422,6 +1422,8 @@ export type OnboardingDocument = OnboardingDocumentTemplate & {
   approvedAt?: string | null;
   updatedAt?: string | null;
   note?: string | null;
+  /** Texto do RH que a pessoa lê na devolução; `note` é interno. */
+  personNote?: string | null;
   extractedFields?: Record<string, unknown>;
   fieldConfidences?: Record<string, number>;
   confirmedExtractedFields?: string[];
@@ -1702,6 +1704,10 @@ export type OnboardingProcess = {
   documentResubmissionEmail?: { status: 'accepted' | 'failed'; at: string; communicationId?: string | null } | null;
   publicDraftProgress?: { saved: number; total: number | null; at: string } | null;
   documentResubmissionIds?: string[] | null;
+  /** Calculado na resposta: o perfil não vê dados sensíveis. */
+  sensitiveHidden?: boolean;
+  /** Campos do formulário marcados pelo RH para a pessoa corrigir. */
+  fieldCorrections?: import("@/lib/hr/onboarding-field-corrections").FieldCorrection[];
   publicTokenExtendedAt?: string | null;
   publicTokenExtendedBy?: string | null;
   publicFormAnswers?: Record<string, unknown>;

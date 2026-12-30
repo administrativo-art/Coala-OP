@@ -1,4 +1,5 @@
 import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
+import { ONBOARDING_FIELD_NOTE_MAX, ONBOARDING_FIELD_REASONS, onboardingCorrectionFields, onboardingFieldCorrectionsPending, readFieldCorrections, upsertFieldCorrection } from "@/lib/hr/onboarding-field-corrections";
 import { subjectKey } from "@/features/privacy/person-subject";
 import { discardCancelledOnboardingDocuments } from "@/lib/hr/onboarding-document-discard.server";
 import { provisionOnboardingAuth, checkpointOnboardingIdentities } from "@/features/privacy/onboarding-provisioning.server";
@@ -92,6 +93,7 @@ const patchBodySchema = z.object({
   fieldKey: z.unknown().optional(),
   finalizationSettings: z.unknown().optional(),
   note: z.unknown().optional(),
+  personNote: z.unknown().optional(),
   reason: z.unknown().optional(),
   status: z.unknown().optional(),
   value: z.unknown().optional(),
@@ -161,6 +163,8 @@ const patchEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown,
       || parsedBody.data.action === 'document_status_bulk'
       || parsedBody.data.action === 'confirm_document_field'
       || parsedBody.data.action === 'correct_document_field'
+      || parsedBody.data.action === 'mark_field_correction'
+      || parsedBody.data.action === 'clear_field_correction'
       ? 'documents.review'
       : 'onboarding.manage';
     const actor = await assertFormalizationAccess(request, requiredPermission).catch((cause) => {
@@ -175,6 +179,11 @@ const patchEnforcer = defineSecurityEnforcer<NextRequest, RouteContext, unknown,
 
 function assertOnboardingMutationScope(actor: Awaited<ReturnType<typeof assertFormalizationAccess>>, process: Record<string, unknown>) {
   if (!canAccessOnboardingProcess(actor, process)) throw new AppError({ code: "ONBOARDING_SCOPE_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Processo indisponível para esta unidade ou empresa." });
+}
+/** Texto para a pessoa só existe em documento reprovado. */
+function withPersonNote(documents: OnboardingDocument[], ids: string[], status: string, personNote: unknown) {
+  const note = status === 'rejected' && typeof personNote === 'string' ? personNote.trim().slice(0, ONBOARDING_FIELD_NOTE_MAX) || null : null;
+  return documents.map(document => ids.includes(document.id) ? { ...document, personNote: note } : document);
 }
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -1119,8 +1128,26 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
         return jsonError('Não é possível conferir um documento sem arquivo anexado para auditoria.', 400);
       }
     }
-    update.documents = mergeDocumentStatus(documents, documentId, status, asString(body.note), now);
+    update.documents = withPersonNote(mergeDocumentStatus(documents, documentId, status, asString(body.note), now), [documentId], status, body.personNote);
     changedDocumentsCount = 1;
+  } else if (action === 'mark_field_correction' || action === 'clear_field_correction') {
+    if (process.employmentRelationshipType === 'pj' || process.currentStage !== 'document_review' || !process.publicFormSubmittedAt) {
+      return jsonError('A conferência dos dados só pode ser feita depois do envio, na etapa de conferência.', 409);
+    }
+    const fieldId = asString(body.fieldKey);
+    const entries = readFieldCorrections(process);
+    if (action === 'clear_field_correction') {
+      if (!entries.some(entry => entry.id === fieldId)) return jsonError('Campo sem marcação.', 404);
+      update.fieldCorrections = entries.filter(entry => entry.id !== fieldId);
+    } else {
+      if (!fieldId || !onboardingCorrectionFields(process.publicFormAnswers, process.employmentRelationshipType).some(field => field.id === fieldId)) {
+        return jsonError('Campo inválido.');
+      }
+      const reason = ONBOARDING_FIELD_REASONS.find(item => item === asString(body.reason)) ?? null;
+      const note = asString(body.note)?.slice(0, ONBOARDING_FIELD_NOTE_MAX) ?? null;
+      if (!reason && !note) return jsonError('Informe a justificativa.');
+      update.fieldCorrections = upsertFieldCorrection(entries, { id: fieldId, reason, note, actorId: access.decoded.uid, now });
+    }
   } else if (action === 'confirm_document_field') {
     const documentId = asString(body.documentId);
     const fieldKey = asString(body.fieldKey);
@@ -1182,13 +1209,17 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     if (status === 'rejected' && (!note || note.length < 3)) {
       return jsonError('Informe o motivo da reprovação em lote.');
     }
-    update.documents = mergeDocumentStatuses(documents, documentIds, status, note, now);
+    update.documents = withPersonNote(mergeDocumentStatuses(documents, documentIds, status, note, now), documentIds, status, body.personNote);
     changedDocumentsCount = documentIds.length;
   } else if (action === 'advance_stage') {
     const currentStage = asString(body.currentStage) as OnboardingStageId | null;
     if (!currentStage) return jsonError('Etapa inválida.');
     if (process.currentStage === 'document_review' && currentStage !== 'document_review' && currentStage !== 'accountant') {
       return jsonError('Após a conferência documental, o processo deve passar pela etapa do contador.', 409);
+    }
+    if (process.currentStage === 'document_review' && currentStage !== 'document_review'
+      && onboardingFieldCorrectionsPending(process)) {
+      return jsonError('Há campo do formulário aguardando correção ou confirmação.', 409);
     }
     if (process.currentStage === 'document_review' && currentStage !== 'document_review'
       && onboardingCtpsBlocksAdvance(process)) {
@@ -1490,14 +1521,15 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     return jsonError('Ação inválida.');
   }
 
-  if ((action === 'document_status' || action === 'document_status_bulk') && Array.isArray(update.documents)) {
+  if (((action === 'document_status' || action === 'document_status_bulk') && Array.isArray(update.documents)) || action === 'clear_field_correction') {
     const asoWorkflow = asRecord(process.asoWorkflow);
     const asoDocument = asRecord(asoWorkflow.asoDocument);
     const missing = missingAccountantPrerequisites({
-      documents: update.documents as OnboardingDocument[],
+      documents: (update.documents ?? process.documents ?? []) as OnboardingDocument[],
       asoApproved: asoDocument.status === 'approved',
       publicFormAnswers: process.publicFormAnswers,
       ctpsMissing: onboardingCtpsBlocksAdvance(process),
+      fieldCorrectionsPending: onboardingFieldCorrectionsPending({ ...process, fieldCorrections: update.fieldCorrections ?? process.fieldCorrections }),
     });
     if (missing.length === 0) {
       update.currentStage = 'accountant';
@@ -1515,6 +1547,14 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     }
     if (current.get('status') === 'cancelled' || action === 'cancel' && current.get('status') === 'completed') throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de continuar.' });
     tx.set(ref, update, { merge: true });
+    if (action === 'mark_field_correction' || action === 'clear_field_correction') {
+      tx.create(ref.collection('audit').doc(), {
+        action: action === 'mark_field_correction' ? 'FIELD_CORRECTION_MARKED' : 'FIELD_CORRECTION_CLEARED',
+        actorId: access.decoded.uid,
+        fieldId: asString(body.fieldKey),
+        at: now,
+      });
+    }
     if (action === 'allow_document_resubmission') {
       tx.create(ref.collection('audit').doc(), {
         action: 'DOCUMENT_RESUBMISSION_AUTHORIZED',
