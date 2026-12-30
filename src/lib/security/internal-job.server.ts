@@ -6,7 +6,7 @@ import { WORKSPACE_ID } from "../workspace";
 import { AppError } from "../observability/app-error";
 
 type Context = { params: Promise<Record<string, never>> };
-export function internalJob(path: `/api/${string}`, verify: (request: NextRequest) => true) {
+export function internalJob(path: `/api/${string}`, verify: (request: NextRequest) => true | Promise<true>) {
   const id = path.slice(5).replaceAll("/", ".");
   const contract = defineSecurityContract({
     schemaVersion: 1, version: 1, id, surface: { path, method: "POST" },
@@ -15,8 +15,8 @@ export function internalJob(path: `/api/${string}`, verify: (request: NextReques
     effects: { mode: "external", audit: "none" }, errorExposure: "sanitized",
   });
   const enforcer = createStandardSecurityEnforcer<NextRequest, Context, unknown, string, undefined, string>(contract, {
-    authenticate: ({ request }) => {
-      if (verify(request) !== true) throw new AppError({ code: "JOB_UNAUTHORIZED", kind: "AUTHENTICATION" });
+    authenticate: async ({ request }) => {
+      if (await verify(request) !== true) throw new AppError({ code: "JOB_UNAUTHORIZED", kind: "AUTHENTICATION" });
       return id;
     },
     loadResource: () => WORKSPACE_ID,

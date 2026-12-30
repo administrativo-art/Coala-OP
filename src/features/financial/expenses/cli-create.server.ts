@@ -156,7 +156,12 @@ export async function preflightCliExpense(input: CliExpenseCreateInput, workspac
     canCreate: likelyDuplicates.length === 0 || Boolean(override && likelyDuplicates.includes(override.expenseId)) };
 }
 
-export async function createCliExpense(input: CliExpenseCreateInput, workspaceId: string, actor: { uid: string }) {
+export async function createCliExpense(
+  input: CliExpenseCreateInput,
+  workspaceId: string,
+  actor: { uid: string },
+  inboxSource?: { id: string; updatedAt: string; authorize: (transaction: FirebaseFirestore.Transaction) => Promise<void> },
+) {
   const declared = await declaredIdentity(input);
   const expenseId = `expense_cli_${createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 40)}`;
   const fingerprint = hash(input);
@@ -185,7 +190,8 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
   const centerRef = financialDbAdmin.collection("resultCenters").doc(input.referenceResultCenterId);
   const refs = rateioReferences(input.apportionments);
   return financialDbAdmin.runTransaction(async transaction => {
-    const [existing, claim, rows, account, accountChildren, center, allocationCenters, declaredProfile] = await Promise.all([
+    await inboxSource?.authorize(transaction);
+    const [existing, claim, rows, account, accountChildren, center, allocationCenters, declaredProfile, inbox] = await Promise.all([
       transaction.get(expenseRef),
       transaction.get(claimRef),
       Promise.all(expenseCandidates(input, workspaceId).map(query => transaction.get(query))),
@@ -194,7 +200,13 @@ export async function createCliExpense(input: CliExpenseCreateInput, workspaceId
       transaction.get(centerRef),
       refs.length ? transaction.getAll(...refs) : [],
       declared ? transaction.get(financialDbAdmin.collection("supplierPaymentProfiles").doc(input.supplierEntityId)) : Promise.resolve(null),
+      inboxSource ? transaction.get(financialDbAdmin.collection("financialInboxMessages").doc(inboxSource.id)) : Promise.resolve(null),
     ]);
+    if (inboxSource && (!inbox?.exists || inbox.get("workspaceId") !== workspaceId
+      || inbox.get("updatedAt") !== inboxSource.updatedAt || inbox.get("status") !== "suggestion_available"
+      || inbox.get("linkedExpenseId") || inbox.get("paymentRequestId"))) {
+      throw new CliExpenseConflict("A cobrança mudou antes do lançamento da despesa.");
+    }
     if (declared && (!declaredProfile?.exists || declaredProfile.get("active") !== true
       || declaredProfile.get("identityKind") !== "operator_declared_person"
       || declaredProfile.get("declarationFingerprint") !== declared.declarationFingerprint

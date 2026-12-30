@@ -642,6 +642,11 @@ export async function analyzeFinancialInboxMessage(
   }
 }
 
+type InboxLinkGuard = {
+  assert: (transaction: FirebaseFirestore.Transaction, message: FinancialInboxMessage, target: Record<string, unknown>, targetId: string) => Promise<void>;
+  checkpoint: (targetId: string, linkedAt: string) => NonNullable<FinancialInboxMessage["pepperLinkedCheckpoint"]>;
+};
+
 export async function linkSuggestedInboxCharge(
   id: string,
   actor: PaymentActor,
@@ -649,8 +654,10 @@ export async function linkSuggestedInboxCharge(
   accountAllocations?: InboxAccountAllocationInput[],
   provisionExpenseId?: string,
   documentConfirmation?: ConfirmedInboxDocumentInput,
+  assertCurrent?: InboxLinkGuard,
 ) {
   const analyzedMessage = await getFinancialInboxMessage(id);
+  if (assertCurrent && !provisionExpenseId) throw new Error("A confirmação automatizada exige previsão específica.");
   if (analyzedMessage.workspaceId !== expectedWorkspaceId) throw new Error("Cobrança recebida não encontrada.");
   if (analyzedMessage.mobilePurchaseWorkflow === "deferred_cash_audit_v1") throw new Error("A foto é evidência documental da sangria e aguarda tratamento financeiro na origem.");
   if (Boolean(provisionExpenseId) !== Boolean(documentConfirmation)) {
@@ -707,6 +714,7 @@ export async function linkSuggestedInboxCharge(
     const provisionSnapshot = await transaction.get(provisionRef);
     if (!provisionSnapshot.exists) throw new Error("O provisionamento sugerido não existe mais.");
     const provision = provisionSnapshot.data() as Record<string, unknown>;
+    await assertCurrent?.assert(transaction, message, provision, provisionId);
     if (provision.provisionType !== "forecast" || provision.status !== "provisioned") {
       throw new Error("O provisionamento sugerido já foi tratado. Analise novamente a cobrança.");
     }
@@ -788,6 +796,7 @@ export async function linkSuggestedInboxCharge(
     });
     const actual = {
       ...copyExpenseClassification(provision),
+      ...(assertCurrent ? { unitId: provision.unitId, supplierId: provision.supplierId } : {}),
       ...(validatedAccountAllocations ? {
         accountPlan: validatedAccountAllocations[0]!.accountPlanId,
         accountId: validatedAccountAllocations[0]!.accountPlanId,
@@ -875,6 +884,7 @@ export async function linkSuggestedInboxCharge(
     transaction.set(messageRef, {
       status: "linked",
       linkedExpenseId: actualRef.id,
+      ...(assertCurrent ? { pepperLinkedCheckpoint: assertCurrent.checkpoint(actualRef.id, nowIso) } : {}),
       linkedProvisionId: provisionId,
       obligationId,
       resolution: initialResolution,
@@ -1039,6 +1049,7 @@ export async function linkInboxChargeToExistingExpense(
   resolutionOnly = false,
   documentConfirmation?: ConfirmedInboxDocumentInput,
   expenseAccountingConfirmation?: { accountPlanId: string; resultCenterId: string; apportionments?: Array<{ resultCenter: string; percentage: number }> },
+  assertCurrent?: InboxLinkGuard,
 ) {
   const messageRef = financialDbAdmin.collection("financialInboxMessages").doc(id);
   const expenseRef = financialDbAdmin.collection("expenses").doc(expenseId);
@@ -1058,6 +1069,7 @@ export async function linkInboxChargeToExistingExpense(
     if (await isDirectExpenseBoletoTarget(transaction, expenseId, expense, installmentNumber)) {
       throw new Error("O boleto direto exige um PDF idêntico ao anexo canônico e a conferência do pedido atual.");
     }
+    await assertCurrent?.assert(transaction, message, expense, expenseId);
     assertExpenseAllowsNewPayment(expense);
     if (resolutionOnly) {
       if (documentConfirmation || expenseAccountingConfirmation) {
@@ -1360,6 +1372,7 @@ export async function linkInboxChargeToExistingExpense(
       } : {}),
       reviewedAt: now,
       reviewedBy: actor.uid,
+      ...(assertCurrent ? { pepperLinkedCheckpoint: assertCurrent.checkpoint(expenseId, now) } : {}),
       ...(archivePlan ? {
         archivedAt: now,
         archivedBy: "system:financial-inbox-handoff",

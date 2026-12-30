@@ -471,7 +471,7 @@ export function mergeBillingIdentities(
     contractNumber: current.contractNumber || hint?.contractNumber || null,
     serviceType: current.serviceType || hint?.serviceType || null,
     serviceNumbers: [...new Set([
-      ...current.serviceNumbers,
+      ...(current.serviceNumbers ?? []),
       ...(hint?.serviceNumbers ?? []).map(normalizeBrazilianServiceNumber).filter((entry): entry is string => Boolean(entry)),
     ])].slice(0, 20),
   }), extracted);

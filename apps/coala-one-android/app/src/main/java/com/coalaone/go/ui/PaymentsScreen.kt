@@ -6,6 +6,7 @@ import com.coalaone.go.data.ErrorCategory
 import com.coalaone.go.data.PaymentBankCheck
 import com.coalaone.go.data.Errors
 import com.coalaone.go.data.PaymentItem
+import com.coalaone.go.data.LinkedPaymentExpense
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.coroutines.cancellation.CancellationException
@@ -68,7 +69,7 @@ data class PaymentsState(val owner: String? = null, val payments: List<PaymentIt
     val checks: Map<String, PaymentBankCheck> = emptyMap())
 /** The open payment as last read by id. [confirming] is the action awaiting the second tap. */
 data class PaymentOpen(val id: String, val item: PaymentItem? = null, val actions: List<String> = emptyList(), val confirming: String? = null,
-    val version: String = "", val hasDocument: Boolean = false)
+    val version: String = "", val hasDocument: Boolean = false, val requestedOn: String? = null, val expense: LinkedPaymentExpense? = null)
 
 private const val UNKNOWN_RESULT = "Não sabemos se o pedido foi concluído. Confira a situação antes de tentar de novo."
 
@@ -167,7 +168,8 @@ fun paymentNeedsCheck(item: PaymentItem, action: String) = item.rail == "barcode
     }
     private suspend fun read(id: String) {
         val answer = repository.api.payment(id)
-        if (opened.value?.id == id) opened.value = PaymentOpen(id, answer.payment, answer.actions, version = answer.version, hasDocument = answer.hasDocument)
+        if (opened.value?.id == id) opened.value = PaymentOpen(id, answer.payment, answer.actions,
+            version = answer.version, hasDocument = answer.hasDocument, requestedOn = answer.requestedOn, expense = answer.expense)
         // A payment that changed has to be asked about again.
         val checks = if (checkedVersions[id]?.let { it != answer.version } == true) mutable.value.checks - id else mutable.value.checks
         mutable.value = mutable.value.copy(payments = mutable.value.payments?.map { if (it.id == id) answer.payment else it }, checks = checks)

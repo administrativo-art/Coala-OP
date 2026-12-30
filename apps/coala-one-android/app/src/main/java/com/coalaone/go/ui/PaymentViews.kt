@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.coalaone.go.data.PaymentBankCheck
 import com.coalaone.go.data.PaymentItem
+import com.coalaone.go.data.LinkedPaymentExpense
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -42,6 +43,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.text.NumberFormat
 import java.util.Locale
 
 private val brazil: Locale = Locale.forLanguageTag("pt-BR")
@@ -105,9 +107,10 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
                     }
                 }
             })) {
-            if (tracking) PaymentTracking(open)
+            if (tracking) PaymentTracking(open, current.requestedOn)
             else PaymentReview(open, check.takeIf { current.actions.any { paymentNeedsCheck(open, it) } },
-                asksBank = current.actions.any { paymentNeedsCheck(open, it) })
+                asksBank = current.actions.any { paymentNeedsCheck(open, it) }, requestedOn = current.requestedOn)
+            current.expense?.let { LinkedExpenseCard(it) }
             if (current.hasDocument) Action("Abrir PDF arquivado", feedback.busy, secondary = true) { vm.openDocument() }
         }
         if (seeing && check?.result == "found") PaymentSheet("Pagamento encontrado no Inter", { seeing = false }) {
@@ -307,7 +310,7 @@ private enum class Tone { ROSE, INFO, WARNING, OK, DANGER, GREY }
     }
 }
 
-@Composable private fun PaymentReview(item: PaymentItem, check: PaymentBankCheck?, asksBank: Boolean) {
+@Composable private fun PaymentReview(item: PaymentItem, check: PaymentBankCheck?, asksBank: Boolean, requestedOn: String?) {
     val asked = date(item.scheduledFor)?.takeIf { it != date(item.dueDate) }?.let { " · envio pedido para ${it.take(5)}" }.orEmpty()
     Hero(item, paymentDueLine(item, today(), ", ")?.plus(if (item.paidAt == null) asked else ""), check, asksBank)
     item.attentionReason?.let {
@@ -320,7 +323,8 @@ private enum class Tone { ROSE, INFO, WARNING, OK, DANGER, GREY }
         Party("Favorecido", item.payeeName, item.payeeDocument, "O nome não consta neste boleto",
             listOfNotNull(item.payeeNote, item.supplier?.takeIf { item.payeeName == null }?.let { "Fornecedor na despesa: $it" }))
         HorizontalDivider(color = Tokens.border)
-        Party("Pagador", item.payerName, item.payerDocument, "Não informado nesta cobrança")
+        Party("Pagador", item.payerName, item.payerDocument,
+            if (item.rail == "barcode") "Não informado nesta cobrança" else "Não informado na solicitação")
     }
     if (asksBank) BankCheckCard(check)
     CardBlock {
@@ -328,9 +332,34 @@ private enum class Tone { ROSE, INFO, WARNING, OK, DANGER, GREY }
             "Competência" to (paymentCompetence(item.competence) ?: "Não informada"),
             "Origem" to (item.origin ?: "Não informada"),
             "Vencimento" to (date(item.dueDate) ?: "Sem vencimento"),
-            date(item.paidAt)?.let { "Pago em" to it } ?: ("Data solicitada" to (date(item.scheduledFor) ?: "Sem data")),
+            date(requestedOn)?.let { "Data solicitada" to it }
+                ?: date(item.paidAt)?.let { "Pago em" to it }
+                ?: ("Data solicitada" to (date(item.scheduledFor) ?: "Sem data")),
         ))
         if (item.units.size > 1) Fact("Unidades", item.units.joinToString("\n"))
+    }
+}
+
+@Composable private fun LinkedExpenseCard(expense: LinkedPaymentExpense) {
+    CardBlock {
+        Text("Despesa vinculada", style = MaterialTheme.typography.titleMedium)
+        PaymentFacts(listOfNotNull(
+            expense.category?.let { "Plano de contas" to it },
+            expense.unitName?.let { "Unidade de origem" to it },
+            expense.referenceCenter?.let { "Centro de referência" to it },
+            expense.totalValue?.let { "Total da despesa" to paymentMoney(it) },
+            expense.installment?.let { "Parcela" to "${it.number} de ${it.count}" },
+        ))
+        if (expense.allocations.isNotEmpty()) {
+            HorizontalDivider(color = Tokens.border)
+            Text("Rateio", style = MaterialTheme.typography.titleSmall)
+            val percent = remember { NumberFormat.getPercentInstance(brazil).apply { maximumFractionDigits = 2 } }
+            expense.allocations.forEach { row ->
+                val values = listOfNotNull(percent.format(row.percentage / 100), row.amount?.let(::paymentMoney))
+                Fact(row.name, values.joinToString(" · "))
+            }
+        }
+        Fact("Referência da despesa", expense.reference)
     }
 }
 
@@ -366,15 +395,18 @@ private fun paymentSteps(item: PaymentItem): List<Pair<String, String>> = listOf
         (if (item.statementMatched) "O débito correspondente foi conciliado." else "Pagamento informado pelo banco."),
 )
 
-@Composable private fun PaymentTracking(item: PaymentItem) {
+@Composable private fun PaymentTracking(item: PaymentItem, requestedOn: String?) {
     val bucket = paymentBucket(item)
     val (label, day) = when (bucket) {
         "scheduled" -> "Data agendada" to date(item.scheduledFor)
         "processing" -> "Data do processamento" to date(item.scheduledFor)
         "statement", "paid" -> "Data do pagamento" to date(item.paidAt ?: item.scheduledFor)
-        else -> "Data solicitada" to date(item.scheduledFor)
+        else -> "Data solicitada" to date(requestedOn ?: item.scheduledFor)
     }
     Hero(item, day?.let { "$label: $it" })
+    if (label != "Data solicitada") {
+        date(requestedOn)?.let { CardBlock { Fact("Data solicitada", it) } }
+    }
     item.payeeNote?.let { Text(it, color = Tokens.muted, style = MaterialTheme.typography.bodySmall) }
     val steps = if (bucket == "rejected") listOf(Step("Enviado ao Inter", "A ordem chegou ao banco."),
         Step(item.statusLabel, item.attentionReason ?: "O banco recusou a ordem. A solicitação fica para revisão.", failed = true))
