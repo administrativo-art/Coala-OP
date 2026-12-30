@@ -11,10 +11,10 @@ import { createPaymentRequest, refreshPaymentRequest } from '@/features/financia
 import { getPaymentRequest } from '@/features/financial/payment-requests/repository.server';
 import { financialExpenseAccountingFields } from '@/features/financial/lib/expense-accounting-contract';
 import { resolveDocumentLegalEntitySnapshot } from '@/features/hr/documents/legal-entity-snapshot.server';
-import { supersedeVacationReceiptDocuments, vacationReceiptDocuments } from '@/features/hr/vacations/receipt-documents';
+import { activeVacationReceiptDocuments, completeVacationAccountantReceipt, supersedeVacationReceiptDocuments, vacationReceiptDocuments } from '@/features/hr/vacations/receipt-documents';
 import { guardOccupancyWrite, operationalGuardRequested, vacationOccupancySlices } from '@/features/dp/absences/operational/occupancy-guard.server';
 import { preparePublicationFenceAdvance } from '@/features/dp/schedules/publication-fence.server';
-import { canAccessUserByUnit } from '@/lib/unit-access';
+import { canAccessUserByUnit, type UnitAccessUser } from '@/lib/unit-access';
 import { adminApp, dbAdmin } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
 import { financialDbAdmin } from '@/lib/firebase-financial-admin';
@@ -23,7 +23,7 @@ import { requireUser, type ServerUserContext } from '@/lib/auth-server';
 import { AppError, reportSystemError } from '@/lib/observability';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
 import { resolveCompanyProcessContact } from '@/lib/company/company-process-contact.server';
-import { EMAIL_SENDERS, sendEmail } from '@/lib/email/resend';
+import { EMAIL_SENDERS, ResendHttpError, sendEmail } from '@/lib/email/resend';
 import { getHrEmployeeId } from '@/lib/hr/person-link';
 import {
   autentiqueSandboxEnabled,
@@ -60,6 +60,9 @@ import {
   refreshVacationReceiptSignatureFromProvider,
 } from './payment-completion.server';
 import { buildVacationNoticePdf } from './vacation-notice-pdf.server';
+import { uploadDpVacationReceiptFiles } from './receipt-upload.server';
+import { currentWorkspaceMember, localWorkspaceRecord } from '@/lib/security/workspace-membership.server';
+import { sessionVersionsMatch } from '@/lib/session-version';
 
 const VACATION_QUERY_LIMIT = 200;
 const VACATION_CYCLE_QUERY_LIMIT = 31;
@@ -222,7 +225,7 @@ function vacationEvent(
 
 async function assertTargetAccess(
   transaction: FirebaseFirestore.Transaction,
-  context: ServerUserContext,
+  context: { isDefaultAdmin: boolean; userDoc: UnitAccessUser },
   userId: string,
 ) {
   const userSnapshot = await transaction.get(dbAdmin.collection('users').doc(userId));
@@ -251,6 +254,38 @@ async function assertTargetAccess(
     id: userSnapshot.id,
     ...target,
   } as User;
+}
+
+async function assertCurrentVacationReceiptAccess(
+  transaction: FirebaseFirestore.Transaction,
+  context: ServerUserContext,
+  employeeId: string,
+  action: 'approve' | 'view',
+) {
+  const actor = await transaction.get(dbAdmin.collection('users').doc(context.decoded.uid));
+  const currentActor = actor.data();
+  if (!currentActor || !localWorkspaceRecord(currentActor) || currentActor.isActive === false
+    || (!context.viewAs && !sessionVersionsMatch(context.decoded.sessionVersion, currentActor.sessionVersion))) throw forbidden();
+  const profileId = typeof currentActor.profileId === 'string' && currentActor.profileId ? currentActor.profileId : null;
+  if (profileId !== context.profileId) throw forbidden();
+  const profile = profileId ? await transaction.get(dbAdmin.collection('profiles').doc(profileId)) : null;
+  if (profile && !localWorkspaceRecord(profile.data())) throw forbidden();
+  const isDefaultAdmin = profileId ? profile?.get('isDefaultAdmin') === true : context.isDefaultAdmin;
+  const approves = profile?.get('permissions.dp.vacation.approve') === true;
+  const canView = action === 'view' && profile?.get('permissions.dp.vacation.viewAll') === true;
+  if (!isDefaultAdmin && !approves && !canView) throw forbidden();
+  const target = await assertTargetAccess(transaction, { isDefaultAdmin, userDoc: currentActor }, employeeId);
+  if (!localWorkspaceRecord(target)) throw forbidden();
+}
+
+export async function uploadDpVacationReceipt(context: ServerUserContext, vacationId: string, file: File) {
+  if (!canManageVacation(context, 'approve') || !currentWorkspaceMember(context) || context.viewAs) throw forbidden();
+  return uploadDpVacationReceiptFiles({ files: [file] }, {
+    source: 'dp_operator',
+    vacationId,
+    actor: { id: context.decoded.uid, email: context.decoded.email ?? null, name: actorName(context) },
+    authorize: (transaction, employeeId) => assertCurrentVacationReceiptAccess(transaction, context, employeeId, 'approve'),
+  });
 }
 
 async function relatedVacations(
@@ -733,6 +768,49 @@ async function resolveVacationNoticeEmployer() {
   return { ...employer, cnpj: VACATION_NOTICE_COMPANY_CNPJ };
 }
 
+async function finalizeVacationAccountantSend(
+  vacationRef: FirebaseFirestore.DocumentReference,
+  communicationId: string,
+  tokenHash: string,
+  providerEmailId: string,
+  sentAt: string,
+  emailStatus: NonNullable<DPVacationWorkflow['accountant']['emailStatus']> = 'accepted',
+) {
+  await dbAdmin.runTransaction(async (transaction) => {
+    const fresh = await transaction.get(vacationRef);
+    const workflow = fresh.get('workflow') as DPVacationWorkflow | undefined;
+    if (!workflow || workflow.status !== 'active'
+      || workflow.accountant.communicationId !== communicationId || workflow.accountant.tokenHash !== tokenHash) {
+      throw conflict('DP_VACATION_ACCOUNTANT_SEND_STATE', 'A solicitação mudou durante a recuperação do envio.');
+    }
+    if (['sent', 'receipt_received', 'completed'].includes(workflow.accountant.status)) return;
+    if (!['sending', 'failed'].includes(workflow.accountant.status)) {
+      throw conflict('DP_VACATION_ACCOUNTANT_SEND_STATE', 'A solicitação mudou durante a recuperação do envio.');
+    }
+    const isCorrection = (workflow.accountant.correctionRound ?? 0) > 0;
+    transaction.update(vacationRef, {
+      'workflow.accountant.status': 'sent',
+      'workflow.accountant.providerEmailId': providerEmailId,
+      'workflow.accountant.emailStatus': emailStatus,
+      'workflow.accountant.sentAt': sentAt,
+      'workflow.accountant.lastError': null,
+      'workflow.updatedAt': sentAt,
+      updatedAt: new Date(sentAt),
+      updatedBy: 'system:vacation-accountant-email',
+    });
+    transaction.create(dbAdmin.collection('dp_vacationEvents').doc(), {
+      vacationId: vacationRef.id,
+      type: isCorrection ? 'VACATION_RECEIPT_CORRECTION_SENT' : 'VACATION_ACCOUNTANT_SENT',
+      message: isCorrection ? 'Solicitação de correção enviada à contabilidade.' : 'Aviso assinado e link do recibo enviados à contabilidade.',
+      at: sentAt,
+      actorId: 'system:vacation-workflow',
+      actorEmail: null,
+      actorName: 'Sistema',
+      data: { recipientEmail: workflow.accountant.recipientEmail ?? null, communicationId, providerEmailId },
+    });
+  });
+}
+
 async function ensureVacationAccountantRequestSent(vacationId: string) {
   const vacationRef = dbAdmin.collection('dp_vacations').doc(vacationId);
   const snapshot = await vacationRef.get();
@@ -747,6 +825,53 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
   }
   if (['sent', 'receipt_received', 'completed'].includes(workflow.accountant.status)) {
     return { sent: true, idempotent: true, recipientEmail: workflow.accountant.recipientEmail ?? null };
+  }
+  const reserved = workflow.accountant;
+  const emailCommunications = hrDbAdmin.collection('emailCommunications');
+  const hasReservation = reserved.status === 'sending' || (reserved.status === 'failed' && reserved.emailStatus === 'failed');
+  const reservedRound = reserved.correctionRound ?? 0;
+  const reservedId = `vacation_accountant_${vacationId}_${reservedRound}`;
+  let retryPermitted = false;
+  if (hasReservation && reserved.communicationId === reservedId && reserved.tokenHash) {
+    const journal = await emailCommunications.doc(reservedId).get();
+    const providerId = journal.get('providerId');
+    const acceptedAt = journal.get('acceptedAt');
+    const journalStatus = journal.get('status');
+    const matchesReservation = journal.get('attemptHash') === reserved.tokenHash
+      && typeof reserved.recipientEmail === 'string' && Boolean(reserved.recipientEmail.trim())
+      && journal.get('vacationId') === vacationId && journal.get('recipient') === reserved.recipientEmail;
+    if (matchesReservation && typeof providerId === 'string' && providerId && typeof acceptedAt === 'string' && Number.isFinite(Date.parse(acceptedAt))) {
+      const emailStatus = ['delivered', 'delayed', 'bounced', 'complained', 'suppressed'].includes(journalStatus)
+        ? journalStatus as DPVacationWorkflow['accountant']['emailStatus']
+        : 'accepted';
+      await finalizeVacationAccountantSend(vacationRef, reservedId, reserved.tokenHash, providerId, acceptedAt, emailStatus ?? 'accepted');
+      return { sent: true, idempotent: true, recipientEmail: reserved.recipientEmail ?? null };
+    }
+    retryPermitted = matchesReservation && journalStatus === 'failed' && journal.get('definitivelyFailed') === true && !providerId;
+  }
+  if (reserved.status === 'sending' && retryPermitted) {
+    const failedAt = new Date().toISOString();
+    const error = 'A tentativa anterior falhou. O envio pode ser solicitado novamente.';
+    await dbAdmin.runTransaction(async (transaction) => {
+      const fresh = await transaction.get(vacationRef);
+      const currentWorkflow = fresh.get('workflow') as DPVacationWorkflow | undefined;
+      if (currentWorkflow?.status !== 'active' || currentWorkflow.accountant.status !== 'sending'
+        || currentWorkflow.accountant.communicationId !== reservedId || currentWorkflow.accountant.tokenHash !== reserved.tokenHash) {
+        throw conflict('DP_VACATION_ACCOUNTANT_SEND_STATE', 'A solicitação mudou durante a conferência do envio.');
+      }
+      transaction.update(vacationRef, {
+        'workflow.accountant.status': 'failed',
+        'workflow.accountant.emailStatus': 'failed',
+        'workflow.accountant.lastError': error,
+        'workflow.updatedAt': failedAt,
+        updatedAt: new Date(failedAt),
+        updatedBy: 'system:vacation-accountant-email',
+      });
+    });
+    return { sent: false, idempotent: true, recipientEmail: reserved.recipientEmail ?? null, error };
+  }
+  if (hasReservation && (reserved.status === 'sending' || !retryPermitted)) {
+    throw conflict('DP_VACATION_ACCOUNTANT_CONFIRMATION_PENDING', 'O envio à contabilidade ainda aguarda confirmação do provedor.');
   }
   const userSnapshot = await dbAdmin.collection('users').doc(String(current.userId ?? '')).get();
   if (!userSnapshot.exists) throw conflict('DP_VACATION_EMPLOYEE_NOT_FOUND', 'A colaboradora vinculada às férias não foi encontrada.');
@@ -778,36 +903,12 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
   const correctionReason = workflow.receipt.status === 'correction_requested'
     ? workflow.receipt.correctionReason ?? null
     : null;
-  const correctionRound = correctionReason ? (workflow.accountant.correctionRound ?? 0) + 1 : workflow.accountant.correctionRound ?? 0;
+  const correctionRound = reservedRound + Number(Boolean(correctionReason) && !hasReservation);
   const token = randomBytes(32).toString('base64url');
   const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex');
   const tokenExpiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString();
   const communicationId = `vacation_accountant_${vacationId}_${correctionRound}`;
-  const communicationRef = hrDbAdmin.collection('emailCommunications').doc(communicationId);
-  const previousCommunication = await communicationRef.get();
-  if (previousCommunication.get('providerId') && previousCommunication.get('status') !== 'failed') {
-    const recoveredAt = new Date().toISOString();
-    await vacationRef.set({
-      workflow: {
-        ...workflow,
-        accountant: {
-          ...workflow.accountant,
-          status: 'sent',
-          recipientEmail: configuredContact.email,
-          communicationId,
-          providerEmailId: String(previousCommunication.get('providerId')),
-          emailStatus: String(previousCommunication.get('status') ?? 'accepted'),
-          sentAt: String(previousCommunication.get('acceptedAt') ?? recoveredAt),
-          lastError: null,
-        },
-        updatedAt: recoveredAt,
-      },
-      updatedAt: new Date(recoveredAt),
-      updatedBy: 'system:vacation-accountant-email',
-    }, { merge: true });
-    return { sent: true, idempotent: true, recipientEmail: configuredContact.email };
-  }
-
+  const communicationRef = emailCommunications.doc(communicationId);
   const requestedAt = new Date().toISOString();
   await dbAdmin.runTransaction(async (transaction) => {
     const fresh = await transaction.get(vacationRef);
@@ -818,7 +919,11 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
     }
     const allowed = ['ready_to_send', 'failed'].includes(freshWorkflow.accountant.status)
       || (freshWorkflow.accountant.status === 'correction_requested' && freshWorkflow.receipt.status === 'correction_requested');
-    if (!allowed) {
+    if (!allowed || freshWorkflow.accountant.status !== reserved.status
+      || freshWorkflow.accountant.communicationId !== reserved.communicationId
+      || freshWorkflow.accountant.correctionRound !== reserved.correctionRound
+      || (correctionReason && freshWorkflow.receipt.status !== 'correction_requested')
+      || activeVacationReceiptDocuments(freshWorkflow.receipt).length) {
       throw conflict('DP_VACATION_ACCOUNTANT_SEND_STATE', 'A solicitação à contabilidade já foi iniciada ou não está disponível.');
     }
     transaction.update(vacationRef, {
@@ -829,6 +934,8 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
           status: 'sending',
           recipientEmail: configuredContact.email,
           communicationId,
+          sentAt: null,
+          providerEmailId: null,
           emailStatus: 'pending',
           tokenHash,
           tokenExpiresAt,
@@ -852,50 +959,57 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
     });
   });
 
+  let providerCallStarted = false;
   try {
     const [signedNotice] = await getStorage(adminApp)
-    .bucket(firebaseClientConfig.storageBucket)
-    .file(workflow.notice.signedStoragePath)
-    .download();
-  const actualHash = createHash('sha256').update(signedNotice).digest('hex');
-  if (actualHash !== workflow.notice.signedHashSha256) {
-    throw new AppError({
-      code: 'DP_VACATION_SIGNED_NOTICE_INTEGRITY',
-      kind: 'DATA_INTEGRITY',
-      safeMessage: 'O aviso assinado falhou na conferência de integridade.',
-      metadata: { vacationId },
+      .bucket(firebaseClientConfig.storageBucket)
+      .file(workflow.notice.signedStoragePath)
+      .download();
+    const actualHash = createHash('sha256').update(signedNotice).digest('hex');
+    if (actualHash !== workflow.notice.signedHashSha256) {
+      throw new AppError({
+        code: 'DP_VACATION_SIGNED_NOTICE_INTEGRITY',
+        kind: 'DATA_INTEGRITY',
+        safeMessage: 'O aviso assinado falhou na conferência de integridade.',
+        metadata: { vacationId },
+      });
+    }
+    const uploadUrl = `${PUBLIC_RECRUITMENT_URL}/ferias/contabilidade/${token}`;
+    const email = vacationAccountantEmailContent({
+      employeeName,
+      employeeCpf: formattedCpf(employee.employeeCpf),
+      employeeRegistration: employee.employeeRegistration,
+      acquisitionPeriodStart: cyclePeriod.acquisitionPeriodStart,
+      acquisitionPeriodEnd: cyclePeriod.acquisitionPeriodEnd,
+      vacationStartDate: startDate,
+      vacationEndDate: endDate,
+      vacationDays: Number(current.days),
+      returnDate: expectedReturnDate,
+      allowanceText: cycleSummary.allowanceText,
+      thirteenthAdvanceText: cycleSummary.thirteenthAdvanceText,
+      noticeSignedAt: formatBelemDateTime(signedAt),
+      receiptUploadUrl: uploadUrl,
+      correctionReason,
     });
-  }
-  const uploadUrl = `${PUBLIC_RECRUITMENT_URL}/ferias/contabilidade/${token}`;
-  const email = vacationAccountantEmailContent({
-    employeeName,
-    employeeCpf: formattedCpf(employee.employeeCpf),
-    employeeRegistration: employee.employeeRegistration,
-    acquisitionPeriodStart: cyclePeriod.acquisitionPeriodStart,
-    acquisitionPeriodEnd: cyclePeriod.acquisitionPeriodEnd,
-    vacationStartDate: startDate,
-    vacationEndDate: endDate,
-    vacationDays: Number(current.days),
-    returnDate: expectedReturnDate,
-    allowanceText: cycleSummary.allowanceText,
-    thirteenthAdvanceText: cycleSummary.thirteenthAdvanceText,
-    noticeSignedAt: formatBelemDateTime(signedAt),
-    receiptUploadUrl: uploadUrl,
-    correctionReason,
-  });
-  await communicationRef.set({
-    vacationId,
-    event: correctionReason ? 'vacation_receipt_correction' : 'vacation_accountant_request',
-    category: correctionReason ? 'vacation_receipt_correction' : 'vacation_accountant_request',
-    recipient: configuredContact.email,
-    subject: email.subject,
-    status: 'pending',
-    attachmentHashSha256: actualHash,
-    createdAt: requestedAt,
-    updatedAt: requestedAt,
-  }, { merge: true });
+    await communicationRef.set({
+      vacationId,
+      event: correctionReason ? 'vacation_receipt_correction' : 'vacation_accountant_request',
+      category: correctionReason ? 'vacation_receipt_correction' : 'vacation_accountant_request',
+      recipient: configuredContact.email,
+      attemptHash: tokenHash,
+      subject: email.subject,
+      status: 'pending',
+      providerId: null,
+      acceptedAt: null,
+      definitivelyFailed: false,
+      attachmentHashSha256: actualHash,
+      createdAt: requestedAt,
+      updatedAt: requestedAt,
+    }, { merge: true });
 
     const result = await sendEmail({
+      idempotencyKey: tokenHash,
+      onRequestStart: () => { providerCallStarted = true; },
       from: EMAIL_SENDERS.formalization,
       to: configuredContact.email,
       subject: email.subject,
@@ -918,53 +1032,32 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
       acceptedAt: sentAt,
       updatedAt: sentAt,
     }, { merge: true });
-    await dbAdmin.runTransaction(async (transaction) => {
-      const fresh = await transaction.get(vacationRef);
-      if (!fresh.exists) throw notFound();
-      const freshWorkflow = fresh.get('workflow') as DPVacationWorkflow;
-      if (freshWorkflow.status !== 'active'
-        || freshWorkflow.accountant.communicationId !== communicationId
-        || freshWorkflow.accountant.tokenHash !== tokenHash) return;
-      transaction.update(vacationRef, {
-        workflow: {
-          ...freshWorkflow,
-          accountant: {
-            ...freshWorkflow.accountant,
-            status: 'sent',
-            providerEmailId: result.id,
-            emailStatus: 'accepted',
-            sentAt,
-            lastError: null,
-          },
-          receipt: correctionReason
-            ? { ...freshWorkflow.receipt, status: 'correction_requested' }
-            : freshWorkflow.receipt,
-          updatedAt: sentAt,
-        },
-        updatedAt: new Date(sentAt),
-        updatedBy: 'system:vacation-accountant-email',
-      });
-      transaction.create(dbAdmin.collection('dp_vacationEvents').doc(), {
-        vacationId,
-        type: correctionReason ? 'VACATION_RECEIPT_CORRECTION_SENT' : 'VACATION_ACCOUNTANT_SENT',
-        message: correctionReason ? 'Solicitação de correção enviada à contabilidade.' : 'Aviso assinado e link do recibo enviados à contabilidade.',
-        at: sentAt,
-        actorId: 'system:vacation-workflow',
-        actorEmail: null,
-        actorName: 'Sistema',
-        data: { recipientEmail: configuredContact.email, communicationId, providerEmailId: result.id },
-      });
-    });
+    await finalizeVacationAccountantSend(vacationRef, communicationId, tokenHash, result.id, sentAt);
     return { sent: true, idempotent: false, recipientEmail: configuredContact.email };
   } catch (error) {
+    const rejected = error instanceof ResendHttpError && [400, 401, 403, 404, 422].includes(error.status);
+    if (providerCallStarted && !rejected) {
+      throw new AppError({
+        code: 'DP_VACATION_ACCOUNTANT_CONFIRMATION_PENDING',
+        kind: 'TRANSIENT_EXTERNAL',
+        safeMessage: 'O envio à contabilidade aguarda confirmação. Consulte o envio antes de tentar novamente.',
+        cause: error,
+        metadata: { vacationId, communicationId },
+      });
+    }
     const failedAt = new Date().toISOString();
     const safeMessage = 'Não foi possível enviar a solicitação à contabilidade.';
-    await communicationRef.set({ status: 'failed', lastError: safeMessage, failedAt, updatedAt: failedAt }, { merge: true });
+    await communicationRef.set({
+      vacationId, recipient: configuredContact.email, attemptHash: tokenHash,
+      status: 'failed', definitivelyFailed: true, providerId: null, acceptedAt: null,
+      lastError: safeMessage, failedAt, updatedAt: failedAt,
+    }, { merge: true });
     await dbAdmin.runTransaction(async (transaction) => {
       const failedSnapshot = await transaction.get(vacationRef);
       if (!failedSnapshot.exists) return;
       const failedWorkflow = failedSnapshot.get('workflow') as DPVacationWorkflow | undefined;
-      if (!failedWorkflow || failedWorkflow.status !== 'active' || failedWorkflow.accountant.communicationId !== communicationId) return;
+      if (!failedWorkflow || failedWorkflow.status !== 'active' || failedWorkflow.accountant.status !== 'sending'
+        || failedWorkflow.accountant.communicationId !== communicationId || failedWorkflow.accountant.tokenHash !== tokenHash) return;
       transaction.update(vacationRef, {
         workflow: {
           ...failedWorkflow,
@@ -1003,7 +1096,8 @@ async function attemptVacationAccountantDispatch(vacationId: string) {
       const snapshot = await transaction.get(vacationRef);
       if (!snapshot.exists) return;
       const workflow = snapshot.get('workflow') as DPVacationWorkflow | undefined;
-      if (!workflow || workflow.status !== 'active' || ['sent', 'receipt_received', 'completed'].includes(workflow.accountant.status)) return;
+      if (!workflow || workflow.status !== 'active' || workflow.accountant.status !== 'ready_to_send'
+        || activeVacationReceiptDocuments(workflow.receipt).length) return;
       transaction.update(vacationRef, {
         workflow: {
           ...workflow,
@@ -2043,12 +2137,14 @@ export async function syncVacationNotice(request: NextRequest, vacationId: strin
 
 export async function sendVacationToAccountant(request: NextRequest, vacationId: string) {
   const context = await requireUser(request);
-  if (!canManageVacation(context, 'approve')) throw forbidden();
+  if (!currentWorkspaceMember(context) || !canManageVacation(context, 'approve')) throw forbidden();
   const vacationRef = dbAdmin.collection('dp_vacations').doc(vacationId);
   await dbAdmin.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(vacationRef);
-    if (!snapshot.exists) throw notFound();
-    await assertTargetAccess(transaction, context, String(snapshot.get('userId') ?? ''));
+    const employeeId = snapshot.get('userId');
+    if (!snapshot.exists || !localWorkspaceRecord(snapshot.data())
+      || typeof employeeId !== 'string' || !employeeId || employeeId.includes('/')) throw notFound();
+    await assertCurrentVacationReceiptAccess(transaction, context, employeeId, 'approve');
   });
   return { id: vacationId, ...(await ensureVacationAccountantRequestSent(vacationId)) };
 }
@@ -2443,7 +2539,7 @@ export async function discardVacationReceiptDocument(
       context,
       vacationId,
       'VACATION_RECEIPT_DOCUMENT_DISCARDED',
-      'O RH descartou um arquivo de recibo recebido do contador.',
+      'O RH descartou um arquivo de recibo de férias.',
       now,
       {
         documentId: target.id,
@@ -2489,7 +2585,13 @@ export async function reviewVacationReceipt(
           if (step.id === 'receipt_review') return { ...step, status: 'blocked', note: reason };
           return step;
         }),
-        accountant: { ...workflow.accountant, status: 'correction_requested', lastError: null },
+        accountant: {
+          ...workflow.accountant,
+          status: 'correction_requested',
+          tokenHash: null,
+          tokenExpiresAt: null,
+          lastError: null,
+        },
         receipt: {
           ...workflow.receipt,
           status: 'correction_requested',
@@ -2544,7 +2646,7 @@ export async function reviewVacationReceipt(
         if (step.id === 'payment') return { ...step, status: 'in_progress', startedAt: step.startedAt ?? now };
         return step;
       }),
-      accountant: { ...workflow.accountant, status: 'completed' },
+      accountant: completeVacationAccountantReceipt(workflow.accountant),
       receipt: {
         ...workflow.receipt,
         status: 'approved',
@@ -2694,13 +2796,15 @@ export async function getVacationWorkflowAsset(
   kind: 'receipt-original' | 'receipt-signed' | 'payment-proof',
 ) {
   const context = await requireUser(request);
-  if (!canManageVacation(context, 'view') && !canManageVacation(context, 'approve')) throw forbidden();
+  if (!currentWorkspaceMember(context) || (!canManageVacation(context, 'view') && !canManageVacation(context, 'approve'))) throw forbidden();
   const vacationRef = dbAdmin.collection('dp_vacations').doc(vacationId);
   const asset = await dbAdmin.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(vacationRef);
-    if (!snapshot.exists) throw notFound();
+    if (!snapshot.exists || !localWorkspaceRecord(snapshot.data())) throw notFound();
     const current = snapshot.data() ?? {};
-    await assertTargetAccess(transaction, context, String(current.userId ?? ''));
+    const employeeId = current.userId;
+    if (typeof employeeId !== 'string' || !employeeId || employeeId.includes('/')) throw notFound();
+    await assertCurrentVacationReceiptAccess(transaction, context, employeeId, 'view');
     const workflow = current.workflow as DPVacationWorkflow | undefined;
     const storagePath = kind === 'receipt-original'
       ? workflow?.receipt.originalStoragePath
@@ -2746,13 +2850,15 @@ export async function getVacationReceiptDocumentAsset(
   documentId: string,
 ) {
   const context = await requireUser(request);
-  if (!canManageVacation(context, 'view') && !canManageVacation(context, 'approve')) throw forbidden();
+  if (!currentWorkspaceMember(context) || (!canManageVacation(context, 'view') && !canManageVacation(context, 'approve'))) throw forbidden();
   const vacationRef = dbAdmin.collection('dp_vacations').doc(vacationId);
   const asset = await dbAdmin.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(vacationRef);
-    if (!snapshot.exists) throw notFound();
+    if (!snapshot.exists || !localWorkspaceRecord(snapshot.data())) throw notFound();
     const current = snapshot.data() ?? {};
-    await assertTargetAccess(transaction, context, String(current.userId ?? ''));
+    const employeeId = current.userId;
+    if (typeof employeeId !== 'string' || !employeeId || employeeId.includes('/')) throw notFound();
+    await assertCurrentVacationReceiptAccess(transaction, context, employeeId, 'view');
     const workflow = current.workflow as DPVacationWorkflow | undefined;
     const document = workflow
       ? vacationReceiptDocuments(workflow.receipt).find((candidate) => candidate.id === documentId)

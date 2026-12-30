@@ -56,6 +56,7 @@ Planos avulsos podem continuar sendo criados em `docs/planos/`; entram na tabela
 - **Testes que faltam:** dois calendários no mês, falta automática em feriado e a gravação do vínculo.
 - **Confirmar:** 08/03 (lei estadual contestada), Corpus Christi (lei estadual; decretos tratam como facultativo) e feriado em dia sem turno de quem atua em duas cidades.
 - **Férias:** a validação não exclui ponto facultativo.
+- **Recibos de férias recebidos pelo DP:** envio autenticado na trilha do processo, com autoria e versão. A conferência do recibo e a autorização de pagamento continuam como etapas próprias. [Plano de documentos de férias](plano-ferias-documentos.md).
 
 ## Finalizados
 

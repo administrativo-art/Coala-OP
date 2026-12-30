@@ -25,11 +25,19 @@ export type SendEmailInput = {
   thread?: { inReplyTo: string; references?: string[] };
   /** Provider idempotency lasts 24h; callers must resolve uncertain sends before retrying later. */
   idempotencyKey?: string;
+  /** Sinaliza o início da chamada depois da validação local. */
+  onRequestStart?: () => void;
 };
 
 export type SendEmailResult = {
   id: string;
 };
+
+export class ResendHttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 type ResendErrorPayload = {
   message?: string;
@@ -92,14 +100,14 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
 
   const { apiKey } = requireEmailConfiguration();
   const from = input.from?.trim() || EMAIL_SENDERS.formalization;
-  const response = await fetch(RESEND_API_URL, {
+  const request: RequestInit = {
     method: "POST",
-    headers: {
+    headers: new Headers({
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
       "User-Agent": "Coala-One/1.0",
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-    },
+    }),
     body: JSON.stringify({
       from,
       to: recipients,
@@ -114,7 +122,9 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
       ...(threadHeaders ? { headers: threadHeaders } : {}),
     }),
     signal: AbortSignal.timeout(15_000),
-  });
+  };
+  input.onRequestStart?.();
+  const response = await fetch(RESEND_API_URL, request);
 
   const payload = (await response.json().catch(() => ({}))) as
     | SendEmailResult
@@ -122,7 +132,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
 
   if (!response.ok) {
     const detail = "message" in payload && payload.message ? `: ${payload.message}` : "";
-    throw new Error(`O Resend recusou o envio (${response.status})${detail}`);
+    throw new ResendHttpError(response.status, `O Resend recusou o envio (${response.status})${detail}`);
   }
 
   if (!("id" in payload) || typeof payload.id !== "string") {

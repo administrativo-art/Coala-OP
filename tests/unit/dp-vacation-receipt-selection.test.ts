@@ -4,12 +4,23 @@ import test from 'node:test';
 import {
   supersedeVacationReceiptDocuments,
   activeVacationReceiptDocuments,
+  completeVacationAccountantReceipt,
   suggestVacationReceiptDocument,
   vacationReceiptCandidateScore,
   vacationReceiptDocuments,
 } from '../../src/features/hr/vacations/receipt-documents';
 import { updateVacationSchema } from '../../src/features/hr/vacations/schemas';
 import type { DPVacationReceiptAnalysis, DPVacationReceiptDocument, DPVacationWorkflow } from '../../src/types';
+
+test('aprovar o recibo do DP não reativa um link cujo envio falhou', () => {
+  const portal = { tokenHash: 'synthetic-hash', tokenExpiresAt: '2027-01-20T12:00:00Z' };
+  assert.deepEqual(completeVacationAccountantReceipt({ status: 'failed', ...portal }), {
+    status: 'completed', tokenHash: null, tokenExpiresAt: null,
+  });
+  assert.deepEqual(completeVacationAccountantReceipt({ status: 'receipt_received', ...portal }), {
+    status: 'completed', ...portal,
+  });
+});
 
 function analysis(overrides: Partial<DPVacationReceiptAnalysis> = {}): DPVacationReceiptAnalysis {
   return {
