@@ -109,3 +109,53 @@ test('descarte exige motivo, preserva o arquivo no histórico e permite anexar r
     await reference.collection('receiptVersions').doc(documentId).delete();
   }
 });
+
+test('trilha de férias acompanha a ordem do Financeiro sem acionar o pagamento', async ({ page }) => {
+  test.setTimeout(420_000);
+  const { assertFirestoreEmulatorSafety } = await import('../../helpers/firestore-emulator-safety.mjs');
+  const projectId = 'demo-coala-e2e';
+  assertFirestoreEmulatorSafety({ projectId });
+  const { getApps, initializeApp } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+  const { createInitialVacationWorkflow } = await import('../../../src/lib/dp-vacation-workflow');
+  const app = getApps().find((entry) => entry.name === 'vacation-payment-e2e')
+    ?? initializeApp({ projectId }, 'vacation-payment-e2e');
+  const ref = getFirestore(app, 'coala').collection('dp_vacations').doc(E2E_VACATION.vacationId);
+  const original = (await ref.get()).data()!;
+  const order = getFirestore(app, 'coala-financeiro').collection('bankPaymentRequests').doc('vacation-status-e2e');
+  const workflow = createInitialVacationWorkflow({
+    status: 'APPROVED', startDate: original.startDate, endDate: original.endDate,
+    asOfDate: '2026-01-01', now: new Date().toISOString(), actorId: E2E_USER.uid,
+  });
+  workflow.currentStage = 'payment';
+  workflow.notice.status = 'signed';
+  workflow.accountant.status = 'completed';
+  workflow.receipt.status = 'approved';
+  workflow.payment = { ...workflow.payment, paymentRequestId: order.id, status: 'awaiting_financial_authorization', amount: 200 };
+  await ref.set({ ...original, status: 'APPROVED', workflow });
+  await order.set({
+    sourceType: 'vacation', sourceId: ref.id, workspaceId: 'coala', status: 'ready_to_submit',
+    scheduledFor: workflow.payment.dueAt,
+  });
+  try {
+    await page.goto('/login', { waitUntil: 'domcontentloaded' });
+    await page.getByLabel('E-mail').fill(E2E_USER.email);
+    await page.getByLabel('Senha').fill(E2E_USER.password);
+    await page.getByRole('button', { name: 'Entrar no sistema' }).click();
+    await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
+    await page.goto(`/dashboard/dp/ferias/${E2E_VACATION.employeeId}`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Ver etapas' }).first().click();
+    await expect(page.getByText('Enviar o pagamento ao Inter', { exact: true })).toBeVisible();
+
+    await order.update({ status: 'scheduled' });
+    await expect(page.getByText('Agendado no Inter', { exact: true })).toBeVisible({ timeout: 70_000 });
+    await expect(page.getByText('Aguardando pagamento na data agendada', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Comprovante de pagamento', exact: true })).toBeDisabled();
+    const stored = await ref.get();
+    expect(stored.get('workflow.payment.status')).toBe('awaiting_financial_authorization');
+    expect(stored.get('workflow.receiptSignature.status')).toBe('blocked_until_payment');
+  } finally {
+    await ref.set(original);
+    await order.delete();
+  }
+});

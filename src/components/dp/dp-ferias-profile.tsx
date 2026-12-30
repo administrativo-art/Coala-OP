@@ -512,6 +512,38 @@ export function DPFeriasProfile({
   // abrir outro registro com as mesmas datas.
   const drawerWorkflowVacation = workflowVacations.find(vacation => vacation.id === selectedWorkflowVacationId);
   const selectedWorkflowVacation = drawerWorkflowVacation ?? workflowVacations[0];
+  const visiblePaymentId = workflowDrawerOpen && drawerWorkflowVacation?.workflow?.currentStage === 'payment'
+    && drawerWorkflowVacation.workflow.payment.paymentRequestId ? drawerWorkflowVacation.id : null;
+
+  React.useEffect(() => {
+    if (!visiblePaymentId || workflowBusy) return;
+    const params = new URLSearchParams({ userId, recordId: visiblePaymentId });
+    const lifetime = new AbortController();
+    let pending = false;
+    async function refreshVisiblePayment() {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const { vacations: [record] } = await api<{ vacations: DPVacationRecord[] }>(
+          `/api/dp/vacations?${params}`, { signal: lifetime.signal },
+        );
+        if (!record || lifetime.signal.aborted) return;
+        setVacationHistory((current) => [...current.filter((item) => item.id !== record.id), record]);
+      } catch {
+        // A consulta seguinte pode recuperar uma falha transitória sem alterar a trilha.
+      } finally {
+        pending = false;
+      }
+    }
+    void refreshVisiblePayment();
+    const timer = window.setInterval(() => void refreshVisiblePayment(), 30_000);
+    document.addEventListener('visibilitychange', refreshVisiblePayment);
+    return () => {
+      lifetime.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisiblePayment);
+    };
+  }, [api, userId, visiblePaymentId, workflowBusy]);
 
   React.useEffect(() => {
     if (!workflowVacations.length) {
