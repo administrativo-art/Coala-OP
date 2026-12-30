@@ -438,21 +438,26 @@ export function mergeVacationPaymentRead(stored: DPVacationRecord, observed: DPV
   const current = stored.workflow;
   const incoming = observed.workflow;
   if (stored.id !== observed.id || !incoming) return stored;
-  if (!current || incoming.updatedAt > current.updatedAt) return observed;
-  if (incoming.updatedAt < current.updatedAt || current.currentStage !== 'payment'
-    || incoming.payment.paymentRequestId !== current.payment.paymentRequestId
-    || (incoming.payment.financialOrderObservedAt ?? '') < (current.payment.financialOrderObservedAt ?? '')) return stored;
+  if (!current) return observed;
+  const newest = incoming.updatedAt > current.updatedAt ? observed : stored;
+  const workflow = newest === observed ? incoming : current;
+  if (workflow.currentStage !== 'payment' || workflow.payment.status === 'paid'
+    || incoming.payment.paymentRequestId !== current.payment.paymentRequestId) return newest;
+
+  const projection = (incoming.payment.financialOrderObservedAt ?? '') >= (current.payment.financialOrderObservedAt ?? '')
+    ? incoming.payment : current.payment;
+  if (projection === workflow.payment) return newest;
   return {
-    ...stored,
+    ...newest,
     workflow: {
-      ...current,
+      ...workflow,
       payment: {
-        ...current.payment,
-        status: incoming.payment.status,
-        scheduledFor: incoming.payment.scheduledFor,
-        lastError: incoming.payment.lastError,
-        bankSettlementConfirmed: incoming.payment.bankSettlementConfirmed,
-        financialOrderObservedAt: incoming.payment.financialOrderObservedAt,
+        ...workflow.payment,
+        status: projection.status,
+        scheduledFor: projection.scheduledFor,
+        lastError: projection.lastError,
+        bankSettlementConfirmed: projection.bankSettlementConfirmed,
+        financialOrderObservedAt: projection.financialOrderObservedAt,
       },
     },
   };

@@ -112,7 +112,7 @@ test("autorizações filtram períodos e enviam férias autorizadas com um únic
   await page.getByLabel("E-mail").fill(E2E_USER.email);
   await page.getByLabel("Senha").fill(E2E_USER.password);
   await page.getByRole("button", { name: "Entrar no sistema" }).click();
-  await page.waitForURL((url) => url.pathname !== "/login", { timeout: 180_000 });
+  await expect(page).toHaveURL(/\/dashboard(?:$|\/)/, { timeout: 180_000 });
   await page.goto("/dashboard/financial/expenses/authorizations", { waitUntil: "domcontentloaded" });
 
   const row = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: vacation.description }) });

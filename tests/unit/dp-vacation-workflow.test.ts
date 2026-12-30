@@ -48,6 +48,13 @@ test('consulta de pagamento não restaura uma ordem, projeção ou etapa anterio
   assert.equal(shown.workflow?.payment.bankSettlementConfirmed, true);
   assert.equal(shown.workflow?.payment.status, 'processing');
   assert.equal(shown.workflow?.receiptSignature.status, 'blocked_until_payment');
+  const newerWorkflowWithOlderOrder = {
+    ...stale, workflow: { ...stale.workflow, updatedAt: '2026-12-30T18:16:00.000Z' },
+  } satisfies DPVacationRecord;
+  const combined = mergeVacationPaymentRead(shown, newerWorkflowWithOlderOrder);
+  assert.equal(combined.workflow?.updatedAt, newerWorkflowWithOlderOrder.workflow.updatedAt);
+  assert.equal(combined.workflow?.payment.bankSettlementConfirmed, true);
+  assert.equal(combined.workflow?.payment.status, 'processing');
   const afterCompletion = {
     ...shown,
     workflow: { ...paid.workflow, currentStage: 'receipt_signature', updatedAt: '2026-12-30T18:16:00.000Z' },
