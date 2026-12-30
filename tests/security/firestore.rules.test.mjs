@@ -7,8 +7,9 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { collection, deleteDoc, doc, getDoc, getDocs, query, runTransaction, setDoc, updateDoc, where } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
 
+import { buildDPScheduleDocumentId } from "../../src/lib/dp-schedule-periods.ts";
 import { assertFirestoreEmulatorSafety } from "../helpers/firestore-emulator-safety.mjs";
 
 const projectId = "demo-coala-rules";
@@ -233,6 +234,112 @@ test("folgas gerenciadas pelo Bizneo só podem ser alteradas pelo servidor", asy
   }
 });
 
+test("criação direta de escala exige ID canônico, unidade ativa do workspace e rascunho sem fechamento", async () => {
+  assertFirestoreEmulatorSafety({ projectId });
+  const environment = await initializeTestEnvironment({ projectId, firestore: { rules } });
+  try {
+    const unitId = 'fixture-unit-IR45Ab12_~(1)';
+    const archivedUnitId = 'fixture-archived-unit';
+    const otherUnitId = 'fixture-other-unit';
+    const fakeUnitId = 'fixture-missing-unit';
+    const exceptionalUnitId = 'fixture-unidade-ç';
+    const modernWorkspaceUnitId = 'fixture-modern-workspace-unit';
+    const legacyWorkspaceUnitId = 'fixture-legacy-workspace-unit';
+    const inconsistentWorkspaceUnitId = 'fixture-inconsistent-workspace-unit';
+    const year = 2028;
+    const uid = 'schedule-initial-creator';
+    const adminUid = 'schedule-initial-admin';
+    await environment.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      const profileCompliance = { status: 'complete', policyVersion: 1 };
+      await Promise.all([
+        setDoc(doc(db, 'profiles', uid), { permissions: { dp: { schedules: { view: true, create: true } } } }),
+        setDoc(doc(db, 'users', uid), {
+          profileId: uid, profileCompliance, unitAccessScope: 'selected',
+          unitAccessUnitIds: [unitId, archivedUnitId, fakeUnitId, exceptionalUnitId],
+        }),
+        setDoc(doc(db, 'users', adminUid), { profileCompliance }),
+        setDoc(doc(db, 'dp_units', unitId), { name: 'Unidade ativa' }),
+        setDoc(doc(db, 'dp_units', archivedUnitId), { name: 'Unidade incorporada', isArchived: true, mergedIntoUnitId: unitId }),
+        setDoc(doc(db, 'dp_units', otherUnitId), { name: 'Outra unidade' }),
+        setDoc(doc(db, 'dp_units', exceptionalUnitId), { name: 'Unidade com identificador fora do padrão' }),
+        setDoc(doc(db, 'dp_units', modernWorkspaceUnitId), { name: 'Unidade com workspace', workspaceId: 'workspace-atual' }),
+        setDoc(doc(db, 'dp_units', legacyWorkspaceUnitId), { name: 'Unidade legada', workspace_id: 'workspace-legado' }),
+        setDoc(doc(db, 'dp_units', inconsistentWorkspaceUnitId), {
+          name: 'Unidade com associação divergente', workspaceId: 'workspace-atual', workspace_id: 'workspace-legado',
+        }),
+        setDoc(doc(db, 'dp_schedules', 'fixture-legacy-schedule'), {
+          name: 'Histórico', unitId, year: 2026, month: 12, closedDates: ['2026-12-01'],
+        }),
+      ]);
+    });
+    const creator = environment.authenticatedContext(uid).firestore();
+    const admin = environment.authenticatedContext(adminUid, { isDefaultAdmin: true }).firestore();
+    const initialDraft = {
+      name: 'Escala inicial', month: 1, year, unitId, calendarId: 'calendar',
+      workspaceId: 'coala', shiftCount: 0, journeyValidationVersion: 0,
+      publicationStatus: 'draft', publicationVersion: 0, createdAt: serverTimestamp(),
+    };
+    const draftRef = (db, data) => doc(db, 'dp_schedules', buildDPScheduleDocumentId(data.year, data.month, data.unitId));
+    const canonical = draftRef(creator, initialDraft);
+    const withoutWorkspace = { ...initialDraft };
+    delete withoutWorkspace.workspaceId;
+    assert.equal(encodeURIComponent(unitId), unitId);
+
+    for (const db of [creator, admin]) {
+      for (const forbidden of [
+        { closedDates: ['2028-01-01'] }, { draftClosedDates: ['2028-01-01'] },
+        { closedDates: [] }, { draftClosedDates: null }, { draftVersion: 0 }, { operationalVersion: 0 },
+      ]) {
+        await assertFails(setDoc(draftRef(db, initialDraft), { ...initialDraft, ...forbidden }));
+      }
+      await assertFails(setDoc(doc(db, 'dp_schedules', 'fixture-arbitrary-id'), initialDraft));
+      await assertFails(setDoc(doc(db, 'dp_schedules', `${year}-1--${unitId}`), initialDraft));
+      await assertFails(setDoc(draftRef(db, { ...initialDraft, month: 2 }), initialDraft));
+      await assertFails(setDoc(draftRef(db, { ...initialDraft, unitId: otherUnitId }), initialDraft));
+      for (const invalid of [
+        { month: 0 }, { month: 13 }, { month: '01' }, { year: '2028' }, { year: 2019 }, { year: 10_000 },
+        { unitId: archivedUnitId }, { unitId: fakeUnitId }, { unitId: exceptionalUnitId },
+      ]) {
+        const data = { ...initialDraft, ...invalid };
+        await assertFails(setDoc(draftRef(db, data), data));
+      }
+      await assertFails(setDoc(draftRef(db, initialDraft), { ...initialDraft, unitId: null }));
+      await assertFails(setDoc(draftRef(db, initialDraft), withoutWorkspace));
+      await assertFails(setDoc(draftRef(db, initialDraft), { ...initialDraft, workspaceId: 'outro-workspace' }));
+      await assertFails(setDoc(draftRef(db, initialDraft), { ...initialDraft, workspaceId: null }));
+    }
+    for (const [id, workspaceId] of [[modernWorkspaceUnitId, 'workspace-atual'], [legacyWorkspaceUnitId, 'workspace-legado']]) {
+      const data = { ...initialDraft, unitId: id, workspaceId };
+      const target = draftRef(admin, data);
+      await assertFails(setDoc(target, { ...data, workspaceId: 'coala' }));
+      await assertSucceeds(setDoc(target, data));
+    }
+    const inconsistent = { ...initialDraft, unitId: inconsistentWorkspaceUnitId, workspaceId: 'workspace-atual' };
+    await assertFails(setDoc(draftRef(admin, inconsistent), inconsistent));
+
+    await assertFails(setDoc(draftRef(creator, { ...initialDraft, unitId: otherUnitId }), { ...initialDraft, unitId: otherUnitId }));
+    await assertSucceeds(runTransaction(creator, async transaction => {
+      assert.equal((await transaction.get(canonical)).exists(), false);
+      transaction.set(canonical, initialDraft);
+    }));
+    await assertSucceeds(setDoc(draftRef(admin, { ...initialDraft, month: 10 }), { ...initialDraft, month: 10 }));
+    await assertSucceeds(getDoc(doc(creator, 'dp_schedules', 'fixture-legacy-schedule')));
+
+    for (const db of [creator, admin]) {
+      const active = draftRef(db, initialDraft);
+      const legacy = doc(db, 'dp_schedules', 'fixture-legacy-schedule');
+      for (const target of [active, legacy]) {
+        await assertFails(setDoc(target, { ...initialDraft, name: 'Substituição' }));
+        await assertFails(updateDoc(target, { draftClosedDates: ['2028-01-01'] }));
+        await assertFails(deleteDoc(target));
+      }
+    }
+  } finally {
+    await environment.cleanup();
+  }
+});
+
 test("escala respeita o escopo de unidades e participante de meta só nasce pela API", async () => {
   assertFirestoreEmulatorSafety({ projectId });
   const environment = await initializeTestEnvironment({ projectId, firestore: { rules } });
@@ -248,6 +355,7 @@ test("escala respeita o escopo de unidades e participante de meta só nasce pela
           unitIds: ["unit-1"],
           profileCompliance: { status: "complete", policyVersion: 1 },
         }),
+        setDoc(doc(firestore, "dp_units/unit-1"), { name: "Unidade 1" }),
         setDoc(doc(firestore, "dp_schedules/allowed-schedule"), { name: "Permitida", month: 9, year: 2026, unitId: "unit-1" }),
         setDoc(doc(firestore, "dp_schedules/blocked-schedule"), { name: "Bloqueada", month: 9, year: 2026, unitId: "unit-2" }),
         setDoc(doc(firestore, "dp_schedules/allowed-schedule/shifts/allowed-shift"), { userId: "someone", unitId: "unit-1", date: "2026-09-01", type: "work" }),
@@ -264,11 +372,11 @@ test("escala respeita o escopo de unidades e participante de meta só nasce pela
     await assertSucceeds(getDocs(query(collection(scoped, "dp_schedules"), where("unitId", "==", "unit-1"))));
     await assertFails(getDocs(collection(scoped, "dp_schedules")));
     await assertSucceeds(runTransaction(scoped, async (transaction) => {
-      const target = doc(scoped, "dp_schedules/new-scoped-schedule");
+      const target = doc(scoped, "dp_schedules", buildDPScheduleDocumentId(2026, 10, "unit-1"));
       const existing = await transaction.get(target);
       if (!existing.exists()) {
         transaction.set(target, { name: "Nova", month: 10, year: 2026, unitId: "unit-1",
-          publicationStatus: "draft", publicationVersion: 0 });
+          workspaceId: "coala", publicationStatus: "draft", publicationVersion: 0 });
       }
     }));
     await assertFails(setDoc(doc(scoped, "employeeGoals/forged-external-participant"), {

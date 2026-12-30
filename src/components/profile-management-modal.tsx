@@ -1079,6 +1079,11 @@ export function ProfileManagementModal({ open, onOpenChange, canEdit, initialAct
                                   </div>
                                 </div>
 
+                                <div className="pl-4 border-l-2 ml-2 space-y-2">
+                                  <h4 className="font-semibold text-md">Diaristas</h4>
+                                  {renderPermissionSwitch("permissions.dp.diarists.manage", "Administrar cadastro de diaristas", "Permite consultar dados do cadastro, editar, inativar e reativar diaristas. Exige acesso a todas as unidades.", !dpViewWatch)}
+                                </div>
+
                                 {/* Férias */}
                                 <div className="pl-4 border-l-2 ml-2 space-y-2">
                                   <h4 className="font-semibold text-md mb-2 flex items-center gap-1.5"><Umbrella className="h-4 w-4" /> Férias</h4>

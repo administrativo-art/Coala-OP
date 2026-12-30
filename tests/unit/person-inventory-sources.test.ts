@@ -171,7 +171,7 @@ test('every registered source declares an exact namespace, field, role and hones
     assert.ok(source.permissionPolicy && source.scopePolicy);
     assert.ok(['source-policy', 'document-policy', 'rep-p-statutory', 'financial-policy', 'privacy-ttl', 'audit-ttl', 'cursor-ttl'].includes(source.retention));
     assert.ok(['subject', 'owner', 'actor', 'signer', 'participant'].includes(source.role));
-    assert.ok(['main.users', 'main.entities', 'main.providerMembers', 'hr.employees', 'hr.candidates', 'hr.onboardingPersons', 'pdvlegal.usuariopdv', 'subjectKeys'].includes(source.namespace));
+    assert.ok(['main.users', 'main.entities', 'main.providerMembers', 'main.diarists', 'hr.employees', 'hr.candidates', 'hr.onboardingPersons', 'pdvlegal.usuariopdv', 'subjectKeys'].includes(source.namespace));
     assert.ok(source.coverage === 'live' || source.coverage === 'legacy_gap' && source.reason);
     assert.equal(sourceById(source.id), source);
   }
@@ -207,6 +207,22 @@ test('unknown permission policy denies by default', () => {
   const source = { ...PERSON_SOURCES[0], permissionPolicy: 'unknown' } as unknown as Parameters<typeof canViewPersonSource>[1];
   assert.equal(canViewPersonSource(actor, source), false);
   assert.equal(canViewPersonSource(actor, PERSON_SOURCES[0]), true);
+});
+
+test('diaristas separam a identidade, a pessoa substituída e o autor com escopo explícito', () => {
+  const directory = sourceById('diarist-directory')!;
+  const events = sourceById('diarist-coverage-events')!;
+  assert.deepEqual([directory.namespace, directory.role, directory.field], ['main.diarists', 'subject', '__name__']);
+  assert.deepEqual([events.namespace, events.role, events.field, events.queryMode], ['main.diarists', 'subject', 'diaristIds', 'array-contains']);
+  assert.equal(sourceById('diarist-coverage-event-replaced-users')?.role, 'participant');
+  assert.equal(sourceById('diarist-coverage-event-actors')?.role, 'actor');
+  const actor = { workspace_id: 'coala', isDefaultAdmin: false, userDoc: { unitAccessScope: 'all' },
+    permissions: { dp: { view: true, schedules: { view: true }, diarists: { manage: true } } } } as Parameters<typeof canViewPersonRecord>[0];
+  assert.equal(canViewPersonSource(actor, directory), true);
+  assert.equal(canViewPersonSource({ ...actor, userDoc: { ...actor.userDoc, unitAccessScope: 'selected' } }, directory), false);
+  assert.equal(canViewPersonRecord(actor, events, { workspaceId: 'coala', coverageId: 'c1' }), true);
+  assert.equal(canViewPersonRecord(actor, events, { workspaceId: 'other', coverageId: 'c1' }), false);
+  assert.equal(canViewPersonRecord(actor, events, { workspaceId: 'coala', directoryDiaristId: 'd1' }), false);
 });
 
 test('entity person sources are exact and keep supplier, request and actor roles separate', () => {
@@ -364,7 +380,9 @@ test('DP settings inventory preserves subject, actor and responsibility namespac
   assert.equal(PERSON_SOURCES.some(source => source.collection === 'dp_units'), false, 'operational units have no responsibility producer fields');
   const config = JSON.parse(readFileSync('firestore.indexes.json', 'utf8'));
   const dpSources = PERSON_SOURCES.filter(source => ['time-config-admin', 'unit-structure-admin'].includes(source.permissionPolicy));
-  assert.equal(dpSources.length, 9);
+  assert.equal(dpSources.length, 11);
+  assert.deepEqual(dpSources.filter(source => source.collection === 'dp_shiftDefinitions').map(source => [source.role, source.field]),
+    [['actor', 'updatedBy'], ['actor', 'archivedBy']]);
   for (const source of dpSources) for (const tenantField of ['workspaceId', 'workspace_id']) {
     const fields = [{ fieldPath: tenantField, order: 'ASCENDING' },
       { fieldPath: source.field, ...(source.queryMode === 'array-contains' ? { arrayConfig: 'CONTAINS' } : { order: 'ASCENDING' }) },

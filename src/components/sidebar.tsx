@@ -13,6 +13,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useAllTasks } from "@/hooks/use-all-tasks";
 import { canViewPurchasing } from "@/lib/purchasing-permissions";
 import { canViewTechnicalSheets } from "@/lib/commercial-permissions";
+import { mayManageDiaristDirectory } from "@/features/dp/diarists/client";
 import { hasFormalizationPermission } from "@/lib/hr-formalization-permissions";
 import { BellRing,
   ChevronDown, X, LayoutDashboard, Package, ListTodo,
@@ -79,7 +80,8 @@ interface SidebarProps {
 export function GlassSidebar({ open, onOpenChange }: SidebarProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { user, permissions, isDefaultAdmin } = useAuth();
+  const { user, permissions, isDefaultAdmin, viewAs } = useAuth();
+  const canManageDiaristDirectory = mayManageDiaristDirectory(user, permissions, isDefaultAdmin, viewAs);
   const { pendingTaskCount } = useAllTasks();
   const canAccessPurchasing = canViewPurchasing(permissions);
   const canViewCollaboratorPanel = Boolean(permissions.dashboard?.collaborator ?? permissions.dashboard?.view);
@@ -184,6 +186,7 @@ export function GlassSidebar({ open, onOpenChange }: SidebarProps) {
               permissions.dp?.collaborators?.view ||
               hasFormalizationPermission(permissions, "view") ||
               permissions.dp?.schedules?.view ||
+              canManageDiaristDirectory ||
               permissions.dp?.vacation?.viewAll ||
               permissions.stock.uniforms?.view ||
               permissions.dp?.view ||
@@ -208,6 +211,7 @@ export function GlassSidebar({ open, onOpenChange }: SidebarProps) {
               // Caminho fixo para a tela completa; não depende das opções do ponto, que podem falhar e esconder o atalho da barra.
               { label: "Registro de ponto", href: "/dashboard/collaborator/time-recording", icon: Clock3, show: canViewCollaboratorPanel },
               { label: "Escala", href: "/dashboard/dp/schedules", icon: CalendarDays, show: permissions.dp?.schedules?.view },
+              { label: "Diaristas", href: "/dashboard/dp/diarists", icon: Users, show: canManageDiaristDirectory },
               { label: "Férias", href: "/dashboard/dp/ferias", icon: Umbrella, show: permissions.dp?.vacation?.viewAll },
               { label: "Uniforme", href: "/dashboard/stock/uniforms", icon: Shirt, show: permissions.stock.uniforms?.view },
               { label: "Solicitações", href: "/dashboard/dp/requests", icon: Inbox, show: permissions.dp?.requests?.view || (permissions.dp?.view && permissions.dp?.payslips?.respond) },
@@ -335,6 +339,7 @@ export function GlassSidebar({ open, onOpenChange }: SidebarProps) {
       .filter(s => s.items.length > 0);
   }, [
     canAccessPurchasing,
+    canManageDiaristDirectory,
     canViewCollaboratorPanel,
     pendingTaskCount,
     permissions,

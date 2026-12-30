@@ -1,5 +1,7 @@
 # Acesso, privacidade e entradas compartilhadas
 
+30/12/2026 — [Diaristas](flows/dp-schedules.md#cobertura-por-diarista). Cadastro restrito ao administrador padrão ou a quem tem dp.view, dp.diarists.manage e todas as unidades. A busca exata usa lookup_cpf no corpo de POST /api/dp/diarists e devolve apenas o ID ativo ou null. A escala usa nome e datas de indisponibilidade, sem CPF, telefone, Pix, valor ou motivo privado. A visualização como outro usuário fica bloqueada. A concessão de acesso continua separada da implantação.
+
 18/12/2026 — A substituição de Pix salarial cancelado reutiliza `POST /api/financial/payment-requests/[id]/cancel-and-replace`. Exige sessão ativa, workspace da ordem e permissões de visualizar o Financeiro e de visualizar, criar e enviar solicitações, salvo administrador padrão. As rotas de autorização financeira e envio mantêm as permissões próprias e conferem o workspace da ordem. As respostas do Pix substituto omitem os dados do favorecido e a chave de idempotência. A substituição recebe a nova data e a confirmação. O vínculo e os hashes existentes permitem ao servidor conferir a identidade e o destino Pix. As permissões atuais cobrem o fluxo.
 
 ## Sessões de treinamento
