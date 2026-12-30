@@ -1,7 +1,7 @@
 "use client";
 
 import { apiErrorMessage } from "@/lib/api-error-message";
-import React, { use, useEffect, useMemo, useState } from "react";
+import React, { use, useEffect, useMemo, useState, useRef } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Clock3, FileUp, Loader2, Paperclip, Send, X } from "lucide-react";
 import {
@@ -12,8 +12,10 @@ import { presentOnboardingDocumentForAnswers } from '@/features/hr/onboarding/do
 import { ONBOARDING_MARITAL_STATUSES } from '@/features/hr/onboarding/marital-status';
 import { PjPublicOnboardingForm } from '@/features/hr/onboarding-pj/public-form';
 import { PageContainer } from '@/components/layout/page-container';
+import { CTPS_MAX_LENGTH } from "@/lib/hr/onboarding-ctps";
 
 type PublicOnboardingDocument = {
+  reason?: string;
   id: string;
   label: string;
   description?: string | null;
@@ -26,6 +28,15 @@ type PublicOnboardingDocument = {
 
 type PublicOnboarding = {
   id: string;
+  documentResubmission?: boolean;
+  askCtps?: boolean;
+  ctpsSuggestion?: { number: string; series: string };
+  draft?: {
+    documentIds?: string[];
+    answers?: Record<string, unknown> | null;
+    privacyAcknowledged?: boolean;
+    allergyAcknowledged?: boolean;
+  };
   candidateName?: string | null;
   candidateEmail?: string | null;
   jobRoleName?: string | null;
@@ -99,6 +110,8 @@ type FormalizationAnswers = {
   bankAgency: string;
   bankAccount: string;
   pixKey: string;
+  ctpsNumber: string;
+  ctpsSeries: string;
   uniformShirtSize: string;
   uniformPantsSize: string;
   uniformShoeSize: string;
@@ -130,6 +143,8 @@ const EMPTY_ANSWERS: FormalizationAnswers = {
   bankAgency: "",
   bankAccount: "",
   pixKey: "",
+  ctpsNumber: "",
+  ctpsSeries: "",
   uniformShirtSize: "",
   uniformPantsSize: "",
   uniformShoeSize: "",
@@ -197,6 +212,46 @@ function formatPhone(value: string) {
   if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
   if (digits.length <= 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
   return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+}
+
+function CtpsFields({ answers, onChange, required, disabled }: {
+  answers: FormalizationAnswers;
+  onChange: React.Dispatch<React.SetStateAction<FormalizationAnswers>>;
+  required: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <fieldset>
+      <legend className="mb-1.5 text-xs font-bold">Carteira de Trabalho{required ? "" : " (opcional)"}</legend>
+      <div className="grid gap-4 md:grid-cols-2">
+        <label className="block text-xs font-bold">
+          Número
+          <input
+            value={answers.ctpsNumber}
+            onChange={event => onChange(current => ({ ...current, ctpsNumber: event.target.value }))}
+            className="fld mt-1.5"
+            maxLength={CTPS_MAX_LENGTH}
+            autoComplete="off"
+            required={required}
+            disabled={disabled}
+          />
+        </label>
+        <label className="block text-xs font-bold">
+          Série
+          <input
+            value={answers.ctpsSeries}
+            onChange={event => onChange(current => ({ ...current, ctpsSeries: event.target.value }))}
+            className="fld mt-1.5"
+            maxLength={CTPS_MAX_LENGTH}
+            autoComplete="off"
+            required={required}
+            disabled={disabled}
+          />
+        </label>
+      </div>
+      <p className="mt-1.5 text-xs font-semibold leading-relaxed text-[#5B4C5B]">Carteira digital: o número são os 7 primeiros dígitos do seu CPF e a série são os 4 últimos. Carteira de papel: use os da página da foto.</p>
+    </fieldset>
+  );
 }
 
 function asChildren(value: unknown, count: number): ChildAnswer[] {
@@ -342,6 +397,10 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [answers, setAnswers] = useState<FormalizationAnswers>(EMPTY_ANSWERS);
   const [files, setFiles] = useState<Record<string, File | null>>({});
+  const [savedDrafts, setSavedDrafts] = useState<Record<string, boolean>>({});
+  const [savingDrafts, setSavingDrafts] = useState<Record<string, boolean>>({});
+  const acceptedDraftNotice = useRef(false);
+  const lastSavedAnswers = useRef<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
@@ -369,7 +428,10 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
       })
       .then((payload: PublicOnboarding) => {
         setData(payload);
-        const saved = payload.publicFormAnswers ?? {};
+        setSavedDrafts(Object.fromEntries((payload.draft?.documentIds ?? []).map(id => [id, true])));
+        const saved: Record<string, unknown> = payload.draft?.answers
+          ? { ...(payload.publicFormAnswers ?? {}), ...payload.draft.answers }
+          : payload.publicFormAnswers ?? {};
         const rawChildrenCount = Number(saved.childrenCount);
         const childrenCount = Number.isFinite(rawChildrenCount)
           ? Math.max(0, Math.min(12, Math.trunc(rawChildrenCount)))
@@ -384,6 +446,8 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
           bankAgency: asString(saved.bankAgency),
           bankAccount: asString(saved.bankAccount),
           pixKey: asString(saved.pixKey),
+          ctpsNumber: asString(saved.ctpsNumber) || asString(payload.ctpsSuggestion?.number),
+          ctpsSeries: asString(saved.ctpsSeries) || asString(payload.ctpsSuggestion?.series),
           uniformShirtSize: asString(saved.uniformShirtSize),
           uniformPantsSize: asString(saved.uniformPantsSize),
           uniformShoeSize: asString(saved.uniformShoeSize),
@@ -411,13 +475,13 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
           currentAcceptance.noticeVersion === payload.privacyNotice?.version &&
           currentAcceptance.noticeHash === payload.privacyNotice?.hash
         );
-        setPrivacyAcknowledged(acceptanceMatchesNotice && currentAcceptance?.acknowledged === true);
+        setPrivacyAcknowledged(payload.draft?.privacyAcknowledged === true || acceptanceMatchesNotice && currentAcceptance?.acknowledged === true);
         const allergyAcceptanceMatches = Boolean(
           acceptanceMatchesNotice &&
           currentAcceptance?.allergyNoticeVersion === payload.privacyNotice?.allergyNoticeVersion &&
           currentAcceptance?.allergyNoticeHash === payload.privacyNotice?.allergyNoticeHash
         );
-        setAllergyAcknowledged(allergyAcceptanceMatches && currentAcceptance?.allergyAcknowledged === true);
+        setAllergyAcknowledged(payload.draft?.allergyAcknowledged === true || allergyAcceptanceMatches && currentAcceptance?.allergyAcknowledged === true);
         const restoredImageVoiceAuthorization = shouldRestoreImageVoiceAuthorization(
           payload.imageVoiceConsentDecision,
           payload.imageVoiceConsentTerm,
@@ -449,6 +513,8 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
   }, [answers.children, answers.hasCnh, answers.identityDocumentType, data?.documents]);
   const linkExpired = Boolean(data?.publicTokenExpiresAt && new Date(data.publicTokenExpiresAt).getTime() <= clockNow);
   const identityFieldsLocked = Boolean(data?.publicFormSubmittedAt && !data.identityCorrectionAllowed);
+  const draftEnabled = Boolean(data) && data?.employmentRelationshipType !== "pj";
+  const canAttach = !linkExpired && privacyAcknowledged;
   const set = (field: keyof FormalizationAnswers) =>
     (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
       setAnswers(current => ({ ...current, [field]: event.target.value }));
@@ -511,12 +577,78 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
       setError("Formato não aceito. Envie somente PDF, JPG ou PNG.");
       return;
     }
+    if (documentId === "profile_photo" && file.type === "application/pdf") {
+      setError("A foto para identificação deve ser enviada em JPG ou PNG.");
+      return;
+    }
     if (file.size > MAX_DOCUMENT_BYTES) {
       setError("O arquivo ultrapassa o limite de 10 MB.");
       return;
     }
     setError(null);
     setFiles(current => ({ ...current, [documentId]: file }));
+    if (draftEnabled) void saveDraftFile(documentId, file);
+  }
+
+  async function postDraft(draft: Record<string, unknown>) {
+    const response = await fetch(`/api/hr/onboarding/public/${token}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draft }),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      throw new Error(apiErrorMessage(payload, "Não foi possível salvar. Tente novamente."));
+    }
+  }
+
+  function privacyDraft() {
+    const notice = data?.privacyNotice;
+    if (!notice) return undefined;
+    return {
+      noticeVersion: notice.version,
+      noticeHash: notice.hash,
+      acknowledged: privacyAcknowledged,
+      allergyAcknowledged,
+      allergyNoticeVersion: notice.allergyNoticeVersion,
+      allergyNoticeHash: notice.allergyNoticeHash,
+    };
+  }
+
+  async function saveDraftFile(documentId: string, file: File) {
+    setSavingDrafts(current => ({ ...current, [documentId]: true }));
+    try {
+      if (!acceptedDraftNotice.current) {
+        await postDraft({ privacyAcceptance: privacyDraft() });
+        acceptedDraftNotice.current = true;
+      }
+      await uploadDocument(documentId, file);
+      setSavedDrafts(current => ({ ...current, [documentId]: true }));
+    } catch (error) {
+      setFiles(current => ({ ...current, [documentId]: null }));
+      // O servidor pode ter salvo este arquivo ou mantido o anterior: a tela passa a mostrar o que está lá.
+      const stored: PublicOnboarding | null = await fetch(`/api/hr/onboarding/public/${token}`, { cache: "no-store" })
+        .then(response => (response.ok ? response.json() : null))
+        .catch(() => null);
+      if (stored?.draft) {
+        setSavedDrafts(current => ({ ...current, [documentId]: (stored.draft!.documentIds ?? []).includes(documentId) }));
+      }
+      setError(error instanceof Error ? error.message : "Não foi possível salvar o arquivo.");
+    } finally {
+      setSavingDrafts(current => ({ ...current, [documentId]: false }));
+    }
+  }
+
+  function removeDocumentFile(documentId: string) {
+    setFiles(current => ({ ...current, [documentId]: null }));
+    if (!savedDrafts[documentId]) return;
+    setSavedDrafts(current => ({ ...current, [documentId]: false }));
+    // O envio espera a remoção terminar.
+    setSavingDrafts(current => ({ ...current, [documentId]: true }));
+    postDraft({ removeDocumentId: documentId }).catch(error => {
+      setSavedDrafts(current => ({ ...current, [documentId]: true }));
+      setError(error instanceof Error ? error.message : "Não foi possível remover o arquivo.");
+    }).finally(() => setSavingDrafts(current => ({ ...current, [documentId]: false })));
   }
 
   async function uploadDocument(documentId: string, file: File) {
@@ -528,7 +660,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
     const response = await fetch("/api/hr/upload", { method: "POST", body: fd });
     if (!response.ok) {
       const payload = await response.json().catch(() => null);
-      throw new Error(payload?.error ?? "Falha ao enviar documento.");
+      throw new Error(apiErrorMessage(payload, "Falha ao enviar documento."));
     }
     const payload = await response.json();
     return {
@@ -544,19 +676,38 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
     if (!data) return;
     setError(null);
     setSubmitted(false);
-    if (!data.privacyNotice || !privacyAcknowledged) {
+    const resubmission = data.documentResubmission === true;
+    const privacyNotice = data.privacyNotice;
+    if (Object.values(savingDrafts).some(Boolean)) {
+      setError("Aguarde os arquivos terminarem de salvar.");
+      return;
+    }
+    if (resubmission && data.documents?.some(document => !files[document.id] && !savedDrafts[document.id])) {
+      setError("Anexe todos os documentos solicitados.");
+      return;
+    }
+    if (resubmission && !privacyAcknowledged) {
+      setError("Leia e confirme o Aviso de Privacidade para enviar.");
+      return;
+    }
+    if (!resubmission && (!privacyNotice || !privacyAcknowledged)) {
       setError("Leia e confirme o Aviso de Privacidade para enviar o onboarding.");
       return;
     }
-    if (!allergyAcknowledged) {
+    if (!resubmission && !allergyAcknowledged) {
       setError("Confirme a ciência sobre o tratamento de informações de alergias e restrições alimentares.");
       return;
     }
     setSubmitting(true);
     try {
+      // Na devolução só da CTPS não há anexo que registre a ciência antes do envio.
+      if (resubmission && !data.draft?.privacyAcknowledged && !acceptedDraftNotice.current) {
+        await postDraft({ privacyAcceptance: privacyDraft() });
+        acceptedDraftNotice.current = true;
+      }
       const uploadedEntries = await Promise.all(
         Object.entries(files)
-          .filter((entry): entry is [string, File] => entry[1] instanceof File)
+          .filter((entry): entry is [string, File] => entry[1] instanceof File && !savedDrafts[entry[0]])
           .map(([documentId, file]) => uploadDocument(documentId, file))
       );
       const documents = Object.fromEntries(
@@ -569,16 +720,19 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
       const response = await fetch(`/api/hr/onboarding/public/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(resubmission ? {
+          documents,
+          ...(data.askCtps ? { ctps: { number: answers.ctpsNumber, series: answers.ctpsSeries } } : {}),
+        } : {
           answers,
           documents,
           privacyAcceptance: {
-            noticeVersion: data.privacyNotice.version,
-            noticeHash: data.privacyNotice.hash,
+            noticeVersion: privacyNotice?.version,
+            noticeHash: privacyNotice?.hash,
             acknowledged: privacyAcknowledged,
             allergyAcknowledged,
-            allergyNoticeVersion: data.privacyNotice.allergyNoticeVersion,
-            allergyNoticeHash: data.privacyNotice.allergyNoticeHash,
+            allergyNoticeVersion: privacyNotice?.allergyNoticeVersion,
+            allergyNoticeHash: privacyNotice?.allergyNoticeHash,
           },
           imageVoiceConsent: {
             authorized: imageVoiceAuthorized,
@@ -602,6 +756,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
       ));
       setImageVoiceConsentTouched(false);
       setFiles({});
+      setSavedDrafts({});
       setSubmitted(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao enviar. Tente novamente.");
@@ -609,6 +764,26 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
       setSubmitting(false);
     }
   }
+
+  // Respostas salvas junto com os anexos: os documentos dos filhos dependem das datas informadas.
+  useEffect(() => {
+    if (!draftEnabled || data?.documentResubmission) return;
+    const serialized = JSON.stringify([answers, allergyAcknowledged]);
+    // A primeira leitura é o que já veio do servidor.
+    if (lastSavedAnswers.current === null) {
+      lastSavedAnswers.current = serialized;
+      return;
+    }
+    if (!canAttach || submitting || submitted || lastSavedAnswers.current === serialized) return;
+    const timer = setTimeout(() => {
+      postDraft({ answers, privacyAcceptance: privacyAcknowledged ? privacyDraft() : undefined })
+        .then(() => { lastSavedAnswers.current = serialized; })
+        // O envio final leva as respostas; falhar aqui não bloqueia o preenchimento.
+        .catch(() => undefined);
+    }, 2500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answers, canAttach, draftEnabled, submitting, submitted, allergyAcknowledged]);
 
   if (loading) {
     return (
@@ -640,9 +815,11 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
             <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-emerald-700">
               <CheckCircle2 className="h-7 w-7" />
             </span>
-            <h1 className="fd mt-5 text-[34px] leading-tight">Formulário enviado</h1>
+            <h1 className="fd mt-5 text-[34px] leading-tight">{data.documentResubmission ? "Documentos reenviados" : "Formulário enviado"}</h1>
             <p className="mt-3 text-sm font-semibold leading-relaxed text-[#5B4C5B]">
-              Recebemos suas informações e documentos. Este link foi encerrado e o RH seguirá com a conferência.
+              {data.documentResubmission
+                ? "O RH recebeu os novos arquivos e vai conferi-los. Este link foi encerrado."
+                : "Recebemos suas informações e documentos. Este link foi encerrado e o RH seguirá com a conferência."}
             </p>
             {data.publicPrivacyAcceptance?.lastProtocol ? (
               <p className="mt-4 text-xs font-bold text-[#5B4C5B]">
@@ -653,6 +830,68 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
               <ArrowLeft className="h-4 w-4" /> Voltar para vagas
             </Link>
           </div>
+        </PageContainer>
+      </div>
+    );
+  }
+
+  if (data.documentResubmission) {
+    return (
+      <div className="onboarding-publico min-h-screen bg-[#F4ECD8] px-5 py-8 text-[#2A1F2A]">
+        <PageStyles />
+        <PageContainer as="main" variant="compact">
+          <form onSubmit={handleSubmit} className="stk mx-auto max-w-xl rounded-[30px] bg-white p-6 md:p-8">
+            <h1 className="fd text-[34px] leading-tight">Documentos pendentes</h1>
+            <p className="mt-2 text-sm text-[#5B4C5B]">Anexe uma cópia legível e completa de cada documento pedido pelo RH. O limite é de 10 MB por arquivo.</p>
+            <p className="mt-2 text-xs font-bold text-[#5B4C5B]">{linkExpired ? "Este link expirou. Solicite um novo link ao RH." : formatRemainingTime(data.publicTokenExpiresAt, clockNow)}</p>
+            {data.privacyNotice && !data.draft?.privacyAcknowledged ? (
+              <div className="mt-4 rounded-[18px] border border-[#2A1F2A]/10 p-4 text-xs text-[#5B4C5B]">
+                <details>
+                  <summary className="cursor-pointer font-bold">{data.privacyNotice.title}</summary>
+                  <p className="mt-2 whitespace-pre-line leading-relaxed">{data.privacyNotice.text}</p>
+                </details>
+                <label className="mt-3 flex items-start gap-3 font-semibold">
+                  <input type="checkbox" checked={privacyAcknowledged} onChange={event => setPrivacyAcknowledged(event.target.checked)} className="mt-0.5 h-4 w-4" />
+                  <span>Li o Aviso de Privacidade. Confirme para anexar e enviar.</span>
+                </label>
+              </div>
+            ) : null}
+            <div className="mt-5 space-y-4">
+              {data.documents?.map(document => (
+                <label key={document.id} className="block rounded-[18px] border border-[#2A1F2A]/10 p-4">
+                  <span className="block text-sm font-bold">{document.label}</span>
+                  {document.reason ? <span className="mt-1 block text-xs font-semibold text-amber-800">{document.reason}</span> : null}
+                  {savedDrafts[document.id] || savingDrafts[document.id] ? (
+                    <span role="status" className="mt-1 block text-xs font-bold text-emerald-700">
+                      {savingDrafts[document.id] ? "Salvando…" : "Arquivo salvo. O RH só começa a análise quando você enviar."}
+                    </span>
+                  ) : null}
+                  <input
+                    type="file"
+                    accept={document.id === "profile_photo" ? "image/jpeg,image/png" : "application/pdf,image/jpeg,image/png"}
+                    required={!savedDrafts[document.id]}
+                    disabled={!canAttach || submitting || savingDrafts[document.id]}
+                    onChange={event => {
+                      setFiles(current => ({ ...current, [document.id]: null }));
+                      setSavedDrafts(current => ({ ...current, [document.id]: false }));
+                      selectDocumentFile(document.id, event.target.files?.[0] ?? null);
+                    }}
+                    className="mt-2 w-full text-sm"
+                  />
+                </label>
+              ))}
+              {data.askCtps && (data.ctpsSuggestion?.number || data.ctpsSuggestion?.series) ? (
+                <p className="text-xs font-bold text-amber-800">Preenchemos a Carteira de Trabalho com o que lemos no arquivo anterior. Confira antes de enviar.</p>
+              ) : null}
+              {data.askCtps ? (
+                <CtpsFields answers={answers} onChange={setAnswers} disabled={linkExpired || submitting} required />
+              ) : null}
+            </div>
+            {error ? <p role="alert" className="mt-4 text-sm font-bold text-red-800">{error}</p> : null}
+            <button type="submit" disabled={linkExpired || submitting} className="mt-5 w-full rounded-xl bg-[#2A1F2A] px-4 py-3 text-sm font-bold text-white disabled:opacity-60">
+              {submitting ? "Enviando documentos…" : "Enviar documentos"}
+            </button>
+          </form>
         </PageContainer>
       </div>
     );
@@ -811,6 +1050,9 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
                     : 'O RH liberou a correção de nome e CPF. Depois do próximo envio, esses campos serão bloqueados novamente.'}
                 </p>
               ) : null}
+              <div className="mb-4">
+                <CtpsFields answers={answers} onChange={setAnswers} required={data.employmentRelationshipType !== 'internship'} />
+              </div>
               <div>
                   <label className="mb-1.5 block text-xs font-bold">Você possui CNH?</label>
                   <select
@@ -1095,8 +1337,14 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
               <span className="sm:col-span-2">• Arquivos compactados ou editáveis não são aceitos.</span>
             </div>
             <div className="mb-4 rounded-[18px] border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
-              Confira cada arquivo antes de concluir. Enquanto estiver apenas anexado, você pode removê-lo ou trocá-lo. Depois de clicar em “Enviar onboarding”, o documento fica bloqueado e só poderá ser substituído se o RH reprovar.
+              Cada arquivo anexado fica salvo: você pode sair e voltar pelo mesmo link. O RH só começa a análise quando você clicar em “Enviar informações” (até lá, pode consultar o que você preencheu, sem alterar); depois disso, o documento só pode ser trocado se o RH reprovar.
             </div>
+            {data.privacyNotice ? (
+              <label className="mb-4 flex items-start gap-3 rounded-[18px] border border-[#2A1F2A]/10 bg-white px-4 py-3 text-xs font-semibold text-[#5B4C5B]">
+                <input type="checkbox" checked={privacyAcknowledged} onChange={event => setPrivacyAcknowledged(event.target.checked)} className="mt-0.5 h-4 w-4" />
+                <span>Para anexar, confirme que leu o Aviso de Privacidade (o texto está no fim desta página).</span>
+              </label>
+            ) : null}
             <div className="space-y-5">
               <section>
                 <div className="mb-2">
@@ -1129,22 +1377,24 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
                           </a>
                         )}
                       </div>
-                      {file ? (
+                      {file || savedDrafts[document.id] ? (
                         <div className="flex items-center gap-2 rounded-full bg-white px-3 py-2 text-xs font-bold text-[#5B4C5B]">
                           <Paperclip className="h-3.5 w-3.5" />
-                          <span className="max-w-[160px] truncate">{file.name}</span>
-                          <button type="button" onClick={() => setFiles(current => ({ ...current, [document.id]: null }))}>
+                          <span className="max-w-[160px] truncate">{file?.name ?? "Arquivo"}</span>
+                          <span className="text-emerald-700">{savingDrafts[document.id] ? "salvando…" : "salvo"}</span>
+                          <button type="button" aria-label="Remover arquivo" disabled={savingDrafts[document.id]} onClick={() => removeDocumentFile(document.id)}>
                             <X className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       ) : canUpload ? (
-                        <label className="btn inline-flex h-10 cursor-pointer items-center gap-2 bg-white px-4 text-xs font-bold text-[#2A1F2A]">
+                        <label className={`btn inline-flex h-10 items-center gap-2 bg-white px-4 text-xs font-bold text-[#2A1F2A] ${canAttach ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
                           <FileUp className="h-4 w-4" />
                           {document.status === "rejected" ? "Substituir" : "Anexar"}
                           <input
                             type="file"
                             accept={document.id === "profile_photo" ? ".jpg,.jpeg,.png,image/jpeg,image/png" : ".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"}
                             className="hidden"
+                            disabled={!canAttach || savingDrafts[document.id]}
                             onChange={event => selectDocumentFile(document.id, event.target.files?.[0] ?? null)}
                           />
                         </label>
@@ -1192,15 +1442,16 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
                                       <p className="mt-0.5 text-xs text-[#5B4C5B]">{documentStatusLabel(document)}</p>
                                       {document.fileUrl ? <a href={document.fileUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex text-xs font-bold text-[#EE6FA8] hover:underline">Ver arquivo enviado</a> : null}
                                     </div>
-                                    {file ? (
+                                    {file || savedDrafts[document.id] ? (
                                       <div className="flex items-center gap-2 rounded-full bg-white px-3 py-2 text-xs font-bold text-[#5B4C5B]">
-                                        <Paperclip className="h-3.5 w-3.5" /><span className="max-w-[160px] truncate">{file.name}</span>
-                                        <button type="button" onClick={() => setFiles(current => ({ ...current, [document.id]: null }))}><X className="h-3.5 w-3.5" /></button>
+                                        <Paperclip className="h-3.5 w-3.5" /><span className="max-w-[160px] truncate">{file?.name ?? "Arquivo"}</span>
+                          <span className="text-emerald-700">{savingDrafts[document.id] ? "salvando…" : "salvo"}</span>
+                                        <button type="button" aria-label="Remover arquivo" disabled={savingDrafts[document.id]} onClick={() => removeDocumentFile(document.id)}><X className="h-3.5 w-3.5" /></button>
                                       </div>
                                     ) : canUpload ? (
-                                      <label className="btn inline-flex h-10 cursor-pointer items-center gap-2 bg-white px-4 text-xs font-bold text-[#2A1F2A]">
+                                      <label className={`btn inline-flex h-10 items-center gap-2 bg-white px-4 text-xs font-bold text-[#2A1F2A] ${canAttach ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
                                         <FileUp className="h-4 w-4" />{document.status === "rejected" ? "Substituir" : "Anexar"}
-                                        <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="hidden" onChange={event => selectDocumentFile(document.id, event.target.files?.[0] ?? null)} />
+                                        <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" className="hidden" disabled={!canAttach || savingDrafts[document.id]} onChange={event => selectDocumentFile(document.id, event.target.files?.[0] ?? null)} />
                                       </label>
                                     ) : <span className="inline-flex h-10 items-center rounded-full bg-white px-4 text-xs font-bold text-[#5B4C5B]">Enviado</span>}
                                   </div>

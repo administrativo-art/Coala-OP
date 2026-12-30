@@ -34,11 +34,12 @@ import { OnboardingProductionLine } from '@/features/hr/onboarding/production-li
 import { OnboardingDetailNavigation, onboardingConceptualStageNumber } from '@/features/hr/onboarding/detail-navigation';
 import { OnboardingDocumentWorkbench } from '@/features/hr/onboarding/document-workbench';
 import { readHrJsonResponse } from '@/features/hr/lib/client-response';
-import { applicableOnboardingDocuments, presentOnboardingDocumentForAnswers } from '@/features/hr/onboarding/document-applicability';
-import { onboardingPublicLinkExpiresAt, onboardingPublicLinkExpired, onboardingPublicLinkExtensionUsed } from '@/lib/hr/onboarding-public-link';
+import { applicableOnboardingDocuments, isOnboardingDocumentRequired, presentOnboardingDocumentForAnswers } from '@/features/hr/onboarding/document-applicability';
+import { allowedOnboardingResubmissionDocuments, isOnboardingDocumentResubmission, onboardingPublicLinkExpiresAt, onboardingPublicLinkExpired, onboardingPublicLinkExtensionUsed, onboardingDocumentsToReturn, onboardingCtpsReturnable, onboardingResubmissionOpen, onboardingInviteRenewable } from '@/lib/hr/onboarding-public-link';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
 import { UserPlus, Mail, FileText, Calendar, Clock, CheckCircle2, XCircle, ArrowRight, Loader2, X, Trash2, AlertTriangle, Briefcase, ChevronDown, ChevronRight, Paperclip, Archive, Plus, Pencil, FolderOpen, Copy, ArrowLeft, Users, RotateCw, Download, Send, Eye, Wallet, RefreshCw, GraduationCap, Check, FileCheck2, Info, LockKeyhole, ShieldCheck } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { OnboardingFormPreview } from '@/components/hr/recruitment/onboarding-form-preview';
 import { SignatureParticipantCard } from '@/components/hr/recruitment/signature-participant-card';
 import { apiFetch, candidateInitials, ErrorLine, PUBLIC_RECRUITMENT_URL } from './recruitment-shared';
 
@@ -2713,7 +2714,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
 
   function processDocProgress(process: OnboardingProcess) {
     const documents = (process.documents ?? []).filter(document => document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION');
-    const required = documents.filter(document => document.required !== false);
+    const required = documents.filter(isOnboardingDocumentRequired);
     const base = required.length > 0 ? required : documents;
     const includeAso = process.employmentRelationshipType !== 'pj';
     const asoDocument = process.asoWorkflow?.asoDocument;
@@ -2782,7 +2783,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   }
 
   function processLinkActive(process: OnboardingProcess) {
-    return !!process.publicToken &&
+    return !!(process.hasPublicLink || process.publicToken) &&
       !process.publicTokenClosedAt &&
       process.status !== 'cancelled' &&
       process.status !== 'completed' &&
@@ -2989,7 +2990,19 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   const canManageAccountantProcess = canManageAccountant && !processIsReadOnly;
   const canGenerateDocumentsProcess = canGenerateDocuments && !processIsReadOnly;
 
-  const linkActive = processLinkActive(selectedProcess);
+  const resubmissionMode = isOnboardingDocumentResubmission(selectedProcess);
+  const documentsToReturn = onboardingDocumentsToReturn(selectedProcess);
+  const activeResubmissionDocuments = allowedOnboardingResubmissionDocuments(selectedProcess, new Date(linkClock));
+  const returnOpen = onboardingResubmissionOpen(selectedProcess, new Date(linkClock));
+  const ctpsReturnable = onboardingCtpsReturnable(selectedProcess);
+  const linkActive = processLinkActive(selectedProcess) && (!resubmissionMode || returnOpen);
+  const canResendInvite = canManage && linkActive && !resubmissionMode && !processIsReadOnly
+    && (!selectedProcess.publicFormSubmittedAt || selectedProcess.identityCorrection?.status === 'authorized');
+  const inviteExpired = canManage && !processIsReadOnly
+    && !!(selectedProcess.hasPublicLink || selectedProcess.publicToken)
+    && onboardingInviteRenewable(selectedProcess, new Date(linkClock));
+  const canReleaseResubmission = canManage && (documentsToReturn.length > 0 || ctpsReturnable)
+    && !(linkActive && selectedProcess.identityCorrection?.status === 'authorized' && !resubmissionMode);
   const publicLink = linkActive && selectedProcess.publicToken
     ? `${PUBLIC_RECRUITMENT_URL}/onboarding/${selectedProcess.publicToken}`
     : null;
@@ -3208,6 +3221,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
     ['Possui CNH?', readOnboardingChoice(answers, 'hasCnh', { yes: 'Sim', no: 'Não' })],
     ['Vale-transporte', readOnboardingChoice(answers, 'wantsTransportVoucher', { yes: 'Sim', no: 'Não' })],
     ['PIX', readOnboardingAnswer(answers, 'pixKey')],
+    ['CTPS (número / série)', [readOnboardingAnswer(answers, 'ctpsNumber'), readOnboardingAnswer(answers, 'ctpsSeries')].filter(value => value !== 'Aguardando').join(' / ') || 'Aguardando'],
     ['Uniforme', [
       readOnboardingAnswer(answers, 'uniformShirtSize'),
       readOnboardingAnswer(answers, 'uniformPantsSize'),
@@ -3256,7 +3270,7 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
   )
     .map(document => presentOnboardingDocumentForAnswers(document, answers))
     .filter(document => document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION');
-  const accountantRequiredDocuments = reviewDocuments.filter(document => document.required !== false && document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION');
+  const accountantRequiredDocuments = reviewDocuments.filter(isOnboardingDocumentRequired);
   const accountantAttachedDocuments = reviewDocuments.filter(document => hasAuditableDocumentFile(document) && document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION');
   const accountantAutomaticDocuments = accountantAttachedDocuments.filter(document => isAutomaticAccountantDocument(document) && document.status === 'approved');
   const accountantOptionalDocuments = accountantAttachedDocuments.filter(document => !isAutomaticAccountantDocument(document));
@@ -3895,22 +3909,58 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
 
                 <div className="order-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 shadow-xs">
                   <div className="min-w-0">
-                    <div className="text-[12.5px] font-black text-slate-900">Link do formulário público</div>
+                    <div className="text-[12.5px] font-black text-slate-900">{resubmissionMode ? 'Link de reenvio de documentos' : 'Link do formulário público'}</div>
                     <div className={`mt-0.5 text-xs font-bold ${linkActive ? 'text-blue-600' : 'text-slate-400'}`}>
                       {linkActive
                         ? `${formatOnboardingLinkRemaining(selectedProcess, linkClock)} · validade inicial de 72h`
                         : selectedProcess.publicTokenClosedAt ? 'Link encerrado' : 'Prazo expirado'}
                     </div>
                     <div className="mt-1 text-[11px] font-semibold text-slate-500">
-                      {selectedProcess.publicTokenClosedAt && selectedProcess.publicFormSubmittedAt
+                      {returnOpen
+                        ? selectedProcess.documentResubmissionEmail?.status === 'failed'
+                          ? `O e-mail não foi enviado. Confira o endereço ${selectedProcess.candidateEmail ?? 'da pessoa'} e reenvie.`
+                          : `Aguardando a pessoa: ${[...activeResubmissionDocuments.map(document => presentOnboardingDocumentForAnswers(document, selectedProcess.publicFormAnswers).label), ...(ctpsReturnable ? ['número e série da CTPS'] : [])].join(', ')}.`
+                        : documentsToReturn.length
+                        ? `Devolver à pessoa: ${documentsToReturn.map(document => presentOnboardingDocumentForAnswers(document, selectedProcess.publicFormAnswers).label).join(', ')}.`
+                        : ctpsReturnable
+                        ? 'Falta número e série da Carteira de Trabalho.'
+                        : selectedProcess.publicTokenClosedAt && selectedProcess.publicFormSubmittedAt
                         ? 'Envio concluído. Para corrigir nome ou CPF, gere uma liberação específica com um novo link.'
+                        : inviteExpired
+                        ? 'O prazo venceu antes do envio. Envie um novo link: o que a pessoa já salvou continua lá.'
                         : onboardingPublicLinkExtensionUsed(selectedProcess)
                         ? 'A prorrogação única de 24h já foi utilizada.'
                         : 'O RH pode conceder uma única prorrogação de 24h. Dados e documentos são preservados.'}
                     </div>
+                    {linkActive ? (
+                      <div className="mt-1 text-[11px] font-semibold text-slate-500">
+                        {selectedProcess.publicLinkEmail?.status === 'failed'
+                          ? `O e-mail não foi enviado para ${selectedProcess.publicLinkEmail.recipient ?? selectedProcess.candidateEmail}. Confira o endereço e tente de novo.`
+                          : `O link vai só para o e-mail ${selectedProcess.candidateEmail ?? 'não informado'}.`}
+                      </div>
+                    ) : null}
+                    {(linkActive || inviteExpired) && selectedProcess.publicDraftProgress ? (
+                      <div className="mt-1 text-[11px] font-semibold text-blue-600">
+                        Salvo pela pessoa e ainda não enviado: {selectedProcess.publicDraftProgress.total
+                          ? `${selectedProcess.publicDraftProgress.saved} de ${selectedProcess.publicDraftProgress.total} arquivo(s).`
+                          : `${selectedProcess.publicDraftProgress.saved} arquivo(s).`}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {canManage && selectedProcess.publicFormSubmittedAt && selectedProcess.identityCorrection?.status !== 'authorized' && !processIsReadOnly ? (
+                    {canReleaseResubmission ? (
+                      <button
+                        type="button"
+                        disabled={updating === `${selectedProcess.id}:allow_document_resubmission`}
+                        onClick={() => void patchProcess(selectedProcess.id, { action: 'allow_document_resubmission' })}
+                        className="inline-flex h-9 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 text-[12.5px] font-bold text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                      >
+                        {updating === `${selectedProcess.id}:allow_document_resubmission` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5" />}
+                        {!returnOpen ? (documentsToReturn.length ? 'Devolver documentos' : 'Pedir CTPS') : activeResubmissionDocuments.length === documentsToReturn.length ? 'Reenviar e-mail' : 'Atualizar devolução'}
+                      </button>
+                    ) : null}
+                    {canManage && selectedProcess.publicFormSubmittedAt && !returnOpen
+                      && (selectedProcess.identityCorrection?.status !== 'authorized' || !linkActive) && !processIsReadOnly ? (
                       <button
                         type="button"
                         disabled={updating === `${selectedProcess.id}:allow_identity_correction`}
@@ -3920,10 +3970,33 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                         {updating === `${selectedProcess.id}:allow_identity_correction` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5" />}
                         Permitir correção de nome/CPF
                       </button>
-                    ) : selectedProcess.identityCorrection?.status === 'authorized' ? (
+                    ) : linkActive && !resubmissionMode && selectedProcess.identityCorrection?.status === 'authorized' ? (
                       <span className="inline-flex h-9 items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 text-[12.5px] font-bold text-emerald-700">
                         <CheckCircle2 className="h-3.5 w-3.5" /> Correção de nome/CPF liberada
                       </span>
+                    ) : null}
+                    <OnboardingFormPreview process={selectedProcess} getToken={getToken} />
+                    {canResendInvite ? (
+                      <button
+                        type="button"
+                        disabled={updating === `${selectedProcess.id}:resend_public_link`}
+                        onClick={() => void patchProcess(selectedProcess.id, { action: 'resend_public_link' })}
+                        className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        {updating === `${selectedProcess.id}:resend_public_link` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                        Reenviar convite
+                      </button>
+                    ) : null}
+                    {inviteExpired ? (
+                      <button
+                        type="button"
+                        disabled={updating === `${selectedProcess.id}:resend_public_link`}
+                        onClick={() => void patchProcess(selectedProcess.id, { action: 'resend_public_link' })}
+                        className="inline-flex h-9 items-center gap-2 rounded-lg border border-rose-600 bg-rose-600 px-3.5 text-[12.5px] font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        {updating === `${selectedProcess.id}:resend_public_link` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                        Enviar novo link
+                      </button>
                     ) : null}
                     {publicLink ? (
                       <button
@@ -3932,10 +4005,10 @@ export function OnboardingView({ processes, pageInfo, loadingMoreScope, roles, j
                         className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-100"
                       >
                         <Copy className="h-3.5 w-3.5" />
-                        {copiedLinkId === `${selectedProcess.id}:public` ? 'Copiado' : 'Copiar link'}
+                        {copiedLinkId === `${selectedProcess.id}:public` ? 'Copiado' : resubmissionMode ? 'Copiar link de reenvio' : 'Copiar link'}
                       </button>
                     ) : null}
-                    {canManage && selectedProcess.publicToken && !selectedProcess.publicTokenClosedAt && !onboardingPublicLinkExtensionUsed(selectedProcess) ? (
+                    {canManage && !inviteExpired && !resubmissionMode && (selectedProcess.hasPublicLink || selectedProcess.publicToken) && !selectedProcess.publicTokenClosedAt && !onboardingPublicLinkExtensionUsed(selectedProcess) ? (
                       <button
                         type="button"
                         disabled={updating === `${selectedProcess.id}:extend_public_link`}

@@ -977,7 +977,7 @@ Nenhuma string de API encontrada no percurso estático; investigar chamadas indi
 
 Páginas: [`src/app/dashboard/hr/recruitment/integration/page.tsx`](../../src/app/dashboard/hr/recruitment/integration/page.tsx).
 
-Arquivos locais percorridos: 42.
+Arquivos locais percorridos: 44.
 
 Chamadas candidatas encontradas:
 
@@ -997,7 +997,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/login-access` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/login-access/route.ts`](../../src/app/api/hr/login-access/route.ts)
 - `/api/hr/login-access/audit` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/login-access/audit/route.ts`](../../src/app/api/hr/login-access/audit/route.ts)
 - `/api/hr/onboarding` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/onboarding/route.ts`](../../src/app/api/hr/onboarding/route.ts)
-- `/api/hr/onboarding/` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/onboarding/[id]/route.ts`](../../src/app/api/hr/onboarding/%5Bid%5D/route.ts)
+- `/api/hr/onboarding/` — interface [`src/components/hr/recruitment/onboarding-form-preview.tsx`](../../src/components/hr/recruitment/onboarding-form-preview.tsx); rota candidata [`src/app/api/hr/onboarding/[id]/route.ts`](../../src/app/api/hr/onboarding/%5Bid%5D/route.ts)
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)
@@ -1632,7 +1632,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/hr/recruitment/page.tsx`](../../src/app/dashboard/hr/recruitment/page.tsx), [`src/app/dashboard/hr/recruitment/talents/page.tsx`](../../src/app/dashboard/hr/recruitment/talents/page.tsx).
 
-Arquivos locais percorridos: 44.
+Arquivos locais percorridos: 46.
 
 Chamadas candidatas encontradas:
 
@@ -1652,7 +1652,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/login-access` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/login-access/route.ts`](../../src/app/api/hr/login-access/route.ts)
 - `/api/hr/login-access/audit` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/login-access/audit/route.ts`](../../src/app/api/hr/login-access/audit/route.ts)
 - `/api/hr/onboarding` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/onboarding/route.ts`](../../src/app/api/hr/onboarding/route.ts)
-- `/api/hr/onboarding/` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/onboarding/[id]/route.ts`](../../src/app/api/hr/onboarding/%5Bid%5D/route.ts)
+- `/api/hr/onboarding/` — interface [`src/components/hr/recruitment/onboarding-form-preview.tsx`](../../src/components/hr/recruitment/onboarding-form-preview.tsx); rota candidata [`src/app/api/hr/onboarding/[id]/route.ts`](../../src/app/api/hr/onboarding/%5Bid%5D/route.ts)
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)
@@ -1761,7 +1761,7 @@ Chamadas candidatas encontradas:
 
 Páginas: [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx), [`src/app/dashboard/settings/units/page.tsx`](../../src/app/dashboard/settings/units/page.tsx).
 
-Arquivos locais percorridos: 267.
+Arquivos locais percorridos: 268.
 
 Chamadas candidatas encontradas:
 
@@ -1829,7 +1829,7 @@ Chamadas candidatas encontradas:
 - `/api/hr/login-access` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/login-access/route.ts`](../../src/app/api/hr/login-access/route.ts)
 - `/api/hr/login-access/audit` — interface [`src/features/hr/lib/client.ts`](../../src/features/hr/lib/client.ts); rota candidata [`src/app/api/hr/login-access/audit/route.ts`](../../src/app/api/hr/login-access/audit/route.ts)
 - `/api/hr/onboarding` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/onboarding/route.ts`](../../src/app/api/hr/onboarding/route.ts)
-- `/api/hr/onboarding/` — interface [`src/components/hr/recruitment/recruitment-onboarding-view.tsx`](../../src/components/hr/recruitment/recruitment-onboarding-view.tsx); rota candidata [`src/app/api/hr/onboarding/[id]/route.ts`](../../src/app/api/hr/onboarding/%5Bid%5D/route.ts)
+- `/api/hr/onboarding/` — interface [`src/components/hr/recruitment/onboarding-form-preview.tsx`](../../src/components/hr/recruitment/onboarding-form-preview.tsx); rota candidata [`src/app/api/hr/onboarding/[id]/route.ts`](../../src/app/api/hr/onboarding/%5Bid%5D/route.ts)
 - `/api/hr/onboarding/access-catalog` — interface [`src/features/hr/onboarding-pj/detail-panel.tsx`](../../src/features/hr/onboarding-pj/detail-panel.tsx); rota candidata [`src/app/api/hr/onboarding/access-catalog/route.ts`](../../src/app/api/hr/onboarding/access-catalog/route.ts)
 - `/api/hr/openings` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/route.ts`](../../src/app/api/hr/openings/route.ts)
 - `/api/hr/openings/` — interface [`src/components/hr/recruitment/recruitment-shell.tsx`](../../src/components/hr/recruitment/recruitment-shell.tsx); rota candidata [`src/app/api/hr/openings/[id]/route.ts`](../../src/app/api/hr/openings/%5Bid%5D/route.ts)

@@ -1,4 +1,5 @@
 import type { OnboardingDocument } from '@/types';
+import { DOCUMENT_ANALYSIS_UNAVAILABLE } from '@/lib/hr/employee-document-options';
 
 export type OnboardingDocumentAiResultInput = {
   provider: 'openai' | 'local_fallback';
@@ -65,8 +66,9 @@ export function buildOnboardingDocumentExtractionRecord(params: {
 }): OnboardingDocumentExtractionRecord {
   const expectedDocumentTypeCode = params.expectedDocumentTypeCode || null;
   const result = params.result;
-  const issues = cleanStringArray(result.issues);
-  const warnings = cleanStringArray(result.warnings);
+  const analysisCompleted = result.provider === 'openai';
+  const issues = analysisCompleted ? cleanStringArray(result.issues) : [DOCUMENT_ANALYSIS_UNAVAILABLE];
+  const warnings = analysisCompleted ? cleanStringArray(result.warnings) : [];
   const typeMatches = !expectedDocumentTypeCode || result.documentTypeCode === expectedDocumentTypeCode;
   const safelyPreApproved = result.provider === 'openai'
     && typeMatches
@@ -98,7 +100,7 @@ export function buildOnboardingDocumentExtractionRecord(params: {
       pageCount: result.structure.pageCount ?? null,
       issues,
       warnings: [
-        ...(!typeMatches && expectedDocumentTypeCode
+        ...(analysisCompleted && !typeMatches && expectedDocumentTypeCode
           ? [`O arquivo foi identificado como ${result.documentTypeCode}, mas era esperado ${expectedDocumentTypeCode}.`]
           : []),
         ...warnings,

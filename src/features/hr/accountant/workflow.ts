@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import {
   applicableOnboardingDocuments,
+  isOnboardingDocumentRequired,
   presentOnboardingDocumentForAnswers,
 } from '@/features/hr/onboarding/document-applicability';
 import type { OnboardingDocument } from '@/types';
@@ -61,16 +62,13 @@ export function missingAccountantPrerequisites(input: {
   documents: OnboardingDocument[];
   asoApproved: boolean;
   publicFormAnswers?: unknown;
+  ctpsMissing?: boolean;
 }) {
   const missing: string[] = [];
   const requiredCandidateDocuments = applicableOnboardingDocuments(
     input.documents,
     input.publicFormAnswers,
-  ).filter((document) => (
-    document.required !== false
-    && document.id !== 'aso_admission'
-    && document.documentTypeCode !== 'ASO_ADMISSION'
-  ));
+  ).filter(isOnboardingDocumentRequired);
   if (requiredCandidateDocuments.some((document) => document.status !== 'approved')) {
     missing.push('aprovação de todos os documentos obrigatórios do candidato');
   }
@@ -78,6 +76,7 @@ export function missingAccountantPrerequisites(input: {
     missing.push('arquivo auditável dos documentos aprovados');
   }
   if (!input.asoApproved) missing.push('aprovação do ASO admissional');
+  if (input.ctpsMissing) missing.push('número e série da Carteira de Trabalho');
   return missing;
 }
 

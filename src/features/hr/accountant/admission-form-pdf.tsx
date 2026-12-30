@@ -11,6 +11,7 @@ export type AccountantAdmissionFormData = {
   maritalStatus: string;
   employeeCpf: string;
   educationLevel: string;
+  ctps?: string | null;
   admissionDate: string;
   jobFunction: string;
   salaryLabel: string;
@@ -76,6 +77,7 @@ export function AccountantAdmissionFormPdf({ data }: { data: AccountantAdmission
       <Section number={2} title="DADOS DO COLABORADOR">
         <View style={styles.row}><Cell label="Nome completo" value={data.employeeName} width="68%" /><Cell label="Estado civil" value={data.maritalStatus} width="32%" right={false} /></View>
         <View style={styles.row}><Cell label="CPF" value={data.employeeCpf} width="34%" /><Cell label="Grau de instrução" value={data.educationLevel} width="38%" /><Cell label="Dependentes informados" value={String(data.dependents.length)} width="28%" right={false} /></View>
+        {data.ctps ? <View style={styles.row}><Cell label="CTPS (número e série)" value={data.ctps} width="100%" right={false} /></View> : null}
       </Section>
 
       <Section number={3} title="DADOS DO CONTRATO">

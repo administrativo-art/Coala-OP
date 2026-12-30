@@ -158,3 +158,55 @@ export function renderFormalizationStartedEmail(input: {
   </body>
 </html>`;
 }
+
+export function renderDocumentReturnEmail(input: {
+  candidateName: string;
+  items: string[];
+  deadlineLabel: string;
+  actionUrl: string;
+}) {
+  return renderCandidateLinkEmail({
+    title: "Falta pouco para concluir",
+    candidateName: input.candidateName,
+    intro: "Para continuar a sua formalização, precisamos que você envie:",
+    items: input.items,
+    note: "O motivo de cada item aparece ao abrir o link.",
+    buttonLabel: "Enviar documentos",
+    deadlineLabel: input.deadlineLabel,
+    actionUrl: input.actionUrl,
+  });
+}
+
+export function renderCandidateLinkEmail(input: {
+  title: string;
+  candidateName: string;
+  intro: string;
+  items?: string[];
+  note?: string;
+  buttonLabel: string;
+  deadlineLabel: string;
+  actionUrl: string;
+}) {
+  return `<!doctype html>
+<html lang="pt-BR">
+  <body style="margin:0;background:#eee8f3;font-family:Arial,sans-serif;color:#202137">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eee8f3;padding:28px 12px">
+      <tr><td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#fffdfc;border-radius:25px;overflow:hidden">
+          <tr><td style="padding:24px 32px 18px;border-bottom:1px solid #eee9ee"><img src="https://op.coalashakes.com/coala-email-logo.jpg" width="88" alt="Coala Shakes" style="display:block;width:88px;height:auto;border:0" /></td></tr>
+          <tr><td style="padding:24px 32px 0">
+            <h1 style="margin:0;font-size:22px;line-height:1.2">${escapeHtml(input.title)}</h1>
+            <p style="margin:12px 0 0;font-size:13px;line-height:1.65;color:#596079">Olá, <strong>${escapeHtml(input.candidateName)}</strong>! ${escapeHtml(input.intro)}</p>
+            ${input.items?.length ? `<ul style="margin:12px 0 0;padding-left:20px;font-size:13px;line-height:1.8">${input.items.map(item => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : ""}
+            <p style="margin:12px 0 0;font-size:12px;line-height:1.6;color:#596079">${escapeHtml(input.note ?? "")} O link fica disponível até <strong style="color:#303548">${escapeHtml(input.deadlineLabel)}</strong>.</p>
+          </td></tr>
+          <tr><td style="padding:22px 32px 28px">
+            <a href="${escapeHtml(input.actionUrl)}" style="display:block;padding:14px 20px;border-radius:12px;background:#e52c85;color:#fff;text-align:center;text-decoration:none;font-size:13px;font-weight:900">${escapeHtml(input.buttonLabel)}</a>
+          </td></tr>
+          <tr><td style="padding:18px 32px 23px;border-top:1px solid #eee9ee;font-size:10px;line-height:1.6;color:#9a91a0">Link individual e temporário. Não compartilhe este e-mail. Mensagem automática, não responda.</td></tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>`;
+}
