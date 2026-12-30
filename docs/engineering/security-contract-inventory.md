@@ -2,8 +2,8 @@
 
 Arquivo gerado. O baseline congela dívida estrutural e **não aprova** autenticação, autorização ou comportamento das rotas legadas.
 
-- Arquivos de rota: **672**
-- Totalmente contratados: **672**
+- Arquivos de rota: **675**
+- Totalmente contratados: **675**
 - Legados congelados: **0**
 - Exceções temporárias: **0**
 - Violações: **0**
@@ -541,6 +541,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/jobs/dp/time-recording/review-requests` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/dp/time-recording/review-requests/route.ts](../../src/app/api/jobs/dp/time-recording/review-requests/route.ts) |
 | `/api/jobs/financial-budgets/generate` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/financial-budgets/generate/route.ts](../../src/app/api/jobs/financial-budgets/generate/route.ts) |
 | `/api/jobs/financial-inbox/maintenance` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/financial-inbox/maintenance/route.ts](../../src/app/api/jobs/financial-inbox/maintenance/route.ts) |
+| `/api/jobs/financial-inbox/pepper` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/financial-inbox/pepper/route.ts](../../src/app/api/jobs/financial-inbox/pepper/route.ts) |
 | `/api/jobs/hr/onboarding-document-discard` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/hr/onboarding-document-discard/route.ts](../../src/app/api/jobs/hr/onboarding-document-discard/route.ts) |
 | `/api/jobs/inter/cobrancas/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/inter/cobrancas/reconcile/route.ts](../../src/app/api/jobs/inter/cobrancas/reconcile/route.ts) |
 | `/api/jobs/inter/reconcile` | POST ✓ | `CONTRACTED` | [src/app/api/jobs/inter/reconcile/route.ts](../../src/app/api/jobs/inter/reconcile/route.ts) |
@@ -562,6 +563,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/mobile/payments/[id]/bank-check` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/payments/[id]/bank-check/route.ts](../../src/app/api/mobile/payments/[id]/bank-check/route.ts) |
 | `/api/mobile/payments/[id]/document` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/payments/[id]/document/route.ts](../../src/app/api/mobile/payments/[id]/document/route.ts) |
 | `/api/mobile/payments/[id]/submit` | POST ✓ | `CONTRACTED` | [src/app/api/mobile/payments/[id]/submit/route.ts](../../src/app/api/mobile/payments/[id]/submit/route.ts) |
+| `/api/mobile/pepper/reviews` | GET ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/pepper/reviews/route.ts](../../src/app/api/mobile/pepper/reviews/route.ts) |
 | `/api/mobile/profile` | GET ✓ | `CONTRACTED` | [src/app/api/mobile/profile/route.ts](../../src/app/api/mobile/profile/route.ts) |
 | `/api/mobile/profile/photo` | POST ✓ | `CONTRACTED` | [src/app/api/mobile/profile/photo/route.ts](../../src/app/api/mobile/profile/photo/route.ts) |
 | `/api/mobile/push/devices` | DELETE ✓, POST ✓ | `CONTRACTED` | [src/app/api/mobile/push/devices/route.ts](../../src/app/api/mobile/push/devices/route.ts) |
@@ -606,6 +608,7 @@ Qualquer arquivo de rota novo ou alterado precisa usar `secureRoute` em todos os
 | `/api/service-portal/payroll/upload` | POST ✓ | `CONTRACTED` | [src/app/api/service-portal/payroll/upload/route.ts](../../src/app/api/service-portal/payroll/upload/route.ts) |
 | `/api/service-portal/session` | GET ✓ | `CONTRACTED` | [src/app/api/service-portal/session/route.ts](../../src/app/api/service-portal/session/route.ts) |
 | `/api/settings/ai-management` | GET ✓ | `CONTRACTED` | [src/app/api/settings/ai-management/route.ts](../../src/app/api/settings/ai-management/route.ts) |
+| `/api/settings/inter-notification-recipient` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/settings/inter-notification-recipient/route.ts](../../src/app/api/settings/inter-notification-recipient/route.ts) |
 | `/api/settings/public-bio` | GET ✓, PUT ✓ | `CONTRACTED` | [src/app/api/settings/public-bio/route.ts](../../src/app/api/settings/public-bio/route.ts) |
 | `/api/settings/public-bio/media` | POST ✓ | `CONTRACTED` | [src/app/api/settings/public-bio/media/route.ts](../../src/app/api/settings/public-bio/media/route.ts) |
 | `/api/settings/public-bio/media/[id]` | GET ✓ | `CONTRACTED` | [src/app/api/settings/public-bio/media/[id]/route.ts](../../src/app/api/settings/public-bio/media/[id]/route.ts) |

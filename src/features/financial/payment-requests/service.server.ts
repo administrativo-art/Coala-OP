@@ -1,3 +1,4 @@
+import { PEPPER_ACTOR, pepperExpenseMatches, type PepperCase, type PepperRule } from "../inbox/pepper-policy";
 import { assertFinancialExpenseScope, isFinancialResourceId, type FinancialResourceActor } from "../lib/expense-action-scope.server";
 import { projectDocumentReceiptPaid } from "./document-receipt-projection.server";
 import { paymentRequestError } from "./business-error";
@@ -353,11 +354,14 @@ async function commitInboxPaymentPreparation(params: {
   amountCents: number;
   messageEventDetails?: Record<string, unknown>;
   assertCurrent?: (message: FirebaseFirestore.DocumentSnapshot, expense: FirebaseFirestore.DocumentSnapshot, existing: FirebaseFirestore.DocumentSnapshot) => void;
+  pepper?: Pick<PepperPreparationScope, "authorize" | "commit">;
+  rejectOtherBarcode?: string | null;
   fail?: (message: string) => Error;
 }) {
   const fail = params.fail ?? ((message: string) => new Error(message));
   const { ref, messageRef, actor, now, request } = params;
   return financialDbAdmin.runTransaction(async (transaction) => {
+    await params.pepper?.authorize(transaction);
     const expenseRef = financialDbAdmin.collection("expenses").doc(params.expenseId);
     const [currentMessageSnapshot, currentExpenseSnapshot, currentRequestSnapshot] = await Promise.all([
       transaction.get(messageRef),
@@ -378,6 +382,7 @@ async function commitInboxPaymentPreparation(params: {
     assertExpenseAllowsNewPayment(currentExpenseSnapshot.data()!);
     params.assertCurrent?.(currentMessageSnapshot, currentExpenseSnapshot, currentRequestSnapshot);
     if (currentRequestSnapshot.exists) {
+      if (params.pepper) throw fail("Uma ordem já foi preparada. Confira o pagador e a solicitação existente.");
       const linkedRequestId = String(currentMessageSnapshot.get("paymentRequestId") || "").trim();
       if (linkedRequestId && linkedRequestId !== ref.id) {
         throw fail("A cobrança passou a apontar para outra solicitação bancária.");
@@ -386,6 +391,11 @@ async function commitInboxPaymentPreparation(params: {
     }
     if (currentMessageSnapshot.get("status") !== "linked") {
       throw fail("A cobrança mudou durante a preparação. Atualize e confira os dados novamente.");
+    }
+    if (params.rejectOtherBarcode) {
+      const matches = await transaction.get(ref.parent
+        .where("barcodeSnapshot.codeHash", "==", params.rejectOtherBarcode).limit(2));
+      if (!matches.empty) throw fail("O boleto já existe em outra solicitação. Confira a duplicidade.");
     }
     transaction.create(ref, Object.fromEntries(Object.entries(request).filter(([key]) => key !== "id")));
     transaction.set(messageRef, {
@@ -406,9 +416,20 @@ async function commitInboxPaymentPreparation(params: {
       status: request.status, sourceType: request.sourceType, sourceId: request.sourceId,
       amount: request.amount, paymentRail: request.paymentRail, scheduledFor: params.scheduledFor,
     });
+    params.pepper?.commit(transaction, ref.id);
     return null;
   });
 }
+
+type PepperPreparationScope = {
+  kind: "pepper-preparation";
+  expenseId: string;
+  expectedMessageUpdatedAt: string;
+  case: PepperCase;
+  rule: PepperRule;
+  authorize: (transaction: FirebaseFirestore.Transaction) => Promise<void>;
+  commit: (transaction: FirebaseFirestore.Transaction, orderId: string) => void;
+};
 
 export async function createInboxBarcodePaymentRequest(input: {
   inboxMessageId: string;
@@ -416,15 +437,27 @@ export async function createInboxBarcodePaymentRequest(input: {
   scheduledFor: string;
   barcode?: string;
   beneficiaryDocument?: string;
-}, actor: PaymentActor, scope: FinancialResourceActor | "service-approved-inbox") {
-  if (!isFinancialResourceId(input.inboxMessageId) || !input.workspaceId ||
-      (scope === "service-approved-inbox"
-        ? actor.uid !== FINANCIAL_SERVICE_APPROVER_ID || input.workspaceId !== WORKSPACE_ID
-        : !scope || scope.workspace_id !== input.workspaceId || scope.userDoc.id !== actor.uid)) {
+}, actor: PaymentActor, scope: FinancialResourceActor | "service-approved-inbox" | PepperPreparationScope) {
+  const pepper = typeof scope === "object" && scope && "kind" in scope ? scope : null;
+  if (!isFinancialResourceId(input.inboxMessageId) || !input.workspaceId) {
+    throw paymentRequestError("Cobrança recebida não encontrada.");
+  }
+  if (pepper) {
+    if (actor.uid !== PEPPER_ACTOR.uid || input.workspaceId !== WORKSPACE_ID
+      || input.barcode !== pepper.case.barcode || input.scheduledFor !== pepper.case.dueDate
+      || input.beneficiaryDocument !== pepper.rule.supplierCnpj) {
+      throw paymentRequestError("Preparação fora do escopo aprovado para Pepper.");
+    }
+  } else if (scope === "service-approved-inbox"
+    ? actor.uid !== FINANCIAL_SERVICE_APPROVER_ID || input.workspaceId !== WORKSPACE_ID
+    : !scope || "kind" in scope || scope.workspace_id !== input.workspaceId || scope.userDoc.id !== actor.uid) {
     throw paymentRequestError("Cobrança recebida não encontrada.");
   }
   function checkExpense(expense: FirebaseFirestore.DocumentData) {
-    if (scope !== "service-approved-inbox") assertFinancialExpenseScope(scope, expense);
+    if (pepper && !pepperExpenseMatches(expense, pepper.rule, pepper.case, "pending")) {
+      throw paymentRequestError("A despesa diverge da regra de preparação.");
+    }
+    if (scope !== "service-approved-inbox" && !("kind" in scope)) assertFinancialExpenseScope(scope, expense);
   }
   const preparation = inboxBarcodePaymentPreparationSchema.parse({
     scheduledFor: input.scheduledFor,
@@ -443,6 +476,10 @@ export async function createInboxBarcodePaymentRequest(input: {
     throw paymentRequestError("A parcela já possui um pagamento no Banco Inter. Confira o agendamento existente.");
   }
   if (!isFinancialResourceId(message.linkedExpenseId)) throw paymentRequestError("Vincule a cobrança a uma despesa antes de preparar o pagamento.");
+  if (pepper && (message.linkedExpenseId !== pepper.expenseId || message.updatedAt !== pepper.expectedMessageUpdatedAt
+    || message.classification?.barcode !== pepper.case.barcode || message.classification?.amountCents !== pepper.case.amountCents)) {
+    throw paymentRequestError("A cobrança mudou desde a conferência de Pepper.");
+  }
   const linkedExpenseSnapshot = await financialDbAdmin.collection("expenses").doc(String(message.linkedExpenseId)).get();
   if (!linkedExpenseSnapshot.exists || linkedExpenseSnapshot.get("workspaceId") !== input.workspaceId) {
     throw paymentRequestError("A despesa vinculada não pertence ao mesmo ambiente da cobrança.");
@@ -503,6 +540,7 @@ export async function createInboxBarcodePaymentRequest(input: {
   }
   const existing = await findPaymentRequestBySource("financial_inbox", input.inboxMessageId, input.workspaceId);
   if (existing) {
+    if (pepper) throw paymentRequestError("Uma ordem já foi preparada. Confira o pagador e a solicitação existente.");
     const verified = await financialDbAdmin.runTransaction(async transaction => {
       const [currentMessage, currentExpense, currentRequest] = await transaction.getAll(
         messageRef, linkedExpenseSnapshot.ref, paymentRequestRef(existing.id),
@@ -544,6 +582,7 @@ export async function createInboxBarcodePaymentRequest(input: {
     sourceId: input.inboxMessageId,
     expenseId: String(message.linkedExpenseId),
     installmentNumber,
+    ...(pepper ? { legalEntitySnapshot: pepper.rule.payer } : {}),
     paymentRail: "barcode",
     barcodeSnapshot: {
       type: "barcode" as const,
@@ -573,6 +612,7 @@ export async function createInboxBarcodePaymentRequest(input: {
     now,
     scheduledFor,
     amountCents,
+    ...(pepper ? { pepper, rejectOtherBarcode: paymentBarcodeHash(code), messageEventDetails: { pepperRuleId: pepper.rule.id } } : {}),
     assertCurrent: (current, expense, existing) => {
       checkExpense(expense.data()!);
       assertSamePreparation(current, existing);
@@ -1329,9 +1369,21 @@ function assertDeclaredSupplierPixSource(request: PixBankPaymentRequest, expense
   }
 }
 
+type PaymentVersionCheck = {
+  expected: string;
+  fingerprint: (request: BankPaymentRequest) => string;
+};
+
+function assertPaymentVersion(request: BankPaymentRequest, check?: PaymentVersionCheck) {
+  if (check && check.fingerprint(request) !== check.expected) {
+    throw paymentRequestError("A solicitação mudou depois da conferência. Atualize antes de confirmar.");
+  }
+}
+
 export async function authorizePaymentRequest(id: string, actor: PaymentActor,
-  sendPix: typeof submitInterPix = submitInterPix) {
+  sendPix: typeof submitInterPix = submitInterPix, versionCheck?: PaymentVersionCheck) {
   const pending = await getPaymentRequest(id);
+  assertPaymentVersion(pending, versionCheck);
   const purchaseSource = pending.sourceType === "expense_supplier_pix" && pending.purchasePixSource
     ? await loadPurchasePixSource(pending.purchasePixSource.purchaseOrderId) : null;
   const supplierPixBeneficiary = pending.sourceType === "expense_supplier_pix"
@@ -1354,6 +1406,7 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor,
   const now = new Date().toISOString();
   const request = await transitionPaymentRequest(id, ["awaiting_financial_authorization"], "ready_to_submit", { authorizedAt: now, authorizedBy: actor.uid },
     async (transaction, current) => {
+      assertPaymentVersion(current, versionCheck);
       if (current.sourceType !== "expense_supplier_pix") {
         if (current.expenseId) {
           const otherExpense = await transaction.get(financialDbAdmin.collection("expenses").doc(current.expenseId));
@@ -1393,8 +1446,9 @@ export async function authorizePaymentRequest(id: string, actor: PaymentActor,
         : `termination_payment_${request.sourceId}`;
     await hrDbAdmin.collection("hrNotifications").doc(notificationId).set({ status: "completed", authorizedAt: now, authorizedBy: actor.uid, updatedAt: now }, { merge: true });
   }
-  return request.sourceType === "termination" || request.sourceType === "aso"
-    ? submitPaymentRequest(id, actor, undefined, sendPix) : request;
+  if (request.sourceType !== "termination" && request.sourceType !== "aso") return request;
+  return submitPaymentRequest(id, actor, undefined, sendPix, versionCheck
+    ? { versionCheck: { ...versionCheck, expected: versionCheck.fingerprint(request) } } : undefined);
 }
 
 export async function authorizeAndSubmitServiceApprovedPayment(id: string, allowedSourceIds: ReadonlySet<string>) {
@@ -1597,10 +1651,11 @@ export async function submitPaymentRequest(
   actor: PaymentActor | "system",
   onReserved?: () => Promise<void>,
   sendPix: typeof submitInterPix = submitInterPix,
-  options: { receiptVerified?: true; readSalaryReplacementBank?: typeof getInterPixStatus } = {},
+  options: { receiptVerified?: true; readSalaryReplacementBank?: typeof getInterPixStatus; versionCheck?: PaymentVersionCheck } = {},
 ) {
   const requestRef = paymentRequestRef(id);
   const preflightRequest = await getPaymentRequest(id);
+  assertPaymentVersion(preflightRequest, options.versionCheck);
   const purchaseSource = preflightRequest.sourceType === "expense_supplier_pix" && preflightRequest.purchasePixSource
     ? await loadPurchasePixSource(preflightRequest.purchasePixSource.purchaseOrderId) : null;
   let supplierPixDocument: string | null = null;
@@ -1645,6 +1700,7 @@ export async function submitPaymentRequest(
     const snapshot = await transaction.get(requestRef);
     if (!snapshot.exists) throw new Error("Solicitação de pagamento não encontrada.");
     const current = { id: snapshot.id, ...snapshot.data() } as BankPaymentRequest;
+    assertPaymentVersion(current, options.versionCheck);
     if (current.sourceType === "document_receipt" && (!options.receiptVerified || process.env.INTER_DOCUMENT_RECEIPT_BANK_APPROVAL_CONFIRMED !== "true")) {
       throw new Error("A aprovação Pix no aplicativo Inter não foi confirmada para esta origem.");
     }
@@ -2052,7 +2108,7 @@ export async function submitPaymentRequest(
     if (pending.paymentRail === "pix_copy_paste") {
       if (pending.sourceType !== "financial_inbox") throw new Error("Pix copia e cola só é aceito para cobrança da caixa financeira.");
       const snapshot = pending.pixCopyPasteSnapshot;
-      const result = await submitInterPix({
+      const result = await sendPix({
         idempotencyKey: pending.idempotencyKey,
         amount: pending.amount,
         description: pending.description,
@@ -2183,7 +2239,7 @@ export async function submitPaymentRequest(
       await beginSalaryReplacementBankDispatch(pending, submissionEventId, actor.workspaceId);
     }
     if (restoreBeforeBank) bankCallStarted = true;
-    const result = await (["generated_receipt", "expense_supplier_pix", "salary"].includes(pending.sourceType) ? sendPix : submitInterPix)({
+    const result = await sendPix({
       idempotencyKey: pending.idempotencyKey,
       amount: pending.amount,
       description: pending.description,

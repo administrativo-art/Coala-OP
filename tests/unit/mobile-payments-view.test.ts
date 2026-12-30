@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canViewMobilePayments, canViewMobileExpense, mobileBoletoCnpj, mobileDocument, mobileExpenseContext, mobileGroup, mobilePaymentsFor, mobileRegistryNames, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
+import { canViewMobilePayments, canViewMobileExpense, mobileAsoRequestedOn, mobileBoletoCnpj, mobileDocument, mobileExpenseContext, mobileGroup, mobileLinkedExpense, mobilePaymentsFor, mobileRegistryNames, toMobilePayment } from '../../src/features/financial/payment-requests/mobile-view';
 import type { BankPaymentRequest } from '../../src/features/financial/payment-requests/types';
 
 const boleto = {
@@ -9,6 +9,31 @@ const boleto = {
   barcodeSnapshot: { type: 'barcode', code: '34191790010104351004791020150008291070026000', maskedCode: '****', dueDate: '2026-12-30', scheduledFor: '2026-12-29', beneficiaryDocument: '22222222000122' },
   legalEntitySnapshot: { legalName: 'Coala', cnpj: '11111111000191' },
 } as BankPaymentRequest;
+
+test('o dia da solicitação do ASO é o dia da emissão no fuso financeiro', () => {
+  assert.equal(mobileAsoRequestedOn({ sourceType: 'aso', createdAt: '2027-01-01T02:59:59.000Z' }), '2026-12-31');
+  assert.equal(mobileAsoRequestedOn({ sourceType: 'aso', createdAt: '2027-01-01T03:00:00.000Z' }), '2027-01-01');
+  assert.equal(mobileAsoRequestedOn({ sourceType: 'aso', createdAt: '2027-01-01' }), '2027-01-01');
+  assert.equal(mobileAsoRequestedOn({ sourceType: 'aso', createdAt: '' }), null);
+  assert.equal(mobileAsoRequestedOn(boleto), null);
+});
+
+test('a despesa vinculada mostra rateio contábil exato em centavos e só a parcela vinculada', () => {
+  const expense = { totalValue: 65, accountPlanName: 'Saúde ocupacional', referenceResultCenterName: 'Administrativo',
+    isApportioned: true, apportionments: [
+      { resultCenter: 'A', percentage: 33.34 }, { resultCenter: 'B', percentage: 33.33 }, { resultCenter: 'C', percentage: 33.33 },
+    ], installments: [{ number: 1, bankKey: 'never expose' }, { number: 2 }], personAllocations: [{ employee: 'never expose' }] };
+  const detail = mobileLinkedExpense('expense_demo', expense, 'Matriz', 2);
+  assert.deepEqual(detail.installment, { number: 2, count: 2 });
+  assert.deepEqual(detail.allocations, [
+    { name: 'A', percentage: 33.34, amount: 21.67 }, { name: 'B', percentage: 33.33, amount: 21.67 },
+    { name: 'C', percentage: 33.33, amount: 21.66 },
+  ]);
+  assert.equal(detail.unitName, 'Matriz');
+  assert.equal(detail.referenceCenter, 'Administrativo');
+  assert.doesNotMatch(JSON.stringify(detail), /never expose/);
+  assert.equal(mobileLinkedExpense('expense_demo', expense, null, 3).installment, null);
+});
 
 test('o app recebe só os campos liberados', () => {
   const [item] = mobilePaymentsFor([boleto], 'w', 'w');

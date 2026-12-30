@@ -19,5 +19,7 @@ export const pushDeliverySchema = z.object({
 
 export function safePushPath(path: string) {
   if (path.startsWith('//') || path.includes('\\') || path.includes('?') || path.includes('#') || path.includes('%')) return false;
+  if (path === '/dashboard/financial/payment-requests'
+    || /^\/dashboard\/financial\/inbox\/pepper\/[A-Za-z0-9_-]{1,170}$/.test(path)) return true;
   return /^\/dashboard(?:\/collaborator(?:\/requests(?:\/[A-Za-z0-9_-]+)?)?|\/dp(?:\/(?:collaborators|requests)(?:\/[A-Za-z0-9_-]+)?)?)?$/.test(path);
 }

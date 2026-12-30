@@ -7,8 +7,8 @@ export const mobileReleaseQuerySchema = z.object({ packageName: mobilePackageSch
 
 // Metadata and APK are prepared together locally. Deployment still requires
 // separate authorization; these values describe the repository artifact.
-export const COALA_GO_RELEASE = { versionCode: 72, versionName: '0.3.67', minVersionCode: 63 } as const;
-export const COALA_GO_APK_SHA256 = '43cc8cb0d30394ce310c264373fd74ce405f598efc88f3187f4c01c45996eb44';
+export const COALA_GO_RELEASE = { versionCode: 73, versionName: '0.3.68', minVersionCode: 63 } as const;
+export const COALA_GO_APK_SHA256 = 'f7841e76b878684fb5899f65697b50b5d6b4369fdfddbf6bc74302a970aa03e4';
 
 export function mobileReleaseForPackage(packageName: unknown = MOBILE_GO_PACKAGE) {
   const selected = mobilePackageSchema.parse(packageName);

@@ -794,6 +794,7 @@ export type DailyLog = {
 
 
 export type PermissionSet = {
+  notifications?: { pepperPending?: boolean };
   dashboard: { view: boolean; operational: boolean; pricing: boolean; audit: boolean; technicalSheets: boolean; collaborator?: boolean; };
   registration: { view: boolean; items: { add: boolean; edit: boolean; delete: boolean; }; baseProducts: { add: boolean; edit: boolean; delete: boolean; }; entities: { add: boolean; edit: boolean; delete: boolean; }; };
   stock: {
@@ -895,6 +896,7 @@ export type PermissionSet = {
    * no sistema não libera a função correspondente no aplicativo, e vice-versa.
    */
   app: {
+    pepperReviews?: { respond: boolean };
     localPurchase: {
       /** Enviar nota e comprovante e registrar a compra local. */
       register: boolean;
@@ -3230,7 +3232,7 @@ export const defaultGuestPermissions: PermissionSet = {
       manageFinancialLink: false,
       manageBaseItems: false,
     },
-    app: { localPurchase: { register: false, stockEntry: false }, stockCount: { perform: false }, reposition: { receive: false }, goals: { view: false }, schedule: { view: false, viewAllUnits: false }, signage: { manage: false }, timeRecording: { mark: false }, requests: { create: false } },
+    app: { localPurchase: { register: false, stockEntry: false }, stockCount: { perform: false }, reposition: { receive: false }, goals: { view: false }, schedule: { view: false, viewAllUnits: false }, signage: { manage: false }, timeRecording: { mark: false }, requests: { create: false }, pepperReviews: { respond: false } },
     hr: {
       view: false,
       employees: { view: false, manage: false },
@@ -3351,7 +3353,7 @@ export const defaultAdminPermissions: PermissionSet = {
       manageFinancialLink: true,
       manageBaseItems: true,
     },
-    app: { localPurchase: { register: true, stockEntry: true }, stockCount: { perform: true }, reposition: { receive: true }, goals: { view: true }, schedule: { view: true, viewAllUnits: true }, signage: { manage: true }, timeRecording: { mark: true }, requests: { create: true } },
+    app: { localPurchase: { register: true, stockEntry: true }, stockCount: { perform: true }, reposition: { receive: true }, goals: { view: true }, schedule: { view: true, viewAllUnits: true }, signage: { manage: true }, timeRecording: { mark: true }, requests: { create: true }, pepperReviews: { respond: true } },
     hr: {
       view: true,
       employees: { view: true, manage: true },

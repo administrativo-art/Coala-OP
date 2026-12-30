@@ -47,6 +47,7 @@ import com.coalaone.go.data.Modules
 import com.coalaone.go.auth.GoogleCredentialResult
 import com.coalaone.go.auth.requestGoogleWorkspaceCredential
 import com.coalaone.go.offline.awaitsUpload
+import com.coalaone.go.push.PushPolicy
 import com.coalaone.go.ui.*
 import android.Manifest
 import android.os.Build
@@ -62,10 +63,22 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
 )
 @AndroidEntryPoint class MainActivity : FragmentActivity() {
     private val session: SessionViewModel by viewModels()
+    private var pushPath by mutableStateOf<String?>(null)
+
+    private fun acceptPush(intent: Intent?) {
+        pushPath = PushPolicy.safePath(intent?.getStringExtra(PushPolicy.FINANCIAL_PUSH_URL))
+        intent?.removeExtra(PushPolicy.FINANCIAL_PUSH_URL)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        acceptPush(intent)
+    }
     @Inject lateinit var images: ImageLoader
     @Inject lateinit var timeOfflineScheduler: com.coalaone.go.offline.TimeOfflineScheduler
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        acceptPush(intent)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent { CoalaTheme {
             val identity by session.state.collectAsStateWithLifecycle()
@@ -117,7 +130,8 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
                         onInformAbsence = { migrationPoint = false })
                     !session.mode.simulation && googleMigration.required && !googleMigration.completed ->
                         GoogleMigrationRequiredScreen(session, googleMigration) { migrationPoint = true }
-                    else -> AppNavigation(session, update, { biometric(enroll = true) }) { confirmDisableBiometric() }
+                    else -> AppNavigation(session, update, { biometric(enroll = true) }, pushPath,
+                        onPushOpened = { pushPath = null }) { confirmDisableBiometric() }
                 }
             }
         } }
@@ -191,7 +205,8 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
         }
     }
 }
-@Composable private fun AppNavigation(session: SessionViewModel, update: UpdateViewModel, onPrepareBiometric: () -> Unit, onDisableBiometric: () -> Unit) {
+@Composable private fun AppNavigation(session: SessionViewModel, update: UpdateViewModel, onPrepareBiometric: () -> Unit,
+    pushPath: String?, onPushOpened: () -> Unit, onDisableBiometric: () -> Unit) {
     val nav = rememberNavController()
     val corporateDevice: CorporateDeviceViewModel = hiltViewModel()
     LaunchedEffect(corporateDevice) { corporateDevice.load() }
@@ -202,6 +217,14 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
     val viewing = developerViewAs.targetUserId != null
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     val entryNow by nav.currentBackStackEntryAsState()
+    LaunchedEffect(pushPath, entryNow != null) {
+        if (pushPath != null && entryNow != null) {
+            val target = PushPolicy.pepperReviewId(pushPath)?.let { "pepper/reviews?focus=$it" }
+                ?: "payments".takeIf { pushPath == PushPolicy.INTER_PAYMENT_PATH }
+            if (target != null) nav.navigate(target) { launchSingleTop = true }
+            onPushOpened()
+        }
+    }
     val dock: @Composable () -> Unit = {
         FloatingDock(atHome = entryNow?.destination?.route == "home", onHome = { nav.popBackStack("home", inclusive = false) }, onMenu = { menuOpen = true })
     }
@@ -236,6 +259,9 @@ private val SCREEN_CAPTURE_ACCOUNTS = setOf(
         composable("goals") { GoalsScreen(hiltViewModel(), back) }
         composable("signage") { SignageScreen(hiltViewModel(), back) }
         composable("payments") { PaymentsScreen(hiltViewModel(), back) }
+        composable("pepper/reviews?focus={focus}", arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null })) {
+            PepperReviewsScreen(hiltViewModel(), it.arguments?.getString("focus"), back)
+        }
         composable("payments/attention") { PaymentsScreen(hiltViewModel(), back, "attention") }
         composable("time") { entry -> TimeScreen(hiltViewModel(remember(entry) { homeEntry(entry) }), back,
             onInformAbsence = { date -> nav.navigate("requests/absence/$date") }) }

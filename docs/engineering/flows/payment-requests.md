@@ -64,6 +64,10 @@ O favorecido de boleto sem nome recebe o nome do cadastro de empresas apenas por
 
 ## Registro assistido da despesa de ASO
 
+No Coala Go, a data solicitada do Pix de ASO é o dia de emissão da ordem no fuso financeiro. O Financeiro pode pagar em outra data quando a ordem estiver sem vencimento. A data do pagamento aparece no acompanhamento.
+
+A revisão mostra o plano de contas, a unidade de origem, o centro de referência, o total, a parcela identificada e o rateio da despesa vinculada quando o operador pode consultar aquela despesa na unidade. Percentuais e valores representam a despesa inteira. O PDF arquivado segue disponível pelo controle de acesso da origem. O nome e o documento do pagador vêm da identificação registrada na ordem.
+
 Em 30/12/2026, o usuário confirmou que a despesa de ASO pertence à Matriz, é rateada entre as demais unidades e entra na competência do mês de emissão da solicitação de Pix. Antes de preencher o lançamento, o agente deve procurar a despesa existente, conferir a ordem de origem e recuperar o rateio aprovado. Use os centros e valores ou percentuais vigentes. O fluxo de solicitação do RH gera a ordem de Pix e o registro assistido trata a despesa e o rateio.
 
 ## Entrada e percurso

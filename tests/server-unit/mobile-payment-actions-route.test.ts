@@ -9,7 +9,12 @@ const base = { id: "p1", sourceType: "expense_boleto", paymentRail: "barcode", a
 
 function harness() {
   const state = { authorize: true, submit: true, attested: true, inter: true, fail: false, workspace: "w",
-    resource: { ...base } as Record<string, unknown>, calls: [] as string[] };
+    resource: { ...base } as Record<string, unknown>, calls: [] as string[], changeDuringAction: false };
+  type Guard = { expected: string; fingerprint: (request: Record<string, unknown>) => string };
+  function checkAtWrite(guard: Guard | undefined) {
+    if (state.changeDuringAction) state.resource = { ...state.resource, requestedSettlementAmount: 11.5 };
+    if (!guard || guard.expected !== guard.fingerprint(state.resource)) throw new Error("A versão mudou antes da gravação.");
+  }
   const load = serverModuleLoader({ zod,
     "next/server": { NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) } },
     "@/lib/security/route-access.server": { requireRouteUser: async () => ({ decoded: { uid: "u", email: "u@demo.invalid" }, userDoc: { username: "U" }, workspace_id: state.workspace,
@@ -23,14 +28,22 @@ function harness() {
     "@/lib/security/secure-route.server": { secureRoute: ({ enforcer }: any, handler: any) => async (request: Request, routeContext: unknown) =>
       handler({ security: await enforcer.enforce({ request, routeContext }) }) },
     "./mobile-view": view,
-    "@/features/financial/payment-requests/mobile-context.server": { loadMobileExpenseContexts: async () => new Map(), loadMobilePayeeNames: async () => new Map() },
+    "@/features/financial/payment-requests/mobile-context.server": { loadMobileLinkedExpense: async () => null, loadMobilePayeeNames: async () => new Map() },
     "@/features/financial/payment-requests/mobile-boleto.server": { loadMobileBoletoDocument: async () => null,
       readMobileBoletoDocument: async () => null,
       checkMobileBoletoBank: async () => { state.calls.push("bank-check"); return { result: "clear", checkedAt: "2026-12-01T00:00:00Z" }; } },
     "./workspace-scope.server": { loadPaymentRequestForAction: async (id: string) => id === "p1" ? state.resource : null },
     "./service.server": {
-      authorizePaymentRequest: async () => { state.calls.push("authorize"); if (state.fail) throw new Error("banco"); return { ...state.resource, status: "ready_to_submit" }; },
-      submitPaymentRequest: async () => { state.calls.push("submit"); if (state.fail) throw new Error("banco"); return { ...state.resource, status: "awaiting_bank_approval" }; },
+      authorizePaymentRequest: async (_id: string, _actor: unknown, _send: unknown, guard: Guard) => {
+        checkAtWrite(guard); state.calls.push("authorize");
+        if (state.fail) throw new Error("banco");
+        return { ...state.resource, status: "ready_to_submit" };
+      },
+      submitPaymentRequest: async (_id: string, _actor: unknown, _reserve: unknown, _send: unknown, options: { versionCheck: Guard }) => {
+        checkAtWrite(options?.versionCheck); state.calls.push("submit");
+        if (state.fail) throw new Error("banco");
+        return { ...state.resource, status: "awaiting_bank_approval" };
+      },
     },
   });
   const context = (id: string) => ({ params: Promise.resolve({ id }) });
@@ -59,10 +72,24 @@ test("autorizar e enviar são dois passos, e cada um exige a própria permissão
   assert.equal(state.calls.length, 2);
 });
 
+test("Pix de ASO sem vencimento continua disponível para autorização após o dia de emissão", async () => {
+  const { state, read, post } = harness();
+  state.resource = { id: "p1", sourceType: "aso", paymentRail: "pix", amount: 65, description: "ASO",
+    createdAt: "2026-12-02T02:30:00.000Z", status: "awaiting_financial_authorization" };
+  const detail = await read();
+  assert.equal(detail.requestedOn, "2026-12-01");
+  assert.equal(detail.payment.dueDate, null);
+  assert.equal(detail.payment.scheduledFor, null);
+  assert.deepEqual(detail.actions, ["authorize_and_submit"]);
+  await post("authorize", { version: detail.version });
+  assert.deepEqual(state.calls, ["authorize"]);
+});
+
 test("nada é enviado quando o pedido mudou, é de outro ambiente ou o app não é confiável", async () => {
   const { state, read, post } = harness();
   const seen = (await read()).version;
-  for (const change of [{ amount: 10.51 }, { beneficiarySnapshot: { name: "Outro" } }, { barcodeSnapshot: { ...base.barcodeSnapshot, dueDate: "2099-02-01" } }]) {
+  for (const change of [{ amount: 10.51 }, { requestedSettlementAmount: 11.5 }, { beneficiarySnapshot: { name: "Outro" } },
+    { barcodeSnapshot: { ...base.barcodeSnapshot, dueDate: "2099-02-01" } }]) {
     state.resource = { ...base, ...change };
     await assert.rejects(post("authorize", { version: seen }), /CHANGED/);
   }
@@ -76,6 +103,15 @@ test("nada é enviado quando o pedido mudou, é de outro ambiente ou o app não 
   await assert.rejects(post("authorize", { version: seen }), /ATTESTATION/);
   state.attested = true; state.inter = false; state.resource = { ...base, status: "ready_to_submit" };
   await assert.rejects(post("submit"), /CHANGED/);
+  assert.deepEqual(state.calls, []);
+});
+
+test("a versão do pagamento no app acompanha autorização e envio até a gravação transacional", async () => {
+  const { state, post } = harness();
+  state.changeDuringAction = true;
+  await assert.rejects(post("authorize"), /AUTHORIZATION_CONFLICT/);
+  state.resource = { ...base, status: "ready_to_submit" };
+  await assert.rejects(post("submit"), /SUBMISSION_FAILED/);
   assert.deepEqual(state.calls, []);
 });
 

@@ -18,6 +18,7 @@
 | [Conferência Stone dos canais do caixa](plano-conferencia-stone-caixa.md) | Financeiro, caixa e conciliação de capturas |
 | [Redução de consultas e custo do Firebase](plano-reducao-custo-firebase.md) | Plataforma, estoque, dados por demanda e agendamentos |
 | [Reconhecimento de cobranças tratadas na Caixa Financeira](plano-caixa-tratamento-existente.md) | Financeiro, despesas e Caixa Financeira |
+| [Pepper Potts na Caixa de Cobranças](plano-agente-diario-caixa.md) | Proposta de triagem diária, preparo e encaminhamento à autorização do Financeiro |
 | [Histórico de remuneração por função](plano-historico-remuneracao.md) | RH, referências salariais, vigência e auditoria |
 | [Linha do tempo do patrimônio](plano-linha-tempo-patrimonio.md) | Patrimônio, histórico, busca e retificações |
 | [Pix de fornecedor por parcela](plano-pix-fornecedor-parcelas.md) | Financeiro, despesas e Banco Inter |
