@@ -289,14 +289,14 @@ export function PaymentRequestsPage() {
     setLoading(!cursor);
     setLoadingMore(Boolean(cursor));
     const { dateFrom, dateTo } = currentPeriod.current;
-    const params = new URLSearchParams({ history: "1" });
+    const params = new URLSearchParams();
     if (dateFrom && dateTo) {
       params.set("from", dateFrom);
       params.set("to", dateTo);
     }
     if (cursor) params.set("cursor", cursor);
     try {
-      const payload = await api(`/api/financial/payment-requests?${params}`, { signal: controller.signal });
+      const payload = await api(`/api/financial/payment-requests/history?${params}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const requests: BankPaymentRequest[] = payload.requests ?? [];
       setItems((previous) => cursor

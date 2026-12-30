@@ -68,7 +68,7 @@ Em 30/12/2026, o usuário confirmou que a despesa de ASO pertence à Matriz, é 
 
 ## Entrada e percurso
 
-Em **Autorizações bancárias**, o período inicial inclui hoje e os 29 dias anteriores pela data de criação da solicitação, no fuso de Belém. O calendário de Despesas permite consultar um intervalo, o mês exibido, um ano inteiro ou **Desde sempre**. A listagem paginada usa `GET /api/financial/payment-requests?history=1`, com datas inicial e final inclusivas. O cursor protegido vincula a posição da busca ao período e ao workspace. A busca e os totais abrangem as solicitações já carregadas. O GET sem parâmetros mantém o formato das CLIs e retorna até 100 solicitações recentes do workspace.
+Em **Autorizações bancárias**, o período inicial inclui hoje e os 29 dias anteriores pela data de criação da solicitação, no fuso de Belém. O calendário de Despesas permite consultar um intervalo, o mês exibido, um ano inteiro ou **Desde sempre**. A listagem paginada usa `GET /api/financial/payment-requests/history`, com datas inicial e final inclusivas. O cursor protegido vincula a posição da busca ao período e ao workspace. A busca e os totais abrangem as solicitações já carregadas. As CLIs continuam consultando as 100 mais recentes em `GET /api/financial/payment-requests`.
 
 Após a autorização financeira de férias, **Enviar ao Inter** dispara a solicitação com um clique e atualiza a lista. A aprovação bancária segue as regras da conta. Boletos confirmados como pagos pelo Inter ficam em **No banco** enquanto aguardam o vínculo com o extrato no Coala. Solicitações que exigem revisão do favorecido continuam sinalizadas em **Atenção**.
 

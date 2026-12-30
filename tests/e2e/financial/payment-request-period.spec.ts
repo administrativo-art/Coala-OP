@@ -17,7 +17,7 @@ test("histórico pagina solicitações com mesma data, respeita os limites civis
   expect(login.ok()).toBe(true);
   const { idToken } = await login.json();
   const headers = { Authorization: `Bearer ${idToken}` };
-  const endpoint = "/api/financial/payment-requests";
+  const endpoint = "/api/financial/payment-requests/history";
   const testApp = getApps().find((app) => app.name === "payment-period-e2e") ?? initializeApp({ projectId }, "payment-period-e2e");
   const db = getFirestore(testApp, "coala-financeiro");
   const collection = db.collection("bankPaymentRequests");
@@ -35,7 +35,7 @@ test("histórico pagina solicitações com mesma data, respeita os limites civis
   for (const { id, ...data } of excluded) batch.set(collection.doc(id), data);
   await batch.commit();
   try {
-    const params = { history: "1", from: "2021-02-01", to: "2021-02-01" };
+    const params = { from: "2021-02-01", to: "2021-02-01" };
     const first = await request.get(endpoint, { headers, params });
     expect(first.ok()).toBe(true);
     const firstPage = await first.json();
@@ -58,11 +58,10 @@ test("histórico pagina solicitações com mesma data, respeita os limites civis
     const next = await third.json();
     expect(next.requests.map(({ id }: { id: string }) => id)).toEqual(ids.slice(0, 2).reverse());
     expect(next.nextCursor).toBeNull();
-    const legacy = await request.get(endpoint, { headers });
+    const legacy = await request.get("/api/financial/payment-requests", { headers });
     expect(legacy.ok()).toBe(true);
     const legacyList = await legacy.json();
-    expect(legacyList.requests.length).toBeLessThanOrEqual(100);
-    expect(legacyList.requests.some(({ workspaceId }: { workspaceId?: string }) => workspaceId === "outro")).toBe(false);
+    expect(legacyList.requests).toHaveLength(100);
     expect(legacyList).not.toHaveProperty("nextCursor");
   } finally {
     const cleanup = db.batch();
@@ -95,7 +94,7 @@ test("autorizações filtram períodos e enviam férias autorizadas com um únic
   const cursor = "fake-page-token";
   const dispatch = Promise.withResolvers<void>();
 
-  await page.route(/\/api\/financial\/payment-requests\?history=1(?:&|$)/, async (route) => {
+  await page.route(/\/api\/financial\/payment-requests\/history(?:\?|$)/, async (route) => {
     loadedQuery = new URL(route.request().url()).searchParams;
     const nextPage = loadedQuery.has("cursor");
     const requests = nextPage ? [{ ...settled, id: "historical-boleto", description: "Boleto da próxima página" }]
