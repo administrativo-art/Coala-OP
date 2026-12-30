@@ -322,7 +322,7 @@ test('página pública de admissão: envio CLT completo', { timeout: 180_000 }, 
   await clt.set({ publicToken: 'token-submit-clt', candidateName: 'Pessoa Sintética', status: 'pending', publicTokenExpiresAt: future, documents: [] });
   try {
     const cltView = await read('token-submit-clt');
-    const answers = { fullName: 'Pessoa Sintética', cpf: '12345678909', maritalStatus: 'Solteiro(a)', hasChildren: 'no',
+    const answers = { fullName: 'Pessoa Sintética', cpf: '12345678909', maritalStatus: 'Solteiro(a)', hasChildren: 'no', ctpsNumber: '1234567', ctpsSeries: '8909',
       emergencyName: 'Contato Sintético', emergencyPhone: '(98) 99999-0000', emergencyRelation: 'Mãe/Pai', hasFoodRestriction: 'no' };
     const sent = await submitForm('token-submit-clt', { answers, documents: upload(cltView.documents, 'token-submit-clt'), ...consents(cltView) }, '198.51.100.1');
     const sentBody = await payload(sent);

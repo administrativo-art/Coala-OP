@@ -9,6 +9,7 @@ assertFirestoreEmulatorSafety({ projectId: 'demo-coala-repository' });
 enableServerOnlyTestImports('demo-coala-repository');
 const { hrDbAdmin } = await import('../../src/lib/firebase-rh-admin.ts');
 const route = await import('../../src/app/api/hr/onboarding/public/[token]/route.ts');
+const { registerOnboardingUpload, finishOnboardingUpload } = await import('../../src/lib/hr/onboarding-upload-scope.server.ts');
 const ai = await import('../../src/features/hr/onboarding/document-ai-extraction.ts');
 const { DEFAULT_ONBOARDING_DOCUMENTS } = await import('../../src/lib/recruitment-onboarding.ts');
 
@@ -51,7 +52,7 @@ async function submit({ token, view }, documents, ip) {
   const response = await route.POST(new NextRequest(url(token), {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip },
     body: JSON.stringify({
-      answers: { fullName: 'Pessoa Sintética', cpf: '12345678909', maritalStatus: 'Solteiro(a)', hasChildren: 'no',
+      answers: { fullName: 'Pessoa Sintética', cpf: '12345678909', maritalStatus: 'Solteiro(a)', hasChildren: 'no', ctpsNumber: '1234567', ctpsSeries: '8909',
         emergencyName: 'Contato Sintético', emergencyPhone: '(98) 99999-0000', emergencyRelation: 'Mãe/Pai', hasFoodRestriction: 'no' },
       documents,
       privacyAcceptance: { noticeVersion: view.privacyNotice.version, noticeHash: view.privacyNotice.hash, acknowledged: true,
@@ -302,4 +303,66 @@ test('shared signature archive rejects disposed or conflicting standalone projec
     }
     assert.equal(fileReads, 0, 'all rejection paths precede signed PDF download and Storage writes');
   } finally { globalThis.fetch = originalFetch; await Promise.all([generated.delete(), requestRef.delete(), hrDbAdmin.recursiveDelete(archived)]); }
+});
+
+test('reenvio público CLT aceita apenas o documento devolvido e conclui uma vez', { timeout: 120_000 }, async (t) => {
+  const ref = processes.doc('clt-submit-resubmission');
+  const token = 'synthetic-resubmission-link';
+  const oldToken = 'synthetic-previous-link';
+  const submittedAt = new Date().toISOString();
+  const approved = { id: 'identity_document', label: 'Identidade', status: 'approved' };
+  const rejected = { id: 'pis', label: 'PIS', status: 'rejected', note: 'Revisão interna' };
+  const answers = { fullName: 'Pessoa Sintética', pixKey: 'campo-sintetico' };
+  const consent = { autorizado: true, status: 'granted' };
+  await ref.set({
+    publicToken: token, publicFormSubmittedAt: submittedAt, publicTokenClosedAt: null,
+    publicTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    currentStage: 'document_review', status: 'reviewing_documents', employmentRelationshipType: 'clt',
+    documentResubmissionIds: ['pis'], publicPrivacyAcceptance: { noticeVersion: '1.1' }, documents: [approved, rejected], publicFormAnswers: answers,
+    consentimento_imagem_voz: consent,
+  });
+  t.after(() => hrDbAdmin.recursiveDelete(ref));
+
+  const view = await route.GET(new NextRequest(url(token)), context(token));
+  assert.equal(view.status, 200);
+  const payload = await view.json();
+  assert.deepEqual(payload.documents, [{ id: 'pis', label: 'PIS', reason: 'Envie uma nova cópia legível e completa.' }]);
+  assert.equal(payload.askCtps, true);
+  assert.equal(payload.documentResubmission, true);
+  assert.equal(payload.publicFormAnswers, undefined);
+  assert.equal(payload.consentimento_imagem_voz, undefined);
+  assert.equal((await route.GET(new NextRequest(url(oldToken)), context(oldToken))).status, 404);
+
+  const replacement = await uploadLikeRealFlow(ref, 'pis', 'reenvio');
+  const uploadArgs = [token, replacement.filePath, 'pis', replacement.sha256, 'synthetic-download-token'];
+  await assert.rejects(registerOnboardingUpload(token, replacement.filePath, approved.id, replacement.sha256, 'unused'), /não aceita mais documentos/);
+  await assert.rejects(registerOnboardingUpload(token, replacement.filePath, '', replacement.sha256, 'unused'), /não aceita mais documentos/);
+
+  const post = (body, ip) => route.POST(new NextRequest(url(token), {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip },
+    body: JSON.stringify(body),
+  }), context(token));
+  const documents = { pis: replacement };
+  const ctps = { number: '1234567', series: '8909' };
+  assert.equal((await post({ documents, answers: { cpf: 'outro' } }, '198.51.100.51')).status, 403);
+  assert.equal((await post({ documents: { ...documents, identity_document: replacement }, ctps }, '198.51.100.52')).status, 400);
+  assert.equal((await post({ documents, ctps }, '198.51.100.53')).status, 409, 'uma referência sem registro confirmado é rejeitada');
+
+  const claim = await registerOnboardingUpload(...uploadArgs);
+  assert.equal(await finishOnboardingUpload(claim), true);
+  const [first, second] = await Promise.all([
+    post({ documents, ctps }, '198.51.100.54'),
+    post({ documents, ctps }, '198.51.100.55'),
+  ]);
+  assert.equal([first.status, second.status].filter(status => status === 200).length, 1);
+  const saved = (await ref.get()).data();
+  assert.equal(saved.publicFormSubmittedAt, submittedAt);
+  assert.deepEqual(saved.publicFormAnswers, { ...answers, ctpsNumber: ctps.number, ctpsSeries: ctps.series });
+  assert.deepEqual(saved.consentimento_imagem_voz, consent);
+  assert.deepEqual(saved.documents[0], approved);
+  assert.equal(saved.documents[1].status, 'review_required');
+  assert.equal(saved.documents[1].fileHashSha256, replacement.sha256);
+  assert.equal(saved.documents[1].note, null);
+  assert.ok(saved.publicTokenClosedAt);
+  assert.equal((await ref.collection('audit').where('action', '==', 'PUBLIC_DOCUMENTS_RESUBMITTED').get()).size, 1);
 });

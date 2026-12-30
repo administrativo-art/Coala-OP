@@ -26,6 +26,7 @@ import { mergeBizneoEmployee } from '@/lib/hr/merge-bizneo-employee';
 import { findPdvLegalUser } from '@/lib/integrations/pdv-legal-admin';
 import { logAction } from '@/lib/log-action';
 import { AppError } from '@/lib/observability/app-error';
+import { onboardingObjectKey } from '@/lib/hr/onboarding-upload-scope.server';
 import { defineSecurityEnforcer } from '@/lib/security/enforcer';
 import { defineSecurityContract } from '@/lib/security/route-contract';
 import { secureRoute } from '@/lib/security/secure-route.server';
@@ -44,11 +45,22 @@ import {
   confirmExtractedDocumentField,
   correctExtractedDocumentField,
 } from '@/features/hr/onboarding/document-field-confirmation';
+import { processSubjectRef } from '@/features/privacy/onboarding-person';
+import { onboardingActionRequiresSameVersion } from '@/lib/hr/onboarding-mutation-guard';
 import { redactOnboardingProcess } from '@/features/hr/onboarding/process-redaction.server';
+import { planOnboardingDocumentReturn } from '@/lib/hr/onboarding-document-return';
+import { sendOnboardingDocumentReturnEmail, sendOnboardingLinkEmail } from '@/lib/email/onboarding-document-return';
+import { onboardingDraftFileIds, readOnboardingDraft } from '@/lib/hr/onboarding-public-draft.server';
+import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
 import {
+  onboardingResubmissionOpen,
   createOnboardingPublicLinkWindow,
+  isOnboardingDocumentResubmission,
   extendOnboardingPublicLink,
   onboardingPublicLinkExtensionUsed,
+  onboardingInviteRenewable,
+  onboardingPublicLinkExpired,
+  onboardingPublicLinkExpiresAt,
 } from '@/lib/hr/onboarding-public-link';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
 import { assertPersonIdentityWriteAllowed } from '@/features/privacy/person-identity-maintenance.server';
@@ -777,6 +789,8 @@ async function createCollaboratorFromOnboarding(params: {
 
   const textAnswers: Array<[string, string]> = [
     ['employee.cpf', answerString(publicAnswers, 'cpf')],
+    ['employee.ctps_number', answerString(publicAnswers, 'ctpsNumber')],
+    ['employee.ctps_series', answerString(publicAnswers, 'ctpsSeries')],
     ['employee.marital_status', answerString(publicAnswers, 'maritalStatus')],
     ['employee.bank_name', answerString(publicAnswers, 'bankName')],
     ['employee.bank_agency', answerString(publicAnswers, 'bankAgency')],
@@ -947,11 +961,18 @@ async function createCollaboratorFromOnboarding(params: {
 
 export const GET = secureRoute({ contract: getContract, enforcer: getEnforcer }, async ({ security }) => {
   const { actor: access, resource: snapshot } = security;
+  const data = snapshot.data() ?? {};
+  const draft = data.employmentRelationshipType === 'pj' ? {} : await readOnboardingDraft(snapshot.ref);
+  const preview = redactOnboardingProcess({
+    employmentRelationshipType: data.employmentRelationshipType,
+    publicFormAnswers: serializeHrValue({ ...asRecord(data.publicFormAnswers), ...asRecord(draft.answers) }),
+  }, access);
   return NextResponse.json({
     process: redactOnboardingProcess({
       id: snapshot.id,
-      ...((serializeHrValue(snapshot.data()) as Record<string, unknown>) ?? {}),
+      ...((serializeHrValue(data) as Record<string, unknown>) ?? {}),
     }, access),
+    formPreview: { answers: preview.publicFormAnswers ?? {}, savedDocumentIds: onboardingDraftFileIds(draft) },
   });
 });
 
@@ -966,6 +987,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
 
   let process = snap.data() ?? {};
   assertOnboardingMutationScope(access, process);
+  let returnItems: string[] = [];
   if (process.status === 'cancelled') {
     if (action === 'retry_document_discard' || action === 'cancel') {
       if (!process.documentDiscard) await ref.set({ documentDiscard: { status: 'pending', requestedAt: new Date().toISOString(), requestedBy: access.decoded.uid, actorId: access.decoded.uid } }, { merge: true });
@@ -1023,7 +1045,25 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
       selectedBy: access.decoded.uid,
       selectedByEmail: access.decoded.email ?? null,
     };
+  } else if (action === 'allow_document_resubmission') {
+    const plan = planOnboardingDocumentReturn(process, () => randomBytes(32).toString('base64url'), new Date(now));
+    if (!plan) return jsonError('Não há documentos para devolver nesta etapa.', 409);
+    if (asRecord(process.identityCorrection).status === 'authorized' && !isOnboardingDocumentResubmission(process)
+      && !process.publicTokenClosedAt && !onboardingPublicLinkExpired(process)) {
+      return jsonError('Conclua a correção de nome/CPF pelo link já liberado antes de gerar o link de reenvio.', 409);
+    }
+    returnItems = plan.items;
+    Object.assign(update, plan.update, {
+      publicTokenClosedAt: null,
+      publicTokenClosedReason: null,
+      publicTokenReopenedAt: now,
+      publicTokenReopenedBy: access.decoded.uid,
+    });
   } else if (action === 'allow_identity_correction') {
+    if (onboardingResubmissionOpen(process)) {
+      return jsonError('Conclua o reenvio de documentos antes de liberar a correção de nome/CPF.', 409);
+    }
+    update.documentResubmissionIds = null;
     if (process.employmentRelationshipType === 'pj') {
       return jsonError('Esta liberação se aplica somente ao formulário de contratação de pessoa física.', 409);
     }
@@ -1053,7 +1093,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
           clinicRevalidationRequired: null,
         };
     const expired = !process.publicTokenExpiresAt || new Date(String(process.publicTokenExpiresAt)).getTime() <= Date.now();
-    if (!process.publicToken || process.publicTokenClosedAt || expired) {
+    if (!process.publicToken || process.publicTokenClosedAt || expired || isOnboardingDocumentResubmission(process)) {
       update.publicToken = randomBytes(32).toString('base64url');
       Object.assign(update, createOnboardingPublicLinkWindow(new Date(now)), {
         publicTokenClosedAt: null,
@@ -1150,6 +1190,10 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     if (process.currentStage === 'document_review' && currentStage !== 'document_review' && currentStage !== 'accountant') {
       return jsonError('Após a conferência documental, o processo deve passar pela etapa do contador.', 409);
     }
+    if (process.currentStage === 'document_review' && currentStage !== 'document_review'
+      && onboardingCtpsBlocksAdvance(process)) {
+      return jsonError('Falta número e série da Carteira de Trabalho. Use "Pedir CTPS" para a pessoa informar.', 409);
+    }
     if (process.currentStage === 'accountant' && currentStage !== 'accountant' && asString(asRecord(process.accountantWorkflow).status) !== 'completed') {
       return jsonError('A etapa do contador só avança após a aprovação da Ficha de Registro de Empregado.', 409);
     }
@@ -1202,6 +1246,27 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
     update.currentStageStartedAt = now;
     update.status = 'ready_to_create_user';
     update.formalizationCompletedAt = now;
+  } else if (action === 'resend_public_link') {
+    const correcting = asRecord(process.identityCorrection).status === 'authorized';
+    if (process.employmentRelationshipType === 'pj' || isOnboardingDocumentResubmission(process)
+      || (process.publicFormSubmittedAt && !correcting) || process.status === 'completed') {
+      return jsonError('Não há convite para reenviar nesta etapa.', 409);
+    }
+    const renewable = onboardingInviteRenewable(process, new Date(now));
+    if (!process.publicToken || process.publicTokenClosedAt || (onboardingPublicLinkExpired(process, new Date(now)) && !renewable)) {
+      return jsonError('Este link não pode ser reenviado. Se era uma correção de nome/CPF, libere uma nova.', 409);
+    }
+    if (renewable) {
+      // Sem destino, trocar o token deixaria a pessoa sem nenhum link.
+      if (!normalizeEmail(process.candidateEmail).includes('@')) {
+        throw new AppError({ code: 'ONBOARDING_LINK_EMAIL_MISSING', kind: 'VALIDATION', safeMessage: 'Não há um e-mail válido nesta integração para receber o link.' });
+      }
+      update.publicToken = randomBytes(32).toString('base64url');
+      Object.assign(update, createOnboardingPublicLinkWindow(new Date(now)), {
+        publicTokenReopenedAt: now,
+        publicTokenReopenedBy: access.decoded.uid,
+      });
+    }
   } else if (action === 'extend_public_link') {
     if (!process.publicToken || process.publicTokenClosedAt || process.status === 'cancelled' || process.status === 'completed') {
       return jsonError('Este link não pode mais ser prorrogado.', 400);
@@ -1432,6 +1497,7 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
       documents: update.documents as OnboardingDocument[],
       asoApproved: asoDocument.status === 'approved',
       publicFormAnswers: process.publicFormAnswers,
+      ctpsMissing: onboardingCtpsBlocksAdvance(process),
     });
     if (missing.length === 0) {
       update.currentStage = 'accountant';
@@ -1443,11 +1509,70 @@ export const PATCH = secureRoute({ contract: patchContract, enforcer: patchEnfor
   await hrDbAdmin.runTransaction(async (tx) => {
     const current = await tx.get(ref);
     assertOnboardingMutationScope(access, current.data() ?? {});
+    if (onboardingActionRequiresSameVersion(action)
+      && (!current.updateTime || !snap.updateTime?.isEqual(current.updateTime))) {
+      throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de continuar.' });
+    }
     if (current.get('status') === 'cancelled' || action === 'cancel' && current.get('status') === 'completed') throw new AppError({ code: 'ONBOARDING_STATE_CHANGED', kind: 'CONFLICT', safeMessage: 'O processo mudou. Atualize a tela antes de continuar.' });
     tx.set(ref, update, { merge: true });
+    if (action === 'allow_document_resubmission') {
+      tx.create(ref.collection('audit').doc(), {
+        action: 'DOCUMENT_RESUBMISSION_AUTHORIZED',
+        actorId: access.decoded.uid,
+        documentIds: update.documentResubmissionIds,
+        expiresAt: update.publicTokenExpiresAt,
+        at: now,
+      });
+    }
+    if (action === 'resend_public_link' && update.publicToken) {
+      // O token antigo continua registrado para o descarte alcançar os arquivos enviados por ele.
+      const previousToken = String(process.publicToken);
+      const subject = processSubjectRef({ ...process, id });
+      tx.set(ref.collection('documentStorageScopes').doc(onboardingObjectKey(previousToken)), {
+        subjectKeys: subject ? [subjectKey(subject)] : [],
+        prefix: `hr/onboarding/${previousToken}/`,
+        onboardingId: id,
+        createdAt: now,
+      }, { merge: true });
+      tx.create(ref.collection('audit').doc(), {
+        action: 'PUBLIC_LINK_RENEWED',
+        actorId: access.decoded.uid,
+        previousTokenHash: onboardingObjectKey(previousToken),
+        expiresAt: update.publicTokenExpiresAt,
+        at: now,
+      });
+    }
     if (action === 'cancel') tx.set(ref.collection('audit').doc(), { action: 'ADMISSION_DOCUMENT_DISCARD_REQUESTED', actorId: access.decoded.uid, actorKeys: [subjectKey({ namespace: 'main.users', id: access.decoded.uid })], at: now });
   });
   if (action === 'cancel') await discardCancelledOnboardingDocuments(id, access.decoded.uid, (process) => assertOnboardingMutationScope(access, process));
+  if (action === 'allow_document_resubmission') {
+    const subject = processSubjectRef({ ...process, id });
+    const email = await sendOnboardingDocumentReturnEmail({
+      onboardingId: id,
+      subjectKeys: subject ? [subjectKey(subject)] : [],
+      recipient: normalizeEmail(process.candidateEmail),
+      candidateName: asString(process.candidateName) ?? 'candidato(a)',
+      token: String(update.publicToken),
+      expiresAt: String(update.publicTokenExpiresAt),
+      items: returnItems,
+    });
+    await ref.set({ documentResubmissionEmail: { ...email, at: new Date().toISOString() } }, { merge: true });
+  }
+
+  if (action === 'resend_public_link' || action === 'allow_identity_correction') {
+    const subject = processSubjectRef({ ...process, id });
+    const recipient = normalizeEmail(process.candidateEmail);
+    const email = await sendOnboardingLinkEmail({
+      onboardingId: id,
+      subjectKeys: subject ? [subjectKey(subject)] : [],
+      recipient,
+      candidateName: asString(process.candidateName) ?? 'candidato(a)',
+      token: String(update.publicToken ?? process.publicToken),
+      expiresAt: String(update.publicTokenExpiresAt ?? onboardingPublicLinkExpiresAt(process)?.toISOString()),
+      kind: action === 'allow_identity_correction' || asRecord(process.identityCorrection).status === 'authorized' ? 'correction' : 'invite',
+    });
+    await ref.set({ publicLinkEmail: { ...email, recipient, at: new Date().toISOString() } }, { merge: true });
+  }
 
   await logAction({
     user_id: access.decoded.uid,

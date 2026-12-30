@@ -3807,6 +3807,34 @@
       ]
     },
     {
+      "collectionGroup": "publicDrafts",
+      "fieldPath": "subjectKeys",
+      "indexes": [
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "documentExtractions",
+      "fieldPath": "subjectKeys",
+      "indexes": [
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
       "collectionGroup": "documentFiles",
       "fieldPath": "subjectKeys",
       "indexes": [

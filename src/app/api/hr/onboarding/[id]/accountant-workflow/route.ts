@@ -1,4 +1,5 @@
 import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
+import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
 import { assertOnboardingAttachmentScope } from "@/lib/hr/onboarding-attachment-scope.server";
 import { secureRoute } from "@/lib/security/secure-route.server";
 import { defineSecurityContract } from "@/lib/security/route-contract";
@@ -397,7 +398,7 @@ export const PATCH = secureRoute({ contract: updateContract, enforcer: updateEnf
     }
     const documents = Array.isArray(process.documents) ? process.documents as OnboardingDocument[] : [];
     const aso = record(record(process.asoWorkflow).asoDocument);
-    const missing = missingAccountantPrerequisites({ documents, asoApproved: text(aso.status) === 'approved', publicFormAnswers: process.publicFormAnswers });
+    const missing = missingAccountantPrerequisites({ documents, asoApproved: text(aso.status) === 'approved', publicFormAnswers: process.publicFormAnswers, ctpsMissing: onboardingCtpsBlocksAdvance(process) });
     if (missing.length) return NextResponse.json({ error: `O pacote ainda não pode ser enviado. Falta: ${missing.join('; ')}.` }, { status: 409 });
     const form = await latestForm(id, workflow); const validation = record(workflow.formValidation);
     if (!form || text(validation.documentId) !== form.id) return NextResponse.json({ error: 'Valide a versão atual do formulário antes do envio.' }, { status: 409 });

@@ -1,6 +1,7 @@
+import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
 import type { OnboardingDocument, OnboardingProcess, PjOnboardingStepId } from '@/types';
 import { PJ_ONBOARDING_STEP_LABELS, PJ_ONBOARDING_STEP_ORDER } from '@/features/hr/onboarding-pj/core';
-import { applicableOnboardingDocuments } from '@/features/hr/onboarding/document-applicability';
+import { applicableOnboardingDocuments, isOnboardingDocumentRequired } from '@/features/hr/onboarding/document-applicability';
 import { DEFAULT_ONBOARDING_STAGES } from '@/lib/recruitment-onboarding';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -103,11 +104,7 @@ function requiredDocuments(process: OnboardingProcess) {
   return applicableOnboardingDocuments(
     process.documents ?? [],
     process.publicFormAnswers,
-  ).filter(document => (
-    document.required !== false
-    && document.id !== 'aso_admission'
-    && document.documentTypeCode !== 'ASO_ADMISSION'
-  ));
+  ).filter(isOnboardingDocumentRequired);
 }
 
 function documentHasFile(document: OnboardingDocument) {
@@ -271,7 +268,7 @@ function resolveCltStatus(process: OnboardingProcess, now: Date) {
   const signatureFailure = signatures.find(document => ['generation_failed', 'generation_blocked', 'send_failed', 'delivery_failed', 'rejected'].includes(document.status ?? ''));
 
   if (onboardingPublicLinkIsExpired(process, now) && !process.publicFormSubmittedAt) {
-    return status(process, 'blocked', 'Link de formalização expirado', 'O RH precisa prorrogar ou reabrir o acesso da pessoa.', 'rh', now);
+    return status(process, 'blocked', 'Link de formalização expirado', 'O RH precisa prorrogar o prazo ou enviar um novo link à pessoa.', 'rh', now);
   }
   if (
     signatureFailure
@@ -325,11 +322,20 @@ function resolveCltStatus(process: OnboardingProcess, now: Date) {
     return status(process, 'hr_action', 'RH precisa iniciar a conferência', 'Os dados e documentos foram recebidos.', 'rh', now);
   }
   if (stage === 'document_review') {
+    if (rejected.length > 0 && process.publicFormSubmittedAt && process.employmentRelationshipType !== 'pj' && !process.documentResubmissionIds
+      && (process.identityCorrection as { status?: unknown } | undefined)?.status !== 'authorized') {
+      return status(process, 'hr_action', 'RH precisa devolver os documentos', `${rejected.length} item${rejected.length === 1 ? '' : 's'} reprovado${rejected.length === 1 ? '' : 's'} ainda não ${rejected.length === 1 ? 'foi devolvido' : 'foram devolvidos'} à pessoa.`, 'rh', now);
+    }
     if (rejected.length > 0) {
       return status(process, 'waiting_person', 'Aguardando correção de documentos', `${rejected.length} item${rejected.length === 1 ? '' : 's'} devolvido${rejected.length === 1 ? '' : 's'} para correção.`, 'person', now);
     }
     if (pendingReview.length > 0) {
       return status(process, 'hr_action', 'RH precisa revisar documentos', `${pendingReview.length} documento${pendingReview.length === 1 ? '' : 's'} aguarda${pendingReview.length === 1 ? '' : 'm'} aprovação.`, 'rh', now);
+    }
+    if (process.publicFormSubmittedAt && onboardingCtpsMissing(process)) {
+      return process.documentResubmissionIds
+        ? status(process, 'waiting_person', 'Aguardando número e série da CTPS', 'A pessoa recebeu o pedido por e-mail.', 'person', now)
+        : status(process, 'hr_action', 'RH precisa pedir número e série da CTPS', 'São obrigatórios e ainda não foram informados.', 'rh', now);
     }
     if (aso?.asoDocument?.storagePath && aso.asoDocument.status !== 'approved') {
       return status(process, 'hr_action', 'RH precisa revisar o ASO', 'O documento do exame foi recebido e aguarda decisão.', 'rh', now);

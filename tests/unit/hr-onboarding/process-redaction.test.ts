@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { DOCUMENT_ANALYSIS_UNAVAILABLE } from '@/lib/hr/employee-document-options';
 import { redactOnboardingProcess } from '@/features/hr/onboarding/process-redaction.server';
 import { defaultGuestPermissions, type PermissionSet } from '@/types';
 
@@ -20,6 +21,7 @@ test('a leitura pontual aplica a mesma proteção de documentos e dados sensíve
     documents: [{
       id: 'identity',
       fileUrl: 'https://storage/document',
+      filePath: 'hr/onboarding/synthetic-token/identity.pdf',
       hashSha256: 'hash',
       extractedFields: { cpf: '12345678900' },
       fieldConfidences: { cpf: 0.99 },
@@ -33,6 +35,7 @@ test('a leitura pontual aplica a mesma proteção de documentos e dados sensíve
   assert.equal('publicToken' in result, false);
   assert.equal((result.publicFormAnswers as Record<string, unknown>).cpf, undefined);
   assert.equal((result.documents as Array<Record<string, unknown>>)[0].fileUrl, undefined);
+  assert.equal((result.documents as Array<Record<string, unknown>>)[0].filePath, undefined);
   assert.equal((result.documents as Array<Record<string, unknown>>)[0].extractedFields, undefined);
   assert.equal((result.documents as Array<Record<string, unknown>>)[0].aiAnalysis, undefined);
 });
@@ -45,4 +48,22 @@ test('mantém o arquivo quando o perfil possui visualização documental', () =>
   }));
 
   assert.equal((result.documents as Array<Record<string, unknown>>)[0].fileUrl, 'https://storage/document');
+});
+
+test('remove detalhes e percentuais de falhas antigas mesmo para quem pode revisar documentos', () => {
+  const result = redactOnboardingProcess({
+    documents: [{
+      id: 'ctps', status: 'rejected',
+      aiAnalysis: { provider: 'local_fallback', status: 'fallback', documentTypeConfidence: 0.35,
+        issues: ['Mensagem interna do provedor'], warnings: ['UNKNOWN_DOCUMENT'] },
+    }],
+  }, accessWith(permissions => {
+    permissions.hr.formalization.documents.view = true;
+  }));
+
+  const [document] = result.documents as Array<{ status: string; aiAnalysis: { issues: string[]; warnings: string[]; documentTypeConfidence: number | null } }>;
+  assert.equal(document.status, 'rejected');
+  assert.deepEqual(document.aiAnalysis.issues, [DOCUMENT_ANALYSIS_UNAVAILABLE]);
+  assert.deepEqual(document.aiAnalysis.warnings, []);
+  assert.equal(document.aiAnalysis.documentTypeConfidence, null);
 });
