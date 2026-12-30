@@ -1,3 +1,7 @@
+import { onboardingCtpsMissing } from "@/lib/hr/onboarding-ctps";
+import { applicableOnboardingDocuments, isOnboardingDocumentRequired, isRetiredOnboardingDocument } from "@/features/hr/onboarding/document-applicability";
+import type { OnboardingDocument } from "@/types";
+
 export const ONBOARDING_PUBLIC_LINK_TTL_HOURS = 72;
 export const ONBOARDING_PUBLIC_LINK_EXTENSION_HOURS = 24;
 export const ONBOARDING_PUBLIC_FORM_SUBMITTED_MESSAGE =
@@ -68,4 +72,71 @@ export function extendOnboardingPublicLink(data: PublicLinkData, now = new Date(
   const currentExpiry = onboardingPublicLinkExpiresAt(data);
   const base = currentExpiry && currentExpiry.getTime() > now.getTime() ? currentExpiry : now;
   return addHours(base, ONBOARDING_PUBLIC_LINK_EXTENSION_HOURS).toISOString();
+}
+
+type DocumentResubmissionProcess = PublicLinkData & {
+  employmentRelationshipType?: unknown;
+  status?: unknown;
+  currentStage?: unknown;
+  documentDiscard?: unknown;
+  documentResubmissionIds?: unknown;
+  documents?: unknown;
+  publicFormAnswers?: unknown;
+};
+
+/** Convite vencido sem envio: o RH gera um link novo, sem recriar a integração. */
+export function onboardingInviteRenewable(process: DocumentResubmissionProcess, now = new Date()) {
+  return process.employmentRelationshipType !== "pj" && !isOnboardingDocumentResubmission(process)
+    && !process.publicFormSubmittedAt && !process.publicTokenClosedAt && !process.documentDiscard
+    && process.status !== "cancelled" && process.status !== "completed"
+    && onboardingPublicLinkExpired(process, now);
+}
+
+/** O que o RH pode devolver à pessoa: reprovados e obrigatórios que ainda faltam. */
+export function onboardingDocumentsToReturn(process: DocumentResubmissionProcess) {
+  if (
+    !process.publicFormSubmittedAt || process.employmentRelationshipType === "pj"
+    || process.currentStage !== "document_review" || process.documentDiscard
+    || process.status === "cancelled" || process.status === "completed"
+    || !Array.isArray(process.documents)
+  ) return [];
+  return applicableOnboardingDocuments(process.documents as OnboardingDocument[], process.publicFormAnswers).filter(
+    document => !isRetiredOnboardingDocument(document) && document.id !== "aso_admission" && document.documentTypeCode !== "ASO_ADMISSION"
+      && (document.status === "rejected" || document.status === "pending" && isOnboardingDocumentRequired(document)),
+  );
+}
+
+function onboardingReturnEligible(process: DocumentResubmissionProcess) {
+  return Boolean(process.publicFormSubmittedAt) && process.employmentRelationshipType !== "pj"
+    && process.currentStage === "document_review" && !process.documentDiscard
+    && process.status !== "cancelled" && process.status !== "completed";
+}
+
+/** Falta número ou série da CTPS e o processo ainda permite pedir. */
+export function onboardingCtpsReturnable(process: DocumentResubmissionProcess) {
+  return onboardingReturnEligible(process) && onboardingCtpsMissing(process);
+}
+
+/** Devolução em aberto, inclusive a que pede só número e série da CTPS. */
+/**
+ * Quem tem o e-mail recebe o link: numa admissão que já o tem, ele não muda ao salvar o candidato.
+ * Só a admissão sem endereço aceita um novo.
+ */
+export function keptOnboardingEmail(current: unknown, ...fallbacks: unknown[]) {
+  return [current, ...fallbacks].find(value => typeof value === "string" && value.trim()) as string | undefined ?? null;
+}
+
+export function onboardingResubmissionOpen(process: DocumentResubmissionProcess, now = new Date()) {
+  if (!Array.isArray(process.documentResubmissionIds) || process.publicTokenClosedAt || onboardingPublicLinkExpired(process, now)) return false;
+  return allowedOnboardingResubmissionDocuments(process, now).length > 0 || onboardingCtpsReturnable(process);
+}
+
+export function isOnboardingDocumentResubmission(process: DocumentResubmissionProcess) {
+  return process.documentResubmissionIds != null;
+}
+
+export function allowedOnboardingResubmissionDocuments(process: DocumentResubmissionProcess, now = new Date()) {
+  const ids = process.documentResubmissionIds;
+  if (!Array.isArray(ids) || process.publicTokenClosedAt || onboardingPublicLinkExpired(process, now)) return [];
+  return onboardingDocumentsToReturn(process).filter(document => ids.includes(document.id));
 }

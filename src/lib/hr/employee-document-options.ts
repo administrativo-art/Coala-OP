@@ -800,3 +800,20 @@ export function isEmployeeDocumentCategory(value: string): value is EmployeeDocu
 export function isEmployeeDocumentType(category: EmployeeDocumentCategoryId, value: string) {
   return EMPLOYEE_DOCUMENT_TYPES_BY_CATEGORY[category].includes(value);
 }
+
+export const DOCUMENT_ANALYSIS_UNAVAILABLE = "Não foi possível concluir a análise automática. Confira o arquivo manualmente antes de decidir.";
+
+export const ONBOARDING_REJECTION_REASONS = [
+  "Documento ilegível ou cortado",
+  "Documento incorreto",
+  "Documento vencido",
+  "Dados divergentes do formulário",
+];
+
+/** Só os motivos padronizados são mostrados à pessoa; outras anotações são internas. */
+export function onboardingReturnReason(document: { status?: string; note?: string | null }) {
+  if (document.status !== "rejected") return "Ainda não recebemos este documento.";
+  return document.note && ONBOARDING_REJECTION_REASONS.includes(document.note)
+    ? document.note
+    : "Envie uma nova cópia legível e completa.";
+}

@@ -5,7 +5,7 @@ import { hrDbAdmin } from '@/lib/firebase-rh-admin';
 import { secureRoute } from '@/lib/security/secure-route.server';
 import { candidateRoute } from '@/features/hr/lib/candidate-route.server';
 import { logAction } from '@/lib/log-action';
-import { createOnboardingPublicLinkWindow } from '@/lib/hr/onboarding-public-link';
+import { createOnboardingPublicLinkWindow, keptOnboardingEmail } from '@/lib/hr/onboarding-public-link';
 import { dbAdmin } from '@/lib/firebase-admin';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
 import { sendTrackedIntegrationCommunication } from '@/lib/email/integration-communications';
@@ -339,7 +339,10 @@ export const PATCH = secureRoute(candidateRoute("PATCH"), async ({security}) => 
     await onboardingRef.set({
       candidateId: id,
       candidateName: candidateUpdatePatch.name ?? before.name ?? null,
-      candidateEmail: candidateUpdatePatch.email ?? before.email ?? null,
+      // O link segue só por este endereço; trocá-lo entregaria o formulário a outra caixa.
+      candidateEmail: keptOnboardingEmail(existingOnboarding.candidateEmail, candidateUpdatePatch.email, before.email),
+      // Sem a empresa, a integração não aparece nem aceita reenvio ou devolução.
+      workspaceId: existingOnboarding.workspaceId ?? access.workspace_id,
       applicationId: latestApplicationId ?? null,
       jobOpeningId: candidateUpdatePatch.jobOpeningId ?? before.jobOpeningId ?? null,
       jobRoleId: candidateUpdatePatch.jobRoleId ?? before.jobRoleId ?? null,
@@ -358,7 +361,8 @@ export const PATCH = secureRoute(candidateRoute("PATCH"), async ({security}) => 
       source: 'recruitment',
       integrationV2,
       probationV2,
-      publicToken,
+      // Só grava quando ainda não existe: regravar desfaria um link novo gerado nesse intervalo.
+      ...(existingOnboarding.publicToken ? {} : { publicToken }),
       ...(publicLinkWindow ?? {}),
       status: existingOnboarding.status ?? 'collecting_documents',
       currentStage: existingOnboarding.currentStage ?? 'documents',

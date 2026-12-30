@@ -1691,6 +1691,14 @@ export type OnboardingProcess = {
   publicTokenClosedAt?: string | null;
   publicTokenExpiresAt?: string | null;
   publicTokenExtensionUsed?: boolean;
+  /** O link de pessoa física não é entregue ao RH; este campo só diz se ele existe. */
+  hasPublicLink?: boolean;
+  /** Calculado pelo servidor antes de ocultar dados sensíveis. */
+  ctpsMissing?: boolean;
+  publicLinkEmail?: { status: 'accepted' | 'failed'; at: string; communicationId?: string | null; recipient?: string } | null;
+  documentResubmissionEmail?: { status: 'accepted' | 'failed'; at: string; communicationId?: string | null } | null;
+  publicDraftProgress?: { saved: number; total: number | null; at: string } | null;
+  documentResubmissionIds?: string[] | null;
   publicTokenExtendedAt?: string | null;
   publicTokenExtendedBy?: string | null;
   publicFormAnswers?: Record<string, unknown>;
