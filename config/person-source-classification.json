@@ -25,6 +25,8 @@
     "feeAutoPendingMonths",
     "financialAcquirerFeeBatches",
     "financialSystemState",
+    "pepperNotices",
+    "pepperReviews",
     "jobRoles",
     "kiosks",
     "pixRefundReviewDates",

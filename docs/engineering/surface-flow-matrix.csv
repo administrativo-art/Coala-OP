@@ -473,6 +473,10 @@ api,src/app/api/jobs/cash-deposits/reconcile/route.ts,,docs/engineering/runtime-
 api,src/app/api/jobs/documents/retention-reconcile/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/jobs/financial-budgets/generate/route.ts,,docs/engineering/flows/financial-budgets.md,Orcamentos na main; conferir escopo por acao e gatilho.
 api,src/app/api/jobs/financial-inbox/maintenance/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
+api,src/app/api/jobs/financial-inbox/pepper/route.ts,,docs/engineering/flows/financial-inbox.md,Valida a identidade do agendador e executa Pepper no modo configurado para cobranças elegíveis.
+function,functions/src/financial-pepper-job.ts,financialInboxPepper,docs/engineering/runtime-surfaces.md,Aciona o tratamento diário da Caixa de Cobranças com Pepper às 08h.
+api,src/app/api/mobile/pepper/reviews/route.ts,,docs/engineering/flows/financial-inbox.md,Lista e recebe respostas de rateio no Coala Go com atestação e alçada financeira na unidade.
+api,src/app/api/settings/inter-notification-recipient/route.ts,,docs/engineering/flows/financial-inbox.md,Consulta e registra a conta elegível designada para o aviso de revisão de pagamento.
 api,src/app/api/jobs/inter/cobrancas/reconcile/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/jobs/inter/reconcile/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/jobs/inter/statements/sync/route.ts,,docs/engineering/runtime-surfaces.md,Destino de investigacao; conferir metodo e ramo no handler.

@@ -1,6 +1,7 @@
 import { paymentRequestDisplayStatus, stageGroup } from "./presentation";
 import type { BankPaymentRequest, BankPaymentRequestStatus } from "./types";
-import { financialMonthKey, isValidFinancialDateIso } from "../lib/financial-dates";
+import { financialDateKey, isValidFinancialDateIso } from "../lib/financial-dates";
+import { expenseValueForResultCenter } from "../lib/expense-rateio";
 
 /** Statuses that still wait for the person; the home reads only these, however old they are. */
 export const MOBILE_SEND_STATUSES: BankPaymentRequestStatus[] = ["draft", "awaiting_financial_authorization", "ready_to_submit"];
@@ -51,6 +52,56 @@ export function mobileExpenseContext(expense: Record<string, unknown>): MobileEx
   };
 }
 
+export function mobileAsoRequestedOn(request: Pick<BankPaymentRequest, "sourceType" | "createdAt">) {
+  if (request.sourceType !== "aso") return null;
+  return isValidFinancialDateIso(request.createdAt) ? request.createdAt : financialDateKey(request.createdAt);
+}
+
+export function mobileLinkedExpense(
+  expenseId: string,
+  expense: Record<string, unknown>,
+  unitName: string | null,
+  installmentNumber: number | null | undefined,
+) {
+  const rows = (input: unknown): Record<string, unknown>[] => Array.isArray(input)
+    ? input.filter((row) => row !== null && typeof row === "object") : [];
+  const totalValue = typeof expense.totalValue === "number" && Number.isFinite(expense.totalValue)
+    ? expense.totalValue : null;
+  const installments = rows(expense.installments);
+  const installment = installmentNumber && installments.length > 1
+    && installments.some((row) => row.number === installmentNumber)
+    ? { number: installmentNumber, count: installments.length } : null;
+  const allocations = rows(expense.apportionments).flatMap((row) => {
+    const resultCenter = text(row.resultCenter) ?? text(row.resultCenterName);
+    const percentage = row.percentage;
+    return resultCenter && typeof percentage === "number" && Number.isFinite(percentage) && percentage >= 0
+      ? [{ resultCenter, percentage }] : [];
+  });
+  const accountAllocations = rows(expense.accountAllocations).flatMap((row) => {
+    const accountPlanId = text(row.accountPlanId);
+    return accountPlanId && typeof row.amount === "number" ? [{ accountPlanId, amount: row.amount }] : [];
+  });
+  const splitByCenter = new Map<string, number>();
+  for (const row of allocations) {
+    splitByCenter.set(row.resultCenter, (splitByCenter.get(row.resultCenter) ?? 0) + row.percentage);
+  }
+  return {
+    reference: expenseId,
+    category: text(expense.accountPlanName),
+    unitName,
+    referenceCenter: text(expense.referenceResultCenterName) ?? text(expense.resultCenterName) ?? text(expense.resultCenter),
+    totalValue,
+    installment,
+    allocations: expense.isApportioned === true && expense.hasPersonAllocations !== true
+      ? [...splitByCenter].map(([name, percentage]) => ({
+        name, percentage,
+        amount: totalValue === null ? null : expenseValueForResultCenter({
+          totalValue, isApportioned: true, apportionments: allocations, accountAllocations,
+        }, name),
+      })) : [],
+  };
+}
+
 const ORIGIN: Record<string, string> = {
   financial_inbox: "Caixa de cobranças", expense_boleto: "Despesa", expense_pix: "Despesa", expense_supplier_pix: "Despesa",
   termination: "Rescisão", aso: "ASO", document_receipt: "Recibo de documento", generated_receipt: "Recibo", vacation: "Férias",
@@ -75,9 +126,7 @@ export function toMobilePayment(request: BankPaymentRequest, context?: MobileExp
   const beneficiary = request.beneficiarySnapshot;
   const barcode = request.barcodeSnapshot;
   const pix = request.pixCopyPasteSnapshot;
-  const asoIssueMonth = request.sourceType === "aso"
-    ? isValidFinancialDateIso(request.createdAt) ? request.createdAt.slice(0, 7) : financialMonthKey(request.createdAt)
-    : null;
+  const asoIssueMonth = mobileAsoRequestedOn(request)?.slice(0, 7) ?? null;
   return {
     id: request.id,
     group: mobileGroup(request),

@@ -60,7 +60,7 @@ export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
   // The home screen only counts: it does not pay for the expense reads.
   const [contexts, names] = openOnly ? [new Map(), new Map()] : await Promise.all([
     canViewMobileExpense(security.actor)
-      ? loadMobileExpenseContexts(requests.map((request) => request.expenseId), security.actor.workspace_id) : new Map(),
+      ? loadMobileExpenseContexts(requests.map((request) => request.expenseId), security.actor) : new Map(),
     loadMobilePayeeNames(requests, security.actor.workspace_id)]);
   return NextResponse.json(
     // At a limit something may be missing: the app says so and never claims "em dia".

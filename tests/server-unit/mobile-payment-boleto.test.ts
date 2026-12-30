@@ -13,15 +13,22 @@ const request = (extra: Record<string, unknown> = {}) => ({ id: "expense_boleto_
   amount: 10, barcodeSnapshot: { code: LINE, dueDate: "2099-01-10", scheduledFor: "2099-01-10", beneficiaryDocument: "22222222000122" }, ...extra }) as unknown as BankPaymentRequest;
 
 function harness() {
-  const state = { inter: true, bank: [] as Record<string, unknown>[], bankError: false,
+  const state = { inter: true, bank: [] as Record<string, unknown>[], bankError: false, expenseUnit: "unit_a", inboxUnit: "unit_a", inboxExpenseId: "e1",
     attachments: [] as Record<string, unknown>[], stored: { workspaceId: "w", storagePath: "p.pdf", sha256: "", barcode: LINE } as Record<string, unknown> };
   const load = serverModuleLoader({
     "firebase-admin/storage": { getStorage: () => ({ bucket: () => ({ file: () => ({ download: async () => [Buffer.from("pdf")] }) }) }) },
-    "@/features/financial/inbox/repository.server": { getFinancialInboxMessage: async () => ({ workspaceId: "w", attachments: state.attachments }) },
+    "@/features/financial/inbox/repository.server": { getFinancialInboxMessage: async () => ({
+      workspaceId: "w", linkedExpenseId: state.inboxExpenseId, unitId: state.inboxUnit, attachments: state.attachments,
+    }) },
     "@/lib/firebase-admin": { adminApp: {} },
     "@/lib/firebase-client-config": { firebaseClientConfig: { storageBucket: "b" } },
     // Only reads exist here: any write would throw.
-    "@/lib/firebase-financial-admin": { financialDbAdmin: { collection: () => ({ doc: () => ({ get: async () => ({ get: (key: string) => state.stored[key] }) }) }) } },
+    "@/lib/firebase-financial-admin": { financialDbAdmin: {
+      collection: () => ({ doc: () => ({ get: async () => ({ get: (key: string) => state.stored[key] }) }) }),
+      getAll: async () => [{ data: () => ({ workspaceId: "w", unitId: state.expenseUnit }) }],
+    } },
+    "@/lib/workspace": { WORKSPACE_ID: "w" },
+    "@/lib/observability/app-error": { AppError: Error },
     "@/lib/integrations/inter/barcode-payments.server": {
       findInterBarcodePaymentsByCode: async () => { if (state.bankError) throw new Error(`token ${LINE}`); return state.bank; },
       mapInterBarcodeStatus: (status: string) => status === "CANCELADO" ? "rejected" : "scheduled",
@@ -33,7 +40,10 @@ function harness() {
   return { state, module: load("src/features/financial/payment-requests/mobile-boleto.server.ts") as typeof Boleto };
 }
 
-const actor = (financial: Record<string, unknown>) => ({ workspace_id: "w", isDefaultAdmin: false, permissions: { financial } }) as unknown as ServerUserContext;
+const actor = (financial: Record<string, unknown>) => ({
+  workspace_id: "w", isDefaultAdmin: false, permissions: { financial },
+  userDoc: { unitAccessScope: "selected", unitAccessUnitIds: ["unit_a"] },
+}) as unknown as ServerUserContext;
 
 test("consulta do boleto no Inter: livre, encontrado ou inconclusiva, sem linha digitável na resposta", async () => {
   const { state, module } = harness();
@@ -60,6 +70,9 @@ test("PDF do boleto: cada origem pede a sua permissão e nunca escolhe arquivo n
   const expenses = actor({ view: true, expenses: { view: true } });
   const inbox = actor({ view: true, inbox: { view: true } });
   assert.equal((await module.loadMobileBoletoDocument(request(), expenses))?.storagePath, "p.pdf");
+  state.expenseUnit = "unit_b";
+  assert.equal(await module.loadMobileBoletoDocument(request(), expenses), null);
+  state.expenseUnit = "unit_a";
   assert.equal(await module.loadMobileBoletoDocument(request(), inbox), null);
   state.stored.barcode = "1".repeat(47);
   assert.equal(await module.loadMobileBoletoDocument(request(), expenses), null);
@@ -72,6 +85,12 @@ test("PDF do boleto: cada origem pede a sua permissão e nunca escolhe arquivo n
     extractedHints: barcode ? { barcode } : null });
   state.attachments = [pdf("boleto-velho.pdf", "1".repeat(47)), pdf("anexo.pdf", LINE)];
   assert.equal((await module.loadMobileBoletoDocument(fromInbox, inbox))?.storagePath, "anexo.pdf.path");
+  state.inboxUnit = "unit_b";
+  assert.equal(await module.loadMobileBoletoDocument(fromInbox, inbox), null);
+  state.inboxUnit = "unit_a";
+  state.inboxExpenseId = "e2";
+  assert.equal(await module.loadMobileBoletoDocument(fromInbox, inbox), null);
+  state.inboxExpenseId = "e1";
   assert.equal(await module.loadMobileBoletoDocument(fromInbox, expenses), null);
   // A single PDF or a "boleto" name is not enough without the same line.
   state.attachments = [pdf("boleto.pdf")];

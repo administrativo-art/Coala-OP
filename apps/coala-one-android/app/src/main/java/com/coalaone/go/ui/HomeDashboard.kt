@@ -83,6 +83,9 @@ fun homeTodos(modules: Modules?, today: HomeToday, payroll: List<HomeTodo>, pend
     if (modules?.payments == true && today.paymentsToSend > 0)
         add(HomeTodo("payments", if (today.paymentsToSend == 1) "1 pagamento a enviar" else "${today.paymentsToSend} pagamentos a enviar",
             paymentMoney(today.paymentsToSendTotal), "payments"))
+    if (modules?.pepperReviews == true && today.pepperReviewCount > 0)
+        add(HomeTodo("pepper", if (today.pepperReviewCount == 1) "1 cobrança precisa de resposta" else "${today.pepperReviewCount} cobranças precisam de resposta",
+            "Conferir na Caixa de cobranças", "pepper/reviews", warm = true))
     val receipts = today.repositions ?: 0
     if (modules?.repositionReceipt == true && receipts > 0)
         add(HomeTodo("receive", if (receipts == 1) "1 entrega a receber" else "$receipts entregas a receber", "Reposição", "receive"))
@@ -123,6 +126,7 @@ fun homeTodoState(modules: Modules?, profileUnavailable: Boolean, today: HomeTod
         modules.repositionReceipt to today.repositionsAvailable,
         modules.stockCount to today.countsAvailable,
         modules.payments to today.paymentsAvailable,
+        modules.pepperReviews to today.pepperReviewsAvailable,
         payrollApplies to payrollLoaded.takeIf { it },
     ).filter { it.first }.map { it.second }
     return when {
@@ -193,7 +197,8 @@ fun menuAreas(modules: Modules?, showPayroll: Boolean): List<MenuArea> = listOf(
     "Operacional" to listOf(
         Triple(modules?.localPurchase == true, "Compra local", "purchase"), Triple(modules?.repositionReceipt == true, "Recebimento", "receive"),
         Triple(modules?.stockCount == true, "Contagem de estoque", "count")),
-    "Financeiro" to listOf(Triple(modules?.payments == true, "Pagamentos", "payments")),
+    "Financeiro" to listOf(Triple(modules?.payments == true, "Pagamentos", "payments"),
+        Triple(modules?.pepperReviews == true, "Pendências da Caixa", "pepper/reviews")),
     "Comercial" to listOf(Triple(modules?.goals == true, "Metas", "goals")),
     "Marketing" to listOf(Triple(modules?.signage == true, "Signage", "signage")),
 ).mapNotNull { (name, all) ->

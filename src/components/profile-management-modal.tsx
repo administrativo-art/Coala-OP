@@ -532,6 +532,14 @@ export function ProfileManagementModal({ open, onOpenChange, canEdit, initialAct
                                 defaultValue={['app-local-purchase']}
                                 className="w-full rounded-ds-btn-lg border border-ds-border bg-ds-surface px-4"
                               >
+                                <AccordionItem value="app-notifications">
+                                  <AccordionTrigger className="flex items-center justify-between border-b py-4 text-lg font-semibold">
+                                    Notificações
+                                  </AccordionTrigger>
+                                  <AccordionContent className="space-y-2 p-1 pt-4">
+                                    {renderPermissionSwitch("permissions.notifications.pepperPending" as any, "Pendências da Caixa de cobranças", "Avisa quem pode responder à Pepper nas próprias unidades. A permissão para resolver a pendência é conferida separadamente.")}
+                                  </AccordionContent>
+                                </AccordionItem>
                                 <AccordionItem value="app-local-purchase">
                                   <AccordionTrigger className="flex items-center justify-between border-b py-4 text-lg font-semibold">
                                     <div className="flex items-center"><ShoppingCart className="mr-2 h-5 w-5" /> Compra local</div>
@@ -548,6 +556,7 @@ export function ProfileManagementModal({ open, onOpenChange, canEdit, initialAct
                                   </AccordionTrigger>
                                   <AccordionContent className="space-y-2 p-1 pt-4">
                                     {renderPermissionSwitch("permissions.app.stockCount.perform" as any, "Contar estoque", "Permite iniciar, salvar e concluir a contagem de estoque das unidades do usuário pelo aplicativo.")}
+                                    {renderPermissionSwitch("permissions.app.pepperReviews.respond" as any, "Resolver pendências da Caixa", "Libera o formulário de resposta no Coala Go para quem tem as permissões financeiras da Caixa.")}
                                     {renderPermissionSwitch("permissions.app.reposition.receive" as any, "Recebimento", "Permite conferir e registrar o recebimento das reposições enviadas para as unidades do usuário. As demais etapas da reposição continuam só no sistema.")}
                                   </AccordionContent>
                                 </AccordionItem>

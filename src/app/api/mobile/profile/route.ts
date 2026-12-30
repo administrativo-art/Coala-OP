@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { mobileProfile } from "@/features/collaborator-schedule/mobile-schedule.server";
 import { canViewMobilePayments } from "@/features/financial/payment-requests/mobile-view";
+import { canRespondPepper } from "@/features/financial/inbox/pepper-review.server";
 import { requireUser, type ServerUserContext } from "@/lib/auth-server";
 import { AppError } from "@/lib/observability/app-error";
 import { defineSecurityEnforcer } from "@/lib/security/enforcer";
@@ -60,6 +61,7 @@ export const GET = secureRoute({ contract, enforcer }, async ({ security }) => {
       requests: collaborator && app?.requests?.create === true,
       // Consulta de pagamentos: as mesmas permissões financeiras da web, sem permissão nova no grupo app.
       payments: canViewMobilePayments(security.actor),
+      pepperReviews: !security.actor.viewAs && canRespondPepper(security.actor),
     },
   }, { headers: { "Cache-Control": "private, no-store" } });
 });

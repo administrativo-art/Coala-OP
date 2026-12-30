@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { pepperCase, pepperExpenseMatches, pepperRulesSchema, type PepperRule } from "../../src/features/financial/inbox/pepper-policy";
+import type { FinancialInboxMessage } from "../../src/features/financial/inbox/types";
+
+const barcode = "10491158171700010004400014406375415900000146798";
+const dueDate = "2027-01-05";
+const supplierCnpj = "11222333000181";
+const today = "2026-12-30";
+const linked = {
+  provider: "resend", senderDomain: "example.com", senderAuthentication: { status: "pass" },
+  status: "linked", linkedExpenseId: "expense", linkedExpenseInstallmentNumber: 1,
+  classification: { documentType: "charge", financeLikely: true, barcode, amountCents: 146798, dueDate,
+    competence: "2026-12", billingIdentity: { supplierTaxId: supplierCnpj, customerAccount: "123456" } },
+  attachments: [{ archiveStatus: "stored", sha256: "d".repeat(64), extractedHints: { barcode, dueDate, amountCents: 146798, supplierTaxId: supplierCnpj, customerAccount: "123456" } }],
+} as FinancialInboxMessage;
+const rule: PepperRule = {
+  id: "rule", unitId: "unit", supplierEntityId: "supplier", senderDomain: "example.com",
+  supplierCnpj, customerAccount: "123456", payer: { entityId: "payer", cnpj: "00000000000191", legalName: "Empresa de teste" },
+  accountPlanId: "account", description: "Cobrança de teste", schedulePayment: "due_date", referenceResultCenterId: "center", apportionments: [],
+  operations: ["prepare_linked", "link_expense", "reconcile_forecast", "create_expense"],
+  maxAmountCents: 150000, validFrom: today, validUntil: dueDate, approvedBy: "finance-admin",
+};
+
+test("a cobrança vinculada exige regra e cruza o boleto arquivado com o valor e a data", () => {
+  const rules = pepperRulesSchema.parse([rule]);
+  assert.equal(pepperCase(linked, today, rules)?.action, "prepare_linked");
+  assert.equal(pepperCase(linked, today, rules)?.rule?.id, "rule");
+  assert.equal(pepperCase({ ...linked, attachments: [] }, today, rules), null);
+  assert.equal(pepperCase({ ...linked, paymentRequestId: "request" }, today, rules), null);
+  assert.equal(pepperCase(linked, "2027-01-06", rules), null);
+  assert.equal(pepperCase(linked, today, [{ ...rule, customerAccount: "654321" }])?.rule, null);
+  assert.equal(pepperCase({ ...linked, senderAuthentication: undefined }, today, rules)?.rule, null);
+});
+
+test("a regra recusa duplicidade e rateio que não soma 100%", () => {
+  assert.equal(pepperRulesSchema.safeParse([rule, { ...rule, id: "copy" }]).success, false);
+  assert.equal(pepperRulesSchema.safeParse([{ ...rule, apportionments: [
+    { resultCenterId: "A", percentageBasisPoints: 3000 },
+    { resultCenterId: "B", percentageBasisPoints: 6000 },
+  ] }]).success, false);
+});
+
+test("previsão inequívoca é conciliável e ambiguidade nunca cria despesa", () => {
+  const pending = { ...linked, status: "suggestion_available", linkedExpenseId: null,
+    existingExpenseSuggestion: { status: "not_found" },
+    provisionSuggestion: { status: "suggested", confidence: "high", provisionExpenseId: "forecast",
+      provisionedAmountCents: 146798, billingIdentity: linked.classification.billingIdentity },
+  } as FinancialInboxMessage;
+  assert.equal(pepperCase(pending, today, [rule])?.action, "reconcile_forecast");
+  const newCharge = { ...pending, provisionSuggestion: { status: "not_found" },
+    creationSuggestion: { status: "suggested", missingFields: [] } } as unknown as FinancialInboxMessage;
+  assert.equal(pepperCase(newCharge, today, [rule])?.action, "create_expense");
+  const ambiguous = { ...newCharge, existingExpenseSuggestion: { status: "ambiguous" } } as unknown as FinancialInboxMessage;
+  assert.equal(pepperCase(ambiguous, today, [rule]), null);
+});
+
+test("o registro precisa coincidir nos centros, valores e percentuais já aprovados", () => {
+  const scoped = { ...rule, apportionments: [
+    { resultCenterId: "A", percentageBasisPoints: 3334 }, { resultCenterId: "B", percentageBasisPoints: 6666 },
+  ] };
+  const candidate = pepperCase(linked, today, [scoped])!;
+  const expense = { unitId: "unit", supplierId: "supplier", accountPlan: "account", referenceResultCenterId: "center",
+    competenceMonth: "2026-12", dueDate, totalValue: 1467.98, status: "pending",
+    installments: [{ number: 1, value: 1467.98, status: "pending" }],
+    apportionments: [{ resultCenterId: "A", percentage: 33.34 }, { resultCenterId: "B", percentage: 66.66 }],
+  };
+  assert.equal(pepperExpenseMatches(expense, scoped, candidate, "pending"), true);
+  assert.equal(pepperExpenseMatches({ ...expense, unitId: "other" }, scoped, candidate, "pending"), false);
+  assert.equal(pepperExpenseMatches({ ...expense, paymentRequestId: "order" }, scoped, candidate, "pending"), false);
+  assert.equal(pepperExpenseMatches({ ...expense, apportionments: [
+    { resultCenterId: "A", percentage: 50 }, { resultCenterId: "B", percentage: 50 },
+  ] }, scoped, candidate, "pending"), false);
+});

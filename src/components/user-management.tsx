@@ -83,6 +83,72 @@ function getAvatarUploadErrorMessage(error: unknown) {
 
 type CorporateDeviceRow = { id: string; status: string; model: string; androidVersion: string; appVersion: string; keySecurity: string; requestedAt: string | null; updatedAt: string | null };
 
+function InterNotificationRecipientPanel({ userId, firebaseUser }: {
+  userId: string;
+  firebaseUser: { getIdToken(forceRefresh?: boolean): Promise<string> } | null;
+}) {
+  const [setting, setSetting] = useState<{ uid: string | null; version: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!firebaseUser) return;
+    setMessage(null);
+    setBusy(true);
+    try {
+      const token = await firebaseUser.getIdToken();
+      const response = await fetch('/api/settings/inter-notification-recipient', {
+        headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+      });
+      if (!response.ok) throw new Error('Não foi possível consultar o destinatário.');
+      setSetting(await response.json());
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : 'Destinatário indisponível.');
+    } finally {
+      setBusy(false);
+    }
+  }, [firebaseUser]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function save() {
+    if (!firebaseUser || !setting) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const token = await firebaseUser.getIdToken();
+      const response = await fetch('/api/settings/inter-notification-recipient', {
+        method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uid: setting.uid === userId ? null : userId, expectedVersion: setting.version }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.error === 'string' ? result.error : 'Não foi possível salvar o destinatário.');
+      setSetting(result);
+      setMessage('Destinatário atualizado.');
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : 'Não foi possível salvar.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-ds-ink-muted">
+        {setting?.uid === userId ? 'Esta pessoa recebe o aviso do Inter.' : setting?.uid ? 'O aviso tem outro destinatário.' : 'Nenhum destinatário selecionado.'}
+      </p>
+      {setting ? (
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void save()}>
+          {setting.uid === userId ? 'Remover destinatário' : 'Definir como destinatário'}
+        </Button>
+      ) : (
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void load()}>Consultar</Button>
+      )}
+      {message && <p role="status" className="text-sm text-ds-ink-muted">{message}</p>}
+    </div>
+  );
+}
+
 function CorporateDevicesPanel({ userId, firebaseUser }: { userId: string; firebaseUser: { getIdToken(forceRefresh?: boolean): Promise<string> } | null }) {
   const { toast } = useToast();
   const [devices, setDevices] = useState<CorporateDeviceRow[]>([]);
@@ -1519,6 +1585,12 @@ export function UserManagement({
                 )} /> : null}
               </EditRowsGroup>
             </EditSection>
+
+            {editingUser && isDefaultAdmin && (
+              <EditSection title="Notificações" description="Destinatário individual dos avisos de pagamento ao Inter." help="A escolha altera a entrega do aviso. O acesso e as permissões financeiras são conferidos separadamente.">
+                <InterNotificationRecipientPanel key={editingUser.id} userId={editingUser.id} firebaseUser={firebaseUser} />
+              </EditSection>
+            )}
 
             {editingUser && (permissions.settings.manageUsers || isDefaultAdmin) ? (
               <EditSection title="Aparelhos empresariais" description="Solicitações do Coala Go vinculadas a esta pessoa." help="A aprovação autoriza esta instalação como aparelho empresarial. Ela não inicia rastreio fora de um turno configurado.">
