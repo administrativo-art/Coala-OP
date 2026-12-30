@@ -4572,6 +4572,8 @@ export type DPVacationWorkflow = {
     amount?: number | null;
     expenseId?: string | null;
     paymentRequestId?: string | null;
+    financialOrderObservedAt?: string | null;
+    bankSettlementConfirmed?: boolean;
     paidAt?: string | null;
     proofStoragePath?: string | null;
     lastError?: string | null;
