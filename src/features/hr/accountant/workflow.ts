@@ -58,11 +58,23 @@ export function candidateDocumentsForAccountant(
     ));
 }
 
+/** A clínica só recebe o pedido admissional com a identidade aprovada e sem correção de nome ou CPF pendente. */
+export function onboardingIdentityReadyForClinic(process: {
+  documents?: unknown; fieldCorrections?: unknown; processKind?: unknown; employmentRelationshipType?: unknown;
+}) {
+  if (process.processKind === 'termination_aso' || process.employmentRelationshipType === 'pj') return true;
+  const documents = Array.isArray(process.documents) ? process.documents as OnboardingDocument[] : [];
+  const fields = Array.isArray(process.fieldCorrections) ? process.fieldCorrections as Array<{ id?: unknown }> : [];
+  return documents.find(document => document.id === 'identity_document')?.status === 'approved'
+    && !fields.some(entry => entry?.id === 'fullName' || entry?.id === 'cpf');
+}
+
 export function missingAccountantPrerequisites(input: {
   documents: OnboardingDocument[];
   asoApproved: boolean;
   publicFormAnswers?: unknown;
   ctpsMissing?: boolean;
+  fieldCorrectionsPending?: boolean;
 }) {
   const missing: string[] = [];
   const requiredCandidateDocuments = applicableOnboardingDocuments(
@@ -77,6 +89,7 @@ export function missingAccountantPrerequisites(input: {
   }
   if (!input.asoApproved) missing.push('aprovação do ASO admissional');
   if (input.ctpsMissing) missing.push('número e série da Carteira de Trabalho');
+  if (input.fieldCorrectionsPending) missing.push('conferência dos campos corrigidos');
   return missing;
 }
 

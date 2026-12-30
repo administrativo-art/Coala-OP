@@ -1,5 +1,6 @@
 "use client";
 
+import { CorrectionFields, type CorrectionValues, type RequestedField } from "./correction-fields";
 import { apiErrorMessage } from "@/lib/api-error-message";
 import React, { use, useEffect, useMemo, useState, useRef } from "react";
 import Link from "next/link";
@@ -30,6 +31,8 @@ type PublicOnboarding = {
   id: string;
   documentResubmission?: boolean;
   askCtps?: boolean;
+  /** Campos que o RH pediu para corrigir. */
+  fields?: RequestedField[];
   ctpsSuggestion?: { number: string; series: string };
   draft?: {
     documentIds?: string[];
@@ -405,6 +408,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
   const [submitted, setSubmitted] = useState(false);
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
   const [allergyAcknowledged, setAllergyAcknowledged] = useState(false);
+  const [correctionValues, setCorrectionValues] = useState<CorrectionValues>({});
   const [imageVoiceAuthorized, setImageVoiceAuthorized] = useState(false);
   const [imageVoiceConsentTouched, setImageVoiceConsentTouched] = useState(false);
   const [sessionId, setSessionId] = useState("");
@@ -437,6 +441,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
           ? Math.max(0, Math.min(12, Math.trunc(rawChildrenCount)))
           : Array.isArray(saved.children) ? saved.children.length : 0;
         const hasChildren = asChoice(saved.hasChildren, ["yes", "no"]) || (childrenCount > 0 ? "yes" : "");
+        setCorrectionValues(Object.fromEntries((payload.fields ?? []).map(field => [field.id, field.values])));
         setAnswers({
           fullName: asString(saved.fullName) || asString(payload.candidateName),
           cpf: formatCpf(asString(saved.cpf)),
@@ -682,6 +687,12 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
       setError("Aguarde os arquivos terminarem de salvar.");
       return;
     }
+    const asksAllergy = resubmission && Boolean(data.fields?.some(field => field.id === "food"))
+      && correctionValues.food?.hasFoodRestriction === "yes";
+    if (asksAllergy && !allergyAcknowledged) {
+      setError("Confirme a ciência sobre o tratamento de informações de alergias e restrições alimentares.");
+      return;
+    }
     if (resubmission && data.documents?.some(document => !files[document.id] && !savedDrafts[document.id])) {
       setError("Anexe todos os documentos solicitados.");
       return;
@@ -701,7 +712,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
     setSubmitting(true);
     try {
       // Na devolução só da CTPS não há anexo que registre a ciência antes do envio.
-      if (resubmission && !data.draft?.privacyAcknowledged && !acceptedDraftNotice.current) {
+      if (asksAllergy || resubmission && !data.draft?.privacyAcknowledged && !acceptedDraftNotice.current) {
         await postDraft({ privacyAcceptance: privacyDraft() });
         acceptedDraftNotice.current = true;
       }
@@ -723,6 +734,7 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
         body: JSON.stringify(resubmission ? {
           documents,
           ...(data.askCtps ? { ctps: { number: answers.ctpsNumber, series: answers.ctpsSeries } } : {}),
+          ...(data.fields?.length ? { fields: correctionValues } : {}),
         } : {
           answers,
           documents,
@@ -815,10 +827,10 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
             <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-emerald-700">
               <CheckCircle2 className="h-7 w-7" />
             </span>
-            <h1 className="fd mt-5 text-[34px] leading-tight">{data.documentResubmission ? "Documentos reenviados" : "Formulário enviado"}</h1>
+            <h1 className="fd mt-5 text-[34px] leading-tight">{data.documentResubmission ? "Correções enviadas" : "Formulário enviado"}</h1>
             <p className="mt-3 text-sm font-semibold leading-relaxed text-[#5B4C5B]">
               {data.documentResubmission
-                ? "O RH recebeu os novos arquivos e vai conferi-los. Este link foi encerrado."
+                ? "O RH recebeu e vai conferir. Este link foi encerrado."
                 : "Recebemos suas informações e documentos. Este link foi encerrado e o RH seguirá com a conferência."}
             </p>
             {data.publicPrivacyAcceptance?.lastProtocol ? (
@@ -841,8 +853,8 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
         <PageStyles />
         <PageContainer as="main" variant="compact">
           <form onSubmit={handleSubmit} className="stk mx-auto max-w-xl rounded-[30px] bg-white p-6 md:p-8">
-            <h1 className="fd text-[34px] leading-tight">Documentos pendentes</h1>
-            <p className="mt-2 text-sm text-[#5B4C5B]">Anexe uma cópia legível e completa de cada documento pedido pelo RH. O limite é de 10 MB por arquivo.</p>
+            <h1 className="fd text-[34px] leading-tight">Falta corrigir</h1>
+            <p className="mt-2 text-sm text-[#5B4C5B]">Envie os arquivos e corrija os campos pedidos pelo RH. O que não está na lista continua como você enviou. O limite é de 10 MB por arquivo.</p>
             <p className="mt-2 text-xs font-bold text-[#5B4C5B]">{linkExpired ? "Este link expirou. Solicite um novo link ao RH." : formatRemainingTime(data.publicTokenExpiresAt, clockNow)}</p>
             {data.privacyNotice && !data.draft?.privacyAcknowledged ? (
               <div className="mt-4 rounded-[18px] border border-[#2A1F2A]/10 p-4 text-xs text-[#5B4C5B]">
@@ -886,10 +898,26 @@ export default function OnboardingPublicPage({ params }: { params: Promise<{ tok
               {data.askCtps ? (
                 <CtpsFields answers={answers} onChange={setAnswers} disabled={linkExpired || submitting} required />
               ) : null}
+              <CorrectionFields
+                fields={data.fields ?? []}
+                values={correctionValues}
+                disabled={linkExpired || submitting}
+                onChange={(fieldId, key, value) => setCorrectionValues(current => ({ ...current, [fieldId]: { ...current[fieldId], [key]: value } }))}
+              />
+              {data.fields?.some(field => field.id === "food") && correctionValues.food?.hasFoodRestriction === "yes" && data.privacyNotice ? (
+                <div className="rounded-[18px] border border-[#2A1F2A]/10 p-4 text-xs text-[#5B4C5B]">
+                  <p className="font-bold">{data.privacyNotice.allergyNoticeTitle}</p>
+                  <p className="mt-2 whitespace-pre-line leading-relaxed">{data.privacyNotice.allergyNoticeContext}</p>
+                  <label className="mt-3 flex items-start gap-3 font-semibold">
+                    <input type="checkbox" checked={allergyAcknowledged} onChange={event => setAllergyAcknowledged(event.target.checked)} className="mt-0.5 h-4 w-4" />
+                    <span>{data.privacyNotice.allergyAcknowledgementText}</span>
+                  </label>
+                </div>
+              ) : null}
             </div>
             {error ? <p role="alert" className="mt-4 text-sm font-bold text-red-800">{error}</p> : null}
             <button type="submit" disabled={linkExpired || submitting} className="mt-5 w-full rounded-xl bg-[#2A1F2A] px-4 py-3 text-sm font-bold text-white disabled:opacity-60">
-              {submitting ? "Enviando documentos…" : "Enviar documentos"}
+              {submitting ? "Enviando…" : "Enviar correções"}
             </button>
           </form>
         </PageContainer>

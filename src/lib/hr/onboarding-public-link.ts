@@ -1,3 +1,4 @@
+import { readFieldCorrections, requestedCorrectionFields } from "@/lib/hr/onboarding-field-corrections";
 import { onboardingCtpsMissing } from "@/lib/hr/onboarding-ctps";
 import { applicableOnboardingDocuments, isOnboardingDocumentRequired, isRetiredOnboardingDocument } from "@/features/hr/onboarding/document-applicability";
 import type { OnboardingDocument } from "@/types";
@@ -82,6 +83,7 @@ type DocumentResubmissionProcess = PublicLinkData & {
   documentResubmissionIds?: unknown;
   documents?: unknown;
   publicFormAnswers?: unknown;
+  fieldCorrections?: unknown;
 };
 
 /** Convite vencido sem envio: o RH gera um link novo, sem recriar a integração. */
@@ -112,6 +114,17 @@ function onboardingReturnEligible(process: DocumentResubmissionProcess) {
     && process.status !== "cancelled" && process.status !== "completed";
 }
 
+/** Campos marcados pelo RH que ainda podem ser pedidos à pessoa. */
+export function onboardingFieldsReturnable(process: DocumentResubmissionProcess) {
+  return onboardingReturnEligible(process)
+    && readFieldCorrections(process).some(entry => entry.status === "marked" || entry.status === "requested");
+}
+
+/** Campos que a devolução atual está pedindo. */
+export function onboardingFieldsRequested(process: DocumentResubmissionProcess) {
+  return onboardingReturnEligible(process) ? requestedCorrectionFields(process) : [];
+}
+
 /** Falta número ou série da CTPS e o processo ainda permite pedir. */
 export function onboardingCtpsReturnable(process: DocumentResubmissionProcess) {
   return onboardingReturnEligible(process) && onboardingCtpsMissing(process);
@@ -128,7 +141,8 @@ export function keptOnboardingEmail(current: unknown, ...fallbacks: unknown[]) {
 
 export function onboardingResubmissionOpen(process: DocumentResubmissionProcess, now = new Date()) {
   if (!Array.isArray(process.documentResubmissionIds) || process.publicTokenClosedAt || onboardingPublicLinkExpired(process, now)) return false;
-  return allowedOnboardingResubmissionDocuments(process, now).length > 0 || onboardingCtpsReturnable(process);
+  return allowedOnboardingResubmissionDocuments(process, now).length > 0 || onboardingCtpsReturnable(process)
+    || onboardingFieldsRequested(process).length > 0;
 }
 
 export function isOnboardingDocumentResubmission(process: DocumentResubmissionProcess) {

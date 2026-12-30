@@ -74,10 +74,19 @@ export function redactOnboardingProcess(
       delete document.confirmedExtractedFields;
       delete document.correctedExtractedFields;
       delete document.aiAnalysis;
+      delete document.personNote;
       return document;
     });
   }
   if (!allowed('sensitiveData.view')) {
+    result.sensitiveHidden = true;
+    // Justificativa livre pode citar o próprio dado.
+    if (Array.isArray(result.fieldCorrections)) {
+      result.fieldCorrections = result.fieldCorrections.map(entry => ({ ...(entry as Record<string, unknown>), note: null }));
+    }
+    if (Array.isArray(result.documents)) {
+      result.documents = result.documents.map(entry => ({ ...(entry as Record<string, unknown>), personNote: null }));
+    }
     delete result.monthlySalary;
     if (accountantFormData) delete accountantFormData.monthlySalary;
     const answers = result.publicFormAnswers && typeof result.publicFormAnswers === 'object' && !Array.isArray(result.publicFormAnswers)

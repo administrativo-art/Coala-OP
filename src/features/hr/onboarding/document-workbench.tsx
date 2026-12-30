@@ -1,5 +1,7 @@
 "use client";
 
+import { InlineConfirm } from "@/components/patterns/inline-confirm";
+import { ONBOARDING_FIELD_NOTE_MAX } from "@/lib/hr/onboarding-field-corrections";
 import { DOCUMENT_ANALYSIS_UNAVAILABLE, ONBOARDING_REJECTION_REASONS as REJECTION_REASONS } from "@/lib/hr/employee-document-options";
 import { isOnboardingDocumentRequired } from "@/features/hr/onboarding/document-applicability";
 import { useEffect, useMemo, useState } from "react";
@@ -15,7 +17,9 @@ type DocumentWorkbenchProps = {
   canReview: boolean;
   disabled?: boolean;
   busyAction?: string | null;
-  onStatusChange: (documentId: string, status: OnboardingDocument["status"], note?: string) => Promise<unknown> | unknown;
+  onStatusChange: (documentId: string, status: OnboardingDocument["status"], note?: string, personNote?: string) => Promise<unknown> | unknown;
+  /** Uma coluna, para dividir a tela com os dados da pessoa. */
+  compact?: boolean;
   onBulkStatusChange: (documentIds: string[], status: "approved" | "rejected", note?: string) => Promise<unknown> | unknown;
   onConfirmField: (documentId: string, fieldKey: string) => Promise<unknown> | unknown;
   onCorrectField: (documentId: string, fieldKey: string, value: string | boolean) => Promise<unknown> | unknown;
@@ -106,7 +110,10 @@ export function OnboardingDocumentWorkbench({
   onBulkStatusChange,
   onConfirmField,
   onCorrectField,
+  compact = false,
 }: DocumentWorkbenchProps) {
+  const [personNote, setPersonNote] = useState("");
+  const [approvingAll, setApprovingAll] = useState(false);
   const [filter, setFilter] = useState<DocumentFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(documents[0]?.id ?? null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
@@ -134,6 +141,7 @@ export function OnboardingDocumentWorkbench({
   useEffect(() => {
     setEditingFieldKey(null);
     setFieldDraft("");
+    setPersonNote("");
   }, [selectedId]);
 
   useEffect(() => {
@@ -172,6 +180,22 @@ export function OnboardingDocumentWorkbench({
 
   return (
     <section className="overflow-hidden rounded-[20px] border border-[#e2ded6] bg-white shadow-xs">
+      {compact ? (
+        actionable.length > 1 && canReview && !disabled ? (
+          <div className="flex justify-end border-b border-slate-100 px-3 py-2">
+            {approvingAll ? (
+              <InlineConfirm
+                message={`Aprovar os ${actionable.length} documentos anexados desta pessoa?`}
+                confirmLabel="Aprovar"
+                loadingLabel="Aprovando…"
+                loading={Boolean(busyAction)}
+                onCancel={() => setApprovingAll(false)}
+                onConfirm={async () => { await onBulkStatusChange(actionable.map((document) => document.id), "approved"); setApprovingAll(false); }}
+              />
+            ) : <button type="button" onClick={() => setApprovingAll(true)} className="text-[11px] font-black text-slate-600 underline">Aprovar todos ({actionable.length})</button>}
+          </div>
+        ) : null
+      ) : <>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f3f1ec] px-4 py-3.5">
         <div><p className="text-[10px] font-black uppercase tracking-[0.09em] text-stone-500">Documentação obrigatória</p><h4 className="mt-1 text-sm font-black tracking-[-0.02em] text-slate-950">Conferência do RH</h4></div>
         <span className={`rounded-xl px-3 py-1.5 text-[11px] font-black ${approved === documents.length ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{approved}/{documents.length} aprovados</span>
@@ -196,15 +220,17 @@ export function OnboardingDocumentWorkbench({
         ) : null}
       </div>
 
-      <div className="grid lg:grid-cols-[minmax(250px,.85fr)_minmax(0,1.4fr)]">
-        <div className="max-h-[620px] space-y-1.5 overflow-y-auto border-b border-[#f3f1ec] p-2 lg:border-b-0 lg:border-r">
+      </>}
+
+      <div className={compact ? "" : "grid lg:grid-cols-[minmax(250px,.85fr)_minmax(0,1.4fr)]"}>
+        <div className={compact ? "flex flex-wrap gap-1.5 border-b border-slate-100 p-2 [&>div]:min-w-44 [&>div]:flex-1" : "max-h-[620px] space-y-1.5 overflow-y-auto border-b border-[#f3f1ec] p-2 lg:border-b-0 lg:border-r"}>
           {filtered.map((document) => {
             const active = selected?.id === document.id;
             const selectable = hasFile(document) && !["approved", "rejected"].includes(document.status);
             const stateTone = document.status === "approved" ? "text-emerald-700" : document.status === "rejected" ? "text-rose-700" : hasFile(document) ? "text-amber-700" : "text-stone-400";
             return (
               <div key={document.id} className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 transition ${active ? "border-pink-200 bg-pink-50" : "border-stone-100 bg-white hover:border-stone-200"}`}>
-                {selectable && canReview ? <button type="button" onClick={() => toggleChecked(document.id)} className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border ${checkedIds.includes(document.id) ? "border-pink-600 bg-pink-600 text-white" : "border-stone-300 bg-white text-transparent"}`} aria-label={`Selecionar ${document.label}`}><Check className="h-3 w-3" /></button> : <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${document.status === "approved" ? "bg-emerald-100 text-emerald-700" : document.status === "rejected" ? "bg-rose-100 text-rose-700" : "bg-stone-100 text-stone-400"}`}>{document.status === "approved" ? <Check className="h-3 w-3" /> : document.status === "rejected" ? <XCircle className="h-3 w-3" /> : <FileText className="h-3 w-3" />}</span>}
+                {selectable && canReview && !compact ? <button type="button" onClick={() => toggleChecked(document.id)} className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border ${checkedIds.includes(document.id) ? "border-pink-600 bg-pink-600 text-white" : "border-stone-300 bg-white text-transparent"}`} aria-label={`Selecionar ${document.label}`}><Check className="h-3 w-3" /></button> : <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${document.status === "approved" ? "bg-emerald-100 text-emerald-700" : document.status === "rejected" ? "bg-rose-100 text-rose-700" : "bg-stone-100 text-stone-400"}`}>{document.status === "approved" ? <Check className="h-3 w-3" /> : document.status === "rejected" ? <XCircle className="h-3 w-3" /> : <FileText className="h-3 w-3" />}</span>}
                 <button type="button" onClick={() => { setSelectedId(document.id); setRejecting(false); }} className="min-w-0 flex-1 text-left"><span className="block truncate text-[11.5px] font-black text-slate-800">{document.label}{isOnboardingDocumentRequired(document) ? <span className="text-pink-600"> *</span> : null}</span><span className={`mt-0.5 block text-[10px] font-bold ${stateTone}`}>{STATUS_LABELS[document.status]}</span></button>
                 {active ? <span className="h-6 w-1 shrink-0 rounded-full bg-pink-600" /> : null}
               </div>
@@ -289,9 +315,9 @@ export function OnboardingDocumentWorkbench({
             ) : null}
 
             {selected.status === "approved" || selected.status === "rejected" ? (
-              <div className={`flex items-center gap-2 rounded-xl border p-3 ${selected.status === "approved" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>{selected.status === "approved" ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}<span className="min-w-0 flex-1 text-xs font-black">{selected.status === "approved" ? "Documento aprovado" : selected.note || "Documento reprovado"}</span>{canReview && !disabled ? <button type="button" disabled={Boolean(busyAction)} onClick={() => void onStatusChange(selected.id, "received")} className="inline-flex h-8 items-center gap-1 rounded-lg border border-current/20 bg-white px-2.5 text-[10px] font-black"><RotateCcw className="h-3 w-3" />Desfazer</button> : null}</div>
+              <div className={`flex items-center gap-2 rounded-xl border p-3 ${selected.status === "approved" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>{selected.status === "approved" ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}<span className="min-w-0 flex-1 text-xs font-black">{selected.status === "approved" ? "Documento aprovado" : [selected.note || "Documento reprovado", selected.personNote].filter(Boolean).join(" · ")}</span>{canReview && !disabled ? <button type="button" disabled={Boolean(busyAction)} onClick={() => void onStatusChange(selected.id, "received")} className="inline-flex h-8 items-center gap-1 rounded-lg border border-current/20 bg-white px-2.5 text-[10px] font-black"><RotateCcw className="h-3 w-3" />Desfazer</button> : null}</div>
             ) : selectedHasFile ? rejecting ? (
-              <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3"><div className="flex items-center justify-between"><span className="text-xs font-black text-rose-800">Motivo da reprovação · a pessoa vai ler</span><button type="button" onClick={() => setRejecting(false)} className="text-[10px] font-black text-rose-700">Cancelar</button></div>{REJECTION_REASONS.map((reason) => <button key={reason} type="button" disabled={Boolean(busyAction)} onClick={() => void onStatusChange(selected.id, "rejected", reason)} className="block h-9 w-full rounded-lg border border-rose-200 bg-white px-3 text-left text-[11px] font-bold text-rose-800 disabled:opacity-50">{reason}</button>)}</div>
+              <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3"><div className="flex items-center justify-between"><span className="text-xs font-black text-rose-800">Motivo da reprovação · a pessoa vai ler</span><button type="button" onClick={() => setRejecting(false)} className="text-[10px] font-black text-rose-700">Cancelar</button></div>{compact ? <textarea value={personNote} rows={2} maxLength={ONBOARDING_FIELD_NOTE_MAX} onChange={(event) => setPersonNote(event.target.value)} placeholder="Se precisar, explique com suas palavras" aria-label="Explicação para a pessoa" className="w-full rounded-lg border border-rose-200 bg-white p-2 text-xs" /> : null}{REJECTION_REASONS.map((reason) => <button key={reason} type="button" disabled={Boolean(busyAction)} onClick={() => void onStatusChange(selected.id, "rejected", reason, personNote.trim() || undefined)} className="block h-9 w-full rounded-lg border border-rose-200 bg-white px-3 text-left text-[11px] font-bold text-rose-800 disabled:opacity-50">{reason}</button>)}{compact && personNote.trim() ? <button type="button" disabled={Boolean(busyAction)} onClick={() => void onStatusChange(selected.id, "rejected", "Outro motivo", personNote.trim())} className="block h-9 w-full rounded-lg bg-rose-700 px-3 text-[11px] font-black text-white disabled:opacity-50">Reprovar só com este texto</button> : null}</div>
             ) : (
               <div className="flex gap-2"><button type="button" disabled={!selectedCanAct || Boolean(busyAction)} onClick={() => setRejecting(true)} className="h-10 flex-1 rounded-xl border border-rose-200 bg-white text-xs font-black text-rose-700 disabled:opacity-50">Reprovar documento</button><button type="button" disabled={!selectedCanAct || Boolean(busyAction)} onClick={() => void onStatusChange(selected.id, "approved")} className="inline-flex h-10 flex-[1.2] items-center justify-center gap-2 rounded-xl bg-emerald-600 text-xs font-black text-white disabled:opacity-50">{busyAction ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Aprovar documento</button></div>
             ) : null}

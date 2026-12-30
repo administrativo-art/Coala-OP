@@ -63,7 +63,7 @@ test("devolução: aceita o arquivo salvo, grava número e série e esvazia o ra
     set: (_ref: unknown, value: Record<string, unknown>) => { sets.push(value); },
     create: () => undefined,
   }));
-  await submitOnboardingDocumentReplacements({
+  await submitOnboardingDocumentReplacements({ sanitizeAnswers: answers => answers, documentsForAnswers: (_answers, documents) => documents,
     ref: { id: "proc", collection: (kind: string) => ({ doc: () => ({ kind }) }) } as never,
     token, bucket: "bucket", files: {}, extractions: new Map(), ctps: { number: "1234567", series: "8909" },
   });
