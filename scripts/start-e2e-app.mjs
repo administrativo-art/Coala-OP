@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -33,6 +34,7 @@ const child = spawn(nextExecutable, ["dev", "--hostname", "127.0.0.1", "--port",
     ...process.env,
     NODE_ENV: "development",
     NEXT_DIST_DIR: process.env.NEXT_DIST_DIR ?? ".next-e2e",
+    PAYMENT_DATA_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
   },
   stdio: "inherit",
   shell: process.platform === "win32",

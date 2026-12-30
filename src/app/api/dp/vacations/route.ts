@@ -14,13 +14,15 @@ const listSchema = z.object({
   userId: z.string().trim().min(1).max(180),
   limit: z.coerce.number().int().min(10).max(100).default(50),
   cursor: z.string().trim().min(1).max(180).nullish(),
-});
+  recordId: z.string().regex(/^[a-zA-Z0-9_-]{1,180}$/).nullish(),
+}).refine(({ recordId, cursor }) => !recordId || !cursor);
 
 export const GET = secureRoute(employeeRoute("GET", "/api/dp/vacations", "dp-vacations-get", a => a.isDefaultAdmin || Boolean(a.permissions.dp.vacation.viewAll || a.permissions.dp.vacation.approve || a.permissions.dp.vacation.request)), async ({ request }) => {
   const parsed = listSchema.safeParse({
     userId: request.nextUrl.searchParams.get('userId'),
     limit: request.nextUrl.searchParams.get('limit') ?? undefined,
     cursor: request.nextUrl.searchParams.get('cursor'),
+    recordId: request.nextUrl.searchParams.get('recordId'),
   });
   if (!parsed.success) {
     throw new AppError({
