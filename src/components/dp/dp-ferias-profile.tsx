@@ -682,7 +682,7 @@ export function DPFeriasProfile({
   ) {
     setWorkflowBusy(busy);
     try {
-      const response = await api<{ vacation?: { paymentPrepared?: boolean } }>(
+      const response = await api<{ vacation?: { paymentPrepared?: boolean; sent?: boolean; error?: string } }>(
         `/api/dp/vacations/${encodeURIComponent(vacation.id)}`,
         {
           method: 'PATCH',
@@ -690,11 +690,12 @@ export function DPFeriasProfile({
           fallbackError: 'Não foi possível avançar a trilha de férias.',
         },
       );
+      const accountantFailed = payload.action === 'send_accountant' && response.vacation?.sent === false;
+      const paymentNeedsAdjustment = payload.action === 'review_receipt'
+        && payload.decision === 'approved' && response.vacation?.paymentPrepared === false;
       toast({
-        title: successTitle,
-        description: payload.action === 'review_receipt'
-          && payload.decision === 'approved'
-          && response.vacation?.paymentPrepared === false
+        title: accountantFailed ? 'Envio à contabilidade falhou' : successTitle,
+        description: accountantFailed ? response.vacation?.error : paymentNeedsAdjustment
           ? 'O recibo foi aprovado, mas o pagamento exige ajuste no vínculo, CPF ou chave Pix da colaboradora.'
           : undefined,
       });

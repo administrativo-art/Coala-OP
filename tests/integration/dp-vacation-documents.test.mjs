@@ -212,6 +212,9 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     assert.equal((await postPortal()).status, 404);
     await vacationRef.update({ 'workflow.accountant.status': 'sending' });
     assert.equal((await getPortal()).status, 404);
+    await vacationRef.update({ 'workflow.accountant.status': 'correction_requested' });
+    assert.equal((await getPortal()).status, 404);
+    assert.equal((await postPortal()).status, 404);
     await vacationRef.update({ 'workflow.accountant': { ...signedWorkflow.accountant, status: 'sent' } });
     const fromPortal = await postPortal();
     assert.equal(fromPortal.status, 201, await fromPortal.text());
@@ -256,6 +259,10 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     await communication.set({ ...accepted, attemptHash: digest('other-attempt') });
     assert.equal((await sendAccountant()).status, 409);
     assert.equal((await vacationRef.get()).get('workflow.accountant.status'), 'sending');
+    await communication.set({ ...accepted, recipient: null, attemptHash: digest(portalToken) });
+    await vacationRef.update({ 'workflow.accountant.recipientEmail': null });
+    assert.equal((await sendAccountant()).status, 409);
+    await vacationRef.update({ 'workflow.accountant.recipientEmail': recipient });
     await communication.set({ ...accepted, attemptHash: digest(portalToken) });
     const recovered = await sendAccountant();
     assert.equal(recovered.status, 200, await recovered.clone().text());
@@ -272,10 +279,25 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     const sentEvents = await dbAdmin.collection('dp_vacationEvents').where('vacationId', '==', vacationId).get();
     assert.equal(sentEvents.docs.filter((event) => event.get('type') === 'VACATION_RECEIPT_CORRECTION_SENT').length, 1);
 
+    await vacationRef.update({ 'workflow.accountant.status': 'sending' });
+    await communication.set({ vacationId, recipient, status: 'failed', definitivelyFailed: true, attemptHash: digest(portalToken) });
+    const confirmedFailure = await sendAccountant();
+    assert.equal(confirmedFailure.status, 200);
+    assert.equal((await confirmedFailure.json()).vacation.sent, false);
+    assert.equal((await vacationRef.get()).get('workflow.accountant.status'), 'failed');
+
     assert.equal(process.env.RESEND_API_KEY, undefined);
     let started = false;
     await assert.rejects(sendEmail({ to: recipient, subject: 'Teste de configuração', html: '<p>Teste</p>',
       onRequestStart: () => { started = true; } }), /RESEND_API_KEY/);
     assert.equal(started, false);
+    process.env.RESEND_API_KEY = 'synthetic\nmalformed';
+    try {
+      await assert.rejects(sendEmail({ to: recipient, subject: 'Teste de configuração', html: '<p>Teste</p>',
+        onRequestStart: () => { started = true; } }), TypeError);
+      assert.equal(started, false);
+    } finally {
+      delete process.env.RESEND_API_KEY;
+    }
   });
 });

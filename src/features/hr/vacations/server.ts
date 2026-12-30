@@ -837,6 +837,7 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
     const acceptedAt = journal.get('acceptedAt');
     const journalStatus = journal.get('status');
     const matchesReservation = journal.get('attemptHash') === reserved.tokenHash
+      && typeof reserved.recipientEmail === 'string' && Boolean(reserved.recipientEmail.trim())
       && journal.get('vacationId') === vacationId && journal.get('recipient') === reserved.recipientEmail;
     if (matchesReservation && typeof providerId === 'string' && providerId && typeof acceptedAt === 'string' && Number.isFinite(Date.parse(acceptedAt))) {
       const emailStatus = ['delivered', 'delayed', 'bounced', 'complained', 'suppressed'].includes(journalStatus)
@@ -846,6 +847,27 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
       return { sent: true, idempotent: true, recipientEmail: reserved.recipientEmail ?? null };
     }
     retryPermitted = matchesReservation && journalStatus === 'failed' && journal.get('definitivelyFailed') === true && !providerId;
+  }
+  if (reserved.status === 'sending' && retryPermitted) {
+    const failedAt = new Date().toISOString();
+    const error = 'A tentativa anterior falhou. O envio pode ser solicitado novamente.';
+    await dbAdmin.runTransaction(async (transaction) => {
+      const fresh = await transaction.get(vacationRef);
+      const currentWorkflow = fresh.get('workflow') as DPVacationWorkflow | undefined;
+      if (currentWorkflow?.status !== 'active' || currentWorkflow.accountant.status !== 'sending'
+        || currentWorkflow.accountant.communicationId !== reservedId || currentWorkflow.accountant.tokenHash !== reserved.tokenHash) {
+        throw conflict('DP_VACATION_ACCOUNTANT_SEND_STATE', 'A solicitação mudou durante a conferência do envio.');
+      }
+      transaction.update(vacationRef, {
+        'workflow.accountant.status': 'failed',
+        'workflow.accountant.emailStatus': 'failed',
+        'workflow.accountant.lastError': error,
+        'workflow.updatedAt': failedAt,
+        updatedAt: new Date(failedAt),
+        updatedBy: 'system:vacation-accountant-email',
+      });
+    });
+    return { sent: false, idempotent: true, recipientEmail: reserved.recipientEmail ?? null, error };
   }
   if (hasReservation && (reserved.status === 'sending' || !retryPermitted)) {
     throw conflict('DP_VACATION_ACCOUNTANT_CONFIRMATION_PENDING', 'O envio à contabilidade ainda aguarda confirmação do provedor.');

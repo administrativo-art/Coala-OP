@@ -106,7 +106,7 @@ function assertUploadAllowed(workflow: DPVacationWorkflow | undefined, token: st
   if (!workflow.accountant.tokenExpiresAt || workflow.accountant.tokenExpiresAt <= now) {
     throw publicError('Este link expirou. Solicite um novo acesso ao RH.', 410);
   }
-  if (!['sent', 'correction_requested', 'receipt_received'].includes(workflow.accountant.status)) {
+  if (!['sent', 'receipt_received'].includes(workflow.accountant.status)) {
     throw publicError('Os documentos não podem ser enviados nesta etapa.', 409);
   }
   if (workflow.receipt.status === 'approved' || selectionFinalized(workflow.receipt)) {
@@ -155,7 +155,7 @@ export async function getVacationReceiptPortal(token: string) {
   const vacation = snapshot.data();
   const workflow = vacation.workflow as DPVacationWorkflow | undefined;
   const now = new Date().toISOString();
-  if (!workflow || !['sent', 'correction_requested', 'receipt_received', 'completed'].includes(workflow.accountant.status)) {
+  if (!workflow || !['sent', 'receipt_received', 'completed'].includes(workflow.accountant.status)) {
     throw publicError('Link inválido.', 404);
   }
   if (!portalIsActive(workflow, now)) {
@@ -168,7 +168,7 @@ export async function getVacationReceiptPortal(token: string) {
   const finalized = selectionFinalized(workflow!.receipt);
   const acceptingUploads = !finalized
     && workflow!.receipt.status !== 'approved'
-    && ['sent', 'correction_requested', 'receipt_received'].includes(workflow!.accountant.status)
+    && ['sent', 'receipt_received'].includes(workflow!.accountant.status)
     && allDocuments.length < MAX_RECEIPT_DOCUMENTS;
   return {
     vacationId: snapshot.id,
@@ -389,7 +389,14 @@ async function persistVacationReceipt(params: ReceiptUploadInput, access: Receip
         steps,
         accountant: accountantLinkWasInactive
           ? workflow.accountant
-          : { ...workflow.accountant, status: 'receipt_received', lastError: null },
+          : {
+              ...workflow.accountant,
+              status: 'receipt_received',
+              lastError: null,
+              ...(manualReview && workflow.accountant.status === 'correction_requested'
+                ? { tokenHash: null, tokenExpiresAt: null }
+                : {}),
+            },
         receipt: {
           ...workflow!.receipt,
           status: canReview ? 'review_pending' : 'processing',

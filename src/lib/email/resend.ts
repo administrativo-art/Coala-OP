@@ -102,12 +102,12 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
   const from = input.from?.trim() || EMAIL_SENDERS.formalization;
   const request: RequestInit = {
     method: "POST",
-    headers: {
+    headers: new Headers({
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
       "User-Agent": "Coala-One/1.0",
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-    },
+    }),
     body: JSON.stringify({
       from,
       to: recipients,
