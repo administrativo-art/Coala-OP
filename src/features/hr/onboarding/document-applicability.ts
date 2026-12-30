@@ -32,12 +32,27 @@ export function requiredFamilyDocumentKinds(birthDate: string, today = new Date(
   return ['birth_certificate', 'school_attendance'];
 }
 
+/** Documentos que deixaram de ser pedidos. Arquivos já enviados continuam visíveis. */
+const RETIRED_DOCUMENT_IDS = new Set(['ctps']);
+
+export function isRetiredOnboardingDocument(document: { id: string }) {
+  return RETIRED_DOCUMENT_IDS.has(document.id);
+}
+
+/** Obrigatoriedade efetiva, inclusive para processos que gravaram `required` antes. */
+export function isOnboardingDocumentRequired(document: { id: string; required?: boolean; documentTypeCode?: string | null }) {
+  return document.required !== false && !isRetiredOnboardingDocument(document)
+    && document.id !== 'aso_admission' && document.documentTypeCode !== 'ASO_ADMISSION';
+}
+
 export function onboardingDocumentIsApplicable(
-  document: Pick<OnboardingDocument, 'id'>,
+  document: Pick<OnboardingDocument, 'id'> & { status?: string },
   publicFormAnswers: unknown,
   today = new Date(),
 ) {
   const answers = record(publicFormAnswers);
+
+  if (isRetiredOnboardingDocument(document) && ['pending', 'rejected'].includes(document.status ?? 'pending')) return false;
 
   if (document.id === 'cnh') {
     if (answers.hasCnh === 'no') return false;

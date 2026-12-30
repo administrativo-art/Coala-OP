@@ -1,7 +1,9 @@
 import "server-only";
 
+import { reportSystemError } from "@/lib/observability/reporter";
 import { getActiveSystemPrompt, renderSystemPrompt } from "@/ai/prompts/registry";
 import {
+  DOCUMENT_ANALYSIS_UNAVAILABLE,
   EMPLOYEE_DOCUMENT_TYPE_CATALOG,
   employeeDocumentTypeConfigByCode,
   type EmployeeDocumentTypeConfig,
@@ -336,8 +338,8 @@ function fallbackByFilename(fileName: string): AiEmployeeDocumentAnalysis {
       multipleDocumentsDetected: false,
       pageCount: null,
     },
-    issues: ["OPENAI_API_KEY não configurada; análise de conteúdo não executada."],
-    warnings: ["Resultado baseado apenas no nome do arquivo. Exige revisão humana."],
+    issues: [DOCUMENT_ANALYSIS_UNAVAILABLE],
+    warnings: [],
     inputTokens: null,
     outputTokens: null,
     estimatedCostUsd: null,
@@ -346,10 +348,14 @@ function fallbackByFilename(fileName: string): AiEmployeeDocumentAnalysis {
   };
 }
 
-async function uploadFileToOpenAi(file: File, apiKey: string) {
+async function uploadFileToOpenAi(file: File, apiKey: string, image: boolean) {
   const form = new FormData();
-  form.set("purpose", "user_data");
-  form.set("file", file, file.name);
+  form.set("purpose", image ? "vision" : "user_data");
+  const normalizedFilename = file.type === "application/pdf" ? "document.pdf"
+    : file.type === "image/png" ? "document.png"
+    : file.type === "image/jpeg" ? "document.jpg"
+    : file.name;
+  form.set("file", file, normalizedFilename);
 
   const response = await fetch(OPENAI_FILES_URL, {
     method: "POST",
@@ -359,7 +365,7 @@ async function uploadFileToOpenAi(file: File, apiKey: string) {
   });
   const payload = await response.json() as OpenAiFileResponse;
   if (!response.ok || !payload.id) {
-    throw new Error(payload.error?.message || "Falha ao enviar arquivo para análise.");
+    throw Object.assign(new Error("Falha ao enviar arquivo para análise."), { status: response.status });
   }
   return payload.id;
 }
@@ -379,11 +385,13 @@ async function deleteOpenAiFile(fileId: string, apiKey: string) {
 async function createOpenAiResponse({
   apiKey,
   fileId,
+  image,
   fileName,
   expectedEmployeeName,
 }: {
   apiKey: string;
   fileId: string;
+  image: boolean;
   fileName: string;
   expectedEmployeeName?: string | null;
 }) {
@@ -395,7 +403,7 @@ async function createOpenAiResponse({
       {
         role: "user",
         content: [
-          { type: "input_file", file_id: fileId },
+          image ? { type: "input_image", file_id: fileId, detail: "auto" } : { type: "input_file", file_id: fileId },
           {
             type: "input_text",
             text: `${renderSystemPrompt("hr.employee-document-analysis", { expectedEmployeeName })}\n\nArquivo original: ${fileName}`,
@@ -430,7 +438,7 @@ async function createOpenAiResponse({
   });
   const payload = await response.json() as OpenAiResponse;
   if (!response.ok) {
-    throw new Error(payload.error?.message || "Falha ao analisar documento com OpenAI.");
+    throw Object.assign(new Error("Falha ao analisar documento com OpenAI."), { status: response.status });
   }
   const inputTokens = typeof payload.usage?.input_tokens === "number" ? payload.usage.input_tokens : null;
   const outputTokens = typeof payload.usage?.output_tokens === "number" ? payload.usage.output_tokens : null;
@@ -493,21 +501,27 @@ export async function analyzeEmployeeDocumentWithAi({
   if (!apiKey) return fallbackByFilename(file.name);
 
   let openAiFileId: string | null = null;
+  const image = file.type === "image/jpeg" || file.type === "image/png";
   try {
-    openAiFileId = await uploadFileToOpenAi(file, apiKey);
+    openAiFileId = await uploadFileToOpenAi(file, apiKey, image);
     const response = await createOpenAiResponse({
       apiKey,
       fileId: openAiFileId,
+      image,
       fileName: file.name,
       expectedEmployeeName,
     });
     return normalizeAiResult(parseJsonObject(response.text), response);
   } catch (error) {
-    return {
-      ...fallbackByFilename(file.name),
-      issues: [error instanceof Error ? error.message : "Falha técnica na análise de IA."],
-      warnings: ["Documento não foi classificado com segurança. Envie para revisão."],
-    };
+    // Só o status HTTP: a mensagem do provedor pode repetir conteúdo do documento.
+    reportSystemError({
+      error: new Error(`Análise documental indisponível (HTTP ${(error as { status?: number }).status ?? "sem resposta"}).`),
+      source: "hr-document-ai",
+      operation: "analyze",
+      kind: "TRANSIENT_EXTERNAL",
+      code: "HR_DOCUMENT_ANALYSIS_FAILED",
+    });
+    return fallbackByFilename(file.name);
   } finally {
     if (openAiFileId) await deleteOpenAiFile(openAiFileId, apiKey);
   }

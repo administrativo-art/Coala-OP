@@ -236,6 +236,17 @@ async function handlePost(request: NextRequest) {
       });
     }
 
+    const linkEmailField = data.category === "onboarding_document_return" ? "documentResubmissionEmail"
+      : data.category === "onboarding_public_link" ? "publicLinkEmail" : null;
+    if (onboardingId && linkEmailField && deliveryStatus && isDeliveryFailure(deliveryStatus)) {
+      const processRef = hrDbAdmin.collection("onboardingProcesses").doc(onboardingId);
+      const current = await processRef.get();
+      // Só o aviso mais recente muda a tela; um retorno antigo não desfaz um reenvio.
+      if (current.get(`${linkEmailField}.communicationId`) === communication.id) {
+        await processRef.update({ [`${linkEmailField}.status`]: "failed" });
+      }
+    }
+
     if (!deliveryStatus || !onboardingId || data.event !== "first_access") continue;
     affectedOnboardingIds.add(onboardingId);
     await hrDbAdmin.collection("onboardingProcesses").doc(onboardingId).set({

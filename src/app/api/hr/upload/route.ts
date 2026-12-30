@@ -1,4 +1,6 @@
 import { secureRoute } from "@/lib/security/secure-route.server";
+import { onboardingDraftOwner, onboardingNoticeAccepted, readOnboardingDraft } from '@/lib/hr/onboarding-public-draft.server';
+import { DEFAULT_ONBOARDING_DOCUMENTS } from '@/lib/recruitment-onboarding';
 import { defineSecurityContract } from "@/lib/security/route-contract";
 import { defineSecurityEnforcer } from "@/lib/security/enforcer";
 import { AppError } from "@/lib/observability/app-error";
@@ -55,6 +57,12 @@ function hasExpectedFileSignature(buffer: Buffer, mimeType: string) {
     return buffer.length >= signature.length && signature.every((byte, index) => buffer[index] === byte);
   }
   return false;
+}
+
+function isKnownOnboardingSlot(documents: unknown, slotId: string) {
+  return /^child_\d{1,2}_(birth_certificate|vaccination|school_attendance)$/.test(slotId)
+    || DEFAULT_ONBOARDING_DOCUMENTS.some(document => document.id === slotId)
+    || Array.isArray(documents) && documents.some(document => document?.id === slotId);
 }
 
 function getClientKey(request: NextRequest) {
@@ -118,7 +126,15 @@ async function assertPublicUploadAllowed(request: NextRequest, formData: FormDat
       return jsonError('Este link expirou. Solicite ao RH a prorrogação do prazo.', 410);
     }
     const onboardingDocumentId = trimText(formData.get('onboardingDocumentId'), 120);
+    if (data.employmentRelationshipType !== 'pj' && !isKnownOnboardingSlot(data.documents, onboardingDocumentId)) {
+      return jsonError('Documento não reconhecido neste processo.', 400);
+    }
     if (onboardingDocumentId) {
+      // Nenhum documento é guardado ou analisado antes da ciência do aviso de privacidade.
+      if (data.employmentRelationshipType !== 'pj'
+        && !onboardingNoticeAccepted(data, await readOnboardingDraft(onboarding.docs[0].ref))) {
+        return jsonError('Confirme o Aviso de Privacidade antes de anexar. Se a opção não aparecer, recarregue a página.', 403);
+      }
       const documents = Array.isArray(data.documents) ? data.documents as Array<Record<string, unknown>> : [];
       const existing = documents.find(document => document.id === onboardingDocumentId);
       const existingStatus = typeof existing?.status === 'string' ? existing.status : null;
@@ -186,6 +202,7 @@ async function analyzeOnboardingUpload(params: {
   if (!expectedDocumentTypeCode) return null;
 
   const configuration = employeeDocumentAiConfiguration();
+  const subjectKeys = onboardingDraftOwner(process, processSnapshot.id).subjectKeys;
   const cacheRef = processSnapshot.ref
     .collection('documentExtractions')
     .doc(onboardingDocumentExtractionCacheId(params.onboardingDocumentId, params.contentHash));
@@ -219,7 +236,7 @@ async function analyzeOnboardingUpload(params: {
     analyzedAt,
     durationMs: Date.now() - startedAt,
   });
-  await cacheRef.set(extraction);
+  await cacheRef.set({ ...extraction, subjectKeys });
   await processSnapshot.ref.collection('audit').add({
     action: 'DOCUMENT_AI_ANALYZED',
     documentId: params.onboardingDocumentId,
@@ -291,7 +308,7 @@ export const POST = secureRoute({ contract: uploadContract, enforcer: uploadEnfo
 
   const bucket = getStorage(adminApp).bucket(firebaseClientConfig.storageBucket);
   const contentHash = createHash('sha256').update(buffer).digest('hex');
-  const claim = onboardingToken ? await registerOnboardingUpload(onboardingToken, objectPath, onboardingDocumentId, contentHash) : null;
+  const claim = onboardingToken ? await registerOnboardingUpload(onboardingToken, objectPath, onboardingDocumentId, contentHash, token) : null;
   await bucket.file(objectPath).save(buffer, {
     metadata: {
       contentType: file.type,

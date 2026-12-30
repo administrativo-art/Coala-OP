@@ -1,4 +1,5 @@
 import type { HrAccess } from '@/features/hr/lib/server-access';
+import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
 import { secureRoute } from '@/lib/security/secure-route.server';
 import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
 import { canAccessOnboardingProcess } from '@/features/hr/onboarding/process-scope';
@@ -741,6 +742,7 @@ export const PATCH = secureRoute(onboardingProcessRoute('aso-workflow', 'PATCH',
         documents: Array.isArray(process.documents) ? process.documents as OnboardingDocument[] : [],
         asoApproved: true,
         publicFormAnswers: process.publicFormAnswers,
+        ctpsMissing: onboardingCtpsBlocksAdvance(process),
       }).length === 0;
     await Promise.all([
       processRef.set({
