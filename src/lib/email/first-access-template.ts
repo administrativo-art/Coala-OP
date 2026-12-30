@@ -168,10 +168,10 @@ export function renderDocumentReturnEmail(input: {
   return renderCandidateLinkEmail({
     title: "Falta pouco para concluir",
     candidateName: input.candidateName,
-    intro: "Para continuar a sua formalização, precisamos que você envie:",
+    intro: "Para continuar a sua formalização, precisamos que você envie ou corrija:",
     items: input.items,
     note: "O motivo de cada item aparece ao abrir o link.",
-    buttonLabel: "Enviar documentos",
+    buttonLabel: "Fazer os ajustes",
     deadlineLabel: input.deadlineLabel,
     actionUrl: input.actionUrl,
   });

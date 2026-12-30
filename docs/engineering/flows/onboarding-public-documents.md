@@ -33,6 +33,18 @@ Na conferência de uma admissão de pessoa física com formulário já enviado, 
 - A falha ou a recusa do e-mail aparece no painel, que permite reenviar.
 - O envio exige todos os itens pedidos, fecha o link e devolve os arquivos à conferência. Se a análise automática falhar, o painel orienta a conferência manual.
 
+### Correção campo a campo (30/12/2026)
+
+Na conferência, o RH com `documents.review` marca um campo do formulário com uma das justificativas padrão ou um texto próprio (`mark_field_correction`, `clear_field_correction`; só na etapa de conferência, depois do envio, fora de PJ). A marcação fica em `onboardingProcesses.fieldCorrections` e a auditoria registra apenas o ID do campo. O catálogo de campos é único (`src/lib/hr/onboarding-field-corrections.ts`) e é usado pela tela do RH, pela rota, pelo e-mail e pela página da pessoa.
+
+A devolução leva junto documentos reprovados e campos marcados. A página pública entrega e aceita somente os campos pedidos, com o valor que a própria pessoa tinha enviado; o servidor saneia o conjunto e grava apenas as chaves pedidas. Campo pedido obrigatório não volta vazio, restrição alimentar exige a ciência própria, mudança de nascimento de filho recalcula os documentos esperados e mudança de nome ou CPF pede nova guia de ASO quando ela ainda não foi enviada. O campo respondido fica como “corrigido” até o RH confirmar.
+
+Enquanto houver campo marcado, pedido ou respondido sem confirmação, o processo não vai ao contador. O e-mail à clínica exige o documento de identidade aprovado e nenhuma correção pendente de nome ou CPF. Na reprovação de documento, `personNote` é o texto que a pessoa lê; `note` continua interno.
+
+A tela da etapa (fora PJ) é `src/features/hr/onboarding/data-stage.tsx`: abas Conferência, ASO e Histórico, um cartão por pessoa (candidato e cada filho) e um resumo único da devolução. O Histórico é derivado das datas do próprio processo, não é a trilha de auditoria.
+
+E2E: `tests/e2e/hr/onboarding-corrections.spec.ts` percorre marcar, devolver, corrigir e confirmar nos emuladores, sem Storage nem envio real de e-mail.
+
 ### Link da pessoa física
 
 O link não é entregue ao RH, porque quem o tem age como a pessoa. Ele segue só por e-mail: no convite, na devolução, na liberação de correção de nome/CPF, em **Reenviar convite** e em **Enviar novo link**. Este último aparece quando o convite venceu sem envio: gera um link de 72 horas, invalida o anterior e mantém o que estava salvo. Um e-mail cadastrado errado não tem correção pela tela: é preciso cancelar a integração e abrir uma admissão manual, porque reaplicar a contratação na candidatura reaproveita a integração cancelada. O fluxo PJ não mudou.
