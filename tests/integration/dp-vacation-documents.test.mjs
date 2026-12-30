@@ -17,6 +17,7 @@ const receiptRoute = await import('../../src/app/api/dp/vacations/[vacationId]/r
 const receiptAssetRoute = await import('../../src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts');
 const portalRoute = await import('../../src/app/api/hr/vacation-accountant/[token]/route.ts');
 const { requireUser } = await import('../../src/lib/auth-server.ts');
+const { sendEmail } = await import('../../src/lib/email/resend.ts');
 const { uploadDpVacationReceipt } = await import('../../src/features/hr/vacations/server.ts');
 const prefix = 'vacation-documents-security';
 const password = 'synthetic-vacation-password';
@@ -240,17 +241,22 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     const communication = hrDbAdmin.collection('emailCommunications').doc(communicationId);
     t.after(() => communication.delete());
     const acceptedAt = '2026-10-28T12:00:00Z';
+    const recipient = 'accounting@example.test';
     const sendAccountant = () => route.PATCH(request('PATCH', vacationId, allowed, { action: 'send_accountant' }), context(vacationId));
     await vacationRef.update({
       'workflow.accountant': { ...signedWorkflow.accountant, status: 'sending', correctionRound: 1, communicationId,
-        recipientEmail: 'accounting@example.test', emailStatus: 'pending' },
+        recipientEmail: recipient, emailStatus: 'pending' },
       'workflow.receipt.status': 'correction_requested',
       'workflow.receipt.correctionReason': 'Razão sintética.',
     });
     await communication.set({ status: 'pending' });
     assert.equal((await sendAccountant()).status, 409);
     assert.equal((await vacationRef.get()).get('workflow.accountant.status'), 'sending');
-    await communication.set({ status: 'failed', providerId: 'synthetic-provider-id', acceptedAt });
+    const accepted = { vacationId, recipient, status: 'accepted', providerId: 'synthetic-provider-id', acceptedAt };
+    await communication.set({ ...accepted, attemptHash: digest('other-attempt') });
+    assert.equal((await sendAccountant()).status, 409);
+    assert.equal((await vacationRef.get()).get('workflow.accountant.status'), 'sending');
+    await communication.set({ ...accepted, attemptHash: digest(portalToken) });
     const recovered = await sendAccountant();
     assert.equal(recovered.status, 200, await recovered.clone().text());
     assert.equal((await recovered.json()).vacation.idempotent, true);
@@ -265,5 +271,11 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
     assert.equal(again.status, 200);
     const sentEvents = await dbAdmin.collection('dp_vacationEvents').where('vacationId', '==', vacationId).get();
     assert.equal(sentEvents.docs.filter((event) => event.get('type') === 'VACATION_RECEIPT_CORRECTION_SENT').length, 1);
+
+    assert.equal(process.env.RESEND_API_KEY, undefined);
+    let started = false;
+    await assert.rejects(sendEmail({ to: recipient, subject: 'Teste de configuração', html: '<p>Teste</p>',
+      onRequestStart: () => { started = true; } }), /RESEND_API_KEY/);
+    assert.equal(started, false);
   });
 });

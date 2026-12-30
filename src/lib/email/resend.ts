@@ -25,6 +25,8 @@ export type SendEmailInput = {
   thread?: { inReplyTo: string; references?: string[] };
   /** Provider idempotency lasts 24h; callers must resolve uncertain sends before retrying later. */
   idempotencyKey?: string;
+  /** Sinaliza o início da chamada depois da validação local. */
+  onRequestStart?: () => void;
 };
 
 export type SendEmailResult = {
@@ -98,7 +100,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
 
   const { apiKey } = requireEmailConfiguration();
   const from = input.from?.trim() || EMAIL_SENDERS.formalization;
-  const response = await fetch(RESEND_API_URL, {
+  const request: RequestInit = {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -120,7 +122,9 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
       ...(threadHeaders ? { headers: threadHeaders } : {}),
     }),
     signal: AbortSignal.timeout(15_000),
-  });
+  };
+  input.onRequestStart?.();
+  const response = await fetch(RESEND_API_URL, request);
 
   const payload = (await response.json().catch(() => ({}))) as
     | SendEmailResult

@@ -784,6 +784,9 @@ async function finalizeVacationAccountantSend(
       throw conflict('DP_VACATION_ACCOUNTANT_SEND_STATE', 'A solicitação mudou durante a recuperação do envio.');
     }
     if (['sent', 'receipt_received', 'completed'].includes(workflow.accountant.status)) return;
+    if (!['sending', 'failed'].includes(workflow.accountant.status)) {
+      throw conflict('DP_VACATION_ACCOUNTANT_SEND_STATE', 'A solicitação mudou durante a recuperação do envio.');
+    }
     const isCorrection = (workflow.accountant.correctionRound ?? 0) > 0;
     transaction.update(vacationRef, {
       'workflow.accountant.status': 'sent',
@@ -827,20 +830,24 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
   const hasReservation = reserved.status === 'sending' || (reserved.status === 'failed' && reserved.emailStatus === 'failed');
   const reservedRound = reserved.correctionRound ?? 0;
   const reservedId = `vacation_accountant_${vacationId}_${reservedRound}`;
+  let retryPermitted = false;
   if (hasReservation && reserved.communicationId === reservedId && reserved.tokenHash) {
     const journal = await hrDbAdmin.collection('emailCommunications').doc(reservedId).get();
     const providerId = journal.get('providerId');
     const acceptedAt = journal.get('acceptedAt');
     const journalStatus = journal.get('status');
-    if (typeof providerId === 'string' && providerId && typeof acceptedAt === 'string' && Number.isFinite(Date.parse(acceptedAt))) {
+    const matchesReservation = journal.get('attemptHash') === reserved.tokenHash
+      && journal.get('vacationId') === vacationId && journal.get('recipient') === reserved.recipientEmail;
+    if (matchesReservation && typeof providerId === 'string' && providerId && typeof acceptedAt === 'string' && Number.isFinite(Date.parse(acceptedAt))) {
       const emailStatus = ['delivered', 'delayed', 'bounced', 'complained', 'suppressed'].includes(journalStatus)
         ? journalStatus as DPVacationWorkflow['accountant']['emailStatus']
         : 'accepted';
       await finalizeVacationAccountantSend(vacationRef, reservedId, reserved.tokenHash, providerId, acceptedAt, emailStatus ?? 'accepted');
       return { sent: true, idempotent: true, recipientEmail: reserved.recipientEmail ?? null };
     }
+    retryPermitted = matchesReservation && journalStatus === 'failed' && journal.get('definitivelyFailed') === true && !providerId;
   }
-  if (reserved.status === 'sending') {
+  if (hasReservation && (reserved.status === 'sending' || !retryPermitted)) {
     throw conflict('DP_VACATION_ACCOUNTANT_CONFIRMATION_PENDING', 'O envio à contabilidade ainda aguarda confirmação do provedor.');
   }
   const userSnapshot = await dbAdmin.collection('users').doc(String(current.userId ?? '')).get();
@@ -966,18 +973,20 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
       event: correctionReason ? 'vacation_receipt_correction' : 'vacation_accountant_request',
       category: correctionReason ? 'vacation_receipt_correction' : 'vacation_accountant_request',
       recipient: configuredContact.email,
+      attemptHash: tokenHash,
       subject: email.subject,
       status: 'pending',
       providerId: null,
       acceptedAt: null,
+      definitivelyFailed: false,
       attachmentHashSha256: actualHash,
       createdAt: requestedAt,
       updatedAt: requestedAt,
     }, { merge: true });
 
-    providerCallStarted = true;
     const result = await sendEmail({
       idempotencyKey: tokenHash,
+      onRequestStart: () => { providerCallStarted = true; },
       from: EMAIL_SENDERS.formalization,
       to: configuredContact.email,
       subject: email.subject,
@@ -1015,7 +1024,11 @@ async function ensureVacationAccountantRequestSent(vacationId: string) {
     }
     const failedAt = new Date().toISOString();
     const safeMessage = 'Não foi possível enviar a solicitação à contabilidade.';
-    await communicationRef.set({ status: 'failed', lastError: safeMessage, failedAt, updatedAt: failedAt }, { merge: true });
+    await communicationRef.set({
+      vacationId, recipient: configuredContact.email, attemptHash: tokenHash,
+      status: 'failed', definitivelyFailed: true, providerId: null, acceptedAt: null,
+      lastError: safeMessage, failedAt, updatedAt: failedAt,
+    }, { merge: true });
     await dbAdmin.runTransaction(async (transaction) => {
       const failedSnapshot = await transaction.get(vacationRef);
       if (!failedSnapshot.exists) return;
@@ -2549,7 +2562,13 @@ export async function reviewVacationReceipt(
           if (step.id === 'receipt_review') return { ...step, status: 'blocked', note: reason };
           return step;
         }),
-        accountant: { ...workflow.accountant, status: 'correction_requested', lastError: null },
+        accountant: {
+          ...workflow.accountant,
+          status: 'correction_requested',
+          tokenHash: null,
+          tokenExpiresAt: null,
+          lastError: null,
+        },
         receipt: {
           ...workflow.receipt,
           status: 'correction_requested',
