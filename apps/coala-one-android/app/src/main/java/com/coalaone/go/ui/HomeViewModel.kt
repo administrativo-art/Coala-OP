@@ -32,6 +32,9 @@ fun HomeToday.visibleFor(contextKey: String) = takeIf { it.contextKey == context
 /** Profile and module grants must never be rendered for a different real/view-as identity. */
 data class HomeProfile(val contextKey: String? = null, val response: ProfileResponse? = null, val unavailable: Boolean = false)
 fun HomeProfile.visibleFor(contextKey: String) = response.takeIf { this.contextKey == contextKey }
+internal fun HomeProfile.isPreparingHome(contextKey: String) =
+    this.contextKey != contextKey || (response == null && !unavailable)
+
 fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean): Modules? {
     if (this.contextKey != contextKey) return null
     if (unavailable) return Modules(timeRecording = true).takeIf { !viewingAnotherUser }

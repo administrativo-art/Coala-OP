@@ -58,7 +58,13 @@ O app usa `GET /api/mobile/payments/[id]` e `POST .../authorize` e `.../submit`,
 
 A leitura também traz, da despesa vinculada, categoria, unidades (os centros do rateio ou das pessoas, nunca nomes de colaboradores), competência e fornecedor, lidos em lote só com esses campos. O fornecedor aparece à parte e não substitui o favorecido do boleto. A lista resumida do início (`scope=open`) não lê despesas, e a versão usada para autorizar e enviar não depende desses dados.
 
-O favorecido de boleto sem nome recebe o nome do cadastro de empresas apenas por CNPJ exato e sem ambiguidade; CPF não é consultado. A lista do app lê até 500 pedidos e avisa quando há corte. `GET /api/mobile/payments/[id]/bank-check` consulta a linha do boleto no Inter com a permissão de envio, sem gravar nada e sem devolver a linha ou identificadores do banco; o envio repete a checagem. `GET /api/mobile/payments/[id]/document` devolve o PDF arquivado, escolhido pelo servidor, com a permissão da origem (`financial.inbox.view` ou `financial.expenses.view`) e conferência do SHA-256; só é mostrado o PDF cuja linha é a mesma da solicitação (nome de arquivo não vale), e sem um único correspondente nenhum é mostrado. Categoria, unidades, competência e fornecedor só vão a quem tem `financial.expenses.view`, e o fornecedor só em boleto.
+O fluxo de ASO do RH cria a ordem de Pix sem despesa vinculada. Se a consulta não trouxer competência de despesa, o Coala Go exibe o mês de criação da ordem de ASO no fuso financeiro do Coala. Essa informação vem da própria ordem e está disponível a quem pode consultá-la.
+
+O favorecido de boleto sem nome recebe o nome do cadastro de empresas apenas por CNPJ exato e sem ambiguidade; CPF não é consultado. A lista do app lê até 500 pedidos e avisa quando há corte. `GET /api/mobile/payments/[id]/bank-check` consulta a linha do boleto no Inter com a permissão de envio, sem gravar nada e sem devolver a linha ou identificadores do banco; o envio repete a checagem. `GET /api/mobile/payments/[id]/document` devolve o PDF arquivado, escolhido pelo servidor, com a permissão da origem (`financial.inbox.view` ou `financial.expenses.view`) e conferência do SHA-256; só é mostrado o PDF cuja linha é a mesma da solicitação (nome de arquivo não vale), e sem um único correspondente nenhum é mostrado. Os campos lidos da despesa exigem `financial.expenses.view`, e o fornecedor aparece apenas em boleto.
+
+## Registro assistido da despesa de ASO
+
+Em 30/12/2026, o usuário confirmou que a despesa de ASO pertence à Matriz, é rateada entre as demais unidades e entra na competência do mês de emissão da solicitação de Pix. Antes de preencher o lançamento, o agente deve procurar a despesa existente, conferir a ordem de origem e recuperar o rateio aprovado. Use os centros e valores ou percentuais vigentes. O fluxo de solicitação do RH gera a ordem de Pix e o registro assistido trata a despesa e o rateio.
 
 ## Entrada e percurso
 

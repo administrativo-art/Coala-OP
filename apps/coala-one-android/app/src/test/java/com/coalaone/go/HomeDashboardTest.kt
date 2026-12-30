@@ -4,16 +4,32 @@ import com.coalaone.go.ui.HomeToday
 import com.coalaone.go.ui.punchShortcut
 import com.coalaone.go.data.Modules
 import com.coalaone.go.data.PaymentItem
+import com.coalaone.go.data.Profile
+import com.coalaone.go.data.ProfileResponse
 import com.coalaone.go.offline.QueueRow
 import com.coalaone.go.offline.awaitsUpload
 import com.coalaone.go.ui.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeDashboardTest {
     private val all = Modules(localPurchase = true, stockCount = true, repositionReceipt = true, goals = true,
         schedule = true, signage = true, timeRecording = true, requests = true)
     private val answered = HomeToday(loaded = true, pendingDaysAvailable = true, countsAvailable = true, repositionsAvailable = true)
+
+    @Test fun homeWaitsForTheCurrentProfileUntilSuccessOrFailure() {
+        val awaiting = HomeProfile(contextKey = "owner")
+        val loaded = awaiting.copy(response = ProfileResponse(Profile("Ana"), all))
+        val unavailable = awaiting.copy(unavailable = true)
+        assertTrue(HomeProfile().isPreparingHome("owner"))
+        assertTrue(awaiting.isPreparingHome("owner"))
+        assertTrue(loaded.isPreparingHome("other"))
+        assertTrue(unavailable.isPreparingHome("other"))
+        assertFalse(loaded.isPreparingHome("owner"))
+        assertFalse(unavailable.isPreparingHome("owner"))
+    }
 
     @Test fun onlyNotesThatStillNeedUploadAreCounted() {
         val received = QueueRow(owner = "owner", id = "receipt", createdAt = 0, state = "RECEIVED")

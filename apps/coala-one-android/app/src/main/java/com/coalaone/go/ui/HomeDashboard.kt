@@ -24,13 +24,42 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.coalaone.go.data.Modules
+
+@Composable internal fun HomeLoadingScreen() {
+    Aurora {
+        Column(
+            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            Brand(compact = true)
+            Text(
+                "Preparando seu Início…",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = Tokens.onDark,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+            )
+            if (LocalMotionEnabled.current) {
+                LinearProgressIndicator(
+                    modifier = Modifier.width(96.dp),
+                    color = Tokens.pink,
+                    trackColor = Tokens.onDark.copy(alpha = .20f),
+                )
+            }
+        }
+    }
+}
 
 /** One line of "Para fazer". [key] tells the screen what to open; [warm] marks what is overdue. */
 data class HomeTodo(val key: String, val title: String, val support: String, val route: String, val warm: Boolean = false)
