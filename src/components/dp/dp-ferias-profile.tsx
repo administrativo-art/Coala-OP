@@ -682,7 +682,7 @@ export function DPFeriasProfile({
   ) {
     setWorkflowBusy(busy);
     try {
-      const response = await api<{ vacation?: { paymentPrepared?: boolean } }>(
+      const response = await api<{ vacation?: { paymentPrepared?: boolean; sent?: boolean; error?: string } }>(
         `/api/dp/vacations/${encodeURIComponent(vacation.id)}`,
         {
           method: 'PATCH',
@@ -690,11 +690,12 @@ export function DPFeriasProfile({
           fallbackError: 'Não foi possível avançar a trilha de férias.',
         },
       );
+      const accountantFailed = payload.action === 'send_accountant' && response.vacation?.sent === false;
+      const paymentNeedsAdjustment = payload.action === 'review_receipt'
+        && payload.decision === 'approved' && response.vacation?.paymentPrepared === false;
       toast({
-        title: successTitle,
-        description: payload.action === 'review_receipt'
-          && payload.decision === 'approved'
-          && response.vacation?.paymentPrepared === false
+        title: accountantFailed ? 'Envio à contabilidade falhou' : successTitle,
+        description: accountantFailed ? response.vacation?.error : paymentNeedsAdjustment
           ? 'O recibo foi aprovado, mas o pagamento exige ajuste no vínculo, CPF ou chave Pix da colaboradora.'
           : undefined,
       });
@@ -706,6 +707,25 @@ export function DPFeriasProfile({
         variant: 'destructive',
       });
     } finally {
+      setWorkflowBusy(null);
+    }
+  }
+
+  async function handleUploadReceipt(vacation: DPVacationRecord, file: File) {
+    setWorkflowBusy('upload-receipt');
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      await api(`/api/dp/vacations/${encodeURIComponent(vacation.id)}/receipt-documents`, {
+        method: 'POST',
+        body,
+        fallbackError: 'Não foi possível anexar o recibo.',
+      });
+      toast({ title: 'Recibo anexado para conferência.' });
+    } catch (error) {
+      toast({ title: 'Não foi possível concluir a anexação.', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+    } finally {
+      await loadVacationHistory(null);
       setWorkflowBusy(null);
     }
   }
@@ -1125,6 +1145,7 @@ export function DPFeriasProfile({
           noticeBusy={noticeBusy}
           workflowBusy={workflowBusy}
           onSendAccountant={(vacation) => handleWorkflowAction(vacation, 'accountant', { action: 'send_accountant' }, 'Solicitação enviada à contabilidade.')}
+          onUploadReceipt={handleUploadReceipt}
           onSelectReceiptDocument={(vacation, documentId) => handleWorkflowAction(
             vacation,
             `select-receipt-${documentId}`,
