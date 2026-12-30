@@ -69,6 +69,7 @@ function getDPScope(pathname: string | null): DPScope {
   if (!pathname) return 'inactive';
   if (pathname.startsWith('/dashboard/settings')) return 'settings';
   if (pathname.startsWith('/dashboard/dp/settings')) return 'settings';
+  if (pathname === '/dashboard/dp/diarists') return 'inactive';
   if (pathname.startsWith('/dashboard/dp/schedules')) return 'schedules';
   if (pathname.startsWith('/dashboard/dp/ferias')) return 'vacations';
   if (pathname.startsWith('/dashboard/dp/collaborators')) return 'collaborators';

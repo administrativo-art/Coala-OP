@@ -40,6 +40,7 @@ src/app/dashboard/dp/ferias/[userId]/page.tsx,active,vacations,
 src/app/dashboard/dp/fechamento/page.tsx,active,dp-time-recording,Fechamento mensal do ponto em página própria; saiu de Solicitações.
 src/app/dashboard/dp/ferias/page.tsx,active,vacations,
 src/app/dashboard/dp/page.tsx,active,dp-overview,
+src/app/dashboard/dp/diarists/page.tsx,active,dp-schedules,Cadastro compartilhado de diaristas e inativação com prévia.
 src/app/dashboard/dp/schedules/[id]/page.tsx,active,dp-schedules,
 src/app/dashboard/dp/schedules/month/[period]/page.tsx,active,dp-schedules,
 src/app/dashboard/dp/schedules/page.tsx,active,dp-schedules,

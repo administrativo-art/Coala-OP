@@ -837,6 +837,7 @@ export type PermissionSet = {
   dp: {
     view: boolean;
     schedules: { view: boolean; create: boolean; edit: boolean; publish: boolean; delete: boolean; export: boolean; publishBizneo: boolean; assignExternal: boolean; };
+    diarists?: { manage: boolean };
     vacation: { viewAll: boolean; request: boolean; approve: boolean; manageSettings: boolean; };
     requests: { view: boolean; review: boolean; };
     /** Responder conversas de contracheques; perfis antigos não recebem a permissão. */
@@ -3176,6 +3177,7 @@ export const defaultGuestPermissions: PermissionSet = {
     dp: {
       view: false,
       schedules: { view: false, create: false, edit: false, publish: false, delete: false, export: false, publishBizneo: false, assignExternal: false },
+      diarists: { manage: false },
       vacation: { viewAll: false, request: false, approve: false, manageSettings: false },
       requests: { view: false, review: false },
       payslips: { respond: false },
@@ -3296,6 +3298,7 @@ export const defaultAdminPermissions: PermissionSet = {
     dp: {
       view: true,
       schedules: { view: true, create: true, edit: true, publish: true, delete: true, export: true, publishBizneo: true, assignExternal: true },
+      diarists: { manage: true },
       vacation: { viewAll: true, request: true, approve: true, manageSettings: true },
       requests: { view: true, review: true },
       payslips: { respond: true },
