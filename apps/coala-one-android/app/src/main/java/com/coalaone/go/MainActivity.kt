@@ -425,6 +425,10 @@ private fun installUpdate(context: android.content.Context, file: File) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     var punching by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (profileState.isPreparingHome(dataOwner)) {
+        HomeLoadingScreen()
+        return
+    }
     val greeting = when (java.time.LocalTime.now().hour) { in 5..11 -> "Bom dia"; in 12..17 -> "Boa tarde"; else -> "Boa noite" }
     Page("Início", feedback.copy(error = feedback.error?.takeUnless { it.startsWith("Sem conexão.") }), onRefresh = {
         vm.refresh(dataOwner)

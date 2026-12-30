@@ -2,6 +2,8 @@
 
 ## Rateio e previsão mensal pela CLI
 
+Para ASO, consulte o [padrão de registro assistido da despesa da Matriz](payment-requests.md#registro-assistido-da-despesa-de-aso).
+
 `PATCH /api/financial/expenses/cli-create` e o comando `expense-rateio --manifest JSON --dry-run` conferem a identidade de uma despesa efetiva pendente. O manifesto exige `expenseId`, `unitId`, `accountPlanId`, `referenceResultCenterId`, `competenceMonth`, `totalCents` e `apportionments`. Cada linha do rateio informa `resultCenterId` e `percentageBasisPoints` entre 1 e 10000. Os centros devem ser distintos, ativos e pertencer ao workspace. A CLI exige `--confirm-financial-actions` para gravar. A transação revalida a prévia, grava a política fixa de rateio e registra a alteração em evento. A edição conserva a referência administrativa, o valor, as parcelas e o pedido bancário. Uma despesa liquidada, com competência fechada, individualização ou trava de Pix parcelado exige o fluxo próprio.
 
 `expense-create` aceita `forecast: { seriesKey }` para registrar uma previsão da competência informada. A série deve começar com `recurring:` e a previsão tem uma única parcela. `apportionments` é opcional no manifesto de criação. Idempotência e consulta transacional de até 11 registros impedem duas previsões para a mesma série e competência, inclusive entre valores distintos. A previsão fica em `provisioned` e pode ser conciliada pela despesa efetiva. O cadastro da previsão encerra a operação sem criar pedido bancário.
