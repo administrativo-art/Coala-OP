@@ -11,7 +11,7 @@ import { createPaymentRequest, refreshPaymentRequest } from '@/features/financia
 import { getPaymentRequest } from '@/features/financial/payment-requests/repository.server';
 import { financialExpenseAccountingFields } from '@/features/financial/lib/expense-accounting-contract';
 import { resolveDocumentLegalEntitySnapshot } from '@/features/hr/documents/legal-entity-snapshot.server';
-import { activeVacationReceiptDocuments, supersedeVacationReceiptDocuments, vacationReceiptDocuments } from '@/features/hr/vacations/receipt-documents';
+import { activeVacationReceiptDocuments, completeVacationAccountantReceipt, supersedeVacationReceiptDocuments, vacationReceiptDocuments } from '@/features/hr/vacations/receipt-documents';
 import { guardOccupancyWrite, operationalGuardRequested, vacationOccupancySlices } from '@/features/dp/absences/operational/occupancy-guard.server';
 import { preparePublicationFenceAdvance } from '@/features/dp/schedules/publication-fence.server';
 import { canAccessUserByUnit, type UnitAccessUser } from '@/lib/unit-access';
@@ -2645,7 +2645,7 @@ export async function reviewVacationReceipt(
         if (step.id === 'payment') return { ...step, status: 'in_progress', startedAt: step.startedAt ?? now };
         return step;
       }),
-      accountant: { ...workflow.accountant, status: 'completed' },
+      accountant: completeVacationAccountantReceipt(workflow.accountant),
       receipt: {
         ...workflow.receipt,
         status: 'approved',
