@@ -135,7 +135,7 @@ test('trilha de férias acompanha a ordem do Financeiro sem acionar o pagamento'
   await ref.set({ ...original, status: 'APPROVED', workflow });
   await order.set({
     sourceType: 'vacation', sourceId: ref.id, workspaceId: 'coala', status: 'ready_to_submit',
-    scheduledFor: workflow.payment.dueAt,
+    scheduledFor: workflow.payment.dueAt, updatedAt: '2026-12-30T18:00:00.000Z',
   });
   try {
     await page.goto('/login', { waitUntil: 'domcontentloaded' });
@@ -147,9 +147,11 @@ test('trilha de férias acompanha a ordem do Financeiro sem acionar o pagamento'
     await page.getByRole('button', { name: 'Ver etapas' }).first().click();
     await expect(page.getByText('Enviar o pagamento ao Inter', { exact: true })).toBeVisible();
 
-    await order.update({ status: 'scheduled' });
+    await order.update({ status: 'scheduled', updatedAt: '2026-12-30T18:01:00.000Z' });
     await expect(page.getByText('Agendado no Inter', { exact: true })).toBeVisible({ timeout: 70_000 });
     await expect(page.getByText('Aguardando pagamento na data agendada', { exact: true })).toBeVisible();
+    await order.update({ status: 'paid', updatedAt: '2026-12-30T18:02:00.000Z' });
+    await expect(page.getByText('Pago no Inter · aguardando baixa', { exact: true })).toBeVisible({ timeout: 70_000 });
     await expect(page.getByRole('button', { name: 'Comprovante de pagamento', exact: true })).toBeDisabled();
     const stored = await ref.get();
     expect(stored.get('workflow.payment.status')).toBe('awaiting_financial_authorization');

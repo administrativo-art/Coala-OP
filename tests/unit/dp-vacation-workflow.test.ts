@@ -1,16 +1,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Timestamp } from 'firebase/firestore';
 
 import {
   advanceVacationWorkflowToNotice,
   analyzeVacationScheduling,
   cancelVacationWorkflow,
   createInitialVacationWorkflow,
+  mergeVacationPaymentRead,
   shouldDisplayVacationWorkflow,
   VACATION_WORKFLOW_DISPLAY_STAGE_META,
   vacationWorkflowDeadlines,
   vacationWorkflowDisplayStageId,
 } from '../../src/lib/dp-vacation-workflow';
+import type { DPVacationRecord } from '../../src/types';
+
+test('consulta de pagamento não restaura uma ordem, projeção ou etapa anterior', () => {
+  const now = '2026-12-30T18:10:00.000Z';
+  const workflow = createInitialVacationWorkflow({
+    status: 'APPROVED', startDate: '2027-01-04', endDate: '2027-02-02',
+    asOfDate: '2026-12-30', now, actorId: 'rh-teste',
+  });
+  const record = {
+    id: 'ferias-teste', userId: 'colaboradora-teste', status: 'APPROVED',
+    cycleId: '2025-2026', warnings: [], createdAt: Timestamp.fromDate(new Date(now)),
+    recordType: 'gozo', startDate: '2027-01-04', endDate: '2027-02-02', days: 30,
+    workflow: {
+      ...workflow, currentStage: 'payment',
+      payment: { ...workflow.payment, paymentRequestId: 'ordem-atual', status: 'scheduled', financialOrderObservedAt: now },
+    },
+  } satisfies DPVacationRecord;
+  const stale = {
+    ...record,
+    workflow: { ...record.workflow, payment: { ...record.workflow.payment,
+      status: 'ready_to_submit', financialOrderObservedAt: '2026-12-30T18:00:00.000Z' } },
+  } satisfies DPVacationRecord;
+  assert.equal(mergeVacationPaymentRead(record, stale), record);
+  assert.equal(mergeVacationPaymentRead(record, {
+    ...stale, workflow: { ...stale.workflow, payment: { ...stale.workflow.payment, paymentRequestId: 'ordem-anterior' } },
+  }), record);
+  const paid = {
+    ...record,
+    workflow: { ...record.workflow, payment: { ...record.workflow.payment, status: 'processing',
+      bankSettlementConfirmed: true, financialOrderObservedAt: '2026-12-30T18:15:00.000Z' } },
+  } satisfies DPVacationRecord;
+  const shown = mergeVacationPaymentRead(record, paid);
+  assert.equal(shown.workflow?.payment.bankSettlementConfirmed, true);
+  assert.equal(shown.workflow?.payment.status, 'processing');
+  assert.equal(shown.workflow?.receiptSignature.status, 'blocked_until_payment');
+  const afterCompletion = {
+    ...shown,
+    workflow: { ...paid.workflow, currentStage: 'receipt_signature', updatedAt: '2026-12-30T18:16:00.000Z' },
+  } satisfies DPVacationRecord;
+  assert.equal(mergeVacationPaymentRead(afterCompletion, paid), afterCompletion);
+});
 
 test('calcula os marcos do aviso e do pagamento a partir do início do gozo', () => {
   assert.deepEqual(vacationWorkflowDeadlines('2026-10-01'), {

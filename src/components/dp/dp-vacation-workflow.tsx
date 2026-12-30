@@ -417,6 +417,11 @@ function nextAction(workflow: DPVacationWorkflow) {
       : 'Compare o PDF original com os dados extraídos antes da aprovação.',
   };
   if (step.id === 'payment') {
+    if (workflow.payment.bankSettlementConfirmed && workflow.payment.status !== 'paid') return {
+      owner: 'Sistema',
+      title: 'Pagamento confirmado no Inter',
+      description: 'O Coala está concluindo a baixa e preparando o comprovante e o recibo para assinatura.',
+    };
     if (workflow.payment.status === 'failed' && !workflow.payment.paymentRequestId) return {
       owner: 'RH',
       title: 'Corrigir a preparação do pagamento',
@@ -1425,7 +1430,9 @@ export function DPVacationWorkflowPanel({
             <div className="mx-4 mb-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-[11px] font-black text-sky-950">{paymentStatusLabel(workflow.payment.status)}</p>
+                  <p className="text-[11px] font-black text-sky-950">
+                    {workflow.payment.bankSettlementConfirmed && !paymentPaid ? 'Pago no Inter · aguardando baixa' : paymentStatusLabel(workflow.payment.status)}
+                  </p>
                   <p className="mt-0.5 text-[10px] font-semibold text-sky-700">
                     {formatMoney(workflow.payment.amount)} · prazo legal {formatDate(workflow.payment.dueAt)}
                     {workflow.payment.scheduledFor ? ` · programado para ${formatDate(workflow.payment.scheduledFor)}` : ''}

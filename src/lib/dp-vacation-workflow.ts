@@ -433,3 +433,27 @@ export function cancelVacationWorkflow(workflow: DPVacationWorkflow, now: string
     updatedAt: now,
   };
 }
+
+export function mergeVacationPaymentRead(stored: DPVacationRecord, observed: DPVacationRecord): DPVacationRecord {
+  const current = stored.workflow;
+  const incoming = observed.workflow;
+  if (stored.id !== observed.id || !incoming) return stored;
+  if (!current || incoming.updatedAt > current.updatedAt) return observed;
+  if (incoming.updatedAt < current.updatedAt || current.currentStage !== 'payment'
+    || incoming.payment.paymentRequestId !== current.payment.paymentRequestId
+    || (incoming.payment.financialOrderObservedAt ?? '') < (current.payment.financialOrderObservedAt ?? '')) return stored;
+  return {
+    ...stored,
+    workflow: {
+      ...current,
+      payment: {
+        ...current.payment,
+        status: incoming.payment.status,
+        scheduledFor: incoming.payment.scheduledFor,
+        lastError: incoming.payment.lastError,
+        bankSettlementConfirmed: incoming.payment.bankSettlementConfirmed,
+        financialOrderObservedAt: incoming.payment.financialOrderObservedAt,
+      },
+    },
+  };
+}

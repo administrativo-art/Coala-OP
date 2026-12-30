@@ -77,7 +77,7 @@ export async function listPaymentRequestHistory(input: {
 }) {
   const pageSize = 100;
   const maximumBatches = 3;
-  let query = financialDbAdmin.collection(COLLECTION)
+  let query = financialDbAdmin.collection("bankPaymentRequests")
     .orderBy("createdAt", "desc").orderBy(FieldPath.documentId(), "desc");
   if (input.start) query = query.where("createdAt", ">=", input.start);
   if (input.end) query = query.where("createdAt", "<", input.end);

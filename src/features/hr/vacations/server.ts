@@ -2969,7 +2969,7 @@ export async function listVacations(
   }
   const paymentRequests = paymentIds.size ? await financialDbAdmin.getAll(
     ...[...paymentIds].map((id) => financialDbAdmin.collection('bankPaymentRequests').doc(id)),
-    { fieldMask: ['sourceType', 'sourceId', 'workspaceId', 'status', 'scheduledFor', 'bankScheduledFor'] },
+    { fieldMask: ['sourceType', 'sourceId', 'workspaceId', 'status', 'scheduledFor', 'bankScheduledFor', 'updatedAt'] },
   ) : [];
   const orders = new Map(paymentRequests.map((payment) => [payment.id, payment.data()]));
   return {
@@ -2989,6 +2989,8 @@ export async function listVacations(
           payment: {
             ...workflow.payment,
             status,
+            financialOrderObservedAt: typeof order.updatedAt === 'string' ? order.updatedAt : null,
+            bankSettlementConfirmed: order.status === 'paid',
             scheduledFor: order.bankScheduledFor ?? order.scheduledFor ?? workflow.payment.scheduledFor ?? null,
             lastError: status === 'failed' ? workflow.payment.lastError : null,
           },
