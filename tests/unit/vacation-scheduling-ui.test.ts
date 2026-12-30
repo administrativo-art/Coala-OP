@@ -33,7 +33,9 @@ test('perfil apresenta a trilha completa e preserva o recibo original para audit
   assert.match(profile, /DPVacationWorkflowPanel/);
   assert.match(workflow, /O que falta para avançar/i);
   assert.match(workflow, /Gerar e validar o aviso de férias/);
-  assert.match(workflow, /Arquivos do contador/);
+  assert.match(workflow, /Arquivos recebidos/);
+  assert.match(workflow, /Abrir recibo original/);
+  assert.match(workflow, /Anexar recibo/);
   assert.match(workflow, /Bloqueado até o pagamento/);
   assert.match(workflow, /Finalizar no RH/);
 });
@@ -183,7 +185,9 @@ test('as seis etapas visuais mantêm ações do handoff e autorização coerente
   assert.match(workflow, /\['failed', 'draft'\]\.includes\(notice\.status\) \? 'Gerar novamente'/);
   assert.match(workflow, /canApprove && notice\.status === 'draft'/);
   assert.match(workflow, /canApprove && notice\.status === 'validated'/);
-  assert.match(workflow, /noticeSigned && canApprove && \['ready_to_send', 'failed', 'correction_requested'\]/);
+  assert.match(workflow, /accountantCanSend = \['ready_to_send', 'failed', 'correction_requested'\]\.includes\(workflow\.accountant\.status\)\s*&& receiptDocuments\.length === 0/);
+  assert.match(workflow, /accountantAwaitingConfirmation = workflow\.accountant\.status === 'sending'/);
+  assert.match(workflow, /noticeSigned && canApprove && \(accountantCanSend \|\| accountantAwaitingConfirmation\)/);
   assert.match(workflow, /disabled=\{!canApprove \|\| workflowBusy !== null \|\| !correctionReason\.trim\(\)\}/);
   assert.match(workflow, /canApprove && \['not_started', 'failed'\]\.includes\(workflow\.payment\.status\)/);
   assert.match(workflow, /canApprove && \['ready', 'failed'\]\.includes\(workflow\.receiptSignature\.status\)/);
