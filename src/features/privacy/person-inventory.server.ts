@@ -1,3 +1,5 @@
+import { canManageDiarists, canViewDiaristCoverages } from "@/features/dp/diarists/access";
+import { DIARIST_NAMESPACE } from "@/features/dp/diarists/core";
 import { onboardingOrigin, readOnboardingPerson } from "./onboarding-person";
 import { savePersonCursor, readPersonCursor, savePdvPersonCursor, readPdvPersonCursor } from "./person-cursor.server";
 import { FieldPath, Filter } from "firebase-admin/firestore";
@@ -25,6 +27,9 @@ export function canViewPersonSource(actor: ServerUserContext, source: Source): b
     "cash-withdrawal-mirror-updaters", "cash-withdrawal-mirror-subjects", "cash-withdrawal-settlement-subjects", "cash-app-prelink-confirmers"].includes(source.id)) return false;
   // Validate typed dispatch before the administrator shortcut.
   if (!SOURCE_VALUES.permissionPolicy.includes(source.permissionPolicy) || !SOURCE_VALUES.scopePolicy.includes(source.scopePolicy)) return false;
+  if (source.permissionPolicy === "diarist-directory") return canManageDiarists(actor);
+  if (source.permissionPolicy === "diarist-coverage") return canViewDiaristCoverages(actor)
+    && resolveUnitAccess(actor.userDoc, { isDefaultAdmin: actor.isDefaultAdmin }).allUnits;
   if (source.permissionPolicy === "rep-p-location" && (actor.permissions.dp?.view !== true || actor.permissions.dp?.timeRecording?.readLocation !== true)) return false;
   if (source.database === "financial" && source.collection === "imports") return false;
   // Tasks remain a declared legacy gap until their per-record native ACL is integrated.
@@ -118,6 +123,11 @@ export function canViewPersonRecord(actor: ServerUserContext, source: Source, da
   // candidateId also holds manual/PJ routing aliases. Check origin before admin bypass.
   if (source.permissionPolicy === "inter-credit-decision" && data?.workspaceId !== actor.workspace_id) return false;
   if (source.id === "onboarding-candidates" && (!data || onboardingOrigin(data) !== "recruitment")) return false;
+  if (source.permissionPolicy === "diarist-directory" || source.permissionPolicy === "diarist-coverage") {
+    if (data?.workspaceId !== actor.workspace_id) return false;
+    if (source.collection === "dp_diarist_events" && (source.permissionPolicy === "diarist-directory"
+      ? typeof data.directoryDiaristId !== "string" : typeof data.coverageId !== "string")) return false;
+  }
   if (!canViewPersonSource(actor, source) || !matchesPersonWorkspace(data, actor.workspace_id, source.scopePolicy !== "finance-workspace")) return false;
   const unit = (value: unknown) => typeof value === "string" && value.length > 0 && canAccessUnit(actor.userDoc, value, { isDefaultAdmin: actor.isDefaultAdmin });
   switch (source.scopePolicy) {
@@ -372,6 +382,16 @@ export async function collectPdvCashAuditDecisions(params: { actor: ServerUserCo
 
 export async function preparePersonInventory(actor: ServerUserContext, ref: SubjectRef) {
   subjectKey(ref);
+  if (ref.namespace === DIARIST_NAMESPACE) {
+    const anchor = sourceById("diarist-directory")!;
+    if (!canViewPersonSource(actor, anchor)) throw new AppError({ code: "PERSON_ANCHOR_FORBIDDEN", kind: "AUTHORIZATION", safeMessage: "Sem permissão para consultar este cadastro." });
+    const record = await dbAdmin.collection("dp_diarists").doc(ref.id).get();
+    if (!record.exists || record.get("namespace") !== DIARIST_NAMESPACE || record.get("workspaceId") !== actor.workspace_id) {
+      throw new AppError({ code: "PERSON_SCOPE_UNCONFIRMED", kind: "AUTHORIZATION" });
+    }
+    const resolution = await resolveStrictPersonRefs(ref, { ...firestorePersonLookup, diarist: async () => ({ id: record.id }) });
+    return { resolution, sources: PERSON_SOURCES.map((source) => canViewPersonSource(actor, source) ? source : { id: source.id, coverage: "restricted" as const }) };
+  }
   const anchorSource = sourceById(ref.namespace === "main.providerMembers" ? "provider-members" : ref.namespace === "main.entities" ? "entity-persons" : ref.namespace === "main.users" ? "accounts" : ref.namespace === "hr.employees" ? "employees" : ref.namespace === "hr.onboardingPersons" ? "onboarding-persons" : "candidates");
   // Privacy visibility does not authorize discovering identities or their equivalents.
   // Deny before any lookup so existing and missing IDs have the same response.
@@ -494,6 +514,7 @@ export async function collectPersonSource(params: {
     ));
     if (source.permissionPolicy === "cash-counting-session" && source.namespace === "pdvlegal.usuariopdv" && source.collection !== "cashCountingSessionAuditLogs") query = query.where("operatorNamespace", "==", "pdvlegal.usuariopdv");
     if (source.scopePolicy === "finance-workspace") query = query.where(source.id === "financial-source-settlement-updaters" ? "source.workspaceId" : "workspaceId", "==", actor.workspace_id);
+    if (source.permissionPolicy === "diarist-directory" || source.permissionPolicy === "diarist-coverage") query = query.where("workspaceId", "==", actor.workspace_id);
     if (source.permissionPolicy === "cash-audit-config-admin") query = query.where("workspaceId", "==", actor.workspace_id).where(cashAuditConfigNamespaceField(source), "==", source.namespace);
     if (source.id.startsWith("financial-") && source.id.endsWith("-payments")) query = query.where("beneficiaryReference.sourceType", "==", "employee").where("sourceType", "==", source.id.split("-")[1]);
     // The entity reference is exact; source type and expense linkage are checked per row.

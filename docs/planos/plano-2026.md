@@ -4,6 +4,8 @@ Plano único de 2026: reúne os planos de `docs/planos`, a auditoria, a reposiç
 
 **Conferência de 22/12/2026:** código do ramo `production` (`93acb27c3`). **Não prova** que funções, regras, índices, segredos ou APK foram implantados, nem o que há no banco. Onde isso importa, está escrito "confirmar".
 
+**30/12/2026 — [Cobertura por diarista](../engineering/flows/dp-schedules.md#cobertura-por-diarista)** implementada e testada no emulador. Cadastro do DP e coberturas por data com histórico separado dos turnos oficiais. Impacta o alerta de escala vazia e a rastreabilidade de pessoas. Preserva jornada, falta automática, ponto e folha. Pagamento e presença não foram automatizados. A liberação depende das revisões de qualidade e segurança, dos índices e da validação da implantação.
+
 ## Regra: consultar antes de implementar
 
 **Toda proposta de implementação começa por este documento**, antes de desenhar ou escrever código:

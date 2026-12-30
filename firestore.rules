@@ -810,6 +810,27 @@ service cloud.firestore {
 
     // Escalas
     match /dp_schedules/{scheduleId} {
+      function isActiveScheduleUnit(data) {
+        let unit = get(/databases/$(database)/documents/dp_units/$(data.unitId)).data;
+        let workspaceId = unit.get('workspaceId', unit.get('workspace_id', 'coala'));
+        return unit.get('isArchived', false) != true
+          && data.workspaceId is string && data.workspaceId.size() > 0
+          && data.workspaceId == workspaceId
+          && unit.get('workspace_id', workspaceId) == workspaceId;
+      }
+
+      function isCanonicalScheduleCreate(data) {
+        return data.year is int && data.year >= 2020 && data.year <= 9999
+          && data.month is int && data.month >= 1 && data.month <= 12
+          && data.unitId is string
+          // IDs emitidos pelo cadastro de unidades não exigem escape em encodeURIComponent.
+          && data.unitId.matches("^[A-Za-z0-9_.!~*'()-]+$")
+          && scheduleId == string(data.year) + '-' + (data.month < 10 ? '0' : '')
+            + string(data.month) + '--' + data.unitId
+          && exists(/databases/$(database)/documents/dp_units/$(data.unitId))
+          && isActiveScheduleUnit(data);
+      }
+
       // A criação usa um identificador determinístico e consulta antes de criar.
       // Uma consulta pontual de um ID ainda inexistente não expõe dados de outra unidade.
       allow get: if isAuth() && (
@@ -830,16 +851,15 @@ service cloud.firestore {
         )
       );
       allow create: if isAuth() && (isAdmin() || getPerms().dp.schedules.create == true)
-        && request.resource.data.keys().hasAll(['name', 'month', 'year'])
-        && !request.resource.data.keys().hasAny([
-          'coverageDemands', 'draftCoverageDemands', 'locked', 'snapshot', 'journeyValidation',
-          'activeRevisionId', 'operationalVersion', 'draftGenerationId', 'draftVersion',
-          'draftUpdatedAt', 'draftUpdatedBy', 'publishedAt', 'publishedBy', 'goalEligibilityVersion'
+        && request.resource.data.keys().hasAll(['name', 'month', 'year', 'unitId', 'workspaceId'])
+        && request.resource.data.keys().hasOnly([
+          'name', 'month', 'year', 'unitId', 'calendarId', 'workspaceId', 'createdAt',
+          'shiftCount', 'journeyValidationVersion', 'publicationStatus', 'publicationVersion'
         ])
         && request.resource.data.get('journeyValidationVersion', 0) == 0
+        && request.resource.data.get('shiftCount', 0) == 0
         && request.resource.data.name is string
-        && request.resource.data.month is int
-        && request.resource.data.year is int
+        && isCanonicalScheduleCreate(request.resource.data)
         && request.resource.data.get('publicationStatus', '') == 'draft'
         && request.resource.data.get('publicationVersion', -1) == 0
         && canAccessDPUnit(request.resource.data.get('unitId', null));

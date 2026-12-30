@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type RouteContext = { params: Promise<Record<string, never>> };
 const schema = z.object({
-  namespace: z.enum(["main.users", "main.entities", "hr.employees", "hr.candidates", "hr.onboardingPersons", "pdvlegal.usuariopdv"]), id: z.string().trim().min(1).max(180).refine((id) => !id.includes("/")),
+  namespace: z.enum(["main.users", "main.entities", "main.diarists", "hr.employees", "hr.candidates", "hr.onboardingPersons", "pdvlegal.usuariopdv"]), id: z.string().trim().min(1).max(180).refine((id) => !id.includes("/")),
   unitId: z.string().trim().min(1).max(200).refine((id) => !id.includes("/")).optional(),
   pdvFilialId: z.string().regex(/^\d{1,30}$/).optional(),
   source: z.string().trim().max(80).optional(), cursor: z.string().max(600).optional(),

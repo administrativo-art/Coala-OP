@@ -7,6 +7,7 @@ import { dbAdmin } from '@/lib/firebase-admin';
 import { AppError } from '@/lib/observability/app-error';
 import { canAccessUnit } from '@/lib/unit-access';
 import { guardOccupancyWrite, operationalGuardRequested, shiftOccupancySlices, type OccupancySlice } from '@/features/dp/absences/operational/occupancy-guard.server';
+import { schedulePeriod, unitCoverageQuery } from '@/features/dp/diarists/store.server';
 import { preparePublicationFenceAdvance } from './publication-fence.server';
 
 const MAX_SHIFT_DELETIONS = 400;
@@ -42,6 +43,14 @@ export async function deleteDPSchedule(params: {
     const unit = await transaction.get(dbAdmin.collection('dp_units').doc(unitId));
     if (!unit.exists || unit.get('isArchived') === true) {
       throw new AppError({ code: 'DP_SCHEDULE_UNIT_UNAVAILABLE', kind: 'EXPECTED_BUSINESS', safeMessage: 'Escalas históricas de unidades incorporadas não podem ser excluídas.' });
+    }
+    const period = schedulePeriod(schedule);
+    if (period && !(await transaction.get(unitCoverageQuery(context.workspace_id, unitId, period).limit(1))).empty) {
+      throw new AppError({
+        code: 'DP_SCHEDULE_HAS_DIARIST_COVERAGE',
+        kind: 'CONFLICT',
+        safeMessage: 'Esta escala tem histórico de coberturas por diarista e precisa ser preservada.',
+      });
     }
     const shifts = await transaction.get(scheduleRef.collection('shifts').limit(MAX_SHIFT_DELETIONS + 1));
     if (shifts.size > MAX_SHIFT_DELETIONS) {
