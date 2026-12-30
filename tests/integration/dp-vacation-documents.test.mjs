@@ -199,8 +199,8 @@ test('API de férias preserva histórico e bloqueia gravações sem permissão o
       params: Promise.resolve({ token: portalToken }),
     });
     assert.equal(portal.status, 200);
-    const { process } = await portal.json();
-    assert.equal(process.uploadedCount, 1);
-    assert.deepEqual(process.uploadedFiles.map((file) => file.fileName), ['recibo-contabilidade.pdf']);
+    const { process: portalProcess } = await portal.json();
+    assert.equal(portalProcess.uploadedCount, 1);
+    assert.deepEqual(portalProcess.uploadedFiles.map((file) => file.fileName), ['recibo-contabilidade.pdf']);
   });
 });
