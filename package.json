@@ -113,7 +113,13 @@
     "undici": "6.29.1",
     "ws": "8.23.1",
     "brace-expansion": "5.0.12",
-    "websocket-driver": "0.8.3"
+    "websocket-driver": "0.8.3",
+    "archiver-utils": {
+      "glob": "$glob"
+    },
+    "exegesis": {
+      "glob": "$glob"
+    }
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -171,7 +177,7 @@
     "docxtemplater": "^3.69.0",
     "dotenv": "^16.5.0",
     "fast-xml-parser": "^5.12.1",
-    "firebase": "^11.9.1",
+    "firebase": "^13.5.1",
     "firebase-admin": "^14.5.0",
     "glob": "^14.0.6",
     "google-auth-library": "^10.9.1",
@@ -212,7 +218,7 @@
     "zustand": "^4.5.4"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "4.0.1",
+    "@firebase/rules-unit-testing": "6.0.0",
     "@playwright/test": "^1.63.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^20.14.9",
@@ -221,9 +227,9 @@
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@types/react-signature-canvas": "^1.0.5",
-    "eslint": "9.39.4",
+    "eslint": "9.39.5",
     "eslint-config-next": "16.4.0",
-    "firebase-tools": "15.40.0",
+    "firebase-tools": "16.0.1",
     "postcss": "8.5.28",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.0",
