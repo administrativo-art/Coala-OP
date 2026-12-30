@@ -14,7 +14,7 @@ import { resolveDocumentLegalEntitySnapshot } from '@/features/hr/documents/lega
 import { supersedeVacationReceiptDocuments, vacationReceiptDocuments } from '@/features/hr/vacations/receipt-documents';
 import { guardOccupancyWrite, operationalGuardRequested, vacationOccupancySlices } from '@/features/dp/absences/operational/occupancy-guard.server';
 import { preparePublicationFenceAdvance } from '@/features/dp/schedules/publication-fence.server';
-import { canAccessUserByUnit } from '@/lib/unit-access';
+import { canAccessUserByUnit, type UnitAccessUser } from '@/lib/unit-access';
 import { adminApp, dbAdmin } from '@/lib/firebase-admin';
 import { firebaseClientConfig } from '@/lib/firebase-client-config';
 import { financialDbAdmin } from '@/lib/firebase-financial-admin';
@@ -60,6 +60,9 @@ import {
   refreshVacationReceiptSignatureFromProvider,
 } from './payment-completion.server';
 import { buildVacationNoticePdf } from './vacation-notice-pdf.server';
+import { uploadDpVacationReceiptFiles } from './receipt-upload.server';
+import { currentWorkspaceMember, localWorkspaceRecord } from '@/lib/security/workspace-membership.server';
+import { sessionVersionsMatch } from '@/lib/session-version';
 
 const VACATION_QUERY_LIMIT = 200;
 const VACATION_CYCLE_QUERY_LIMIT = 31;
@@ -222,7 +225,7 @@ function vacationEvent(
 
 async function assertTargetAccess(
   transaction: FirebaseFirestore.Transaction,
-  context: ServerUserContext,
+  context: { isDefaultAdmin: boolean; userDoc: UnitAccessUser },
   userId: string,
 ) {
   const userSnapshot = await transaction.get(dbAdmin.collection('users').doc(userId));
@@ -251,6 +254,30 @@ async function assertTargetAccess(
     id: userSnapshot.id,
     ...target,
   } as User;
+}
+
+export async function uploadDpVacationReceipt(context: ServerUserContext, vacationId: string, file: File) {
+  if (!canManageVacation(context, 'approve') || !currentWorkspaceMember(context) || context.viewAs) throw forbidden();
+  return uploadDpVacationReceiptFiles({ files: [file] }, {
+    source: 'dp_operator',
+    vacationId,
+    actor: { id: context.decoded.uid, email: context.decoded.email ?? null, name: actorName(context) },
+    async authorize(transaction, employeeId) {
+      const actor = await transaction.get(dbAdmin.collection('users').doc(context.decoded.uid));
+      const currentActor = actor.data();
+      if (!currentActor || !localWorkspaceRecord(currentActor) || currentActor.isActive === false
+        || !sessionVersionsMatch(context.decoded.sessionVersion, currentActor.sessionVersion)) throw forbidden();
+      const profileId = typeof currentActor.profileId === 'string' && currentActor.profileId ? currentActor.profileId : null;
+      if (profileId !== context.profileId) throw forbidden();
+      const profile = profileId ? await transaction.get(dbAdmin.collection('profiles').doc(profileId)) : null;
+      const isDefaultAdmin = profileId ? profile?.get('isDefaultAdmin') === true : context.isDefaultAdmin;
+      if (!isDefaultAdmin && profile?.get('permissions.dp.vacation.approve') !== true) throw forbidden();
+      const target = await assertTargetAccess(transaction, {
+        isDefaultAdmin, userDoc: currentActor,
+      }, employeeId);
+      if (!localWorkspaceRecord(target)) throw forbidden();
+    },
+  });
 }
 
 async function relatedVacations(

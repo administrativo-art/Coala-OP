@@ -710,6 +710,25 @@ export function DPFeriasProfile({
     }
   }
 
+  async function handleUploadReceipt(vacation: DPVacationRecord, file: File) {
+    setWorkflowBusy('upload-receipt');
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      await api(`/api/dp/vacations/${encodeURIComponent(vacation.id)}/receipt-documents`, {
+        method: 'POST',
+        body,
+        fallbackError: 'Não foi possível anexar o recibo.',
+      });
+      toast({ title: 'Recibo anexado para conferência.' });
+    } catch (error) {
+      toast({ title: 'Não foi possível concluir a anexação.', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+    } finally {
+      await loadVacationHistory(null);
+      setWorkflowBusy(null);
+    }
+  }
+
   async function handleOpenWorkflowAsset(
     vacation: DPVacationRecord,
     kind: 'receipt-original' | 'receipt-signed' | 'payment-proof',
@@ -1125,6 +1144,7 @@ export function DPFeriasProfile({
           noticeBusy={noticeBusy}
           workflowBusy={workflowBusy}
           onSendAccountant={(vacation) => handleWorkflowAction(vacation, 'accountant', { action: 'send_accountant' }, 'Solicitação enviada à contabilidade.')}
+          onUploadReceipt={handleUploadReceipt}
           onSelectReceiptDocument={(vacation, documentId) => handleWorkflowAction(
             vacation,
             `select-receipt-${documentId}`,

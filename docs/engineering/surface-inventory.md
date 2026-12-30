@@ -1,6 +1,6 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **669 rotas de API** e **25 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **670 rotas de API** e **25 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
 Inclui **75 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
@@ -267,6 +267,7 @@ Inclui **75 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/dp/vacations/[vacationId]/assets/[kind]` | GET | [src/app/api/dp/vacations/[vacationId]/assets/[kind]/route.ts](../../src/app/api/dp/vacations/%5BvacationId%5D/assets/%5Bkind%5D/route.ts) | [vacation-notice](flows/vacation-notice.md) |
 | `/api/dp/vacations/[vacationId]/events` | GET | [src/app/api/dp/vacations/[vacationId]/events/route.ts](../../src/app/api/dp/vacations/%5BvacationId%5D/events/route.ts) | [vacation-payment-closure](flows/vacation-payment-closure.md) |
 | `/api/dp/vacations/[vacationId]/notice` | GET | [src/app/api/dp/vacations/[vacationId]/notice/route.ts](../../src/app/api/dp/vacations/%5BvacationId%5D/notice/route.ts) | [vacation-notice](flows/vacation-notice.md) |
+| `/api/dp/vacations/[vacationId]/receipt-documents` | POST | [src/app/api/dp/vacations/[vacationId]/receipt-documents/route.ts](../../src/app/api/dp/vacations/%5BvacationId%5D/receipt-documents/route.ts) | [vacation-receipts](flows/vacation-receipts.md) |
 | `/api/dp/vacations/[vacationId]/receipt-documents/[documentId]` | GET | [src/app/api/dp/vacations/[vacationId]/receipt-documents/[documentId]/route.ts](../../src/app/api/dp/vacations/%5BvacationId%5D/receipt-documents/%5BdocumentId%5D/route.ts) | [vacation-receipts](flows/vacation-receipts.md) |
 | `/api/financial/accounts` | POST, PATCH, DELETE | [src/app/api/financial/accounts/route.ts](../../src/app/api/financial/accounts/route.ts) | [expenses](flows/expenses.md) |
 | `/api/financial/acquirer-fees` | GET, POST | [src/app/api/financial/acquirer-fees/route.ts](../../src/app/api/financial/acquirer-fees/route.ts) | [stone-sales-review](flows/stone-sales-review.md) |

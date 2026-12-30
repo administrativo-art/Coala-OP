@@ -1,7 +1,7 @@
 import { localWorkspaceRecord } from "@/lib/security/workspace-membership.server";
 import 'server-only';
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { getStorage } from 'firebase-admin/storage';
 
 import {
@@ -23,6 +23,7 @@ const MAX_RECEIPT_BYTES = 15 * 1024 * 1024;
 const MAX_RECEIPT_BATCH_BYTES = 25 * 1024 * 1024;
 const MAX_RECEIPT_FILES = 20;
 const MAX_RECEIPT_DOCUMENTS = 40;
+const ACCOUNTANT_ACTOR_ID = 'external:accountant';
 const ALLOWED_RECEIPT_MIME_TYPES = new Set<DPVacationReceiptDocument['mimeType']>([
   'application/pdf',
   'image/jpeg',
@@ -160,7 +161,7 @@ export async function getVacationReceiptPortal(token: string) {
   const userSnapshot = await dbAdmin.collection('users').doc(String(vacation.userId ?? '')).get();
   const user = userSnapshot.data() ?? {};
   const allDocuments = vacationReceiptDocuments(workflow!.receipt);
-  const documents = allDocuments.filter((document) => document.status !== 'superseded');
+  const documents = allDocuments.filter((document) => document.uploadedBy === ACCOUNTANT_ACTOR_ID && document.status !== 'superseded');
   const finalized = selectionFinalized(workflow!.receipt);
   const acceptingUploads = !finalized
     && workflow!.receipt.status !== 'approved'
@@ -189,12 +190,60 @@ export async function getVacationReceiptPortal(token: string) {
   };
 }
 
-export async function uploadVacationReceipt(params: {
-  token: string;
+type ReceiptUploadInput = {
   files: File[];
   ip?: string | null;
   userAgent?: string | null;
-}) {
+};
+
+type ReceiptUploadAccess =
+  | { source: 'accountant_public_link'; token: string }
+  | {
+      source: 'dp_operator';
+      vacationId: string;
+      actor: { id: string; email: string | null; name: string };
+      authorize: (transaction: FirebaseFirestore.Transaction, employeeId: string) => Promise<void>;
+    };
+
+function receiptUploadWorkflow(snapshot: FirebaseFirestore.DocumentSnapshot) {
+  return snapshot.get('workflow') as DPVacationWorkflow | undefined;
+}
+
+async function authorizeDpReceiptUpload(
+  transaction: FirebaseFirestore.Transaction,
+  snapshot: FirebaseFirestore.DocumentSnapshot,
+  access: Extract<ReceiptUploadAccess, { source: 'dp_operator' }>,
+) {
+  const employeeId = snapshot.get('userId');
+  if (!snapshot.exists || !localWorkspaceRecord(snapshot.data()) || typeof employeeId !== 'string' || !employeeId || employeeId.includes('/')) {
+    throw new AppError({ code: 'DP_VACATION_NOT_FOUND', kind: 'NOT_FOUND', safeMessage: 'Registro de férias não encontrado.' });
+  }
+  await access.authorize(transaction, employeeId);
+  const workflow = receiptUploadWorkflow(snapshot);
+  if (!workflow || workflow.status !== 'active' || snapshot.get('status') !== 'APPROVED'
+    || snapshot.get('recordType') === 'venda' || workflow.notice.status !== 'signed'
+    || !workflow.notice.signedStoragePath || !workflow.notice.signedHashSha256
+    || !['accountant', 'receipt_review'].includes(workflow.currentStage)
+    || !['ready_to_send', 'failed', 'sent', 'correction_requested', 'receipt_received'].includes(workflow.accountant.status)
+    || workflow.receipt.status === 'approved' || selectionFinalized(workflow.receipt)) {
+    throw publicError('O recibo só pode ser anexado após a assinatura do aviso e antes da seleção final.', 409);
+  }
+  return workflow;
+}
+
+export async function uploadVacationReceipt(params: ReceiptUploadInput & { token: string }) {
+  return persistVacationReceipt(params, { source: 'accountant_public_link', token: params.token });
+}
+
+export async function uploadDpVacationReceiptFiles(
+  params: ReceiptUploadInput,
+  access: Extract<ReceiptUploadAccess, { source: 'dp_operator' }>,
+) {
+  return persistVacationReceipt(params, access);
+}
+
+async function persistVacationReceipt(params: ReceiptUploadInput, access: ReceiptUploadAccess) {
+  const manualReview = access.source === 'dp_operator';
   if (!params.files.length) throw publicError('Selecione ao menos um arquivo.', 400);
   if (params.files.length > MAX_RECEIPT_FILES) {
     throw publicError(`Envie no máximo ${MAX_RECEIPT_FILES} arquivos por vez.`, 400);
@@ -222,12 +271,21 @@ export async function uploadVacationReceipt(params: {
     throw publicError('O mesmo arquivo foi selecionado mais de uma vez.', 409);
   }
 
-  const snapshot = await findVacationByToken(params.token);
+  const snapshot = access.source === 'accountant_public_link'
+    ? await findVacationByToken(access.token)
+    : await dbAdmin.runTransaction(async (transaction) => {
+      const record = await transaction.get(dbAdmin.collection('dp_vacations').doc(access.vacationId));
+      await authorizeDpReceiptUpload(transaction, record, access);
+      return record;
+    });
   if (!snapshot) throw publicError('Link inválido.', 404);
   const vacationRef = snapshot.ref;
-  const initialWorkflow = snapshot.get('workflow') as DPVacationWorkflow | undefined;
+  const initialWorkflow = receiptUploadWorkflow(snapshot);
   const now = new Date().toISOString();
-  assertUploadAllowed(initialWorkflow, params.token, now);
+  if (access.source === 'accountant_public_link') assertUploadAllowed(initialWorkflow, access.token, now);
+  const actor = access.source === 'dp_operator' ? access.actor : {
+    id: ACCOUNTANT_ACTOR_ID, email: initialWorkflow!.accountant.recipientEmail ?? null, name: 'Contabilidade',
+  };
   const initialDocuments = vacationReceiptDocuments(initialWorkflow!.receipt);
   if (initialDocuments.length + prepared.length > MAX_RECEIPT_DOCUMENTS) {
     throw publicError(`Este processo aceita no máximo ${MAX_RECEIPT_DOCUMENTS} arquivos.`, 409);
@@ -243,7 +301,8 @@ export async function uploadVacationReceipt(params: {
   const storedPaths: string[] = [];
   try {
     const storageResults = await Promise.allSettled(prepared.map(async (item) => {
-      item.storagePath = `hr/vacations/${snapshot.id}/receipt/original/${item.id}.${fileExtension(item.mimeType)}`;
+      // Firestore owns deduplication. A previous attempt can leave an unlinked object in Storage.
+      item.storagePath = `hr/vacations/${snapshot.id}/receipt/original/${item.id}-${randomUUID()}.${fileExtension(item.mimeType)}`;
       await bucket.file(item.storagePath).save(item.buffer, {
         resumable: false,
         preconditionOpts: { ifGenerationMatch: 0 },
@@ -254,7 +313,7 @@ export async function uploadVacationReceipt(params: {
             vacationId: snapshot.id,
             versionId: item.id,
             hashSha256: item.hashSha256,
-            source: 'accountant_public_link',
+            source: access.source,
           },
         },
       });
@@ -268,9 +327,16 @@ export async function uploadVacationReceipt(params: {
 
     await dbAdmin.runTransaction(async (transaction) => {
       const currentSnapshot = await transaction.get(vacationRef);
-      if (!currentSnapshot.exists) throw publicError('Link inválido.', 404);
-      const workflow = currentSnapshot.get('workflow') as DPVacationWorkflow | undefined;
-      assertUploadAllowed(workflow, params.token, now);
+      if (access.source === 'dp_operator') {
+        await authorizeDpReceiptUpload(transaction, currentSnapshot, access);
+        if (currentSnapshot.get('userId') !== snapshot.get('userId')) {
+          throw publicError('O vínculo da colaboradora mudou durante o envio.', 409);
+        }
+      } else {
+        if (!currentSnapshot.exists || !localWorkspaceRecord(currentSnapshot.data())) throw publicError('Link inválido.', 404);
+        assertUploadAllowed(receiptUploadWorkflow(currentSnapshot), access.token, new Date().toISOString());
+      }
+      const workflow = receiptUploadWorkflow(currentSnapshot)!;
       const versionSnapshots = [];
       for (const reference of versionReferences) versionSnapshots.push(await transaction.get(reference));
       if (versionSnapshots.some((document) => document.exists)) {
@@ -282,7 +348,7 @@ export async function uploadVacationReceipt(params: {
       }
       const correctionRound = workflow!.accountant.correctionRound ?? 0;
       const previousDocuments = workflow!.receipt.status === 'correction_requested'
-        ? supersedeVacationReceiptDocuments(existingDocuments, { at: now, by: 'external:accountant', reason: workflow!.receipt.correctionReason ?? 'Novo envio após solicitação de correção.' })
+        ? supersedeVacationReceiptDocuments(existingDocuments, { at: now, by: actor.id, reason: workflow!.receipt.correctionReason ?? 'Novo envio após solicitação de correção.' })
         : existingDocuments;
       const uploadedDocuments: DPVacationReceiptDocument[] = prepared.map((item) => ({
         id: item.id,
@@ -292,29 +358,36 @@ export async function uploadVacationReceipt(params: {
         hashSha256: item.hashSha256,
         size: item.buffer.length,
         uploadedAt: now,
-        uploadedBy: 'external:accountant',
+        uploadedBy: actor.id,
         correctionRound,
-        status: 'processing',
+        status: manualReview ? 'review_pending' : 'processing',
         analysis: null,
         analyzedAt: null,
       }));
       const stepsAfterAccountant = stepPatch(workflow!, 'accountant', {
         status: 'completed',
         completedAt: now,
-        completedBy: 'external:accountant',
-        note: `${uploadedDocuments.length} arquivo(s) recebido(s) pelo portal seguro.`,
+        completedBy: actor.id,
+        note: access.source === 'dp_operator' ? 'Arquivos anexados pelo DP.' : `${uploadedDocuments.length} arquivo(s) recebido(s) pelo portal seguro.`,
       });
       const steps = stepsAfterAccountant.map((step) => step.id === 'receipt_review'
         ? { ...step, status: 'in_progress' as const, startedAt: step.startedAt ?? now, note: null }
         : step);
+      const canReview = manualReview || previousDocuments.some((document) => document.status === 'review_pending' || document.status === 'analysis_failed');
+      const accountantLinkWasInactive = manualReview && ['ready_to_send', 'failed'].includes(workflow.accountant.status);
       const nextWorkflow: DPVacationWorkflow = {
         ...workflow!,
         currentStage: 'receipt_review',
         steps,
-        accountant: { ...workflow!.accountant, status: 'receipt_received', lastError: null },
+        accountant: {
+          ...workflow.accountant,
+          status: 'receipt_received',
+          lastError: null,
+          ...(accountantLinkWasInactive ? { tokenHash: null, tokenExpiresAt: null } : {}),
+        },
         receipt: {
           ...workflow!.receipt,
-          status: 'processing',
+          status: canReview ? 'review_pending' : 'processing',
           documents: [...previousDocuments, ...uploadedDocuments],
           suggestedDocumentId: null,
           selectedDocumentId: null,
@@ -349,29 +422,40 @@ export async function uploadVacationReceipt(params: {
           uploadedAt: now,
           uploadedBy: document.uploadedBy,
           correctionRound,
+          source: access.source,
           ip: params.ip ?? null,
           userAgent: params.userAgent?.slice(0, 500) ?? null,
-          status: 'processing',
+          status: document.status,
         });
       });
       transaction.create(dbAdmin.collection('dp_vacationEvents').doc(), {
         vacationId: snapshot.id,
         type: 'VACATION_RECEIPT_FILES_UPLOADED',
-        message: `A contabilidade enviou ${uploadedDocuments.length} arquivo(s) para triagem do recibo de férias.`,
+        message: access.source === 'dp_operator'
+          ? `O DP anexou ${uploadedDocuments.length} arquivo(s) para conferência manual do recibo de férias.`
+          : `A contabilidade enviou ${uploadedDocuments.length} arquivo(s) para triagem do recibo de férias.`,
         at: now,
-        actorId: 'external:accountant',
-        actorEmail: workflow!.accountant.recipientEmail ?? null,
-        actorName: 'Contabilidade',
-        data: { documentIds: uploadedDocuments.map((document) => document.id), count: uploadedDocuments.length },
+        actorId: actor.id,
+        actorEmail: actor.email,
+        actorName: actor.name,
+        data: { documentIds: uploadedDocuments.map((document) => document.id), count: uploadedDocuments.length, source: access.source },
       });
     });
   } catch (error) {
-    await Promise.all(storedPaths.map((storagePath) => bucket.file(storagePath).delete({ ignoreNotFound: true }).catch(() => undefined)));
+    await Promise.all(prepared.filter((item) => storedPaths.includes(item.storagePath)).map(async (item) => {
+      // Não remova o original se a transação tiver sido confirmada apesar de erro na resposta.
+      const version = await vacationRef.collection('receiptVersions').doc(item.id).get().catch(() => null);
+      if (version && version.get('storagePath') !== item.storagePath) {
+        await bucket.file(item.storagePath).delete({ ignoreNotFound: true }).catch(() => undefined);
+      }
+    }));
     throw error;
   }
 
-  const vacation = snapshot.data();
-  const userSnapshot = await dbAdmin.collection('users').doc(String(vacation.userId ?? '')).get();
+  const result = { ok: true, uploadedCount: prepared.length, documentIds: prepared.map((item) => item.id) };
+  if (manualReview) return result;
+
+  const userSnapshot = await dbAdmin.collection('users').doc(String(snapshot.get('userId') ?? '')).get();
   const expectedEmployeeName = text(userSnapshot.get('username'), 180) || null;
   const analyzed = await Promise.all(prepared.map(async (item) => {
     const analyzedAt = new Date().toISOString();
@@ -394,10 +478,14 @@ export async function uploadVacationReceipt(params: {
   await dbAdmin.runTransaction(async (transaction) => {
     const currentSnapshot = await transaction.get(vacationRef);
     if (!currentSnapshot.exists) return;
-    const workflow = currentSnapshot.get('workflow') as DPVacationWorkflow;
-    if (workflow.status !== 'active') return;
-    const analysisById = new Map(analyzed.map((item) => [item.id, item]));
-    const documents = vacationReceiptDocuments(workflow.receipt).map((document) => {
+    const workflow = receiptUploadWorkflow(currentSnapshot);
+    if (workflow?.status !== 'active' || !['processing', 'review_pending'].includes(workflow.receipt.status) || selectionFinalized(workflow.receipt)) return;
+    const currentDocuments = vacationReceiptDocuments(workflow.receipt);
+    const processingIds = new Set(currentDocuments.filter((document) => document.status === 'processing').map((document) => document.id));
+    const applied = analyzed.filter((item) => processingIds.has(item.id));
+    if (!applied.length) return;
+    const analysisById = new Map(applied.map((item) => [item.id, item]));
+    const documents = currentDocuments.map((document) => {
       const result = analysisById.get(document.id);
       if (!result) return document;
       return {
@@ -407,7 +495,6 @@ export async function uploadVacationReceipt(params: {
         analyzedAt: result.analyzedAt,
       };
     });
-    const stillProcessing = documents.some((document) => document.status === 'processing');
     const suggestion = suggestVacationReceiptDocument(documents.filter((document) => Boolean(document.analysis)), {
       employeeName: expectedEmployeeName,
       startDate: text(currentSnapshot.get('startDate'), 10),
@@ -419,7 +506,7 @@ export async function uploadVacationReceipt(params: {
         ...workflow,
         receipt: {
           ...workflow.receipt,
-          status: stillProcessing ? 'processing' : 'review_pending',
+          status: 'review_pending',
           documents,
           suggestedDocumentId: suggestion?.id ?? null,
         },
@@ -427,8 +514,8 @@ export async function uploadVacationReceipt(params: {
       },
       updatedAt: new Date(completedAt),
     });
-    analyzed.forEach((result, index) => {
-      transaction.update(versionReferences[index], {
+    applied.forEach((result) => {
+      transaction.update(vacationRef.collection('receiptVersions').doc(result.id), {
         status: result.analysis ? 'review_pending' : 'analysis_failed',
         analysis: result.analysis,
         analysisEventId: result.eventId,
@@ -446,16 +533,12 @@ export async function uploadVacationReceipt(params: {
       actorEmail: null,
       actorName: 'Sistema',
       data: {
-        documentIds: analyzed.map((item) => item.id),
+        documentIds: applied.map((item) => item.id),
         suggestedDocumentId: suggestion?.id ?? null,
-        failedAnalysisCount: analyzed.filter((item) => !item.analysis).length,
+        failedAnalysisCount: applied.filter((item) => !item.analysis).length,
       },
     });
   });
 
-  return {
-    ok: true,
-    uploadedCount: prepared.length,
-    documentIds: prepared.map((item) => item.id),
-  };
+  return result;
 }

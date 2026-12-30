@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { differenceInCalendarDays, format, startOfDay, subDays } from 'date-fns';
 import {
   AlertTriangle,
@@ -66,6 +66,7 @@ type Props = {
   noticeBusy: 'generate' | 'validate' | 'open' | 'send' | 'sync' | null;
   workflowBusy: string | null;
   onSendAccountant: (record: DPVacationRecord) => void;
+  onUploadReceipt: (record: DPVacationRecord, file: File) => void;
   onSelectReceiptDocument: (record: DPVacationRecord, documentId: string) => void;
   onDiscardReceiptDocument: (record: DPVacationRecord, documentId: string, reason: string) => void;
   onReviewReceipt: (record: DPVacationRecord, review: {
@@ -700,6 +701,7 @@ export function DPVacationWorkflowPanel({
   noticeBusy,
   workflowBusy,
   onSendAccountant,
+  onUploadReceipt,
   onSelectReceiptDocument,
   onDiscardReceiptDocument,
   onReviewReceipt,
@@ -712,6 +714,7 @@ export function DPVacationWorkflowPanel({
   onOpenWorkflowAsset,
   onOpenReceiptDocument,
 }: Props) {
+  const receiptInput = useRef<HTMLInputElement>(null);
   const record = records.find((candidate) => candidate.id === selectedId) ?? records[0] ?? null;
   const asOfDate = todayInBelem();
   const now = `${asOfDate}T12:00:00.000-03:00`;
@@ -778,7 +781,7 @@ export function DPVacationWorkflowPanel({
   const noticeGenerated = ['draft', 'validated', 'sent', 'signed'].includes(notice.status);
   const noticeValidated = ['validated', 'sent', 'signed'].includes(notice.status);
   const noticeSigned = notice.status === 'signed';
-  const accountantRequested = ['sent', 'receipt_received', 'completed'].includes(workflow.accountant.status);
+  const accountantRequested = workflow.accountant.status === 'sent' || Boolean(workflow.accountant.sentAt);
   const receiptReceived = ['processing', 'review_pending', 'approved'].includes(workflow.receipt.status);
   const receiptApproved = workflow.receipt.status === 'approved';
   const receiptDocumentsRaw = vacationReceiptDocuments(workflow.receipt);
@@ -1090,14 +1093,14 @@ export function DPVacationWorkflowPanel({
             </p>
           </div>
           <div className="grid gap-2 p-4 sm:grid-cols-3">
-            <Substep done={accountantRequested} active={noticeSigned && !accountantRequested} label="Solicitar ao contador" detail={accountantRequested ? 'Solicitação enviada' : noticeSigned ? 'Aviso assinado disponível' : 'Após ciência do aviso'} />
+            <Substep done={accountantRequested || receiptReceived} active={noticeSigned && !accountantRequested && !receiptReceived} label="Solicitar ao contador" detail={accountantRequested ? 'Solicitação enviada' : receiptReceived ? 'Arquivos recebidos' : noticeSigned ? 'Aviso assinado disponível' : 'Após ciência do aviso'} />
             <Substep done={receiptReceived} active={workflow.receipt.status === 'processing'} label="Receber arquivos" detail={receiptReceived ? `${receiptDocuments.length} arquivo(s) preservado(s)` : 'Aguardando upload'} />
             <Substep done={receiptApproved} active={workflow.receipt.status === 'review_pending'} label="Triar e revisar" detail={receiptApproved ? 'Recibo aprovado' : receiptSelectionConfirmed ? 'Recibo escolhido pelo RH' : receiptReceived ? 'Escolha final pendente' : 'Após o recebimento'} />
           </div>
           {receiptReceived ? (
           <div className="mx-4 mb-4 grid gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
             {[
-              { icon: ReceiptText, label: 'Arquivos do contador', detail: 'PDF, JPG ou PNG preservados' },
+              { icon: ReceiptText, label: 'Arquivos recebidos', detail: 'PDF, JPG ou PNG preservados' },
               { icon: FileCheck2, label: 'Triagem da Mel', detail: 'Sugestão para confirmação do RH' },
             ].map((item) => (
               <div key={item.label} className="flex items-center gap-2 rounded-lg bg-white px-2.5 py-2">
@@ -1119,6 +1122,38 @@ export function DPVacationWorkflowPanel({
                   {workflowBusy === 'accountant' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                   {workflow.accountant.status === 'failed' ? 'Tentar envio novamente' : 'Enviar à contabilidade'}
                 </Button>
+              ) : null}
+              {canApprove && record.status === 'APPROVED' && record.recordType !== 'venda'
+                && workflow.status === 'active' && noticeSigned
+                && ['accountant', 'receipt_review'].includes(workflow.currentStage)
+                && ['ready_to_send', 'failed', 'sent', 'correction_requested', 'receipt_received'].includes(workflow.accountant.status)
+                && workflow.receipt.status !== 'approved'
+                && (workflow.receipt.status === 'correction_requested' || !receiptSelectionConfirmed) ? (
+                <>
+                  <input
+                    ref={receiptInput}
+                    type="file"
+                    accept="application/pdf,image/jpeg,image/png"
+                    aria-label="Arquivo do recibo de férias"
+                    hidden
+                    disabled={workflowBusy !== null}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = '';
+                      if (file) onUploadReceipt(record, file);
+                    }}
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="rounded-xl"
+                    disabled={workflowBusy !== null}
+                    onClick={() => receiptInput.current?.click()}
+                  >
+                    {workflowBusy === 'upload-receipt' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                    Anexar recibo
+                  </Button>
+                </>
               ) : null}
               {workflow.receipt.originalStoragePath ? (
                 <Button
