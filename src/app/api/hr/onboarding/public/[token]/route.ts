@@ -1,4 +1,5 @@
 import { reportSystemError } from "@/lib/observability";
+import { correctionFieldValues, correctionsAfterFullSubmission, fieldCorrectionReason } from "@/lib/hr/onboarding-field-corrections";
 import { validateOnboardingUploadReference } from "@/lib/hr/onboarding-upload-reference";
 import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { stripUndefined } from "@/features/hr/lib/schemas";
@@ -29,6 +30,7 @@ import {
   allowedOnboardingResubmissionDocuments,
   closeOnboardingPublicLink,
   isOnboardingDocumentResubmission,
+  onboardingFieldsRequested,
   onboardingResubmissionOpen,
   onboardingPublicLinkClosedMessage,
   onboardingPublicLinkExpired,
@@ -206,6 +208,14 @@ function sanitizePjPublicAnswers(raw: Record<string, unknown>) {
     representationAuthorityConfirmed: raw.representationAuthorityConfirmed === true,
     invoiceAcknowledged: raw.invoiceAcknowledged === true,
   };
+}
+
+/** Quem responde que não tem restrição não deixa dado de saúde para trás. */
+function withoutUnusedFoodDetails(answers: ReturnType<typeof sanitizePublicAnswers>) {
+  if (answers.hasFoodRestriction !== 'yes') {
+    return { ...answers, foodRestrictions: [], foodRestrictionOther: '', foodRestrictionActivityEffects: [] };
+  }
+  return answers.foodRestrictions.includes('Outro ingrediente') ? answers : { ...answers, foodRestrictionOther: '' };
 }
 
 function buildChildDocumentTemplates(answers: ReturnType<typeof sanitizePublicAnswers>): OnboardingDocument[] {
@@ -621,8 +631,14 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
       documentResubmission: true,
       publicTokenExpiresAt: onboardingPublicLinkExpiresAt(data)?.toISOString() ?? null,
       documents: resubmissionDocuments.map(document => ({ id: document.id, label: presentOnboardingDocumentForAnswers(document, data.publicFormAnswers).label, reason: onboardingReturnReason(document) })),
-      askCtps: onboardingCtpsMissing(data),
+      askCtps: onboardingCtpsMissing(data) && !onboardingFieldsRequested(data).some(item => item.field.id === 'ctps'),
       ...(onboardingCtpsMissing(data) ? { ctpsSuggestion: onboardingCtpsSuggestion(data) } : {}),
+      // Só os campos pedidos, com o que a própria pessoa já tinha enviado.
+      fields: onboardingFieldsRequested(data).map(({ field, entry }) => ({
+        ...field,
+        reason: fieldCorrectionReason(entry),
+        values: correctionFieldValues(field, data.publicFormAnswers),
+      })),
       draft: { documentIds: savedDraft.documentIds, privacyAcknowledged: savedDraft.privacyAcknowledged },
       privacyNotice: notice,
     });
@@ -630,7 +646,7 @@ export const GET = secureRoute({ contract: readContract, enforcer: readEnforcer 
   return jsonSuccess({ ...publicPayload(doc.id, serializeHrValue(data) as FirebaseFirestore.DocumentData), draft: savedDraft });
 });
 
-const submissionSchema = z.object({ website: z.string().max(200).optional(), answers: z.record(z.string(), z.unknown()).optional(), documents: z.record(z.string(), z.unknown()).optional(), ctps: z.object({ number: z.string().max(CTPS_MAX_LENGTH), series: z.string().max(CTPS_MAX_LENGTH) }).optional(), imageVoiceConsent: z.unknown().optional(), privacyAcceptance: z.unknown().optional(), sessionId: z.unknown().optional(), draft: z.object({ answers: z.record(z.string(), z.unknown()).optional(), privacyAcceptance: z.object({ noticeVersion: z.string().max(80), noticeHash: z.string().max(128), acknowledged: z.boolean(), allergyAcknowledged: z.boolean().optional(), allergyNoticeVersion: z.string().max(80).optional(), allergyNoticeHash: z.string().max(128).optional() }).strict().optional(), removeDocumentId: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/).optional() }).strict().optional() }).strip();
+const submissionSchema = z.object({ website: z.string().max(200).optional(), answers: z.record(z.string(), z.unknown()).optional(), documents: z.record(z.string(), z.unknown()).optional(), ctps: z.object({ number: z.string().max(CTPS_MAX_LENGTH), series: z.string().max(CTPS_MAX_LENGTH) }).optional(), fields: z.record(z.string().max(60), z.record(z.string().max(60), z.unknown())).optional(), imageVoiceConsent: z.unknown().optional(), privacyAcceptance: z.unknown().optional(), sessionId: z.unknown().optional(), draft: z.object({ answers: z.record(z.string(), z.unknown()).optional(), privacyAcceptance: z.object({ noticeVersion: z.string().max(80), noticeHash: z.string().max(128), acknowledged: z.boolean(), allergyAcknowledged: z.boolean().optional(), allergyNoticeVersion: z.string().max(80).optional(), allergyNoticeHash: z.string().max(128).optional() }).strict().optional(), removeDocumentId: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/).optional() }).strict().optional() }).strip();
 const submissionContract = defineSecurityContract({ schemaVersion: 1, id: "hr.onboarding.public.submit", version: 1, surface: { method: "POST", path: "/api/hr/onboarding/public/[token]" }, exposure: "public", identity: { kind: "public-token", purpose: "onboarding-form-submission" }, authorization: { kind: "custom", strategy: "open-onboarding-public-token" }, resourceScope: { kind: "custom", strategy: "onboarding-token-process" }, input: { kind: "schema", schema: "onboarding-public-submission", unknownFields: "strip" }, effects: { mode: "write", audit: "server-authoritative" }, errorExposure: "sanitized" });
 const submissionEnforcer = defineSecurityEnforcer<NextRequest, { params: Promise<{ token: string }> }, unknown, { tokenHash: string }, { token: string; body: z.infer<typeof submissionSchema> }, NonNullable<Awaited<ReturnType<typeof getOnboardingByToken>>>>({
   id: "onboarding-public-submission-v1", guarantees: ["purpose-bound-token", "authorization:open-onboarding-public-token", "scope:onboarding-token-process", "input-validated", "fields-allowlisted", "server-authoritative-audit"],
@@ -702,11 +718,15 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
     if (body.answers !== undefined || body.privacyAcceptance !== undefined || body.imageVoiceConsent !== undefined) {
       return jsonError('Este link permite somente o envio dos documentos solicitados.', 403);
     }
+    if (JSON.stringify(body.fields ?? {}).length > 12_000) return jsonError('Informações acima do limite permitido.');
     if (Object.keys(rawDocuments).length > 30) return jsonError('Quantidade de documentos acima do limite permitido.');
     const savedFiles = await resolveOnboardingDraftFiles(doc.ref, firebaseClientConfig.storageBucket, await readOnboardingDraft(doc.ref));
     const extractions = await loadSubmittedDocumentExtractions(doc.ref, { ...savedFiles, ...rawDocuments });
     await submitOnboardingDocumentReplacements({
-      ref: doc.ref, token: cleanToken, bucket: firebaseClientConfig.storageBucket, files: rawDocuments, extractions, ctps: body.ctps,
+      ref: doc.ref, token: cleanToken, bucket: firebaseClientConfig.storageBucket, files: rawDocuments, extractions, ctps: body.ctps, fields: body.fields,
+      sanitizeAnswers: answers => withoutUnusedFoodDetails(sanitizePublicAnswers(answers)),
+      allergyNotice: { version: ONBOARDING_ALLERGY_NOTICE_VERSION, hash: allergyNoticeHash() },
+      documentsForAnswers: (answers, documents) => mergeExpectedDocuments(documents, buildChildDocumentTemplates(answers as ReturnType<typeof sanitizePublicAnswers>)),
     });
     return jsonSuccess({ id: doc.id, documentResubmission: true });
   }
@@ -819,17 +839,7 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
     return jsonSuccess(publicPayload(doc.id, serializeHrValue(submittedProcess) as FirebaseFirestore.DocumentData));
   }
 
-  let publicFormAnswers = sanitizePublicAnswers(rawAnswers);
-  if (publicFormAnswers.hasFoodRestriction !== 'yes') {
-    publicFormAnswers = {
-      ...publicFormAnswers,
-      foodRestrictions: [],
-      foodRestrictionOther: '',
-      foodRestrictionActivityEffects: [],
-    };
-  } else if (!publicFormAnswers.foodRestrictions.includes('Outro ingrediente')) {
-    publicFormAnswers = { ...publicFormAnswers, foodRestrictionOther: '' };
-  }
+  const publicFormAnswers = withoutUnusedFoodDetails(sanitizePublicAnswers(rawAnswers));
   const previousPublicFormAnswers = sanitizePublicAnswers(record(data.publicFormAnswers));
   const hasPreviousSubmission = Boolean(data.publicFormSubmittedAt);
   const identityChanges = hasPreviousSubmission
@@ -1056,6 +1066,7 @@ export const POST = secureRoute({ contract: submissionContract, enforcer: submis
     publicFormLastSubmittedAt: now,
     publicFormRevision,
     publicDraftProgress: null,
+    ...(data.fieldCorrections ? { fieldCorrections: correctionsAfterFullSubmission(data, now) } : {}),
     ...closeOnboardingPublicLink(new Date(now)),
     ...(identityCorrectionConsumed ? {
       identityCorrection: {

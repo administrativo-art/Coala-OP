@@ -1,4 +1,6 @@
 import type { HrAccess } from '@/features/hr/lib/server-access';
+import { AppError } from "@/lib/observability/app-error";
+import { onboardingFieldCorrectionsPending } from "@/lib/hr/onboarding-field-corrections";
 import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
 import { secureRoute } from '@/lib/security/secure-route.server';
 import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
@@ -24,7 +26,7 @@ import { getPaymentRequest } from '@/features/financial/payment-requests/reposit
 import { getTermination, saveTermination } from '@/features/hr/termination/server';
 import { applyAccountantReadiness, patchStep } from '@/features/hr/termination/core';
 import { CnpjValidator } from '@/lib/company/cnpj-validator';
-import { missingAccountantPrerequisites } from '@/features/hr/accountant/workflow';
+import { missingAccountantPrerequisites, onboardingIdentityReadyForClinic } from '@/features/hr/accountant/workflow';
 import type { OnboardingDocument } from '@/types';
 import { essentialPublicFormDataReady } from '@/features/hr/onboarding/public-form-revision';
 import { clinicLocationFromConfig, clinicLocationLabel, readClinicLocation } from '@/features/hr/aso/clinic-location';
@@ -165,6 +167,11 @@ async function fileResponse(storagePath: string, fileName: string, mimeType: str
   });
 }
 
+function assertIdentityReadyForClinic(process: Parameters<typeof onboardingIdentityReadyForClinic>[0]) {
+  if (onboardingIdentityReadyForClinic(process)) return;
+  throw new AppError({ code: 'ASO_IDENTITY_PENDING', kind: 'CONFLICT', safeMessage: 'Aprove o documento de identidade (e conclua a correção de nome/CPF, se houver) antes de enviar à clínica.' });
+}
+
 export const GET = secureRoute(onboardingProcessRoute('aso-workflow', 'GET', 'aso.view'), async ({ request, security: { resource: snapshot } }) => {
   const id = snapshot.id;
   const process = snapshot.data() ?? {};
@@ -282,6 +289,7 @@ export const PATCH = secureRoute(onboardingProcessRoute('aso-workflow', 'PATCH',
     if (process.status === 'cancelled' || process.status === 'completed') {
       return NextResponse.json({ error: 'Esta integração não permite iniciar o processo do ASO.' }, { status: 409 });
     }
+    assertIdentityReadyForClinic(process);
     const requestValidation = record(workflow.requestValidation);
     const clinicEntityId = text(requestValidation.clinicEntityId, 180) || text(workflow.clinicEntityId, 180);
     if (!clinicEntityId || !text(requestValidation.fingerprint, 128)) {
@@ -559,6 +567,7 @@ export const PATCH = secureRoute(onboardingProcessRoute('aso-workflow', 'PATCH',
   }
 
   if (action === 'send_clinic_email') {
+    assertIdentityReadyForClinic(process);
     const paymentRequestId = text(workflow.paymentRequestId, 180);
     if (!paymentRequestId) return NextResponse.json({ error: 'Solicite e confirme o pagamento do ASO antes do envio à clínica.' }, { status: 409 });
     const payment = await getPaymentRequest(paymentRequestId);
@@ -742,7 +751,7 @@ export const PATCH = secureRoute(onboardingProcessRoute('aso-workflow', 'PATCH',
         documents: Array.isArray(process.documents) ? process.documents as OnboardingDocument[] : [],
         asoApproved: true,
         publicFormAnswers: process.publicFormAnswers,
-        ctpsMissing: onboardingCtpsBlocksAdvance(process),
+        ctpsMissing: onboardingCtpsBlocksAdvance(process), fieldCorrectionsPending: onboardingFieldCorrectionsPending(process),
       }).length === 0;
     await Promise.all([
       processRef.set({

@@ -1,4 +1,5 @@
 import { onboardingCtpsMissing } from '@/lib/hr/onboarding-ctps';
+import { readFieldCorrections } from '@/lib/hr/onboarding-field-corrections';
 import type { OnboardingDocument, OnboardingProcess, PjOnboardingStepId } from '@/types';
 import { PJ_ONBOARDING_STEP_LABELS, PJ_ONBOARDING_STEP_ORDER } from '@/features/hr/onboarding-pj/core';
 import { applicableOnboardingDocuments, isOnboardingDocumentRequired } from '@/features/hr/onboarding/document-applicability';
@@ -293,7 +294,13 @@ function resolveCltStatus(process: OnboardingProcess, now: Date) {
   }
 
   const linkHoursRemaining = publicLinkHoursRemaining(process, now);
-  const candidateStillNeedsLink = !process.publicFormSubmittedAt || missingRequired.length > 0 || rejected.length > 0;
+  const corrections = readFieldCorrections(process);
+  const fieldCount = (state: string) => corrections.filter(entry => entry.status === state).length;
+  const requestedFields = fieldCount('requested');
+  const markedFields = fieldCount('marked');
+  const answeredFields = fieldCount('answered');
+  const itemCount = (total: number) => `${total} ${total === 1 ? 'item' : 'itens'}`;
+  const candidateStillNeedsLink = !process.publicFormSubmittedAt || missingRequired.length > 0 || rejected.length > 0 || requestedFields > 0;
   if (candidateStillNeedsLink && linkHoursRemaining !== null && linkHoursRemaining <= 12) {
     const extensionUsed = process.publicTokenExtensionUsed === true || Boolean(validDate(process.publicTokenExtendedAt));
     return status(
@@ -322,12 +329,17 @@ function resolveCltStatus(process: OnboardingProcess, now: Date) {
     return status(process, 'hr_action', 'RH precisa iniciar a conferência', 'Os dados e documentos foram recebidos.', 'rh', now);
   }
   if (stage === 'document_review') {
-    if (rejected.length > 0 && process.publicFormSubmittedAt && process.employmentRelationshipType !== 'pj' && !process.documentResubmissionIds
-      && (process.identityCorrection as { status?: unknown } | undefined)?.status !== 'authorized') {
-      return status(process, 'hr_action', 'RH precisa devolver os documentos', `${rejected.length} item${rejected.length === 1 ? '' : 's'} reprovado${rejected.length === 1 ? '' : 's'} ainda não ${rejected.length === 1 ? 'foi devolvido' : 'foram devolvidos'} à pessoa.`, 'rh', now);
+    const notReturned = rejected.length > 0 && process.publicFormSubmittedAt && process.employmentRelationshipType !== 'pj' && !process.documentResubmissionIds
+      && (process.identityCorrection as { status?: unknown } | undefined)?.status !== 'authorized';
+    if (notReturned || (markedFields > 0 && requestedFields === 0)) {
+      const total = rejected.length + markedFields;
+      return status(process, 'hr_action', 'RH precisa devolver à pessoa', `${itemCount(total)} para corrigir, ainda sem devolução.`, 'rh', now);
     }
-    if (rejected.length > 0) {
-      return status(process, 'waiting_person', 'Aguardando correção de documentos', `${rejected.length} item${rejected.length === 1 ? '' : 's'} devolvido${rejected.length === 1 ? '' : 's'} para correção.`, 'person', now);
+    if (rejected.length > 0 || requestedFields > 0) {
+      return status(process, 'waiting_person', 'Aguardando correção da pessoa', `${itemCount(rejected.length + requestedFields)} em correção.`, 'person', now);
+    }
+    if (answeredFields > 0) {
+      return status(process, 'hr_action', 'RH precisa confirmar as correções', `${itemCount(answeredFields)} reenviado${answeredFields === 1 ? '' : 's'} pela pessoa.`, 'rh', now);
     }
     if (pendingReview.length > 0) {
       return status(process, 'hr_action', 'RH precisa revisar documentos', `${pendingReview.length} documento${pendingReview.length === 1 ? '' : 's'} aguarda${pendingReview.length === 1 ? '' : 'm'} aprovação.`, 'rh', now);

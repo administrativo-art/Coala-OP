@@ -1,4 +1,5 @@
 import { secureRoute } from '@/lib/security/secure-route.server';
+import { onboardingFieldCorrectionsPending } from "@/lib/hr/onboarding-field-corrections";
 import { onboardingCtpsBlocksAdvance } from '@/lib/hr/onboarding-ctps';
 import { onboardingProcessRoute } from '@/features/hr/onboarding/process-route.server';
 import { createHash, randomUUID } from 'node:crypto';
@@ -63,7 +64,7 @@ export const POST = secureRoute(onboardingProcessRoute('accountant-form', 'POST'
   const onboarding = snapshot.data() ?? {};
   const documents = Array.isArray(onboarding.documents) ? onboarding.documents as OnboardingDocument[] : [];
   const aso = record(record(onboarding.asoWorkflow).asoDocument);
-  const missing = missingAccountantPrerequisites({ documents, asoApproved: text(aso.status) === 'approved', publicFormAnswers: onboarding.publicFormAnswers, ctpsMissing: onboardingCtpsBlocksAdvance(onboarding) });
+  const missing = missingAccountantPrerequisites({ documents, asoApproved: text(aso.status) === 'approved', publicFormAnswers: onboarding.publicFormAnswers, ctpsMissing: onboardingCtpsBlocksAdvance(onboarding), fieldCorrectionsPending: onboardingFieldCorrectionsPending(onboarding) });
   if (missing.length) return NextResponse.json({ error: `A etapa do contador ainda não pode começar. Falta: ${missing.join('; ')}.` }, { status: 409 });
   if (!text(onboarding.expectedAdmissionDate, 10)) return NextResponse.json({ error: 'Revise e informe a data de admissão antes de gerar o formulário.' }, { status: 409 });
 
