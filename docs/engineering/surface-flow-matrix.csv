@@ -143,6 +143,8 @@ api,src/app/api/dp/natasha/team/route.ts,,docs/engineering/flows/dp-schedules.md
 api,src/app/api/dp/natasha/journeys/route.ts,,docs/engineering/flows/dp-schedules.md,Jornadas publicadas e historicas resolvidas por pessoa e data; leitura autenticada e limitada por unidades autorizadas; sem premissa manual nem escrita.
 api,src/app/api/dp/natasha/availability/route.ts,,docs/engineering/flows/dp-schedules.md,Disponibilidade candidata v2 cruza férias e ausências operacionais ativas com ack RH e readiness; leitura autenticada limitada sem folgas ou indisponibilidades externas.
 api,src/app/api/dp/natasha/shift-definitions/route.ts,,docs/engineering/flows/dp-schedules.md,Definicoes minimas de horario para unidades autorizadas; leitura limitada sem classificar posicoes nem escrever escala.
+api,src/app/api/dp/diarists/route.ts,,docs/engineering/flows/dp-schedules.md,Cadastro privado do DP com busca exata e inativação auditada.
+api,src/app/api/dp/schedules/[scheduleId]/diarist-coverages/route.ts,,docs/engineering/flows/dp-schedules.md,Coberturas por unidade e data com controle de conflitos e histórico.
 api,src/app/api/dp/schedules/[scheduleId]/coverage-demands/[date]/route.ts,,docs/engineering/flows/dp-schedules.md,Destino de investigacao; conferir metodo e ramo no handler.
 api,src/app/api/dp/schedules/[scheduleId]/route.ts,,docs/engineering/flows/dp-schedules.md,Leitura pontual ou exclusao transacional e auditada; ambos revalidam permissao e unidade.
 api,src/app/api/dp/schedules/[scheduleId]/draft-shifts/route.ts,,docs/engineering/flows/dp-schedules.md,Leitura do rascunho e descarte explicito de conflitos para editores com acesso a unidade.

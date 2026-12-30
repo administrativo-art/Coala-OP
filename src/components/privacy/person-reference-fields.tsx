@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { SubjectRef } from "@/features/privacy/person-subject";
 
 export const personNamespaceLabels: Record<SubjectRef["namespace"], string> = {
+  "main.diarists": "Diarista",
   "main.providerMembers": "Profissional prestador de serviço",
   "main.users": "Conta do sistema",
   "main.entities": "Pessoa física cadastrada",
@@ -14,8 +15,8 @@ export const personNamespaceLabels: Record<SubjectRef["namespace"], string> = {
   "hr.onboardingPersons": "Pessoa em admissão",
 };
 
-export function PersonReferenceFields({ prefix, namespace, id, onChange, optional = false, allowEntities = false }: {
-  prefix: string; namespace: string; id: string; optional?: boolean; allowEntities?: boolean;
+export function PersonReferenceFields({ prefix, namespace, id, onChange, optional = false, allowEntities = false, allowDiarists = false }: {
+  prefix: string; namespace: string; id: string; optional?: boolean; allowEntities?: boolean; allowDiarists?: boolean;
   onChange: (namespace: string, id: string) => void;
 }) {
   return (
@@ -25,7 +26,7 @@ export function PersonReferenceFields({ prefix, namespace, id, onChange, optiona
           <SelectTrigger id={`${prefix}-namespace`} className={fieldInputClass}><SelectValue /></SelectTrigger>
           <SelectContent>
             {optional ? <SelectItem value="unlinked">Sem vínculo com cadastro</SelectItem> : null}
-            {Object.entries(personNamespaceLabels).filter(([value]) => allowEntities || value !== "main.entities").map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+            {Object.entries(personNamespaceLabels).filter(([value]) => (allowEntities || value !== "main.entities") && (allowDiarists || value !== "main.diarists")).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
           </SelectContent>
         </Select>
       </Field>

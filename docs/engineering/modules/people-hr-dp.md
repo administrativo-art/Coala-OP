@@ -1,5 +1,7 @@
 # Pessoas, DP e RH
 
+30/12/2026 — [DP → Diaristas](../flows/dp-schedules.md#cobertura-por-diarista) centraliza cadastro, disponibilidade, histórico e inativação. O lançamento é feito por data no editor de escalas.
+
 Use o [índice](../system-map.md) para escolher o assunto. Este guia registra **entradas e dependências verificadas no checkout**, não substitui a leitura da função alterada.
 
 | Assunto | Interface → processamento | Dados, integração e impacto |

@@ -20,6 +20,12 @@ import { useAuth } from '@/hooks/use-auth';
 import { useAuthenticatedApi } from '@/hooks/use-authenticated-api';
 import { useKiosks } from '@/hooks/use-kiosks';
 import type { DPCoverageDemandWindow, DPSchedule, DPShift, DPUnit, DPVacationRecord, User } from '@/types';
+import { DiaristCoverageDialog, type DiaristCoverageTarget } from './diarist-coverage-dialog';
+import { diaristTimeZone, mayManageDiaristDirectory, coverageEndsNextDay } from '@/features/dp/diarists/client';
+import { repPDateInZone } from '@/features/dp/rep-p/time-zones';
+import type { DiaristCoverage } from '@/features/dp/diarists/types';
+import { isScheduleCoverageComplete } from '@/features/dp/diarists/coverage-pagination';
+import { useScheduleDiaristCoverages } from '@/features/dp/diarists/use-schedule-diarist-coverages';
 import { DPManualJourneyDialog } from './dp-manual-journey-dialog';
 import { reviewSplitJourney, validSplitJourneyShiftIds } from '@/features/dp/schedules/split-journey';
 import { discardDraftConflicts, fetchDraftScheduleShifts, fetchSchedule, publishDraftSchedule, subscribeToDPScheduleShiftChanges } from '@/features/dp/schedules/client';
@@ -855,9 +861,9 @@ function ManualDayOffDialog({
 }
 
 /** Um botão por dia: o operador escolhe o que lançar (turno, DSR ou ausência), em vez de procurar botões separados. */
-function DayLaunchMenu({ canShift, canDayOff, canAbsence, onShift, onJourney, onDayOff, onAbsence, closed, onSetClosed }: {
+function DayLaunchMenu({ canShift, canDayOff, canAbsence, onShift, onJourney, onDayOff, onAbsence, onDiarist, closed, onSetClosed }: {
   canShift: boolean; canDayOff: boolean; canAbsence: boolean; onShift: () => void; onDayOff: () => void; onAbsence: () => void;
-  closed?: boolean; onSetClosed?: () => void; onJourney?: () => void;
+  closed?: boolean; onSetClosed?: () => void; onJourney?: () => void; onDiarist?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const pick = (action: () => void) => () => { setOpen(false); action(); };
@@ -873,11 +879,12 @@ function DayLaunchMenu({ canShift, canDayOff, canAbsence, onShift, onJourney, on
           <span>Lançar no dia</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-48 p-1" align="start">
+      <PopoverContent className="w-56 p-1" align="start">
         {canShift ? <button type="button" className={item} onClick={pick(onShift)}><Clock3 className="h-3.5 w-3.5" />Turno</button> : null}
         {canShift && onJourney ? <button type="button" className={item} onClick={pick(onJourney)}>Jornada manual</button> : null}
         {canDayOff ? <button type="button" className={item} onClick={pick(onDayOff)}><CalendarOff className="h-3.5 w-3.5" />DSR</button> : null}
         {canAbsence ? <button type="button" className={item} onClick={pick(onAbsence)}><CalendarDays className="h-3.5 w-3.5" />Ausência</button> : null}
+        {onDiarist && <button type="button" className={item} onClick={pick(onDiarist)}>Cobertura por diarista</button>}
         {onSetClosed && <button type="button" className={item} onClick={pick(onSetClosed)}>
           {closed ? 'Reabrir unidade neste dia' : 'Marcar unidade como fechada'}
         </button>}
@@ -1517,7 +1524,7 @@ interface DPScheduleEditorProps {
 }
 
 export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviousMonth, onNextMonth, canGoNextMonth = true }: DPScheduleEditorProps) {
-  const { activeUsers, permissions, updateUser, user, isDefaultAdmin, firebaseUser } = useAuth({ directory: true });
+  const { activeUsers, permissions, updateUser, user, isDefaultAdmin, firebaseUser, viewAs } = useAuth({ directory: true });
   const { kiosks } = useKiosks();
   const {
     setSchedules,
@@ -1930,6 +1937,41 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
     }
     return unitFilter === '__all__' ? accessibleUnits : accessibleUnits.filter(u => u.id === unitFilter);
   }, [isPerUnit, schedule.unitId, accessibleUnits, unitFilter]);
+
+  const canReadDiaristCoverage = !viewAs && (isDefaultAdmin || permissions.dp?.schedules?.view === true);
+  const canPublishDiaristCoverage = canReadDiaristCoverage && (isDefaultAdmin
+    || (permissions.dp?.schedules?.edit === true && permissions.dp?.schedules?.publish === true));
+  const canManageDiaristDirectory = mayManageDiaristDirectory(user, permissions, isDefaultAdmin, viewAs);
+  const [diaristTarget, setDiaristTarget] = useState<DiaristCoverageTarget | null>(null);
+  const diaristSchedulesByUnit = useMemo(() => {
+    const result = new Map<string, string>();
+    if (!canReadDiaristCoverage) return result;
+    for (const unit of activeUnits) {
+      const target = schedule.unitId === unit.id ? schedule : accessibleSchedules.find(candidate =>
+        candidate.unitId === unit.id && candidate.year === schedule.year && candidate.month === schedule.month);
+      if (target) result.set(unit.id, target.id);
+    }
+    return result;
+  }, [accessibleSchedules, activeUnits, canReadDiaristCoverage, schedule]);
+  const diaristScheduleKey = JSON.stringify([...diaristSchedulesByUnit.values()].sort());
+  const {
+    pages: diaristPages, coverages: diaristCoverages, loading: diaristCoverageLoading,
+    failed: diaristCoverageFailed, incomplete: diaristCoverageIncomplete, hasMore: hasMoreDiaristCoverages,
+    loadMore: loadMoreDiaristCoverages, applyChanges: applyDiaristCoverageChanges,
+  } = useScheduleDiaristCoverages(diaristScheduleKey);
+  const diaristCoveragesByCell = useMemo(() => {
+    const rows = new Map<string, DiaristCoverage[]>();
+    for (const item of diaristCoverages) {
+      const key = `${item.date}::${item.unitId}`;
+      const existing = rows.get(key) ?? [];
+      existing.push(item);
+      rows.set(key, existing);
+    }
+    return rows;
+  }, [diaristCoverages]);
+  const diaristTodayByUnit = useMemo(() => new Map(activeUnits.map(unit => [
+    unit.id, repPDateInZone(diaristTimeZone(unit.timeZone)),
+  ])), [activeUnits]);
 
   // Shift definition lookup
   const defMap = useMemo(() => {
@@ -2371,9 +2413,12 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
     const coverage = new Map<string, DPDailyCoverage>();
     activeUnits.forEach((unit) => {
       if (!alertsWhenUnitEmpty(unit)) return;
+      const diaristScheduleId = diaristSchedulesByUnit.get(unit.id);
+      if (diaristScheduleId && !isScheduleCoverageComplete(diaristPages.get(diaristScheduleId))) return;
       const unitShifts = workShifts.filter((shift) => operationalUnitIdsMatch(unit.id, shift.unitId, units));
       days.forEach(({ date }) => {
-        if (closedDateKeys.has(`${date}::${unit.id}`)) return;
+        if (closedDateKeys.has(`${date}::${unit.id}`)
+          || diaristCoveragesByCell.get(`${date}::${unit.id}`)?.some(item => item.status === 'scheduled')) return;
         const daily = buildDailyEmptyUnitCoverage({ date, shifts: unitShifts });
         if (daily.gaps.length > 0) {
           coverage.set(`${date}::${unit.id}`, daily);
@@ -2381,7 +2426,7 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
       });
     });
     return coverage;
-  }, [activeUnits, closedDateKeys, days, units, workShifts]);
+  }, [activeUnits, closedDateKeys, days, diaristPages, diaristCoveragesByCell, diaristSchedulesByUnit, units, workShifts]);
 
   // Index shifts: [date][unitId] → DPShift[] (com filtros e contagem consecutiva)
   const shiftIndex = useMemo(() => {
@@ -2508,6 +2553,7 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
     });
     return issues.size;
   }, [crossConflictShiftIds, journeyValidation, vacationConflictByShiftId, workDayOffConflictKeys, workShifts]);
+  const diaristCoverageCountPending = diaristCoverageLoading || diaristCoverageIncomplete;
   const coverageAlertCount = useMemo(
     () => new Set([...coverageByCellKey.values()].filter((coverage) => coverage.gaps.length > 0).map((coverage) => coverage.date)).size,
     [coverageByCellKey],
@@ -2825,6 +2871,15 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
           {absencesError}
         </div>
       )}
+      {diaristCoverageLoading && <p role="status" className="px-3 text-xs text-muted-foreground">Carregando coberturas por diaristas…</p>}
+      {diaristCoverageFailed && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        Não foi possível carregar todas as coberturas por diaristas.
+        <Button variant="outline" size="sm" disabled={diaristCoverageLoading} onClick={() => loadMoreDiaristCoverages(true)}>Tentar novamente</Button>
+      </div>}
+      {!diaristCoverageLoading && hasMoreDiaristCoverages && <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs text-muted-foreground">
+        <p role="status">Ainda há coberturas por carregar. A contagem de dias sem escala será exibida após a leitura completa.</p>
+        <Button variant="outline" size="sm" onClick={() => loadMoreDiaristCoverages()}>Carregar mais coberturas</Button>
+      </div>}
       {scheduleAbsences.length > 0 && (
         <div className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-800">
           <div className="mb-1 flex items-center gap-2 font-extrabold"><CalendarOff className="h-3.5 w-3.5" />Ausências aprovadas na competência</div>
@@ -2899,7 +2954,7 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
           <div className={`mb-1 text-[10.5px] font-extrabold uppercase tracking-[0.06em] ${coverageAlertCount > 0 ? 'text-[#d97706]' : 'text-[#94a3b8]'}`}>
             <span>Escala vazia</span>
           </div>
-          <p className="flex items-baseline gap-1.5"><span className={`text-[20px] font-black tracking-[-0.02em] ${coverageAlertCount > 0 ? 'text-[#d97706]' : 'text-[#0f172a]'}`}>{coverageAlertCount}</span><span className={`text-[11px] font-bold ${coverageAlertCount > 0 ? 'text-[#d6a037]' : 'text-[#a3aec0]'}`}>{coverageAlertCount > 0 ? 'dias sem escala' : 'todos com escala'}</span></p>
+          <p className="flex items-baseline gap-1.5"><span className={`text-[20px] font-black tracking-[-0.02em] ${coverageAlertCount > 0 ? 'text-[#d97706]' : 'text-[#0f172a]'}`}>{diaristCoverageCountPending ? '—' : coverageAlertCount}</span><span className={`text-[11px] font-bold ${coverageAlertCount > 0 ? 'text-[#d6a037]' : 'text-[#a3aec0]'}`}>{diaristCoverageCountPending ? 'Contagem pendente' : coverageAlertCount > 0 ? 'dias sem escala' : 'todos com escala'}</span></p>
         </button>
         <button
           type="button"
@@ -3164,6 +3219,7 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
                     </tr>
                   )}
                   {!weekCollapsed && <tr
+                    data-schedule-date={date}
                     className={cn('group/day border-b transition-colors last:border-b-0 hover:bg-sky-50/80 hover:shadow-[inset_0_0_0_1px_#7dd3fc]', rowBg)}
                   >
                     {/* Day label cell */}
@@ -3335,8 +3391,23 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
                           statusLabel={candidate.statusLabel}
                         />
                       ));
+                      const diaristScheduleId = diaristSchedulesByUnit.get(unit.id);
+                      const canAddDiaristCoverage = canPublishDiaristCoverage && !unit.isArchived && !closed
+                        && date >= (diaristTodayByUnit.get(unit.id) ?? '');
+                      const diaristCards = diaristScheduleId ? (diaristCoveragesByCell.get(`${date}::${unit.id}`) ?? [])
+                        .filter(item => userFilter === '__all__' || item.replacedUserId === userFilter)
+                        .map(item => (
+                          <button type="button" key={item.id}
+                            aria-label={`Cobertura de ${item.diaristName}${item.status === 'cancelled' ? ', cancelada' : ''}`}
+                            className="min-w-0 space-y-1 rounded-lg border bg-card px-2.5 py-2 text-left text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                            onClick={() => setDiaristTarget({ scheduleId: diaristScheduleId, unit, date, coverageId: item.id })}>
+                            <span className="block font-semibold">{item.diaristName}</span>
+                            <span className="block text-muted-foreground">Diarista · {item.shiftName}</span>
+                            <span className="block text-muted-foreground">{item.startTime}–{item.endTime}{coverageEndsNextDay(item) ? ' do dia seguinte' : ''}{item.status === 'cancelled' ? ' · Cancelada' : ''}</span>
+                          </button>
+                        )) : [];
                       const canAddDayOff = canEdit && canPublishDayOff;
-                      const addShiftButton = canEdit || canAddDayOff || canLaunchAbsence ? (
+                      const addShiftButton = canEdit || canAddDayOff || canLaunchAbsence || (diaristScheduleId && canAddDiaristCoverage) ? (
                         <DayLaunchMenu
                           closed={closed}
                           canShift={canEdit && !closed}
@@ -3347,6 +3418,7 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
                           onShift={() => setAddDialog({ date, unitId: unit.id })}
                           onJourney={journeySchedules.some((item) => item.id === schedule.id)
                             ? () => setJourneyDialog({ date }) : undefined}
+                          onDiarist={diaristScheduleId && canAddDiaristCoverage ? () => setDiaristTarget({ scheduleId: diaristScheduleId, unit, date }) : undefined}
                           onDayOff={() => setManualDayOffDialog({ date, unitId: unit.id })}
                           onAbsence={() => setAbsencePicker({ date, unitId: unit.id })}
                         />
@@ -3360,6 +3432,7 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
                               <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-1">
                                 {closed && <span className="text-xs font-semibold text-muted-foreground">Fechado</span>}
                                 {workCards}
+                                {diaristCards}
                                 {addShiftButton}
                               </div>
                               {(ghostTags.some(Boolean) || lastSundayTags.some(Boolean)) && (
@@ -3422,6 +3495,7 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
                                 />
                               ) : null}
                               {workCards}
+                              {diaristCards}
                               {dayOffCards}
                               {unassignedCards}
                               {addShiftButton}
@@ -3569,6 +3643,24 @@ export function DPScheduleEditor({ schedule, embedded = false, onBack, onPreviou
         </DialogContent>
       </Dialog>
 
+      {diaristTarget && canReadDiaristCoverage && (diaristTarget.coverageId || canPublishDiaristCoverage) && diaristSchedulesByUnit.get(diaristTarget.unit.id) === diaristTarget.scheduleId && (
+        <DiaristCoverageDialog
+          key={diaristTarget.coverageId ?? `${diaristTarget.scheduleId}:${diaristTarget.date}`}
+          target={diaristTarget}
+          days={days.map(day => ({ date: day.date, closed: closedDateKeys.has(`${day.date}::${diaristTarget.unit.id}`) }))}
+          shifts={shiftDefinitions.filter(definition => !definition.isArchived
+            && shiftDefinitionMatchesUnit(definition, diaristTarget.unit.id))}
+          people={operationalUsers}
+          canManageDirectory={canManageDiaristDirectory}
+          canPublish={canPublishDiaristCoverage && !diaristTarget.unit.isArchived}
+          onClose={() => setDiaristTarget(null)}
+          onSaved={(message, items) => {
+            applyDiaristCoverageChanges(diaristTarget.scheduleId, items);
+            setDiaristTarget(null);
+            toast({ title: message });
+          }}
+        />
+      )}
       {coverageDemandDialog ? (
         <CoverageDemandDialog
           scheduleId={schedule.id}
