@@ -1,8 +1,8 @@
 # Entradas externas e rotas de API
 
-Inventário estrutural gerado de `src/app`: **673 rotas de API** e **25 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
+Inventário estrutural gerado de `src/app`: **676 rotas de API** e **25 páginas fora do dashboard**. Os métodos são extraídos dos exports; uma linha aqui não comprova autenticação, autorização, uso efetivo nem cobertura de fluxo. Para páginas internas, veja o [inventário do dashboard](route-inventory.md). Para entender comportamento, siga o [harness](investigation-harness.md) e confira o código.
 
-Inclui **75 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
+Inclui **76 exports de Cloud Functions** resolvidos de `functions/src/index.ts`. Destinos manuais na [matriz de superfícies](surface-flow-matrix.csv); uma entrada nova exige classificação explícita. Esta associação indica onde investigar, não certifica autorização, implantação nem execução. Veja a [auditoria ampliada](surface-audit.md).
 
 ## Páginas fora do dashboard
 
@@ -568,6 +568,7 @@ Inclui **75 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/jobs/dp/time-recording/review-requests` | POST | [src/app/api/jobs/dp/time-recording/review-requests/route.ts](../../src/app/api/jobs/dp/time-recording/review-requests/route.ts) | [dp-time-recording](flows/dp-time-recording.md) |
 | `/api/jobs/financial-budgets/generate` | POST | [src/app/api/jobs/financial-budgets/generate/route.ts](../../src/app/api/jobs/financial-budgets/generate/route.ts) | [financial-budgets](flows/financial-budgets.md) |
 | `/api/jobs/financial-inbox/maintenance` | POST | [src/app/api/jobs/financial-inbox/maintenance/route.ts](../../src/app/api/jobs/financial-inbox/maintenance/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `/api/jobs/financial-inbox/pepper` | POST | [src/app/api/jobs/financial-inbox/pepper/route.ts](../../src/app/api/jobs/financial-inbox/pepper/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/jobs/hr/onboarding-document-discard` | POST | [src/app/api/jobs/hr/onboarding-document-discard/route.ts](../../src/app/api/jobs/hr/onboarding-document-discard/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/jobs/inter/cobrancas/reconcile` | POST | [src/app/api/jobs/inter/cobrancas/reconcile/route.ts](../../src/app/api/jobs/inter/cobrancas/reconcile/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `/api/jobs/inter/reconcile` | POST | [src/app/api/jobs/inter/reconcile/route.ts](../../src/app/api/jobs/inter/reconcile/route.ts) | [runtime-surfaces](runtime-surfaces.md) |
@@ -589,6 +590,7 @@ Inclui **75 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/mobile/payments/[id]/bank-check` | GET | [src/app/api/mobile/payments/[id]/bank-check/route.ts](../../src/app/api/mobile/payments/%5Bid%5D/bank-check/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/mobile/payments/[id]/document` | GET | [src/app/api/mobile/payments/[id]/document/route.ts](../../src/app/api/mobile/payments/%5Bid%5D/document/route.ts) | [payment-requests](flows/payment-requests.md) |
 | `/api/mobile/payments/[id]/submit` | POST | [src/app/api/mobile/payments/[id]/submit/route.ts](../../src/app/api/mobile/payments/%5Bid%5D/submit/route.ts) | [payment-requests](flows/payment-requests.md) |
+| `/api/mobile/pepper/reviews` | GET, POST | [src/app/api/mobile/pepper/reviews/route.ts](../../src/app/api/mobile/pepper/reviews/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/mobile/profile` | GET | [src/app/api/mobile/profile/route.ts](../../src/app/api/mobile/profile/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/mobile/profile/photo` | POST | [src/app/api/mobile/profile/photo/route.ts](../../src/app/api/mobile/profile/photo/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/mobile/push/devices` | POST, DELETE | [src/app/api/mobile/push/devices/route.ts](../../src/app/api/mobile/push/devices/route.ts) | [coala-go-parity](coala-go-parity.md) |
@@ -633,6 +635,7 @@ Inclui **75 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `/api/service-portal/payroll/upload` | POST | [src/app/api/service-portal/payroll/upload/route.ts](../../src/app/api/service-portal/payroll/upload/route.ts) | [dp-payroll](flows/dp-payroll.md) |
 | `/api/service-portal/session` | GET | [src/app/api/service-portal/session/route.ts](../../src/app/api/service-portal/session/route.ts) | [access-and-privacy](access-and-privacy.md) |
 | `/api/settings/ai-management` | GET | [src/app/api/settings/ai-management/route.ts](../../src/app/api/settings/ai-management/route.ts) | [settings](flows/settings.md) |
+| `/api/settings/inter-notification-recipient` | GET, PUT | [src/app/api/settings/inter-notification-recipient/route.ts](../../src/app/api/settings/inter-notification-recipient/route.ts) | [financial-inbox](flows/financial-inbox.md) |
 | `/api/settings/public-bio` | GET, PUT | [src/app/api/settings/public-bio/route.ts](../../src/app/api/settings/public-bio/route.ts) | [settings](flows/settings.md) |
 | `/api/settings/public-bio/media` | POST | [src/app/api/settings/public-bio/media/route.ts](../../src/app/api/settings/public-bio/media/route.ts) | [settings](flows/settings.md) |
 | `/api/settings/public-bio/media/[id]` | GET | [src/app/api/settings/public-bio/media/[id]/route.ts](../../src/app/api/settings/public-bio/media/%5Bid%5D/route.ts) | [settings](flows/settings.md) |
@@ -747,6 +750,7 @@ Inclui **75 exports de Cloud Functions** resolvidos de `functions/src/index.ts`.
 | `expireQuotations` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `financialBudgetGeneration` | `onSchedule` | [functions/src/financial-budget-jobs.ts](../../functions/src/financial-budget-jobs.ts) | [financial-budgets](flows/financial-budgets.md) |
 | `financialInboxMaintenance` | `onSchedule` | [functions/src/financial-inbox-jobs.ts](../../functions/src/financial-inbox-jobs.ts) | [runtime-surfaces](runtime-surfaces.md) |
+| `financialInboxPepper` | `onSchedule` | [functions/src/financial-pepper-job.ts](../../functions/src/financial-pepper-job.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `hourlyPdvSync` | `onSchedule` | [functions/src/index.ts](../../functions/src/index.ts) | [runtime-surfaces](runtime-surfaces.md) |
 | `instagramInsightsSnapshotScheduler` | `onSchedule` | [functions/src/instagram-insights-snapshot-job.ts](../../functions/src/instagram-insights-snapshot-job.ts) | [instagram-publishing](flows/instagram-publishing.md) |
 | `instagramPublishingScheduler` | `onSchedule` | [functions/src/instagram-publishing-job.ts](../../functions/src/instagram-publishing-job.ts) | [instagram-publishing](flows/instagram-publishing.md) |

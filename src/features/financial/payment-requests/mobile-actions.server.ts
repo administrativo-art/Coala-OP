@@ -23,11 +23,14 @@ type Body = z.infer<typeof bodySchema>;
 
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Belem" }).format(new Date());
 
-/** Covers amount, payee, dates and status, including what the phone only sees masked. */
+/** The bank can use instruction fields the phone masks or omits. Compare the whole stored order. */
 export function mobilePaymentVersion(request: BankPaymentRequest) {
-  const authorizedFields = { ...toMobilePayment(request), competence: null };
-  return createHash("sha256").update(JSON.stringify([authorizedFields, request.beneficiarySnapshot ?? null,
-    request.barcodeSnapshot ?? null, request.pixCopyPasteSnapshot ?? null])).digest("hex");
+  const document = JSON.stringify(request, (_key, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const fields = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(fields).sort().map((key) => [key, fields[key]]));
+  });
+  return createHash("sha256").update(document).digest("hex");
 }
 
 /** The expense context is only for reading: the version never depends on it. */
@@ -68,13 +71,17 @@ export async function performMobilePaymentAction(operation: "authorize" | "submi
   const { actor, input, resource } = security;
   const allowed = mobilePaymentDetail(resource, actor).actions;
   const wanted: MobilePaymentAction[] = operation === "submit" ? ["submit"] : ["authorize", "authorize_and_submit"];
-  if (!allowed.some((action) => wanted.includes(action)) || input?.version !== mobilePaymentVersion(resource)) {
+  const expected = input?.version;
+  if (!allowed.some((action) => wanted.includes(action)) || expected !== mobilePaymentVersion(resource)) {
     throw new AppError({ code: "MOBILE_PAYMENT_CHANGED", kind: "CONFLICT",
       safeMessage: "Este pagamento mudou ou não aceita mais esta ação. Atualize e confira." });
   }
   const paymentActor = { uid: actor.decoded.uid, email: actor.decoded.email, name: actor.userDoc.username, workspaceId: actor.workspace_id };
+  const check = { expected, fingerprint: mobilePaymentVersion };
   try {
-    const updated = operation === "submit" ? await submitPaymentRequest(resource.id, paymentActor) : await authorizePaymentRequest(resource.id, paymentActor);
+    const updated = operation === "submit"
+      ? await submitPaymentRequest(resource.id, paymentActor, undefined, undefined, { versionCheck: check })
+      : await authorizePaymentRequest(resource.id, paymentActor, undefined, check);
     return mobilePaymentDetail(updated, actor);
   } catch (cause) {
     throw new AppError({ code: operation === "submit" ? "MOBILE_PAYMENT_SUBMISSION_FAILED" : "MOBILE_PAYMENT_AUTHORIZATION_CONFLICT",

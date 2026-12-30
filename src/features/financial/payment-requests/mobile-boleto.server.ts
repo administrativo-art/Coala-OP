@@ -10,6 +10,8 @@ import { firebaseClientConfig } from "@/lib/firebase-client-config";
 import { financialDbAdmin } from "@/lib/firebase-financial-admin";
 import { findInterBarcodePaymentsByCode, mapInterBarcodeStatus } from "@/lib/integrations/inter/barcode-payments.server";
 import { isInterConfigured } from "@/lib/integrations/inter/config.server";
+import { canAccessUnit } from "@/lib/unit-access";
+import { canAccessFinancialExpense, isFinancialResourceId } from "../lib/expense-action-scope.server";
 import { barcodeBankPreflight } from "./barcode-bank-preflight";
 import { expenseBoletoAttachmentId } from "./expense-boleto";
 import type { BankPaymentRequest } from "./types";
@@ -55,7 +57,14 @@ export async function checkMobileBoletoBank(request: BankPaymentRequest) {
 export async function loadMobileBoletoDocument(request: BankPaymentRequest, actor: ServerUserContext) {
   const financial = actor.permissions.financial;
   const may = (area: "inbox" | "expenses") => actor.isDefaultAdmin === true || (financial?.view === true && financial[area]?.view === true);
-  if (request.sourceType === "expense_boleto" && request.expenseId && may("expenses")) {
+  const direct = request.sourceType === "expense_boleto" && may("expenses");
+  const inbox = request.sourceType === "financial_inbox" && request.paymentRail === "barcode" && may("inbox");
+  if ((!direct && !inbox) || !isFinancialResourceId(request.expenseId)) return null;
+  const [expense] = await financialDbAdmin.getAll(financialDbAdmin.collection("expenses").doc(request.expenseId), {
+    fieldMask: ["workspaceId", "unitId"],
+  });
+  if (!canAccessFinancialExpense(actor, expense.data())) return null;
+  if (direct) {
     const installment = /_(\d+)$/.exec(request.id.slice(`expense_boleto_${request.expenseId}`.length))?.[1];
     const stored = await financialDbAdmin.collection("expenseBoletoAttachments")
       .doc(expenseBoletoAttachmentId(request.expenseId, installment ? Number(installment) : undefined)).get();
@@ -65,9 +74,10 @@ export async function loadMobileBoletoDocument(request: BankPaymentRequest, acto
     if (stored.get("workspaceId") !== actor.workspace_id || typeof path !== "string" || !line || digits(stored.get("barcode")) !== line) return null;
     return { storagePath: path, sha256: stored.get("sha256") as string | undefined };
   }
-  if (request.sourceType === "financial_inbox" && request.paymentRail === "barcode" && may("inbox")) {
+  if (inbox) {
     const message = await getFinancialInboxMessage(request.sourceId);
-    if (message.workspaceId !== actor.workspace_id) return null;
+    if (message.workspaceId !== actor.workspace_id || message.linkedExpenseId !== request.expenseId
+      || (message.unitId && !canAccessUnit(actor.userDoc, message.unitId, { isDefaultAdmin: actor.isDefaultAdmin }))) return null;
     // Same rule as the web: the file name proves nothing, the line read from the PDF does.
     const line = digits(request.barcodeSnapshot?.code);
     const files = message.attachments.filter((file) => file.contentType === "application/pdf" && file.storagePath

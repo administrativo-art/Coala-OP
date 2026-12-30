@@ -755,7 +755,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/financial/expenses/new/page.tsx`](../../src/app/dashboard/financial/expenses/new/page.tsx), [`src/app/dashboard/financial/expenses/page.tsx`](../../src/app/dashboard/financial/expenses/page.tsx), [`src/app/dashboard/financial/reconciliation/bank-statements/page.tsx`](../../src/app/dashboard/financial/reconciliation/bank-statements/page.tsx).
 
-Arquivos locais percorridos: 126.
+Arquivos locais percorridos: 129.
 
 Chamadas candidatas encontradas:
 
@@ -844,7 +844,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 
 Páginas: [`src/app/dashboard/documents/financial/page.tsx`](../../src/app/dashboard/documents/financial/page.tsx), [`src/app/dashboard/financial/expenses/inbox/page.tsx`](../../src/app/dashboard/financial/expenses/inbox/page.tsx).
 
-Arquivos locais percorridos: 46.
+Arquivos locais percorridos: 49.
 
 Chamadas candidatas encontradas:
 
@@ -1209,6 +1209,7 @@ Chamadas candidatas encontradas:
 - `/api/rh/employee-profile/` — interface [`src/features/hr/compensation/salary-history-view.tsx`](../../src/features/hr/compensation/salary-history-view.tsx); rota candidata [`src/app/api/rh/employee-profile/[employeeId]/route.ts`](../../src/app/api/rh/employee-profile/%5BemployeeId%5D/route.ts)
 - `/api/rh/field-map` — interface [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx); rota candidata [`src/app/api/rh/field-map/route.ts`](../../src/app/api/rh/field-map/route.ts)
 - `/api/rh/field-visibility` — interface [`src/app/dashboard/dp/collaborators/[userId]/page.tsx`](../../src/app/dashboard/dp/collaborators/%5BuserId%5D/page.tsx); rota candidata [`src/app/api/rh/field-visibility/route.ts`](../../src/app/api/rh/field-visibility/route.ts)
+- `/api/settings/inter-notification-recipient` — interface [`src/components/user-management.tsx`](../../src/components/user-management.tsx); rota candidata [`src/app/api/settings/inter-notification-recipient/route.ts`](../../src/app/api/settings/inter-notification-recipient/route.ts)
 - `/api/uniforms` — interface [`src/features/uniforms/client.ts`](../../src/features/uniforms/client.ts); rota candidata [`src/app/api/uniforms/route.ts`](../../src/app/api/uniforms/route.ts)
 - `/api/uniforms/deliver` — interface [`src/features/uniforms/client.ts`](../../src/features/uniforms/client.ts); rota candidata [`src/app/api/uniforms/deliver/route.ts`](../../src/app/api/uniforms/deliver/route.ts)
 - `/api/uniforms/exchange` — interface [`src/features/uniforms/client.ts`](../../src/features/uniforms/client.ts); rota candidata [`src/app/api/uniforms/exchange/route.ts`](../../src/app/api/uniforms/exchange/route.ts)
@@ -1227,6 +1228,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `app.goals.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.localPurchase.register` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.localPurchase.stockEntry` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `app.pepperReviews.respond` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.reposition.receive` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.requests.create` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.schedule.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -1379,6 +1381,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `hr.formalization.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `itemRequests.add` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `itemRequests.approve` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `notifications.pepperPending` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `pricing.manageParameters` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `pricing.simulate` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `pricing.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -1896,6 +1899,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `app.goals.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.localPurchase.register` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.localPurchase.stockEntry` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `app.pepperReviews.respond` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.reposition.receive` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.requests.create` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `app.schedule.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
@@ -2047,6 +2051,7 @@ Permissões citadas pela interface (a autorização deve ser conferida no servid
 - `hr.formalization.view` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `itemRequests.add` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `itemRequests.approve` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
+- `notifications.pepperPending` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `pricing.manageParameters` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `pricing.simulate` — [`src/components/profile-management-modal.tsx`](../../src/components/profile-management-modal.tsx)
 - `pricing.view` — [`src/app/dashboard/settings/page.tsx`](../../src/app/dashboard/settings/page.tsx)

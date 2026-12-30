@@ -26,7 +26,8 @@ data class HomeToday(val contextKey: String? = null, val loaded: Boolean = false
     val goalUnit: String? = null, val goalToday: Double? = null, val goalDaily: Double? = null, val goalPercent: Double? = null, val openCounts: List<String> = emptyList(), val repositions: Int? = null,
     /** null while loading, false when the read failed: "Você está em dia" needs every one of them true. */
     val pendingDaysAvailable: Boolean? = null, val countsAvailable: Boolean? = null, val repositionsAvailable: Boolean? = null,
-    val paymentsToSend: Int = 0, val paymentsToSendTotal: Double = 0.0, val paymentsInAttention: Int = 0, val paymentsAvailable: Boolean? = null)
+    val paymentsToSend: Int = 0, val paymentsToSendTotal: Double = 0.0, val paymentsInAttention: Int = 0, val paymentsAvailable: Boolean? = null,
+    val pepperReviewCount: Int = 0, val pepperReviewsAvailable: Boolean? = null)
 /** Never expose a summary loaded for another owner while Compose schedules the next reload. */
 fun HomeToday.visibleFor(contextKey: String) = takeIf { it.contextKey == contextKey } ?: HomeToday(contextKey = contextKey)
 /** Profile and module grants must never be rendered for a different real/view-as identity. */
@@ -159,6 +160,7 @@ fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean):
             val counts = async { if (modules.stockCount) quiet { repository.countContext().openSessions.map { it.kioskName } } else null }
             val repositions = async { if (modules.repositionReceipt) quiet { repository.repositions().activities.size } else null }
             val payments = async { if (modules.payments) quiet { repository.api.payments("open") } else null }
+            val pepperReviews = async { if (modules.pepperReviews) quiet { repository.api.pepperReviews() } else null }
             val goals = async {
                 if (!modules.goals) null else quiet {
                     val units = repository.api.goalUnits().units
@@ -241,6 +243,8 @@ fun HomeProfile.modulesForHome(contextKey: String, viewingAnotherUser: Boolean):
             val toSend = openPayments.orEmpty().filter { it.group == "send" }
             next = next.copy(paymentsToSend = toSend.size, paymentsToSendTotal = toSend.sumOf { it.amount },
                 paymentsInAttention = openPayments.orEmpty().count { it.group == "attention" }, paymentsAvailable = answer != null && !answer.truncated)
+            val pendingReviews = pepperReviews.await()
+            next = next.copy(pepperReviewCount = pendingReviews?.reviews?.size ?: 0, pepperReviewsAvailable = pendingReviews != null)
             goals.await()?.let { (name, data) ->
                 data.goals.firstOrNull()?.let { goal -> next = next.copy(goalUnit = name, goalToday = goal.days.firstOrNull { it.date == data.today }?.value, goalDaily = goal.summary.dailyTarget, goalPercent = goal.summary.percentOfTarget) }
             }

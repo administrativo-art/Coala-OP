@@ -61,7 +61,7 @@ test('pagamento nasce no fluxo protegido e nunca é autorizado automaticamente p
   assert.match(server, /sourceType: 'vacation'/);
   assert.match(paymentService, /const status: BankPaymentRequestStatus = "awaiting_financial_authorization"/);
   assert.match(server, /recipient: \{ strategy: 'financial_pool' \}/);
-  assert.match(paymentService, /return request\.sourceType === "termination" \|\| request\.sourceType === "aso"\s*\? submitPaymentRequest\(id, actor, undefined, sendPix\) : request/);
+  assert.match(paymentService, /if \(request\.sourceType !== "termination" && request\.sourceType !== "aso"\) return request;\s*return submitPaymentRequest\(id, actor, undefined, sendPix, versionCheck/);
   assert.match(interPix, /dataPagamento: input\.scheduledFor/);
 });
 

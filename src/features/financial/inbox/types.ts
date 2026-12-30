@@ -364,6 +364,7 @@ export type FinancialInboxMessage = {
   attachments: FinancialInboxAttachment[];
   mobilePurchaseFundingSource?: "cash_withdrawal" | "company_payment";
   unitId?: string;
+  pepperLinkedCheckpoint?: import("./pepper-policy").PepperLinkedCheckpoint;
   mobilePurchaseWorkflow?: "deferred_cash_audit_v1";
   cashEvidenceIdentity?: string;
   withdrawalEvidence?: { sourceId: string; fingerprint: string; unitId: string; workspaceId: string; date: string; amountCents: number; operatorId: string | null; occurredAt: string | null; movementId: string; pdvReason: string | null; pdvFilialId: string; unitAttribution: import("../../purchasing/local-purchase-withdrawals").WithdrawalUnitAttribution };

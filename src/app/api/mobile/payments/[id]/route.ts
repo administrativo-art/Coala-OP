@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 
 import { mobilePaymentDetail, mobilePaymentEnforcer } from "@/features/financial/payment-requests/mobile-actions.server";
 import { loadMobileBoletoDocument } from "@/features/financial/payment-requests/mobile-boleto.server";
-import { loadMobileExpenseContexts, loadMobilePayeeNames } from "@/features/financial/payment-requests/mobile-context.server";
-import { canViewMobileExpense } from "@/features/financial/payment-requests/mobile-view";
+import { loadMobileLinkedExpense, loadMobilePayeeNames } from "@/features/financial/payment-requests/mobile-context.server";
+import { mobileAsoRequestedOn } from "@/features/financial/payment-requests/mobile-view";
 import { defineSecurityContract } from "@/lib/security/route-contract";
 import { secureRoute } from "@/lib/security/secure-route.server";
 
@@ -30,12 +30,16 @@ export const GET = secureRoute({
 }, async ({ security }) => {
   const headers = { "Cache-Control": "private, no-store" };
   const { resource, actor } = security;
-  const [contexts, names, document] = await Promise.all([
-    loadMobileExpenseContexts(canViewMobileExpense(actor) ? [resource.expenseId] : [], actor.workspace_id),
+  const [expense, names, document] = await Promise.all([
+    loadMobileLinkedExpense(resource, actor),
     loadMobilePayeeNames([resource], actor.workspace_id),
     // A file that cannot be located only hides the button: it never blocks the payment screen.
     loadMobileBoletoDocument(resource, actor).catch(() => null),
   ]);
-  return NextResponse.json({ ...mobilePaymentDetail(resource, actor, contexts.get(resource.expenseId ?? ""), names),
-    hasDocument: Boolean(document) }, { headers });
+  return NextResponse.json({
+    ...mobilePaymentDetail(resource, actor, expense?.context, names),
+    requestedOn: mobileAsoRequestedOn(resource),
+    expense: expense?.details ?? null,
+    hasDocument: Boolean(document),
+  }, { headers });
 });

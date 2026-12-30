@@ -29,7 +29,7 @@ const AREA_LABELS: Record<string, string> = {
   pricing: "Precificação", commercial: "Comercial", settings: "Configurações", tasks: "Tarefas",
   goals: "Metas", help: "Ajuda", reposition: "Reposição", itemRequests: "Solicitações",
   signage: "Sinalização", dp: "Pessoal", financial: "Financeiro", hr: "RH", app: "Aplicativo",
-  purchasing: "Compras", recruitment: "Recrutamento", forms: "Formulários",
+  purchasing: "Compras", recruitment: "Recrutamento", forms: "Formulários", notifications: "Notificações",
 };
 
 const PERMISSION_LABELS: Record<string, string> = {

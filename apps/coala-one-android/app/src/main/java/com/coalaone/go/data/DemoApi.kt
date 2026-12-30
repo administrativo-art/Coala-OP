@@ -123,6 +123,8 @@ import javax.inject.Singleton
         PaymentItem("demo-5", "attention", "Falha / revisão", "barcode", 270.45, "Plano de simulação", "2026-12-20", createdAt = "2026-12-12T12:00:00Z", status = "failed", origin = "Despesa", units = listOf("Quiosque A"), category = "Plano odontológico", competence = "2026-12", supplier = "Operadora de simulação", attentionReason = "O banco recusou: pagamento já efetuado para este título."),
     )
     private val demoActions = mutableMapOf("demo-1" to listOf("submit"), "demo-2" to listOf("authorize"))
+    override suspend fun pepperReviews() = PepperReviews()
+    override suspend fun answerPepperReview(answer: PepperReviewReply) = PepperReviewResult("pending")
     override suspend fun payments(scope: String?) = PaymentList(demoPayments.filter { scope != "open" || it.group == "send" })
     override suspend fun payment(id: String) = PaymentDetailResponse(demoPayments.first { it.id == id }, demoActions[id].orEmpty(), hasDocument = id == "demo-1")
     override suspend fun paymentBankCheck(id: String) = PaymentBankCheck("clear", java.time.Instant.now().toString())
